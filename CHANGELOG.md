@@ -5,6 +5,16 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The lead's view of call analysis in the guide and the privacy policy (PB-15).** The privacy policy (English and
+  Ukrainian) has a Call analysis paragraph: the transcript never reaches Pacenote's server; with the lead's view on, the
+  server gets the scores and criterion levels of your shared analyses, and only with evidence turned on and after you
+  were told in the app also the explanations, short quotes (at most 20 words) and suggested phrases of later calls,
+  never of private calls or projects that keep call text on your Mac; how the copy is removed; and the principle "tips
+  never score people; the call analysis scores a call against a standard, only where the team turns it on". The guide
+  (section 14.1z17) says what reaches the server at each level and how it is removed, "Who sees a call" points to it,
+  and the 0.8.7 principle no longer says only you see the analysis. What's new has a note for team leads, the roadmap
+  lists call analysis for 0.29. Tests: `spikes/m0/tests/test_docs_call_analysis_lead_pb15.py`.
+
 - **Settings > Team for call analysis (PB-15).** A team lead, admin, owner or C-level gets a Team page in Settings
   (also in the Settings search): the team type of each team they may set (a lead their own teams), and for an owner,
   admin or C-level the organization default and the lead's view of call analysis (a switch that turns it on at Scores
@@ -78,9 +88,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **Call analysis in the guide, the principle amended, What's new (PB-15).** The user guide has a new section 14.1z17
   in English and Ukrainian: the six standards, what the Analysis tab shows, how quotes are checked and the percent is
-  computed, when the analysis runs and on which AI, projects that keep call text on this Mac, and that in this release
-  only you see it and nothing of it goes to Pacenote's server. The 0.8.7 principle "never score people" now reads:
-  tips never score people; the call analysis scores a call against a standard, after the call and never during it.
+  computed, when the analysis runs and on which AI, projects that keep call text on this Mac, and that only you see it
+  unless your organization turns on the lead's view. The 0.8.7 principle "never score people" now reads: tips never
+  score people; the call analysis scores a call against a standard, only where the team turns it on, after the call
+  and never during it.
   The guide says plainly that the analysis runs after each call by itself for members of an organization (off in a
   personal space until turned on), about one request per call to your own AI. What's new has a note about the
   Analysis tab. Tests: `spikes/m0/tests/test_docs_call_analysis_pb15.py`.
