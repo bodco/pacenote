@@ -8989,6 +8989,356 @@ func gentleIndexPB166() {
            && y.contains("log_every_s: \(Int(G.logEvery))"), "PB-166: budget as in rules/index.yaml")
 }
 
+/// PB-15 A1 (spec 4.2, 9, 10.2): rules/call-analysis.yaml is valid. Six presets in order with the names of 10.2,
+/// the criteria and weights of 4.2 (Regular's weights are the A2 score fixture's), `na_allowed` exactly where 4.2
+/// allows it and with its condition, the Recruiting hard flag never weighted, EN and UK for every text, no long dash,
+/// no sentence over the file's cap, Sales on existing rules/sales.yaml methods with keys of its own. The same table as
+/// pytest test_call_analysis_presets_pb15.
+func callAnalysisPresetsPB15() {
+    typealias P = CallAnalysisPresets
+    // the parser on a small text: quotes, comments, nesting
+    let q = P.parse("""
+    # head
+    schema_version: 1
+    default_preset: regular # c
+    max_sentence_words: 30
+    presets:
+      - key: a
+        name_en: "A: \\"one\\" # not a comment"
+        name_uk: "А"
+        criteria:
+          - key: x
+            weight: 2
+            na_allowed: true
+            na_when_en: "when none"
+          - key: f
+            kind: flag
+      - key: b
+        method_criteria: true
+        method_weight: 3
+    """)
+    expect(q.schemaVersion == 1 && q.defaultPreset == "regular" && q.maxSentenceWords == 30, "PB-15 A1: parse top level")
+    expect(q.presets.map(\.key) == ["a", "b"] && q.presets[0].name.en == "A: \"one\" # not a comment" && q.presets[0].name.uk == "А",
+           "PB-15 A1: parse quotes and comments: \(q.presets.map(\.name))")
+    expect(q.presets[0].criteria.map(\.key) == ["x", "f"] && q.presets[0].criteria[0].weight == 2 && q.presets[0].criteria[0].naAllowed
+           && q.presets[0].criteria[0].naWhen.en == "when none" && q.presets[0].criteria[1].isFlag && q.presets[1].criteria.isEmpty
+           && q.presets[1].methodCriteria && q.presets[1].methodWeight == 3, "PB-15 A1: parse criteria")
+    expect(P.longestSentence("One two. Three four five! Six?") == 3 && P.longestSentence("Version 1.5 is here") == 4, "PB-15 A1: sentence words")
+
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    guard let text = try? String(contentsOf: repo.appendingPathComponent("rules/call-analysis.yaml"), encoding: .utf8) else {
+        expect(false, "PB-15 A1: rules/call-analysis.yaml not found"); return
+    }
+    let f = P.parse(text)
+    expect(f.schemaVersion == 1 && f.defaultPreset == "regular", "PB-15 A1: schema 1, default preset regular")
+    expect(f.maxSentenceWords > 0 && f.maxSentenceWords <= 30, "PB-15 A1: a sentence cap of at most 30 words: \(f.maxSentenceWords)")
+    // spec 10.2: keys, order and names
+    let names: [(String, String, String)] = [
+        ("regular", "Regular", "Звичайний"), ("sales", "Sales", "Продажі"), ("project", "Project and Product", "Проєкт і продукт"),
+        ("cs", "Customer success / Account management", "Клієнтський успіх / акаунт-менеджмент"),
+        ("recruiting", "Recruiting", "Рекрутинг"), ("support", "Support", "Підтримка")]
+    expect(f.presets.map(\.key) == names.map(\.0), "PB-15 A1: six presets in order: \(f.presets.map(\.key))")
+    for (k, en, uk) in names { expect(f.preset(k)?.name == P.Text(en: en, uk: uk), "PB-15 A1: \(k) name as in 10.2") }
+    // spec 4.2: criteria with weights in order; true = may be N/A
+    let table: [String: [(String, Int, Bool)]] = [
+        "regular": [("goal", 2, false), ("agenda", 1, true), ("everyone_heard", 2, false), ("decisions", 3, false),
+                    ("tasks", 3, false), ("open_questions", 1, true), ("recap", 2, false)],
+        "sales": [("pain_value", 3, false), ("objections_answered", 3, true), ("talk_share", 2, false), ("next_step_dated", 3, false)],
+        "project": [("status", 2, false), ("blockers", 3, true), ("scope_decisions", 3, false), ("risks", 2, false),
+                    ("estimates", 2, true), ("stakeholder_questions", 2, true), ("next_step", 3, false)],
+        "cs": [("goals_restated", 3, false), ("value_shown", 3, false), ("health_signals", 2, false), ("risks_acknowledged", 3, true),
+               ("expansion", 2, true), ("commitments", 3, false), ("next_touchpoint", 2, false)],
+        "recruiting": [("role_explained", 1, false), ("questions_tied", 3, false), ("follow_ups", 3, false), ("candidate_talks", 2, false),
+                       ("evidence_captured", 3, false), ("candidate_questions", 2, true), ("next_step", 2, false)],
+        "support": [("problem_restated", 3, false), ("clarifying_questions", 2, false), ("empathy", 2, false), ("cause_or_workaround", 3, false),
+                    ("confirmed", 3, false), ("expectations", 2, false), ("escalation", 2, true)]]
+    var naCount = 0
+    for p in f.presets {
+        let scored = p.criteria.filter { !$0.isFlag }
+        let want = table[p.key] ?? []
+        expect(scored.map(\.key) == want.map(\.0), "PB-15 A1: \(p.key) criteria as in 4.2: \(scored.map(\.key))")
+        expect(scored.map(\.weight) == want.map(\.1), "PB-15 A1: \(p.key) weights as in 4.2: \(scored.map(\.weight))")
+        expect(scored.map(\.naAllowed) == want.map(\.2), "PB-15 A1: \(p.key) na_allowed as in 4.2")
+        expect(Set(p.criteria.map(\.key)).count == p.criteria.count, "PB-15 A1: \(p.key) criterion keys unique")
+        naCount += scored.filter(\.naAllowed).count
+        var texts: [(String, P.Text)] = [("name", p.name), ("when", p.when)]
+        for c in p.criteria {
+            expect(c.isFlag || (1...3).contains(c.weight), "PB-15 A1: \(p.key).\(c.key) weight 1 to 3")
+            expect(c.kind.isEmpty || c.isFlag, "PB-15 A1: \(p.key).\(c.key) kind is empty or flag")
+            if c.isFlag { expect(c.weight == 0 && !c.naAllowed, "PB-15 A1: \(p.key).\(c.key) a hard flag has no weight and no N/A") }
+            expect(c.naAllowed == !(c.naWhen.en.isEmpty && c.naWhen.uk.isEmpty), "PB-15 A1: \(p.key).\(c.key) na_when only and always with na_allowed")
+            texts += [("\(c.key).name", c.name), ("\(c.key).standard", c.standard), ("\(c.key).test", c.test), ("\(c.key).phrase", c.phrase)]
+            if c.naAllowed { texts.append(("\(c.key).na_when", c.naWhen)) }
+        }
+        for (what, t) in texts {
+            expect(!t.en.isEmpty && !t.uk.isEmpty, "PB-15 A1: \(p.key) \(what) in EN and UK")
+            expect(!(t.en + t.uk).contains("\u{2014}"), "PB-15 A1: \(p.key) \(what) no long dash")
+            expect(max(P.longestSentence(t.en), P.longestSentence(t.uk)) <= f.maxSentenceWords, "PB-15 A1: \(p.key) \(what) sentence cap")
+        }
+    }
+    expect(naCount == 10, "PB-15 A1: ten criteria may be N/A, as 4.2: \(naCount)")
+    expect(!text.contains("\u{2014}"), "PB-15 A1: no long dash in the file")
+    // section 8: the Recruiting hard flag, the only one
+    let flags = f.presets.flatMap { p in p.criteria.filter(\.isFlag).map { p.key + "." + $0.key } }
+    expect(flags == ["recruiting.unlawful_questions"], "PB-15 A1: one hard flag, in Recruiting: \(flags)")
+    // 4.2: the tone criterion checks a behavior
+    expect(f.preset("support")?.criteria.first { $0.key == "empathy" }?.test.en.contains("in their own words before") == true,
+           "PB-15 A1: empathy has the behavior test of 4.2")
+    // Sales: the method criteria from rules/sales.yaml (3 each), its own keys never a method's key
+    let s = f.preset("sales")
+    expect(s?.methodCriteria == true && s?.methodWeight == 3, "PB-15 A1: Sales adds the method criteria with weight 3")
+    expect(f.presets.filter(\.methodCriteria).map(\.key) == ["sales"], "PB-15 A1: only Sales takes method criteria")
+    let sales = (try? String(contentsOf: repo.appendingPathComponent("rules/sales.yaml"), encoding: .utf8)) ?? ""
+    expect(!(s?.methodDefault ?? "").isEmpty && sales.contains("\n  " + (s?.methodDefault ?? "-") + ":\n"),
+           "PB-15 A1: Sales method_default is a method of rules/sales.yaml: \(s?.methodDefault ?? "")")
+    expect(sales.contains("\ndefault_method: " + (s?.methodDefault ?? "-") + "\n"), "PB-15 A1: Sales method_default is sales.yaml's default_method")
+    let methodKeys = Set(sales.components(separatedBy: "\n").compactMap { l -> String? in
+        let t = l.trimmingCharacters(in: .whitespaces)
+        return t.hasPrefix("- key: ") ? String(t.dropFirst(7)).trimmingCharacters(in: .whitespaces) : nil
+    })
+    expect(methodKeys.contains("pain") && methodKeys.contains("next_step"), "PB-15 A1: sales.yaml criterion keys read")
+    expect(Set(s?.criteria.map(\.key) ?? []).isDisjoint(with: methodKeys), "PB-15 A1: Sales keys never a method criterion's key")
+}
+
+/// PB-15 A2 (spec 4.1, 9): the run's state and score from the levels and weights, computed by the app and never read
+/// from the model. The same table as pytest test_call_analysis_pb15 (Fixtures/call_analysis_score_cases.json): the
+/// four worked examples of 4.1, `not_observed` counting 0 in the denominator, `na` out of it, the 50% edge, `too_short`,
+/// rounding half up, a hard flag never scored.
+func callAnalysisScorePB15() {
+    typealias C = CallAnalysis
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/call_analysis_score_cases.json")
+    guard let data = try? Data(contentsOf: url), let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let cases = root["cases"] as? [[String: Any]] else { expect(false, "PB-15 A2: fixture table not found"); return }
+    expect(cases.count >= 18, "PB-15 A2: the table is read")
+    for c in cases {
+        let i = (c["input"] as? [String: Any]) ?? [:], e = (c["expect"] as? [String: Any]) ?? [:], n = (c["name"] as? String) ?? ""
+        let r = C.runScore(criteria: (i["criteria"] as? [[String: Any]]) ?? [], durationS: (i["duration_s"] as? Double) ?? -1,
+                           ownLines: (i["own_lines"] as? Int) ?? -1)
+        expect(r.state.rawValue == (e["state"] as? String) && r.score == (e["score"] as? Int) && r.applicable == (e["applicable"] as? Int)
+               && r.observed == (e["observed"] as? Int) && r.points == (e["points"] as? Int), "PB-15 A2: \(n) \(r)")
+    }
+    expect(C.minDurationS == 180 && C.minOwnLines == 10, "PB-15 A2: too_short under 3 minutes or 10 own lines")
+    let empty = C.runScore(criteria: [], durationS: 1800, ownLines: 40)
+    expect(empty.state == .noApplicable && empty.score == nil, "PB-15 A2: no criteria, no_applicable, no division")
+    // a stray level never raises the score: it counts as not_observed (A3 normalizes the model's answer before this)
+    let odd = (try? JSONSerialization.jsonObject(with: Data("[null, 3, \"2\", true, 2.0, \"unknown\"]".utf8))) as? [Any] ?? []
+    expect(odd.count == 6, "PB-15 A2: odd levels parsed")
+    for v in odd {
+        let r = C.runScore(criteria: [["weight": 2, "level": 2], ["weight": 2, "level": v]], durationS: 1800, ownLines: 40)
+        expect(r.state == .scored && r.score == 50 && r.applicable == 4 && r.observed == 2 && r.points == 4, "PB-15 A2: odd level \(v) \(r)")
+    }
+    // the typed entry gives the same as the JSON one
+    let typed = C.runScore([(2, .two), (1, .na), (2, .one), (3, .two), (3, .zero), (1, .na), (2, .notObserved)], durationS: 1800, ownLines: 40)
+    expect(typed.state == .scored && typed.score == 50, "PB-15 A2: typed entry, example 1")
+}
+
+/// PB-15 A6 (spec 5.4, 9, Decision 7 (b)): the route of the `call_analysis` job. A stub route records every request:
+/// the job uses only the After the call AI and the user's switching order; no AI connected gives the "Connect an AI"
+/// state and no request; with `apiAllowed = false` no cloud request for the automatic run and for a re-analysis, also
+/// when switching would fall to a cloud AI; an allowed local route is used; none allowed gives the "keeps call text on
+/// this Mac" state and zero requests.
+func callAnalysisRoutePB15() {
+    typealias R = CallAnalysisRoute
+    let chain = AIChain.defaults()
+    var routes = AppConfig.AIRoutes()
+    routes.after = "api"
+    expect(R.job == "call_analysis" && AIRouteAdapter.job(R.job).name == "call_analysis", "PB-15 A6: the job is call_analysis")
+    expect(AIRouteAdapter.job(R.job).runsLocally == false && !AIChain.allowed("local", job: R.job),
+           "PB-15 A6: the model on this Mac is refused for call_analysis (Decision 7 (b))")
+    expect(routes.route(R.job) == "api", "PB-15 A6: the job follows the After the call AI")
+    // other jobs keep their local rule
+    expect(AIChain.allowed("local", job: "after") && AIChain.allowed("local", job: "prep") && !AIChain.allowed("local", job: "tips"),
+           "PB-15 A6: the local rule of the other jobs is unchanged")
+
+    final class Stub { var asked: [String] = []; var answer: Set<String> = [] }
+    func run(_ p: R.Plan, _ s: Stub) -> CallAIRouteReport {
+        R.run(p) { r in s.asked.append(r); return s.answer.contains(r) ? .answered : .failed("error") }
+    }
+    for trigger in [R.Trigger.auto, .rerun] {
+        let t = "\(trigger)"
+        // the After the call AI first, then the user's switching order; local never (refused)
+        let all: Set<String> = Set(AIChain.defaultOrder)
+        let p1 = R.plan(trigger: trigger, after: "api", chain: chain, connected: all, auto: true, apiAllowed: true)
+        expect(p1 == .routes(["api", "code", "codex", "openai", "gemini"]), "PB-15 A6 \(t): After the call AI, then the switching order: \(p1)")
+        let s1 = Stub(); s1.answer = ["code"]
+        let r1 = run(p1, s1)
+        expect(s1.asked == ["api", "code"] && r1.answeredBy?.id == "code" && r1.job == "call_analysis", "PB-15 A6 \(t): stops at the first answer \(s1.asked)")
+        // the user's own order is followed
+        let mine = [AIChain.Entry("gemini"), AIChain.Entry("code", on: false), AIChain.Entry("openai")] + AIChain.defaults()
+        expect(R.plan(trigger: trigger, after: "codex", chain: mine, connected: all, auto: true, apiAllowed: true)
+               == .routes(["codex", "gemini", "openai", "api"]), "PB-15 A6 \(t): the user's switching order, off entries skipped")
+        // automatic switching off: the After the call AI only
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: all, auto: false, apiAllowed: true) == .routes(["api"]),
+               "PB-15 A6 \(t): switching off, the chosen AI only")
+        // no AI connected: Connect an AI, no request
+        for after in ["api", "local", ""] {
+            let p = R.plan(trigger: trigger, after: after, chain: chain, connected: [], auto: true, apiAllowed: true)
+            let s = Stub()
+            let r = run(p, s)
+            expect(p == .noAI && p.stateKey == "analysis.no_ai" && s.asked.isEmpty && r.attempts.isEmpty,
+                   "PB-15 A6 \(t): nothing connected (\(after)) gives no_ai and no request")
+        }
+        // a call without a project (nil) follows the live-tips default: allowed
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: ["api"], auto: true, apiAllowed: nil) == .routes(["api"]),
+               "PB-15 A6 \(t): a call without a project is allowed")
+        // the After the call AI is not connected: switching goes on, or nothing with switching off
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: ["openai"], auto: true, apiAllowed: true) == .routes(["openai"]),
+               "PB-15 A6 \(t): the chosen AI not connected, the next one")
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: ["openai"], auto: false, apiAllowed: true) == .noAI,
+               "PB-15 A6 \(t): the chosen AI not connected and switching off, no_ai")
+        // only the model on this Mac connected, the project allows the API: refused, so no AI to use
+        expect(R.plan(trigger: trigger, after: "local", chain: chain, connected: ["local"], auto: true, apiAllowed: true) == .noAI,
+               "PB-15 A6 \(t): only the refused local route, no_ai")
+        // After the call = local with clouds connected: local skipped, the switching order goes on
+        expect(R.plan(trigger: trigger, after: "local", chain: chain, connected: ["local", "api", "code"], auto: true, apiAllowed: true)
+               == .routes(["code", "api"]), "PB-15 A6 \(t): local chosen and refused, the clouds in order")
+
+        // apiAllowed = false with a cloud AI connected: no cloud request, also when switching would fall to one
+        for after in ["api", "code", "local"] {
+            for auto in [true, false] {
+                let p = R.plan(trigger: trigger, after: after, chain: chain, connected: all, auto: auto, apiAllowed: false)
+                let s = Stub(); s.answer = all
+                let r = run(p, s)
+                expect(p == .localOnly && p.stateKey == "analysis.local_only" && s.asked.isEmpty && r.attempts.isEmpty && r.answeredBy == nil,
+                       "PB-15 A6 \(t): apiAllowed false (\(after), auto \(auto)), no cloud request, local_only, zero requests")
+            }
+        }
+        // apiAllowed = false and nothing connected: the project's state, not "Connect an AI"
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: [], auto: true, apiAllowed: false) == .localOnly,
+               "PB-15 A6 \(t): apiAllowed false and nothing connected, local_only")
+        // with a local route allowed (after the quality replay passes) it is used, never a cloud
+        let pl = R.plan(trigger: trigger, after: "api", chain: chain, connected: all, auto: true, apiAllowed: false, localAllowed: true)
+        let sl = Stub(); sl.answer = all
+        let rl = run(pl, sl)
+        expect(pl == .routes(["local"]) && sl.asked == ["local"] && rl.answeredBy?.kind == .localModel,
+               "PB-15 A6 \(t): an allowed local route is used for a local-only project: \(pl)")
+        // a failing local route never falls to a cloud AI
+        let sf = Stub()
+        let rf = run(pl, sf)
+        expect(sf.asked == ["local"] && rf.answeredBy == nil, "PB-15 A6 \(t): a failing local route does not fall to a cloud AI")
+        // local allowed but switching off and a cloud AI chosen: the switch the user turned off is not made
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: all, auto: false, apiAllowed: false, localAllowed: true) == .localOnly,
+               "PB-15 A6 \(t): switching off, a cloud AI chosen, local_only")
+        expect(R.plan(trigger: trigger, after: "local", chain: chain, connected: all, auto: false, apiAllowed: false, localAllowed: true)
+               == .routes(["local"]), "PB-15 A6 \(t): switching off, local chosen and allowed, local")
+        // local allowed and the project allows the API: local last, as in the chain
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: ["api", "local"], auto: true, apiAllowed: true, localAllowed: true)
+               == .routes(["api", "local"]), "PB-15 A6 \(t): local allowed, last")
+        // a local route allowed but the chain has it off: not a candidate
+        expect(R.plan(trigger: trigger, after: "api", chain: AIChain.defaults(localOn: false), connected: all, auto: true, apiAllowed: false,
+                      localAllowed: true) == .localOnly, "PB-15 A6 \(t): local off in the chain, local_only")
+    }
+    // the trigger never changes the plan
+    expect(R.plan(trigger: .auto, after: "code", chain: chain, connected: ["code", "api"], auto: true, apiAllowed: false)
+           == R.plan(trigger: .rerun, after: "code", chain: chain, connected: ["code", "api"], auto: true, apiAllowed: false),
+           "PB-15 A6: the automatic run and a re-analysis share the route rules")
+}
+
+/// PB-15 A3 (spec 5.1 step 5, 4.3, 9): the evidence validator on a fixture transcript and canned model answers, the
+/// same table as pytest test_call_analysis_evidence_pb15 (Fixtures/call_analysis_evidence_cases.json): a quote found
+/// with other case, spacing and punctuation anchors to its line's time; an invented quote is dropped; 1 or 2 without a
+/// found quote becomes `not_observed` / `no_evidence`; level 0 stands; `na` without `na_allowed` becomes
+/// `not_observed` / `na_not_allowed`; explanation cut to 3 sentences and 400 characters; better cut to 25 words and
+/// empty at 2 and `na`; unknown keys and extra fields dropped; missing criteria `not_observed`.
+func callAnalysisEvidenceTable() -> [String: Any]? {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/call_analysis_evidence_cases.json")
+    guard let data = try? Data(contentsOf: url) else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+}
+
+func callAnalysisEvidenceInputs(_ t: [String: Any]) -> (specs: [CallAnalysis.Spec], lines: [CallAnalysis.Line], roles: [String: String]) {
+    let specs = ((t["criteria"] as? [[String: Any]]) ?? []).map {
+        CallAnalysis.Spec(key: ($0["key"] as? String) ?? "", weight: ($0["weight"] as? Int) ?? 0, naAllowed: ($0["na_allowed"] as? Bool) ?? false)
+    }
+    let lines = ((t["transcript"] as? [[String: Any]]) ?? []).map { CallAnalysis.Line(t: ($0["t"] as? String) ?? "", text: ($0["text"] as? String) ?? "") }
+    return (specs, lines, (t["roles"] as? [String: String]) ?? [:])
+}
+
+func callAnalysisEvidencePB15() {
+    typealias C = CallAnalysis
+    guard let t = callAnalysisEvidenceTable(), let cases = t["cases"] as? [[String: Any]] else {
+        expect(false, "PB-15 A3: evidence fixture not found"); return
+    }
+    let (specs, lines, roles) = callAnalysisEvidenceInputs(t)
+    let dur = (t["duration_s"] as? Double) ?? 0, own = (t["own_lines"] as? Int) ?? 0
+    expect(cases.count >= 3 && specs.count == 8 && lines.count == 8, "PB-15 A3: the table is read")
+    for c in cases {
+        let n = (c["name"] as? String) ?? ""
+        guard let answer = C.parseAnswer((c["answer"] as? String) ?? ""),
+              let run = C.validate(answer, criteria: specs, lines: lines, roles: roles, durationS: dur, ownLines: own) else {
+            expect(false, "PB-15 A3: \(n) did not validate"); continue
+        }
+        let got = run.json as NSDictionary, want = ((c["expect"] as? [String: Any]) ?? [:]) as NSDictionary
+        expect(got.isEqual(to: want as! [AnyHashable: Any]), "PB-15 A3: \(n)\n got \(got)\n want \(want)")
+        for r in run.criteria {
+            // the word caps hold on the normalized form too: a word joined with "-", "/" or "." is several words there
+            let nw = { (s: String) in C.normalized(s).split(separator: " ").count }
+            expect(r.explanation.unicodeScalars.count <= C.explanationMaxChars && r.better.split(whereSeparator: \.isWhitespace).count <= C.betterMaxWords
+                   && nw(r.better) <= C.betterMaxWords && r.evidence.count <= C.maxEvidence
+                   && r.evidence.allSatisfy { $0.quote.split(whereSeparator: \.isWhitespace).count <= C.quoteMaxWords && nw($0.quote) <= C.quoteMaxWords },
+                   "PB-15 A3: \(n) \(r.key) within the caps")
+        }
+    }
+    expect(C.explanationMaxChars == 400 && C.explanationMaxSentences == 3 && C.betterMaxWords == 25 && C.quoteMaxWords == 20 && C.maxEvidence == 2,
+           "PB-15 A3: the caps of 4.3 and 5.1")
+    // the time always comes from the transcript line, never from the model
+    if let a = C.parseAnswer((cases.first?["answer"] as? String) ?? ""),
+       let run = C.validate(a, criteria: specs, lines: lines, roles: roles, durationS: dur, ownLines: own) {
+        expect(run.criteria.first?.evidence.first?.t == "00:00:05", "PB-15 A3: the quote's time is its line's")
+        expect(run.score.state == .scored && run.score.score == 35, "PB-15 A3: the state and score are the app's, not the model's 99")
+    }
+    // the normalizer: case, spaces, punctuation, NFKC, a curly apostrophe
+    expect(C.normalized("  Budget\u{00a0}is UP 15%!  ") == "budget is up 15" && C.normalized("п\u{2019}ятниці") == C.normalized("п'ятниці")
+           && C.normalized("?!") == "", "PB-15 A3: normalizer")
+    // no known criterion: nil (malformed), never an empty run
+    expect(C.validate(["criteria": []], criteria: specs, lines: lines, roles: roles, durationS: dur, ownLines: own) == nil,
+           "PB-15 A3: an answer with no known criterion is not a run")
+}
+
+/// PB-15 A3 (spec 5.1 step 4, 9): a malformed answer is asked again once, then the run is `failed` with a code and no
+/// run (so nothing partial can be shown or written); the second answer replaces the first, never merged. A level
+/// outside the five of 4.3 ("2", true, 5, null, 1.5, missing) on a kept criterion makes the whole answer malformed.
+func callAnalysisMalformedPB15() {
+    typealias C = CallAnalysis
+    guard let t = callAnalysisEvidenceTable(), let cases = t["malformed"] as? [[String: Any]] else {
+        expect(false, "PB-15 A3: malformed table not found"); return
+    }
+    let (specs, lines, roles) = callAnalysisEvidenceInputs(t)
+    expect(cases.count >= 20, "PB-15 A3: the malformed table is read")
+    for c in cases {
+        let n = (c["name"] as? String) ?? "", answers = (c["answers"] as? [String]) ?? [], e = (c["expect"] as? [String: Any]) ?? [:]
+        var asked = 0
+        let out = C.askValidated(criteria: specs, lines: lines, roles: roles, durationS: 1800, ownLines: 40) {
+            asked += 1; return answers[asked - 1]
+        }
+        expect(asked == (e["attempts"] as? Int), "PB-15 A3: \(n) asked \(asked) times")
+        switch out {
+        case .run(let run, let attempts):
+            let goal = run.criteria.first { $0.key == "goal" }
+            expect(e["ok"] as? Bool == true && attempts == asked && (goal?.level.json as? NSObject)?.isEqual(e["goal"]) == true,
+                   "PB-15 A3: \(n) gives a run \(String(describing: goal))")
+        case .failed(let code, let attempts):
+            expect(e["ok"] as? Bool == false && code == (e["code"] as? String) && attempts == asked, "PB-15 A3: \(n) fails with \(code)")
+        }
+    }
+    expect(C.parseAnswer("{\"criteria\": [{\"criterion\": \"goal\", \"level\": Infinity}]}") == nil && C.parseAnswer("not json") == nil
+           && C.parseAnswer("{\"criteria\": []}") != nil, "PB-15 A3: parse refuses what is not the schema")
+}
+
+callAnalysisPresetsPB15()
+callAnalysisScorePB15()
+callAnalysisEvidencePB15()
+callAnalysisMalformedPB15()
+callAnalysisRoutePB15()
+callAnalysisRerunPB15()
+callAnalysisTeamTypePB15()
+callAnalysisJobPB15()
+callAnalysisSectionPB15()
+callAnalysisAgainPB15()
+callAnalysisPromptPB15()
 indexLocationPB168()
 upNextWindowPB163()
 notionMirrorBuiltinPB167()

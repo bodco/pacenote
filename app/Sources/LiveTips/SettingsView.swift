@@ -1126,6 +1126,12 @@ struct SettingsView: View {
                 } else if !run("after").isEmpty {      // PB-126 (owner, 04.12): no model picker, the notes always run on Sonnet (CallEngine)
                     Text(L("set.summaryAndAnalysisNot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 }
+                // PB-15 A9 (5.4, Decision 6 (a)): the person's own call analysis after each call; unset follows the default
+                Toggle(L("analysis.auto"), isOn: Binding(
+                    get: { CallAnalysisJob.autoOn(setting: model.config.analysisAuto,
+                                                  memberOfOrganization: CallAnalysisJob.memberOfOrganization(PacenoteAccount.shared.me)) },
+                    set: { model.config.analysisAuto = $0 }))
+                    .help(L("analysis.auto.help"))
             } header: { Text(L("ai.job.after")).settingsAnchor("ai.after") } footer: {
                 Text(L("ai.after.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
