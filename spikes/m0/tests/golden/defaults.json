@@ -3243,6 +3243,9 @@
 "emit_at": 36156.0,
 "error": null,
 "first_text_at": 36156.0,
+"hold": "other",
+"hold_at": 36156.0,
+"hold_uid": "sos14-156000",
 "line_id": 14,
 "outcome": "emitted",
 "request": "sos",
@@ -4744,6 +4747,18 @@
 {
 "at": "10:02:36",
 "engine": "app",
+"hold": "other",
+"kind": "hold",
+"lang": "en",
+"phrase": "One moment, let me check that.",
+"schema_version": 1,
+"src": "10:02:36",
+"t": "10:02:36",
+"uid": "sos14-156000"
+},
+{
+"at": "10:02:36",
+"engine": "app",
 "gist": "Tip 75",
 "items": [
 "Review on Monday"
@@ -4754,7 +4769,8 @@
 "schema_version": 1,
 "source": "tracker, 04.01",
 "src": "10:02:36",
-"t": "10:02:36"
+"t": "10:02:36",
+"uid": "sos14-156000"
 },
 {
 "actions": [

@@ -13,7 +13,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 import jsonschema
 
@@ -520,6 +520,31 @@ def _on_topic(key: set, words: set) -> bool:
     return False
 
 
+def help_now_hold(question: str, lang: str, rule: Optional[dict]) -> Optional[Tuple[str, str]]:
+    """PB-176 (rules/diet.yaml > help_now_hold): the holding line HELP NOW shows at once while the model answers, as
+    (kind, line), or None (no line in this language, or no rule). question is the other side's open question ("" when
+    there is none): the first kind whose pattern matches it, else "question"; no question: "other". No model call."""
+    rule = rule or {}
+    lang = str(lang or "")
+    pick = None
+    if question.strip():
+        # the last sentence, its leading fillers off, so "^when" means a question that starts with "when"
+        tail = [s for s in re.split(r"(?<=[.!?])\s+", question.strip()) if s.strip()][-1]
+        fill = "|".join(re.escape(str(w)) for w in (rule.get("fillers") or []))
+        if fill:
+            tail = re.sub(r"^\W*(?:(?:{})\b[\s,]*)+".format(fill), "", tail, flags=re.I)
+        tail = tail.strip(" \t,;:-")
+        for k in rule.get("kinds") or []:
+            if any(re.search(p, tail, re.I) for p in (k.get("match") or [])):
+                pick = (str(k.get("name") or "question"), k)
+                break
+        pick = pick or ("question", rule.get("question") or {})
+    else:
+        pick = ("other", rule.get("other") or {})
+    line = str(pick[1].get(lang) or "").strip()
+    return (pick[0], line) if line else None
+
+
 CYRILLIC = re.compile(r"^[а-щьюяєіїґ'ʼ’]+$")
 # PB-119 review r3: tags that name a kind of card, not its subject (rules/sales.yaml > help_now_card > generic_tags)
 CARD_GENERIC_TAGS = ("competitor", "competitors", "objection", "objections", "answer", "faq", "general", "конкурент",
@@ -993,6 +1018,7 @@ class Engine:
         self.pool = ThreadPoolExecutor(max_workers=cfg.get("max_parallel_calls", 4))
         self.futures = []
         self.tips: List[dict] = []
+        self._hold_open: set = set()              # PB-176: uids of HELP NOW holding lines no answer has replaced yet
         self.last_nonred_emit: Optional[float] = None
         self.last_classify_at: Optional[float] = None
         self.classify_busy = False
@@ -2662,7 +2688,57 @@ class Engine:
                             **({"card_error": span["card_error"]} if "card_error" in span else {}))
         if self._budget_stops():
             return
+        if kind == "sos" and shown is None and self._hold_line(span, line, uid):
+            # PB-176: the answer takes the holding line's place; if none ever does, the line is taken back
+            self.futures.append(self.pool.submit(self._run_held, kind, text, line, span, uid))
+            return
         self.futures.append(self.pool.submit(self._run_request, kind, text, line, span))
+
+    def _hold_line(self, span: dict, line: Line, uid: str) -> bool:
+        """PB-176 (rules/diet.yaml > help_now_hold): HELP NOW with no card waits 2-3 s for the model; a holding line
+        that fits the open question shows at once, in the call language, as its own kind "hold" (never a tip or an
+        answer: no gist, no level, not in self.tips, so the topic gate, the report and the latency numbers never see
+        it). The answer written later under the same uid replaces it in the window. True when the line was written."""
+        rule = (getattr(getattr(self, "rules", None), "diet", None) or {}).get("help_now_hold") or {}
+        if not rule or rule.get("enabled") is False:
+            return False
+        if meeting_role(self.meta()) in ("observer", "coach") or getattr(getattr(self, "sales", None), "observed", False):
+            return False                       # the PM is not the one who answers the other side: nothing to say
+        last = getattr(self, "_sos_answer_s", None)
+        if last is not None and last < float(rule.get("skip_under_s", 1.0)):
+            # the answers of this call come in under a second: the answer is there before a line would help
+            span["hold_skipped"] = "fast"
+            return False
+        try:
+            lang = self._say_lang(line)
+            pick = help_now_hold(self._card_question(), lang, rule)
+            if not pick:
+                return False
+            now = self.clock()
+            item = {"schema_version": 1, "engine": "app", "kind": "hold", "uid": uid, "t": s_to_hms(now),
+                    "at": s_to_hms(now), "src": span["src"], "phrase": pick[1], "hold": pick[0], "lang": lang}
+            self.guard_phrase(item, {})        # PB-107: a line the brief rules out is not shown
+            if not str(item.get("phrase") or "").strip():
+                return False
+            with self.lock:
+                self._hold_open.add(uid)
+            self.out_tips.write(item)
+            span.update({"hold_uid": uid, "hold": pick[0], "hold_at": self.clock()})
+            return True
+        except Exception as e:  # noqa: BLE001  HELP NOW never fails for its holding line; the model answers as before
+            span["hold_error"] = type(e).__name__
+            return uid in self._hold_open
+
+    def _run_held(self, kind: str, text: str, line: Line, span: dict, uid: str) -> None:
+        """PB-176: the request behind a holding line. Whatever happens in it, the line never stays on screen alone."""
+        try:
+            self._run_request(kind, text, line, span)
+        finally:
+            with self.lock:
+                left = uid in self._hold_open
+                self._hold_open.discard(uid)
+            if left:
+                self._retract(uid)
 
     def _card_pick(self) -> Optional[tuple]:
         """PB-119 (SX10, rules/sales.yaml > help_now_card): the prepared answer card HELP NOW shows at once in sales
@@ -3203,8 +3279,11 @@ class Engine:
         obj = self._request_answer(c, kind, text, line)
         self._helper_lang(obj, True, q=text if kind == "ask" else "", items=True)     # PB-106: the PM asked, never dropped
         item = request_item(obj, kind, text, span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
+        hold_uid = span.get("hold_uid") if kind == "sos" and not card_uid else None
         if card_uid:                 # PB-119 r6: the answer takes the card's place in the window, marked "updated"
             item.update({"uid": card_uid, "updated": True})
+        elif hold_uid:               # PB-176: the answer takes the holding line's place (no "updated": it was no answer)
+            item["uid"] = hold_uid
         said = bool(str(item.get("phrase") or "").strip())
         self.guard_phrase(item, span)          # PB-107: never held, only the sentence that breaks the brief goes
         self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
@@ -3237,12 +3316,17 @@ class Engine:
                 gone = self._topic_supersede(item, text or self._open_question(line), done)
         self.out_tips.write(item)
         written = self.clock()
+        if hold_uid:
+            with self.lock:
+                self._hold_open.discard(hold_uid)
         for uid in gone:
-            if uid != card_uid:      # never the card this answer just replaced
+            if uid not in (card_uid, hold_uid):      # never the card or the holding line this answer just replaced
                 self._retract(uid)
         span.update({"outcome": "emitted", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
         if kind == "sos":            # PB-119 (SX10): the answer's first text in the tips file, for latency_audit
             span.update({"route": span.get("route") or "model", "first_text_at": written})
+            if span["route"] == "model":     # PB-176: how fast the model answers HELP NOW on this call (skip_under_s)
+                self._sos_answer_s = written - float(span.get("available_at", written))
         self.out_timing.write(span)
 
     def wrap_event(self) -> str:

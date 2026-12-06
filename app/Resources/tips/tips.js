@@ -28,7 +28,7 @@
       questionsCap: (a, b) => `Questions: ${a} of ${b} asked`, questionsHead: 'Questions for the call', qState: { todo: 'not asked yet', asked: 'asked' },
       agendaOpen: 'Show the whole agenda', agendaClose: 'Hide the agenda', agendaHint: 'A click moves an item on:', agendaLegend: ['not raised', 'now', 'done', 'skipped, not relevant'],
       agState: { todo: 'not raised', now: 'now', raised: 'raised, not decided', done: 'done', skip: 'skipped' },
-      kinds: { answer: 'Answer', turn: 'Your turn', onme: 'On me', docs: 'From docs', finish: 'min left', neutral: 'Note', answered: 'Answered', risk: 'Risk', decision_conflict: 'Decided earlier', agreement_mismatch: 'Agreed earlier',
+      kinds: { answer: 'Answer', turn: 'Your turn', onme: 'On me', docs: 'From docs', finish: 'min left', neutral: 'Note', answered: 'Answered', risk: 'Risk', decision_conflict: 'Decided earlier', agreement_mismatch: 'Agreed earlier', hold: 'Say while waiting',
         objection: 'Objection', qualify: 'Qualify', pain: 'Pain', next_step: 'Next step', competitor: 'Competitor', signal: 'Buying signal', price_limit: 'Price limit', stakeholder: 'Stakeholder' },
       firstHint: (k) => `Press ${k.h} when you need help · ${k.l} proactive tips`,
       deal: { tab: 'Deal', unknown: 'Unknown', partial: 'Partly', known: 'Known', objections: 'Objections', next: 'Next step', signals: 'Signals', noNext: 'No next step with a date yet', cycle: 'Click to change the state',
@@ -42,6 +42,7 @@
       from: 'from', endCall: 'End call', endingBtn: 'Ending…', endCallTip: 'End the call: Pacenote stops listening and writes the notes', saidIt: 'Said it', collapse: 'Collapse', expand: 'Expand', notByVoice: 'On this meeting, not matched by voice', del: 'Delete', delConfirm: 'Click again to delete', delTip: 'Delete this line from the transcript', restore: 'Restore', lineDeleted: 'Line deleted: it leaves the transcript after the call', backAuto: 'Back to latest', shorter: 'Shorter', hide: 'Hide', pin: 'Pin', unpin: 'Unpin', edit: 'Edit', save: 'Save', cancel: 'Cancel', rateUsed: 'Useful', ratePartly: 'Fine, but off the point', rateNot: 'Not useful', rateWhy: 'What was off?', rateComment: 'A comment, if you like (what to keep, what to change)', rateSave: 'Save', rateSkip: 'Skip', rateThanks: 'Rated: Pacenote learns from it after the call', reasons: { wrong_fact: 'Wrong fact', late: 'Too late', too_long: 'Too long', off_topic: 'Not relevant', not_for_client: 'Not for this client' },
       unverified: 'Not verified against documents',
       cardUpdated: 'updated', cardUpdatedTip: 'The answer card was replaced by a fuller answer',
+      holdWait: 'Not the answer yet: the answer is coming',
       next: (t, m) => `${t} in ${m} min`, notPrepared: 'not prepared', ready: 'brief ready', preparing: 'preparing', prepare: 'Prepare', open: 'Open',
       ask: 'Ask about this project', help: 'Help',
       card: { rec: 'Recording', help: 'Help now', expand: 'Expand to the tips window', prev: '‹ Previous tip', latest: 'Latest tip ›', of: (p) => `Tip ${p.i} of ${p.n}`, fresh: 'new', problem: 'Recording problem', open: 'Open the window' },
@@ -125,7 +126,7 @@
       questionsCap: (a, b) => `Питання: поставлено ${a} з ${b}`, questionsHead: 'Питання на дзвінок', qState: { todo: 'ще не спитав', asked: 'спитав' },
       agendaOpen: 'Показати всю агенду', agendaClose: 'Сховати агенду', agendaHint: 'Клік по пункту змінює його стан:', agendaLegend: ['не піднято', 'зараз', 'зроблено', 'пропущено, неактуально'],
       agState: { todo: 'не піднято', now: 'зараз', raised: 'піднято, не вирішено', done: 'зроблено', skip: 'пропущено' },
-      kinds: { answer: 'Відповідь', turn: 'Твоя черга', onme: 'На мені', docs: 'З документів', finish: 'хв лишилось', neutral: 'Нотатка', answered: 'Відповіли', risk: 'Ризик', decision_conflict: 'Вже вирішено', agreement_mismatch: 'Домовлялись раніше',
+      kinds: { answer: 'Відповідь', turn: 'Твоя черга', onme: 'На мені', docs: 'З документів', finish: 'хв лишилось', neutral: 'Нотатка', answered: 'Відповіли', risk: 'Ризик', decision_conflict: 'Вже вирішено', agreement_mismatch: 'Домовлялись раніше', hold: 'Скажи, поки чекаєш',
         objection: 'Заперечення', qualify: 'Кваліфікація', pain: 'Біль', next_step: 'Наступний крок', competitor: 'Конкурент', signal: 'Сигнал купівлі', price_limit: 'Межа ціни', stakeholder: 'Стейкхолдер' },
       firstHint: (k) => `Натисніть ${k.h}, коли потрібна допомога · ${k.l} проактивні підказки`,
       deal: { tab: 'Угода', unknown: 'Невідомо', partial: 'Частково', known: 'Відомо', objections: 'Заперечення', next: 'Наступний крок', signals: 'Сигнали', noNext: 'Ще немає наступного кроку з датою', cycle: 'Клік змінює стан',
@@ -138,6 +139,7 @@
       from: 'джерело:', endCall: 'Завершити', endingBtn: 'Завершую…', endCallTip: 'Завершити дзвінок: Pacenote перестане слухати і напише нотатки', saidIt: 'Сказав', collapse: 'Згорнути', expand: 'Розгорнути', notByVoice: 'Є на цій зустрічі, не за голосом', del: 'Видалити', delConfirm: 'Клацніть ще раз, щоб видалити', delTip: 'Видалити репліку з транскрипту', restore: 'Повернути', lineDeleted: 'Репліку видалено: її не буде в транскрипті після дзвінка', backAuto: 'До останньої', shorter: 'Коротше', hide: 'Сховати', pin: 'Закріпити', unpin: 'Відкріпити', edit: 'Виправити', save: 'Зберегти', cancel: 'Скасувати', rateUsed: 'Корисно', ratePartly: 'Ніби ок, але не в тему', rateNot: 'Не корисно', rateWhy: 'Що не так?', rateComment: 'Коментар, якщо хочете (що лишити, що змінити)', rateSave: 'Зберегти', rateSkip: 'Пропустити', rateThanks: 'Оцінено: Pacenote врахує це після дзвінка', reasons: { wrong_fact: 'Хибний факт', late: 'Запізно', too_long: 'Задовго', off_topic: 'Не стосується', not_for_client: 'Не для цього клієнта' },
       unverified: 'Не звірено з документами',
       cardUpdated: 'оновлено', cardUpdatedTip: 'Картку відповіді замінила повніша відповідь',
+      holdWait: 'Це ще не відповідь: відповідь готується',
       next: (t, m) => `${t} за ${m} хв`, notPrepared: 'не підготовлено', ready: 'бриф готовий', preparing: 'готується', prepare: 'Підготувати', open: 'Відкрити',
       ask: 'Запитай про проєкт', help: 'Допоможи',
       card: { rec: 'Запис', help: 'Допоможи', expand: 'Розгорнути у вікно підказок', prev: '‹ Попередня', latest: 'Остання ›', of: (p) => `Підказка ${p.i} з ${p.n}`, fresh: 'нова', problem: 'Проблема із записом', open: 'Відкрити вікно' },
@@ -298,7 +300,8 @@
     if (heroHidden()) return null;   // a click on a row still opens that card big (heroOverride)
     list = list.filter((c) => !c.quiet || c.pinned);   // quiet cards (a commitment said to be done) stay in Earlier
     const pinned = list.find((c) => c.pinned && c.state === 'active'); if (pinned) return pinned;
-    const fresh = list.find((c) => c.state === 'active' && (c.kind === 'answer' || c.kind === 'turn') && Date.now() - c.at < 90000); if (fresh) return fresh;
+    // PB-176: HELP NOW's holding line takes the big place at once, as the answer that replaces it will
+    const fresh = list.find((c) => c.state === 'active' && (c.kind === 'answer' || c.kind === 'turn' || c.kind === 'hold') && Date.now() - c.at < 90000); if (fresh) return fresh;
     const fin = list.find((c) => c.kind === 'finish'); if (fin) return fin;
     // 2026-11-02 (owner): an answer from 14 minutes ago stayed big over newer tips. Your speech stays until "Said it";
     // an answer stays 3 min; then the newest card for 5 min; older ones all go to the list below.
@@ -732,7 +735,7 @@
     if (c) {
       const kl = c.key != null && !c.commit;
       const keyText = kl ? c.key : c.say, qText = c.commit ? t.doneQ : kl ? c.qline : c.question;
-      const detail = c.why && !c.commit ? c.why : kl ? c.line : '';
+      const detail = c.kind === 'hold' ? t.holdWait : c.why && !c.commit ? c.why : kl ? c.line : '';   // PB-176: never reads as the answer
       const qLine = qText || c.meta || (c.who ? t.asked(c.who) : '');
       const len = String(keyText || '').length;
       body = `<div class="tc-tip${len > 150 ? ' xlong' : len > 90 ? ' long' : ''}" aria-live="polite">
@@ -810,6 +813,7 @@
     if (el.dataset.id !== c.id) { el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; }
     el.hidden = false; el.dataset.id = c.id;
     el.classList.toggle('finish', c.kind === 'finish');
+    el.classList.toggle('hold', c.kind === 'hold');      // PB-176: a muted card that never reads as the answer
     // 2026-11-05 (owner): a long phrase gets a smaller font so the card does not fill the window.
     // Theme pass stage 3 (2026-11-19): key / detail / phrase / source. Cards built here (finish, Done?) keep say.
     const kl = c.key != null && !c.commit && c.kind !== 'finish';
@@ -831,7 +835,8 @@
       ${(c.items || []).length && c.kind !== 'finish' && !S.ui.heroMin[c.id] ? itemsHtml(c) : ''}
       ${c.source ? `<div class="src">${ICON.doc}<span>${esc(t.from)} <b>${esc(c.source)}</b></span></div>` : ''}
       ${c.commit ? `<div class="acts">${c.state === 'done' ? `<span class="meta">${esc(t.closed)}</span>` : `<button class="btn1" type="button" data-act="commit-done" data-id="${esc(c.id)}">${esc(t.markDone)}</button>`}
-        <button class="ghost" type="button" data-act="hide" data-id="${esc(c.id)}">${esc(t.hide)}</button></div>` : c.kind === 'finish' ? '' : editing ? `<div class="acts">
+        <button class="ghost" type="button" data-act="hide" data-id="${esc(c.id)}">${esc(t.hide)}</button></div>` : c.kind === 'finish' ? ''
+        : c.kind === 'hold' ? `<div class="hold-wait" role="status">${esc(t.holdWait)}</div>` : editing ? `<div class="acts">
         <button class="btn1" type="button" data-act="edit-save" data-id="${esc(c.id)}">${esc(t.save)}</button>
         <button class="ghost" type="button" data-act="edit-cancel">${esc(t.cancel)}</button></div>` : `<div class="acts">
         <button class="ghost" type="button" data-act="said" data-id="${esc(c.id)}">${esc(t.saidIt)}</button>

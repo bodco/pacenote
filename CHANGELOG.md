@@ -5,6 +5,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **HELP NOW gives you something to say at once (PB-176).** Without a ready answer card the answer still takes 2-3
+  seconds. HELP NOW now shows a short holding line right away, in the call language (English or Ukrainian), that fits
+  the question ("Good question, let me get you the exact figure." for a price, "Good question, let me check the exact
+  timing." for a date, "Good question, let me check that." otherwise). It is picked by rules with no model call, sits
+  in a dashed card labeled "Say while waiting", never says a number, a yes or a no, and the answer replaces it in the
+  same card. No line when the answer card is already there, when this call's last HELP NOW answer came in under a
+  second, when the API limit is reached, or when someone else answers (interview observer or coach, Sales Coach mode);
+  the lines live in `rules/diet.yaml > help_now_hold`.
 - **Answers to questions come sooner (PB-174).** A question or request to you that only the call picture catches (said
   in the third person, or with no "you" in it) waited for two things. First, the whole picture: on a sales call the
   picture goes on with actions, decisions and deal fields after the asks. The answer tip now starts as soon as the
