@@ -32,8 +32,12 @@ public enum AIChain {
     /// (job `evidence`, flag `evidence_store`) runs on any AI, including the model on this Mac.
     public static let evidenceJob = "evidence"
 
+    /// PB-15 A6 (Decision 7 (b)): call analysis is refused on the model on this Mac until the quality replay passes for
+    /// a local model (CallAnalysisRoute).
+    public static let noLocalJobs: Set<String> = ["tips", "call_analysis"]
+
     public static func allowed(_ route: String, job: String) -> Bool {
-        defaultOrder.contains(route) && (job != "tips" || route != "local")
+        defaultOrder.contains(route) && (!noLocalJobs.contains(job) || route != "local")
     }
 
     /// The order a job tries its AIs: the chosen one first (even when it is not connected: the caller says why it

@@ -1,0 +1,693 @@
+{
+ "about": "PB-15 A3 (spec 5.1 step 5, 4.3, 9): the evidence validator and the retry-once rule. Run by CoreChecks callAnalysisEvidencePB15 / callAnalysisMalformedPB15 and pytest test_call_analysis_evidence_pb15. Expected values are written from the spec rules, not produced by the code.",
+ "duration_s": 1800,
+ "own_lines": 40,
+ "transcript": [
+  {
+   "t": "00:00:05",
+   "text": "Hi Mike, thanks for joining. The goal today is to agree on the launch date."
+  },
+  {
+   "t": "00:00:20",
+   "text": "Sure. I think   we should   ship on March 3rd."
+  },
+  {
+   "t": "00:01:10",
+   "text": "Okay, so the decision is: we launch on March 3rd!"
+  },
+  {
+   "t": "00:02:00",
+   "text": "Who owns the release notes?"
+  },
+  {
+   "t": "00:02:15",
+   "text": "Я візьму нотатки до релізу, до п’ятниці."
+  },
+  {
+   "t": "00:03:00",
+   "text": "Budget is up 15% this quarter."
+  },
+  {
+   "t": "00:04:00",
+   "text": "Let me recap: launch March 3rd, notes by Friday."
+  },
+  {
+   "t": "00:05:00",
+   "text": "We will review the open questions next week and I will send the full list to everyone on the team after this call today."
+  }
+ ],
+ "criteria": [
+  {
+   "key": "goal",
+   "weight": 2,
+   "na_allowed": false
+  },
+  {
+   "key": "agenda",
+   "weight": 1,
+   "na_allowed": true
+  },
+  {
+   "key": "heard",
+   "weight": 2,
+   "na_allowed": false
+  },
+  {
+   "key": "decisions",
+   "weight": 3,
+   "na_allowed": false
+  },
+  {
+   "key": "tasks",
+   "weight": 3,
+   "na_allowed": false
+  },
+  {
+   "key": "open_questions",
+   "weight": 1,
+   "na_allowed": true
+  },
+  {
+   "key": "recap",
+   "weight": 2,
+   "na_allowed": false
+  },
+  {
+   "key": "off_topic",
+   "weight": 0,
+   "na_allowed": false
+  }
+ ],
+ "roles": {
+  "Emily": "the client",
+  "Mike": "the manager"
+ },
+ "cases": [
+  {
+   "name": "found, invented, lowered, na, unknown and extra keys",
+   "answer": "{\"state\": \"scored\", \"score\": 99, \"summary\": \"Launch date agreed.\\nNotes owner set.\", \"went_well\": [\"goal\", \"decisions\", \"made_up\"], \"next_time\": [\"tasks\", \"recap\", \"heard\"], \"criteria\": [{\"criterion\": \"goal\", \"level\": 2, \"weight\": 3, \"explanation\": \"Stated at the start.\", \"evidence\": [{\"quote\": \"THE GOAL today is to agree on the LAUNCH date\", \"t\": \"00:09:99\"}], \"better\": \"Say it earlier.\"}, {\"criterion\": \"agenda\", \"level\": \"na\", \"explanation\": \"Short call.\", \"evidence\": [], \"better\": \"Share an agenda.\"}, {\"criterion\": \"heard\", \"level\": 1, \"explanation\": \"Mostly.\", \"evidence\": [{\"quote\": \"we should ship on march 3rd\", \"t\": \"\"}], \"better\": \"Ask the quiet people.\"}, {\"criterion\": \"heard\", \"level\": 2, \"explanation\": \"Second entry, ignored.\", \"evidence\": [], \"better\": \"\"}, {\"criterion\": \"decisions\", \"level\": 2, \"explanation\": \"Clear decision.\", \"evidence\": [{\"quote\": \"We will launch in April.\", \"t\": \"00:01:10\"}, {\"quote\": \"aunch on march\", \"t\": \"00:01:10\"}], \"better\": \"Say the decision out loud: we launch on March 3rd.\"}, {\"criterion\": \"tasks\", \"level\": 1, \"explanation\": \"Owner, no date.\", \"evidence\": [{\"quote\": \"я візьму нотатки до релізу до п'ятниці\", \"t\": \"00:02:15\"}], \"better\": \"Ask who and by when.\"}, {\"criterion\": \"recap\", \"level\": \"na\", \"explanation\": \"No recap needed.\", \"evidence\": [], \"better\": \"Recap at the end.\"}, {\"criterion\": \"off_topic\", \"level\": 0, \"evidence\": [], \"better\": \"\"}, {\"criterion\": \"made_up\", \"level\": 2, \"explanation\": \"Unknown key.\", \"evidence\": [], \"better\": \"\"}]}",
+   "expect": {
+    "criteria": [
+     {
+      "criterion": "goal",
+      "level": 2,
+      "code": "",
+      "explanation": "Stated at the start.",
+      "evidence": [
+       {
+        "quote": "THE GOAL today is to agree on the LAUNCH date",
+        "t": "00:00:05"
+       }
+      ],
+      "better": ""
+     },
+     {
+      "criterion": "agenda",
+      "level": "na",
+      "code": "",
+      "explanation": "Short call.",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "heard",
+      "level": 1,
+      "code": "",
+      "explanation": "Mostly.",
+      "evidence": [
+       {
+        "quote": "we should ship on march 3rd",
+        "t": "00:00:20"
+       }
+      ],
+      "better": "Ask the quiet people."
+     },
+     {
+      "criterion": "decisions",
+      "level": "not_observed",
+      "code": "no_evidence",
+      "explanation": "Clear decision.",
+      "evidence": [],
+      "better": "Say the decision out loud: we launch on March 3rd."
+     },
+     {
+      "criterion": "tasks",
+      "level": 1,
+      "code": "",
+      "explanation": "Owner, no date.",
+      "evidence": [
+       {
+        "quote": "я візьму нотатки до релізу до п'ятниці",
+        "t": "00:02:15"
+       }
+      ],
+      "better": "Ask who and by when."
+     },
+     {
+      "criterion": "open_questions",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "recap",
+      "level": "not_observed",
+      "code": "na_not_allowed",
+      "explanation": "No recap needed.",
+      "evidence": [],
+      "better": "Recap at the end."
+     },
+     {
+      "criterion": "off_topic",
+      "level": 0,
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     }
+    ],
+    "summary": "Launch date agreed. Notes owner set.",
+    "went_well": [
+     "goal"
+    ],
+    "next_time": [
+     "tasks",
+     "recap"
+    ],
+    "state": "scored",
+    "score": 35
+   }
+  },
+  {
+   "name": "cuts, names, level 0 without a quote, odd values, a hard flag",
+   "answer": "{\"summary\": \"abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc \", \"went_well\": \"goal\", \"criteria\": [{\"criterion\": \"goal\", \"level\": 0, \"explanation\": \"One. Two! Three? Four.\", \"evidence\": [], \"better\": \"Open with the goal, Emily.\"}, {\"criterion\": \"agenda\", \"level\": \"not_observed\",\"explanation\": 5, \"evidence\": \"none\", \"better\": null}, {\"criterion\": \"heard\", \"level\": 1, \"explanation\": \"тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест \", \"evidence\": [{\"quote\": \"budget is up 15 % this quarter\", \"t\": \"00:00:00\"}], \"better\": \"Ask Mike, then ask emily and Emilyanne.\"}, {\"criterion\": \"decisions\", \"level\": 2, \"explanation\": \"Said twice.\", \"evidence\": [{\"quote\": \"decision is we launch on march 3rd\"}, {\"quote\": \"?!\"}, {\"quote\": \"Decision is: we launch on March 3rd\"}, {\"quote\": \"let me recap launch march 3rd\"}, {\"quote\": \"we launch on March 3rd\"}], \"better\": \"Keep it.\"}, {\"criterion\": \"tasks\", \"level\": 1, \"explanation\": \"Partly.\", \"evidence\": [{\"quote\": \"Who owns the release notes\", \"t\": \"x\"}, 7], \"better\": \"w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30\"}, {\"criterion\": \"open_questions\", \"level\": 2, \"explanation\": \"Parked.\", \"evidence\": [{\"quote\": \"We will review the open questions next week and I will send the full list to everyone on the team after this call today.\"}], \"better\": \"Fine.\"}, {\"criterion\": \"off_topic\", \"level\": 2, \"explanation\": \"Flag.\", \"evidence\": [{\"quote\": \"what is your age\"}], \"better\": \"Do not ask that.\"}, {\"criterion\": \"recap\", \"level\": \"not_observed\"}]}",
+   "expect": {
+    "criteria": [
+     {
+      "criterion": "goal",
+      "level": 0,
+      "code": "",
+      "explanation": "One. Two! Three?",
+      "evidence": [],
+      "better": "Open with the goal, the client."
+     },
+     {
+      "criterion": "agenda",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "heard",
+      "level": 1,
+      "code": "",
+      "explanation": "тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест",
+      "evidence": [
+       {
+        "quote": "budget is up 15 % this quarter",
+        "t": "00:03:00"
+       }
+      ],
+      "better": "Ask Mike, then ask the client and Emilyanne."
+     },
+     {
+      "criterion": "decisions",
+      "level": 2,
+      "code": "",
+      "explanation": "Said twice.",
+      "evidence": [
+       {
+        "quote": "decision is we launch on march 3rd",
+        "t": "00:01:10"
+       },
+       {
+        "quote": "let me recap launch march 3rd",
+        "t": "00:04:00"
+       }
+      ],
+      "better": ""
+     },
+     {
+      "criterion": "tasks",
+      "level": 1,
+      "code": "",
+      "explanation": "Partly.",
+      "evidence": [
+       {
+        "quote": "Who owns the release notes",
+        "t": "00:02:00"
+       }
+      ],
+      "better": "w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25"
+     },
+     {
+      "criterion": "open_questions",
+      "level": 2,
+      "code": "",
+      "explanation": "Parked.",
+      "evidence": [
+       {
+        "quote": "We will review the open questions next week and I will send the full list to everyone on the team",
+        "t": "00:05:00"
+       }
+      ],
+      "better": ""
+     },
+     {
+      "criterion": "recap",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "off_topic",
+      "level": "not_observed",
+      "code": "no_evidence",
+      "explanation": "Flag.",
+      "evidence": [],
+      "better": "Do not ask that."
+     }
+    ],
+    "summary": "abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc",
+    "went_well": [],
+    "next_time": [],
+    "state": "scored",
+    "score": 46
+   }
+  },
+  {
+   "name": "one confirmed criterion, the rest missing",
+   "answer": "{\"criteria\": [{\"criterion\": \"decisions\", \"level\": 2, \"evidence\": [{\"quote\": \"the decision is we launch on march 3rd\"}]}]}",
+   "expect": {
+    "criteria": [
+     {
+      "criterion": "goal",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "agenda",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "heard",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "decisions",
+      "level": 2,
+      "code": "",
+      "explanation": "",
+      "evidence": [
+       {
+        "quote": "the decision is we launch on march 3rd",
+        "t": "00:01:10"
+       }
+      ],
+      "better": ""
+     },
+     {
+      "criterion": "tasks",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "open_questions",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "recap",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "off_topic",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     }
+    ],
+    "summary": "",
+    "went_well": [],
+    "next_time": [],
+    "state": "thin_evidence",
+    "score": null
+   }
+  },
+  {
+   "name": "a quote or better joined with hyphens, slashes or dots counts its normalized words: a word over the cap is dropped, the words before it stay",
+   "answer": "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 1, \"explanation\": \"Joined.\", \"evidence\": [{\"quote\": \"We-will-review-the-open-questions-next-week-and-I-will-send-the-full-list-to-everyone-on-the-team-after-this-call-today.\"}], \"better\": \"Say the goal first: w1-w2-w3-w4-w5-w6-w7-w8-w9-w10-w11-w12-w13-w14-w15-w16-w17-w18-w19-w20-w21-w22-w23-w24-w25-w26-w27-w28-w29-w30\"}, {\"criterion\": \"heard\", \"level\": 0, \"explanation\": \"Missed.\", \"evidence\": []}, {\"criterion\": \"decisions\", \"level\": 2, \"explanation\": \"Joined.\", \"evidence\": [{\"quote\": \"We/will/review/the/open/questions/next/week/and/I/will/send/the/full/list/to/everyone/on/the/team/after/this/call/today.\"}]}, {\"criterion\": \"tasks\", \"level\": 1, \"explanation\": \"Joined.\", \"evidence\": [{\"quote\": \"We.will.review.the.open.questions.next.week.and.I.will.send.the.full.list.to.everyone.on.the.team.after.this.call.today.\"}]}, {\"criterion\": \"open_questions\", \"level\": 2, \"explanation\": \"Cut.\", \"evidence\": [{\"quote\": \"We will review the open questions next week and I/will/send/the/full/list/to/everyone/on/the/team/after/this/call/today.\"}]}, {\"criterion\": \"recap\", \"level\": 2, \"explanation\": \"Short.\", \"evidence\": [{\"quote\": \"Let me recap: launch March-3rd, notes by Friday.\"}]}]}",
+   "expect": {
+    "criteria": [
+     {
+      "criterion": "goal",
+      "level": "not_observed",
+      "code": "no_evidence",
+      "explanation": "Joined.",
+      "evidence": [],
+      "better": "Say the goal first:"
+     },
+     {
+      "criterion": "agenda",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "heard",
+      "level": 0,
+      "code": "",
+      "explanation": "Missed.",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "decisions",
+      "level": "not_observed",
+      "code": "no_evidence",
+      "explanation": "Joined.",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "tasks",
+      "level": "not_observed",
+      "code": "no_evidence",
+      "explanation": "Joined.",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "open_questions",
+      "level": 2,
+      "code": "",
+      "explanation": "Cut.",
+      "evidence": [
+       {
+        "quote": "We will review the open questions next week and",
+        "t": "00:05:00"
+       }
+      ],
+      "better": ""
+     },
+     {
+      "criterion": "recap",
+      "level": 2,
+      "code": "",
+      "explanation": "Short.",
+      "evidence": [
+       {
+        "quote": "Let me recap: launch March-3rd, notes by Friday.",
+        "t": "00:04:00"
+       }
+      ],
+      "better": ""
+     },
+     {
+      "criterion": "off_topic",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     }
+    ],
+    "summary": "",
+    "went_well": [],
+    "next_time": [],
+    "state": "thin_evidence",
+    "score": null
+   }
+  }
+ ],
+ "malformed": [
+  {
+   "name": "valid at once: one request",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 1,
+    "goal": 0
+   }
+  },
+  {
+   "name": "not JSON, then valid: retried once, the second answer only",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 2, \"evidence\": [{\"quote\": \"the goal today\"",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "text around the JSON is not extracted",
+   "answers": [
+    "Here is the analysis: {\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "one surrounding code fence is accepted",
+   "answers": [
+    "```json\n{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}\n```"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 1,
+    "goal": 0
+   }
+  },
+  {
+   "name": "twice not JSON: failed",
+   "answers": [
+    "not json",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 2, \"evidence\": [{\"quote\": \"the goal today\"",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": false,
+    "attempts": 2,
+    "code": "invalid_answer"
+   }
+  },
+  {
+   "name": "top level not an object, then criteria not a list",
+   "answers": [
+    "[1, 2]",
+    "{\"criteria\": {}}"
+   ],
+   "expect": {
+    "ok": false,
+    "attempts": 2,
+    "code": "invalid_answer"
+   }
+  },
+  {
+   "name": "no known criterion key, then no criteria",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"made_up\", \"level\": 2}]}",
+    "{\"summary\": \"x\"}"
+   ],
+   "expect": {
+    "ok": false,
+    "attempts": 2,
+    "code": "invalid_answer"
+   }
+  },
+  {
+   "name": "NaN is not JSON",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": NaN}]}",
+    "  "
+   ],
+   "expect": {
+    "ok": false,
+    "attempts": 2,
+    "code": "invalid_answer"
+   }
+  },
+  {
+   "name": "a JSON string at the top level",
+   "answers": [
+    "\"goal\"",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 1}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": "not_observed"
+   }
+  },
+  {
+   "name": "all levels as strings with found quotes: retried, the second answer only",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"agenda\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"heard\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"decisions\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"tasks\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"open_questions\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"recap\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"off_topic\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 2, \"evidence\": [{\"quote\": \"the goal today\"}]}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 2
+   }
+  },
+  {
+   "name": "level true: retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": true}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "level 5: retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 5}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "level null: retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": null}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "level missing: retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"explanation\": \"No level.\"}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "level a decimal: retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 1.5}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "level an unknown string: retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": \"N/A\"}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "one bad level among valid criteria: the whole answer is retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 2, \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"agenda\", \"level\": \"1\"}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "a bad level twice: failed",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": null}]}"
+   ],
+   "expect": {
+    "ok": false,
+    "attempts": 2,
+    "code": "invalid_answer"
+   }
+  },
+  {
+   "name": "a bad level on an unknown key or an ignored duplicate is dropped with it: one request",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 2, \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"goal\", \"level\": \"2\"}, {\"criterion\": \"made_up\", \"level\": \"x\"}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 1,
+    "goal": 2
+   }
+  },
+  {
+   "name": "explicit not_observed and na are schema levels: one request",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": \"not_observed\"}, {\"criterion\": \"agenda\", \"level\": \"na\"}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 1,
+    "goal": "not_observed"
+   }
+  }
+ ]
+}

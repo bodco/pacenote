@@ -319,6 +319,8 @@ extension CallEngine {
             var e = loadRebuilds(); e[file] = nil; saveRebuilds(e)
             Self.rebuildsRunning.remove(file)
             AppLog.app("continue: rebuild done call=\(AppLog.stem(file))")
+            // PB-15 A7: the whole continued call is analyzed again (its first part may have a run already)
+            CallAnalysisService.shared.afterCall(file: file, apiAllowed: call.apiAllowed, wholeCall: true)
             return
         }
         let next: @MainActor () -> Void = { [weak self] in

@@ -357,3 +357,9 @@ items:
     title_uk: "Локальна копія Notion усередині Pacenote"
     body_en: "Pacenote keeps it up to date by itself every 2 hours. Settings > Integrations > Notion."
     body_uk: "Pacenote сам оновлює її кожні 2 години. Налаштування > Інтеграції > Notion."
+  - id: call_analysis
+    version: 0.29.0
+    title_en: "Call analysis against a standard"
+    title_uk: "Аналіз дзвінка за стандартом"
+    body_en: "The Analysis tab of a call shows each criterion of your kind of work with quotes and a phrase you could say. The analysis runs on your own AI and only you see it. Settings > AI > After the call."
+    body_uk: "Вкладка Аналіз дзвінка показує кожен критерій вашого типу роботи з цитатами і фразою, яку можна сказати. Аналіз працює на вашому власному AI, і бачите його лише ви. Налаштування > AI > Після дзвінка."

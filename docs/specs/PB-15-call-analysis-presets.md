@@ -460,6 +460,23 @@ each organization project (the `project` rule below; the org project gets a `tea
 policy epoch (6.5). The app caches it with the rest of `/v1/me`, so an offline Mac uses the last known values. The call belongs to the
 organization its sync goes to (the project's `homeOrg`, else the default organization).
 
+The resolution fields of the block (A5 reads them; S2 sends them; `policy`, `evidence_since` and the epoch come with
+A13):
+
+```json
+"analysis": {"preset": {"key": "support", "source": "team"},
+             "teams": [{"id": "t1", "team_type": "support"}],
+             "projects": [{"id": "op1", "team_type": "sales"}]}
+```
+
+`preset` is the person's resolved preset and its source (rules 2 to 4), `teams` the team type of each of the person's
+teams, `projects` the team type of each organization project that has one. The app takes `preset` only with a source
+of rules 2 to 4 and a key of `rules/call-analysis.yaml`, else rule 6, and takes from `teams` only what agrees with the
+source (none with `org_default_no_team`, only the resolved preset with `team`). With no account known on the Mac
+(signed out, `/v1/me` never fetched), the call's organization id is taken by the same order as its sync (the stored
+one, else the personal space for a call synced before 0.17.0, else the project's `homeOrg`); any non-empty id is
+treated as rule 6, since a personal and a team organization cannot be told apart there.
+
 Resolution for one call, first match wins, the source stored on the run as `preset_source`:
 
 | Order | Rule | `preset_source` |
