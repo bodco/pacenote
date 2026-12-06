@@ -182,6 +182,21 @@ def test_paid_probe_that_fails_is_recorded(tmp_path):
         ("api", "probe", "out", "credit", True), ("local", "answer", "answered", None, False)]
 
 
+def test_a_later_route_out_and_due_gets_the_real_request_not_a_probe(tmp_path):
+    """Only the chosen route is ever probed (_recheck). A later route of the order that is out with its check due gets
+    the ask's real request directly (_try_now), so it is an `answer` entry: the gate (T9) must judge it as an answer
+    call (spec 5.3 findings, row (d) of the gate test)."""
+    st = RouteState(str(tmp_path / "ai-routes.json"))
+    st.mark_down("code", "limit")                                    # chosen, out, check not due yet
+    _down(tmp_path, "api", "credit")                                 # later, out, check due
+    code, api = Leg(), Leg(text="Ask Mike about the pilot.")
+    rp, rec = asker(tmp_path, "code", {"code": code, "api": api}, ["code", "api"])
+    c = complete(rp)
+    assert c.route == "api" and code.calls == 0 and api.calls == 1
+    assert [(a["route"], a["kind"], a["result"], a["paid"]) for a in rec.attempts] == [
+        ("api", "answer", "answered", True)]
+
+
 def test_a_route_without_a_leg_is_not_an_attempt(tmp_path):
     """A chosen route with no leg is skipped by _pick_chain while another route is usable: no call, no entry, no mark
     and no switch line (spec 5.3 findings)."""
