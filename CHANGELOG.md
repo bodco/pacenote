@@ -9,7 +9,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   twice within 3 minutes, 78 s of AI time each, for one calendar event with nothing changed. A plain Prepare now
   compares what the AI would read (every source's text, the context, preset, blocks, method, AI and model, the day)
   with the last build of that call; when it is the same, the built sheet is used: no AI call and no cost. Measured on
-  the test model: 2 AI calls before, 1 after; the second request took 571 ms (sources are still read to compare).
+  an instant test model: 2 AI calls before, 1 after (first build 135 ms, second request 216 ms, sources are still
+  read to compare); the AI time of the build (78 s in the tester's call) is not spent a second time.
   Any change builds again, as do Refresh, Prepare again during the call and a build with a failed pass or a switched
   AI. The second Prepare of one event also no longer counts the call's own sheet as an earlier call (a sales intro
   no longer turns into a repeat call). A reused sheet keeps its prepared time and usage numbers and is not counted as
