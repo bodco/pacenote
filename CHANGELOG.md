@@ -70,6 +70,32 @@ Pacenote. Earlier versions are described in the commit messages and in
   (source titles stay as they are); on an answer card a bullet wholly in the other language is not shown (a bullet
   with English terms stays, other cards keep their bullets); and the question on the card is quoted as it was said,
   not as the model translated it, the question itself when the line is long. Tips in English stay English.
+- **Call analysis on the call page (PB-15).** A call with an analysis gets an **Analysis** tab: the standard it was
+  analyzed against and where it came from, the percent of the standard (or why there is none: too little of the call,
+  too little evidence, no criterion applied), one row per criterion with its level mark and a one-line explanation, and
+  a click on a row opens the quotes (their times open the transcript there) and a "You could say" phrase to copy. Below
+  are what went well and what to say differently next time, and the line "Only you see this analysis". While the
+  analysis runs, or when it could not run (no AI connected, a project that keeps call text on this Mac, the AI's
+  error), the tab says so. Texts in English and Ukrainian. Tests: CoreChecks `callAnalysisSectionPB15`.
+
+- **Analyse a call again, switch between runs, delete an analysis (PB-15).** The Analysis tab has **Analyse again
+  with...** (**Analyse with...** before the first run): the presets of your teams come first, the call's current
+  standard is marked with where it came from, and every other standard is labelled "For me only". With two runs or
+  more, **Analyses of this call** switches between them (up to 5 are kept). **Delete analysis** removes every run of
+  the call from this Mac after a confirmation; the call itself stays. Both wait while a run of the call is going. The
+  first time an analysis appears where it runs on its own, a note says it sends the transcript to your own AI, about
+  one request per call. Settings > AI > After the call has the switch **Analyze each call after it ends**. The tab now
+  also shows on a call without an analysis, so you can start one. Texts in English and Ukrainian. Tests: CoreChecks
+  `callAnalysisAgainPB15`.
+
+- **Call analysis in the guide, the principle amended, What's new (PB-15).** The user guide has a new section 14.1z17
+  in English and Ukrainian: the six standards, what the Analysis tab shows, how quotes are checked and the percent is
+  computed, when the analysis runs and on which AI, projects that keep call text on this Mac, and that in this release
+  only you see it and nothing of it goes to Pacenote's server. The 0.8.7 principle "never score people" now reads:
+  tips never score people; the call analysis scores a call against a standard, after the call and never during it.
+  The guide says plainly that the analysis runs after each call by itself for members of an organization (off in a
+  personal space until turned on), about one request per call to your own AI. What's new has a note about the
+  Analysis tab. Tests: `spikes/m0/tests/test_docs_call_analysis_pb15.py`.
 
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand

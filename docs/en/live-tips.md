@@ -2126,6 +2126,8 @@ A questioning method suggests
 the next question of its sequence. Challenger tracks your own moves: a step counts as done when you made it and the
 client reacted, and the tip says "Not done yet: Teach"; it is never a score of the seller.
 
+**The principle, amended with call analysis (PB-15).** 0.8.7 said Pacenote never scores people. It now reads: Tips never score people; the call analysis scores a call against a standard, after the call and never during it. The score belongs to the call and the standard, not to the person. In this release only you see the analysis of your own calls, and you can turn the automatic run off (section 14.1z17).
+
 During the call the Deal tab shows each criterion as unknown, partly or known with what was said; a click changes
 the state. For every method except Essentials a chip like "BANT 2/4" sits in the header. Sales tips: objection, qualify,
 pain, next step (5 minutes before the end without a dated step), competitor, buying signal, stakeholder, price limit.
@@ -4450,6 +4452,52 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   old and the new text). Product analytics get only the event `prompt_additions` with the prompt and whether it now
   has additions, never the text. The additions themselves are in `state/prompt-additions.json`.
   Neither file goes into Help > Export diagnostics.
+
+### 14.1z17 Call analysis against a standard (beta)
+
+- **What it is.** After a call Pacenote reads its transcript against a standard for your kind of work and shows the
+  result on the call page, in the **Analysis** tab. There are six standards: Regular, Sales, Project and Product,
+  Customer success / Account management, Recruiting, Support. Each is a list of criteria with a weight of 1 to 3,
+  kept as data in `rules/call-analysis.yaml`. Sales takes the criteria of the call's method from `rules/sales.yaml`
+  and adds its own.
+- **What the tab shows.** The standard ("Standard: Support") and where it came from, then the percent of the
+  standard, or why there is none: too little of the call (under 3 minutes, or under 10 lines of your own speech), too
+  little evidence (under half of what applied left a trace in the call), or no criterion applied. One row per
+  criterion with its level (met, partly, not met), "Not observed" when it applied but nothing in the call shows it,
+  "Did not apply" only where the standard allows it (for example "Objections answered" when the client raised none).
+  A click on a row opens the quotes with their times (a time opens the transcript there) and "You could say", a
+  phrase to copy. Below are "What went well" and "Say differently next time", two lines each.
+- **How it is checked.** Every quote the AI gives is searched in your transcript; a quote that is not there is
+  dropped, and a criterion without a found quote cannot be met or partly met. The time comes from the transcript
+  line, not from the AI. The percent is computed by Pacenote from the levels and the weights, never taken from the
+  AI: "Not observed" counts 0 and stays in the count, "Did not apply" leaves it.
+- **Whose call it is.** The analysis is of the person who recorded the call, against the standard. The other side's
+  words are evidence, never judged. A hard flag (in Recruiting, a question that is unlawful or off-topic) shows only
+  to you as a note on that criterion: "Only you see this note. It is never scored or shared."
+- **When it runs.** After the call notes are written, never holding them up, on your own After the call AI and the
+  switching order you set in Settings > AI. The switch is Settings > AI > After the call > **Analyze each call after
+  it ends**: on by default when you are a member of an organization, off in a personal space until you turn it on.
+  With it off, start one from the call's Analysis tab with **Analyse with...**. The first automatic run shows a note
+  once: it sends the transcript to your own AI, about one request per call. A long call is cut to about 24,000
+  characters (the start, the end and the lines around decisions and tasks). On API keys the job has a monthly cap of
+  its own (now $2); a rejected key or no credit ends the run at once with the AI's own words.
+- **Projects that keep call text on this Mac.** When a project's AI permission is off, no cloud AI is asked, also not
+  when automatic switching would fall to one. A model on this Mac is not used for analysis until it passes the
+  quality replay, so the tab says "This project keeps call text on this Mac. Analysis needs an AI that runs here, and
+  none is ready." With no AI connected it says "Connect an AI to analyze this call."
+- **Which standard.** The type of your team and of an organization project are set on Pacenote's server, which sends
+  them in a later release (with the lead's view). Until then a call is analyzed against Regular; pick another standard
+  with **Analyse again with...**.
+- **Analyse again, runs, delete.** **Analyse again with...** lists the six standards: your teams' first, the call's
+  current one marked with where it came from, and every other one labelled "For me only". Each run is one more
+  request to your AI. With two runs or more, **Analyses of this call** switches between them (up to 5 are kept).
+  **Delete analysis** removes every run of the call from this Mac after a confirmation; the call itself stays.
+- **Who sees it.** "Only you see this analysis." In this release nothing of the analysis goes to Pacenote's server:
+  the transcript goes only to your own AI, as for the call notes, and the runs stay on this Mac in the call's
+  `.work/` folder (`<call>.analysis.json`). The lead's view of a team's analyses comes in a later release, off for
+  every organization until an owner, admin or C-level turns it on; this section will then say what it shows.
+- **Quality.** The analysis is checked against a human-written key on 12 synthetic calls before release:
+  docs/en/bench/call-analysis-replay.md.
 
 ### 14.2 After the call: the meeting page in Notion
 

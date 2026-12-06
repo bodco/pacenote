@@ -1,0 +1,155 @@
+{
+ "_about": "PB-15 A2 (spec docs/specs/PB-15-call-analysis-presets.md, 4.1): the run's state and score from the levels and weights. Both implementations read this table: spikes/m0/livetips_m0/call_analysis.py (run_score; pytest test_call_analysis_pb15.py) and LiveTipsCore/CallAnalysis.swift (CoreChecks callAnalysisScorePB15). Weights are Regular's from rules/call-analysis.yaml: goal 2, agenda 1, everyone_heard 2, decisions 3, tasks 3, open_questions 1, recap 2. A = applicable weight (not na), O = observed weight (levels 0, 1, 2), P = sum of level x weight. Order: too_short (under 180 s or under 10 own lines), no_applicable (A = 0), thin_evidence (O under 50% of A), scored = round half up of 100 x P / (2 x A). A weight 0 (hard flag) is never scored. Change the rule, both implementations and this table together.",
+ "cases": [
+  {
+   "name": "4.1 example 1: two na, one not_observed, 50%",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": 2}, {"criterion": "agenda", "weight": 1, "level": "na"},
+    {"criterion": "everyone_heard", "weight": 2, "level": 1}, {"criterion": "decisions", "weight": 3, "level": 2},
+    {"criterion": "tasks", "weight": 3, "level": 0}, {"criterion": "open_questions", "weight": 1, "level": "na"},
+    {"criterion": "recap", "weight": 2, "level": "not_observed"}]},
+   "expect": {"state": "scored", "score": 50, "applicable": 12, "observed": 10, "points": 12}
+  },
+  {
+   "name": "4.1 example 2: one confirmed criterion, six not_observed, thin_evidence (not 100%, not 21%)",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": "not_observed"}, {"criterion": "agenda", "weight": 1, "level": "not_observed"},
+    {"criterion": "everyone_heard", "weight": 2, "level": "not_observed"}, {"criterion": "decisions", "weight": 3, "level": 2},
+    {"criterion": "tasks", "weight": 3, "level": "not_observed"}, {"criterion": "open_questions", "weight": 1, "level": "not_observed"},
+    {"criterion": "recap", "weight": 2, "level": "not_observed"}]},
+   "expect": {"state": "thin_evidence", "score": null, "applicable": 14, "observed": 3, "points": 6}
+  },
+  {
+   "name": "4.1 example 3: every criterion na, no_applicable, no division",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": "na"}, {"criterion": "agenda", "weight": 1, "level": "na"},
+    {"criterion": "everyone_heard", "weight": 2, "level": "na"}, {"criterion": "decisions", "weight": 3, "level": "na"},
+    {"criterion": "tasks", "weight": 3, "level": "na"}, {"criterion": "open_questions", "weight": 1, "level": "na"},
+    {"criterion": "recap", "weight": 2, "level": "na"}]},
+   "expect": {"state": "no_applicable", "score": null, "applicable": 0, "observed": 0, "points": 0}
+  },
+  {
+   "name": "4.1 example 4: all seven observed, 26 / 28 = 93%",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": 2}, {"criterion": "agenda", "weight": 1, "level": 1},
+    {"criterion": "everyone_heard", "weight": 2, "level": 2}, {"criterion": "decisions", "weight": 3, "level": 2},
+    {"criterion": "tasks", "weight": 3, "level": 2}, {"criterion": "open_questions", "weight": 1, "level": 1},
+    {"criterion": "recap", "weight": 2, "level": 2}]},
+   "expect": {"state": "scored", "score": 93, "applicable": 14, "observed": 14, "points": 26}
+  },
+  {
+   "name": "not_observed counts 0 and stays in the denominator (71%, not 100%)",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": 2}, {"criterion": "agenda", "weight": 1, "level": "na"},
+    {"criterion": "everyone_heard", "weight": 2, "level": "na"}, {"criterion": "decisions", "weight": 3, "level": 2},
+    {"criterion": "tasks", "weight": 3, "level": "na"}, {"criterion": "open_questions", "weight": 1, "level": "na"},
+    {"criterion": "recap", "weight": 2, "level": "not_observed"}]},
+   "expect": {"state": "scored", "score": 71, "applicable": 7, "observed": 5, "points": 10}
+  },
+  {
+   "name": "na is out of the denominator (100%)",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": 2}, {"criterion": "agenda", "weight": 1, "level": "na"},
+    {"criterion": "everyone_heard", "weight": 2, "level": "na"}, {"criterion": "decisions", "weight": 3, "level": 2},
+    {"criterion": "tasks", "weight": 3, "level": "na"}, {"criterion": "open_questions", "weight": 1, "level": "na"},
+    {"criterion": "recap", "weight": 2, "level": "na"}]},
+   "expect": {"state": "scored", "score": 100, "applicable": 5, "observed": 5, "points": 10}
+  },
+  {
+   "name": "the 50% edge exactly: O = 7 of A = 14 is scored",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": "not_observed"}, {"criterion": "agenda", "weight": 1, "level": 2},
+    {"criterion": "everyone_heard", "weight": 2, "level": "not_observed"}, {"criterion": "decisions", "weight": 3, "level": 2},
+    {"criterion": "tasks", "weight": 3, "level": 2}, {"criterion": "open_questions", "weight": 1, "level": "not_observed"},
+    {"criterion": "recap", "weight": 2, "level": "not_observed"}]},
+   "expect": {"state": "scored", "score": 50, "applicable": 14, "observed": 7, "points": 14}
+  },
+  {
+   "name": "one weight under the 50% edge: O = 6 of A = 14 is thin_evidence",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": "not_observed"}, {"criterion": "agenda", "weight": 1, "level": "not_observed"},
+    {"criterion": "everyone_heard", "weight": 2, "level": "not_observed"}, {"criterion": "decisions", "weight": 3, "level": 2},
+    {"criterion": "tasks", "weight": 3, "level": 2}, {"criterion": "open_questions", "weight": 1, "level": "not_observed"},
+    {"criterion": "recap", "weight": 2, "level": "not_observed"}]},
+   "expect": {"state": "thin_evidence", "score": null, "applicable": 14, "observed": 6, "points": 12}
+  },
+  {
+   "name": "applicable but nothing observed: thin_evidence, not a 0% score",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": "not_observed"}, {"criterion": "agenda", "weight": 1, "level": "na"},
+    {"criterion": "decisions", "weight": 3, "level": "not_observed"}]},
+   "expect": {"state": "thin_evidence", "score": null, "applicable": 5, "observed": 0, "points": 0}
+  },
+  {
+   "name": "every applicable criterion judged 0: scored 0%, a number and not none",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": 0}, {"criterion": "agenda", "weight": 1, "level": "na"},
+    {"criterion": "decisions", "weight": 3, "level": 0}]},
+   "expect": {"state": "scored", "score": 0, "applicable": 5, "observed": 5, "points": 0}
+  },
+  {
+   "name": "too_short: 179 seconds (example 4's levels)",
+   "input": {"duration_s": 179, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": 2}, {"criterion": "agenda", "weight": 1, "level": 1},
+    {"criterion": "everyone_heard", "weight": 2, "level": 2}, {"criterion": "decisions", "weight": 3, "level": 2},
+    {"criterion": "tasks", "weight": 3, "level": 2}, {"criterion": "open_questions", "weight": 1, "level": 1},
+    {"criterion": "recap", "weight": 2, "level": 2}]},
+   "expect": {"state": "too_short", "score": null, "applicable": 14, "observed": 14, "points": 26}
+  },
+  {
+   "name": "too_short: 9 lines of the person's own speech",
+   "input": {"duration_s": 1800, "own_lines": 9, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": 2}, {"criterion": "decisions", "weight": 3, "level": 2}]},
+   "expect": {"state": "too_short", "score": null, "applicable": 5, "observed": 5, "points": 10}
+  },
+  {
+   "name": "exactly 180 seconds and 10 own lines is long enough",
+   "input": {"duration_s": 180, "own_lines": 10, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": 2}, {"criterion": "agenda", "weight": 1, "level": 1},
+    {"criterion": "everyone_heard", "weight": 2, "level": 2}, {"criterion": "decisions", "weight": 3, "level": 2},
+    {"criterion": "tasks", "weight": 3, "level": 2}, {"criterion": "open_questions", "weight": 1, "level": 1},
+    {"criterion": "recap", "weight": 2, "level": 2}]},
+   "expect": {"state": "scored", "score": 93, "applicable": 14, "observed": 14, "points": 26}
+  },
+  {
+   "name": "too_short comes before no_applicable",
+   "input": {"duration_s": 60, "own_lines": 3, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": "na"}, {"criterion": "agenda", "weight": 1, "level": "na"}]},
+   "expect": {"state": "too_short", "score": null, "applicable": 0, "observed": 0, "points": 0}
+  },
+  {
+   "name": "rounding half up: 2 / 16 = 12.5% gives 13",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": 1}, {"criterion": "agenda", "weight": 1, "level": "na"},
+    {"criterion": "everyone_heard", "weight": 2, "level": "na"}, {"criterion": "decisions", "weight": 3, "level": 0},
+    {"criterion": "tasks", "weight": 3, "level": 0}, {"criterion": "open_questions", "weight": 1, "level": "na"},
+    {"criterion": "recap", "weight": 2, "level": "na"}]},
+   "expect": {"state": "scored", "score": 13, "applicable": 8, "observed": 8, "points": 2}
+  },
+  {
+   "name": "rounding half up: 25 / 40 = 62.5% gives 63",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": 2}, {"criterion": "agenda", "weight": 1, "level": 1},
+    {"criterion": "everyone_heard", "weight": 2, "level": 0}, {"criterion": "decisions", "weight": 3, "level": 1},
+    {"criterion": "tasks", "weight": 3, "level": 2}, {"criterion": "open_questions", "weight": 1, "level": "na"},
+    {"criterion": "recap", "weight": 2, "level": 2}, {"criterion": "extra", "weight": 3, "level": 1},
+    {"criterion": "extra2", "weight": 3, "level": 1}, {"criterion": "extra3", "weight": 1, "level": 1}]},
+   "expect": {"state": "scored", "score": 63, "applicable": 20, "observed": 20, "points": 25}
+  },
+  {
+   "name": "rounding to the nearest: 4 / 14 = 28.57% gives 29",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": 2}, {"criterion": "decisions", "weight": 3, "level": 0},
+    {"criterion": "recap", "weight": 2, "level": 0}]},
+   "expect": {"state": "scored", "score": 29, "applicable": 7, "observed": 7, "points": 4}
+  },
+  {
+   "name": "a hard flag (weight 0) is never scored, at any level",
+   "input": {"duration_s": 1800, "own_lines": 40, "criteria": [
+    {"criterion": "goal", "weight": 2, "level": 2}, {"criterion": "decisions", "weight": 3, "level": 2},
+    {"criterion": "no_unlawful_questions", "weight": 0, "level": "not_observed"},
+    {"criterion": "flag_two", "weight": 0, "level": 0}]},
+   "expect": {"state": "scored", "score": 100, "applicable": 5, "observed": 5, "points": 10}
+  }
+ ]
+}
