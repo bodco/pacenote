@@ -67,7 +67,7 @@ def test_call_context_is_built_while_the_recorder_loads_its_model(tmp_path, monk
     out = tmp_path / "out"
     rows = [json.loads(x) for x in (out / "live-call.app.timing.jsonl").read_text().splitlines()]
     ready = next(r for r in rows if r.get("outcome") == "engine_ready")
-    assert ready["context_s"] >= 2 * LT_S - 0.1, "both lt runs ran"
+    assert ready["context_s"] >= LT_S - 0.1, "the lt runs ran"
     first = next(r for r in rows if r.get("outcome") == "first_line")
     assert first["line_id"] == 0 and first["available_at"] >= seen["line_at"]
     ctx = (out / "live-call.app.context.md").read_text()
@@ -101,3 +101,79 @@ def test_first_tip_summary_from_timing_rows():
             {"kind": "card", "uid": "ask-1", "at": "10:00:15"}]
     assert latency_audit.first_tip(rows, tips)["speech_to_first_card_s"] == 15.0
     assert latency_audit.first_tip([])["first_speech_at"] is None
+
+
+# PB-174, the first card: the engine reads no line before the call context is built, and a line older than
+# stale_after_s (20 s) starts no automatic tip (historical_line). `lt search` (up to 25 s) and `lt digest` (up to 10 s)
+# ran one after the other, so a question asked in the first seconds of the call was read too late and dropped; the
+# first card waited for the next trigger. Scaled down here: each stand-in lt run takes E2E_LT_S, the stale window is
+# E2E_STALE_S. One after the other (2 x 3 s) the question is read about 6 s after it was said: dropped. At the same
+# time (3 s) it is read in time and the card follows. The slack goes to the new code's side (a loaded test machine).
+E2E_LT_S = 3.0
+E2E_STALE_S = 5.5
+E2E_LT = """import json, sys, time
+time.sleep(%s)
+if sys.argv[1] == "digest":
+    print("Emily asked when payment retries ship on the last call.")
+else:
+    print(json.dumps({"hits": [{"rel": "notes/retries.md", "preview": "Payment retries ship in 2.4."}]}))
+""" % E2E_LT_S
+
+
+def e2e_responder(model, user):
+    if "direct_question" in user or "your_turn" in user:      # no number: the number check has no fact book here
+        return json.dumps({"gist": "🎯 Payment retries timing", "level": "red", "topic": "payment retries",
+                           "phrase": "Let me confirm the release date with the team and send it to you today."})
+    return responder(model, user)
+
+
+def test_first_question_gets_its_card_while_the_context_is_built(tmp_path, monkeypatch):
+    import livetips_m0.replay as replay_mod
+
+    class ScaledEngine(replay_mod.Engine):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self.stale_s = E2E_STALE_S
+
+    monkeypatch.setattr(replay_mod, "Engine", ScaledEngine)
+    lt = tmp_path / "fake_lt.py"
+    lt.write_text(E2E_LT)
+    proj = tmp_path / "proj"
+    (proj / "_notion").mkdir(parents=True)
+    (proj / "_notion" / "current-state.md").write_text("Payment retries are planned for release 2.4.")
+    md = tmp_path / "live-call.md"
+
+    def recorder():
+        time.sleep(0.2)                     # the model load
+        tmp = tmp_path / "live-call.md.part"
+        tmp.write_text("# Live transcript: live-call\n\n")
+        tmp.replace(md)
+        now = dt.datetime.now()
+        start = now - dt.timedelta(seconds=1)
+        (tmp_path / "live-call.md.timing.jsonl").write_text(json.dumps(
+            {"t": start.strftime("%H:%M:%S"), "ch": "them", "seg_end": now.strftime("%H:%M:%S.%f")[:-3],
+             "written": now.strftime("%H:%M:%S.%f")[:-3]}) + "\n")
+        with md.open("a") as f:
+            f.write("[{}] Other (en): Mike, when do payment retries ship?\n".format(start.strftime("%H:%M:%S")))
+
+    th = threading.Thread(target=recorder)
+    th.start()
+    cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "spend.json")), project_root=str(proj),
+               name_aliases=["Mike"], call_context="When payment retries ship", lt_cmd=[sys.executable, str(lt)])
+    run(cfg, md, tmp_path / "out", idle_min=0.03, provider=FakeProvider(e2e_responder, 0.01, 0.02), max_s=2 * E2E_LT_S + 3,
+        from_start=True)
+    th.join()
+    out = tmp_path / "out"
+    rows = [json.loads(x) for x in (out / "live-call.app.timing.jsonl").read_text().splitlines()]
+    ready = next(r for r in rows if r.get("outcome") == "engine_ready")
+    ctx = (out / "live-call.app.context.md").read_text()
+    # the same context as before: the PM's note, the project state, the search hits, the digest, in that order
+    assert ctx.index("When payment retries ship") < ctx.index("Payment retries are planned") \
+        < ctx.index("notes/retries.md") < ctx.index("Emily asked when payment retries ship")
+    assert ready["context_s"] < 2 * E2E_LT_S - 0.3, "lt search and lt digest ran one after the other"
+    assert not [r for r in rows if r.get("outcome") == "historical_line"], "the first question aged past stale_after_s"
+    card = next((r for r in rows if r.get("outcome") == "emitted"), None)
+    assert card and card["line_id"] == 0, "the first question got no card"
+    ft = latency_audit.first_tip(rows)
+    # the card follows the engine's start at once (a loaded test machine moves both)
+    assert ft["speech_to_first_card_s"] <= ft["speech_to_engine_ready_s"] + 1.0

@@ -4635,7 +4635,8 @@ address", `references/sweep.md`, `references/presentation.md`).
 9. **The last calls in the context.** `lt digest <project> --days 7` lists the questions asked to
    the PM with the answers, the PM's promises, what was typed in the window and the action items
    of the last calls; the app adds it to the call context and the skill's prep turns it into
-   facts.
+   facts. The engine runs it at the same time as the project search (`lt search`), from the
+   moment the call starts, so the context is ready after the slower of the two (PB-174).
 10. **Presentation tracker.** Now / Next follows keywords weighted by how rare they are across
    sections, prefers the current and the next section, moves back only on two matches, uses the
    planned time per slide, and follows a colleague's sections. `slides.json` may hold `qa` per

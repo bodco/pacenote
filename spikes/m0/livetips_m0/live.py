@@ -503,9 +503,10 @@ class LiveRun:
             self.claim_seq_of(ln, ln.preset_seq)
         elif not self.claim_seq(ln):
             self.unseq.append(ln)                # the row event may land after the line was read: see reconcile_seq
-        if self.first_written is None:           # PB-174: the zero point of latency_audit.first_tip, any line
-            self.eng.out_timing.write({"outcome": "first_line", "line_id": ln.line_id, "src": ln.t, "speaker": ln.speaker,
-                                       "seg_end": ln.seg_end, "written": ln.written, "available_at": now_sod()})
+        timing = getattr(self.eng, "out_timing", None)
+        if self.first_written is None and timing is not None:   # PB-174: the zero point of latency_audit.first_tip, any line
+            timing.write({"outcome": "first_line", "line_id": ln.line_id, "src": ln.t, "speaker": ln.speaker,
+                          "seg_end": ln.seg_end, "written": ln.written, "available_at": now_sod()})
         self.eng.on_line(ln)
         self.first_written = self.first_written or ln.written
         self.last_written = ln.written
