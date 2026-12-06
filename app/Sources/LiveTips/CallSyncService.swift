@@ -115,6 +115,15 @@ final class CallSyncService: ObservableObject {
         NotificationCenter.default.addObserver(forName: PacenoteAccount.orgsChanged, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { CallSyncService.shared.sweep() }
         }
+        // PB-15 A15 (6.5): the lead-view policy or its epoch changed: the calls send, lower or remove their analysis part
+        NotificationCenter.default.addObserver(forName: PacenoteAccount.analysisPolicyChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { CallSyncService.shared.sweep() }
+        }
+        // PB-15 A15 (7.3): a new run or the analysis deleted on this Mac: the call's part follows (a DELETE after a delete)
+        NotificationCenter.default.addObserver(forName: CallAnalysisService.finished, object: nil, queue: .main) { n in
+            guard let file = n.object as? String, !file.isEmpty else { return }
+            MainActor.assumeIsolated { CallSyncService.shared.sync(file) }
+        }
         // 0.17.0 (contract 9, block 2): colleagues' changes in the project registers come back every 10 minutes
         pullTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in
             MainActor.assumeIsolated { CallSyncService.shared.pull() }
@@ -525,6 +534,9 @@ final class CallSyncService: ObservableObject {
                     st.version = o["version"] as? String ?? st.version
                     st.hashes["call"] = CallSync.hash(call)
                     st.serverPrivate = st.isPrivate
+                    // PB-15 A15 (6.5): the server removes a private call's analysis part itself, so the part is sent
+                    // anew once the call is not private, also when this sync never reaches the analysis step
+                    if st.isPrivate { st.analysisPrivate = true }
                 case .deletedElsewhere:
                     st.deletedElsewhere = true; st.error = ""; return
                 case .stop(let e), .retryLater(let e):
@@ -533,7 +545,7 @@ final class CallSyncService: ObservableObject {
                     }
                     // 0.17.0: the call is in another organization on the server (left one, it went home): try home
                     if c == 409, e.contains("another organization"), let home = me?.personal?.id, st.orgID != home {
-                        st.orgID = home; st.hashes = [:]; st.items = [:]; st.analysisRev = nil; st.error = ""; return
+                        st.orgID = home; st.hashes = [:]; st.items = [:]; st.forgetAnalysisServer(); st.error = ""; return
                     }
                     // the server no longer knows the project (server data deleted, another account): register again
                     if c == 422 { forgetProject(p, orgID: bodyOrg) }
@@ -545,14 +557,14 @@ final class CallSyncService: ObservableObject {
             let myName = AppConfigStore.shared.config.nameAliases.first ?? ""
             let noticePath = ((PacenoteAccount.analysisCachePath as NSString).deletingLastPathComponent as NSString)
                 .appendingPathComponent(CallAnalysisNotice.file)
-            // PB-15 A14 (6.1, 6.5): what the call analysis part needs, built off the main thread with the files
-            let analysisBlock = (org?.isPersonal ?? true) ? nil : org?.analysis
-            let analysisCall = AnalysisCall(block: analysisBlock, isPrivate: st.isPrivate, apiAllowed: p.apiAllowed,
-                                            start: rec?.start ?? CallHistory.startFromName(t), orgID: st.orgID,
-                                            userID: PacenoteAccount.shared.session?.userID ?? "")
-            let (pf, analysisBody) = await Task.detached(priority: .utility) { () -> (PartFiles, [String: Any]?) in
+            // PB-15 A14, A15 (6.1, 6.5): what the call analysis part needs, built off the main thread with the files
+            let analysisInput = AnalysisCall(me: me != nil, personal: org?.isPersonal == true,
+                                             block: (org?.isPersonal ?? true) ? nil : org?.analysis, isPrivate: st.isPrivate,
+                                             apiAllowed: p.apiAllowed, start: rec?.start ?? CallHistory.startFromName(t),
+                                             orgID: st.orgID, userID: PacenoteAccount.shared.session?.userID ?? "")
+            let (pf, analysisCall) = await Task.detached(priority: .utility) { () -> (PartFiles, CallAnalysisRevoke.Call) in
                 let f = Self.readPartFiles(t, noticePath: noticePath)
-                return (f, Self.analysisPart(f, analysisCall))
+                return (f, Self.analysisCall(f, analysisInput))
             }.value
             let notes = pf.notes
             var parts: [(String, Data)] = []
@@ -587,10 +599,6 @@ final class CallSyncService: ObservableObject {
             if let s = CallSync.salesBody(pf.sales, isPrivate: st.isPrivate) {
                 parts.append(("sales", CallSync.json(s)))
             }
-            // PB-15 A14 (6.1, 6.5): the call analysis at the organization's lead-view level, after sales for the same
-            // reason (a server before S3 skips it). No block (personal space, older server), off, private, or only
-            // "For me only" runs: no part. Text only for a qualifying call. Removing a copy sent before is A15.
-            parts = CallAnalysisSync.appending(analysisBody, to: parts)
             let changedParts = CallSync.changed(parts, state: st)
             let bodies = Dictionary(changedParts.map { ($0.0, $0.1) }, uniquingKeysWith: { a, _ in a })
             var stopped = false
@@ -598,9 +606,7 @@ final class CallSyncService: ObservableObject {
             let sent = try await CallSync.sendInOrder(names, allowed: allowed) { name in
                 let body = bodies[name] ?? Data()
                 let rows = itemRows[name]
-                var send = rows.map { CallSync.json(CallSync.withRevs($0, part: name, state: st)) } ?? body
-                // PB-15 A14 (6.5): the analysis part goes with the server's last rev as its base
-                if name == "analysis", let a = analysisBody { send = CallAnalysisSync.wire(a, baseRev: st.analysisRev) }
+                let send = rows.map { CallSync.json(CallSync.withRevs($0, part: name, state: st)) } ?? body
                 let (d, c) = try await PacenoteAccount.shared.api("PUT", "/v1/calls/\(st.callID)/\(name)" + CallSync.orgQuery(bodyOrg),
                                                                   body: send, allowed: allowed)
                 if CallSync.partMissing(name, status: c) { return true }   // server before 0.4.0
@@ -608,17 +614,46 @@ final class CallSyncService: ObservableObject {
                 case .ok:
                     st.hashes[name] = CallSync.hash(body)
                     if let rows { CallSync.rememberItems(rows, part: name, response: d, state: &st) }
-                    if name == "analysis" { st.analysisRev = CallAnalysisSync.answeredRev(d) ?? st.analysisRev }
                     return true
                 case .deletedElsewhere: st.deletedElsewhere = true; stopped = true; return false
                 case .stop(let e), .retryLater(let e):
                     // 404: the server copy is gone (server data deleted, signed in with another account): send it anew
-                    if c == 404 { st.callID = ""; st.version = ""; st.hashes = [:]; st.items = [:]; st.analysisRev = nil }
+                    if c == 404 { st.callID = ""; st.version = ""; st.hashes = [:]; st.items = [:]; st.forgetAnalysisServer() }
                     st.error = e; stopped = true; return false
                 }
             }
-            // a part held back by a changed choice: the sync ends here, CallSync.commit sends the call again with it
-            if stopped || sent.count < names.count { return }
+            // a part held back by a changed choice: the sync ends here, CallSync.commit sends the call again with it.
+            // PB-15 A15: a part the server refused does not hold back the removal of the analysis (after "Delete analysis"
+            // nothing on the server removes it by itself); the first error stays the one shown.
+            let removeOnly = stopped && !st.deletedElsewhere && !st.callID.isEmpty
+                && CallAnalysisRevoke.intent(analysisCall, scoresOnly: st.analysisScoresOnly) == .remove
+            if (stopped || sent.count < names.count) && !removeOnly { return }
+            let earlierError = st.error
+            // PB-15 A14, A15 (6.1, 6.5): the call analysis part, last, after sales (a server before S3 answers 404 or 405
+            // and the rest is synced). The organization's lead-view level decides the body (text only for a qualifying
+            // call); off, a private call, a personal space, a deleted analysis or only "For me only" runs remove the copy
+            // sent before (DELETE with the server's rev); 409s are handled once, never in a loop (CallAnalysisRevoke).
+            let analysisOrg = bodyOrg, analysisCallID = st.callID, analysisOrgID = st.orgID
+            let analysisSend: @MainActor (String, String, Data?) async throws -> (Data, Int, [String: String]) = { m, path, b in
+                try await PacenoteAccount.shared.apiWithHeaders(m, path, body: b, allowed: allowed)
+            }
+            // 409 analysis_text_off: /v1/me read again (not the cached one), the call's part rebuilt at scores
+            let analysisRefresh: @MainActor () async -> CallAnalysisRevoke.Call? = {
+                await PacenoteAccount.shared.refreshInfo()
+                guard let m = PacenoteAccount.shared.me else { return nil }
+                let o = m.org(analysisOrgID)
+                var again = analysisCall
+                again.meKnown = true; again.personal = o?.isPersonal == true
+                again.block = (o?.isPersonal ?? true) ? nil : o?.analysis
+                return again
+            }
+            let analysisResult = try await CallAnalysisRevoke.run(analysisCall, state: &st, callID: analysisCallID, orgID: analysisOrg,
+                                                                   send: analysisSend, refresh: analysisRefresh)
+            switch analysisResult {
+            case .done: if removeOnly { st.error = earlierError; return }
+            case .deletedElsewhere: st.deletedElsewhere = true; return
+            case .failed(let e): st.error = removeOnly ? earlierError : e; return
+            }
             st.error = ""
             st.syncedAt = Date()
         } catch PacenoteAccountError.notSignedIn {
@@ -698,16 +733,17 @@ final class CallSyncService: ObservableObject {
         /// PB-15 A14: the call's analysis runs, the person's evidence notice confirmations and the presets file.
         let analysisRuns: CallAnalysisRuns.Load, notice: Data?, analysisRules: CallAnalysisPresets.File
     }
-    /// PB-15 A14: what the call analysis part depends on besides the files, taken on the main thread.
+    /// PB-15 A14, A15: what the call analysis part depends on besides the files, taken on the main thread. `me`: `/v1/me`
+    /// is known; `personal`: the call's organization is the personal space.
     struct AnalysisCall: @unchecked Sendable {
+        let me: Bool, personal: Bool
         let block: CallAnalysisTeamType.Block?, isPrivate: Bool, apiAllowed: Bool, start: Date?, orgID: String, userID: String
     }
-    /// PB-15 A14: the call analysis part's body (CallAnalysisSync), nil for no part; off the main thread.
-    nonisolated static func analysisPart(_ f: PartFiles, _ c: AnalysisCall) -> [String: Any]? {
-        guard case .runs(let runs) = f.analysisRuns else { return nil }
+    /// PB-15 A14, A15: the input of the call analysis part's step (CallAnalysisRevoke); off the main thread.
+    nonisolated static func analysisCall(_ f: PartFiles, _ c: AnalysisCall) -> CallAnalysisRevoke.Call {
         let notice = CallAnalysisNotice.confirmed(f.notice, userID: c.userID, orgID: c.orgID, since: c.block?.evidenceSince)
-        return CallAnalysisSync.part(runs: runs, block: c.block, isPrivate: c.isPrivate, apiAllowed: c.apiAllowed, start: c.start,
-                                     noticeConfirmed: notice, rules: f.analysisRules)
+        return CallAnalysisRevoke.Call(runs: f.analysisRuns, block: c.block, meKnown: c.me, personal: c.personal, isPrivate: c.isPrivate,
+                                       apiAllowed: c.apiAllowed, start: c.start, noticeConfirmed: notice, rules: f.analysisRules)
     }
     nonisolated static func readPartFiles(_ t: String, noticePath: String) -> PartFiles {
         PartFiles(notes: try? String(contentsOfFile: CallNotes.path(t), encoding: .utf8),

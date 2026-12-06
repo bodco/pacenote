@@ -46,6 +46,13 @@ final class PacenoteAccount: ObservableObject {
     @Published private(set) var orgProjects: [String: [PacenoteServer.OrgProject]] = [:]
     @Published var inviteProblem: String?
     static let orgsChanged = Notification.Name("PacenoteOrgsChanged")
+    /// PB-15 A15: an organization's call analysis policy, `evidence_since` or epoch changed in `/v1/me`.
+    static let analysisPolicyChanged = Notification.Name("PacenoteAnalysisPolicyChanged")
+    static func analysisPolicies(_ m: PacenoteServer.Me) -> [String: String] {
+        Dictionary(m.orgs.map { o in
+            (o.id, o.analysis.map { "\($0.policy.rawValue) \($0.epoch) \($0.evidenceSince?.timeIntervalSince1970 ?? 0)" } ?? "")
+        }, uniquingKeysWith: { a, _ in a })
+    }
 
     var signedIn: Bool { session != nil }
 
@@ -310,10 +317,13 @@ final class PacenoteAccount: ObservableObject {
             let (md, mc) = try await call("GET", "/v1/me")
             guard mc == 200, let m = PacenoteServer.me(json(md)) else { throw PacenoteAccountError.server(mc, PacenoteServer.problem(md, status: mc)) }
             let before = me.map { Set($0.orgs.map(\.id)) }
+            let policiesBefore = me.map(Self.analysisPolicies)
             me = m
             saveAnalysisSnapshot(m)                     // PB-15 A13: the call analysis block for an offline Mac
             EntitlementsStore.shared.meLoaded(m)        // 0.18.0 (B3): a changed entitlements_etag asks again
             if let b = before, b != Set(m.orgs.map(\.id)) { NotificationCenter.default.post(name: Self.orgsChanged, object: nil) }
+            // PB-15 A15 (6.5): a changed lead-view policy or epoch sends or removes the calls' analysis parts
+            else if let p = policiesBefore, p != Self.analysisPolicies(m) { NotificationCenter.default.post(name: Self.analysisPolicyChanged, object: nil) }
             if m.pendingInvites > 0 { await loadInvites() } else { invites = [] }
             askTwoFactorIfNeeded(m)
             if var s = session, s.name != m.name || (s.email != m.email && !m.email.isEmpty) {
@@ -898,6 +908,21 @@ final class PacenoteAccount: ObservableObject {
             throw PacenoteAccountError.held
         }
         return r
+    }
+
+    /// PB-15 A15: the call sync's request with the answer's headers (the `ETag` of a DELETE of the analysis part), gated
+    /// like `api(_:_:body:allowed:)`.
+    func apiWithHeaders(_ method: String, _ path: String, body: Data? = nil,
+                        allowed: @escaping @MainActor () async -> Bool) async throws -> (Data, Int, [String: String]) {
+        guard let r = try await CallSync.authorizedSend(token: { try await self.accessToken() }, dropToken: { self.access = nil },
+                                                        allowed: allowed,
+                                                        send: { tok -> ((Data, [String: String]), Int) in
+                                                            let f = try await self.rawFull(method, path, body: body, token: tok)
+                                                            return ((f.0, f.2), f.1)
+                                                        }) else {
+            throw PacenoteAccountError.held
+        }
+        return (r.0.0, r.1, r.0.1)
     }
 
     /// An authorized request; a 401 on a fresh-looking access token gets one refresh and one retry.

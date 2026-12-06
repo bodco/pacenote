@@ -2,7 +2,8 @@ import Foundation
 
 /// PB-15 A14 (spec docs/specs/PB-15-call-analysis-presets.md, 6.1, 6.3, 6.5, 7.3): the `analysis` part of a call as the
 /// sync PUTs it (`PUT /v1/calls/{id}/analysis`, server S3). Every byte of it is decided here, so CoreChecks
-/// callAnalysisPayloadPB15 checks what really leaves; CallSyncService only reads the files and appends the part last.
+/// callAnalysisPayloadPB15 checks what really leaves; CallSyncService only reads the files and sends the part last,
+/// through CallAnalysisRevoke (A15), which also removes a copy sent before.
 ///
 /// The body is the latest team-preset run of the call (`CallAnalysisRuns.shareable`; a "For me only" run never), only
 /// while the organization's policy is `scores` or `evidence` and the call is not private; otherwise there is no part.

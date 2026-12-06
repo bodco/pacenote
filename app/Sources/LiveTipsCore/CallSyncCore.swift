@@ -34,7 +34,24 @@ public enum CallSync {
         /// PB-15 A14 (6.5): the `rev` the server answered for the call's `analysis` part, sent back as `base_rev` on the
         /// next write; nil before the first accepted write.
         public var analysisRev: Int?
+        /// PB-15 A15 (6.5, CallAnalysisRevoke): the policy epoch of the `/v1/me` block and the call's privacy last seen
+        /// with the part; a change sends the part anew. `analysisHeld`: the hash of a body the server refused (409
+        /// `analysis_off`, a `stale` it may not override), not sent again until the body, epoch or privacy changes.
+        /// `analysisScoresOnly`: the server refused text for this call (409 `analysis_text_off`), until the epoch changes.
+        public var analysisEpoch: Int?
+        public var analysisPrivate = false
+        public var analysisHeld: String?
+        public var analysisScoresOnly = false
+        /// PB-15 A15: the run id the server refused as `stale` (its run newer, or the analysis removed there): that run is
+        /// never sent again, whatever the epoch or level.
+        public var analysisRefusedRun: String?
         public init() {}
+
+        /// PB-15 A15: the server's side of the analysis part is unknown again (the call deleted from the server, moved to
+        /// another organization, sent anew).
+        public mutating func forgetAnalysisServer() {
+            analysisRev = nil; analysisEpoch = nil; analysisHeld = nil; analysisScoresOnly = false; analysisRefusedRun = nil
+        }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -52,6 +69,11 @@ public enum CallSync {
             serverPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .serverPrivate)) ?? nil ?? false
             items = (try? c.decodeIfPresent([String: [String: ItemRef]].self, forKey: .items)) ?? nil ?? [:]
             analysisRev = (try? c.decodeIfPresent(Int.self, forKey: .analysisRev)) ?? nil
+            analysisEpoch = (try? c.decodeIfPresent(Int.self, forKey: .analysisEpoch)) ?? nil
+            analysisPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .analysisPrivate)) ?? nil ?? false
+            analysisHeld = (try? c.decodeIfPresent(String.self, forKey: .analysisHeld)) ?? nil
+            analysisScoresOnly = (try? c.decodeIfPresent(Bool.self, forKey: .analysisScoresOnly)) ?? nil ?? false
+            analysisRefusedRun = (try? c.decodeIfPresent(String.self, forKey: .analysisRefusedRun)) ?? nil
         }
 
         /// nil when there is no state yet, and also when it could not be read (see `read` for the difference).
@@ -648,7 +670,7 @@ public enum CallSync {
         guard [200, 204, 404, 410].contains(status) else { return (st, problem.isEmpty ? "HTTP \(status)" : problem) }
         var s = st
         s.removed = true; s.callID = ""; s.version = ""; s.hashes = [:]; s.items = [:]; s.error = ""; s.syncedAt = nil
-        s.analysisRev = nil
+        s.forgetAnalysisServer()
         return (s, nil)
     }
 
