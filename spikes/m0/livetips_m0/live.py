@@ -615,7 +615,10 @@ def run(cfg, md: Path, out: Path, status: Path = None, idle_min: float = 6.0, po
     # PB-174: what the engine start cost, from the transcript file's appearing (its first line) to reading lines
     eng.out_timing.write({"outcome": "engine_ready", "ready_at": now_sod(), "md_wait_s": round(t_md - t0, 2),
                           "context_s": round(context_s, 2), "context_wait_s": round(t_ctx - t_md, 2),
-                          "build_s": round(time.monotonic() - t_ctx, 2)})
+                          "build_s": round(time.monotonic() - t_ctx, 2),
+                          # an lt run that timed out or failed leaves its part out without a word: say which came back
+                          "context_search": "LOCAL MATERIALS FOUND FOR THE CONTEXT" in context,
+                          "context_digest": "RECENT CALLS (digest;" in context})
     (call_layout.sidecar(out / stem, ".app.run.json")).write_text(json.dumps(run_info(
         eng.provider, cfg, md=md.name, mode="live", variant=cfg.get("variant"),
         cache_ttl=cfg.get("cache_ttl"), started=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False, indent=1))

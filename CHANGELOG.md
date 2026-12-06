@@ -7,24 +7,28 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **The tips engine prepares the call context while the speech model loads (PB-174).** The tips engine reads the
   call only after it has built the call context (your note, the project's state and two project searches, which took
-  up to 35 s; up to 25 s with the next entry). It began building it only when the transcript file appeared, which is after the speech model has
-  loaded (9 s on the tester's call), so when the searches were slow the first lines waited for them. The context is
-  now built from the moment the engine starts, during the model load; it is the same context as before, nothing is
-  dropped and no model changes. It can save up to the model load time on a call with a project folder; it does not
-  help when the searches were already done before the first line. On a synthetic call (a 3 s model load, the first
-  line 1 s after the transcript file, two 1.5 s stand-in searches) the first line waited 2.3 to 2.5 s between being
-  written and being read, now 0.04 to 0.13 s. The engine now logs how long its start took
-  (`engine_ready`) and the first line it read (`first_line`) in the call's timing log, and
-  `livetips_m0.latency_audit` reports per call the first speech to the engine ready, to the first line read and to the
-  first card (target 30 s); docs EN and UK. Not measured on a real Mac call yet.
+  up to 35 s; up to 25 s with the next entry). It began building it only when the transcript file appeared, which is
+  after the speech model has loaded (9 s on the tester's call), so when the searches were slow the first lines waited
+  for them. The context is now built from the moment the engine starts, during the model load; it is the same context
+  as before, nothing is dropped and no model changes. The engine now logs how long its start took (`engine_ready`,
+  with whether the project search and the digest came back) and the first line it read (`first_line`) in the call's
+  timing log, and `livetips_m0.latency_audit` reports per call the first speech to the engine ready, to the first line
+  read and to the first card (target 30 s); docs EN and UK.
 - **A question asked in the first seconds of a call gets its tip (PB-174).** The two project searches of the call
   context (`lt search`, up to 25 s, and the recent-calls digest `lt digest`, up to 10 s) ran one after the other, and
-  the engine reads no line before the context is ready. A line read more than 20 s after it was said starts no
+  the engine reads no line before the context is ready. A line read more than 20 s after its speech ended starts no
   automatic tip, so on a slow project folder the first question was dropped and the first tip waited for the next
   one. The two searches now run at the same time: the same context in the same order, no model change, nothing
-  dropped. On a synthetic call (Mike asked by name 1 s in, stand-in searches of 15 s and 8 s) the context took 23.1 s
-  and the question got no tip; now it takes 15.0 s and the tip comes 16.5 s after the first speech. Not measured on a
-  real Mac call yet.
+  dropped.
+- **Numbers for both entries above (PB-174), synthetic bench only, not a real call:** `cd spikes/m0 && python -m pytest
+  tests/bench_first_tip_pb174.py -q -rP` (Mike asked by name 1 s after the transcript file and again 30 s later, a
+  9 s model load, stand-in searches of 15 s and 8 s, a 2 s model answer, the 20 s stale limit; good to about 1 s).
+  From the first speech to the first card: before 33.9 s (target missed: the first question was dropped, the card
+  came for the second one), with the early context alone 17.1 s, with both changes 8.7 s; the context itself took
+  23.1 s, now 15.0 s. With a 1 s model load the early context alone does not help (35.7 s, 35.6 s, the first question
+  dropped in both) and the searches at the same time do (18.5 s). With a 3 s model load and two 1.5 s searches the first line waited 2.2 s to be read, now 0.1 s.
+  On a call without a project folder nothing changes (3.3 s before, 3.1 s after), so this does not explain the rest
+  of the 70 s on the tester's call; the new `first_tip` report will measure that on the next real call.
 
 - **A call with no HubSpot contact says so and lets you pick one (PB-175).** A call from an event with no guests, or
   whose guests match no HubSpot contact, used to log nothing and say nothing. Pacenote now never logs such a call to

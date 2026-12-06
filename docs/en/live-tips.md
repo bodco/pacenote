@@ -5108,7 +5108,11 @@ from the click to the engine reading it (the engine checks for new presses every
 not in it. Per call it also reports the start (`first_tip`, PB-174): from the first speech to the engine ready, to the
 first line written and read, and to the first card, with the 30 s target; the engine's start (waiting for the
 transcript file, building the call context, building the engine) comes from the `engine_ready` row of the call's
-timing log. Add `--tips <tips.jsonl> ...` to count cards from the tips files as the app does.
+timing log. That row also says whether the project search and the recent-calls digest came back (`context_search`,
+`context_digest`): a run that timed out or failed leaves its part out of the context. Add `--tips <tips.jsonl> ...`
+to count cards from the tips files as the app does. The synthetic bench `spikes/m0/tests/bench_first_tip_pb174.py`
+prints the same numbers for the engine as on main and with PB-174 (run it from `spikes/m0` with
+`python -m pytest tests/bench_first_tip_pb174.py -q -rP`).
 
 ### Agenda continuity and diagnostic audits
 

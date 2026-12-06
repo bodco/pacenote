@@ -68,6 +68,8 @@ def test_call_context_is_built_while_the_recorder_loads_its_model(tmp_path, monk
     rows = [json.loads(x) for x in (out / "live-call.app.timing.jsonl").read_text().splitlines()]
     ready = next(r for r in rows if r.get("outcome") == "engine_ready")
     assert ready["context_s"] >= LT_S - 0.1, "the lt runs ran"
+    # the stand-in search prints no hits: engine_ready says the search part is missing, the digest came back
+    assert ready["context_search"] is False and ready["context_digest"] is True
     first = next(r for r in rows if r.get("outcome") == "first_line")
     assert first["line_id"] == 0 and first["available_at"] >= seen["line_at"]
     ctx = (out / "live-call.app.context.md").read_text()
@@ -171,9 +173,21 @@ def test_first_question_gets_its_card_while_the_context_is_built(tmp_path, monke
     assert ctx.index("When payment retries ship") < ctx.index("Payment retries are planned") \
         < ctx.index("notes/retries.md") < ctx.index("Emily asked when payment retries ship")
     assert ready["context_s"] < 2 * E2E_LT_S - 0.3, "lt search and lt digest ran one after the other"
+    assert ready["context_search"] is True and ready["context_digest"] is True, "engine_ready says what came back"
     assert not [r for r in rows if r.get("outcome") == "historical_line"], "the first question aged past stale_after_s"
     card = next((r for r in rows if r.get("outcome") == "emitted"), None)
     assert card and card["line_id"] == 0, "the first question got no card"
     ft = latency_audit.first_tip(rows)
     # the card follows the engine's start at once (a loaded test machine moves both)
     assert ft["speech_to_first_card_s"] <= ft["speech_to_engine_ready_s"] + 1.0
+
+
+def test_bench_main_mode_reproduces_the_dropped_first_question(tmp_path):
+    """The committed bench (tests/bench_first_tip_pb174.py) emulates main in the same code; scaled down, its main mode
+    must still drop the first question as stale, or its before numbers mean nothing."""
+    from bench_first_tip_pb174 import report, run_call
+    r = run_call(tmp_path, "main", load_s=0.2, search_s=E2E_LT_S, digest_s=E2E_LT_S, stale_s=4.0,
+                 model_s=(0.01, 0.02), max_s=1.5)   # stale_after_s counts from the end of speech: about 5.5 s here
+    report("smoke", [r])
+    assert r["historical"] >= 1 and r["first_card_line"] is None
+    assert r["context_s"] >= 2 * E2E_LT_S - 0.3, "main ran lt search and lt digest one after the other"
