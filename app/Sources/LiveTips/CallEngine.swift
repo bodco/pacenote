@@ -568,6 +568,10 @@ final class CallEngine {
                 } else {
                     self.runJudge(file: file, why: "no_route")     // PB-92: AI off for the project, only the skip is written
                 }
+                // PB-15 A7: the person's call analysis joins its queue at the notes' moment and runs after them, never
+                // blocking them; a project with the AI off gets the local-only state there with no request (A6)
+                // (a continued part is analyzed as a whole call when its rebuild ends, CallEngineContinue.runSteps)
+                if p.resume == nil { MainActor.assumeIsolated { CallAnalysisService.shared.afterCall(file: file, apiAllowed: p.apiAllowed) } }
             }
     }
 
@@ -1543,8 +1547,10 @@ final class CallEngine {
             self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil)
             self.runJudge(file: file)
             self.notionTasksAfterCall(file: file)
+            MainActor.assumeIsolated { CallAnalysisService.shared.afterCall(file: file, apiAllowed: true) }      // PB-15 A7
         } else if saved {
             self.runJudge(file: file, why: "no_route")     // PB-92: AI off for the project, only the skip is written
+            MainActor.assumeIsolated { CallAnalysisService.shared.afterCall(file: file, apiAllowed: false) }     // PB-15 A7: local only
         }
     }
 

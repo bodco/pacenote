@@ -103,7 +103,7 @@ public enum SettingsSearch {
         .init("ai.gemini", "ai", title: "keys.gemini.title", words: "gemini google api key ключ"),
         .init("ai.prep", "ai", adv("ai"), title: "ai.job.prep", words: "prep preparation model brief підготовка модель"),
         .init("ai.tips", "ai", adv("ai"), title: "ai.job.tips", words: "tips model hints підказки модель"),
-        .init("ai.after", "ai", adv("ai"), title: "ai.job.after", words: "summary notes after model нотатки підсумок"),
+        .init("ai.after", "ai", adv("ai"), title: "ai.job.after", words: "summary notes after model analysis analyze нотатки підсумок аналіз"),
         .init("ai.chain", "ai", adv("ai"), title: "ai.chain.header", words: "fallback out backup chain резерв ланцюг"),
         .init("ai.spend", "ai", adv("ai"), title: "set.spendingLimits", words: "limit spend budget money cost витрати ліміт гроші"),
         .init("ai.economy", "ai", adv("ai"), title: "economy.header", words: "economy cheap save економ"),
