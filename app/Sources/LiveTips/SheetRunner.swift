@@ -245,8 +245,12 @@ final class SheetRunner: ObservableObject {
         let me = c.nameAliases.first ?? ""
         let theirs: [[String: Any]] = (ev?.attendees ?? []).filter { !$0.isEmpty && $0 != me }.map { ["name": $0] }
         let live = (r.root as NSString).appendingPathComponent("live")
+        // PB-174: this call's own sheet (a Prepare after a Prepare) is not an earlier call of the series; counting it
+        // turned sales_intro into repeat_call on the second Prepare of one event
+        let own = (j.base as NSString).lastPathComponent + ".sheet.json"
         let earlier = CallLayout.prepFiles(live: live, suffix: ".sheet.json").contains {
-            ($0 as NSString).lastPathComponent.contains("-" + StartCallModel.slugify(r.title) + ".sheet")
+            let name = ($0 as NSString).lastPathComponent
+            return name != own && name.contains("-" + StartCallModel.slugify(r.title) + ".sheet")
         }
         // 0.10.0 (Meeting Sheet, phase 7): the running call's transcript (Prepare again during a call) is a "transcript"
         // source of the sheet, not a plain file
@@ -460,6 +464,8 @@ final class SheetRunner: ObservableObject {
         req["models"] = ["openai": c.ai.openaiPrep, "gemini": c.ai.geminiPrep, "local": LocalLLM.model,
                          "code": PrepRunner.shared.model, "api": PrepRunner.shared.model]
         req["control_wait_s"] = j.interactive ? 30 : 0
+        // PB-174: a plain Prepare whose input equals the call's last build reuses that sheet (the engine compares)
+        req["reuse"] = !j.refresh && !j.live
         guard let d = try? JSONSerialization.data(withJSONObject: req, options: [.prettyPrinted]) else { return L("sheet.err.request") }
         try? d.write(to: URL(fileURLWithPath: reqPath))
         let p = Process()
@@ -568,6 +574,7 @@ final class SheetRunner: ObservableObject {
             case "model": name = passes > 1 ? L("sheet.st.pass", ["n": "\(pass)", "of": "\(passes)"]) : L("sheet.st.model")
             case "merge": name = L("sheet.st.merge")
             case "write": name = L("sheet.st.write")
+            case "reused": name = L("prep.st.done")          // PB-174: the last build's sheet, nothing changed
             default: name = stage
             }
             let file = (o["file"] as? String) ?? ""
@@ -581,20 +588,24 @@ final class SheetRunner: ObservableObject {
         if let r = lastOutcome["route"] as? String, !r.isEmpty, r != "fake" { j.route = r }
         let o = lastOutcome
         let ok = code == 0 && (o["done"] as? Bool) == true
+        let reused = ok && (o["reused"] as? Bool) == true      // PB-174: no model call, nothing spent
         let routeName = j.route == AIRoute.code ? "plan" : j.route
         var meta: [String: Any] = ["sheet": true, "model": o["model"] ?? "", "duration_s": o["duration_s"] ?? Int(Date().timeIntervalSince(startedAt))]
         if let t = o["tokens"] { meta["tokens"] = t }
         if let f = j.switchedFrom { meta["switched_from"] = f }
         let usd = (o["cost_usd"] as? Double).flatMap { $0 > 0 ? $0 : nil }
         if ok {
-            AIRoute.markUp(j.route)
+            if !reused { AIRoute.markUp(j.route) }       // PB-174: no AI answered a reused sheet
             sheetPath = o["sheet"] as? String
             EvidenceService.shared.sheetFinished(sheet: sheetPath, root: j.prep.root)   // PB-52 S5: lost access -> --revoked
             for (k, v) in sources where v.status == "reading" || v.status == "ok" { sources[k]?.status = "read" }
             var extra: [String: Any] = ["route": routeName, "model": o["model"] ?? "", "sheet": sheetPath ?? ""]
             if let u = usd { extra["cost_usd"] = (u * 10000).rounded() / 10000 }
-            Freshness.writeSnapshot(base: j.base, refreshOf: j.refresh ? Date() : nil, extra: extra,
-                                    usage: meta, keepModel: j.route != AIRoute.local)      // PB-170: the call_usage prep numbers
+            // PB-174: a reused sheet (same input as the last build) keeps its own prepared_at and usage numbers
+            if !reused {
+                Freshness.writeSnapshot(base: j.base, refreshOf: j.refresh ? Date() : nil, extra: extra,
+                                        usage: meta, keepModel: j.route != AIRoute.local)      // PB-170: the call_usage prep numbers
+            }
             if j.route == AIRoute.api, let u = usd { SpendDays.add(u) }
             let mins = max(1, Int(Date().timeIntervalSince(startedAt) / 60))
             result = L("sheet.ready", ["min": "\(mins)", "state": (o["readiness"] as? String) ?? ""])
@@ -604,8 +615,10 @@ final class SheetRunner: ObservableObject {
             var ar: [String: Any] = ["type": Analytics.callType(j.prep.callType), "source": "sheet", "seconds": min(max(secs, 0), 86400),
                                      "provider": Analytics.provider(route: routeName), "ok": true]
             if let m = o["model"] as? String, !m.isEmpty, routeName != AIRoute.local { ar["model"] = m.lowercased() }   // a local model's name is the PM's own
-            AnalyticsTracker.shared.track("prepare_run", ar)
-            AnalyticsTracker.shared.perf("prep_build", ms: secs * 1000, provider: Analytics.provider(route: routeName), ok: true)
+            if !reused {           // PB-174: a reused sheet is not a build (its 1-2 s would skew prep_build)
+                AnalyticsTracker.shared.track("prepare_run", ar)
+                AnalyticsTracker.shared.perf("prep_build", ms: secs * 1000, provider: Analytics.provider(route: routeName), ok: true)
+            }
             set(1, L("prep.st.done"))
             let pr = PrepRunner.shared
             if pr.joinsCurrentCall, CallEngine.shared.isRunning, let f = CallEngine.shared.lastFile {
@@ -645,7 +658,7 @@ final class SheetRunner: ObservableObject {
                 }
             }
         }
-        PrepRunner.ledger(job: j.refresh ? "prep_refresh" : "prep", route: routeName, usd: usd, meta: meta, ok: ok)
+        if !reused { PrepRunner.ledger(job: j.refresh ? "prep_refresh" : "prep", route: routeName, usd: usd, meta: meta, ok: ok) }
         if !ok {     // 0.19.0 (S4): the failed build in v2 (never the error text)
             let secs = Int(Date().timeIntervalSince(startedAt)), prov = Analytics.provider(route: j.route)
             AnalyticsTracker.shared.track("prepare_run", ["type": Analytics.callType(j.prep.callType), "source": "sheet",
@@ -678,7 +691,8 @@ final class SheetRunner: ObservableObject {
     }
 
     private func end(_ j: Job, ok: Bool, notify: Bool = true) {
-        if ok { OrgCardStore.notePrep(root: j.prep.root) }     // 0.17.0 (block 3): "since your last prep" counts from here
+        // 0.17.0 (block 3): "since your last prep" counts from here; PB-174: a reused sheet is not a new prep
+        if ok, (lastOutcome["reused"] as? Bool) != true { OrgCardStore.notePrep(root: j.prep.root) }
         running = false
         job = nil
         let pr = PrepRunner.shared

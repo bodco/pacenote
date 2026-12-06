@@ -3287,6 +3287,12 @@ or an empty page.
   duplicates skipped, robots.txt respected, a polite pause between pages. Each page read becomes its own source, so a
   fact points to the exact page.
 
+**Prepare twice, built once.** A second Prepare for the same call on the same day, with nothing changed (the same
+sources and their text, context, preset, blocks, method, AI and model), uses the sheet already built instead of asking
+the AI again: no wait for the AI and no cost. Any change builds a new sheet as before. Refresh on the sheet always
+asks the AI again, and so do Prepare again during the call and a Prepare after a build that had a failed pass or
+switched AI.
+
 **During the call.** The tips window takes the sheet directly: Questions become a checklist and an **Ask now** card
 when their topic comes up (never one you already asked; a preset without an Agenda block shows them as the agenda strip
 too, once); Red lines warn only when you sound like promising something
