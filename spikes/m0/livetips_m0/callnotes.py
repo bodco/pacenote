@@ -19,7 +19,9 @@ import collections
 import os
 import re
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import call_language, call_layout, prompt_additions as PA
@@ -775,11 +777,12 @@ def _sheet_client(md: Path) -> str:
         return ""
 
 
-def _write_then_check(out: Path, md: Path, notes: str, text: str, lang: str, ask) -> str:
+def _write_then_check(out: Path, md: Path, notes: str, text: str, lang: str, ask, started=None) -> str:
     """0.10.0 (Meeting Sheet, hardening): the notes are written first, so they are never late because of the sheet
-    check (one more model request); its section is added to the file when it comes."""
+    check (one more model request); its section is added to the file when it comes. PB-174: `started` is the check
+    already running beside the notes requests (a future of _sheet_run); the notes wait for it only here."""
     _write(out, notes)
-    checked = _sheet_check(md, notes, text, lang, ask)
+    checked = _sheet_check(md, notes, text, lang, ask) if started is None else _sheet_apply(notes, started, lang)
     if checked != notes:
         try:
             _write(out, checked)
@@ -799,6 +802,57 @@ def _sheet_check(md: Path, notes: str, text: str, lang: str, ask) -> str:
         return notes
 
 
+def _sheet_run(md: Path, text: str, lang: str, ask) -> Optional[dict]:
+    """PB-174: the sheet check on its own (it needs only the transcript and the sheet); None when there is no sheet or
+    it failed, so the notes are kept whatever happens."""
+    try:
+        from .sheet import aftercheck
+        return aftercheck.run(md, text, lang, ask)
+    except Exception as e:  # noqa: BLE001
+        print("sheet check: " + str(e)[:200], file=sys.stderr)
+        return None
+
+
+def _sheet_apply(notes: str, started, lang: str) -> str:
+    try:
+        from .sheet import aftercheck
+        return aftercheck.apply(notes, started.result(), lang)
+    except Exception as e:  # noqa: BLE001
+        print("sheet check: " + str(e)[:200], file=sys.stderr)
+        return notes
+
+
+class _Steps:
+    """PB-174: how long each step of the notes run took (ms), for notes.log and the result's steps_ms."""
+
+    def __init__(self, t0: Optional[float] = None):
+        self.t0 = time.monotonic() if t0 is None else t0      # main() passes its own start, so the total is the run's
+        self.ms: Dict[str, int] = {}
+
+    def timed(self, name: str, fn, *a, **k):
+        t = time.monotonic()
+        try:
+            return fn(*a, **k)
+        finally:
+            self.ms[name] = self.ms.get(name, 0) + int((time.monotonic() - t) * 1000)
+
+    def line(self) -> str:
+        self.ms["total"] = int((time.monotonic() - self.t0) * 1000)
+        return "notes steps (ms): " + " ".join(f"{k}={v}" for k, v in self.ms.items())
+
+
+PARALLEL_PARTS = 4      # PB-174: part requests at once (a 2-hour call has about 6 parts)
+_RUN_STARTED: Optional[float] = None      # PB-174: set by main(), so the steps' total counts from the run's start
+
+
+def side_by_side(prov) -> bool:
+    """PB-174: whether the notes may ask several requests at once. Not for the model on this Mac (one local model
+    serving several long requests at once would only make each slower and risk the request timeout)."""
+    route = getattr(prov, "preferred", "") or ""
+    chain = getattr(prov, "chain", None) or []
+    return not (getattr(prov, "name", "") == "ollama" or route == "local" or (chain and chain[0] == "local"))
+
+
 def made_line(model: str, used: dict) -> str:
     """The end of the notes' last line: when and by which model, and PB-132 the AI route that answered ("via gemini"),
     read by the call page (LiveTipsCore MeetingNotes.madeVia)."""
@@ -811,19 +865,26 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
                rewrite: bool = False, meta: dict = None, evidence: str = "", agreements: bool = False) -> dict:
     from .oneshot import provider_from_env
     from .cost import cost_usd
-    prov = provider or provider_from_env()
+    steps = _Steps(_RUN_STARTED)
+    prov = provider or steps.timed("provider", provider_from_env)
     usd = [0.0]
     used = {}       # PB-132: the last AI that answered (after a switch on no credit, the one that took over)
+    lock = threading.Lock()     # PB-174: the parts and the sheet check ask at the same time
 
-    def ask(system: str, user: str, max_tokens: int) -> str:
+    def ask(system: str, user: str, max_tokens: int, note_route: bool = True) -> str:
         c = prov.complete(model=model, system=[{"text": system}], user=user, max_tokens=max_tokens, cache_ttl=None)
         if c.error:
             raise RuntimeError("model request failed: " + str(c.error)[:200])
         u = cost_usd(c.model, c.input_tokens, c.cache_write_5m, c.cache_write_1h, c.cache_read, c.output_tokens)
-        usd[0] += u or 0
-        if getattr(c, "route", None):
-            used.update(route=c.route, model=c.model or model)
+        with lock:
+            usd[0] += u or 0
+            if note_route and getattr(c, "route", None):
+                used.update(route=c.route, model=c.model or model)
         return c.text.strip()
+
+    def ask_sheet(system: str, user: str, max_tokens: int) -> str:
+        # PB-174: the sheet check now answers before the made line is written; the line names the AI of the notes only
+        return ask(system, user, max_tokens, note_route=False)
 
     named = call_layout.place(md.name[:-3] + ".named.md", md.parent) if not md.name.endswith(".named.md") else md
     src = named if named.exists() else md
@@ -835,43 +896,54 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
     names = names_block(aliases or [], config)
     store = PA.load()      # PB-8: one snapshot for the whole run, so the prompts and the stamp agree
     merge_sys = PA.append(PA.append(MERGE_SYS.format(LANG=L, TITLE=title), "notes", store), "summary", store)   # PB-8: its ## Summary too
-    part_notes = [ask(PA.append(PART_SYS.format(LANG=L, NAMES=names), "notes", store), f"Call file: {md.name}. Part {i + 1} of {len(ps)}.\n\n{p}", 6000)
-                  for i, p in enumerate(ps)]
-    notes = part_notes[0] if len(ps) == 1 else ask(
-        merge_sys,
-        f"Call file: {md.name}.\n\n" + "\n\n".join(f"## Part {i + 1}\n{n}" for i, n in enumerate(part_notes)), 12000)
-    if len(ps) == 1:
-        notes = ask(merge_sys, f"Call file: {md.name}.\n\n## Part 1\n{notes}", 10000)
-    d = details(text)
-    c = covered(notes, d)
-    miss = [raw for k in ("numbers", "keys", "addresses", "questions") for raw in (c[k][2] if k != "questions" else c[k][2])]
-    if miss:
-        uniq = list(dict.fromkeys(miss))[:120]
-        notes = ask(PA.append(FIX_SYS.format(LANG=L), "notes", store), "## Missing details (transcript lines)\n" + "\n".join(uniq) + "\n\n## The notes\n" + notes, 12000)
+    part_sys = PA.append(PART_SYS.format(LANG=L, NAMES=names), "notes", store)
+    # PB-174: every request whose input is final runs at once: the sheet check (transcript and sheet only) from the
+    # start, the parts side by side (each its own slice of the transcript); merge, fix and meeting notes stay in order,
+    # each needs the one before. Same prompts, same model, same answers in the same places as one after another.
+    # The model on this Mac keeps the old order (side_by_side).
+    wide = side_by_side(prov)
+    with ThreadPoolExecutor(max_workers=min(len(ps), PARALLEL_PARTS) if wide else 1, thread_name_prefix="notes") as pool, \
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="notes-sheet") as side:
+        sheet = side.submit(steps.timed, "sheet_check", _sheet_run, md, text, lang, ask_sheet) if wide else None
+        part_notes = steps.timed("parts", lambda: list(pool.map(
+            lambda ip: ask(part_sys, f"Call file: {md.name}. Part {ip[0] + 1} of {len(ps)}.\n\n{ip[1]}", 6000), enumerate(ps))))
+        notes = part_notes[0] if len(ps) == 1 else steps.timed("merge", ask,
+            merge_sys,
+            f"Call file: {md.name}.\n\n" + "\n\n".join(f"## Part {i + 1}\n{n}" for i, n in enumerate(part_notes)), 12000)
+        if len(ps) == 1:
+            notes = steps.timed("merge", ask, merge_sys, f"Call file: {md.name}.\n\n## Part 1\n{notes}", 10000)
+        d = details(text)
         c = covered(notes, d)
-    notes = notes.rstrip() + "\n\n" + coverage_line(c) + ". " + made_line(model, used) + "\n"
-    failed: list = []
-    terms = None
-    try:   # 0.9.5.2 (rules/notes.yaml schema 2): the readable meeting notes; the full notes are kept whatever happens
-        notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names, store, agreements)))   # PB-127: register to its file
-        if agreements:
-            notes, terms = take_terms(notes, text)          # PB-153: the terms go to the register, never into the notes
-    except Exception as e:  # noqa: BLE001
-        print("meeting notes: " + str(e)[:200], file=sys.stderr)
-        failed.append("meeting_notes")
-    out = call_layout.place(md.name[:-3].replace(".named", "") + ".notes.md", md.parent)
-    checked = _write_then_check(out, md, notes, text, lang, ask)
+        miss = [raw for k in ("numbers", "keys", "addresses", "questions") for raw in (c[k][2] if k != "questions" else c[k][2])]
+        if miss:
+            uniq = list(dict.fromkeys(miss))[:120]
+            notes = steps.timed("fix", ask, PA.append(FIX_SYS.format(LANG=L), "notes", store), "## Missing details (transcript lines)\n" + "\n".join(uniq) + "\n\n## The notes\n" + notes, 12000)
+            c = covered(notes, d)
+        notes = notes.rstrip() + "\n\n" + coverage_line(c) + ". " + made_line(model, used) + "\n"
+        failed: list = []
+        terms = None
+        try:   # 0.9.5.2 (rules/notes.yaml schema 2): the readable meeting notes; the full notes are kept whatever happens
+            notes = take_register(md, put_meeting(notes, steps.timed("meeting", make_meeting, md, notes, text, lang, ask, names, store, agreements)))   # PB-127: register to its file
+            if agreements:
+                notes, terms = take_terms(notes, text)          # PB-153: the terms go to the register, never into the notes
+        except Exception as e:  # noqa: BLE001
+            print("meeting notes: " + str(e)[:200], file=sys.stderr)
+            failed.append("meeting_notes")
+        out = call_layout.place(md.name[:-3].replace(".named", "") + ".notes.md", md.parent)
+        checked = steps.timed("write_and_sheet_wait", _write_then_check, out, md, notes, text, lang, ask_sheet, sheet)
     _written_in(md, "notes", lang)
     if "meeting_notes" not in failed:      # recorded only once written: a failed step stays "out of date" and can be retried
         _written_in(md, "meeting_notes", lang)
     PA.write_stamps(md, ("notes", "summary") + (() if "meeting_notes" in failed else ("recap",)), store)   # PB-8
-    _register_tasks(md, notes, aliases, rewrite, terms=terms)
-    _what_changed(out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
+    steps.timed("register", _register_tasks, md, notes, aliases, rewrite, terms=terms)
+    steps.timed("what_changed", _what_changed, out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
+    print(steps.line() + f" parts_n={len(ps)} side_by_side={int(wide)}", file=sys.stderr)          # PB-174: notes.log
     return {"ok": True, "path": str(out), "coverage": coverage_line(c), "cost_usd": round(usd[0], 4), "parts": len(ps),
-            "error": None, "failed_steps": failed}
+            "error": None, "failed_steps": failed, "steps_ms": dict(steps.ms)}
 
 
 def main(argv=None) -> int:
+    t_main = time.monotonic()       # PB-174: the steps' total starts here (the imports before it are not counted)
     ap = argparse.ArgumentParser()
     ap.add_argument("--md", required=True)
     ap.add_argument("--model", default="claude-sonnet-5-5")
@@ -894,6 +966,8 @@ def main(argv=None) -> int:
         kw["evidence"] = a.evidence
     if a.agreements:
         kw["agreements"] = True
+    global _RUN_STARTED
+    _RUN_STARTED = t_main
     try:
         res = fn(Path(a.md), a.model, a.lang, aliases=[x.strip() for x in a.aliases.split(",") if x.strip()],
                          config=a.project_config, **kw)

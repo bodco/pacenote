@@ -5,6 +5,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **After-call notes: independent requests run at the same time (PB-174, part 1).** The notes asked the model one
+  request after another. Now the parts of a long transcript are written at the same time, and the Meeting Sheet check
+  starts with them, because neither needs anything but the transcript; merge, the coverage fix and the meeting notes
+  still wait for the step before them. Same model, same prompts, same content. A call with a Meeting Sheet saves the
+  sheet check's time, a long call (several parts) also all but the longest part; a short call without a sheet is not
+  faster. With the model on this Mac the requests stay one at a time. The notes log (`logs/notes.log`) now has one line
+  with each step's time ("notes steps (ms): ..."), so a real call shows where the rest of the time goes.
+
 - **A call with no HubSpot contact says so and lets you pick one (PB-175).** A call from an event with no guests, or
   whose guests match no HubSpot contact, used to log nothing and say nothing. Pacenote now never logs such a call to
   a guess (no contact, company or deal means no HubSpot Call). The call page shows a HubSpot line that says why (no
