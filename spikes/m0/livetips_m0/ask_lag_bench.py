@@ -1,9 +1,9 @@
-"""PB-174 (lag): how late answers to asks come, on a synthetic sales call, in three modes: before (the answer waits
+"""PB-174 (lag): how late answers to asks come, on a synthetic sales call, in four modes: before (the answer waits
 for the whole picture, and a line said before the picture's interval is over waits for the next line), stream (the
-picture's asks are read from its stream, situation_stream_asks) and stream+tick (also Engine.tick: a strong waiting
-line's round starts 3 s after the last round, situation_tick, and a round started early by a strong line does not
-restart the picture's interval, situation_early_off_pace). All are on by default. picture_rounds counts the paid
-picture calls.
+picture's asks are read from its stream, situation_stream_asks), stream+tick-pace (also Engine.tick: a strong
+waiting line's round starts 3 s after the last round, situation_tick; every round still restarts the interval) and
+stream+tick (also a round started early by a strong line does not restart the picture's interval,
+situation_early_off_pace). stream+tick is the default config. picture_rounds counts the paid picture calls.
 
     python -m livetips_m0.ask_lag_bench [--speed 10] [--dense] [--busy] [--out <dir>]
 
@@ -14,7 +14,7 @@ deal blocks), so it streams for seconds after its asks are complete; that tail i
 
 Prints, per mode, the card lag of quality.py (every shown card, as call_quality: lag_p50, lag_p90, late) and the
 ask stages of latency_audit.asks (where an answer to an ask from the picture spends its time). The numbers depend on
-MODEL; they compare the two modes, they are not a measurement of a real model.
+MODEL; they compare the modes, they are not a measurement of a real model.
 """
 import argparse
 import json
@@ -95,7 +95,7 @@ BUSY = "Does that sound right to everyone?"
 
 def call_lines(dense: bool, busy: bool = False) -> list:
     """CALL, or with dense a short line of the same speaker in every gap of 8 s or more (talk every few seconds).
-    With busy, a strong line (a question to the room) about 3 s before each ask: it starts a picture round, so the
+    With busy, a strong line (a question to the room) 4 s before each ask: it starts a picture round, so the
     ask comes while that round still runs and waits for it (wait_for_picture)."""
     base = list(CALL)
     if busy:
@@ -224,14 +224,15 @@ CFG = {"variant": "pb174-bench", "models": {"classify": "fake-haiku", "tip": "fa
 
 
 # (stream asks, tick and an early round off the interval): "stream+tick" is the default config
-MODES = {"before": (False, False), "stream": (True, False), "stream+tick": (True, True)}
+MODES = {"before": (False, False, False), "stream": (True, False, False), "stream+tick-pace": (True, True, False),
+         "stream+tick": (True, True, True)}
 
 
 def run_once(folder: Path, md: Path, mode: str, speed: float) -> dict:
     from .replay import replay
-    stream, tick = MODES[mode]
+    stream, tick, off_pace = MODES[mode]
     out = folder / mode.replace("+", "_")
-    cfg = dict(CFG, situation_stream_asks=stream, situation_tick=tick, situation_early_off_pace=tick, budget={"ledger": str(folder / "spend.json"), "call_soft_usd": 50,
+    cfg = dict(CFG, situation_stream_asks=stream, situation_tick=tick, situation_early_off_pace=off_pace, budget={"ledger": str(folder / "spend.json"), "call_soft_usd": 50,
                                                           "call_hard_usd": 100, "monthly_hard_usd": 1000})
     fake = StreamingFake(speed)
     replay(cfg, md, out, speed=speed, provider=fake, verbose=False)
@@ -268,7 +269,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--speed", type=float, default=10.0)
     ap.add_argument("--dense", action="store_true", help="a short line in every longer gap (a busy call)")
-    ap.add_argument("--busy", action="store_true", help="a strong line about 3 s before each ask (a running picture)")
+    ap.add_argument("--busy", action="store_true", help="a strong line 4 s before each ask (a running picture)")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args(argv)
     folder = a.out or Path(tempfile.mkdtemp(prefix="pb174-"))

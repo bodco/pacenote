@@ -16,13 +16,16 @@ Pacenote. Earlier versions are described in the commit messages and in
   after it. A plain line still waits for the next line, as before: a timer on it would take the interval from an ask
   said right after it. Measured on the synthetic bench (`python -m livetips_m0.ask_lag_bench`: an invented 9-minute
   sales call with 16 asks and a fake model that streams 110 tokens a second, so the numbers are the bench's, not a
-  real model's; two runs each): answers to these asks went from p50 14 s, p90 15 to 15.9 s to p50 8 s, p90 9 s (12
-  of the 16 asks answered, before and after); with a short line in every longer gap (`--dense`) the same, 14 s / 15
-  to 15.9 s to 8 s / 9 s, with as many pictures (41); with a question to the room 4 s before each ask (`--busy`) from
-  p50 19 s, p90 24.6 s (3 of 16 asks answered) to p50 12.5 s, p90 20 s (12 of 16), with 48 pictures instead of 40 (a
-  picture started early no longer holds back the next one). What is left is the client's own sentence and speech
-  recognition (5.8 s p50 on the bench, counted from the start of the line) and, on `--busy`, the wait for the
-  picture's interval (4.3 s p50, 12.3 s p90): a plain ask said within the interval waits for the next line.
+  real model's): answers to these asks went from p50 14 s, p90 15 s to p50 8 s, p90 9 s (three runs, 12 of the 16
+  asks answered, 39 pictures in every mode); with a short line in every longer gap (`--dense`) from 14 s / 15 s to
+  8 s / 9 s, the timer included, with as many pictures (41); with a question to the room 4 s before each ask
+  (`--busy`) from p50 19 s, p90 24.6 s (only 3 of 16 asks answered, so a weak baseline) to p50 12.5 s, p90 20 s (12
+  of 16). On `--busy` the streamed asks alone give 22 s / 23 s, and adding the 3 s timer changes nothing; the gain comes from
+  the early picture no longer restarting the interval, and it costs 48 paid pictures instead of 40. What is left is
+  the client's own sentence and speech recognition (5.8 s p50 on the bench, counted from the start of the line) and,
+  on `--busy`, the wait for the picture's interval (4.25 s p50, 12.3 s p90): a plain ask said within the interval
+  waits for the next line. The target of p50 under 6 s is not reached on the bench: speech and recognition alone
+  take 5.8 s.
   `latency_audit` now splits an ask's lag into these stages (`asks`), from new fields on its timing row. Docs EN and UK
   (section on the call picture).
 
