@@ -1,8 +1,9 @@
 # PB-162: AI routes of the Pacenote core reachable through /v1
 
-Status: **approved spec, version of 04.12.2026.** The owner answered all 14 decisions on 04.12 as recommended; section 15
-records each decision and what it changes, and the rest of the document is updated to match. No product code in this step.
-Code starts only after the phase 0 gate (section 11, task T0 in section 16): the provider terms reading and its result.
+Status: **approved spec, version of 05.12.2026.** The owner answered all 14 decisions on 04.12 as recommended; section 15
+records each decision and what it changes, and the rest of the document is updated to match. Decision 1 was amended on 05.12
+after the provider terms were read (section 11, tasks T0 and T0b in section 16). No product code in this step.
+Code starts only after the phase 0 gate (section 11, tasks T0 and T0b in section 16).
 Nothing in this document changes the app, the server, PRIVACY or TERMS by itself; the tasks of section 16 do.
 
 Owner decision 30.11: the AI routes are reached through /v1 until the Mac app moves to Rust; a Windows client of
@@ -32,7 +33,7 @@ Sources read in full or in the parts named (main at `03fc8b4`):
 - Only grepped or listed, not read through: `Spending.swift`, `AIUsageCore.swift`, `TERMS.md` (headings only),
   `rules/usage.yaml`.
 - Not available: the server code (not in this repository; every server fact is taken from `docs/team/README.md` and
-  `DEVELOPMENT.md` and is marked "per docs"), the current provider terms (section 11), a Windows client design.
+  `DEVELOPMENT.md` and is marked "per docs"), a Windows client design. The provider terms were read on 05.12 (section 11).
 
 ## 0. Summary
 
@@ -47,8 +48,12 @@ Sources read in full or in the parts named (main at `03fc8b4`):
 - **Same routes, same order, same fallbacks, no silent switch to money.** The ask uses the existing chain rules and out
   rules. One call gate (6.3) decides every provider call of an ask, rechecks and probes included. The answer lists every
   attempt (route, reason, paid or not). A switch from a free route to a per-token key is off by default (decision 2 (b)).
-- **Plan accounts for apps only if the provider terms allow it** (decision 1): if the phase 0 reading says no or is unclear,
-  client apps get only the local model and API keys; Pacenote's own jobs keep using the accounts as today.
+- **Plan accounts for apps only the way Pacenote already uses them** (decision 1, amended 05.12): the providers' terms do not
+  allow routing other people's requests through a plan account, so a plan route is offered to an app only when the ask runs on
+  the person's own Mac through the official, unmodified CLI that the person signed in to themselves, for asks the person makes
+  from their own apps with tokens the person created. Pacenote never reads, copies, stores or forwards CLI credentials and the
+  server never sees them. There is no plan route for Gemini. The plan routes are off by default and the person turns each on
+  (`apps_plan_accounts`, 6.3); the owner accepted the remaining risk (11).
 - **One spend authority**: the executor that owns the token reserves before every paid call and settles after (6.4); a
   retry never pays twice (5.6).
 - **Limits and reset as data**: `GET /v1/ai/routes` (state, windows with percent and reset time, cap and spend, `retry_at`),
@@ -56,8 +61,9 @@ Sources read in full or in the parts named (main at `03fc8b4`):
 - **Additive only**: new paths under `/v1/ai/` and a new token scope; nothing existing changes (section 7).
 - **Not "no code"**: the engine entry needs new code (a job name, a per-request list of attempts, the call gate, the spend
   book, the ask record, the seal and proof), see 5.3. It is not a copy of provider logic.
-- **Biggest risk**: whether the providers allow another app to use a person's plan account (section 11, decision 1). It is
-  read in phase 0 and its result is a rules flag (`apps_plan_accounts`, 6.3), so either answer is built and tested.
+- **Biggest risk**: a provider objects to another app using a person's plan account (section 11, decision 1). The terms were
+  read on 05.12 and say no for third parties; the owner accepted the risk for the narrow own-Mac pattern. It sits behind
+  `apps_plan_accounts` (6.3), which a release can switch off, so both states are built and tested.
 
 ## 1. Problem
 
@@ -231,7 +237,7 @@ A client question is neither a live tip nor the preparation. It is a new job nam
 - first route: the person's chosen route for `prep`, the nearest existing meaning ("a question that must answer in
   seconds" is `ask_model`'s rule: key routes; a `code` or `codex` chosen route for `prep` is allowed for an ask because it is
   an explicit /v1 job, not a typed question on the tips model, so this differs from `ask_model`; decision 3 confirms it,
-  with no new setting in phase 1). When plan accounts are not offered to apps (decision 1, 6.3) and the `prep` route is
+  with no new setting in phase 1). When the plan route is not offered to apps (`apps_plan_accounts` off for that route, decision 1, 6.3) and the `prep` route is
   `code` or `codex`, that route is refused by the gate and the ask goes on with the next allowed route of the order;
 - order: the `prep` rules of `AIChain.order` (the person's list and order, `local` last and allowed);
 - the monthly caps, rejected-key marks and Economy mode apply as for any job.
@@ -352,7 +358,8 @@ The executor, not the server, is the authority on whether an ask ran, because on
 ```
 
 - `state`: `ok`, `alert` (cap share reached, or an account at 95% or more), `capped`, `out`, `not_connected`, `key_rejected`,
-  and `not_offered` (a plan account route while `apps_plan_accounts` is off, decision 1; `usable: false`, no windows).
+  and `not_offered` (a plan account route while `apps_plan_accounts` is off for it, either the person's switch or the release
+  value, decision 1; `usable: false`, no windows).
 - `reason` reuses the engine's words, no new ones: `auth`, `limit`, `credit`, `quota`, `no_key`, `missing`, and `rejected`
   with 401 or 403 for a key route. Two additions: `unsupported_platform` for AC4 (section 9) and `provider_terms` for the
   `not_offered` state.
@@ -406,7 +413,7 @@ A passing provider error is retried as the app does it; `route_exhausted` is ans
 ### 6.3 The call gate: "same fallbacks" against "never a silent switch to paid credits"
 
 The app's default chain goes `code, codex, api, ...`: from a plan account to a paid key automatically, because the person
-chose that in Settings and sees every switch. For a /v1 ask a third-party app is asking. This section is the **only**
+chose that in Settings and sees every switch. For a /v1 ask an app is asking, not the person at the Settings screen. This section is the **only**
 definition of what an ask may call; 5.1, 8.2 and the tests point here.
 
 **One gate, before every provider call.** `gate(route, kind)` runs in front of every `leg.complete` of an ask, whatever
@@ -420,7 +427,7 @@ a call when every line below holds:
 
 | Check | Rule |
 |---|---|
-| Provider terms | a plan account route (`code`, `codex`) only when the rules flag `apps_plan_accounts` is on for that route; it is set from the phase 0 reading (decision 1) and is **off** until that reading says the provider allows it |
+| Provider terms | a plan account route (`code`, `codex`) only when `apps_plan_accounts` is on for that route. It has two layers and both must be on: the release value in `rules/` (on for `code` and `codex`, so one release can switch it off if a provider objects; there is no value for `gemini`, it has no plan route) and the person's own switch per route, **off by default**. The call itself must run on the person's own Mac through the official, unmodified CLI the person signed in to (11.2); the gate never passes a credential |
 | Token routes | the route is in the token's allowed routes (8.2) and in `routes` of the request, if given |
 | Mode `chosen_only` | the route is the chosen route for `ask` |
 | Mode `free_only` (default) | the route is free, or it is the chosen route for `ask` (the person picked it, so it is not a switch) |
@@ -438,7 +445,7 @@ marked "never for apps"; a key route is a separate tick. Decided: decision 2 (b)
 With `apps_plan_accounts` off, "free" for an ask means `local` only, so under `free_only` an app gets the local model and the
 chosen key route (within the cap and `app_ceiling`), and a plan route in the order is an `attempts[]` entry with `result:
 "refused"`. When nothing allowed is left, the answer is `route_exhausted` or `paid_fallback_not_allowed` as above; a refused
-plan route is never a `would_use`, because no setting of the person can allow it.
+plan route is never a `would_use`, because a plan route is never a paid switch target: the person turns it on in Settings, not per ask.
 
 ### 6.4 Spend authority (one executor, one book)
 
@@ -511,11 +518,15 @@ person's session (calls, delete data); rejected by decision 7.
 
 - Off by default (decision 11). The first time the person opens Settings > Account > Apps, a one-time explanation says
   what leaves the computer (the question and the answer, through the server encrypted so it cannot read them, then to the
-  provider of the answering route) and that an app can use the person's plan limits (only when `apps_plan_accounts` is on)
-  or, when allowed, their API money. "Let apps use my AI routes" stays off until the person turns it on.
+  provider of the answering route) and that an app can use the person's plan limits (only for a plan route the person turned on, `apps_plan_accounts`, off by
+  default; it runs on this Mac through the official CLI the person signed in to, and Pacenote never reads or forwards that
+  sign-in) or, when allowed, their API money. "Let apps use my AI routes" stays off until the person turns it on.
 - Per token: allowed routes, whether a per-token route may be a switch target (default off), a daily number of asks, a
   monthly USD ceiling for key routes the app may spend (`app_ceiling`; default 0 unless the person sets it, so a key route
   ticked for a token needs a ceiling too). Kept on the executor and enforced by its spend book (6.4).
+- Plan routes (decision 1, 11.2): one switch per plan route, `code` and `codex`, in the same screen. It is a setting of the
+  person on this executor (not per token), off by default, kept on the executor and read by the call gate (6.3) together with
+  the release value in `rules/`. There is no switch for Gemini. Turning it on shows the 11.2 text.
 - A list of the last 24 hours in the app (token, time, route, switches, tokens, cost, status, never the text), from
   `state/ai-asks.jsonl` on the executor.
 - Revoking a token or turning the switch off stops the next ask and closes the executor's connection to that token within 5 s.
@@ -575,6 +586,8 @@ confirmed this reading on 04.12).
 - Per platform: `code` and `codex` need the vendors' CLIs on that OS; `local` needs Ollama on that OS; key routes work
   anywhere. A route the platform cannot run is `not_connected` with `reason: "unsupported_platform"`.
 - **Decided (decision 5 (a)): the Windows client is its own executor** (own routes and limits, the same Pacenote account).
+  Plan routes (`code`, `codex`) for apps on a Windows executor are not covered by the owner decision of 05.12 (11.2) and stay
+  off until the owner says otherwise.
   Using the person's Mac as a second executor (option (b)) is a later task, only if people ask. A person signed in to one Claude account on both computers shares
   one plan limit; each executor reports the windows it saw with its `as_of`. An API key used on both has one cap per
   executor (`cap.scope: "executor"`, 6.4), as decided (decision 13 (a)).
@@ -624,31 +637,76 @@ being able to read them (see below)". Line 23 gets the same words in its list of
 
 > **Apps and AI limits.** You are responsible for the apps you allow to use your AI routes, for their use of your accounts and
 > API keys and for staying within the terms of those AI providers. Pacenote does not raise your providers' limits and does not
-> use your accounts for anyone else.
+> use your accounts for anyone else. A plan account (Claude or ChatGPT) is used for an app's question only if you turned that
+> route on, only on your own Mac and only through the official command-line tool you signed in to yourself; Pacenote never
+> reads or passes on that sign-in.
 
 ## 11. Provider terms (a gate before any build)
 
 `rules/ai.yaml` (`call_agent`) keeps the Claude account out of the Claude Agent SDK session and lets only the API key pay,
-citing "Anthropic's terms for products built on the SDK". That shows providers can draw a line between a person's own use of a
-plan account and a product that uses it for others, and a client app asking the person's `code` or `codex` route may fall on
-the wrong side. Nothing is quoted from the providers here: not read in this step.
+citing "Anthropic's terms for products built on the SDK". That shows providers draw a line between a person's own use of a
+plan account and a product that uses it for others. Task T0 (04.12) could not read the pages; the pages were read on 05.12 and task T0b records the
+result below. This was decision 1 and the first phase gate.
 
-Before any code, the owner or a named reviewer reads the current terms of Anthropic (Claude Code, consumer plans), OpenAI
-(Codex with a ChatGPT account) and Google for use of a plan account by another application on the person's behalf. If a
-provider forbids it or it is unclear, plan accounts are **not** offered to client apps through /v1: apps get the local model and
-API keys with caps, and Pacenote's own jobs keep using accounts as today. This is decision 1 and the first phase gate.
+Decided 04.12 (decision 1) and amended 05.12 by the owner (client) on the verdicts of 11.1: the plan routes `code` and `codex`
+are offered to apps only in the way of 11.2, behind `apps_plan_accounts` (6.3, defined in 11.2): per route, a release value
+in `rules/` and the person's own switch, which is off by default.
+Gemini has no plan route for apps. The build does not wait for a "yes": phase 1 is built and tested with the flag off and on.
 
-Decided 04.12 (decision 1, as recommended): the reading is done in phase 0 (task T0). Its result is written into this spec
-(provider, document, date, quote of the relevant clause, verdict "allowed", "not allowed" or "unclear") and sets the rules
-flag `apps_plan_accounts` (6.3). Only "allowed" for a provider turns its plan route on for apps; the flag is per route
-(`code`, `codex`), so one provider can be on and the other off. The build does not wait for a "yes": phase 1 is built and
-tested with the flag off and on.
+### 11.1 Result of tasks T0 and T0b (pages read 05.12.2026)
+
+The pages were fetched on 2026-12-05. The clause column states the clause in short; it is a paraphrase, not a quotation.
+
+| Provider | Document (URL, document date) | Date read | Clause | Verdict | `apps_plan_accounts` |
+|---|---|---|---|---|---|
+| Anthropic | Claude Code docs, Legal and compliance, section Authentication and credential use (https://code.claude.com/docs/en/legal-and-compliance, no date); Consumer Terms, sections 2 and 3 (https://www.anthropic.com/legal/consumer-terms, effective Oct 8 2025) | 2026-12-05 | Third-party developers may not route requests through Free, Pro, Max or Ultra plan credentials on behalf of their users; products built on the Agent SDK should use API key authentication; no intermediating Claude.ai credentials. The Consumer Terms forbid automated access except through an API key and forbid making the account available to anyone else. | not allowed | `code`: off by default, the person turns it on (11.2) |
+| OpenAI | Terms of Use (https://openai.com/policies/terms-of-use/, effective Jan 1 2026) | 2026-12-05 | Reusing the Codex CLI sign-in is not allowed: no sharing of credentials and no programmatic extraction of Output. An official route exists, Sign in with ChatGPT for participating apps (https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites, https://developers.openai.com/siwc/quickstart): a limited trial for selected partners, with the app's own client ID. | not allowed | `codex`: off by default, the person turns it on (11.2) |
+| Google | Gemini CLI terms and privacy page (https://geminicli.com/docs/resources/tos-privacy, last updated Apr 10 2026) | 2026-12-05 | Reaching the services behind Gemini CLI from third-party software with the CLI's OAuth is a violation and can lead to suspension; the page names this use explicitly. | not allowed | no plan route for apps, off and not offered |
+
+The verdicts say the providers' texts do not allow third parties to route requests through a person's plan account. They do not
+say whether a person's own use of their own CLI, started from their own apps on their own Mac, is covered; that is what 11.2
+accepts.
+
+### 11.2 Owner decision 05.12 and the rule it sets
+
+OWNER (client) DECISION 05.12, on the verdicts above: Pacenote itself already runs on the person's own plan accounts the same
+way (`rules/ai.yaml` route `code`: the official, unmodified Claude Code CLI signed in by the person on their own Mac; ChatGPT
+through the official Codex CLI with `forced_login_method=chatgpt`). The owner wants the AI routes for other apps to work
+exactly like that and no other way. So a plan route is offered to an app only when all of these hold:
+
+- the ask runs on the person's own Mac (the executor, 4.1) through the official, unmodified CLI that the person signed in to
+  themselves;
+- the ask is made by the person from their own apps, with a token the person created (8.1);
+- Pacenote never reads, copies, stores or forwards CLI credentials or session tokens, and the server never sees them;
+- `apps_plan_accounts` is on for that route (defined below);
+- there is no plan route for Gemini: Google names this use a violation. API-key and local routes work as before.
+
+**`apps_plan_accounts`, defined once.** Per plan route (`code`, `codex`; no entry for `gemini`) it has two layers:
+the release value in `rules/` (on for `code`, on for `codex`; a release sets it off if a provider objects) and the
+person's switch for that route (a setting of the executor, off by default, 8.2). The effective state is on only when both are
+on; when either is off the route is `not_offered`, still with reason `provider_terms`.
+
+Plan routes for apps on a Windows executor (section 9) are not covered by this decision and stay off until the owner says
+otherwise.
+
+**Risk accepted by the owner.** The Anthropic and OpenAI texts are aimed at developers who route their users' requests through
+plan accounts. Pacenote's existing use is the same pattern as the one now offered to apps: the person's own CLI, on their own
+Mac, signed in by them. The owner accepts the risk that a provider reads it differently. The plan routes stay behind
+`apps_plan_accounts` (on per route by the person, off by default), so they can be switched off in one release if a provider
+objects; the API-key and local routes are not affected.
+
+**Later route.** OpenAI Sign in with ChatGPT (the participating-apps program, 11.1) is the official way for an app to use a
+person's ChatGPT plan. It is a later route, not part of PB-162: it needs a partner trial and the app's own client ID.
+
+Effect while a route's flag is off: `GET /v1/ai/routes` shows it as `not_offered` with reason `provider_terms` (6.1); a
+`free_only` ask can use only `local` and the chosen key route (6.3). Pacenote's own jobs keep using the accounts as today. T8
+takes the per-route values from this section.
 
 ## 12. Phases
 
 | Phase | Scope | Gate |
 |---|---|---|
-| 0 | Decisions 1 to 14 answered (done 04.12, section 15); provider terms read (11, task T0) and `apps_plan_accounts` set | the owner's OK of the T0 result |
+| 0 | Decisions 1 to 14 answered (done 04.12, section 15); provider terms read (11, tasks T0 and T0b, done 05.12) and the `apps_plan_accounts` rule set (11.2) | the owner's decision of 05.12, recorded in 11.2 |
 | 1 | In the order of decision 12, three blocks: (1a) spike: HPKE and HMAC on macOS 14 and in the reference client, a `RoutedProvider` call recorder; (1b) server with a fake executor; (1c) Mac executor. Server: tokens, consent, `GET /v1/ai/routes`, `POST /v1/ai/asks`, the in-memory queue of ciphertext, the executor connection, an OpenAPI file for the new paths. Mac executor: seal and proof (8.3), the engine entry for `ask` with the call gate (6.3), the spend book (6.4), the ask record (5.6), limits as data, Settings > Account > Apps, i18n en and uk, docs EN and UK, PRIVACY and TERMS EN and UK, CHANGELOG | tests of section 13 green; server isolation tests; security review (claude-security, Snyk per the team rules) |
 | 2 | Rate limits, busy and offline states, organization off switch (decision 9), token screen polish | tests of 13 still green |
 | 3 | Streaming (sealed events); a sample client in `Samples/` | a client app end to end on a real account |
@@ -668,7 +726,7 @@ No test was added or run for this spec: there is no code. For the build step:
 | AC1 | A person with only a key route chosen for `ask`, ticked for the token with an `app_ceiling` above 0, gets an answer under `free_only` within the cap; with `app_ceiling` 0 the answer is `app_ceiling_reached` and the key leg gets 0 calls | pytest |
 | AC2 | `GET /v1/ai/routes` built from `RouteState`, `ai-accounts.json` and `ProviderCaps` fixtures: windows, `retry_at` equal to `until` or `checked + 900`, `cap.left_usd`, `alert` at the share, `capped` at the cap, `resets_at` at the local month end (a month-end and a time zone fixture) | pytest and CoreChecks |
 | AC2 | Call gate, counted on the calls themselves (fake legs that count `complete`, not an empty ledger): with `free_only` and `chosen_only`, a non-chosen paid leg gets **0** calls on each path: (a) the chosen route already marked out so `_pick_chain` starts later, (b) an outage switch in `_complete_chain`, (c) a `quota_error` pass, (d) a paid route out with its recheck due, so `_recheck` would `probe()`; the refused route's `RouteState` is unchanged; the answer is 409 `paid_fallback_not_allowed` with `would_use` | pytest `test_ask_gate.py` |
-| AC1, AC2 | Provider terms flag (decision 1): with `apps_plan_accounts` off, `code` and `codex` legs get **0** calls on every path of the row above, each is an `attempts[]` entry `refused`, `GET /v1/ai/routes` shows them `not_offered` with reason `provider_terms`, and an ask with `prep` on `code` is answered by `local` or the allowed key route; with the flag on for `code` only, `code` answers and `codex` stays refused; the app's own `prep` job is unchanged in both cases | pytest `test_ask_gate.py`, CoreChecks |
+| AC1, AC2 | Provider terms flag (decision 1, 11.2): the person's switch is off by default; with `apps_plan_accounts` off (the person's switch or the release value), `code` and `codex` legs get **0** calls on every path of the row above, each is an `attempts[]` entry `refused`, `GET /v1/ai/routes` shows them `not_offered` with reason `provider_terms`, and an ask with `prep` on `code` is answered by `local` or the allowed key route; with the person's switch on for `code` only, `code` answers and `codex` stays refused; the release value off overrides the person's switch; there is no `gemini` plan route; no credential or session token appears in a request, a result, a log or the ask record; the app's own `prep` job is unchanged in every case | pytest `test_ask_gate.py`, CoreChecks |
 | AC2 | With mode `chain` and the token setting on, the paid leg gets exactly the calls the app would make, each in `attempts[]` with `paid: true`; with the setting off, 0 calls | pytest |
 | AC2 | All routes out gives 429 `route_exhausted` with each route's state; a capped key route gives `monthly_cap_reached`; a rejected key shows `rejected` 401 | pytest |
 | AC2 | Spend book: two asks at once against a cap with room for one worst case: exactly one paid call, the other `monthly_cap_reached`; the same for `app_ceiling`; a ledger row written by another process is seen by the next reservation (no 30 s stale read); a reservation left by a killed process still counts | pytest `test_ask_spend.py` |
@@ -693,7 +751,7 @@ six routes; a Claude account at its limit gives `limit` with its real reset time
 
 | Risk | Effect | Handling |
 |---|---|---|
-| Provider terms forbid third-party use of a plan account | an account may be limited or blocked | section 11 gate (task T0); `apps_plan_accounts` off until a provider says yes, so no accounts for client apps if no or unclear (decision 1) |
+| Provider terms forbid third-party use of a plan account | an account may be limited or blocked | terms read 05.12 (section 11, tasks T0 and T0b): not allowed for third parties; only the own-Mac pattern of 11.2, `apps_plan_accounts` off by default and per route, a release can switch it off; no Gemini plan route; risk accepted by the owner (decision 1) |
 | The person's computer is off or asleep | asks fail often | clear states (4.4); decision 5 |
 | A client app drains the plan limit the person needs for calls | the person's own preparation fails | per-token daily number, a visible log, the app's own jobs keep priority (separate queue) |
 | HPKE or HMAC not available in a client app's language or on Windows | apps cannot ask | phase 1 spike; a reference client; RFC 9180 has several implementations, to be checked |
@@ -710,12 +768,12 @@ six routes; a Claude account at its limit gives `limit` with its real reset time
 
 ## 15. Owner decisions 04.12
 
-On 04.12.2026 the owner answered all 14 open questions, each as the spec recommended. Each line: the question, the decision,
-and what it changes in this spec. Every place that pointed to an open decision now states the decision.
+On 04.12.2026 the owner answered all 14 open questions, each as the spec recommended; decision 1 was amended on 05.12 (11.2).
+Each line: the question, the decision, and what it changes in this spec. Every place that pointed to an open decision now states the decision.
 
 | # | Question | Decision 04.12 | What it changes |
 |---|---|---|---|
-| 1 | Provider terms for third-party use of plan accounts (Claude, ChatGPT) | Read in phase 0 by the owner or a named reviewer; if a provider says no or it is unclear, client apps get only the local model and API keys, accounts stay for Pacenote's own jobs | New rules flag `apps_plan_accounts` per plan route, off until the reading says "allowed" (6.3, 11); new route state `not_offered` with reason `provider_terms` (6.1); a `free_only` ask with the flag off can use only `local` and the chosen key route (6.3, 5.2); a gate test for the flag off and on (13); task T0 before any code (16) |
+| 1 | Provider terms for third-party use of plan accounts (Claude, ChatGPT) | 04.12: read in phase 0; no or unclear means local and API keys only. **Amended 05.12** after the reading (all three "not allowed", 11.1): a plan route is offered only on the person's own Mac through the official unmodified CLI the person signed in to, for asks from the person's own apps; no credential is read, stored or forwarded; no Gemini plan route; the risk is accepted by the owner (11.2) | Rules flag `apps_plan_accounts` per plan route, off by default, the person turns it on, a release value can switch it off (6.3, 11.2); route state `not_offered` with reason `provider_terms` (6.1); a `free_only` ask with the flag off can use only `local` and the chosen key route (6.3, 5.2); a gate test for the flag off and on (13); tasks T0 and T0b before any code (16) |
 | 2 | Paid fallback for a /v1 ask | (b): a paid route that is not the chosen one only when the token allows it and the request says `chain`; off by default. A key route that is itself the chosen route for `ask` is not a switch and answers within its cap | 5.1 default `free_only`; the gate table of 6.3 as written; the token setting "Apps may use my API keys" default off (8.2) |
 | 3 | Job mapping | `ask` follows `prep` (chosen route and chain), no new setting in phase 1 | 5.2 as written; no Settings change for the chosen route of `ask`; with decision 1 a refused plan route is skipped, not replaced by a new setting |
 | 4 | Server transit privacy | (b): the payload is sealed between client app and executor and every request carries a proof with a key the server never holds, from phase 1. Sub-choice: `GET /v1/ai/routes` stays clear and signed | 4.1, 5.1, 5.5, 8.3 as written; 6.1 stays clear and signed with the 30 s cache; relay blindness and request origin tests are phase 1 gates (13) |
@@ -736,13 +794,14 @@ Each task is at most about one day of work for one executor. Rules for every tas
 first and fail on the code before the task; one task, one branch; docs EN and UK and i18n en and uk move together; the
 task's own CHANGELOG line only when it changes something a person or a client app can see. **app** is this repository
 (`app/`, `spikes/m0/`, `rules/`, `docs/`, `tools/tests`); **server** is the Pacenote server repository (not in this
-repository; server tasks also get the Security role, per the team rules). No task starts before T0 is closed.
+repository; server tasks also get the Security role, per the team rules). No task starts before T0 and T0b are closed.
 
 ### Phase 0
 
 | # | Task | Repo | Depends on | Tests first | Done when |
 |---|---|---|---|---|---|
-| T0 | Read the current terms of Anthropic (Claude Code, consumer plans), OpenAI (Codex with a ChatGPT account) and Google for use of a plan account by another application on the person's behalf; write the result into section 11 (document, date, clause, verdict per provider) | app (docs only) | none | none (reading) | the owner's OK of the verdicts; `apps_plan_accounts` value per route agreed (off where not "allowed") |
+| T0 | Read the current terms of Anthropic (Claude Code, consumer plans), OpenAI (Codex with a ChatGPT account) and Google for use of a plan account by another application on the person's behalf; write the result into section 11 (document, date, clause, verdict per provider) | app (docs only) | none | none (reading) | done 04.12 without web access (verdicts "unclear"); replaced by T0b |
+| T0b | Record the verdicts read on 05.12 and the owner's decision of 05.12 in section 11 (table with document, URL, date read, clause, verdict; the own-Mac rule; risk accepted by the owner; Sign in with ChatGPT as a later route) and make the rest of this spec consistent | app (docs and `tools/tests/test_pb162_provider_terms.py` only) | T0 | the T0 test requires a read date and a non-empty clause per provider, and the risk paragraph | done 05.12; the owner's decision is recorded in 11.2 |
 
 ### Phase 1a: spike (decision 12, first block)
 
@@ -765,16 +824,16 @@ repository; server tasks also get the Security role, per the team rules). No tas
 | # | Task | Repo | Depends on | Tests first | Done when |
 |---|---|---|---|---|---|
 | T7 | Engine entry for `ask`: request and result JSON of 5.1 and 5.5 as one fixtures file; Swift and Python round-trip; `AIChain.order` for `ask` equals `prep` | app | T2 | CoreChecks `aiRoutesPB162` and pytest on the fixtures | green |
-| T8 | `rules/` block for the named parameters (decisions 8 and 14: 30 per minute, 500 per day, concurrency 1, queue 5, 60,000 characters, 800 output tokens, 24 h record, 10 min hold, 5 min skew, 30 s and 120 s relay times) and `apps_plan_accounts` per route from T0 | app | T0, T7 | a test that reads the values and fails on a missing one; `input_too_large` over 60,000 characters | green |
-| T9 | Call gate (6.3) in front of every `leg.complete` of an ask, with the `apps_plan_accounts` check | app | T2, T8 | pytest `test_ask_gate.py`: paths (a) to (d) with 0 calls on a refused leg; `RouteState` unchanged; `paid_fallback_not_allowed`; the provider terms rows of 13 (flag off, on for one route); mode `chain` with the setting on and off | green |
+| T8 | `rules/` block for the named parameters (decisions 8 and 14: 30 per minute, 500 per day, concurrency 1, queue 5, 60,000 characters, 800 output tokens, 24 h record, 10 min hold, 5 min skew, 30 s and 120 s relay times) and `apps_plan_accounts` per route from 11.2 (release value: on for `code` and `codex`, none for `gemini`; the person's switch defaults to off) | app | T0b, T7 | a test that reads the values and fails on a missing one; `input_too_large` over 60,000 characters | green |
+| T9 | Call gate (6.3) in front of every `leg.complete` of an ask, with the `apps_plan_accounts` check (both layers: the release value and the person's switch) | app | T2, T8 | pytest `test_ask_gate.py`: paths (a) to (d) with 0 calls on a refused leg; `RouteState` unchanged; `paid_fallback_not_allowed`; the provider terms rows of 13 (default off, the person's switch on for one route, the release value off overriding it, no `gemini` plan route, no credential in any payload); mode `chain` with the setting on and off | green |
 | T10 | Spend book (6.4): file lock, fresh ledger read, reservations in `state/ai-reservations.json`, `app_ceiling` (0 = no paid use), a ledger row for a paid probe | app | T9 | pytest `test_ask_spend.py`: two asks, one fits; same for `app_ceiling`; another process's row seen; a reservation from a killed process still counts | green |
 | T11 | Ask record and answer hold (5.6): `started` flushed before the first call, `finished` after; 10 min memory hold; the retry table | app | T9 | pytest `test_ask_retry.py`: every row of the 5.6 table, provider call count 1, one ledger row; 422 on a changed hash | green |
-| T12 | Limits as data (6.1): the routes object from `RouteState`, `ai-accounts.json` and `ProviderCaps`, `not_offered` for plan routes with the flag off, signed with the executor's Ed25519 key | app | T1, T8 | fixtures: windows, `retry_at`, `cap.left_usd`, `alert`, `capped`, `resets_at` at the local month end (month-end and time zone fixtures), `not_offered` with `provider_terms` | green in pytest and CoreChecks |
+| T12 | Limits as data (6.1): the routes object from `RouteState`, `ai-accounts.json` and `ProviderCaps`, `not_offered` for plan routes with `apps_plan_accounts` off (the person's switch or the release value), signed with the executor's Ed25519 key | app | T1, T8 | fixtures: windows, `retry_at`, `cap.left_usd`, `alert`, `capped`, `resets_at` at the local month end (month-end and time zone fixtures), `not_offered` with `provider_terms` | green in pytest and CoreChecks |
 | T13 | Seal and proof on the executor (8.3): open, proof, `issued_at` skew, then the record; `request_unauthenticated` and `request_expired` in clear; results sealed to `reply_key` | app | T1, T11 | the request origin rows of 13: unknown token, no request key, one changed byte, re-addressed request, 6 min old, byte-for-byte replay; 0 provider calls in each | green |
 | T14 | Token creation and revoke on the executor: random secret, HKDF split, request key in the Keychain, server bearer hash registered over the signed-in connection, token string shown once (copy or QR), Touch ID or 2FA confirm; revoke deletes the request key first | app | T4, T13 | CoreChecks: the string holds the five fields; the request key never leaves the Keychain call; a revoked token's request is refused even if relayed | green |
 | T15 | Server link: the executor's outbound connection while signed in, switch on and awake; `executor_busy` for a `local` ask during a call, a preparation or a Meeting Sheet build; a separate ask subprocess, concurrency 1 per route, queue of 5 | app | T5, T6, T13 | CoreChecks and pytest with the fake server of T5: connect, relay one ask end to end, busy during a fake call, switch off closes within 5 s | green |
-| T16 | Settings > Account > Apps: off by default, the one-time explanation (decision 11), token list and create and revoke, per-token routes and `app_ceiling`, "Apps may use my API keys" (off), the 24 h list, `cap.scope` shown; i18n en and uk | app | T12, T14, T15 | CoreChecks: default off, explanation shown once, i18n keys in both files; screenshots only through the harness appshots (Design role) | green; Design approve |
-| T17 | Docs and texts: user docs EN and UK, PRIVACY EN and UK (10.1), TERMS EN and UK, CHANGELOG Unreleased entry of section 7 | app | T16 | `tools/tests` grep: the CHANGELOG entry and both language files present; the existing lint (no em dash, American names, no key values) | green; Copy role closed |
+| T16 | Settings > Account > Apps: off by default, the one-time explanation (decision 11), token list and create and revoke, per-token routes and `app_ceiling`, a per-route switch for the plan routes `code` and `codex` (off by default, with the 11.2 text: runs on this Mac through the official CLI you signed in to, Pacenote never reads that sign-in; none for Gemini), "Apps may use my API keys" (off), the 24 h list, `cap.scope` shown; i18n en and uk | app | T12, T14, T15 | CoreChecks: default off (the switch and each plan route switch), explanation shown once, i18n keys in both files (the plan route text included); screenshots only through the harness appshots (Design role) | green; Design approve |
+| T17 | Docs and texts: user docs EN and UK, PRIVACY EN and UK (10.1), TERMS EN and UK (the apps clause also says the plan routes run only on your own Mac through the official CLI you signed in to, and that you stay within your providers' terms), CHANGELOG Unreleased entry of section 7 | app | T16 | `tools/tests` grep: the CHANGELOG entry and both language files present; the existing lint (no em dash, American names, no key values) | green; Copy role closed |
 | T18 | End to end: the reference client, a recording relay, the fixture executor; relay blindness and canary tests of 13 | app and server | T6, T15 | the relay blindness and canary rows of 13 | green; phase 1 gate: all of 13 green, security review |
 
 ### Phase 2
@@ -798,5 +857,5 @@ repository; server tasks also get the Security role, per the team rules). No tas
 | # | Task | Repo | Depends on | Tests first | Done when |
 |---|---|---|---|---|---|
 | T25 | Windows client spike: Credential Manager for the Keychain, the CLIs and Ollama on Windows, HPKE and HMAC on Windows; its own spec with its task breakdown | app (Windows client) | phase 1 | the T1 test vectors pass on Windows | spike report; Windows executor tasks planned in their own spec (decision 5 (a)) |
-| T26 | Windows executor: the engine entry, gate, spend book, record and seal as on the Mac, its own routes; `unsupported_platform` for routes it cannot run | app (Windows client) | T25 | AC4 rows of 13; the phase 1 fixtures pass on Windows | split into day-sized tasks in the T25 spec |
+| T26 | Windows executor: the engine entry, gate, spend book, record and seal as on the Mac, its own routes (plan routes for apps stay off, 11.2); `unsupported_platform` for routes it cannot run | app (Windows client) | T25 | AC4 rows of 13; the phase 1 fixtures pass on Windows | split into day-sized tasks in the T25 spec |
 | T27 | Same-computer fast path (4.3, decision 6): a user-owned local socket and a locally verifiable token, same payloads and states | app | phase 1 | the same fixtures over the local socket; another OS user cannot connect | green; security review |

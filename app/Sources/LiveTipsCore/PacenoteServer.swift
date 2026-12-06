@@ -92,6 +92,8 @@ public enum PacenoteServer {
         public var visibleTo: [String] = []     // who sees my calls here: team_lead and/or c_level
         /// 0.18.0 (B3, server 0.9.0): changes when the organization's rights change; compared with the entitlements cache.
         public var entitlementsETag = ""
+        /// PB-15 A5: the call analysis block (preset resolution of spec 7.4); nil from a server without it.
+        public var analysis: CallAnalysisTeamType.Block?
         public init(id: String, name: String, kind: String, role: String, plan: String, requireTranscriptInDrive: Bool = false) {
             self.id = id; self.name = name; self.kind = kind; self.role = role; self.plan = plan
             self.requireTranscriptInDrive = requireTranscriptInDrive
@@ -308,6 +310,7 @@ public enum PacenoteServer {
             // heads_departments is deprecated (always []) and not read (D37)
             let vis = ((g["visible_to"] as? [String]) ?? []).filter { ["team_lead", "c_level"].contains($0) }
             org.visibleTo = vis.isEmpty && (g["visible_to_manager"] as? Bool) == true ? ["team_lead"] : vis
+            org.analysis = CallAnalysisTeamType.block(g["analysis"])
             return org
         }
         var me = Me(email: email, name: (u["name"] as? String) ?? "", orgs: orgs, userID: (u["id"] as? String) ?? "",
