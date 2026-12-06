@@ -4705,7 +4705,8 @@ address", `references/sweep.md`, `references/presentation.md`).
 9. **The last calls in the context.** `lt digest <project> --days 7` lists the questions asked to
    the PM with the answers, the PM's promises, what was typed in the window and the action items
    of the last calls; the app adds it to the call context and the skill's prep turns it into
-   facts.
+   facts. The engine runs it at the same time as the project search (`lt search`), from the
+   moment the call starts, so the context is ready after the slower of the two (PB-174).
 10. **Presentation tracker.** Now / Next follows keywords weighted by how rare they are across
    sections, prefers the current and the next section, moves back only on two matches, uses the
    planned time per slide, and follows a colleague's sections. `slides.json` may hold `qa` per
@@ -5174,7 +5175,14 @@ answer written for the window, as p50 and p95, per route (card, model), with the
 model's answer that replaces a card is reported apart (update, without the presses where the model kept the card)
 and is not counted as a second press. The time
 from the click to the engine reading it (the engine checks for new presses every 0.15 s) and the window's paint are
-not in it.
+not in it. Per call it also reports the start (`first_tip`, PB-174): from the first speech to the engine ready, to the
+first line written and read, and to the first card, with the 30 s target; the engine's start (waiting for the
+transcript file, building the call context, building the engine) comes from the `engine_ready` row of the call's
+timing log. That row also says whether the project search and the recent-calls digest came back (`context_search`,
+`context_digest`): a run that timed out or failed leaves its part out of the context. Add `--tips <tips.jsonl> ...`
+to count cards from the tips files as the app does. The synthetic bench `spikes/m0/tests/bench_first_tip_pb174.py`
+prints the same numbers for the engine as on main and with PB-174 (run it from `spikes/m0` with
+`python -m pytest tests/bench_first_tip_pb174.py -q -rP`).
 
 ### Agenda continuity and diagnostic audits
 

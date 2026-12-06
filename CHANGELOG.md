@@ -5,6 +5,31 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The tips engine prepares the call context while the speech model loads (PB-174).** The tips engine reads the
+  call only after it has built the call context (your note, the project's state and two project searches, which took
+  up to 35 s; up to 25 s with the next entry). It began building it only when the transcript file appeared, which is
+  after the speech model has loaded (9 s on the tester's call), so when the searches were slow the first lines waited
+  for them. The context is now built from the moment the engine starts, during the model load; it is the same context
+  as before, nothing is dropped and no model changes. The engine now logs how long its start took (`engine_ready`,
+  with whether the project search and the digest came back) and the first line it read (`first_line`) in the call's
+  timing log, and `livetips_m0.latency_audit` reports per call the first speech to the engine ready, to the first line
+  read and to the first card (target 30 s); docs EN and UK.
+- **A question asked in the first seconds of a call gets its tip (PB-174).** The two project searches of the call
+  context (`lt search`, up to 25 s, and the recent-calls digest `lt digest`, up to 10 s) ran one after the other, and
+  the engine reads no line before the context is ready. A line read more than 20 s after its speech ended starts no
+  automatic tip, so on a slow project folder the first question was dropped and the first tip waited for the next
+  one. The two searches now run at the same time: the same context in the same order, no model change, nothing
+  dropped.
+- **Numbers for both entries above (PB-174), synthetic bench only, not a real call:** `cd spikes/m0 && python -m pytest
+  tests/bench_first_tip_pb174.py -q -rP` (Mike asked by name 1 s after the transcript file and again 30 s later, a
+  9 s model load, stand-in searches of 15 s and 8 s, a 2 s model answer, the 20 s stale limit; good to about 1 s).
+  From the first speech to the first card: before 33.9 s (target missed: the first question was dropped, the card
+  came for the second one), with the early context alone 17.1 s, with both changes 8.7 s; the context itself took
+  23.1 s, now 15.0 s. With a 1 s model load the early context alone does not help (35.7 s, 35.6 s, the first question
+  dropped in both) and the searches at the same time do (18.5 s). With a 3 s model load and two 1.5 s searches the first line waited 2.2 s to be read, now 0.1 s.
+  On a call without a project folder nothing changes (3.3 s before, 3.1 s after), so this does not explain the rest
+  of the 70 s on the tester's call; the new `first_tip` report will measure that on the next real call.
+
 - **After-call notes are ready sooner (PB-174, part 1).** A 27-minute call took 2 min 17 s from its end to its notes.
   Three changes, same model and same content: the parts of a long transcript are written at the same time and are
   now of even size, and the Meeting Sheet check starts with them, because none of them needs anything but the
