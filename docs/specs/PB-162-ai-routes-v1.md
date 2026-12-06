@@ -546,6 +546,19 @@ that is compromised or curious, so the executor never trusts the server's word t
   mode with X25519, HKDF-SHA256 and ChaCha20-Poly1305 (CryptoKit has HPKE on macOS 14, the app's minimum per
   `app/Package.swift`). Support on Windows and in client app languages is not checked in this step; it is the first item
   of the phase 1 spike. The executor's public keys come only from the token string, so a server cannot swap them.
+  **Chosen in T1 (06.12):** HPKE base mode with X25519, HKDF-SHA256 and ChaCha20-Poly1305, single shot, wire `enc` (32 bytes)
+  then the ciphertext, base64. The outer `token_id` and `executor_id` are bound through the HPKE `info` (a label for the
+  purpose, `pacenote/v1/ai/ask` or `pacenote/v1/ai/result`, then each id with a 4-byte length prefix) and the AEAD
+  associated data is empty, because the single-shot HPKE of the Python library takes no associated data; the effect is the
+  same: a message re-addressed to another token, executor or purpose does not open. Swift: CryptoKit (macOS 14). Python
+  reference client: `cryptography` 47.0.0 or later (pyca, its `hpke` module appears in 47.0.0), in
+  `spikes/m0/livetips_m0/apps_crypto.py`. Token split: HKDF-SHA256, empty salt, labels
+  `pacenote/v1/ai/token/server-bearer` and `pacenote/v1/ai/token/request-key`, 32 bytes each. Proof input: the label
+  `pacenote/v1/ai/proof`, then `token_id`, `executor_id`, `client_request_id`, `issued_at`, `reply_key` and SHA-256 of the
+  rest of the body, each with a 4-byte length prefix; the canonical bytes of the rest of the body are set in T13. CryptoKit
+  Ed25519 signatures are randomized, so the two sides compare by verifying, not by bytes. The shared vectors are
+  `Fixtures/pb162_crypto_vectors.json` (made by `spikes/m0/tests/pb162_vector_gen.py`, an RFC 9180 seal written by hand and
+  checked against RFC 9180 A.2.1; the Swift part recorded from a CoreChecks run on the Mac).
 - **Proof (origin of each request).** Inside the seal, `proof` is an HMAC-SHA256 with the token's request key over
   `token_id`, `executor_id`, `client_request_id`, `issued_at`, `reply_key` and a hash of the rest of the body. The server
   never holds the request key, so it cannot make a request, change one, or move one to another token or executor. The
@@ -807,7 +820,7 @@ repository; server tasks also get the Security role, per the team rules). No tas
 
 | # | Task | Repo | Depends on | Tests first | Done when |
 |---|---|---|---|---|---|
-| T1 | Crypto spike: HPKE (X25519, HKDF-SHA256, ChaCha20-Poly1305) seal and open, HMAC-SHA256 proof, HKDF split of the token secret into server bearer and request key, Ed25519 signing; in Swift (CryptoKit, macOS 14) and in the Python reference client; one shared test-vector file | app | T0 | vectors: Swift seals, Python opens and the reverse; a changed byte fails; wrong associated data fails | both directions green in CoreChecks and pytest; the chosen Python library named in this spec |
+| T1 | Crypto spike: HPKE (X25519, HKDF-SHA256, ChaCha20-Poly1305) seal and open, HMAC-SHA256 proof, HKDF split of the token secret into server bearer and request key, Ed25519 signing; in Swift (CryptoKit, macOS 14) and in the Python reference client; one shared test-vector file | app | T0 | vectors: Swift seals, Python opens and the reverse; a changed byte fails; wrong associated data fails (the ids bound through the HPKE info, 8.3) | both directions green in CoreChecks and pytest; the chosen Python library named in this spec (done 06.12: `cryptography` 47 or later, 8.3) |
 | T2 | Engine spike: `ask` accepted by `chain_order` and `chain_allowed` (or added to `JOBS`); a per-request recorder around every `leg.complete` (answer, probe, `quota_error` pass) | app (`spikes/m0`) | T0 | pytest `test_ask_route.py`: order for `ask` equals `prep`; each `OUT_REASONS` phrase moves on and is recorded; a timeout and a short 429 do not switch; a probe is recorded | green; findings that change 5.3 written back into this spec |
 
 ### Phase 1b: server with a fake executor (decision 12, second block)
