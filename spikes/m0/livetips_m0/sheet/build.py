@@ -886,6 +886,61 @@ def next_version(base: str) -> int:
     return n + 1
 
 
+# PB-174 (prep ran twice, 78 s each, 3 min apart, for one unchanged event): a Prepare for a call whose sheet was built
+# from exactly the same input reuses that sheet instead of asking the model again. The key is what the model would
+# receive: the request without the keys that differ between two app requests for one event (who started it, the
+# control file, the AI chain, the binaries), the day, the prompts and every source's text. Anything not known locally
+# (a page the agent would fetch itself) means no key, so no reuse: when in doubt the sheet is built (quality wins, W3).
+REUSE_SUFFIX = ".sheet.reuse.json"
+_REUSE_VOLATILE = frozenset((
+    "control", "control_wait_s", "chain", "models", "lt", "claude", "deny_read", "min_claude", "timeout",
+    "max_budget_usd", "route_switch", "google", "fake_answers", "_previous_labels", "today", "inactivity_s", "reuse"))
+_REUSE_SOURCE_KEYS = ("id", "type", "path", "uri", "access", "used", "left_out", "cut", "parent", "summary")
+
+
+def reuse_key(req: dict, day: str, system: str, blocks_text: str, plan_mode: str, srcs: List[dict],
+              texts: Dict[str, str], skipped: set) -> Optional[str]:
+    rows = []
+    for s in sorted(srcs, key=lambda x: str(x.get("id"))):
+        t = texts.get(s.get("id"))
+        if s.get("fetch") and t is None and s.get("access") == "ok" and s.get("id") not in skipped:
+            return None                 # the model would read this page itself: its content is not known here
+        row = {k: s.get(k) for k in _REUSE_SOURCE_KEYS if s.get(k) is not None}
+        row["text"] = hashlib.sha256(t.encode("utf-8")).hexdigest() if t is not None else None
+        rows.append(row)
+    stable = {k: v for k, v in req.items() if k not in _REUSE_VOLATILE}
+    blob = json.dumps({"req": stable, "day": day, "system": system, "blocks": blocks_text, "plan": plan_mode,
+                       "sources": rows, "skipped": sorted(skipped)}, sort_keys=True, ensure_ascii=False,
+                      default=lambda o: sorted(map(str, o)) if isinstance(o, (set, frozenset)) else str(o))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def reused_sheet(base: str, key: Optional[str], t0: float) -> Optional[dict]:
+    """The result of the earlier build when its key matches and its sheet is still the one it wrote, else None."""
+    if not key:
+        return None
+    try:
+        rec = json.loads(CL.sidecar(base, REUSE_SUFFIX).read_text(encoding="utf-8"))
+        sheet = json.loads(CL.sidecar(base, ".sheet.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict) or not isinstance(sheet, dict) or rec.get("key") != key:
+        return None
+    versions = sheet.get("versions") or []
+    if not versions or versions[-1].get("n") != rec.get("version") or S.validate(sheet, P.method_names(P.load_rules())):
+        return None                     # rebuilt, refreshed or changed since: build again
+    if not all(Path(p).exists() for p in rec.get("derived") or []):
+        return None
+    return {"done": True, "reused": True, "sheet": str(CL.sidecar(base, ".sheet.json")), "version": rec.get("version"),
+            "readiness": (sheet.get("readiness") or {}).get("state"),
+            "facts": sum(len(b.get("facts") or []) for b in sheet.get("blocks") or []),
+            "conflicts": rec.get("conflicts", 0), "route": rec.get("route") or "", "model": rec.get("model") or "",
+            "tokens": {}, "cost_usd": 0, "duration_s": int(time.time() - t0), "failures": [], "derived": [],
+            "notes": [f"Nothing changed since the sheet was built at {rec.get('built_at')} (same sources, same "
+                      "settings): that sheet is used, no new build."],
+            "switches": []}
+
+
 NUM = re.compile(r"\d[\d.,:/-]*")
 
 
@@ -1396,6 +1451,14 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     from .. import prompt_additions as PA
     pa_store = PA.load()      # PB-8: the additions this build starts with go into its prompt and its stamp
     system = PR.system(lang, call_langs, pa_store)
+    # PB-174: a plain Prepare (no Refresh, not during the call) with the same input as the last build reuses its sheet;
+    # only when the caller asks for it ("reuse": true, the app's SheetRunner), so the CLI and other callers build as before
+    rkey = None if refresh or req.get("reuse") is not True else reuse_key(req, str(req.get("today") or _dt.date.today().isoformat()), system,
+                                          blocks_text, plan_mode, srcs, texts, skipped_by_user)
+    again = reused_sheet(base, rkey, t0)
+    if again:
+        emit(progress=1.0, stage="reused")
+        return again
     asker = Asker(route, req, responder)
 
     def switched(rec: dict) -> None:
@@ -1715,6 +1778,17 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         # PB-53 G3 S4 (12.5 step 2): one count-only line in Application Support and the usage event; never raises
         from ..evidence import measure as EVM
         EVM.record_build(ev, sheet, asker.route, req)
+    # PB-174: a clean build (no failed pass, no switch, no failed Verbatim copy) can be reused by the next plain Prepare
+    # with the same input; a refresh or a build with a problem leaves no key, so the next Prepare builds again
+    reuse_path = CL.sidecar(base, REUSE_SUFFIX)
+    if rkey and not failures and not asker.switches and not any(x.startswith("Verbatim block") for x in notes):
+        _write_json(str(reuse_path), {"key": rkey, "version": n, "built_at": checked, "route": asker.route,
+                                      "model": asker.model or "", "conflicts": conflicts, "derived": written})
+    else:
+        try:
+            reuse_path.unlink()
+        except OSError:
+            pass
     res = {"done": True, "sheet": str(CL.sidecar(base, ".sheet.json")), "version": n, "readiness": sheet["readiness"]["state"],
            "facts": sum(len(b.get("facts") or []) for b in sheet["blocks"]), "conflicts": conflicts,
            "route": asker.route, "model": asker.model or "", "tokens": asker.tokens, "cost_usd": round(asker.usd or 0, 4),

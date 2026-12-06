@@ -5,6 +5,18 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **A second Prepare of an unchanged call no longer builds the sheet again (PB-174).** A tester's call was prepared
+  twice within 3 minutes, 78 s of AI time each, for one calendar event with nothing changed. A plain Prepare now
+  compares what the AI would read (every source's text, the context, preset, blocks, method, AI and model, the day)
+  with the last build of that call; when it is the same, the built sheet is used: no AI call and no cost. Measured on
+  the test model: 2 AI calls before, 1 after; the second request took 571 ms (sources are still read to compare).
+  Any change builds again, as do Refresh, Prepare again during the call and a build with a failed pass or a switched
+  AI. The second Prepare of one event also no longer counts the call's own sheet as an earlier call (a sales intro
+  no longer turns into a repeat call). A reused sheet keeps its prepared time and usage numbers and is not counted as
+  a build in telemetry. Docs EN and UK (Meeting Sheet, Prepare twice). Checked with
+  `pytest tests/test_prep_reuse_pb174.py` (also two separate sidecar processes with the app's request shape); the
+  app side compiles (`swift build`, `swift run CoreChecks` green) but is not checked in the running app.
+
 - **A call with no HubSpot contact says so and lets you pick one (PB-175).** A call from an event with no guests, or
   whose guests match no HubSpot contact, used to log nothing and say nothing. Pacenote now never logs such a call to
   a guess (no contact, company or deal means no HubSpot Call). The call page shows a HubSpot line that says why (no
