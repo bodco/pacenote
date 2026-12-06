@@ -99,6 +99,63 @@ FIX_SYS = """These details of the call are missing from its notes. Add each one 
 right topic, question, action item or the Facts and numbers list), with what it refers to, using the transcript
 lines given. Change nothing else. Answer with the full notes. Write in {LANG}. No long dashes."""
 
+# PB-174: the coverage fix asks for the additions only (the full notes again took the longest of all requests, about
+# as long as writing them); the code puts each line under its heading, so nothing already in the notes can change or go.
+FIX_ADD_SYS = """These details of the call are missing from its notes. For each one write one line to add, with what
+it refers to, using the transcript lines given, and the heading of the notes it belongs under (the right topic,
+question, action item or the Facts and numbers list). Answer only with the additions, nothing else, in this form:
+@@ <the heading line copied exactly from the notes>
+- <line to add>
+Write in {LANG}. No long dashes."""
+
+_ADD_AT = re.compile(r"^@@\s*(.+?)\s*$")
+
+
+def _head_key(line: str) -> str:
+    return norm(line.strip().lstrip("#").strip().rstrip(":"))
+
+
+def add_lines(notes: str, answer: str) -> Optional[str]:
+    """PB-174: the notes with the fix answer's lines added under their headings (an unknown heading: under Facts and
+    numbers, or a new one at the end); None when the answer is not in that form (no "@@" heading, for example the full
+    notes again) or has no line to add, so the caller falls back to the full rewrite. Never removes or changes a line."""
+    adds: List[tuple] = []
+    head = None
+    for raw in answer.splitlines():
+        m = _ADD_AT.match(raw.strip())
+        if m:
+            head = m.group(1)
+        elif head is not None and raw.strip() and not raw.strip().startswith(("```", "#")):
+            line = raw.strip()
+            adds.append((head, line if line.startswith(("-", "*")) else "- " + line))
+    if not adds:
+        return None
+    lines = notes.rstrip("\n").split("\n")
+    heads = [(i, len(l) - len(l.lstrip("#")), _head_key(l)) for i, l in enumerate(lines) if l.startswith("#")]
+    facts = next((i for i, _, k in heads if k == "facts and numbers"), None)
+    by_at: Dict[int, List[str]] = {}
+    tail: List[str] = []
+    for h, line in adds:
+        at = next((i for i, _, k in heads if h and k == _head_key(h)), facts)
+        if at is None:
+            tail.append(line)
+        else:
+            by_at.setdefault(at, []).append(line)
+    for at in sorted(by_at, reverse=True):          # from the bottom, so the earlier indexes stay right
+        level = len(lines[at]) - len(lines[at].lstrip("#"))
+        end = next((i for i, lv, _ in heads if i > at and lv <= level), len(lines))
+        while end > at + 1 and not lines[end - 1].strip():
+            end -= 1
+        lines[end:end] = by_at[at]
+        heads = [(i + (len(by_at[at]) if i >= end else 0), lv, k) for i, lv, k in heads]
+    if tail:
+        lines += ["", "## Facts and numbers"] + tail
+    return "\n".join(lines) + "\n"
+
+
+def _found(c: dict) -> int:
+    return sum(c[k][0] for k in ("numbers", "keys", "addresses", "questions"))
+
 
 MEETING_SYS = """You write the meeting notes of one work call that people will read (Pacenote 0.9.5.2, owner:
 "readable meeting notes, grouped by best practice, no important detail lost, not overloaded"). You get the call's full
@@ -496,6 +553,18 @@ def with_muted(section: str, items: List[str]) -> str:
 
 
 def parts(text: str, size: int = PART_CHARS) -> List[str]:
+    """Whole lines, at most `size` characters a part. PB-174: as many parts as before, but of even size (the parts are
+    asked side by side, so the longest decides; a full part and a small rest wait for the full one)."""
+    out = _fill(text, size)
+    if len(out) > 1:
+        longest = max(len(x) for x in text.splitlines(keepends=True))      # a part ends on a whole line
+        even = _fill(text, min(size, -(-len(text) // len(out)) + longest))
+        if len(even) == len(out):
+            return even
+    return out
+
+
+def _fill(text: str, size: int) -> List[str]:
     out, cur = [], []
     n = 0
     for line in text.splitlines(keepends=True):
@@ -917,8 +986,15 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
         miss = [raw for k in ("numbers", "keys", "addresses", "questions") for raw in (c[k][2] if k != "questions" else c[k][2])]
         if miss:
             uniq = list(dict.fromkeys(miss))[:120]
-            notes = steps.timed("fix", ask, PA.append(FIX_SYS.format(LANG=L), "notes", store), "## Missing details (transcript lines)\n" + "\n".join(uniq) + "\n\n## The notes\n" + notes, 12000)
-            c = covered(notes, d)
+            fix_user = "## Missing details (transcript lines)\n" + "\n".join(uniq) + "\n\n## The notes\n" + notes
+            # PB-174: the additions only, placed by code; the old full rewrite when they cannot be placed or add nothing
+            added = add_lines(notes, steps.timed("fix", ask, PA.append(FIX_ADD_SYS.format(LANG=L), "notes", store), fix_user, 6000))
+            c_added = covered(added, d) if added else None
+            if added and _found(c_added) > _found(c):
+                notes, c = added, c_added
+            else:
+                notes = steps.timed("fix_full", ask, PA.append(FIX_SYS.format(LANG=L), "notes", store), fix_user, 12000)
+                c = covered(notes, d)
         notes = notes.rstrip() + "\n\n" + coverage_line(c) + ". " + made_line(model, used) + "\n"
         failed: list = []
         terms = None

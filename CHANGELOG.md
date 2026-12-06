@@ -5,13 +5,16 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
-- **After-call notes: independent requests run at the same time (PB-174, part 1).** The notes asked the model one
-  request after another. Now the parts of a long transcript are written at the same time, and the Meeting Sheet check
-  starts with them, because neither needs anything but the transcript; merge, the coverage fix and the meeting notes
-  still wait for the step before them. Same model, same prompts, same content. A call with a Meeting Sheet saves the
-  sheet check's time, a long call (several parts) also all but the longest part; a short call without a sheet is not
-  faster. With the model on this Mac the requests stay one at a time. The notes log (`logs/notes.log`) now has one line
-  with each step's time ("notes steps (ms): ..."), so a real call shows where the rest of the time goes.
+- **After-call notes are ready sooner (PB-174, part 1).** A 27-minute call took 2 min 17 s from its end to its notes.
+  Three changes, same model and same content: the parts of a long transcript are written at the same time and are
+  now of even size, and the Meeting Sheet check starts with them, because none of them needs anything but the
+  transcript; the coverage fix (the details the notes missed) now asks the model only for the missing lines and puts
+  each under its heading, instead of a second full writing of the notes, and falls back to the full writing when the
+  lines cannot be placed or cover nothing more. Merge, the fix and the meeting notes still wait for the step before
+  them. On the synthetic bench (a simulated model, so the shape and not a real time) a 27-minute call goes from 131 s
+  to about 79 s and a 30-minute call from 141 s to about 85 s. With the model on this Mac the requests stay one at a
+  time. The notes log (`logs/notes.log`) now has one line with each step's time ("notes steps (ms): ..."), so a real
+  call shows where the rest of the time goes.
 
 - **A call with no HubSpot contact says so and lets you pick one (PB-175).** A call from an event with no guests, or
   whose guests match no HubSpot contact, used to log nothing and say nothing. Pacenote now never logs such a call to

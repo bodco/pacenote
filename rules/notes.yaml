@@ -15,14 +15,17 @@ names: the PM's name aliases and the project config's names and terms are given,
   real name with what was heard in brackets ("Sentry (heard \"Send Trends\")")
 lossless:
   parts: >-
-    a long transcript is read in parts of about 25,000 characters, then merged by topic without shortening. PB-174:
-    the parts (up to 4 at once) and the Meeting Sheet check (it needs only the transcript and the sheet) are asked at
-    the same time; merge, the coverage fix and the meeting notes follow in order, each waits for the one before. The
-    notes log one line with each step's time ("notes steps (ms): ...").
+    a long transcript is read in parts of at most 25,000 characters (PB-174: as many as that needs, of even size),
+    then merged by topic without shortening. PB-174: the parts (up to 4 at once) and the Meeting Sheet check (it needs
+    only the transcript and the sheet) are asked at the same time; merge, the coverage fix and the meeting notes
+    follow in order, each waits for the one before. The notes log one line with each step's time ("notes steps (ms):
+    ...").
   coverage: >-
     every number, date, time, ticket key, domain or address and every question of the transcript is looked
-    up in the notes; the missing ones go back to the model with their lines once; the notes end with the coverage
-    line ("Coverage: numbers 41/42, keys 6/6, questions 14/15")
+    up in the notes; the missing ones go back to the model with their lines once (PB-174: it answers only the lines
+    to add, each under a heading of the notes, and the code puts them there without changing any other line; when
+    they cannot be placed or cover nothing more, the old request for the full notes runs); the notes end with the
+    coverage line ("Coverage: numbers 41/42, keys 6/6, questions 14/15")
 preparation: |
   The last 3 calls of the meeting: the newest is read in full (its transcript), the older ones from their notes
   when the notes exist (they keep every detail and cost far fewer steps), else from their transcripts. The skill's

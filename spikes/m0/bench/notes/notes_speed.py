@@ -8,7 +8,9 @@ merge and fix the size of their input (the part notes together, the merged notes
 600. These sizes and the rate are assumptions, not measurements: the result shows the shape of the schedule (what
 runs side by side), never a real time. Real per-step times come from the "notes steps (ms)" line in logs/notes.log.
 
-"before" is the sum of all request times (the old run asked them one after another), "after" the wall time of make_notes.
+"before" is the sum of all request times with the fix as the full notes again (the old run asked them one after
+another), "after" the time with at least one request in flight. The fix now answers with the added lines only (about
+a line of notes per missing transcript line); "fix_full" is its fallback, the full notes again.
 """
 import argparse
 import json
@@ -43,23 +45,37 @@ class SimProv:
         self.rate, self.scale = rate, scale
         self.lock = threading.Lock()
         self.log = []
+        self.spans = []         # real (start, end) of each request, for the time with a request in flight
+        self.old_fix = 0.0      # what the fix took before PB-174 (the full notes again), for "before"
 
     def complete(self, model, system, user, max_tokens, cache_ttl=None):
         s = system[0]["text"]
+        miss = ""
         if "Meeting Sheet" in s:
             kind, out = "sheet", 600
         elif "You take notes of one part" in s:
             kind, out = "part", len(user) // 16
+        elif "Answer only with the additions" in s:        # PB-174: about a line of notes per missing transcript line
+            miss = user.split("## Missing details (transcript lines)\n", 1)[1].split("\n\n## The notes\n", 1)[0]
+            kind, out = "fix_add", len(miss) // 4
+            self.old_fix = START_S + (len(user) // 4) / self.rate
         elif s.startswith("You merge") or s.startswith("These details"):
-            kind, out = ("merge" if s.startswith("You merge") else "fix"), len(user) // 4
+            kind, out = ("merge" if s.startswith("You merge") else "fix_full"), len(user) // 4
         else:
             kind, out = "meeting", 1200
         secs = START_S + out / self.rate
+        t = time.monotonic()
         time.sleep(secs * self.scale)
         with self.lock:
             self.log.append((kind, round(secs, 1)))
+            self.spans.append((t, time.monotonic()))
         # about 4 characters a token, so the next step's input (and so its estimated output) has the real size
-        text = ('{"questions": [], "outcome": []}' if kind == "sheet" else "# Call notes\n## Summary\n" + "abc " * out)
+        if kind == "sheet":
+            text = '{"questions": [], "outcome": []}'
+        elif kind == "fix_add":
+            text = "@@ ## Facts and numbers\n" + "\n".join("- " + x for x in miss.splitlines())
+        else:
+            text = "# Call notes\n## Summary\n" + "abc " * out + "\n## Facts and numbers\n- none yet"
         return types.SimpleNamespace(text=text, error=None, model=model, input_tokens=len(user) // 4, cache_write_5m=0,
                                      cache_write_1h=0, cache_read=0, output_tokens=out)
 
@@ -77,12 +93,18 @@ def main(argv=None) -> int:
         sheet.write_text(json.dumps({"schema": "pacenote.sheet/1", "blocks": [
             {"type": "questions", "facts": [{"id": "q1", "text": "When does the pilot start?"}]}]}), encoding="utf-8")
         prov = SimProv(a.rate, a.scale)
-        t = time.monotonic()
         res = CN.make_notes(md, "m", "en", provider=prov)
-        wall = (time.monotonic() - t) / a.scale
-    before = sum(s for _, s in prov.log)
+    # before: one request after another, the fix as the full notes again
+    before = sum(s for k, s in prov.log if k != "fix_add") + prov.old_fix
+    wall, last = 0.0, 0.0       # after: the time with a request in flight (the code between them is not scaled)
+    for s0, s1 in sorted(prov.spans):
+        if s1 > last:
+            wall += s1 - max(s0, last)
+            last = s1
+    wall /= a.scale
     print(json.dumps({"simulated": True, "minutes": a.minutes, "parts": res["parts"], "requests": prov.log,
-                      "before_serial_s": round(before, 1), "after_wall_s": round(wall, 1)}))
+                      "old_fix_s": round(prov.old_fix, 1), "before_serial_s": round(before, 1),
+                      "after_wall_s": round(wall, 1)}))
     return 0
 
 
