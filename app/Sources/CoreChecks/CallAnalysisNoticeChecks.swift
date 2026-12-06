@@ -117,6 +117,24 @@ func callAnalysisNoticePB15() {
                       ("an older team-preset run than the one sent", line(olderRun, block: block(.scores)))] {
         expect(t == none, "PB-15 A16: \(what): only you")
     }
+    // the line's "synced" is the sync queue's own gate (CallSync.sends): skipped, deleted from the server here or elsewhere
+    for skip in [false, true] { for rm in [false, true] { for gone in [false, true] {
+        var st = CallSync.State(); st.callID = "c1"; st.skip = skip; st.removed = rm; st.deletedElsewhere = gone
+        expect(CallSync.sends(st) == (!skip && !rm && !gone), "PB-15 A16: sends (skip \(skip), removed \(rm), elsewhere \(gone))")
+        let stopped = [CallSync.Status.removed, .deletedElsewhere, .skipped].contains(CallSync.status(st, syncing: false))
+        expect(CallSync.sends(st) == !stopped, "PB-15 A16: sends agrees with the call page's sync status")
+    } } }
+    var live = CallSync.State(); live.callID = "c1"
+    for code in [204, 410] {
+        let (after, err) = CallSync.afterDelete(live, status: code)
+        for p in [CallAnalysisTeamType.Policy.scores, .evidence] {
+            expect(err == nil && line(teamRun, block: block(p), synced: CallSync.sends(after)) == none,
+                   "PB-15 A16: a call deleted from the server (\(code), \(p.rawValue)): only you")
+        }
+    }
+    var elsewhere = live; elsewhere.deletedElsewhere = true
+    expect(line(teamRun, block: block(.scores), synced: CallSync.sends(elsewhere)) == none, "PB-15 A16: a call deleted elsewhere: only you")
+    expect(line(teamRun, block: block(.scores), synced: CallSync.sends(live)) == scores, "PB-15 A16: a live synced call: the lead sees")
     // a run the server's schema would refuse is never sent: only you
     let bad = runs([run("not-a-uuid", "regular", "team", at: "2026-12-03T10:30:00Z")])
     if let b = bad.first { expect(line(b, runs: bad, block: block(.scores)) == none, "PB-15 A16: a run that cannot be sent: only you") }

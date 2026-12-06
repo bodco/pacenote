@@ -60,7 +60,7 @@ struct CallAnalysisSectionView: View {
         let block = (org?.isPersonal ?? true) ? nil : org?.analysis
         let start = CallHistory.shared.records.first { $0.file == file }?.start ?? CallHistory.startFromName(file)
         let confirmed = notice.isConfirmed(userID: acct.session?.userID ?? "", orgID: org?.id ?? "", since: block?.evidenceSince)
-        return CallAnalysisSection.sees(shown: run, runs: runs, synced: project != nil && !st.skip, block: block, isPrivate: st.isPrivate,
+        return CallAnalysisSection.sees(shown: run, runs: runs, synced: project != nil && CallSync.sends(st), block: block, isPrivate: st.isPrivate,
                                         apiAllowed: project?.apiAllowed ?? false, start: start, noticeConfirmed: confirmed, rules: rules)
     }
 

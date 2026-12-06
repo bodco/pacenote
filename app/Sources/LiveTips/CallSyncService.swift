@@ -481,7 +481,7 @@ final class CallSyncService: ObservableObject {
         case .missing: st = CallSync.State()
         case .state(let s): st = s
         }
-        guard !st.skip, !st.deletedElsewhere, !st.removed else { return false }
+        guard CallSync.sends(st) else { return false }
         if st.clientCallID.isEmpty { st.clientCallID = CallSync.clientCallID(device: Self.deviceKey, transcript: t) }
         let started = st
         await push(t, project: p, state: &st)

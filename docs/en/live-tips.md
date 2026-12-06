@@ -4469,7 +4469,8 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   **Delete analysis** removes every run of the call from this Mac after a confirmation; the call itself stays.
 - **Who sees it.** A line under the analysis says who else sees it. "Only you see this analysis." while your
   organization's lead view of call analysis is off (the default for every organization), in your personal space, for a
-  private call, a call of a project that does not sync to Pacenote's server, a "For me only" run and an older run than
+  private call, a call of a project that does not sync to Pacenote's server, a call deleted from the server (here or on
+  another device), a "For me only" run and an older run than
   the call's latest one with its standard. Then nothing of it goes to Pacenote's server: the transcript goes only to
   your own AI, as for the call notes, and the runs stay on this Mac in the call's `.work/` folder
   (`<call>.analysis.json`). When an owner, admin or C-level turns the lead view on, the line says "Your team lead sees

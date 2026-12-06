@@ -658,6 +658,10 @@ public enum CallSync {
         return .waiting
     }
 
+    /// PB-15 A16: the call is still sent by itself: not skipped, not deleted from the server here or elsewhere. The one gate
+    /// of the sync queue (CallSyncService.run) and of the who-sees-it line of the Analysis tab.
+    public static func sends(_ st: State) -> Bool { !st.skip && !st.removed && !st.deletedElsewhere }
+
     /// 0.12.1: "Delete from server" may be offered: the server has a copy of this call and it is not gone yet.
     public static func canDelete(_ st: State?) -> Bool {
         guard let st else { return false }
