@@ -5056,7 +5056,10 @@ answer written for the window, as p50 and p95, per route (card, model), with the
 model's answer that replaces a card is reported apart (update, without the presses where the model kept the card)
 and is not counted as a second press. The time
 from the click to the engine reading it (the engine checks for new presses every 0.15 s) and the window's paint are
-not in it.
+not in it. Per call it also reports the start (`first_tip`, PB-174): from the first speech to the engine ready, to the
+first line written and read, and to the first card, with the 30 s target; the engine's start (waiting for the
+transcript file, building the call context, building the engine) comes from the `engine_ready` row of the call's
+timing log. Add `--tips <tips.jsonl> ...` to count cards from the tips files as the app does.
 
 ### Agenda continuity and diagnostic audits
 

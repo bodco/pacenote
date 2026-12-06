@@ -5,6 +5,20 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The tips engine prepares the call context while the speech model loads (PB-174).** The tips engine reads the
+  call only after it has built the call context (your note, the project's state and two project searches, which may
+  take up to 35 s). It began building it only when the transcript file appeared, which is after the speech model has
+  loaded (9 s on the tester's call), so when the searches were slow the first lines waited for them. The context is
+  now built from the moment the engine starts, during the model load; it is the same context as before, nothing is
+  dropped and no model changes. It can save up to the model load time on a call with a project folder; it does not
+  help when the searches were already done before the first line. On a synthetic call (a 3 s model load, the first
+  line 1 s after the transcript file, two 1.5 s stand-in searches) the first line waited 2.3 to 2.5 s between being
+  written and being read, now 0.04 to 0.13 s. The engine now logs how long its start took
+  (`engine_ready`) and the first line it read (`first_line`) in the call's timing log, and
+  `livetips_m0.latency_audit` reports per call the first speech to the engine ready, to the first line read and to the
+  first card (target 30 s); docs EN and UK. Not measured on a real Mac call yet, and the first card within 30 s of the
+  first speech is not shown by this change alone.
+
 - **A call with no HubSpot contact says so and lets you pick one (PB-175).** A call from an event with no guests, or
   whose guests match no HubSpot contact, used to log nothing and say nothing. Pacenote now never logs such a call to
   a guess (no contact, company or deal means no HubSpot Call). The call page shows a HubSpot line that says why (no

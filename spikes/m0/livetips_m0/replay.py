@@ -39,17 +39,25 @@ def call_meta_from_md(md: Path, cfg: dict) -> dict:
     return meta
 
 
-def build_engine(cfg, md: Path, out: Path, clock, provider=None):
+def call_context(cfg) -> str:
+    """The call context block: the PM's note, the project's current state, `lt search` and `lt digest` for it. Two lt
+    runs (timeouts 25 s and 10 s), and nothing of it needs the transcript: PB-174 builds it while the engine waits for
+    the transcript file (live.run), not after the first line is there."""
+    if not (cfg.get("call_context") or cfg.get("project_root")):
+        return ""
+    from .context import build as build_context
+    return build_context(cfg.get("call_context", ""), cfg.get("project_root"), cfg.get("lt_cmd"))
+
+
+def build_engine(cfg, md: Path, out: Path, clock, provider=None, context=None):
+    """`context`: the call context block built already (live.run); None builds it here."""
     rules = Rules(Path(cfg["rules_dir"])) if cfg.get("rules_dir") else Rules()
     stem = md.name[:-3]
     base = md.parent / stem
-    extra = ""
-    if cfg.get("call_context") or cfg.get("project_root"):
-        from .context import build as build_context
-        extra = build_context(cfg.get("call_context", ""), cfg.get("project_root"), cfg.get("lt_cmd"))
-        if extra:
-            (call_layout.sidecar(out / stem, ".app.context.md")).parent.mkdir(parents=True, exist_ok=True)
-            (call_layout.sidecar(out / stem, ".app.context.md")).write_text(extra, encoding="utf-8")
+    extra = call_context(cfg) if context is None else context
+    if extra:
+        (call_layout.sidecar(out / stem, ".app.context.md")).parent.mkdir(parents=True, exist_ok=True)
+        (call_layout.sidecar(out / stem, ".app.context.md")).write_text(extra, encoding="utf-8")
     if cfg.get("edits_log"):
         # 0.9.4 (rules/learning.yaml > tip_rating): tips the PM rated down on two or more calls, as standing lessons
         from . import learning
