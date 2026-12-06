@@ -5,6 +5,17 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **After-call notes are ready sooner (PB-174, part 1).** A 27-minute call took 2 min 17 s from its end to its notes.
+  Three changes, same model and same content: the parts of a long transcript are written at the same time and are
+  now of even size, and the Meeting Sheet check starts with them, because none of them needs anything but the
+  transcript; the coverage fix (the details the notes missed) now asks the model only for the missing lines and puts
+  each under its heading, instead of a second full writing of the notes, and falls back to the full writing when the
+  lines cannot be placed or cover nothing more. Merge, the fix and the meeting notes still wait for the step before
+  them. On the synthetic bench (a simulated model, so the shape and not a real time) a 27-minute call goes from 131 s
+  to about 79 s and a 30-minute call from 141 s to about 85 s. With the model on this Mac the requests stay one at a
+  time. The notes log (`logs/notes.log`) now has one line with each step's time ("notes steps (ms): ..."), so a real
+  call shows where the rest of the time goes.
+
 - **The lead's view of call analysis in the guide and the privacy policy (PB-15).** The privacy policy (English and
   Ukrainian) has a Call analysis paragraph: the transcript never reaches Pacenote's server; with the lead's view on, the
   server gets the scores and criterion levels of your shared analyses, and only with evidence turned on and after you
