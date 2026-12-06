@@ -88,6 +88,9 @@ public enum SettingsSearch {
         .init("acc.orgs", "account", adv("account"), title: "org.head", words: "organization team invite join manage default private організація команда запрошення приєднатися керувати приватний"),
         .init("acc.plan", "account", title: "plan.head", words: "plan plans compare switch team beta price trial limit seats storage request upgrade план плани порівняти змінити команда бета ціна тріал ліміт місця сховище запит"),
         .init("acc.usage", "account", adv("account"), title: "usage.head", words: "usage use overview calls hours active days використання огляд дзвінки години активні дні"),
+        // PB-15 A19 (spec 10.3): Settings > Team, call analysis standards and the lead's view
+        .init("team.type", "team", title: "team.type", words: "team type standard preset call analysis organization default тип команди стандарт пресет аналіз дзвінків типово організації"),
+        .init("team.leadView", "team", title: "team.lead_view", words: "lead view call analysis scores criteria evidence quotes policy manager керівник аналіз дзвінків оцінки критерії докази цитати політика"),
         .init("mod.tracker", "modules", title: "modules.tracker", words: "tracker tasks module трекер задачі модуль"),
         // Components (0.16.0, D3)
         .init("comp.disk", "components", title: "cmp.disk", words: "disk space size storage free gb місце диск розмір вільно"),

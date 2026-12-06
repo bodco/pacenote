@@ -78,8 +78,10 @@ public enum OrgSetup {
     public struct Team: Equatable, Identifiable {
         public var id: String, name: String, leadID: String
         public var memberIDs: [String]
-        public init(id: String, name: String, leadID: String = "", memberIDs: [String] = []) {
-            self.id = id; self.name = name; self.leadID = leadID; self.memberIDs = memberIDs
+        /// PB-15 A19: the team's own type (a preset key); nil when it follows the organization default.
+        public var teamType: String?
+        public init(id: String, name: String, leadID: String = "", memberIDs: [String] = [], teamType: String? = nil) {
+            self.id = id; self.name = name; self.leadID = leadID; self.memberIDs = memberIDs; self.teamType = teamType
         }
     }
 
@@ -87,7 +89,8 @@ public enum OrgSetup {
         a.compactMap { t in
             guard let id = t["id"] as? String else { return nil }
             return Team(id: id, name: (t["name"] as? String) ?? "", leadID: (t["lead_user_id"] as? String) ?? "",
-                        memberIDs: (t["member_ids"] as? [String]) ?? [])
+                        memberIDs: (t["member_ids"] as? [String]) ?? [],
+                        teamType: (t["team_type"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }

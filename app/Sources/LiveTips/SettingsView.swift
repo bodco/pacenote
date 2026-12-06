@@ -900,10 +900,12 @@ struct SettingsView: View {
     @State private var aiChecking = false     // 0.8.2: Check now on the ways that are out
     @State private var aiTick = 0
     @ObservedObject var dest = NotionDestinationModel.shared
+    @ObservedObject private var acct = PacenoteAccount.shared       // PB-15 A19: the Team page follows the roles in /v1/me
 
     struct Pane: Identifiable { let id: String; let title: String; let symbol: String; let subtitle: String }
     static var panes: [Pane] { [   // titles follow the interface language
         Pane(id: "account", title: "Account", symbol: "person.crop.circle", subtitle: "Sign in to Pacenote: optional, your devices."),   // B7
+        Pane(id: "team", title: "Team", symbol: "person.3", subtitle: "Call analysis standards and what team leads see."),   // PB-15 A19 (spec 10.3)
         Pane(id: "general", title: "General", symbol: "gearshape", subtitle: "Your name on calls, folders, Notion and how the app behaves."),
         Pane(id: "projects", title: "Projects", symbol: "folder", subtitle: "Your workspaces and projects. Ticked ones show up in Start call."),
         Pane(id: "integrations", title: "Integrations", symbol: "point.3.connected.trianglepath.dotted", subtitle: "Notion, calendars and your CRM."),
@@ -920,7 +922,7 @@ struct SettingsView: View {
 
     /// 0.14.0 (D2): the sidebar groups. A pane missing here would not show, so CoreChecks-free: keep every pane id listed.
     static let groups: [(key: String, ids: [String])] = [
-        ("settings.group.you", ["account", "general"]),
+        ("settings.group.you", ["account", "team", "general"]),
         ("settings.group.calls", ["projects", "sheet", "recording", "transcription"]),
         ("settings.group.connect", ["integrations", "ai"]),
         ("settings.group.more", ["modules", "components", "usage", "help", "about"]),
@@ -940,7 +942,8 @@ struct SettingsView: View {
                 ForEach(Self.groups, id: \.key) { g in
                     Text(L(g.key)).pnLabel().foregroundStyle(PN.C.text3)
                         .padding(.horizontal, 8).padding(.top, g.key == Self.groups[0].key ? 2 : 12).padding(.bottom, 2)
-                    ForEach(Self.panes.filter { g.ids.contains($0.id) }) { p in
+                    // PB-15 A19: Team only for a team lead, admin, owner or C-level (the search still reaches it)
+                    ForEach(Self.panes.filter { g.ids.contains($0.id) && ($0.id != "team" || CallAnalysisTeamSettings.showsPage(acct.me)) }) { p in
                         Button { model.tab = p.id; model.integration = nil; model.projectDetail = nil } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: p.symbol).font(PN.sys(13)).frame(width: 18)
@@ -1004,6 +1007,7 @@ struct SettingsView: View {
             if let slug = model.projectDetail { ProjectSettingsPage(model: model, slug: slug) } else { projects }
         case "ai": ai
         case "account": AccountSettingsPane()      // B7 (server ADR 5.1)
+        case "team": TeamSettingsPane()            // PB-15 A19 (spec 10.3)
         case "recording": RecordingSettingsPane(model: model)
         case "transcription": TranscriptionSettingsPane(model: model)      // 0.10.0 (owner 12.11): the dictionary
         case "integrations": IntegrationsPane(model: model) { notion }
@@ -1929,7 +1933,7 @@ final class SettingsWindow {
         switch tab {
         case "how": return L("settings.how.title")
         case "about": return L("settings.about.windowTitle")
-        case "account", "general", "projects", "ai", "recording", "transcription", "integrations", "usage", "help", "modules", "sheet", "components": return L("settings.tab." + tab)
+        case "account", "team", "general", "projects", "ai", "recording", "transcription", "integrations", "usage", "help", "modules", "sheet", "components": return L("settings.tab." + tab)
         default: return L("settings.windowTitle")
         }
     }

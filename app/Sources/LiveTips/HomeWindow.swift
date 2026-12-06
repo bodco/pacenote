@@ -204,6 +204,7 @@ struct HomeView: View {
         guard acct.signedIn else { return false }
         if !acct.invites.isEmpty || (!TeamCalendar.noticeSeen(teamCalNoticeSeenBy, me: TeamCalendarSync.me) && TeamCalendarHomeLine.shows(acct)) { return true }
         if EvidenceNoticeHomeLine.shows(acct) { return true }      // PB-15 A16
+        if AnalysisAvailableHomeLine.org(acct) != nil { return true }   // PB-15 A19
         let done = OrgSetupMemory.done
         return acct.me?.orgs.contains { OrgSetup.offered($0, done: done) } ?? false
     }
@@ -411,6 +412,7 @@ struct HomeView: View {
             OrgSetupHomeLine()    // 0.17.0 (5.3): "Acme is ready. Set it up…" for its owner
             TeamCalendarHomeLine()   // PB-115: once, "Your team lead sees your calendar"
             EvidenceNoticeHomeLine() // PB-15 A16: "Your organization now shares the evidence..." until Got it
+            AnalysisAvailableHomeLine() // PB-15 A19: "Call analysis is available. Set it up" for the owner
             if !note.isEmpty { Text(note).font(t.homeText(14)).foregroundStyle(PN.C.notreadyText) }
         }
         .padding(.horizontal, 32).padding(.top, 20)

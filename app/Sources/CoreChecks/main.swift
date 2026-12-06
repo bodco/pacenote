@@ -4519,7 +4519,7 @@ func settingsSearchD2() {
     }
     let en = load("en"), uk = load("uk")
     let es = SettingsSearch.entries
-    let panes: Set<String> = ["account", "general", "projects", "sheet", "recording", "transcription", "integrations", "ai", "modules", "components", "usage", "help", "about"]
+    let panes: Set<String> = ["account", "team", "general", "projects", "sheet", "recording", "transcription", "integrations", "ai", "modules", "components", "usage", "help", "about"]
     expect(Set(es.map(\.id)).count == es.count, "d2: search ids are unique")
     for e in es {
         expect(panes.contains(e.pane), "d2: \(e.id) pane \(e.pane) exists")
@@ -9337,6 +9337,7 @@ callAnalysisOldServerPB15()
 callAnalysisRevokePB15()
 callAnalysisNoticePB15()
 callAnalysisVisibilityPB15()
+callAnalysisTeamSettingsPB15()
 indexLocationPB168()
 upNextWindowPB163()
 notionMirrorBuiltinPB167()

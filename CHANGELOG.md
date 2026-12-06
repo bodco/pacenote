@@ -5,6 +5,15 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Settings > Team for call analysis (PB-15).** A team lead, admin, owner or C-level gets a Team page in Settings
+  (also in the Settings search): the team type of each team they may set (a lead their own teams), and for an owner,
+  admin or C-level the organization default and the lead's view of call analysis (a switch that turns it on at Scores
+  and criteria, then Scores and criteria or Scores, criteria and evidence). Evidence asks for a confirmation whose Share evidence button stays off until its box
+  is ticked; going down needs none; turning the view on needs a plan with the Team tab. A member who opens the page sees
+  who can change it. The owner sees "Call analysis is available. Set it up" on Home until the view is set or Not now.
+  Needs a server with the call analysis settings. Texts in English and Ukrainian. Tests: CoreChecks
+  `callAnalysisTeamSettingsPB15`.
+
 - **Average score by person in the Team overview (PB-15).** For a team lead or C-level, while the organization's lead
   view of call analysis is on: the Overview has the card "Average score by person", one column per standard, each
   person's average of their scored calls with the number of calls ("74%, 9 calls"), the calls without a score counted

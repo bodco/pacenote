@@ -4482,6 +4482,21 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   now. Pacenote
   keeps the last settings it received, so a Mac without a connection analyzes against the same standard. When the
   server has sent none yet, a call is analyzed against Regular; pick another standard with **Analyse again with...**.
+- **Settings > Team (PB-15).** A team lead, admin, owner or C-level of a team organization gets a **Team** page in
+  Settings (the Settings search finds it by "team type", "standard", "lead" or "evidence"). With more than one such
+  organization, pick it on top. **Team type** sets the standard of each team you may set: a team lead the teams they
+  lead, an owner, admin or C-level every team; each team has the six standards and "Organization default", with a one
+  line "when to use" under it. An owner, admin or C-level also sets the **Organization default** and the **Lead's view
+  of call analysis**: a switch that is off ("Nothing", the default for every organization) and turns the view on at
+  Scores and criteria; once it is on, choose Scores and criteria or Scores, criteria and evidence. Choosing evidence opens a confirmation that says what team leads will see; **Share evidence** stays off until
+  you tick "I confirm our people have been told and we may use call content for coaching.", and Cancel keeps the level
+  as it was. Going down to scores or Nothing needs no confirmation. Turning the view on needs a plan with the Team tab;
+  without it only Nothing (and going down) can be chosen, and the page says so. A member who opens the page from the
+  search sees "Only team leads, admins, owners and C-level can change this." The page reads the settings from Pacenote's
+  server when it opens, the server checks every change again and records who made it, and this Mac follows the new
+  level at once. The same controls are in the console. Until the owner sets it up, Home shows the owner "Call analysis
+  is available. Set it up" with **Set up...** (opens this page) and **Not now** (hides it for that organization on this
+  Mac).
 - **Analyse again, runs, delete.** **Analyse again with...** lists the six standards: your teams' first, the call's
   current one marked with where it came from, and every other one labelled "For me only". Each run is one more
   request to your AI. With two runs or more, **Analyses of this call** switches between them (up to 5 are kept).
