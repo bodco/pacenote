@@ -3,7 +3,8 @@ import Foundation
 
 /// 0.12.0 (B8b, server ADR 8 and 9): what a call sends to the Pacenote server and how the Mac remembers it.
 /// Only what D27 allows: metadata, the call notes as the summary, decisions, tasks, the Meeting Sheet and Drive links;
-/// since 0.13.0 the consent record and the call's numbers. Never audio, video, the transcript, speaker names from the
+/// since 0.13.0 the consent record and the call's numbers; since PB-15 A14 the call analysis part at the organization's
+/// lead-view level (CallAnalysisSync: scores, and capped evidence text only for a qualifying call). Never audio, video, the transcript, speaker names from the
 /// transcript, participants' emails or tip texts. The Mac stays the source of
 /// truth: every request replaces the server's copy, and a part is sent again only when its body changed.
 /// Off by default: a project sends nothing until its "Sync to Pacenote server" is on (owner, 2026-11-15).
@@ -30,6 +31,9 @@ public enum CallSync {
         /// 0.17.0 (server 0.7.0, D40): decisions, tasks, risks -> item key (CallSync.itemKey) -> the item's stable id and
         /// the rev the server last answered. Sent with every PUT so a colleague's change in the project registers survives.
         public var items: [String: [String: ItemRef]] = [:]
+        /// PB-15 A14 (6.5): the `rev` the server answered for the call's `analysis` part, sent back as `base_rev` on the
+        /// next write; nil before the first accepted write.
+        public var analysisRev: Int?
         public init() {}
 
         public init(from decoder: Decoder) throws {
@@ -47,6 +51,7 @@ public enum CallSync {
             isPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .isPrivate)) ?? nil ?? false
             serverPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .serverPrivate)) ?? nil ?? false
             items = (try? c.decodeIfPresent([String: [String: ItemRef]].self, forKey: .items)) ?? nil ?? [:]
+            analysisRev = (try? c.decodeIfPresent(Int.self, forKey: .analysisRev)) ?? nil
         }
 
         /// nil when there is no state yet, and also when it could not be read (see `read` for the difference).
@@ -428,8 +433,9 @@ public enum CallSync {
     /// 0.12.2 (L3): a server older than 0.4.0 has no risks part (404 or 405): skip it quietly, never treat it as
     /// "the call is gone".
     /// PB-113: the same for the sales part, which a server before the scorecard does not have.
+    /// PB-15 A14: and for the call analysis part, which a server before S3 does not have.
     public static func partMissing(_ name: String, status: Int) -> Bool {
-        ["risks", "sales"].contains(name) && (status == 404 || status == 405)
+        ["risks", "sales", "analysis"].contains(name) && (status == 404 || status == 405)
     }
 
     /// PB-113 (SX6): <stem>.sales.json, written after a call with Sales on.
@@ -642,6 +648,7 @@ public enum CallSync {
         guard [200, 204, 404, 410].contains(status) else { return (st, problem.isEmpty ? "HTTP \(status)" : problem) }
         var s = st
         s.removed = true; s.callID = ""; s.version = ""; s.hashes = [:]; s.items = [:]; s.error = ""; s.syncedAt = nil
+        s.analysisRev = nil
         return (s, nil)
     }
 

@@ -3,8 +3,8 @@ import LiveTipsCore
 
 /// PB-15 A12 (spec docs/specs/PB-15-call-analysis-presets.md, 6.4, 9, Decision 15 (a)): the `sales` half of
 /// callAnalysisPayloadPB15. The bodies are captured at the Core seam the sync uses for every part (salesBody, json,
-/// changed, sendInOrder); the parts list itself is built in CallSyncService (app target), so the all-parts capture with
-/// the `analysis` part at `off`, `scores` and `evidence` is A14's half. The sales body takes no policy input: it is the
+/// changed, sendInOrder); the parts list itself is built in CallSyncService (app target). The all-parts capture with
+/// the `analysis` part at `off`, `scores` and `evidence` is A14's half (callAnalysisPayloadAnalysisPB15, called below). The sales body takes no policy input: it is the
 /// same at every level, so one capture covers all three. Proves: no `quote` key at any depth of any captured body, no
 /// 3-word run of the call's words, each criterion carries exactly `key`, `score` and `t`; a Regular call sends no sales
 /// part; a server copy that still holds quotes (an older app, before the server's S5 migration) reads back without
@@ -92,4 +92,7 @@ func callAnalysisPayloadPB15() {
     expect(back?.rows.allSatisfy { $0.quote.isEmpty } == true && back?.rows.map(\.t) == ["00:01:10", "00:02:30", "00:04:12", ""],
            "PB-15 A12: the Team tab's Sales card reads no quotes, keeps the times")
     expect(SalesScore.card(sales).rows.first?.quote == line(0), "PB-15 A12: the person's own Sales card keeps its quotes")
+
+    // PB-15 A14: the `analysis` half (CallAnalysisSyncChecks.swift)
+    callAnalysisPayloadAnalysisPB15()
 }

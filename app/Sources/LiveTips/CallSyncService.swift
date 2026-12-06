@@ -533,7 +533,7 @@ final class CallSyncService: ObservableObject {
                     }
                     // 0.17.0: the call is in another organization on the server (left one, it went home): try home
                     if c == 409, e.contains("another organization"), let home = me?.personal?.id, st.orgID != home {
-                        st.orgID = home; st.hashes = [:]; st.items = [:]; st.error = ""; return
+                        st.orgID = home; st.hashes = [:]; st.items = [:]; st.analysisRev = nil; st.error = ""; return
                     }
                     // the server no longer knows the project (server data deleted, another account): register again
                     if c == 422 { forgetProject(p, orgID: bodyOrg) }
@@ -543,7 +543,17 @@ final class CallSyncService: ObservableObject {
             guard !st.callID.isEmpty else { return }
             // PB-164 (fix round 7): the parts' files, read off the main thread after the call is on the server, as before
             let myName = AppConfigStore.shared.config.nameAliases.first ?? ""
-            let pf = await Task.detached(priority: .utility) { Self.readPartFiles(t) }.value
+            let noticePath = ((PacenoteAccount.analysisCachePath as NSString).deletingLastPathComponent as NSString)
+                .appendingPathComponent(CallAnalysisNotice.file)
+            // PB-15 A14 (6.1, 6.5): what the call analysis part needs, built off the main thread with the files
+            let analysisBlock = (org?.isPersonal ?? true) ? nil : org?.analysis
+            let analysisCall = AnalysisCall(block: analysisBlock, isPrivate: st.isPrivate, apiAllowed: p.apiAllowed,
+                                            start: rec?.start ?? CallHistory.startFromName(t), orgID: st.orgID,
+                                            userID: PacenoteAccount.shared.session?.userID ?? "")
+            let (pf, analysisBody) = await Task.detached(priority: .utility) { () -> (PartFiles, [String: Any]?) in
+                let f = Self.readPartFiles(t, noticePath: noticePath)
+                return (f, Self.analysisPart(f, analysisCall))
+            }.value
             let notes = pf.notes
             var parts: [(String, Data)] = []
             // 0.17.0 (server 0.7.0, D40): decisions, tasks and risks go with stable ids and the last rev
@@ -577,6 +587,10 @@ final class CallSyncService: ObservableObject {
             if let s = CallSync.salesBody(pf.sales, isPrivate: st.isPrivate) {
                 parts.append(("sales", CallSync.json(s)))
             }
+            // PB-15 A14 (6.1, 6.5): the call analysis at the organization's lead-view level, after sales for the same
+            // reason (a server before S3 skips it). No block (personal space, older server), off, private, or only
+            // "For me only" runs: no part. Text only for a qualifying call. Removing a copy sent before is A15.
+            parts = CallAnalysisSync.appending(analysisBody, to: parts)
             let changedParts = CallSync.changed(parts, state: st)
             let bodies = Dictionary(changedParts.map { ($0.0, $0.1) }, uniquingKeysWith: { a, _ in a })
             var stopped = false
@@ -584,7 +598,9 @@ final class CallSyncService: ObservableObject {
             let sent = try await CallSync.sendInOrder(names, allowed: allowed) { name in
                 let body = bodies[name] ?? Data()
                 let rows = itemRows[name]
-                let send = rows.map { CallSync.json(CallSync.withRevs($0, part: name, state: st)) } ?? body
+                var send = rows.map { CallSync.json(CallSync.withRevs($0, part: name, state: st)) } ?? body
+                // PB-15 A14 (6.5): the analysis part goes with the server's last rev as its base
+                if name == "analysis", let a = analysisBody { send = CallAnalysisSync.wire(a, baseRev: st.analysisRev) }
                 let (d, c) = try await PacenoteAccount.shared.api("PUT", "/v1/calls/\(st.callID)/\(name)" + CallSync.orgQuery(bodyOrg),
                                                                   body: send, allowed: allowed)
                 if CallSync.partMissing(name, status: c) { return true }   // server before 0.4.0
@@ -592,11 +608,12 @@ final class CallSyncService: ObservableObject {
                 case .ok:
                     st.hashes[name] = CallSync.hash(body)
                     if let rows { CallSync.rememberItems(rows, part: name, response: d, state: &st) }
+                    if name == "analysis" { st.analysisRev = CallAnalysisSync.answeredRev(d) ?? st.analysisRev }
                     return true
                 case .deletedElsewhere: st.deletedElsewhere = true; stopped = true; return false
                 case .stop(let e), .retryLater(let e):
                     // 404: the server copy is gone (server data deleted, signed in with another account): send it anew
-                    if c == 404 { st.callID = ""; st.version = ""; st.hashes = [:]; st.items = [:] }
+                    if c == 404 { st.callID = ""; st.version = ""; st.hashes = [:]; st.items = [:]; st.analysisRev = nil }
                     st.error = e; stopped = true; return false
                 }
             }
@@ -678,8 +695,21 @@ final class CallSyncService: ObservableObject {
     struct PartFiles {
         let notes: String?, lists: CallLists.Lists, register: [Commitment], sheet: Data?, sales: Data?
         let recording: RecordingMeta?, driveTranscript: DriveTranscriptMeta?
+        /// PB-15 A14: the call's analysis runs, the person's evidence notice confirmations and the presets file.
+        let analysisRuns: CallAnalysisRuns.Load, notice: Data?, analysisRules: CallAnalysisPresets.File
     }
-    nonisolated static func readPartFiles(_ t: String) -> PartFiles {
+    /// PB-15 A14: what the call analysis part depends on besides the files, taken on the main thread.
+    struct AnalysisCall: @unchecked Sendable {
+        let block: CallAnalysisTeamType.Block?, isPrivate: Bool, apiAllowed: Bool, start: Date?, orgID: String, userID: String
+    }
+    /// PB-15 A14: the call analysis part's body (CallAnalysisSync), nil for no part; off the main thread.
+    nonisolated static func analysisPart(_ f: PartFiles, _ c: AnalysisCall) -> [String: Any]? {
+        guard case .runs(let runs) = f.analysisRuns else { return nil }
+        let notice = CallAnalysisNotice.confirmed(f.notice, userID: c.userID, orgID: c.orgID, since: c.block?.evidenceSince)
+        return CallAnalysisSync.part(runs: runs, block: c.block, isPrivate: c.isPrivate, apiAllowed: c.apiAllowed, start: c.start,
+                                     noticeConfirmed: notice, rules: f.analysisRules)
+    }
+    nonisolated static func readPartFiles(_ t: String, noticePath: String) -> PartFiles {
         PartFiles(notes: try? String(contentsOfFile: CallNotes.path(t), encoding: .utf8),
                   lists: CallLists.read(transcript: t),
                   register: CommitmentRegister.load(folder: (t as NSString).deletingLastPathComponent)
@@ -687,7 +717,10 @@ final class CallSyncService: ObservableObject {
                   sheet: FileManager.default.contents(atPath: CallSync.sheetPath(transcript: t)),
                   sales: FileManager.default.contents(atPath: CallSync.salesPath(transcript: t)),
                   recording: RecordingMeta.load(RecordingFiles.metaPath(transcript: t)),
-                  driveTranscript: DriveTranscriptMeta.load(DriveTranscript.metaPath(transcript: t)))
+                  driveTranscript: DriveTranscriptMeta.load(DriveTranscript.metaPath(transcript: t)),
+                  analysisRuns: CallAnalysisRuns.load(path: CallAnalysisRuns.path(transcript: t)),
+                  notice: FileManager.default.contents(atPath: noticePath),
+                  analysisRules: CallAnalysisPresets.parse(CallAnalysisService.rulesText()))
     }
 
     /// PB-164 (fix round 7): the project ids are written in order on the state queue, never on the main thread.
