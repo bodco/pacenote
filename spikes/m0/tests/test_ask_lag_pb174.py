@@ -1,6 +1,6 @@
 """PB-174 (lag): an answer to an ask of the call picture starts as soon as the picture's asks are complete in its
 stream, not after the whole picture (actions, decisions, the sales blocks stream on for seconds after the asks).
-Bench before the fix: python -m livetips_m0.ask_lag_bench (answers to asks p50 15 s, of it 8.4 s the picture's call)."""
+Bench before the fix: python -m livetips_m0.ask_lag_bench (answers to asks p50 14 s, of it 7.8 s the picture's call)."""
 import json
 import threading
 import time
@@ -146,36 +146,107 @@ def test_an_error_in_the_early_asks_never_reaches_the_stream(tmp_path, monkeypat
     assert len(rows) == 1 and rows[0]["outcome"] == "emitted" and rows[0]["sit_early"] is False   # the whole picture
 
 
-def test_a_line_before_the_interval_gets_its_picture_when_the_interval_is_over(tmp_path):
-    # an ask said 8 s after the last round is not due yet; nobody speaks after it. Before PB-174 its picture (and so
-    # its answer) waited for the next line said after the interval; now the engine's tick starts the round at 10 s.
+def _engine(tmp_path, prov):
     from livetips_m0.replay import build_engine
-    from livetips_m0.transcript import parse_line
-    prov = SlowTailPicture()
-    prov.tip_asked.set()                           # no holding of the tail here
     cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "s.json")))
     clock = {"t": 36001.0}
     eng, _ = build_engine(cfg, FIX / "demo-call.md", tmp_path / "o", lambda: clock["t"], prov)
+    return eng, clock
+
+
+def _rounds(prov):
+    return [c.split("NEW LINES:", 1)[1] for c in prov.calls if "PREVIOUS STATE" in c]
+
+
+def test_a_strong_line_before_its_3_s_gets_its_picture_from_the_tick(tmp_path):
+    # a question to the PM said 1 s after the last round is not due yet; nobody speaks after it. Before PB-174 its
+    # picture waited for the next line; now the tick starts its round 3 s after the last one. That early round does
+    # not restart the interval: a weak line 10.5 s after the last paced round is due at once.
+    from livetips_m0.transcript import parse_line
+    prov = SlowTailPicture()
+    prov.tip_asked.set()                           # no holding of the tail here
+    eng, clock = _engine(tmp_path, prov)
     eng.on_line(parse_line("[10:00:00] Other (en): Morning everyone, the agenda is short today.", 1, "Me"))
     _settle(eng)
-    rounds = lambda: sum(1 for c in prov.calls if "PREVIOUS STATE" in c)   # noqa: E731
-    assert rounds() == 1
-    clock["t"] = 36009.0                           # not a strong line: no name, no "you", no question mark
-    eng.on_line(parse_line("[10:00:05] Other (en): The client still waits for an answer on log retention.", 2, "Me"))
+    assert len(_rounds(prov)) == 1
+    clock["t"] = 36002.0
+    eng.on_line(parse_line("[10:00:01] Other (en): Alex, could you check the backup window?", 2, "Me"))
     _settle(eng)
-    assert rounds() == 1 and eng.sit_waiting is not None        # not due yet: 8 s after the last round
+    assert len(_rounds(prov)) == 1 and eng.sit_waiting is True   # 1 s after the last round: not due yet
+    clock["t"] = 36003.5
     eng.tick()
     _settle(eng)
-    assert rounds() == 1                           # still inside the interval: nothing
+    assert len(_rounds(prov)) == 1                 # still inside its 3 s: nothing
+    clock["t"] = 36004.5
+    eng.tick()
+    _settle(eng)
+    assert len(_rounds(prov)) == 2 and eng.sit_waiting is None and "backup window" in _rounds(prov)[1]
+    eng.tick()
+    _settle(eng)
+    assert len(_rounds(prov)) == 2                 # one round per waiting line, no extra rounds
+    clock["t"] = 36011.5                           # 10.5 s after the paced round, 7 s after the tick's round
+    eng.on_line(parse_line("[10:00:09] Other (en): Finance will want the payment terms in writing.", 3, "Me"))
+    _settle(eng)
+    assert len(_rounds(prov)) == 3 and "payment terms" in _rounds(prov)[2]   # old code: waited for the next line
+
+
+def test_a_weak_line_never_takes_the_interval_from_the_ask_said_after_it(tmp_path):
+    # round 1 review (bench --dense): a timer round on a weak line ("Okay, that makes sense to me.") said before the
+    # interval was over started at 10 s; the ask said 1.5 s later found the interval just begun and waited for the
+    # next one (p50 8 s to 13 s). A weak line now waits for the next line, so the ask is due when it comes.
+    from livetips_m0.transcript import parse_line
+    prov = SlowTailPicture()
+    prov.tip_asked.set()
+    eng, clock = _engine(tmp_path, prov)
+    eng.on_line(parse_line("[10:00:00] Other (en): Morning everyone, the agenda is short today.", 1, "Me"))
+    _settle(eng)
+    clock["t"] = 36006.0                           # weak: no name, no "you", no question mark
+    eng.on_line(parse_line("[10:00:04] Other (en): Okay, that makes sense to me.", 2, "Me"))
+    _settle(eng)
+    assert eng.sit_waiting is False
     clock["t"] = 36011.5
-    eng.tick()
+    eng.tick()                                     # the interval is over, the weak line is still not run alone
     _settle(eng)
-    assert rounds() == 2 and eng.sit_waiting is None
-    second = [c for c in prov.calls if "PREVIOUS STATE" in c][1]
-    assert "an answer on log retention" in second.split("NEW LINES:", 1)[1]      # the waiting line is in this round
-    eng.tick()
+    assert len(_rounds(prov)) == 1
+    clock["t"] = 36013.0
+    eng.on_line(parse_line("[10:00:08] Other (en): Finance will want the payment terms in writing.", 3, "Me"))
     _settle(eng)
-    assert rounds() == 2                           # one round per waiting line, no extra rounds
+    rounds = _rounds(prov)
+    assert len(rounds) == 2 and "payment terms" in rounds[1] and "makes sense" in rounds[1]
+
+
+class HeldPicture(SlowTailPicture):
+    """The first picture round holds until release is set (a round still running when the next lines come)."""
+
+    def __init__(self):
+        super().__init__()
+        self.tip_asked.set()
+        self.release = threading.Event()
+
+    def complete(self, *, user, **kw):
+        from livetips_m0.providers import user_text
+        if "PREVIOUS STATE" in user_text(user) and not any("PREVIOUS STATE" in c for c in self.calls):
+            self.release.wait(5)
+        return super().complete(user=user, **kw)
+
+
+def test_a_rerun_for_a_strong_line_does_not_restart_the_interval(tmp_path):
+    # bench --busy: a question to the room comes while a round runs; its round runs right after. That rerun used to
+    # restart the interval, so the ask said 6 s later waited for the next line (wait_for_picture p50 13 s).
+    from livetips_m0.transcript import parse_line
+    prov = HeldPicture()
+    eng, clock = _engine(tmp_path, prov)
+    eng.on_line(parse_line("[10:00:00] Other (en): Morning everyone, the agenda is short today.", 1, "Me"))
+    clock["t"] = 36005.0
+    eng.on_line(parse_line("[10:00:03] Other (en): Does that sound right to everyone?", 2, "Me"))
+    assert eng.sit_pending                         # the round still runs: this line reruns after it
+    prov.release.set()
+    _settle(eng)
+    assert len(_rounds(prov)) == 2 and "sound right" in _rounds(prov)[1]
+    clock["t"] = 36011.5                           # 10.5 s after the paced round, 6.5 s after the rerun
+    eng.on_line(parse_line("[10:00:09] Other (en): Finance will want the payment terms in writing.", 3, "Me"))
+    _settle(eng)
+    assert len(_rounds(prov)) == 3 and "payment terms" in _rounds(prov)[2]
 
 
 def test_streamed_head_waits_for_the_whole_asks_array():

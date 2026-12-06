@@ -1043,6 +1043,8 @@ class Engine:
         self.sit_busy = False
         self.sit_pending = False
         self.sit_last_at: Optional[float] = None
+        self.sit_paced_at: Optional[float] = None    # PB-174: the last round that restarted the interval
+        self.sit_pending_paced = False               # PB-174: a line due on the interval waits for the running round
         self.sit_last_line = -1
         self.sit_interval = cfg.get("situation_interval_s", 10)
         self.sit_enabled = cfg.get("situation", True) and bool(self.models.get("classify"))
@@ -3777,36 +3779,57 @@ class Engine:
         if line.text.strip().lower().strip(".,! …") in {"mhm", "mm-hmm", "uh-huh", "угу", "мгм", "ага"}:
             return
         strong = strong_line(line, sig)
-        since = None if self.sit_last_at is None else now - self.sit_last_at
-        if not situation_due(since, self.sit_interval, strong):
-            with self.lock:                   # PB-174: tick() runs it when the interval is over, not the next line
+        due, paced = self._sit_due(now, strong)
+        if not due:
+            with self.lock:                   # PB-174: tick() runs a strong one when it is due (see tick)
                 self.sit_waiting = bool(self.sit_waiting) or strong
             return
-        self._start_situation(now)
+        self._start_situation(now, paced)
 
-    def _start_situation(self, now: float) -> None:
+    def _sit_due(self, now: float, strong: bool) -> tuple:
+        """(due, paced): a picture round is due on the interval (paced), or 3 s after any round for a strong line.
+        PB-174 round 1 review: a round started early by a strong line ("Does that sound right to everyone?"), also as
+        a rerun after a busy round, no longer restarts the interval, so a weak ask said seconds after it is still due
+        on the interval instead of waiting for the next line. At most one paced round per interval plus the strong
+        ones, 3 s apart or more; never two at once (a due line during a round reruns after it)."""
+        since = None if self.sit_last_at is None else now - self.sit_last_at
+        if not self.cfg.get("situation_early_off_pace", True):      # the rule before PB-174: every round restarts it
+            return situation_due(since, self.sit_interval, strong), True
+        since_paced = None if self.sit_paced_at is None else now - self.sit_paced_at
+        if since is None or situation_due(since_paced, self.sit_interval, False):
+            return True, True
+        return situation_due(since, self.sit_interval, strong), False
+
+    def _start_situation(self, now: float, paced: bool = True) -> None:
         with self.lock:
             self.sit_waiting = None
             if self.sit_busy:
                 self.sit_pending = True
+                self.sit_pending_paced = self.sit_pending_paced or paced
                 return
             self.sit_busy = True
             self.sit_last_at = now
+            if paced:
+                self.sit_paced_at = now
         self.futures.append(self.pool.submit(self._run_situation))
 
     def tick(self) -> None:
         """PB-174 (lag): called by the live loop and the replay every fraction of a second. A line that came before
         the picture's interval was over (an ask said 8 s after the last round) used to wait for the next line said
-        after it, seconds later or never on a pause; now its round starts when the interval is over. Same interval,
-        same limits: at most one round per interval, never two at once."""
-        if not self.sit_enabled or self.sit_waiting is None or self.sit_busy or not self.cfg.get("situation_tick", True):
+        after it, seconds later or never on a pause. Now a strong waiting line (a name, "you", a question) gets its
+        round as soon as it is due, 3 s after the last round, and that round does not restart the interval. A weak
+        line still waits for the next line (round 1 review: a timer that also fired on a weak line, "Okay, that makes
+        sense to me.", took the interval just before an ask said seconds later, so the ask waited for the next
+        interval: bench --dense p50 8 s to 13 s; firing only after a pause of a whole interval still cost 9 s / 16 s,
+        because a line arrives only once it is said). Same limits: never two rounds at once."""
+        if not self.sit_enabled or not self.sit_waiting or self.sit_busy or not self.cfg.get("situation_tick", True):
             return
         if self.paused or self._budget_stops() or self.tips_off():
             return
         now = self.clock()
-        since = None if self.sit_last_at is None else now - self.sit_last_at
-        if situation_due(since, self.sit_interval, bool(self.sit_waiting)):
-            self._start_situation(now)
+        due, paced = self._sit_due(now, True)
+        if due:
+            self._start_situation(now, paced)
 
     def _run_situation(self) -> None:
         try:
@@ -3819,13 +3842,15 @@ class Engine:
     def _situation_done(self) -> None:
         with self.lock:
             self.sit_busy = False
-            again = self.sit_pending
-            self.sit_pending = False
+            again, paced = self.sit_pending, self.sit_pending_paced
+            self.sit_pending = self.sit_pending_paced = False
         if again:
             with self.lock:
                 self.sit_waiting = None       # this round reads every new line, the waiting ones too
                 self.sit_busy = True
                 self.sit_last_at = self.clock()
+                if paced:                     # PB-174: a rerun for a strong line only keeps the interval running
+                    self.sit_paced_at = self.sit_last_at
             self.futures.append(self.pool.submit(self._run_situation))
 
     def _situation_round(self) -> None:
@@ -3898,7 +3923,8 @@ class Engine:
             if "topic" in head:                         # the keys before the asks parsed: the head's own picture
                 sit.update(topic=str(head.get("topic") or "")[:80], owner=str(head.get("owner") or "")[:40],
                            mine=bool(head.get("mine")))
-            self.sit_heads[new[-1].line_id] = (revision, self.mark_unheard(sit))
+            self.sit_heads.clear()                      # only the newest head is read (_sit_head); a failed picture
+            self.sit_heads[new[-1].line_id] = (revision, self.mark_unheard(sit))   # leaves one, not one per round
             self._asks_to_tips({"asks": asks}, hist, dict(perf, sit_early=True))
 
     def _sit_head(self, line: Line) -> Optional[dict]:

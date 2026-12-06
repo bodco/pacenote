@@ -1,11 +1,13 @@
 """PB-174 (lag): how late answers to asks come, on a synthetic sales call, in three modes: before (the answer waits
 for the whole picture, and a line said before the picture's interval is over waits for the next line), stream (the
-picture's asks are read from its stream, situation_stream_asks) and stream+tick (also Engine.tick: the waiting line's
-round starts when the interval is over, situation_tick). Both are on by default.
+picture's asks are read from its stream, situation_stream_asks) and stream+tick (also Engine.tick: a strong waiting
+line's round starts 3 s after the last round, situation_tick, and a round started early by a strong line does not
+restart the picture's interval, situation_early_off_pace). All are on by default. picture_rounds counts the paid
+picture calls.
 
     python -m livetips_m0.ask_lag_bench [--speed 10] [--dense] [--busy] [--out <dir>]
 
-No real call and no network: an invented 10-minute sales call (Mike is the PM, Emily and Jordan the client) goes
+No real call and no network: an invented 9-minute sales call (16 asks) (Mike is the PM, Emily and Jordan the client) goes
 through livetips_m0.replay at --speed, and a fake model streams its answers at a fixed rate (MODEL below: first
 token and tokens per second, scaled by --speed). The call picture of a sales call is long (actions, decisions, the
 deal blocks), so it streams for seconds after its asks are complete; that tail is what this measures.
@@ -221,16 +223,18 @@ CFG = {"variant": "pb174-bench", "models": {"classify": "fake-haiku", "tip": "fa
        "speech_card": False, "max_parallel_calls": 4}
 
 
-MODES = {"before": (False, False), "stream": (True, False), "stream+tick": (True, True)}   # (stream asks, tick)
+# (stream asks, tick and an early round off the interval): "stream+tick" is the default config
+MODES = {"before": (False, False), "stream": (True, False), "stream+tick": (True, True)}
 
 
 def run_once(folder: Path, md: Path, mode: str, speed: float) -> dict:
     from .replay import replay
     stream, tick = MODES[mode]
     out = folder / mode.replace("+", "_")
-    cfg = dict(CFG, situation_stream_asks=stream, situation_tick=tick, budget={"ledger": str(folder / "spend.json"), "call_soft_usd": 50,
+    cfg = dict(CFG, situation_stream_asks=stream, situation_tick=tick, situation_early_off_pace=tick, budget={"ledger": str(folder / "spend.json"), "call_soft_usd": 50,
                                                           "call_hard_usd": 100, "monthly_hard_usd": 1000})
-    replay(cfg, md, out, speed=speed, provider=StreamingFake(speed), verbose=False)
+    fake = StreamingFake(speed)
+    replay(cfg, md, out, speed=speed, provider=fake, verbose=False)
     stem = md.name[:-3]
     every = jl(out / (stem + ".app.timing.jsonl"))
     timing = [r for r in every if r.get("outcome") == "emitted"]
@@ -245,7 +249,7 @@ def run_once(folder: Path, md: Path, mode: str, speed: float) -> dict:
     sit_rows = [r for r in timing if r.get("route") == "situation"]
     # the answers to the picture's asks only: their lag as quality.py counts it (src to first shown)
     ask_lags = [x for x in (quality._lag(r.get("src"), first.get(_uid(recs, r)), 600) for r in sit_rows) if x is not None]
-    return {"mode": mode, "cards": {k: q[k] for k in ("tips_shown", "lag_n", "lag_p50_s",
+    return {"mode": mode, "picture_rounds": fake.seen["rounds"], "cards": {k: q[k] for k in ("tips_shown", "lag_n", "lag_p50_s",
                                                                                    "lag_p90_s", "late")},
             "answers_to_asks": {"n": len(ask_lags), "p50_s": pct(ask_lags, .5), "p90_s": pct(ask_lags, .9),
                                 "outcomes": dict(sorted(outcomes.items()))},
