@@ -39,7 +39,8 @@ from .providers import AnthropicProvider, Completion, Provider, gist_closed, use
 ROUTES = ("api", "code", "local", "openai", "codex", "gemini")   # 0.8.5: "local" = a model on this Mac (rules/ai.yaml)
 # PB-103 (GraphRAG G2 S3b, behind the flag evidence_store): "evidence" is the project memory's extraction job; its
 # chain steps only to the model on this Mac, never to another cloud AI (rules/ai.yaml > chain, evidence)
-JOBS = ("prep", "tips", "after", "evidence")
+# PB-162 T2: "ask" is a question a client app sends through /v1 (docs/specs/PB-162-ai-routes-v1.md 5.2); it follows prep
+JOBS = ("prep", "tips", "after", "evidence", "ask")
 # 0.10.0 (AI chain, owner 12.11): an AI out without a known reset time is checked again every 15 minutes
 PROBE_EVERY_S = 900
 # 0.10.0 (AI chain, owner 12.11): one fallback chain for every job (LiveTipsCore/AIChain.swift, rules/ai.yaml > chain):
@@ -123,7 +124,9 @@ def cc_model(model: str) -> str:
 
 def chain_allowed(route: str, job: str) -> bool:
     """0.10.0 (AI chain): live tips never run on the model on this Mac (19-59 s). PB-103: the evidence job steps
-    only to the model on this Mac (the chosen AI still goes first)."""
+    only to the model on this Mac (the chosen AI still goes first). PB-162: "ask" has the rules of "prep"."""
+    if job == "ask":
+        job = "prep"
     if job == "evidence":
         return route == "local"
     return not (job == "tips" and route == "local")
@@ -629,6 +632,23 @@ class ClaudeCodeProvider(Provider):
         return cc_finish(c, result, p.returncode, err)
 
 
+class CallRecorder:
+    """PB-162 T2 (spec 5.3, 5.5): one ask's provider calls, in order, as `attempts[]` entries {route, kind, result,
+    reason, at, paid}. kind: "answer", "probe" or "quota_pass" (the call of the quota_error hop); result: "answered",
+    "out" (an out_reason) or "error" (a passing error). Words of the engine only: never the error text, the question or
+    the answer. One recorder per ask (a RoutedProvider built for that ask, background off)."""
+
+    def __init__(self):
+        self.attempts: list = []
+
+    def note(self, route: str, kind: str, c: Completion) -> None:
+        reason = out_reason(route, c.error) if c.error else None
+        self.attempts.append({"route": route, "kind": kind,
+                              "result": "answered" if not c.error else "out" if reason else "error",
+                              "reason": reason, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                              "paid": route in KEY_ROUTES})
+
+
 class RoutedProvider(Provider):
     """One job's provider: the chosen route, and with auto-switch the other route when the chosen one is out."""
     name = "routed"
@@ -636,8 +656,9 @@ class RoutedProvider(Provider):
     def __init__(self, job: str, preferred: str, legs: Dict[str, Optional[Provider]], auto: bool = True,
                  state: Optional[RouteState] = None, probe_every: float = PROBE_EVERY_S, background: bool = False,
                  api_blocked: Optional[Callable[[], bool]] = None, gemini_fallback: bool = False, caps=None,
-                 chain: Optional[list] = None):
+                 chain: Optional[list] = None, recorder: Optional[CallRecorder] = None):
         self.job = job
+        self.recorder = recorder      # PB-162 T2: sees every leg.complete (_call); None for the app's own jobs
         # 0.10.0 (AI chain, owner 12.11): the enabled AIs in the PM's order (LT_AI_CHAIN, sidecar ai.chain). None: an
         # older app, the switching rules of 0.9.x below. With a chain every chosen AI may switch, on its own outage.
         self.chain = list(chain) if chain is not None else None
@@ -723,8 +744,9 @@ class RoutedProvider(Provider):
         order = self.order()
         tried = []
         r = self._pick_chain()
+        kind = "answer"
         while True:
-            c = self._run(r, **kw)
+            c = self._run(r, kind, **kw)
             tried.append(r)
             reason = out_reason(r, c.error)
             if not reason:
@@ -742,14 +764,14 @@ class RoutedProvider(Provider):
                     if quota_error(r, c.error) and not c.text else None
                 if nxt is None:
                     return c
-                r = nxt
+                r, kind = nxt, "quota_pass"
                 continue
             self.state.mark_down(r, reason, c.reset_at or reset_time(c.error), error=c.error)
             nxt = next((x for x in order if x not in tried and self._try_now(x)), None)
             if nxt is None:
                 return c
             note_switch(self.job, r, nxt, reason, self.state.path)
-            r = nxt
+            r, kind = nxt, "answer"
 
     def pick(self) -> str:
         """The chosen route while it answers; with auto-switch the other one while it is out."""
@@ -805,8 +827,8 @@ class RoutedProvider(Provider):
             # PB-132 fix round 6 (review, 45): a precheck on an OpenAI or Gemini key is one billed request
             # (single_request: no second, longer ask; the Claude API key passes extra to its SDK, so not there)
             one = precheck and route in PRECHECK_JOB_MODEL_ROUTES
-            c = leg.complete(model=model, system=[{"text": "Reply with OK."}], user="OK?", max_tokens=5,
-                             cache_ttl=None, extra={"single_request": True} if one else None)
+            c = self._call(route, "probe", leg, model=model, system=[{"text": "Reply with OK."}], user="OK?",
+                           max_tokens=5, cache_ttl=None, extra={"single_request": True} if one else None)
             note_account_usage(route, c.account_usage, self.state.path)
             # and an answer cut by the output limit (a reasoning model thinking past its 16 tokens) is an answer: the
             # key has credit
@@ -837,7 +859,15 @@ class RoutedProvider(Provider):
                     self._probing.discard(route)
         threading.Thread(target=run, daemon=True).start()
 
-    def _run(self, route, **kw) -> Completion:
+    def _call(self, route: str, kind: str, leg: Provider, **kw) -> Completion:
+        """PB-162 T2: the one place a leg is called (an answer, a probe, the quota_error pass), so a per-request
+        recorder sees every provider call; the call gate of an ask (spec 6.3, T9) goes here too."""
+        c = leg.complete(**kw)
+        if self.recorder is not None:
+            self.recorder.note(route, kind, c)
+        return c
+
+    def _run(self, route, kind: str = "answer", **kw) -> Completion:
         leg = self.legs.get(route)
         if leg is not None and self.capped(route):          # 0.9.6: never past a provider's monthly limit
             from .cost import ROUTE_PROVIDER
@@ -857,7 +887,7 @@ class RoutedProvider(Provider):
                 kw = dict(kw, extra=None)
             if route == "local":
                 kw = dict(kw, model=os.environ.get("LT_LOCAL_MODEL", "gemma4:26b"))   # the Claude model name means nothing here
-            c = leg.complete(**kw)
+            c = self._call(route, kind, leg, **kw)
         c.route = route
         self.last_route = route
         if leg is not None:

@@ -247,8 +247,9 @@ A client question is neither a live tip nor the preparation. It is a new job nam
 ### 5.3 What is new in the app
 
 The engine has `RoutedProvider(job, preferred, legs, ..., caps, chain)`, `chain_order` and `RouteState`, and each takes a job
-name. Not yet checked: that `chain_order` and `chain_allowed` accept a job outside `JOBS = ("prep","tips","after","evidence")`
-(they must, or `ask` is added there). Read in round 1: `RoutedProvider` writes switches to `ai-switches.jsonl` only on the
+name. Checked in task T2 (06.12): `chain_order` and `chain_allowed` already accepted any job name, so `ask` got the `prep`
+order without a change; T2 adds `ask` to `JOBS` and maps it to `prep` inside `chain_allowed`, so a later `prep` rule
+reaches `ask` too (pytest `spikes/m0/tests/test_ask_route.py`). Read in round 1: `RoutedProvider` writes switches to `ai-switches.jsonl` only on the
 outage path of `_complete_chain`; `_pick_chain` can start on a later route (only `switched_from` is set, no switch line),
 the `quota_error` pass moves on with no switch line, and `_recheck` and `_probe_async` call `probe()`, which calls
 `leg.complete` directly and writes no ledger row. So the per-request list of attempts cannot be read from `ai-switches.jsonl`.
@@ -261,6 +262,36 @@ provider, out rule or limit. Live tips stay on their own path, unchanged. An ask
 concurrency 1 per route and a queue of 5, so a call is never starved (decision 8, accepted as defaults the person can
 lower). An ask never uses `background=True`, so
 no async probe runs outside the gate.
+
+**The call recorder (task T2, 06.12).** `RoutedProvider(..., recorder=CallRecorder())` sends both `leg.complete` sites
+of `routing.py` (`_run` and `probe`) through one method, `_call(route, kind, leg, ...)`; the 6.3 gate goes into the same
+method. Each call becomes one entry `{route, kind, result, reason, at, paid}` (5.5): `kind` is `answer`, `probe` or
+`quota_pass` (the call made by the `quota_error` hop; the call before it is an `answer` with `result: "error"`);
+`result` is `answered`, `out` (an `out_reason`) or `error`; `reason` is the engine's word only, never the error text,
+the question or the answer. Without a recorder (every job of the app today) nothing changes. Findings that later tasks
+must take in:
+
+- `_recheck` probes the chosen route only. A later route of the order that is out with its check due gets the ask's
+  real request directly (`_try_now`), with no probe first, so that request is an `answer` entry. For row (d) of the
+  gate test (13) this means: a non-chosen paid route that is out and due is never probed, it gets the real request, so
+  the gate (T9) must refuse it as an answer call; only the chosen route is ever probed.
+- A route with no leg or a capped one is not usable, so `_pick_chain` skips it while another route is usable: no call,
+  no entry, no mark, no switch line, only `switched_from` on the answer (pytest
+  `test_a_route_without_a_leg_is_not_an_attempt`). `_run` reaches it only when no route is usable: a missing leg then
+  gets a made-up `NoRoute: ...` completion and a `no_key` or `missing` mark with nothing to switch to; a capped route
+  gets `Limit: ...`, which matches no `OUT_REASONS` phrase, so it is never marked (3.3). Neither is a `leg.complete`,
+  so neither is an attempt. T9 filters the order before `_run`, so a refused route never reaches this path (6.3).
+- One `leg.complete` can be more than one billed provider request: the Claude API key leg runs with `max_retries=1`
+  (`providers.py`), OpenAI and Gemini ask once more with a larger limit (`retried = "longer"`) unless
+  `extra.single_request` is set, and `HedgedProvider` sends up to two identical requests when a caller wraps a leg with
+  it (the tips engine wraps `api`, `engine.py`; an ask must not). An ask's answer calls lose `extra` in `_run` for
+  every route but `api`, and a recheck probe sets none (only `probe(precheck=True)` passes `single_request`). The
+  spend book (6.4, T10) reserves per `leg.complete` and must count this worst case, or the ask entry must pass
+  `single_request`.
+- `openai_provider.job_model` and `gemini_provider.job_model` give `ask` the general default (`gpt-6-luna`,
+  `gemini-3.5-flash-lite`), not the `prep` default (`gpt-6.1-sol`, `gemini-3.8-flash`), and `provider_from_cfg(job="ask")`
+  reads `ai.routes["ask"]`, which the app does not write, so the chosen route falls back to `api`. The engine entry (T7)
+  passes the `prep` route and the `prep` models for `ask` (5.2).
 
 ### 5.4 Context
 
@@ -821,7 +852,7 @@ repository; server tasks also get the Security role, per the team rules). No tas
 | # | Task | Repo | Depends on | Tests first | Done when |
 |---|---|---|---|---|---|
 | T1 | Crypto spike: HPKE (X25519, HKDF-SHA256, ChaCha20-Poly1305) seal and open, HMAC-SHA256 proof, HKDF split of the token secret into server bearer and request key, Ed25519 signing; in Swift (CryptoKit, macOS 14) and in the Python reference client; one shared test-vector file | app | T0 | vectors: Swift seals, Python opens and the reverse; a changed byte fails; wrong associated data fails (the ids bound through the HPKE info, 8.3) | both directions green in CoreChecks and pytest; the chosen Python library named in this spec (done 06.12: `cryptography` 47 or later, 8.3) |
-| T2 | Engine spike: `ask` accepted by `chain_order` and `chain_allowed` (or added to `JOBS`); a per-request recorder around every `leg.complete` (answer, probe, `quota_error` pass) | app (`spikes/m0`) | T0 | pytest `test_ask_route.py`: order for `ask` equals `prep`; each `OUT_REASONS` phrase moves on and is recorded; a timeout and a short 429 do not switch; a probe is recorded | green; findings that change 5.3 written back into this spec |
+| T2 | Engine spike: `ask` accepted by `chain_order` and `chain_allowed` (or added to `JOBS`); a per-request recorder around every `leg.complete` (answer, probe, `quota_error` pass) | app (`spikes/m0`) | T0 | pytest `test_ask_route.py`: order for `ask` equals `prep`; each `OUT_REASONS` phrase moves on and is recorded; a timeout and a short 429 do not switch; a probe is recorded | green; findings that change 5.3 written back into this spec (done 06.12: `CallRecorder` and `RoutedProvider._call`, findings in 5.3) |
 
 ### Phase 1b: server with a fake executor (decision 12, second block)
 
