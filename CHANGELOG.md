@@ -5,6 +5,12 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The Sales scorecard sends no quotes (PB-15).** The scorecard a sales call sends for the Team tab now carries each
+  criterion's score and time without its quote, for every call and organization. Your own Sales card on the Mac keeps
+  the quotes; the next sync of each sales call replaces the server copy, and a lead's Sales card in the Team tab shows
+  the times without quotes, also for a copy an older app sent. Tests: CoreChecks `callAnalysisPayloadPB15` (the sales
+  half) and `salesScorePB113`.
+
 - **Call analysis on the call page (PB-15).** A call with an analysis gets an **Analysis** tab: the standard it was
   analyzed against and where it came from, the percent of the standard (or why there is none: too little of the call,
   too little evidence, no criterion applied), one row per criterion with its level mark and a one-line explanation, and

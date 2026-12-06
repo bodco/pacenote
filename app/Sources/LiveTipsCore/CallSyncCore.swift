@@ -435,8 +435,8 @@ public enum CallSync {
     /// PB-113 (SX6): <stem>.sales.json, written after a call with Sales on.
     public static func salesPath(transcript t: String) -> String { CallLayout.sidecar(stem(t), ".sales.json") }
 
-    /// PB-113 (SX6): the sales part (SalesScore.teamBody: scores, short quotes, plan vs fact; no names, no "what is
-    /// known"), so a team lead sees the scorecard in the Team tab. nil with Sales off (no file), for a private call or
+    /// PB-113 (SX6): the sales part (SalesScore.teamBody: scores and times, plan vs fact; no quotes since PB-15 A12, no
+    /// names, no "what is known"), so a team lead sees the scorecard in the Team tab. nil with Sales off (no file), for a private call or
     /// a file without criteria.
     public static func salesBody(_ data: Data?, isPrivate: Bool) -> [String: Any]? {
         guard !isPrivate, let data, let d = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }

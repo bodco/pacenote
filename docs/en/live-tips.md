@@ -3851,9 +3851,11 @@ teams, organization projects and invites are managed in the Pacenote console, no
   in the period you picked (the latest 2000 calls; pick a shorter period for more). The team's calls are kept in
   memory only and never written to your Mac.
 - **Sales scorecard in the Team tab (PB-113).** A sales call that is not private also sends the server its score by
-  the method: each criterion's score with its short quote (at most 20 words) and time, plan vs fact, whether the next
-  step has a date and an owner, and the kinds of the deal risks. Never what is known, the objections, the next step's
-  text, date or owner or the stakeholders' names; a short quote is what was said on the call, so it may still hold a name.
+  the method: each criterion's score and time, plan vs fact, whether the next step has a date and an owner, and the
+  kinds of the deal risks. Never a quote, what is known, the objections, the next step's text, date or owner or the
+  stakeholders' names. Until PB-15 each score also went with its short quote (at most 20 words); now the quotes stay
+  on your Mac (your own Sales card keeps them), the next sync of each sales call replaces the server copy, and the
+  colleague's Sales card shows the times without quotes.
   The colleague's call page then has a **Sales** section with that scorecard and the deal risk kinds, a call row shows "plan 50%", and above
   the list **Sales calls: plan vs fact by rep** shows each person's share and its trend by week for the calls in the
   list. It scores the call against the method, not the person. It needs a server that keeps the sales part; an older

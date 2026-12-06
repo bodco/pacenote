@@ -625,8 +625,8 @@ struct TeamCallPage: View {
 }
 
 /// PB-113 (SX6): the scorecard of a colleague's sales call, read only: each criterion's score 0/1/2 (N/A when
-/// skipped) with its short quote (at most 20 words, D49) and time, plan vs fact, the next step's state and the kinds
-/// of the deal risks.
+/// skipped) with its time, plan vs fact, the next step's state and the kinds of the deal risks. No quotes (PB-15 A12,
+/// Decision 15 (a)): the person's own Sales card on the Mac keeps them.
 struct TeamSalesCard: View {
     let card: SalesScore.Card
     @ObservedObject private var sm = SalesMethods.shared
@@ -638,8 +638,8 @@ struct TeamSalesCard: View {
             ForEach(Array(card.rows.enumerated()), id: \.offset) { _, r in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(head(r, method)).font(PN.Font.body)
-                    if !r.quote.isEmpty {
-                        Text(quote(r)).font(PN.Font.caption).foregroundStyle(PN.C.text2).textSelection(.enabled)
+                    if !r.t.isEmpty {
+                        Text(String(r.t.prefix(8))).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                     }
                 }
             }
@@ -663,10 +663,6 @@ struct TeamSalesCard: View {
         let name: String = m?.criteria.first(where: { $0.key == r.key })?.name ?? r.key
         let score: String = r.score.map { L("sales.score", ["score": "\($0)"]) } ?? L("sales.score.na")
         return name + ": " + score
-    }
-
-    private func quote(_ r: SalesScore.Row) -> String {
-        "\u{201C}" + r.quote + "\u{201D}" + (r.t.isEmpty ? "" : " " + String(r.t.prefix(8)))
     }
 }
 
