@@ -3871,6 +3871,14 @@ teams, organization projects and invites are managed in the Pacenote console, no
   phrase; a call that was shared with scores only says "Scores only for this call". Never the analysis's own summary,
   what went well, what to say differently, or a note only the person sees. The tab is read when you open it, and that read is a
   line in the person's "Who viewed my calls". At "Nothing" the Team tab has no analysis.
+- **Average score by person in the Team overview (PB-15).** Under the same rules, the Overview has the card **Average
+  score by person**: one column per standard, never mixed, and for each person the average of their scored calls of the
+  period with the number of calls, for example "74%, 9 calls". Calls the analysis gave no score are counted apart ("3
+  without a score"); a person with no scored call shows "No score". People are listed by name. A click on a standard's
+  header sorts by its average (high to low, low to high, then back to names); that order lasts while the Overview is
+  open and is never saved. There are no rank numbers and no "top" or "best" labels. The server computes the averages
+  from what you may read, so private calls and removed analyses never count. It needs a server with call analysis
+  averages; until then the card does not show.
 - **Who viewed my calls (0.20.0).** When a team lead or C-level sees your calls, Settings > Account > **Who viewed my
   calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
   (once a day) and each search are recorded on the server; a search is recorded with the number of results, never

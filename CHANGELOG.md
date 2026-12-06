@@ -5,6 +5,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Average score by person in the Team overview (PB-15).** For a team lead or C-level, while the organization's lead
+  view of call analysis is on: the Overview has the card "Average score by person", one column per standard, each
+  person's average of their scored calls with the number of calls ("74%, 9 calls"), the calls without a score counted
+  apart ("3 without a score") and "No score" for a person with none. People are in name order; a click on a standard's
+  header sorts by it while the Overview is open, and that order is never saved. No rank numbers or "top" labels. Needs a
+  server that sends the averages. Texts in English and Ukrainian. Tests: CoreChecks `callAnalysisVisibilityPB15`
+  (overview part).
+
 - **Call analysis in the Team tab: the call rows and the colleague's call page (PB-15).** For a team lead or C-level,
   while the organization's lead view of call analysis is on (an owner or admin who leads no team sees none): a call
   row shows the shared analysis as "Support 78%" or "No score", never for a private call (this needs a server that

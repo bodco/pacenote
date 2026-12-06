@@ -39,6 +39,8 @@ final class TeamStore: ObservableObject {
     @Published private(set) var types: [String] = []
     /// PB-15 A17: the call analysis rules file (standard and criterion names), read off the main thread at the first start.
     @Published private(set) var analysisRules: CallAnalysisPresets.File?
+    /// PB-15 A18: "Average score by person" from the overview's `analysis` block (nil: no card). Its order is not kept here.
+    @Published private(set) var averages: TeamCallAnalysis.Averages?
 
     /// PB-15 A17: the level the Team tab shows call analysis at for this organization (nil: none, Decision 3 (a), off).
     static func analysisLevel(_ orgID: String) -> CallAnalysisTeamType.Policy? {
@@ -72,7 +74,7 @@ final class TeamStore: ObservableObject {
 
     /// Signed out or the organizations changed: nothing of the team's stays in memory.
     func clear() {
-        people = nil; items = []; next = nil; overview = nil; hits = nil; problem = nil; projects = []; types = []
+        people = nil; items = []; next = nil; overview = nil; averages = nil; hits = nil; problem = nil; projects = []; types = []
         if !Self.orgs.contains(where: { $0.id == orgID }) { orgID = Self.orgs.first?.id ?? "" }
     }
 
@@ -86,7 +88,7 @@ final class TeamStore: ObservableObject {
 
     func switchOrg(_ id: String) async {
         orgID = id; person = ""; team = ""; project = ""; type = ""; series = ""; query = ""
-        people = nil; hits = nil
+        people = nil; hits = nil; averages = nil
         await start()
     }
 
@@ -136,7 +138,10 @@ final class TeamStore: ObservableObject {
         guard !loading, !orgID.isEmpty else { return }
         loading = true; defer { loading = false }
         guard let r = await get(TeamCalls.overviewPath(org: orgID, filter: filter)) else { return }
-        if r.1 == 200, let o = TeamCalls.overview(r.0) { overview = o } else { failed(r.0, r.1) }
+        if r.1 == 200, let o = TeamCalls.overview(r.0) {
+            overview = o
+            averages = analysisRules.flatMap { TeamCallAnalysis.averages(r.0, level: Self.analysisLevel(orgID), rules: $0) { self.person($0) } }
+        } else { failed(r.0, r.1) }
     }
 
     func runSearch() async {
@@ -412,6 +417,81 @@ struct TeamSalesTrendView: View {
     }
 }
 
+/// PB-15 A18 (7.2, Decision 5 (b)): "Average score by person", one column per standard, never mixed. People in name order;
+/// a click on a standard's header sorts by its average (high to low, low to high, back to name). The order is this view's
+/// own state: it lasts while the Overview is open and is never saved. Plain text only: no rank, no colour by value, no
+/// mark of the highest or lowest person.
+struct TeamAnalysisAveragesView: View {
+    let averages: TeamCallAnalysis.Averages
+    @State private var sort: TeamCallAnalysis.AverageSort = .name
+
+    private func columnName(_ c: TeamCallAnalysis.AverageColumn) -> String { c.presetNameKey.map { L($0) } ?? c.preset }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L("teamtab.overview.average")).pnSection().foregroundStyle(PN.C.text)
+            // a long list (C-level across teams) scrolls inside the card so the usage table below keeps its room
+            ViewThatFits(in: .vertical) {
+                grid
+                ScrollView { grid }.frame(height: 220)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var grid: some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+            GridRow {
+                Button { sort = .name } label: { header(L("team.col.person"), on: sort == .name, arrow: nil) }
+                    .buttonStyle(.plain)
+                if averages.columns.isEmpty {
+                    // nobody has a run yet: one Score column of "No score"
+                    header(L("teamtab.analysis.score"), on: false, arrow: nil)
+                }
+                ForEach(averages.columns) { c in
+                    Button { sort = TeamCallAnalysis.nextSort(sort, preset: c.preset) } label: { header(columnName(c), on: isSorted(c), arrow: arrow(c)) }
+                        .buttonStyle(.plain)
+                        .help(L("teamtab.analysis.score"))
+                        .accessibilityLabel(L("teamtab.analysis.score") + ": " + columnName(c))
+                }
+            }
+            ForEach(TeamCallAnalysis.sorted(averages, by: sort)) { r in
+                GridRow {
+                    Text(r.name.isEmpty ? L("team.someone") : r.name).font(PN.Font.body).foregroundStyle(PN.C.text).lineLimit(1)
+                    if averages.columns.isEmpty { cell(r, "") }
+                    ForEach(averages.columns) { c in cell(r, c.preset) }
+                }
+            }
+        }
+    }
+
+    private func cell(_ r: TeamCallAnalysis.AverageRow, _ preset: String) -> some View {
+        HStack(spacing: 6) {
+            Text(L(r.value(preset))).foregroundStyle(PN.C.text2)
+            if let u = r.unscoredText(preset) { Text(L(u)).foregroundStyle(PN.C.text3) }
+        }
+        .font(PN.Font.caption)
+    }
+
+    private func isSorted(_ c: TeamCallAnalysis.AverageColumn) -> Bool {
+        if case let .score(p, _) = sort { return p == c.preset }
+        return false
+    }
+
+    private func arrow(_ c: TeamCallAnalysis.AverageColumn) -> String? {
+        if case let .score(p, d) = sort, p == c.preset { return d ? "chevron.down" : "chevron.up" }
+        return nil
+    }
+
+    private func header(_ text: String, on: Bool, arrow: String?) -> some View {
+        HStack(spacing: 3) {
+            Text(text).pnLabel().foregroundStyle(on ? PN.C.text : PN.C.text3)
+            if let arrow { Image(systemName: arrow).font(.system(size: 9)).foregroundStyle(PN.C.text3) }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
 // MARK: overview
 
 /// One row of the overview table; nil shares sort as -1 so they go last in a descending sort.
@@ -447,6 +527,10 @@ struct TeamOverviewView: View {
             if let o = store.overview {
                 summary(o.team).padding(.horizontal, 20).padding(.top, 12)
                 weeks(o.weeks).padding(.horizontal, 20)
+                // PB-15 A18: gated at draw time too, like the row chip, so a policy turned off hides it at once
+                if let a = store.averages, !a.rows.isEmpty, TeamStore.analysisLevel(store.orgID) != nil {
+                    TeamAnalysisAveragesView(averages: a).padding(.horizontal, 20)
+                }
                 Table(rows, sortOrder: $order) {
                     TableColumn(L("team.col.person"), value: \TeamOverviewRow.name)
                     TableColumn(L("team.col.calls"), value: \TeamOverviewRow.calls) { Text("\($0.calls)") + Text($0.n.privateCalls > 0 ? " (\($0.n.privateCalls))" : "").foregroundColor(PN.C.text3) }

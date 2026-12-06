@@ -204,4 +204,138 @@ func callAnalysisVisibilityPB15() {
     expect(en["teamtab.analysis.no_score"] == "No score" && uk["teamtab.analysis.no_score"] == "Без оцінки", "PB-15 A17: No score")
     expect(en["teamtab.analysis.scores_only"] == "Scores only for this call" && uk["teamtab.analysis.scores_only"] == "Для цього дзвінка лише оцінки",
            "PB-15 A17: Scores only for this call")
+
+    callAnalysisOverviewPB15(rules: rules, org: { org(role: $0 == "admin" ? "admin" : "member", lead: $0 == "lead", cLevel: $0 == "c", $1) },
+                             repo: repo, en: en, uk: uk)
+}
+
+/// PB-15 A18 (7.2, 8, 10.4, Decision 5 (b)): the overview part of callAnalysisVisibilityPB15, from a canned
+/// `/v1/team/overview` with the S6 `analysis` block. Averages per person and standard with the number of calls, "No score"
+/// for a person with no scored run, "N without a score" apart; people in name order whatever the answer's order; the
+/// lead's sort by one standard's score changes the order only on that action and is never saved; no rank, position,
+/// "top" or "best" in the rendered model; nothing at off, with no block, or for an owner or admin by role.
+private func callAnalysisOverviewPB15(rules: CallAnalysisPresets.File,
+                                      org: (String, CallAnalysisTeamType.Policy?) -> PacenoteServer.Org,
+                                      repo: URL, en: [String: String], uk: [String: String]) {
+    typealias V = TeamCallAnalysis
+    typealias Text = CallAnalysisSection.Text
+    func preset(_ p: String, _ avg: Any, _ scored: Any, _ unscored: Any) -> [String: Any] {
+        ["preset": p, "average": avg, "scored_calls": scored, "unscored_calls": unscored]
+    }
+    // the answer's order is not name order (u3 with no name, Mike, Emily), and the score order is not name order either
+    let people: [[String: Any]] = [
+        ["user_id": "u3", "name": NSNull(), "presets": []],
+        ["user_id": "u1", "name": "Mike", "presets": [preset("support", 81, 9, 0), preset("sales", NSNull(), 0, 3),
+                                                       preset("field_sales", 55, 2, 0)]],
+        ["user_id": "u2", "name": "Emily", "presets": [preset("support", 62, 4, 2),
+                                                        // never read: not a key, over 100, an average with no scored run, a flag
+                                                        preset("Support team!", 70, 1, 0), preset("recruiting", 140, 3, 0),
+                                                        preset("cs", 70, 0, 0), preset("project", true, 1, 0)]]
+    ]
+    func answer(policy: String = "scores", block: Bool = true) -> Data {
+        var o: [String: Any] = ["org_id": "o1", "people": [], "team": ["calls": 0], "weeks": []]
+        if block { o["analysis"] = ["policy": policy, "people": people] }
+        return CallSync.json(o)
+    }
+    func cards(_ d: Data, _ level: CallAnalysisTeamType.Policy?) -> V.Averages? { V.averages(d, level: level, rules: rules) }
+
+    // 1) who gets the card
+    let a = cards(answer(), V.level(org("lead", .scores)))
+    expect(a != nil, "PB-15 A18: a lead at scores gets the averages")
+    expect(cards(answer(policy: "evidence"), V.level(org("c", .evidence))) != nil, "PB-15 A18: C-level at evidence gets the averages")
+    expect(cards(answer(), V.level(org("admin", .scores))) == nil, "PB-15 A18: an admin or owner by role gets no averages (Decision 3 (a))")
+    expect(cards(answer(), V.level(org("lead", .off))) == nil && cards(answer(), nil) == nil, "PB-15 A18: policy off or no level: no averages")
+    expect(cards(answer(policy: "off"), .scores) == nil, "PB-15 A18: the answer's policy off: no averages, whatever it holds")
+    expect(cards(answer(block: false), .scores) == nil, "PB-15 A18: an older server without the block: no card")
+    expect(cards(Data("not json".utf8), .scores) == nil, "PB-15 A18: an answer that does not read: no card")
+    expect(TeamCalls.overview(answer()) != nil, "PB-15 A18: the usage overview still reads with the analysis block")
+    guard let a else { return }
+
+    // 2) one column per standard, never mixed; a standard the rules file does not know is shown by its key
+    let order = rules.presets.map(\.key)
+    func rank(_ k: String) -> Int { order.firstIndex(of: k) ?? order.count }
+    expect(Set(a.columns.map(\.preset)) == ["support", "sales", "field_sales"], "PB-15 A18: a column per standard that has runs")
+    expect(a.columns.map(\.preset) == a.columns.map(\.preset).sorted { (rank($0), $0) < (rank($1), $1) },
+           "PB-15 A18: the standards in the rules file's order")
+    expect(a.columns.first { $0.preset == "support" }?.presetNameKey == "preset.support"
+           && a.columns.first { $0.preset == "field_sales" }?.presetNameKey == nil, "PB-15 A18: the standard's name key")
+    expect(!a.columns.contains { ["recruiting", "cs", "project"].contains($0.preset) } && !a.columns.contains { $0.preset.contains(" ") },
+           "PB-15 A18: entries that do not read are dropped (not a key, over 100, an average with no scored run, not a number)")
+
+    // 3) name order by default, whatever the answer's order; a person without a name goes last
+    expect(a.rows.map(\.id) == ["u2", "u1", "u3"], "PB-15 A18: people in name order (Emily, Mike, then the unnamed)")
+    expect(V.sorted(a, by: .name).map(\.id) == ["u2", "u1", "u3"], "PB-15 A18: the name order is the default sort")
+    let named = V.averages(answer(), level: .scores, rules: rules) { $0 == "u3" ? "Emily" : "" }
+    expect(named?.rows.map(\.id) == ["u2", "u3", "u1"] && named?.rows[1].name == "Emily",
+           "PB-15 A18: an empty name takes the team list's name and its place (same names: by id)")
+
+    // 4) the values: "74%, 9 calls", "No score", "3 without a score"
+    let emily = a.rows.first { $0.id == "u2" }, mike = a.rows.first { $0.id == "u1" }, u3 = a.rows.first { $0.id == "u3" }
+    expect(emily?.value("support") == Text("teamtab.overview.average_value", ["n": "62", "count": "4"]),
+           "PB-15 A18: the average with the number of scored calls")
+    expect(emily?.unscoredText("support") == Text("teamtab.overview.unscored", ["count": "2"]), "PB-15 A18: runs without a score counted apart")
+    expect(mike?.unscoredText("support") == nil, "PB-15 A18: no unscored line when every run was scored")
+    expect(mike?.value("sales") == Text("teamtab.analysis.no_score") && mike?.unscoredText("sales") == Text("teamtab.overview.unscored", ["count": "3"]),
+           "PB-15 A18: no scored run in a standard: No score, the other runs counted")
+    expect(emily?.value("sales") == Text("teamtab.analysis.no_score"), "PB-15 A18: no run in a standard: No score")
+    expect(u3?.cells.isEmpty == true && u3?.value("support") == Text("teamtab.analysis.no_score"), "PB-15 A18: a person with no run: No score")
+    // nobody has a run yet: no standard column, but every person still reads "No score" (the view's single Score column)
+    let none = V.averages(CallSync.json(["people": [], "team": [:], "analysis": ["policy": "scores", "people": [
+        ["user_id": "u1", "name": "Mike", "presets": []], ["user_id": "u2", "name": "Emily", "presets": []]]]]), level: .scores, rules: rules)
+    expect(none?.columns.isEmpty == true && none?.rows.map(\.id) == ["u2", "u1"]
+           && none?.rows.allSatisfy { $0.value("") == Text("teamtab.analysis.no_score") && $0.unscoredText("") == nil } == true,
+           "PB-15 A18: no runs at all: each person shows No score")
+    expect(mike?.cells["support"] == V.AverageCell(preset: "support", average: 81, scored: 9, unscored: 0), "PB-15 A18: the numbers as served")
+
+    // 5) the lead's sort: only on the action, within one standard, people without an average last; never saved
+    let desc = V.AverageSort.score(preset: "support", descending: true), asc = V.AverageSort.score(preset: "support", descending: false)
+    expect(V.sorted(a, by: desc).map(\.id) == ["u1", "u2", "u3"], "PB-15 A18: the lead's sort, high to low")
+    expect(V.sorted(a, by: asc).map(\.id) == ["u2", "u1", "u3"], "PB-15 A18: the lead's sort, low to high, No score still last")
+    expect(V.sorted(a, by: .score(preset: "sales", descending: true)).map(\.id) == ["u2", "u1", "u3"],
+           "PB-15 A18: a standard with no average: name order")
+    expect(V.sorted(a, by: .score(preset: "support_gone", descending: true)).map(\.id) == ["u2", "u1", "u3"],
+           "PB-15 A18: a sort on a standard that is not a column (after a reload): name order")
+    expect(V.nextSort(.name, preset: "support") == desc && V.nextSort(desc, preset: "support") == asc && V.nextSort(asc, preset: "support") == .name,
+           "PB-15 A18: the header click cycles high to low, low to high, name")
+    expect(V.nextSort(desc, preset: "field_sales") == .score(preset: "field_sales", descending: true), "PB-15 A18: another standard starts high to low")
+    _ = V.sorted(a, by: desc)
+    expect(V.averages(answer(), level: .scores, rules: rules)?.rows.map(\.id) == ["u2", "u1", "u3"],
+           "PB-15 A18: a new overview is in name order again (the sort is not kept)")
+    // the sort lives only in the Overview view's own state: never in the store, AppStorage or UserDefaults
+    for file in ["app/Sources/LiveTips/TeamTab.swift", "app/Sources/LiveTips/Volya/VolyaTeam.swift"] {
+        let src = (try? String(contentsOf: repo.appendingPathComponent(file), encoding: .utf8)) ?? ""
+        let lines = src.components(separatedBy: "\n").filter { $0.contains("AverageSort") }
+        expect(lines.allSatisfy { !$0.contains("AppStorage") && !$0.contains("UserDefaults") && !$0.contains("@Published") },
+               "PB-15 A18: \(file): the lead's sort is never saved")
+        if file.hasSuffix("TeamTab.swift") {
+            expect(lines.contains { $0.contains("@State private var") }, "PB-15 A18: the lead's sort is the Overview view's own state")
+        }
+    }
+
+    // 6) no rank number, position, "top" or "best" label, no mark of the highest or lowest
+    let allowed: Set<String> = ["id", "name", "cells", "preset", "average", "scored", "unscored", "columns", "rows", "presetNameKey"]
+    let labels = [Mirror(reflecting: a), Mirror(reflecting: a.rows[0]), Mirror(reflecting: a.columns[0])].flatMap { $0.children.compactMap(\.label) }
+        + (mike?.cells.values.first.map { Mirror(reflecting: $0).children.compactMap(\.label) } ?? [])
+    expect(Set(labels).isSubset(of: allowed), "PB-15 A18: the model holds no rank, position or highlight field: \(Set(labels).subtracting(allowed))")
+    let shown = a.rows.flatMap { r in a.columns.flatMap { [r.value($0.preset)] + (r.unscoredText($0.preset).map { [$0] } ?? []) } }
+    expect(Set(shown.map(\.key)).isSubset(of: ["teamtab.overview.average_value", "teamtab.overview.unscored", "teamtab.analysis.no_score"]),
+           "PB-15 A18: only the average, the unscored count and No score are shown")
+    let words = ["top", "best", "rank", "grade", "leader", "worst", "#", "топ", "найкращ", "рейтинг", "місце"]
+    for k in V.averageKeys + ["teamtab.analysis.no_score"] {
+        let t = ((en[k] ?? "") + " " + (uk[k] ?? "")).lowercased()
+        expect(!words.contains { t.range(of: "(^|[^\\p{L}])" + NSRegularExpression.escapedPattern(for: $0), options: .regularExpression) != nil },
+               "PB-15 A18: \(k) has no rank word")
+    }
+
+    // 7) i18n of 10.4 (overview part): en and uk together, the spec's texts, no em dash
+    for k in V.averageKeys {
+        expect(!(en[k] ?? "").isEmpty && !(uk[k] ?? "").isEmpty, "PB-15 A18: \(k) in en.json and uk.json")
+        expect(!(en[k] ?? "").contains("\u{2014}") && !(uk[k] ?? "").contains("\u{2014}"), "PB-15 A18: \(k) has no em dash")
+    }
+    expect(en["teamtab.overview.average"] == "Average score by person" && uk["teamtab.overview.average"] == "Середня оцінка за людиною",
+           "PB-15 A18: Average score by person")
+    expect(en["teamtab.overview.average_value"] == "{n}%, {count} calls" && uk["teamtab.overview.average_value"] == "{n}%, дзвінків: {count}",
+           "PB-15 A18: 74%, 9 calls")
+    expect(en["teamtab.overview.unscored"] == "{count} without a score" && uk["teamtab.overview.unscored"] == "Без оцінки: {count}",
+           "PB-15 A18: 3 without a score")
 }
