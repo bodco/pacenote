@@ -4445,8 +4445,10 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   to you as a note on that criterion: "Only you see this note. It is never scored or shared."
 - **When it runs.** After the call notes are written, never holding them up, on your own After the call AI and the
   switching order you set in Settings > AI. The switch is Settings > AI > After the call > **Analyze each call after
-  it ends**: on by default when you are a member of an organization, off in a personal space until you turn it on.
-  With it off, start one from the call's Analysis tab with **Analyse with...**. The first automatic run shows a note
+  it ends**: on by default when your organization has set a standard (a team type, an organization default other
+  than Regular, or the type of an organization project), off otherwise and in a personal space until you turn it on.
+  With a Pacenote server that does not send these settings yet, it is on for every member of an organization. With it
+  off, start one from the call's Analysis tab with **Analyse with...**. The first automatic run shows a note
   once: it sends the transcript to your own AI, about one request per call. A long call is cut to about 24,000
   characters (the start, the end and the lines around decisions and tasks). On API keys the job has a monthly cap of
   its own (now $2); a rejected key or no credit ends the run at once with the AI's own words.
@@ -4454,9 +4456,13 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   when automatic switching would fall to one. A model on this Mac is not used for analysis until it passes the
   quality replay, so the tab says "This project keeps call text on this Mac. Analysis needs an AI that runs here, and
   none is ready." With no AI connected it says "Connect an AI to analyze this call."
-- **Which standard.** The type of your team and of an organization project are set on Pacenote's server, which sends
-  them in a later release (with the lead's view). Until then a call is analyzed against Regular; pick another standard
-  with **Analyse again with...**.
+- **Which standard.** The type of your team, the organization default and the type of an organization project are
+  set on Pacenote's server and come with your account. An organization project with a type decides first; else your
+  team's type (one team, or teams that share a type); else the organization default, when you are in no team or in
+  teams with different types (the tab then says why). A call in your personal space is analyzed against Regular for
+  now. Pacenote
+  keeps the last settings it received, so a Mac without a connection analyzes against the same standard. When the
+  server has sent none yet, a call is analyzed against Regular; pick another standard with **Analyse again with...**.
 - **Analyse again, runs, delete.** **Analyse again with...** lists the six standards: your teams' first, the call's
   current one marked with where it came from, and every other one labelled "For me only". Each run is one more
   request to your AI. With two runs or more, **Analyses of this call** switches between them (up to 5 are kept).

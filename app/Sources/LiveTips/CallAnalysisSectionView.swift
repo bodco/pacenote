@@ -42,7 +42,7 @@ struct CallAnalysisSectionView: View {
         if firstRunShownFor == file { return CallAnalysisSection.Text("analysis.first_run") }
         if SheetShots.active || ShotDemo.active { return nil }      // offscreen pictures: a fixed page, no config write
         let c = cfg.config
-        let auto = CallAnalysisJob.autoOn(setting: c.analysisAuto, memberOfOrganization: CallAnalysisJob.memberOfOrganization(PacenoteAccount.shared.me))
+        let auto = CallAnalysisJob.autoOn(setting: c.analysisAuto, me: PacenoteAccount.shared.analysisMe)
         return CallAnalysisSection.firstRun(seen: c.analysisFirstRunSeen, autoOn: auto, hasRuns: !runs.isEmpty)
     }
 

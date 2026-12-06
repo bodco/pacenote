@@ -54,7 +54,7 @@ final class CallAnalysisService: ObservableObject {
     /// the same inputs as `runJob`, so the menu's "For me only" is what the run stores.
     func resolution(_ file: String) -> (resolved: CallAnalysisRuns.Resolved, teamPresets: [String]) {
         let st = CallSyncService.shared.cachedState(for: file) ?? CallSync.State()
-        return CallAnalysisTeamType.forCall(project: PyTool.project(of: file).project, me: PacenoteAccount.shared.me,
+        return CallAnalysisTeamType.forCall(project: PyTool.project(of: file).project, me: PacenoteAccount.shared.analysisMe,
                                             stored: st.orgID, onServer: !st.callID.isEmpty, rules: callAnalysisRules)
     }
 
@@ -95,7 +95,7 @@ final class CallAnalysisService: ObservableObject {
         runningFile = job.file
         // in-memory values only on the main thread; files are read off it
         let c = AppConfigStore.shared.config
-        let me = PacenoteAccount.shared.me
+        let me = PacenoteAccount.shared.analysisMe      // A13: offline, the last /v1/me
         let st = CallSyncService.shared.cachedState(for: job.file) ?? CallSync.State()
         let project = PyTool.project(of: job.file).project
         let connected = AIRoute.connected()
@@ -136,7 +136,7 @@ final class CallAnalysisService: ObservableObject {
         let spendPath = (stateDir as NSString).appendingPathComponent(CallAnalysisJob.Spend.file)
         let spend = CallAnalysisJob.Spend(json: FileManager.default.contents(atPath: spendPath))
         let input = CallAnalysisJob.Input(
-            trigger: trigger, autoOn: CallAnalysisJob.autoOn(setting: c.analysisAuto, memberOfOrganization: CallAnalysisJob.memberOfOrganization(me)),
+            trigger: trigger, autoOn: CallAnalysisJob.autoOn(setting: c.analysisAuto, me: me),
             transcriptPath: file, transcript: tr, preset: preset, resolved: resolved, teamPresets: teamPresets,
             methodKey: method.key, method: method.criteria, wholeCall: wholeCall,
             plan: plan, roles: roles(file: file, lang: tr.lang), spend: spend)

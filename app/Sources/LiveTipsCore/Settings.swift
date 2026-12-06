@@ -428,7 +428,8 @@ public struct AppConfig: Codable, Equatable {
     /// agreement. On by default; when turned off, nothing of the check runs in a call.
     public var agreementCheck = true
     /// PB-15 A7 (spec 5.4, Decision 6 (a)): the person's own call analysis after each call (`analysis.auto`). nil until
-    /// the person sets it: then on for a member of an organization, off in a personal space (CallAnalysisJob.autoOn).
+    /// the person sets it: then the default of CallAnalysisJob.autoDefault (A13: on when an organization has set a
+    /// standard, off in a personal space).
     public var analysisAuto: Bool? = nil
     /// PB-15 A9 (spec 5.4): the first-run note of call analysis (`analysis.first_run`) was shown; it shows once.
     public var analysisFirstRunSeen = false

@@ -5,6 +5,16 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Call analysis uses your organization's standard, also offline (PB-15).** The app now reads the call analysis
+  settings Pacenote's server sends with your account: the standard resolved for you, your teams' types, the type of
+  each organization project, the organization default, and the lead-view level with its date and epoch. A call in an
+  organization is analyzed against that standard instead of Regular. Pacenote keeps the last settings it received for
+  the signed-in account (removed at sign-out), so a Mac without a connection analyzes against the same standard. The
+  default of **Analyze each call after it ends** follows them too: on when your organization has set a team type, an
+  organization default other than Regular or an organization project's type, off otherwise; with a server that does
+  not send them yet it stays on for every member of an organization. Tests: CoreChecks `callAnalysisMeBlockPB15` and
+  `callAnalysisTeamTypePB15`.
+
 - **The Sales scorecard sends no quotes (PB-15).** The scorecard a sales call sends for the Team tab now carries each
   criterion's score and time without its quote, for every call and organization. Your own Sales card on the Mac keeps
   the quotes; the next sync of each sales call replaces the server copy, and a lead's Sales card in the Team tab shows

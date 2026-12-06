@@ -48,6 +48,45 @@ final class PacenoteAccount: ObservableObject {
     static let orgsChanged = Notification.Name("PacenoteOrgsChanged")
 
     var signedIn: Bool { session != nil }
+
+    /// PB-15 A13: the last `/v1/me` as call analysis needs it (CallAnalysisMeCache), read once at start off the main
+    /// thread, replaced by each good `/v1/me` and removed at sign-out. Only call analysis uses it, through `analysisMe`.
+    private var analysisSnapshot: PacenoteServer.Me?
+    private var analysisSnapshotTouched = false
+    /// PB-15 A13: the `/v1/me` call analysis resolves with: the live one, else the last one of the person signed in now,
+    /// so an offline Mac keeps its standard and its default instead of falling to Regular.
+    var analysisMe: PacenoteServer.Me? {
+        CallAnalysisMeCache.pick(live: me, cached: analysisSnapshot, sessionUserID: session?.userID)
+    }
+    static var analysisCachePath: String {
+        let c = AppConfigStore.shared.config
+        return ((c.effectiveAppRoot(appSupport: AppPaths.support.path) as NSString).appendingPathComponent("state") as NSString)
+            .appendingPathComponent(CallAnalysisMeCache.file)
+    }
+    private func loadAnalysisSnapshot(userID: String?) {
+        guard let uid = userID, !uid.isEmpty, !SheetShots.active else { return }
+        let path = Self.analysisCachePath
+        Task {
+            let m = await Task.detached(priority: .utility) {
+                CallAnalysisMeCache.decode(FileManager.default.contents(atPath: path), userID: uid)
+            }.value
+            if !analysisSnapshotTouched { analysisSnapshot = m }     // a fetch or a sign-out that came first is newer
+        }
+    }
+    private func saveAnalysisSnapshot(_ m: PacenoteServer.Me?) {
+        analysisSnapshot = m; analysisSnapshotTouched = true
+        guard !SheetShots.active else { return }
+        let path = Self.analysisCachePath
+        let data = m.flatMap { CallAnalysisMeCache.encode($0) }
+        BackgroundIO.saveQueue.async {
+            if let data {
+                try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            } else {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+        }
+    }
     /// 0.22.0 (D50): the Keychain has answered (a session or none). Until then the app shows neither the sign-in screen
     /// nor Home.
     @Published private(set) var sessionKnown = false
@@ -114,6 +153,7 @@ final class PacenoteAccount: ObservableObject {
     private var watchingActive = false
     private func start(_ s: PacenoteServer.Session) {
         session = s
+        if !analysisSnapshotTouched { loadAnalysisSnapshot(userID: s.userID) }     // PB-15 A13: offline, the last values
         guard !watchingActive else { Task { await refreshInfo() }; return }
         watchingActive = true
         Task { await refreshInfo() }
@@ -271,6 +311,7 @@ final class PacenoteAccount: ObservableObject {
             guard mc == 200, let m = PacenoteServer.me(json(md)) else { throw PacenoteAccountError.server(mc, PacenoteServer.problem(md, status: mc)) }
             let before = me.map { Set($0.orgs.map(\.id)) }
             me = m
+            saveAnalysisSnapshot(m)                     // PB-15 A13: the call analysis block for an offline Mac
             EntitlementsStore.shared.meLoaded(m)        // 0.18.0 (B3): a changed entitlements_etag asks again
             if let b = before, b != Set(m.orgs.map(\.id)) { NotificationCenter.default.post(name: Self.orgsChanged, object: nil) }
             if m.pendingInvites > 0 { await loadInvites() } else { invites = [] }
@@ -439,6 +480,7 @@ final class PacenoteAccount: ObservableObject {
         pendingTwoFactor = nil; lockedSession = nil; twoFactorAsk = .none; twoFactorAsked = false
         twoFactorGate = false; afterTwoFactor = nil; unlockAsked = nil
         _ = store.remove(.pacenoteSession)
+        saveAnalysisSnapshot(nil)                       // PB-15 A13: no organization's analysis block stays after sign-out
         EntitlementsStore.shared.signedOut()
         CompanyPlaybookSync.shared.signedOut()      // PB-118: no organization's playbook stays after sign-out
         NotificationCenter.default.post(name: Self.sessionChanged, object: nil)     // 0.22.0 (D50): back to the sign-in screen
