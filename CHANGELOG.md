@@ -5,6 +5,15 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Call analysis in the Team tab: the call rows and the colleague's call page (PB-15).** For a team lead or C-level,
+  while the organization's lead view of call analysis is on (an owner or admin who leads no team sees none): a call
+  row shows the shared analysis as "Support 78%" or "No score", never for a private call (this needs a server that
+  sends it with the call list; until then rows show no score); the colleague's call page has an **Analysis** tab with the standard, the percent or the state and each
+  criterion's level. At evidence, for a call that carries it, a criterion opens its explanation, the quotes with plain
+  times and the suggested phrase; a call shared at scores says "Scores only for this call". The tab is read only when
+  opened (that read is a "Who viewed my calls" line). At "Nothing" the Team tab shows no analysis. Texts in English
+  and Ukrainian. Tests: CoreChecks `callAnalysisVisibilityPB15` (calls part).
+
 - **The Analysis tab says who else sees it, and the evidence notice (PB-15).** The line under a call's analysis now
   follows your organization's lead view of call analysis and what the sync really sends: "Your team lead sees the score
   and the criteria, never quotes or explanations." at scores; "Your team lead sees the score, the criteria, the quotes,

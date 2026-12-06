@@ -37,6 +37,19 @@ final class TeamStore: ObservableObject {
     @Published private(set) var projects: [ProjectRef] = []
     struct ProjectRef: Identifiable, Hashable { let id: String; let name: String }
     @Published private(set) var types: [String] = []
+    /// PB-15 A17: the call analysis rules file (standard and criterion names), read off the main thread at the first start.
+    @Published private(set) var analysisRules: CallAnalysisPresets.File?
+
+    /// PB-15 A17: the level the Team tab shows call analysis at for this organization (nil: none, Decision 3 (a), off).
+    static func analysisLevel(_ orgID: String) -> CallAnalysisTeamType.Policy? {
+        TeamCallAnalysis.level(orgs.first { $0.id == orgID })
+    }
+
+    /// PB-15 A17: the Score chip of a row ("Support 78%", "No score"), nil when nothing shows.
+    func chip(_ i: TeamCalls.Item) -> TeamCallAnalysis.Chip? {
+        guard let r = analysisRules else { return nil }
+        return TeamCallAnalysis.chip(i, level: Self.analysisLevel(orgID), rules: r)
+    }
 
     private init() {
         NotificationCenter.default.addObserver(forName: PacenoteAccount.orgsChanged, object: nil, queue: .main) { _ in
@@ -66,6 +79,7 @@ final class TeamStore: ObservableObject {
     func start() async {
         if orgID.isEmpty || !Self.orgs.contains(where: { $0.id == orgID }) { orgID = Self.orgs.first?.id ?? "" }
         guard !orgID.isEmpty else { return }
+        if analysisRules == nil { analysisRules = await Task.detached { callAnalysisRules }.value }
         if people == nil { await loadPeople() }
         await reload()
     }
@@ -290,7 +304,7 @@ struct TeamView: View {
                     let trend = TeamCalls.salesTrend(store.items)
                     if !trend.isEmpty { TeamSalesTrendView(trend: trend) }
                     ForEach(store.items) { i in
-                        TeamCallRow(item: i).contentShape(Rectangle())
+                        TeamCallRow(item: i, chip: store.chip(i)).contentShape(Rectangle())
                             .onTapGesture { open(i, section: "summary", from: "team_calls") }
                             .contextMenu {
                                 if !i.seriesKey.isEmpty {
@@ -318,7 +332,7 @@ struct TeamView: View {
             } else {
                 List(hits) { h in
                     VStack(alignment: .leading, spacing: 4) {
-                        TeamCallRow(item: h.call)
+                        TeamCallRow(item: h.call, chip: store.chip(h.call))
                         HStack(alignment: .top, spacing: 6) {
                             Text(L("team.field." + h.field)).pnLabel().foregroundStyle(PN.C.text3)
                             Text(h.snippet).font(PN.Font.caption).foregroundStyle(PN.C.text2).lineLimit(2)
@@ -340,6 +354,8 @@ struct TeamView: View {
 
 struct TeamCallRow: View {
     let item: TeamCalls.Item
+    /// PB-15 A17: the Score chip ("Support 78%", "No score"), nil when the Team tab shows no analysis for this call.
+    var chip: TeamCallAnalysis.Chip? = nil
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -360,6 +376,7 @@ struct TeamCallRow: View {
             }
             Spacer()
             HStack(spacing: 6) {
+                if let c = chip { TeamAnalysisChipText(chip: c).foregroundStyle(PN.C.text2) }
                 if let s = item.salesShare {      // PB-113 (SX6)
                     Text(L("team.sales.share", ["share": SalesScore.percent(s)])).help(L("team.sales.share.help"))
                 }
@@ -482,10 +499,28 @@ struct TeamCallPage: View {
     @State var section: String
     @State private var detail: TeamCalls.Detail?
     @State private var problem: String?
+    /// PB-15 A17: the analysis answer, read once when the Analysis tab is opened (a served read is a "Who viewed" line).
+    @State private var analysisData: Data?
+    @State private var analysisRules: CallAnalysisPresets.File?
+    @State private var analysisAsked = false
+    @State private var analysisDone = false
+    @State private var analysisProblem: String?
+    @ObservedObject private var sm = SalesMethods.shared
 
-    /// PB-113 (SX6): a sales call also has its scorecard
+    /// PB-15 A17: the level the Team tab shows call analysis at here (nil: none).
+    private var level: CallAnalysisTeamType.Policy? { TeamStore.analysisLevel(orgID) }
+
+    /// PB-113 (SX6): a sales call also has its scorecard; PB-15 A17: an Analysis tab at `scores` and `evidence`
     private func sections(_ d: TeamCalls.Detail) -> [String] {
         ["summary", "decisions", "tasks", "risks", "sheet", "people"] + (d.sales == nil ? [] : ["sales"])
+            + (TeamCallAnalysis.tab(level: level, isPrivate: d.isPrivate) ? ["analysis"] : [])
+    }
+
+    /// The Sales method's criterion names by their run key ("method.<method>.<key>"), as on the person's own page.
+    private var methodNames: [String: String] {
+        var m: [String: String] = [:]
+        for meth in sm.methods { for c in meth.criteria where !c.name.isEmpty { m["method.\(meth.key).\(c.key)"] = c.name } }
+        return m
     }
 
     var body: some View {
@@ -512,6 +547,7 @@ struct TeamCallPage: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(PN.C.bg)
         .task { await load() }
+        .onChange(of: section) { _, s in if s == "analysis" { Task { await loadAnalysis() } } }
         .trackScreen("team_call_page", sub: section, o: orgID)
     }
 
@@ -520,6 +556,36 @@ struct TeamCallPage: View {
             let (d, c) = try await PacenoteAccount.shared.api("GET", "/v1/calls/" + callID + "?" + TeamCalls.query([("org_id", orgID)]))
             if c == 200, let x = TeamCalls.detail(d) { detail = x } else { problem = L("team.err.server", ["text": PacenoteServer.problem(d, status: c)]) }
         } catch { problem = L("team.err.network") }
+        if section == "analysis" { await loadAnalysis() }
+    }
+
+    /// PB-15 A17: `GET /v1/calls/{id}/analysis`, once, only when the level allows it and the call is not private. Not
+    /// served (404), the plan (403), an older server (405) or a gone call (410): "Nothing here", no error.
+    private func loadAnalysis() async {
+        guard !analysisAsked, let d = detail, TeamCallAnalysis.fetches(level: level, isPrivate: d.isPrivate) else { return }
+        analysisAsked = true
+        defer { analysisDone = true }
+        if analysisRules == nil { analysisRules = await Task.detached { callAnalysisRules }.value }
+        sm.load()
+        do {
+            let (data, c) = try await PacenoteAccount.shared.api("GET", TeamCallAnalysis.path(org: orgID, call: callID))
+            if c == 200 { analysisData = data } else if !TeamCallAnalysis.quietMiss(c) {
+                analysisProblem = L("team.err.server", ["text": PacenoteServer.problem(data, status: c)])
+            }
+        } catch { analysisProblem = L("team.err.network") }
+    }
+
+    @ViewBuilder private func analysis(_ d: TeamCalls.Detail) -> some View {
+        if let p = analysisProblem {
+            Text(p).font(PN.Font.body).foregroundStyle(PN.C.danger)
+        } else if let data = analysisData, let rules = analysisRules,
+                  let v = TeamCallAnalysis.shown(data, level: level, isPrivate: d.isPrivate, rules: rules, lang: L10n.lang, methodNames: methodNames) {
+            TeamAnalysisCard(v: v)
+        } else if analysisDone || !TeamCallAnalysis.fetches(level: level, isPrivate: d.isPrivate) {
+            muted(L("team.none"))
+        } else {
+            PNSpinner(size: 16)
+        }
     }
 
     private func head(_ d: TeamCalls.Detail) -> some View {
@@ -563,6 +629,7 @@ struct TeamCallPage: View {
         case "people": people(d)
         case "sales":
             if let c = d.sales { TeamSalesCard(card: c) } else { muted(L("team.none")) }
+        case "analysis": analysis(d)
         default:
             if d.summary.isEmpty { muted(L("team.none")) } else {
                 Text((try? AttributedString(markdown: d.summary, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
@@ -663,6 +730,82 @@ struct TeamSalesCard: View {
         let name: String = m?.criteria.first(where: { $0.key == r.key })?.name ?? r.key
         let score: String = r.score.map { L("sales.score", ["score": "\($0)"]) } ?? L("sales.score.na")
         return name + ": " + score
+    }
+}
+
+/// PB-15 A17 (spec 7.2, 10.4): the Score chip of a team call row, "Support 78%" or "No score"; the standard's name on hover.
+struct TeamAnalysisChipText: View {
+    let chip: TeamCallAnalysis.Chip
+    var body: some View {
+        let name = chip.presetNameKey.map { L($0) } ?? chip.preset
+        Text(L(chip.text(name: name))).monospacedDigit()
+            .help(L("analysis.preset", ["preset": name]))
+            .accessibilityLabel(L("teamtab.analysis.score") + ": " + L(chip.text(name: name)))
+    }
+}
+
+/// PB-15 A17 (spec 7.2, 10.4): the analysis of a colleague's call, read only. The standard and its percent (or the state),
+/// the criteria with their level marks and names. At `evidence`, for a call that carries it, a click on a criterion shows
+/// its explanation, the quotes with their times as plain text (the lead has no transcript) and the better phrase; a call
+/// read at `scores` under `evidence` says "Scores only for this call". What is shown comes from TeamCallAnalysis
+/// (CoreChecks callAnalysisVisibilityPB15); this view only draws it.
+struct TeamAnalysisCard: View {
+    let v: TeamCallAnalysis.Shown
+    @State private var open = Set<String>()
+
+    var body: some View {
+        let name = v.presetNameKey.map { L($0) } ?? v.preset
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(L("analysis.preset", ["preset": name])).pnSection()
+                Spacer()
+                if v.score != nil, let h = v.headline { Text(L(h)).font(PN.Font.body).monospacedDigit() }
+            }
+            if v.score == nil, let h = v.headline { Text(L(h)).font(PN.Font.body).foregroundStyle(PN.C.text2) }
+            if let n = v.note { Text(L(n)).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+            ForEach(v.rows, id: \.key) { r in row(r) }
+        }
+    }
+
+    @ViewBuilder private func row(_ r: CallAnalysisSection.Row) -> some View {
+        let more = v.withEvidence && (!r.explanation.isEmpty || !r.evidence.isEmpty || !r.better.isEmpty)
+        let isOpen = open.contains(r.key)
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                if isOpen { open.remove(r.key) } else { open.insert(r.key) }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    AnalysisLevelMark(glyph: r.glyph)
+                    Text(r.name).font(PN.Font.body).foregroundStyle(PN.C.text)
+                    Spacer(minLength: 8)
+                    if more {
+                        Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(PN.C.text3)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!more)
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(L(r.glyph.labelKey))
+            if isOpen && more {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !r.explanation.isEmpty { Text(r.explanation).font(PN.Font.caption).foregroundStyle(PN.C.text2) }
+                    ForEach(Array(r.evidence.enumerated()), id: \.offset) { _, q in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\u{201C}" + q.quote + "\u{201D}").font(PN.Font.body).textSelection(.enabled)
+                            if !q.t.isEmpty { Text(L(q.label)).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+                        }
+                    }
+                    if !r.better.isEmpty {
+                        Text(L("analysis.better")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                        Text(r.better).font(PN.Font.body).textSelection(.enabled)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 20)
+            }
+        }
     }
 }
 

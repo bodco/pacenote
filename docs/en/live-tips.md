@@ -3860,6 +3860,17 @@ teams, organization projects and invites are managed in the Pacenote console, no
   the list **Sales calls: plan vs fact by rep** shows each person's share and its trend by week for the calls in the
   list. It scores the call against the method, not the person. It needs a server that keeps the sales part; an older
   server skips it and the rest of the call syncs as before.
+- **Call analysis in the Team tab (PB-15).** Only while your organization's lead view of call analysis is "Scores and
+  criteria" or "Scores, criteria and evidence", and only for a team lead or C-level: an owner or admin who leads no
+  team sees no analysis. A call row shows the shared analysis as the standard and the percent, for example "Support
+  78%", or "No score" when the analysis gave none; this needs a server that sends it with the call list, until then
+  the rows show no score. A private call never shows one. The
+  colleague's call page has an **Analysis** tab: the standard and its percent (or why there is none) and each
+  criterion with its level mark. At "Scores, criteria and evidence", for a call that carries it, a click on a criterion
+  shows its explanation, the quotes with their times (plain text, there is no link to a transcript) and the suggested
+  phrase; a call that was shared with scores only says "Scores only for this call". Never the analysis's own summary,
+  what went well, what to say differently, or a note only the person sees. The tab is read when you open it, and that read is a
+  line in the person's "Who viewed my calls". At "Nothing" the Team tab has no analysis.
 - **Who viewed my calls (0.20.0).** When a team lead or C-level sees your calls, Settings > Account > **Who viewed my
   calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
   (once a day) and each search are recorded on the server; a search is recorded with the number of results, never
