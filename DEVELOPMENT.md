@@ -704,6 +704,17 @@ are checked against it (CoreChecks `promptAdditionsPB8`, pytest `spikes/m0/tests
   `prompt_additions {prompt, has_additions}` only.
 - **Default text.** `python -m livetips_m0.prompt_additions --defaults` reads the live constants; Settings shows that.
 
+## Help cards (PB-178)
+
+`rules/help_cards.yaml` holds one card per feature or settings group (what, how, where, limits, docs anchor, EN and UK).
+Help > Ask about Pacenote uses them as the pieces the model reads and as the answer when no AI route works.
+
+- **Refresh at every release.** When a setting is added to `SettingsSearch.entries`, give it a card (or add its id to one);
+  when a docs heading is renamed, fix the anchor (GitHub slug of the heading: lower case, no punctuation, spaces to hyphens).
+  Keep the one-line-per-field shape: CoreChecks reads the file line by line, the Swift package has no YAML library.
+- **Checks.** CoreChecks `helpCardsPB178` (`HelpCardsChecks.swift`); pytest `tools/tests/test_help_cards_pb178.py`: every
+  setting id exists and is covered, every anchor is a heading in both docs, every field in both languages, no em dash.
+
 ## Responsiveness (PB-99, owner 25.11)
 
 The target: a click shows something within 100 ms, and the main thread is not busy for more than 250 ms on Home and
