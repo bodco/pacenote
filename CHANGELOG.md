@@ -3,7 +3,7 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
-## Unreleased
+## 0.29.0 (2026-12-07)
 
 - **A second Prepare of an unchanged call no longer builds the sheet again (PB-174).** A tester's call was prepared
   twice within 3 minutes, 78 s of AI time each, for one calendar event with nothing changed. A plain Prepare now
