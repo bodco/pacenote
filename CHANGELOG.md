@@ -3,7 +3,7 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
-## Unreleased
+## 0.29.0 (2026-12-07)
 
 - **Volya: button shadows hug the button (PB-181).** White buttons and chips had a shadow 12 pt below them that read as
   detached; it is now tight (2 pt radius, 1 pt down), and turquoise buttons and the selected chip get the same
