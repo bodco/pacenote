@@ -48,11 +48,12 @@
       card: { rec: 'Recording', help: 'Help now', expand: 'Expand to the tips window', prev: '‹ Previous tip', latest: 'Latest tip ›', of: (p) => `Tip ${p.i} of ${p.n}`, fresh: 'new', problem: 'Recording problem', open: 'Open the window',
         askPh: 'Ask about the project', askBtn: 'Ask', asked: 'Asked, answer in the Questions tab', askedOpen: 'Open Questions', askedAgain: 'Ask another' },
       tabs: { transcript: 'Transcript', onme: (n) => `On me · ${n}`, brief: 'Brief', questions: (n) => n ? `Questions · ${n}` : 'Questions' },
-      th: { status: { searching: 'Searching', found: 'Found', not_found: 'Not found', clarify: 'Needs a detail', limit: 'Spend limit' },
+      th: { status: { searching: 'Searching', found: 'Found', not_found: 'Not found', clarify: 'Needs a detail', limit: 'Spend limit', failed: 'Search failed' },
         prelim: 'Preliminary', prelimTip: 'A quick answer from the tips model; the search checks it', searching: 'Searching the project…',
         say: 'Say', details: 'Details', facts: 'Facts', sources: 'Sources', changed: 'Updated',
         changedTip: 'The search changed the quick answer', was: 'was', now: 'now',
         clarify: 'Which one do you mean?', followUp: 'Ask more in this thread', send: 'Ask', limit: 'The spend limit for AI is reached: the search did not run.',
+        failed: 'The search did not finish, so this is not a "not found" and the preliminary answer is unchecked. Ask again in a moment.', serverNA: 'The project files on the server are not available yet, so the search did not run and the preliminary answer is unchecked.',
         modelFixed: 'The ChatGPT account searches on its own model: the model chosen for the preparation does not apply.',
         empty: 'Type a question below. The answer comes here, with its sources, and the transcript keeps going.',
         ref: 'Answer in the Questions tab', newMark: 'new answer' },
@@ -154,11 +155,12 @@
       card: { rec: 'Запис', help: 'Допоможи', expand: 'Розгорнути у вікно підказок', prev: '‹ Попередня', latest: 'Остання ›', of: (p) => `Підказка ${p.i} з ${p.n}`, fresh: 'нова', problem: 'Проблема із записом', open: 'Відкрити вікно',
         askPh: 'Запитай про проєкт', askBtn: 'Спитати', asked: 'Запитано, відповідь у вкладці «Питання»', askedOpen: 'Відкрити питання', askedAgain: 'Ще одне' },
       tabs: { transcript: 'Транскрипт', onme: (n) => `На мені · ${n}`, brief: 'Бриф', questions: (n) => n ? `Питання · ${n}` : 'Питання' },
-      th: { status: { searching: 'Шукаю', found: 'Знайшов', not_found: 'Не знайшов', clarify: 'Треба уточнити', limit: 'Ліміт витрат' },
+      th: { status: { searching: 'Шукаю', found: 'Знайшов', not_found: 'Не знайшов', clarify: 'Треба уточнити', limit: 'Ліміт витрат', failed: 'Пошук не вдався' },
         prelim: 'Попередньо', prelimTip: 'Швидка відповідь моделі підказок; пошук її перевіряє', searching: 'Шукаю в проєкті…',
         say: 'Що сказати', details: 'Деталі', facts: 'Факти', sources: 'Джерела', changed: 'Уточнено',
         changedTip: 'Пошук змінив швидку відповідь', was: 'було', now: 'стало',
         clarify: 'Що саме маєш на увазі?', followUp: 'Уточни в цьому треді', send: 'Спитати', limit: 'Ліміт витрат на AI вичерпано: пошук не запускався.',
+        failed: 'Пошук не завершився, тож це не «не знайшов», а попередня відповідь не перевірена. Спитай ще раз за хвилину.', serverNA: 'Файли проєкту на сервері поки недоступні, тому пошук не запускався, а попередня відповідь не перевірена.',
         modelFixed: 'Акаунт ChatGPT шукає на власній моделі: модель, обрана для підготовки, тут не діє.',
         empty: 'Напиши питання внизу. Відповідь з джерелами прийде сюди, а транскрипт іде далі.',
         ref: 'Відповідь у вкладці Питання', newMark: 'нова відповідь' },
@@ -1635,6 +1637,8 @@
         if (a.details) h += `<div class="details"><div class="lbl">${esc(th.details)}</div>${paras(a.details)}</div>`;
         if (a.facts.length) h += `<div class="facts"><div class="lbl">${esc(th.facts)}</div><ul>${a.facts.map((f) => `<li>${esc(f.text)}${f.date || f.owner ? ` <span class="meta">${esc([f.date, f.owner].filter(Boolean).join(' · '))}</span>` : ''}</li>`).join('')}</ul></div>`;
         if (a.sources.length) h += `<div class="sources"><div class="lbl">${esc(th.sources)}</div>${a.sources.map((x) => `<button class="src" type="button" data-act="open-source" data-ref="${esc(x.ref)}"><span class="ref">${esc(x.ref)}</span>${x.quote ? `<span class="quote">${esc(x.quote)}</span>` : ''}</button>`).join('')}</div>`;
+        // review PB-179 r3 (B1): a broken search says so, never reads as "not found" (the error itself goes in the tooltip)
+        if (!a.answered && a.error) h += `<p class="meta th-error" role="status" title="${esc(a.error)}">${esc(a.error === 'server_sources_unavailable' ? th.serverNA : th.failed)}</p>`;
         if (a.modelFixed) h += `<p class="meta modelfixed">${esc(th.modelFixed)}</p>`;
       }
       return `<div class="th-step">${h}</div>`;

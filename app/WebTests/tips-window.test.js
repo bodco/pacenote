@@ -351,7 +351,13 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       T({ thread: 'q2', step: 'q2', event: 'status', status: 'not_found' }),
       T({ thread: 'q3', step: 'q3', event: 'status', status: 'searching', q: 'the price?' }),
       T({ thread: 'q3', step: 'q3', event: 'clarify', options: ['Phase 2 price', 'Pilot price'] }),
-      T({ thread: 'q3', step: 'q3', event: 'status', status: 'clarify' })]; })()`;
+      T({ thread: 'q3', step: 'q3', event: 'status', status: 'clarify' }),
+      T({ thread: 'q4', step: 'q4', event: 'status', status: 'searching', q: 'Who owns the rollout?' }),
+      T({ thread: 'q4', step: 'q4', event: 'final', answered: false, error: 'server_sources_unavailable', route: 'api', model: 'claude-opus-5-5' }),
+      T({ thread: 'q4', step: 'q4', event: 'status', status: 'failed' }),
+      T({ thread: 'q5', step: 'q5', event: 'status', status: 'searching', q: 'When is the demo?' }),
+      T({ thread: 'q5', step: 'q5', event: 'final', answered: false, error: 'the search took too long', route: 'code', model: 'sonnet' }),
+      T({ thread: 'q5', step: 'q5', event: 'status', status: 'failed' })]; })()`;
     const qTab = `document.querySelector('#pane .tab[data-tab="questions"]')`;
     const openThread = async (id) => {
       await b.evaluate(`${qTab}.click(); true`); await sleep(120);
@@ -376,7 +382,7 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
     await test('threads: one sub-tab per thread with its status; opening the tab clears the mark', async () => {
       await b.evaluate(`${qTab}.click(); true`); await sleep(120);
       const subs = await b.evaluate(`Array.from(document.querySelectorAll('#pane [data-act="thread-open"]')).map((x) => x.dataset.thread + ':' + x.dataset.status)`);
-      assert.deepStrictEqual(subs.sort(), ['q1:found', 'q2:not_found', 'q3:clarify']);
+      assert.deepStrictEqual(subs.sort(), ['q1:found', 'q2:not_found', 'q3:clarify', 'q4:failed', 'q5:failed']);
       assert.ok(!(await b.evaluate(`!!${qTab}.querySelector('.newdot')`)), 'the mark is gone');
     });
     await test('threads: the final answer shows short, say, details, facts and sources, and what changed', async () => {
@@ -403,6 +409,17 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await openThread('q2');
       assert.ok(/About 40 hours/.test(await b.evaluate(`(document.querySelector('#pane .thread .prelim') || {}).innerText || ''`)), 'preliminary shown, marked');
       assert.ok(await b.evaluate(`!!document.querySelector('#pane .thread .modelfixed')`), 'model fixed note');
+    });
+    await test('threads: a search that broke says so and never reads as not found (review PB-179 r3, B1)', async () => {
+      await openThread('q4');
+      const srv = await b.evaluate(`(document.querySelector('#pane .thread .th-error') || {}).innerText || ''`);
+      assert.ok(/server are not available yet/.test(srv), 'server files: ' + srv);
+      await openThread('q5');
+      const err = await b.evaluate(`(document.querySelector('#pane .thread .th-error') || {}).innerText || ''`);
+      assert.ok(/did not finish/.test(err), 'failed: ' + err);
+      assert.ok(/Search failed/.test(await b.evaluate(`document.querySelector('#pane [data-act="thread-open"][data-thread="q5"]').innerText`)), 'status label');
+      await openThread('q2');
+      assert.ok(!(await b.evaluate(`!!document.querySelector('#pane .thread .th-error')`)), 'a plain not found has no error line');
     });
     await test('threads: a question too vague to search offers its readings as buttons that ask again in the thread', async () => {
       await openThread('q3');

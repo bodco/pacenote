@@ -25,6 +25,8 @@ public enum MeetingNotes {
         public var open: [Item] = []
         public var topics: [Topic] = []
         public var unclear: [Item] = []
+        /// Ask threads B4: "### Questions during the call", the PM's questions with the thread's final answer (code-written)
+        public var threads: [Item] = []
         public var risks: [Item] = []      // 0.12.2 (L1): "### Risks", written from notes schema 3 (L3)
         /// PB-55 G5: "### What changed", written only with the flag evidence_store on (this call against the project memory)
         public var changed: [Item] = []
@@ -111,7 +113,8 @@ public enum MeetingNotes {
         n.madeVia = madeVia(notes) ?? ""
         var cur = ""
         let keys = ["tl;dr": "tldr", "recap": "recap", "decisions": "decisions", "action items": "actions", "open questions": "open",
-                    "topics": "topics", "unclear": "unclear", "risks": "risks", "ризики": "risks", "what changed": "changed"]
+                    "topics": "topics", "unclear": "unclear", "risks": "risks", "ризики": "risks", "what changed": "changed",
+                    "questions during the call": "threads", "питання під час дзвінка": "threads"]
         for raw in lines {
             let l = raw.trimmingCharacters(in: .whitespaces)
             if l.isEmpty { continue }
@@ -150,6 +153,7 @@ public enum MeetingNotes {
             case "actions": n.actions.append(item(body))
             case "open": n.open.append(item(body))
             case "unclear": n.unclear.append(item(body))
+            case "threads": n.threads.append(item(body))
             case "risks": n.risks.append(item(body))
             case "changed": n.changed.append(item(body))
             default: continue
@@ -163,12 +167,14 @@ public enum MeetingNotes {
         public var title, tldr, decisions, actions, open, topics, unclear: String
         public var risks = ""      // 0.12.2 (L3): "### Risks" is written only when this label is set
         public var recap = ""      // 0.26.1: the Recap is written only when this label is set
+        public var threads = ""    // ask threads B4: "Questions during the call" is written only when this label is set
         public init(title: String, tldr: String, decisions: String, actions: String, open: String, topics: String, unclear: String) {
             self.title = title; self.tldr = tldr; self.decisions = decisions; self.actions = actions; self.open = open
             self.topics = topics; self.unclear = unclear
         }
         public func withRisks(_ r: String) -> Labels { var l = self; l.risks = r; return l }
         public func withRecap(_ r: String) -> Labels { var l = self; l.recap = r; return l }
+        public func withThreads(_ r: String) -> Labels { var l = self; l.threads = r; return l }
     }
 
     /// Markdown for Copy and Export: "#" title (when given), "##" sections, "###" topics, "- " items with their time.
@@ -182,7 +188,7 @@ public enum MeetingNotes {
             md += "\n" + h + L.recap + "\n\n" + n.recap.enumerated().map { "\($0.offset + 1). " + $0.element }.joined(separator: "\n") + "\n"
             if !n.recapNote.isEmpty { md += "\n" + n.recapNote + "\n" }
         }
-        for (title, items) in [(L.decisions, n.decisions), (L.actions, n.actions), (L.open, n.open), (L.risks, n.risks)]
+        for (title, items) in [(L.decisions, n.decisions), (L.actions, n.actions), (L.open, n.open), (L.threads, n.threads), (L.risks, n.risks)]
             where !items.isEmpty && !title.isEmpty {
             md += "\n" + h + title + "\n\n" + items.map(line).joined(separator: "\n") + "\n"
         }
