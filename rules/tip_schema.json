@@ -29,7 +29,8 @@
         "situation",
         "facts",
         "state",
-        "retract"
+        "retract",
+        "hold"
       ]
     },
     "gist": {

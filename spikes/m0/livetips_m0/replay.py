@@ -194,10 +194,14 @@ def replay(cfg: dict, md: Path, out: Path, minutes=None, start_min=0.0, speed=1.
         eng.provider, cfg, md=md.name, variant=cfg.get("variant"), cache_ttl=cfg.get("cache_ttl"),
         direct_route=cfg.get("direct_route", True), speed=speed, start_min=start_min,
         minutes=minutes, lines=len(sel), moved_on=bool(eng.moved_on.get("enabled")), started=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False, indent=1))
+    step = 0.15 / speed                       # PB-174: the engine's tick, as the live loop's poll (0.15 s of call time)
     for ln in sel:
-        wait = (ln.written - t0) / speed - (time.monotonic() - mono0)
-        if wait > 0:
-            time.sleep(wait)
+        while True:
+            wait = (ln.written - t0) / speed - (time.monotonic() - mono0)
+            if wait <= 0:
+                break
+            time.sleep(min(wait, step))
+            eng.tick()
         eng.on_line(ln)
     eng.drain(90)
     span_s = (sel[-1].written - sel[0].written) if len(sel) > 1 else 0

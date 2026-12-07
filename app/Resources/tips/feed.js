@@ -190,7 +190,11 @@
         && x.level !== 'red' && x.topic === c.topic && x.trigger === c.trigger && c.at - x.at >= 0 && c.at - x.at < 90000);
       if (old) delete this.byId[old.id];
     }
-    if (old) {
+    if (old && old.kind === 'hold') {
+      // PB-176: the answer takes the holding line's place; nothing done to the line (hidden, pinned, rated) carries over
+      if (c.kind !== 'hold' && this.local[c.id]) { delete this.local[c.id]; c.state = 'active'; c.pinned = false; delete c.rating; }
+      this.cards[this.cards.indexOf(old)] = c;
+    } else if (old) {
       // An update (the full tip after its gist, an edit) keeps the place, the pin and the state.
       c.at = Math.min(old.at, c.at);
       c.pinned = old.pinned; if (old.state !== 'active') c.state = old.state;
@@ -248,6 +252,20 @@
         this.cardSeen = {};
         this.agendaEngine = []; this.agendaCanUndo = false; this.prep = 'running';
         return true;
+      case 'hold': {
+        // PB-176 (rules/diet.yaml > help_now_hold): HELP NOW's holding line while the answer comes. A sentence that only
+        // buys time, never an answer: its own kind and label, no actions. The answer written later under the same uid
+        // takes its place (put by id); a late repeat of the line never goes back over an answer already there.
+        const id = this.idOf(it), say = clean(it.phrase);
+        if (!it.uid || !say || this.byId[id]) return false;
+        this.put({
+          id, kind: 'hold', who: '', question: '', say, key: say, line: '', qline: '', sayIsKey: true, why: '', detail: '',
+          source: '', meta: '', unverified: false, items: [], fulls: [], at: hmsToMs(it.at || it.t, this.now()), state: 'active',
+          pinned: false, partial: false, late: false, updated: false, card: '', t: it.t || '', trigger: '', topic: '', level: '',
+          raw: { kind: 'hold', gist: '', why: '', phrase: it.phrase || '', items: [] }
+        });
+        return true;
+      }
       case 'question': return false;                      // heard-question lines are not shown (2026-10-26 review)
       case 'ask': return false;                           // echoes of what the PM typed: the field already shows it
       case 'consent': return false;                       // 0.13.0: the consent record of the call, for the call page only

@@ -116,6 +116,37 @@ Pacenote. Earlier versions are described in the commit messages and in
   the quotes; the next sync of each sales call replaces the server copy, and a lead's Sales card in the Team tab shows
   the times without quotes, also for a copy an older app sent. Tests: CoreChecks `callAnalysisPayloadPB15` (the sales
   half) and `salesScorePB113`.
+- **HELP NOW gives you something to say at once (PB-176).** Without a ready answer card the answer still takes 2-3
+  seconds. HELP NOW now shows a short holding line right away, in the call language (English or Ukrainian), that fits
+  the question ("Good question, let me get you the exact figure." for a price, "Good question, let me check the exact
+  timing." for a date, "Good question, let me check that." otherwise). It is picked by rules with no model call, sits
+  in a dashed card labeled "Say while waiting", never says a number, a yes or a no, and the answer replaces it in the
+  same card. No line when the answer card is already there, when this call's last HELP NOW answer came in under a
+  second, when the API limit is reached, or when someone else answers (interview observer or coach, Sales Coach mode);
+  the lines live in `rules/diet.yaml > help_now_hold`.
+- **Answers to questions come sooner (PB-174).** A question or request to you that only the call picture catches (said
+  in the third person, or with no "you" in it) waited for two things. First, the whole picture: on a sales call the
+  picture goes on with actions, decisions and deal fields after the asks. The answer tip now starts as soon as the
+  picture's asks are written in its stream, with the same model, prompt and rules, and reads the picture's new topic
+  and asks as before. Second, the picture's 10 s interval: a question to the room ("Does that sound right to
+  everyone?") starts an early picture, and that picture used to restart the interval, so an ask said seconds later
+  waited for the next line said after it. An early picture no longer restarts the interval, and a strong line (your
+  name, "you", a question) said within 3 s of the last picture gets its picture 3 s after it, also when nobody speaks
+  after it. A plain line still waits for the next line, as before: a timer on it would take the interval from an ask
+  said right after it. Measured on the synthetic bench (`python -m livetips_m0.ask_lag_bench`: an invented 9-minute
+  sales call with 16 asks and a fake model that streams 110 tokens a second, so the numbers are the bench's, not a
+  real model's): answers to these asks went from p50 14 s, p90 15 s to p50 8 s, p90 9 s (three runs, 12 of the 16
+  asks answered, 39 pictures in every mode); with a short line in every longer gap (`--dense`) from 14 s / 15 s to
+  8 s / 9 s, the timer included, with as many pictures (41); with a question to the room 4 s before each ask
+  (`--busy`) from p50 19 s, p90 24.6 s (only 3 of 16 asks answered, so a weak baseline) to p50 12.5 s, p90 20 s (12
+  of 16). On `--busy` the streamed asks alone give 22 s / 23 s, and adding the 3 s timer changes nothing; the gain comes from
+  the early picture no longer restarting the interval, and it costs 48 paid pictures instead of 40. What is left is
+  the client's own sentence and speech recognition (5.8 s p50 on the bench, counted from the start of the line) and,
+  on `--busy`, the wait for the picture's interval (4.25 s p50, 12.3 s p90): a plain ask said within the interval
+  waits for the next line. The target of p50 under 6 s is not reached on the bench: speech and recognition alone
+  take 5.8 s.
+  `latency_audit` now splits an ask's lag into these stages (`asks`), from new fields on its timing row. Docs EN and UK
+  (section on the call picture).
 
 - **A call with no HubSpot contact says so and lets you pick one (PB-175).** A call from an event with no guests, or
   whose guests match no HubSpot contact, used to log nothing and say nothing. Pacenote now never logs such a call to

@@ -4797,7 +4797,10 @@ address", `references/sweep.md`, `references/presentation.md`).
    said. The window shows it as a status line ("👂 topic · who · yours / not yours"), an "On me" panel
    (open asks in red, your actions with dates), and the speech card with said points struck through;
    when you are asked for your update the speech opens on top ("Your turn"). A new open ask to you that
-   no tip covered gets one red tip.
+   no tip covered gets one red tip. That tip starts as soon as the picture's asks are written (PB-174), not after
+   the whole picture: on a sales call the rest of the picture takes several more seconds. A picture started early by a
+   question to the room or to you does not restart the ~10 s, so an ask said right after it is not held back; such a
+   question said within 3 s of the last picture gets its picture 3 s after it, also when nobody speaks after it.
 27. **Less noise.** Heard-question lines and unasked fact cards are no longer shown in the stream (facts
    stay in the field search); a prepared card shows once in 10 minutes and not on someone else's topic;
    "Fix it / You can add" tips during other people's talk are off by default (`proactive`); "Who is
@@ -5145,6 +5148,24 @@ as every answer: a sentence of it that breaks a "do not" rule of the brief is cu
 breaks one is not shown (the model answers). A card that could not be written to the tips file is not counted as
 shown: HELP NOW goes to the model as before and the next press can show the card. A rating you gave the card is not
 carried over to the answer that takes its place.
+
+**HELP NOW holding line (PB-176).** Without a matching answer card the model needs 2-3 seconds, and a silence that long
+is easy to fill with filler. So HELP NOW first shows, at once, a short line to say while the answer comes, labeled
+"Say while waiting" in a dashed card with "Not the answer yet: the answer is coming" under it. The line fits the other
+side's open question: a question about a price or an amount gets "Good question, let me get you the exact figure.",
+about a date or how long "Good question, let me check the exact timing.", a why or how "Good question, give me a
+second to put it clearly.", any other question "Good question, let me check that.", and with no open question of the
+other side "One moment, let me check that.". It is in the call language (your Output language for the call, else the
+language the other side speaks), English or Ukrainian; another language gets no line. It is picked by rules
+(`rules/diet.yaml > help_now_hold`, where the lines and the question patterns live and `enabled: false` turns it off),
+with no model call, never says a number, a yes or a no, and goes through the brief check as every phrase. The answer
+takes its place in the same card, with no "updated" mark (the line was no answer). When the answer card shows at once,
+or the app's API limit is reached (no answer would follow), there is no holding line. When the last HELP NOW answer of
+the call came in under a second (`skip_under_s`, 1.0), the next press shows no line either, since the answer will be
+there first; the first press of a call always shows it. On an interview call as observer or coach, and in Sales Coach
+mode, there is no line: someone else answers the other side. If the request fails and no
+answer comes, the line is taken away. The line is not a tip: it is not counted as shown, is never taken away by the
+topic check, and the HELP NOW timings (`latency_audit`) still measure the answer.
 
 A second rule drops a late tip when the talk has already moved on from its topic. It is off by default, and turned
 on with `enabled: true` in `rules/diet.yaml > moved_on`: a tip that would be shown late

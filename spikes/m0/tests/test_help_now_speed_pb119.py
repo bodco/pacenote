@@ -1056,6 +1056,9 @@ def test_review_r10_card_failing_before_its_write_leaves_no_ghost(tmp_path):
     for n, budget_out in enumerate((False, True)):
         eng, clock, prov, out = engine(tmp_path / str(n))
         prov.responder = answered_sos
+        # PB-176: the holding line shares the card's uid ("sos..."), so its answer is recorded as "_sos..." too; this
+        # test is about the card that was never written, so the holding line is off here
+        eng.rules.diet = dict(eng.rules.diet, help_now_hold={"enabled": False})
         if budget_out:
             eng.budget.state = lambda: "hard"
         real = eng.out_tips.write

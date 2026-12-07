@@ -53,6 +53,45 @@ def help_now(rows):
     return out
 
 
+def _hms(v):
+    try:
+        h, m, s = (float(x) for x in str(v).split(":"))
+    except (ValueError, AttributeError):
+        return None
+    return h * 3600 + m * 60 + s
+
+
+ASK_STAGES = ("speech_and_asr", "wait_for_picture", "picture_to_asks", "queue_to_tip", "tip_to_first_gist",
+              "line_to_shown")
+
+
+def asks(rows):
+    """PB-174: where an answer to an ask from the call picture (route situation) spends its time, in order:
+    speech_and_asr (the line's start, its src, to the line in the engine), wait_for_picture (to the picture's model
+    call: its interval, or a call still running), picture_to_asks (the call until its asks are complete: the stream
+    when sit_early, the whole answer otherwise), queue_to_tip (to the tip request), tip_to_first_gist (to the first
+    text on screen) and line_to_shown (src to first text, what quality.py counts as the card's lag)."""
+    by = {k: [] for k in ASK_STAGES}
+    early = 0
+    for row in rows:
+        if row.get("route") != "situation" or "sit_start" not in row:
+            continue
+        early += bool(row.get("sit_early"))
+        shown = row.get("shown_at", row.get("emit_at"))
+        src = _hms(row.get("src"))
+        pairs = {"speech_and_asr": (row.get("written"), src), "wait_for_picture": (row.get("sit_start"), row.get("written")),
+                 "picture_to_asks": (row.get("sit_asks_at"), row.get("sit_start")),
+                 "queue_to_tip": (row.get("tip_start"), row.get("sit_asks_at")),
+                 "tip_to_first_gist": (shown, row.get("tip_start")), "line_to_shown": (shown, src)}
+        for key, pair in pairs.items():
+            value = elapsed(*pair)
+            if value is None and all(isinstance(x, (int, float)) for x in pair) and -0.5 < pair[0] - pair[1] < 0:
+                value = 0.0                     # a replay's clock read a few ms before the line's written time
+            if value is not None:
+                by[key].append(value)
+    return dict({k: stat(v) for k, v in by.items()}, early=early)
+
+
 def summarize(rows):
     stages = {k: [] for k in ("audio_to_transcript", "transcript_to_engine", "audio_to_first_gist", "audio_to_final", "tip_request_to_final")}
     missing = 0
@@ -69,7 +108,7 @@ def summarize(rows):
             if value is not None:
                 stages[key].append(value)
     return {"events": len(rows), "missing_audio_end": missing, "ui_paint": "not measured",
-            "stages": {k: stat(v) for k, v in stages.items()}, "help_now": help_now(rows)}
+            "stages": {k: stat(v) for k, v in stages.items()}, "help_now": help_now(rows), "asks": asks(rows)}
 
 
 def _hms(v):

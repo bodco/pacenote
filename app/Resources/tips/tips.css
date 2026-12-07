@@ -145,6 +145,11 @@ button{font:inherit;color:inherit;cursor:pointer}
 .hero.finish .items.fin li{margin:2px 0}
 .hero.finish .items.fin li.more{list-style:none;margin-left:-18px}
 .hero.finish .say{font-size:18px}
+/* PB-176: HELP NOW's holding line, muted and dashed so it never reads as the answer that replaces it */
+.k-hold{color:var(--text-3)}
+.hero.hold{outline:1px dashed var(--text-3);outline-offset:-1px}
+.hero.hold .say{color:var(--text-2,var(--text-3));font-style:italic}
+.hero.hold .hold-wait{margin-top:8px;font-size:13px;color:var(--text-3)}
 
 /* ---------- Earlier ---------- */
 /* 2026-11-02 (owner): the hero and Earlier scroll together; before, only Earlier scrolled and a short window cut the hero */

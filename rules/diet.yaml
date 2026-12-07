@@ -97,6 +97,45 @@ topic_gate:
   contradiction_window_s: 60    # no card that says the opposite of one shown in the last 60 s on the same fact
   contradiction_anchors_min: 2  # same fact: a number and a name in common
   same_question_min: 0.6        # a yes and a no are opposite only on one question: 60% of the stems in common, no other name or number
+# PB-176 (tester 04.12): HELP NOW without a ready answer card still waits 2-3 s for the model, and the PM fills the
+# silence. A holding line shows at once (kind "hold", no model call), the answer takes its place by the uid. The line
+# fits the other side's open question (the first kind whose pattern matches, regex, case-insensitive), else
+# "question"; with no open question of the other side, "other". It is in the call language (the PM's Output language,
+# else the language the other side speaks); a language without a line here gets none. Never with a card (the answer is
+# already there) or with the API limit reached (no answer would follow). A line buys time only: no number, no yes or
+# no, nothing that sounds like the answer (tests/test_help_now_hold_pb176.py lints them). "enabled: false" turns it off.
+help_now_hold:
+  enabled: true
+  # the model's last HELP NOW answer on this call came in under N s (press to the answer in the window): the next
+  # press shows no line, the answer will be there first. The first press of a call always shows it.
+  skip_under_s: 1.0
+  # no line on an interview call as observer or coach, or in Sales Coach mode: the PM is not the one who answers
+  # the patterns are matched on the last sentence of the question, its leading fillers ("so", "ok", "а", "ну") taken
+  # off; "^" ties a question word to the start ("when" in "what happens when the contract ends" is no timing question)
+  fillers: ['so', 'and', 'but', 'ok', 'okay', 'well', 'honestly', 'then', 'also', 'а', 'і', 'й', 'так', 'ну', 'добре',
+            'гаразд', 'чесно']
+  kinds:
+    - name: number
+      match: ['^how (much|many)\b', '\bcosts?\b', '\bpric(e|es|ing)\b', '\bbudgets?\b', '\bdiscounts?\b', '\bfees?\b',
+              '^скільки\b', '\bці(на|ну|ни|ною|ні)\b', '\bвартіст\w*', '\bкошту\w*', '\bзнижк\w*', '\bбюджет\w*']
+      en: "Good question, let me get you the exact figure."
+      uk: "Гарне питання, зараз уточню точну цифру."
+    - name: time
+      match: ['^when\b', '^how (long|soon|fast|quickly)\b', '\btimelines?\b', '\bdeadlines?\b',
+              '^коли\b', '^як (довго|швидко|скоро)\b', '\bтермін\w*', '\bдедлайн\w*']
+      en: "Good question, let me check the exact timing."
+      uk: "Гарне питання, зараз уточню точні терміни."
+    - name: reason
+      match: ['^why\b', '^how\b', '^чому\b', '^навіщо\b', '^нащо\b', '^як\b']
+      en: "Good question, give me a second to put it clearly."
+      uk: "Гарне питання, секунду, сформулюю точно."
+  question:
+    en: "Good question, let me check that."
+    uk: "Гарне питання, дайте секунду, перевірю."
+  other:
+    en: "One moment, let me check that."
+    uk: "Хвилинку, зараз перевірю."
+
 # PB-107 (owner 25.11): the brief guard (livetips_m0/brief_guard.py). The ready phrase of every tip and answer keeps the
 # brief's "do not say" and "do not promise" items, the dates and the "done" state of its facts and makes no date
 # promise for what the brief marks as waiting on others. A sentence that breaks a rule is cut; a card left with nothing

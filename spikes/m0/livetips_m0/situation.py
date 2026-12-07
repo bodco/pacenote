@@ -3,6 +3,7 @@
 The engine calls the model and owns the locks; everything here is plain data in, plain data out,
 so it is tested without a model or threads.
 """
+import json
 import re
 from typing import List, Optional
 
@@ -55,6 +56,50 @@ def ask_age(ask: dict, now_s: float) -> float:
 
 def fresh_asks(asks: List[dict], now_s: float, ttl_s: float) -> List[dict]:
     return [a for a in asks if ask_age(a, now_s) <= ttl_s]
+
+
+_ASKS_KEY = re.compile(r'"asks"\s*:\s*\[')
+
+
+def streamed_head(buf: str) -> Optional[dict]:
+    """PB-174 (lag): the head of a streaming call picture once its "asks" array is complete, else None. The head is
+    every key before "asks" plus "asks" ({"topic", "owner", "mine", "floor", "asks"} in SITUATION_SYS order); when the
+    keys before it do not parse, {"asks": [...]} alone. The rest of the picture (actions, decisions, the sales blocks)
+    streams on for seconds and is applied when the whole answer is in, as before."""
+    start = buf.find("{")
+    m = _ASKS_KEY.search(buf, start + 1) if start >= 0 else None
+    if m is None:
+        return None
+    depth, in_str, esc = 0, False, False
+    for j in range(m.end() - 1, len(buf)):
+        ch = buf[j]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+            if depth == 0:
+                arr = buf[m.end() - 1:j + 1]
+                for text, whole in ((buf[start:j + 1] + "}", True), (arr, False)):
+                    try:
+                        got = json.loads(text)
+                    except ValueError:
+                        continue
+                    if whole and isinstance(got, dict) and isinstance(got.get("asks"), list):
+                        return got
+                    if not whole and isinstance(got, list):
+                        return {"asks": got}
+                return None
+    return None
 
 
 # S1: the sales keys beyond qualification and the field each item must have
