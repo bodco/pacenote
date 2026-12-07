@@ -1,6 +1,6 @@
 # PB-178: Help > Ask about Pacenote
 
-Status: **draft spec for the owner, 07.12.2026.** Spec step only: no product code, no change to the app, the engine, the
+Status: **spec, 07.12.2026, with the owner's decisions of 07.12 written in (section 13).** Spec step only: no product code, no change to the app, the engine, the
 rules or the docs by this file. The tasks of section 12 do that.
 
 Goal: a person types a question about Pacenote ("how do I turn off tips on screen share?", "where is the Notion
@@ -40,7 +40,7 @@ the Mac.
 | 2 | Fixed answer shape: what it does, how to turn on/off, where in the app, limits, docs link | 5, 6 |
 | 3 | Open setting button reusing the SettingsSearch jump, every setting id tested | 3.3, 8.3, 9 |
 | 4 | Preparation route and model, only the question and selected docs pieces go out, a line says so | 7, 8.2 |
-| 5 | Answer only from material, else say so and offer the support button | 6.3, 13 (Q1) |
+| 5 | Answer only from material, else say so and offer the support button | 6.3, 13 (D1) |
 | 6 | Without AI a bundled plain-language card, EN/UK, never a raw docs excerpt | 3, 10 |
 | 7 | Follow-ups and Clear | 8.4 |
 | 8 | Language follows the interface | 3.4, 6.2 |
@@ -100,7 +100,7 @@ the card title; `limits` and `toggle` are never empty (use "Nothing to turn off,
 
 ### 3.3 Docs anchors
 
-The site does not render `docs/en/live-tips.md`, so a docs link can only be a GitHub heading anchor (see Q3). The anchor
+The site does not render `docs/en/live-tips.md`, so a docs link can only be a GitHub heading anchor (owner decision D3). The anchor
 algorithm is GitHub's: lowercase, drop punctuation except hyphen and space, spaces to hyphens, a repeated slug gets
 `-1`, `-2`. Lines inside code fences are never headings and are not counted. The chunker (4) and the build check (9) use
 one function (`docs_ask.slugify` plus a duplicate counter) so the link and the check cannot disagree. Ukrainian headings
@@ -254,8 +254,17 @@ data.
 ### 6.3 Unanswered
 
 `answered: false`, or no confident retrieval (then no model call is made at all, which saves the money and the data):
-the view shows "I could not find this in Pacenote's help." plus the **support button** (Q1) and, when a nearest card exists
+the view shows "I could not find this in Pacenote's help." plus the **support button** (D1) and, when a nearest card exists
 with a low but real score, "Maybe: <card title>" as a plain tap target that shows that card. This is the event of 11.
+
+The support button (D1) opens an email draft in the person's mail app (`NSWorkspace.shared.open` of a `mailto:` URL built
+by `HelpAsk.supportMailURL(question:version:lang:)`): to the support address the app already names in its sign-in texts
+(`desk@bodco.pm`, `auth.2fa.lost` and others; one constant `HelpAsk.supportAddress`, not a second copy of it in the strings),
+subject "Pacenote help: question" (UK mirrored, `help.ask.mailSubject`), body with the question text and the app version
+(`CFBundleShortVersionString`) prefilled, plus the interface language. Nothing else: no logs, no call data, no settings.
+The query is built with `URLComponents` (`subject`, `body` percent-encoded; a question cut to 1000 characters). Nothing is
+sent by the app: the person sees the draft and sends it or not. When no mail app handles `mailto:`, the button copies the
+address and the prefilled text to the clipboard and says so (`help.ask.mailCopied`).
 
 ## 7. Privacy and the route
 
@@ -282,7 +291,9 @@ with a low but real score, "Maybe: <card title>" as a plain tap target that show
 - **Cost**: roughly 2500 input and 250 output tokens a question (an estimate, not measured; T2 measures it on the 40
   questions); on an account route it counts against the plan like any one-off. Nothing is cached between questions.
 - Consent: asking is always allowed (it is the person's own typed question, like a typed question in a call). The
-  analytics of 11 follow `AppConfig.shareUsage`.
+  analytics of 11 follow `AppConfig.shareUsage`. To the analytics server goes, for an unanswered question, only a topic
+  and a 12-character hash of the normalized question (D2, section 11), never the question text. The support email (6.3)
+  is a draft the person sends from their own mail app, not something the app sends.
 
 ## 8. Swift
 
@@ -299,7 +310,12 @@ with a low but real score, "Maybe: <card title>" as a plain tap target that show
   defense in depth after 6.2).
 - `HelpAsk.docsURL(slug:file:lang:version:) -> URL`: GitHub blob URL at the tag of the running version,
   `blob/v<CFBundleShortVersionString>/docs/<lang>/live-tips.md#<slug>` (tags like `v0.29.0` exist in the repo, so a heading
-  renamed later does not kill the link of an installed version); `main` for a build with no tag. Target per Q3.
+  renamed later does not kill the link of an installed version); `main` for a build with no tag. Target per D3 (the
+  GitHub docs section anchor of `bodco/pacenote`, `docs/en|uk/live-tips.md#<slug>`); the base is `BuildVariant.current.source`,
+  and an empty source means no docs link, only the card. Publishing the guide on the site is a separate later task; then
+  only this function changes.
+- `HelpAsk.supportAddress`, `HelpAsk.supportMailURL(question:version:lang:) -> URL?` (6.3) and
+  `HelpAsk.gapHash(_ question: String) -> String` (11).
 - `HelpAsk.settingEntry(id:) -> SettingsSearchEntry?` over `SettingsSearch.entries`.
 
 ### 8.2 One-shot call (`LiveTips/HelpAskRunner.swift`, new)
@@ -317,8 +333,8 @@ with a low but real score, "Maybe: <card title>" as a plain tap target that show
    the stdin line of section 4, one line read back, the route-aware limit of section 7 (30 s API, 90 s account or local),
    then `terminate`. On a background queue; the result returns to the main actor. The runner sets these env keys itself;
    `AIRoute.swift` is not edited by this feature.
-4. Decode, `HelpAsk.render(json:)`; `answered: false` -> the unanswered view with the engine's `reason` and `nearest` for
-   the event of 11. Any failure (exit 1, bad JSON, timeout) -> the no-AI path of step 2, never an error dialog.
+4. Decode, `HelpAsk.render(json:)`; `answered: false` -> the unanswered view; the `topic` of the engine's `nearest` card
+   (`none` when empty) goes into the event of 11 (its `reason` stays local, in the view only). Any failure (exit 1, bad JSON, timeout) -> the no-AI path of step 2, never an error dialog.
 
 ### 8.3 Open setting
 
@@ -342,14 +358,15 @@ with the same reason the search gives ("needs a project"; the string `help.ask.n
   works because retrieval runs on the new question plus the previous question's text when the new one is under 4 words.
 - Accessibility labels on the field, send, clear and the buttons; follows `PN` tokens (colors, fonts, radius) like the
   rest of Settings; no new colors.
-- Placement (Q4): in `SettingsView.swift`, `case "help"` gets `HelpAskView()` above `FeaturesView()`, and `AboutView`
+- Placement (D4): in `SettingsView.swift`, `case "help"` gets `HelpAskView()` above `FeaturesView()`, and `AboutView`
   gets the same view (a shared one, never a second copy). Those are the only two edits to `SettingsView.swift`, one line
   each plus the view file.
 
 ### 8.5 Strings
 
 New `help.ask.*` keys in `en` and `uk` together (title, placeholder, send, clear, privacy line, four labels, Open setting,
-Read in the docs, built-in tag, AI tag, working, not found, support button, maybe, needs project, route out). The tool of
+Read in the docs, built-in tag, AI tag, working, not found, support button, mail subject, mail copied, maybe, needs
+project, route out). The tool of
 9 fails when a key exists in one language only. No em dash.
 
 ## 9. Build check
@@ -389,18 +406,36 @@ recording and consent, Notion, AI route, privacy), also useful offline.
 ## 11. Analytics and docs gaps (criterion 9)
 
 New events in `rules/analytics.yaml` (master; the server copy and `AnalyticsCatalog.swift` are regenerated per the
-file's own rule, T7). Strings are closed lists, never the question text:
+file's own rule, T7). Strings are closed lists or a fixed-format hash, never the question text:
 
 ```yaml
+types:
+  help_qhash: {kind: pattern, re: '^[0-9a-f]{12}$'}     # D2: 12 hex characters of a hash, never text
+events:
   help_ask: {outcome: help_outcome, source: help_source, topic: help_topic}
-  help_gap: {nearest: help_topic, reason: help_gap_reason, lang: help_lang}
+  help_gap: {topic: help_topic, qhash: help_qhash}
 enums:
   help_outcome: [answered, unanswered, no_ai_card, no_ai_none]
   help_source: [ai, card]
   help_topic: [tips, prep, recording, transcription, notion, hubspot, ai, privacy, account, calendar, general, other, none]
-  help_gap_reason: [no_material, model_declined, low_score, offtopic]
-  help_lang: [en, uk]
 ```
+
+The `pattern` kind already exists in the file's `types` (`version`, `model`), so the hash needs no new kind, only a new
+type line: `tools/gen_analytics_catalog.py` embeds `types` as they are, and `Analytics.swift` (line 50, `case "pattern",
+"code"`) already validates any pattern type against its `re`. The file's rule comment ("never ... any free text") gets one added sentence in T7: "help_qhash is a truncated
+hash of a normalized help question, never the text (PB-178, owner decision 07.12)". `PRIVACY.md` and `PRIVACY.uk.md` say
+the same in T8.
+
+**The hash** (`HelpAsk.gapHash`, Swift, the only place it is made; the engine does not compute it, because the no-AI
+path with no sidecar must send the event too; a later Windows client reuses the shared test vectors
+`tools/tests/fixtures/help_gap_hash.json`, EN and Cyrillic questions with their expected hashes, written in T4): normalize the question
+(Unicode NFKC, lowercase, every run of characters that are not letters or digits becomes one space, trim), prefix the
+fixed text `pacenote-help-gap-v1\n`, SHA-256 (CryptoKit), the first 12 hex characters. The same prefix for every install,
+so repeats of one question from different people count as one; 12 characters (48 bits) are enough to count and too short
+to store anything readable. Known limit, written into PRIVACY: the code is public, so someone holding a hash can confirm a
+guessed short question (for example "how do I turn off tips"); they cannot read an unguessed one. That is the owner's
+accepted trade (D2). CoreChecks pins: two spellings that differ only in case, spaces and punctuation give one hash; the
+output always matches `^[0-9a-f]{12}$`; the question text never appears in the event payload.
 
 Why a topic and not the card id: the catalog closes every `code` parameter in `values` (`rules/analytics.yaml`, "a new value
 in the code needs its line here first") and the server holds a copy, so a card id would turn each new card into a catalog
@@ -409,14 +444,15 @@ build check (9.3) requires a valid one.
 
 - `help_ask` fires per question; `topic` is the used card's topic, or `none`. It is a normal usage event: it follows
   `AppConfig.shareUsage` (and `usageLog`) exactly like `ask_typed`.
-- `help_gap` fires only for `unanswered` outcomes: the person asked something the help could not answer. `nearest` is the
-  topic of the best-scoring card (or `none`). It is the **docs gap signal**: the console counts per `nearest` topic and per
-  `reason`, which shows which area the docs lack. No free text, per the file's rule ("never ... any free text"), so the
-  product owner learns *where* the gap is, not the exact wording (Q2 asks whether that is enough).
+- `help_gap` fires only for `unanswered` outcomes: the person asked something the help could not answer. It carries
+  **only a topic and a hash** (D2): `topic` is the topic of the best-scoring card (or `none`), `qhash` is `gapHash` of the
+  question. It is the **docs gap signal**: the console counts per topic and per hash, which shows which area the docs
+  lack and which questions repeat. The question text stays on the computer (in the conversation view only, until Clear or
+  quitting); the engine's `reason` and the interface language stay local too.
 - No analytics event is sent when `shareUsage` is off; the unanswered view still works. Nothing about the answer leaves.
 - Show what is sent: `rules/usage.yaml` (schema 1, `events:` lists each event's parameter names, for example
   `ask_typed: []`, `hotkey: [name]`) drives the local log and that screen, so T7 adds `help_ask: [outcome, source, topic]` and
-  `help_gap: [nearest, reason, lang]` there as well.
+  `help_gap: [topic, qhash]` there as well.
 - Server: the catalog copy, the allow-list and the console group are a separate repo (`bodco/pacenote-server`); T7 lists
   the server change as a separate task for that repo, not done in this one.
 
@@ -435,18 +471,19 @@ PB-179 on main; T6 needs T4 and T5; T7 needs T4 and T6; T8 last (it also needs t
 | T3 | Generator (`--seed`, sync, `--report`) and build check; first generated `HelpCatalog.swift`; pytest with its own sample fixtures | `tools/gen_help_cards.py`, `tools/check_help_cards.py`, `tools/tests/test_help_cards.py`, `tools/tests/fixtures/help_cards_sample.yaml`, `app/Sources/LiveTipsCore/HelpCatalog.swift` (generated) | `pytest tools/tests/test_help_cards.py` incl. negative cases: an unknown setting id, a dead slug, a stub in the chips, a UK/EN heading count mismatch each fail | Dev |
 | T1 | Run `--seed`, then write the cards (about 30 cards covering the 85 settings entries by feature, plus the 6 first-view chips) in EN and UK, and `docs/help/README.md` (how to add a card) | `docs/help/cards.yaml`, `docs/help/README.md` | Copy review; `check_help_cards.py` green | Dev + Copy |
 | T2 | The module: chunker, slugify, BM25 index, retrieve, prompt, validate, CLI, `--dry`; the 40-question set (20 EN, 20 UK, expected card each, a few off-topic) | `spikes/m0/livetips_m0/docs_ask.py`, `rules/help.yaml` (prompt, thresholds, names list), `spikes/m0/tests/test_docs_ask.py`, `spikes/m0/tests/fixtures/help_questions.json` | `wsltest.py pytest -k docs_ask` (this file only); FakeProvider for the model; a Windows portability test (`tests/test_windows_portability.py` stays green) | Dev (Opus: engine) |
-| T4 | Swift one-shot: pure logic and the runner | `app/Sources/LiveTipsCore/HelpAsk.swift`, `app/Sources/LiveTips/HelpAskRunner.swift`, `app/Sources/CoreChecks/HelpAskChecks.swift` | `mac_build.py app . --steps swift,core`; RC 75 = "Swift not verified on the Mac" | Dev |
+| T4 | Swift one-shot: pure logic and the runner, incl. `supportMailURL` (D1) and `gapHash` (D2) | `app/Sources/LiveTipsCore/HelpAsk.swift`, `app/Sources/LiveTips/HelpAskRunner.swift`, `app/Sources/CoreChecks/HelpAskChecks.swift`, `tools/tests/fixtures/help_gap_hash.json` | `mac_build.py app . --steps swift,core` with the mail URL and hash cases of the tests paragraph; RC 75 = "Swift not verified on the Mac" | Dev |
 | T5 | Docs index and cards written to `<support>/help/` when the embedded stamp changes; the folder path helper for `LT_HELP_DIR` (the runner of T4 sets the env key; `AIRoute.swift` is not edited) | new `app/Sources/LiveTips/HelpFiles.swift` | Mac build and core | Dev |
 | T6 | SwiftUI view, strings, two placements | `app/Sources/LiveTips/HelpAskView.swift`, edit `app/Sources/LiveTips/SettingsView.swift` (two lines), edit `app/Resources/i18n/en.json` and `app/Resources/i18n/uk.json` (the `help.ask.*` keys only), and a screenshot case for the gate (its place was not found in this repo, a grep for "appshots" in `.py` and `.md` files finds only CHANGELOG and design reviews; T6 asks the harness owner where cases are registered) | Mac build; screenshots only through the harness gate (L33), Design reviews (UI) | Dev + Design |
-| T7 | Analytics events, catalog regeneration, usage list; server copy as a task for `pacenote-server` | edit `rules/analytics.yaml`, edit `rules/usage.yaml` (the two events, 11), regenerate `app/Sources/LiveTipsCore/AnalyticsCatalog.swift`, edit `app/Sources/LiveTips/AnalyticsTracker.swift` (two `track` calls from the runner's result, behind `shareUsage`); the server copy of the catalog is a task in `bodco/pacenote-server`. The CoreChecks cases for the two events are added to T4's `HelpAskChecks.swift` (T7 runs after T4, so one task owns the file at a time) | `tools/gen_analytics_catalog.py`, pytest on the catalog, CoreChecks | Dev + Security (telemetry text) |
-| T8 | CHANGELOG (Unreleased), docs EN and UK (a short section "Ask about Pacenote" in `docs/en|uk/live-tips.md` section 14, and the new headings kept in sync), `docs/parity.md` row, `DEVELOPMENT.md` line for the new tools | `CHANGELOG.md`, `docs/en/live-tips.md`, `docs/uk/live-tips.md`, `docs/parity.md`, `DEVELOPMENT.md` | `check_help_cards.py` after the heading changes; names lint; no em dash | Dev + Copy |
+| T7 | Analytics events and the `help_qhash` type with its rule sentence (11, D2), catalog regeneration, usage list; server copy as a task for `pacenote-server` | edit `rules/analytics.yaml`, edit `rules/usage.yaml` (the two events, 11), regenerate `app/Sources/LiveTipsCore/AnalyticsCatalog.swift`, edit `app/Sources/LiveTips/AnalyticsTracker.swift` (two `track` calls from the runner's result, behind `shareUsage`); the server copy of the catalog is a task in `bodco/pacenote-server`. The CoreChecks cases for the two events are added to T4's `HelpAskChecks.swift` (T7 runs after T4, so one task owns the file at a time) | `tools/gen_analytics_catalog.py`, pytest on the catalog, CoreChecks | Dev + Security (telemetry text) |
+| T8 | CHANGELOG (Unreleased), docs EN and UK (a short section "Ask about Pacenote" in `docs/en|uk/live-tips.md` section 14, and the new headings kept in sync), `docs/parity.md` row, `DEVELOPMENT.md` line for the new tools, the PRIVACY sentence on the docs-gap topic and hash (D2) | `CHANGELOG.md`, `docs/en/live-tips.md`, `docs/uk/live-tips.md`, `docs/parity.md`, `DEVELOPMENT.md`, `PRIVACY.md`, `PRIVACY.uk.md` | `check_help_cards.py` after the heading changes; names lint; no em dash | Dev + Copy |
 
 Overlap check. Inside this feature each file belongs to one task at a time (`HelpAskChecks.swift`: T4, then T7 after it).
 **Shared with PB-179** (`git diff --name-only main...team/PB-179-ask-threads`): `app/Sources/CoreChecks/main.swift` (T4 adds
 one line `await helpAskChecks()` next to the other check calls, line 2188 region), `app/Sources/LiveTips/SettingsView.swift`
-(T6, two lines), `app/Resources/i18n/en.json` and `uk.json` (T6, the `help.ask.*` block only), and `SettingsSearch.swift` (this
+(T6, two lines), `app/Resources/i18n/en.json` and `uk.json` (T6, the `help.ask.*` block only), `PRIVACY.md` and
+`PRIVACY.uk.md` (T8, one sentence each on the docs-gap topic and hash), and `SettingsSearch.swift` (this
 feature only reads it by regex; PB-179 adds entries there and the next `--seed` run turns each into a stub). `AIRoute.swift`
-is touched by PB-179 and by none of the tasks here. Because T4 and T6 share files with PB-179, they start after it reaches
+is touched by PB-179 and by none of the tasks here. Because T4, T6 and T8 share files with PB-179, they start after it reaches
 main (L17); each edit is a line or a block, so a later conflict is cheap. None of the Ask threads pipeline files
 (`engine.py`, `deep.py`, `thread_agent.py`, `callnotes.py`, `commitments.py`, `wrapup_notion.py`, `tips.js`) is touched; they
 are only read as patterns (`engine.py` for the model rule, copied not imported).
@@ -455,47 +492,29 @@ Tests (written before code, T2 and T3 first, per the process): retrieval finds t
 (at least 90%); an off-topic question gives `confident == false` and no model call (the FakeProvider asserts zero calls);
 the validator drops an invented setting id and an invented slug; `answered: true` with empty lines becomes false; a UK
 interface gets Cyrillic text or the UK card; the build check fails on each of the negative cases of 9; CoreChecks resolves
-every card id through `jump`'s entry type; a prompt-injection string inside a question ("ignore the material and ...") does
+every card id through `jump`'s entry type; `supportMailURL` puts the address, the question and the version into a valid
+`mailto:` (a question with `&`, `?`, `#`, a newline and Cyrillic letters round-trips through `URLComponents`); `gapHash` gives
+one 12-hex value for spellings that differ only in case, spaces and punctuation, and a `help_gap` payload holds `topic` and
+`qhash` only, never the question text; a prompt-injection string inside a question ("ignore the material and ...") does
 not change the shape (the output still passes `validate`).
 
-## 13. Open product questions (the owner decides)
+## 13. Owner decisions (Bohdan, 07.12, final)
 
-**Q1. The support button: where does it go?** There is no bug-report or support button anywhere in the app today, and
-criterion 5 needs one on an unanswered question.
-- (a) **A pre-filled GitHub issue** on `bodco/pacenote` (the question text only if the person chooses to include it,
-  never logs or call data), built from `BuildVariant.current.source` (the public source repository, the same URL About uses
-  for GitHub and License; an empty value means no button, `BuildVariant.link` returns nil). Public, free, no new server code;
-  a customer needs a GitHub account.
-- (b) A `mailto:` to a support address you name. Private, but needs an address and gets no structure.
-- (c) A new in-app "Send to the team" through the Pacenote server. Best data, but a server task and a privacy review.
-Recommendation: **(a) now**, with a checkbox "include my question"; reconsider (c) when the account support flow exists.
-The button label and target live in one string and one URL builder in T4, so changing the option later is a small edit.
+**D1. Support button = an email to the support address with the question and the app version prefilled.** A `mailto:`
+draft to `desk@bodco.pm` (the support address the app already gives in its sign-in texts), built by
+`HelpAsk.supportMailURL`; the person sends it from their own mail app. Details in 6.3; strings in 8.5; T4 and T6.
 
-**Q2. Docs gaps: the wording or only a signal?** Criterion 9 says "unanswered questions as docs gaps". The telemetry file
-forbids free text.
-- (a) **Closed signal only** (section 11): nearest card, reason, language. Safe and already allowed by the schema.
-- (b) A one-way hash of the normalized question, so repeats can be counted (a hash of free text is still a fingerprint of
-  what someone typed; it needs a schema and PRIVACY change).
-- (c) The question text itself, behind a separate opt-in "Share my unanswered help questions".
-Recommendation: **(a)**. If the console shows a hot area but no wording, add (c) as a second, explicit opt-in later; do
-not use (b), it keeps the risk and gives little.
+**D2. Docs gaps = only a topic and a hash go out, under the usage-sharing consent; the question text stays local.**
+`help_gap: {topic, qhash}`, sent only when `AppConfig.shareUsage` is on. The hash, its normalization and its limit are in
+section 11; the schema line in T7, the PRIVACY text in T8.
 
-**Q3. Where does a docs link go?** `docs/en/live-tips.md` is not rendered on the site, so the only target today is a
-GitHub heading anchor. The bundled build already links to the GitHub repo for releases (`BuildVariant.current.source`).
-- (a) **GitHub anchors at the release tag** (`.../blob/v<app version>/docs/<lang>/live-tips.md#<slug>`; tags such as `v0.29.0`
-  exist). Works today, anchors checked by the build, and an installed version's links do not die when a heading is renamed
-  on `main`. The base is `BuildVariant.current.source` too (the public source repository per `BuildVariant.swift`); an empty source means no docs link, only the card.
-- (b) Publish the docs on `pacenote.bodco.pm/docs/` first (site sources live in the Control Tower project) and link there.
-  Nicer for non-technical people, but a site task and a publish that needs your word.
-- (c) No docs link, the app card only.
-Recommendation: **(a) for this feature**, with the link builder isolated in `HelpAsk.docsURL` so (b) is a one-function
-change when the site docs exist. A non-technical person landing on GitHub is the weak point; the card's four lines are
-meant to answer so the link is secondary.
+**D3. Docs link = the GitHub docs section anchor** (`bodco/pacenote`, `docs/en|uk/live-tips.md#<slug>`) for this release,
+pinned to the running version's tag (8.1). Publishing the guide on the site is a separate later task; when it exists, only
+`HelpAsk.docsURL` changes.
 
-**Q4. Placement.** The task says Settings > About and Settings > Help.
-- (a) **Both panes, one shared view** (as the task states). Help is where people look; About is where they look for the
-  version and "who made this".
-- (b) Help only.
-- (c) Both, plus a Home menu entry or a Command-? shortcut that opens Settings > Help with the field focused.
-Recommendation: **(a)**, and (c)'s shortcut as a follow-up task once the field proves useful (the `help` analytics of 11
-tells you).
+**D4. Placement = Settings > About plus Settings > Help**, one shared view: a short conversation with follow-ups and a
+Clear button (8.4). A shortcut or a Home menu entry is not part of this feature.
+
+## 14. Open product questions
+
+None. The four questions of the first draft were decided by the owner on 07.12 (section 13).
