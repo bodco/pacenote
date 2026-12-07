@@ -123,6 +123,100 @@ def test_the_other_clients_files_are_hidden(tmp_path):
     assert "globex" not in f.list_files("clients")
 
 
+def two_clients(tmp_path, monkeypatch):
+    """A project with acme and globex files and calls; the folder index (lt search) finds both clients' plans."""
+    root = project(tmp_path)
+    for c in ("acme", "globex"):
+        (root / "clients" / c).mkdir(parents=True)
+        (root / "clients" / c / "plan.md").write_text("Stripe plan of " + c + "\n", encoding="utf-8")
+    for name, who in (("2026-11-20-1000-globex-weekly.md", "globex"), ("2026-11-22-1000-acme-weekly.md", "acme")):
+        (root / "live" / name).write_text(
+            "# Live transcript: {} weekly\n\n- Project: proj\n- Start: {} 10:00:00\n\n"
+            "[10:00:01] Me (en): Stripe rollout for {} is on track.\n".format(who, name[:10], who), encoding="utf-8")
+    scope = {"client": "acme", "others": ["globex"], "root": str(root),
+             "folders": {"acme": ["clients/acme"], "globex": ["clients/globex"]}, "why": "test"}
+
+    def fake_index(lt, r, q, k=8, timeout=25.0):          # the shape of `lt search --json`: absolute paths
+        return [{"path": str(root / "clients" / c / "plan.md"), "rel": "clients/%s/plan.md" % c,
+                 "preview": "Stripe plan of " + c, "score": 1.0} for c in ("globex", "acme")]
+    from livetips_m0 import context
+    monkeypatch.setattr(context, "index_snippets", fake_index)
+    return root, scope
+
+
+class _Engine:
+    def __init__(self, root, scope):
+        self.cfg = {"project_root": str(root), "lt_cmd": ["python", "lt"]}
+        self._scope = scope
+
+    def _client_scope(self, sheet=None):
+        return self._scope
+
+    def _search_roots(self):
+        return [self.cfg["project_root"]]
+
+
+@pytest.mark.parametrize("way", ["kit", "pn_mcp"])
+def test_the_other_clients_passages_never_reach_the_model_through_search_and_past_calls(tmp_path, monkeypatch, way):
+    root, scope = two_clients(tmp_path, monkeypatch)
+    if way == "kit":                                         # the API ways during a call: Kit over engine.AgentContext
+        from livetips_m0.engine import AgentContext
+        kit = thread_agent.Kit(files=thread_files.LocalFiles([str(root)], scope=scope), ctx=AgentContext(_Engine(root, scope)))
+        run = kit.run
+    else:                                                    # the account ways: pn_mcp --threads with --scope-json
+        srv = pn_mcp.Server(str(root), [], ["python", "lt"], threads=True, scope=scope)
+        run = srv.call
+    found = run("search_folders", {"query": "Stripe plan"})
+    assert "Stripe plan of acme" in found and "globex" not in found
+    calls = run("past_calls", {"query": "Stripe rollout"})
+    assert "Stripe rollout for acme" in calls and "globex" not in calls
+
+
+@pytest.mark.parametrize("way", ["kit", "pn_mcp"])
+def test_the_other_clients_register_items_never_reach_the_model(tmp_path, monkeypatch, way):
+    from livetips_m0 import commitments as register
+    root, scope = two_clients(tmp_path, monkeypatch)
+    register.append(root / "live", [
+        {"op": "add", "id": "a-1", "text": "Send the Stripe plan", "owner": "me", "client": "acme",
+         "call": "2026-11-22-1000-acme-weekly.md", "created": "2026-11-22T10:30:00+02:00"},
+        {"op": "add", "id": "g-1", "text": "Send the globex invoice", "owner": "me", "client": "globex",
+         "call": "2026-11-20-1000-globex-weekly.md", "created": "2026-11-20T10:30:00+02:00"}])
+    (root / "pacenote").mkdir()
+    (root / "pacenote" / "decisions.md").write_text(
+        "# Active decisions\n\nSnapshot taken 2026-11-21 08:00.\n\n"
+        "- 2026-11-19 | Acme pays by card | Mike Johnson | Billing\n"
+        "- 2026-11-18 | Globex moves to annual billing | Emily Carter | Billing\n", encoding="utf-8")
+    (root / "_notion" / "current-state.md").write_text(
+        "---\nlast_edited: 2026-12-01\n---\n# Current State\n## Acme\nPilot is live.\n## Globex\nRenewal at risk.\n",
+        encoding="utf-8")
+    plain = pn_mcp.Server(str(root), [], None)
+    assert "globex" in plain.call("commitments", {}) and "Globex" in plain.call("decisions", {})
+    assert "Renewal at risk" in plain.call("project_state", {})        # no scope: nothing is hidden
+    if way == "kit":
+        from livetips_m0.engine import AgentContext
+        run = thread_agent.Kit(files=thread_files.LocalFiles([str(root)], scope=scope),
+                               ctx=AgentContext(_Engine(root, scope))).run
+    else:
+        run = pn_mcp.Server(str(root), [], None, threads=True, scope=scope).call
+    c, d, s = run("commitments", {}), run("decisions", {}), run("project_state", {})
+    assert "Send the Stripe plan" in c and "globex" not in c.lower()
+    assert "Acme pays by card" in d and "globex" not in d.lower()
+    assert "Pilot is live" in s and "Renewal at risk" not in s
+
+
+def test_without_a_scope_search_and_past_calls_hide_nothing(tmp_path, monkeypatch):
+    root, _ = two_clients(tmp_path, monkeypatch)
+    srv = pn_mcp.Server(str(root), [], ["python", "lt"], threads=True, scope=None)
+    assert "Stripe plan of globex" in srv.call("search_folders", {"query": "Stripe plan"})
+    assert "Stripe rollout for globex" in srv.call("past_calls", {"query": "Stripe rollout"})
+
+
+def test_the_scope_reaches_pn_mcp_without_the_thread_tools_too():
+    scope = {"client": "acme", "others": ["globex"], "root": "/p", "folders": {}, "why": "test"}
+    args = pn_mcp.mcp_config("/py", "/p", scope=scope)["mcpServers"]["pacenote"]["args"]
+    assert "--scope-json" in args and "--threads" not in args
+
+
 def test_a_bad_regex_is_searched_as_plain_text(tmp_path):
     f, root = files(tmp_path)
     (root / "research" / "q.md").write_text("cost (EUR\n", encoding="utf-8")
@@ -410,7 +504,7 @@ def test_web_requests_carry_only_the_query():
 def test_claude_account_runs_on_the_prep_model_with_pacenote_tools_only(tmp_path):
     root = project(tmp_path)
     cfg = {"project_root": str(root), "extra_dirs": [], "thread_web": True}
-    args = thread_agent.claude_args(cfg, "/bin/claude", "opus", "PROMPT", "SYS", scope=None)
+    args = thread_agent.claude_args(cfg, "/bin/claude", "opus", "SYS", scope=None)
     s = " ".join(args)
     assert args[args.index("--model") + 1] == "opus"
     allowed = args[args.index("--allowedTools") + 1]
@@ -422,7 +516,7 @@ def test_claude_account_runs_on_the_prep_model_with_pacenote_tools_only(tmp_path
     srv = mcp["mcpServers"]["pacenote"]
     assert "--threads" in srv["args"] and str(root) in srv["args"]
     assert "--strict-mcp-config" in args and "--setting-sources" in s
-    no_web = thread_agent.claude_args(dict(cfg, thread_web=False), "/bin/claude", "opus", "P", "S", scope=None)
+    no_web = thread_agent.claude_args(dict(cfg, thread_web=False), "/bin/claude", "opus", "S", scope=None)
     assert "WebSearch" not in no_web[no_web.index("--allowedTools") + 1]
     assert "WebSearch" in no_web[no_web.index("--disallowedTools") + 1]
 
@@ -495,6 +589,38 @@ def test_engine_tells_when_the_server_sources_are_not_there(tmp_path):
     settle(eng)
     fin = [e for e in events(out, "t1") if e["event"] == "final"][-1]
     assert fin["answered"] is False and fin.get("error") == "server_sources_unavailable"
+    # review PB-179 r3 (B1): the server's files not being there is a failure, never "not found"
+    assert events(out, "t1")[-1]["status"] == "failed" and eng.threads["t1"]["status"] == "failed"
+
+
+def test_a_search_that_breaks_says_failed_not_not_found(tmp_path, monkeypatch):
+    """Review PB-179 r3 (B1): a search and its fallback that both broke ended as status not_found, so the window
+    told the PM the project holds no answer. It is status failed with the error; a real "nothing found" stays."""
+    from test_ask_threads_b1 import engine, events, settle
+    eng, _, out = engine(tmp_path)
+    monkeypatch.setattr(thread_agent, "search", lambda *a, **k: {"answered": False, "error": "exit 1", "cost_usd": 0.0})
+    monkeypatch.setattr(deep, "thread_lookup", lambda *a, **k: {"error": "the search took too long", "cost_usd": 0.0})
+    eng.on_thread("t1", "Was Stripe in Phase 2?", None)
+    settle(eng)
+    fin = [e for e in events(out, "t1") if e["event"] == "final"][-1]
+    assert fin["answered"] is False and fin["error"] == "the search took too long"
+    assert events(out, "t1")[-1]["status"] == "failed"
+
+    # the search broke and the passages alone hold nothing: still a failure, with the search's error
+    (tmp_path / "c").mkdir()
+    eng3, _, out3 = engine(tmp_path / "c")
+    monkeypatch.setattr(deep, "thread_lookup", lambda *a, **k: {"answered": False, "nothing": True})
+    eng3.on_thread("t3", "Was Stripe in Phase 2?", None)
+    settle(eng3)
+    fin3 = [e for e in events(out3, "t3") if e["event"] == "final"][-1]
+    assert fin3["error"] == "exit 1" and events(out3, "t3")[-1]["status"] == "failed"
+
+    (tmp_path / "b").mkdir()
+    eng2, _, out2 = engine(tmp_path / "b")
+    monkeypatch.setattr(thread_agent, "search", lambda *a, **k: {"answered": False, "short": "", "cost_usd": 0.0})
+    eng2.on_thread("t2", "Was Stripe in Phase 2?", None)
+    settle(eng2)
+    assert events(out2, "t2")[-1]["status"] == "not_found"
 
 
 def test_mixed_case_secret_archived_and_ignored_folders_never_show(tmp_path):
@@ -576,6 +702,36 @@ def test_a_failed_search_and_its_fallback_are_billed_once(tmp_path, monkeypatch)
     assert eng.budget.call_spent == pytest.approx(0.35)
 
 
+def test_a_failed_search_over_the_limit_does_not_pay_for_the_fallback(tmp_path, monkeypatch):
+    """Review PB-179 r2: the fallback answer after a failed search ran without the limit check."""
+    from test_ask_threads_b1 import events, settle
+    eng, out = _api_thread_engine(tmp_path, monkeypatch, [Turn(error="HTTP 500", usd=2.5)])
+    eng._budget_stops = lambda: False
+    asked = []
+    monkeypatch.setattr(deep, "thread_lookup", lambda *a, **k: asked.append(1) or dict(ANSWER, cost_usd=0.1))
+    eng.on_thread("t1", "Was Stripe in Phase 2?", None)
+    settle(eng)
+    assert asked == []
+    assert events(out, "t1")[-1]["status"] == "limit"
+    assert eng.budget.call_spent == pytest.approx(2.5)
+
+
+def test_an_account_way_over_the_key_limit_still_answers_by_the_fallback(tmp_path, monkeypatch):
+    """The key's limit does not stop the account ways (Claude Code, Codex): their fallback costs no key money."""
+    from test_ask_threads_b1 import events, settle
+    eng, out = _api_thread_engine(tmp_path, monkeypatch, [])
+    eng._thread_route = lambda: (SimpleNamespace(name="claude_code"), "sonnet", "code", False)
+    eng._budget_stops = lambda: False         # a routed provider that runs without the key; the key's limit is hit
+    eng.budget.add(2.5)
+    monkeypatch.setattr(thread_agent, "search", lambda *a, **k: {"answered": False, "error": "exit 1", "cost_usd": 0.0})
+    asked = []
+    monkeypatch.setattr(deep, "thread_lookup", lambda *a, **k: asked.append(1) or dict(ANSWER, cost_usd=0.0))
+    eng.on_thread("t1", "Was Stripe in Phase 2?", None)
+    settle(eng)
+    assert asked == [1]
+    assert events(out, "t1")[-1]["status"] == "found"
+
+
 def test_cli_ways_run_from_no_folder_when_there_is_no_project(monkeypatch):
     """Below-threshold PB-179 r0: cwd=str(None) became the folder "None" and the search fell back silently."""
     seen = []
@@ -606,3 +762,84 @@ def test_privacy_says_what_the_web_search_of_each_way_really_sends():
 def test_web_switch_reaches_the_engine_config():
     src = (APP / "app/Sources/LiveTips/AIRoute.swift").read_text(encoding="utf-8")
     assert '"thread_web"' in src and "threadWeb" in src
+
+
+# ---------------------------------------------------------------- review PB-179 r3
+
+def _playbook(tmp_path):
+    pb = tmp_path / "playbook"
+    pb.mkdir()
+    (pb / "answers.md").write_text("Our rate is 140 USD\n", encoding="utf-8")
+    return pb
+
+
+def _mcp_args(args):
+    return json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]["pacenote"]["args"]
+
+
+def test_cli_ways_never_search_the_company_playbook_as_a_project_folder(tmp_path):
+    """The key ways drop the Company playbook from the folders (PB-118, engine._search_roots); the Claude account and
+    Codex ways gave pn_mcp the raw project_root and extra_dirs, so their search read the playbook with no client
+    scope. Both now take the folders from one place."""
+    from livetips_m0 import engine as engine_mod
+    root, pb = project(tmp_path), _playbook(tmp_path)
+    cfg = {"project_root": str(root), "extra_dirs": [str(pb)], "company_playbook": {"dir": str(pb)}}
+    assert engine_mod.search_roots(cfg) == [str(root)]
+    srv_args = _mcp_args(thread_agent.claude_args(cfg, "c", "opus", "S", None))
+    assert str(pb) not in srv_args and str(root) in srv_args
+    assert str(pb) not in " ".join(thread_agent.codex_args(cfg, "codex", None))
+    r, extra = thread_agent._roots(cfg)
+    srv = pn_mcp.Server(r, extra, None, threads=True)
+    assert "140 USD" not in srv.call("grep", {"pattern": "140 USD"})
+    # the project folder inside the playbook: no project folder at all, and no working folder there either
+    inside = {"project_root": str(pb), "extra_dirs": [], "company_playbook": {"dir": str(pb)}}
+    assert thread_agent._roots(inside) == ("", []) and thread_agent._cwd(inside) is None
+    assert str(pb) not in json.dumps(thread_agent._mcp(inside, None))
+
+
+def test_cli_ways_use_the_same_folders_as_the_engine(tmp_path):
+    from livetips_m0 import engine as engine_mod
+    root, extra = project(tmp_path), tmp_path / "extra"
+    extra.mkdir()
+    cfg = {"project_root": str(root), "extra_dirs": [str(extra), str(tmp_path / "missing")]}
+    r, others = thread_agent._roots(cfg)
+    assert [r] + others == engine_mod.search_roots(cfg) == [str(root), str(extra)]
+
+
+def test_claude_account_gets_the_call_through_stdin_never_an_argument(monkeypatch):
+    """Review PB-179 r3: the call lines and the brief went in the -p argument, which any process list shows."""
+    seen = {}
+
+    def fake_run(args, **kw):
+        seen["args"], seen["kw"] = args, kw
+        raise OSError("stop")
+    monkeypatch.setattr(thread_agent.subprocess, "run", fake_run)
+    ctx = {"transcript": ["Emily: the budget for Phase 2 is 40 hours"], "brief": "Mike owns the Stripe rollout"}
+    thread_agent.run_claude({}, "claude", "sonnet", "Who owns the rollout?", ctx, "en", None, 1.0)
+    argv = " ".join(seen["args"])
+    for text in ("Who owns the rollout?", "40 hours", "Mike owns"):
+        assert text not in argv, text
+        assert text in seen["kw"]["input"], text
+    assert seen["args"][seen["args"].index("-p") + 1].startswith("--")
+    assert seen["kw"]["encoding"] == "utf-8"
+    thread_agent.run_codex({}, "codex", "\u0425\u0442\u043e?", ctx, "uk", None, 1.0)
+    assert seen["kw"]["encoding"] == "utf-8" and "\u0425\u0442\u043e?" in seen["kw"]["input"]
+
+
+def test_private_keys_and_certificates_never_show(tmp_path):
+    """Review PB-179 r3: SECRET_NAME let id_rsa, *.pem and *.key through."""
+    root = tmp_path / "proj"
+    names = ("keys/id_rsa", "keys/id_ed25519.pub", "certs/server.pem", "certs/tls.key", "certs/client.p12",
+             "certs/win.pfx")
+    for rel in names + ("notes/key-decisions.md",):
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("Stripe " + rel + "\n", encoding="utf-8")
+    f = thread_files.LocalFiles([str(root)])
+    out = f.grep("Stripe")
+    assert "notes/key-decisions.md" in out
+    for rel in names:
+        assert rel.split("/")[1] not in out, rel
+        assert "(not available)" in f.read_file(rel), rel
+    listing = f.list_files("certs") + f.list_files("keys")
+    assert "pem" not in listing and "id_rsa" not in listing

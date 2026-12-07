@@ -26,7 +26,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from . import thread_files
 
@@ -480,26 +480,37 @@ def web_on(cfg: dict) -> bool:
 
 # ---------------------------------------------------------------- the CLI ways (Claude account, Codex)
 
+def _roots(cfg: dict) -> Tuple[str, List[str]]:
+    """The CLI ways' folders, from the same place as the key ways' (engine.search_roots: the Company playbook is
+    never a project folder, review PB-179 r3): the project folder ("" when it is not searched) and the others."""
+    from .engine import search_roots
+    roots = search_roots(cfg)
+    root = cfg.get("project_root")
+    root = root if isinstance(root, str) and root in roots else ""
+    return root, [d for d in roots if d != root]
+
+
 def _mcp(cfg: dict, scope: Optional[dict]) -> dict:
     from . import pn_mcp
     lt = cfg.get("lt_cmd")
     lt = list(lt) if isinstance(lt, (list, tuple)) and len(lt) == 2 else None
-    extra = [d for d in cfg.get("extra_dirs") or [] if isinstance(d, str) and os.path.isdir(d)]
-    return pn_mcp.mcp_config(sys.executable, str(cfg.get("project_root") or ""), extra, lt, cwd=SPIKES,
-                             threads=True, scope=scope)
+    root, extra = _roots(cfg)
+    return pn_mcp.mcp_config(sys.executable, root, extra, lt, cwd=SPIKES, threads=True, scope=scope)
 
 
 def _pn_tool_names(web: bool) -> List[str]:
     return ["mcp__pacenote__" + t[0] for t in tools(False)]
 
 
-def claude_args(cfg: dict, claude: str, model: str, prompt: str, system: str, scope: Optional[dict]) -> List[str]:
+def claude_args(cfg: dict, claude: str, model: str, system: str, scope: Optional[dict]) -> List[str]:
     """Claude Code on the PM's account, on the preparation's model: only Pacenote's tools (pn_mcp --threads) and,
-    with the switch, its WebSearch; its own Read/Grep/Glob are off so the skips and the client scope hold."""
+    with the switch, its WebSearch; its own Read/Grep/Glob are off so the skips and the client scope hold. The
+    request (the call lines, the brief) goes through stdin, never an argument: arguments show in the process list
+    (review PB-179 r3; routing.ClaudeCodeProvider does the same)."""
     web = web_on(cfg)
     allowed = _pn_tool_names(web) + (["WebSearch"] if web else [])
     banned = ["Bash", "Write", "Edit", "NotebookEdit", "Read", "Grep", "Glob", "WebFetch", "Task"] + ([] if web else ["WebSearch"])
-    return [claude, "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose",
+    return [claude, "-p", "--model", model, "--output-format", "stream-json", "--verbose",
             "--append-system-prompt", system, "--permission-mode", "default",
             "--allowedTools", ",".join(allowed), "--disallowedTools", ",".join(banned),
             "--strict-mcp-config", "--mcp-config", json.dumps(_mcp(cfg, scope)), "--setting-sources", "",
@@ -533,19 +544,18 @@ def _cli_result(text: str) -> Optional[dict]:
 
 
 def _cwd(cfg: dict) -> Optional[str]:
-    """The CLI's working folder: the project folder, or none (never the folder "None")."""
-    root = cfg.get("project_root")
-    return str(root) if root else None
+    """The CLI's working folder: the project folder when it is searched, or none (never the folder "None")."""
+    return _roots(cfg)[0] or None
 
 
 def run_claude(cfg: dict, cli: str, model: str, question: str, context: dict, lang: str, scope: Optional[dict],
                timeout: float) -> dict:
     from .routing import cc_env, cc_stream_result, note_account_usage
     system = SYSTEM.replace("{lang}", lang or "the call language")
-    args = claude_args(cfg, cli, model, user_text(question, context), system, scope)
+    args = claude_args(cfg, cli, model, system, scope)
     try:
-        r = subprocess.run(args, cwd=_cwd(cfg), env=cc_env(os.environ),
-                           capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(args, input=user_text(question, context), cwd=_cwd(cfg), env=cc_env(os.environ),
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"error": "the search took too long", "cost_usd": 0.0}
     except OSError as e:
@@ -570,8 +580,8 @@ def run_codex(cfg: dict, cli: str, question: str, context: dict, lang: str, scop
     from .providers import Completion
     prompt = SYSTEM.replace("{lang}", lang or "the call language") + "\n\n" + user_text(question, context)
     try:
-        r = subprocess.run(codex_args(cfg, cli, scope), input=prompt, cwd=_cwd(cfg),
-                           env=account_env(os.environ), capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(codex_args(cfg, cli, scope), input=prompt, cwd=_cwd(cfg), env=account_env(os.environ),
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"error": "the search took too long", "cost_usd": 0.0}
     except OSError as e:

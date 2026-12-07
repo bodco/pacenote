@@ -28,10 +28,11 @@ def tool_list() -> list:
 
 class Server:
     """The served tools. threads=True (ask threads B3): also list_files, read_file and grep over the folders, through
-    thread_files (the same files, skips and client scope as the API ways' loop)."""
+    thread_files (the same files, skips and client scope as the API ways' loop). scope (PB-70) applies to every
+    tool, search_folders and the registers included."""
 
     def __init__(self, root: str, extra=(), lt=None, threads: bool = False, scope: Optional[dict] = None):
-        self.ctx = pn_tools.FolderContext(root, extra, lt)
+        self.ctx = pn_tools.FolderContext(root, extra, lt, scope=scope)
         self.files = None
         if threads:
             from . import thread_files
@@ -109,8 +110,8 @@ def mcp_config(python: str, root: str, extra=(), lt=None, cwd: Optional[str] = N
         args += ["--lt"] + list(lt)
     if threads:
         args += ["--threads"]
-        if scope:
-            args += ["--scope-json", json.dumps(scope, ensure_ascii=False)]
+    if scope:                                    # PB-70: search_folders and past_calls keep to it as well
+        args += ["--scope-json", json.dumps(scope, ensure_ascii=False)]
     srv = {"type": "stdio", "command": python, "args": args}
     if cwd:
         srv["env"] = {"PYTHONPATH": cwd}

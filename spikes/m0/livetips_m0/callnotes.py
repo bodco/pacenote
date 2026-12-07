@@ -24,7 +24,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import call_language, call_layout, prompt_additions as PA
+from . import call_language, call_layout, prompt_additions as PA, thread_files
 from .transcript import hms_to_s, muted_spans
 from typing import Dict, List, Optional
 
@@ -335,9 +335,10 @@ def parse_meeting(notes: str) -> dict:
     """The section as data: tldr, decisions, actions, open, risks (schema 3), topics [{title, t, outcome, points}],
     unclear, changed (PB-55 G5: ### What changed). The same reading as the app's MeetingNotes.parse (LiveTipsCore)."""
     out = {"tldr": "", "recap": [], "recap_note": "", "decisions": [], "actions": [], "open": [], "risks": [], "topics": [], "unclear": [],
-           "changed": []}
+           "changed": [], "threads": []}
     keys = {"tl;dr": "tldr", "recap": "recap", "decisions": "decisions", "action items": "actions", "open questions": "open",
-            "risks": "risks", "ризики": "risks", "topics": "topics", "unclear": "unclear", "what changed": "changed"}
+            "risks": "risks", "ризики": "risks", "topics": "topics", "unclear": "unclear", "what changed": "changed",
+            "questions during the call": "threads", "питання під час дзвінка": "threads"}
     cur = None
     for raw in meeting_text(notes).split("\n")[1:]:
         l = raw.strip()
@@ -369,7 +370,7 @@ def parse_meeting(notes: str) -> dict:
                 tp["outcome"] = body[m.end():].strip()
             else:
                 tp["points"].append(_item(body))
-        elif cur in ("decisions", "actions", "open", "risks", "unclear", "changed"):
+        elif cur in ("decisions", "actions", "open", "risks", "unclear", "changed", "threads"):
             out[cur].append(_item(body))
     return out
 
@@ -386,7 +387,8 @@ def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: s
     sec = ask(PA.append(PA.append(sys_, "summary", store), "recap", store),   # PB-8
               f"Call file: {md.name}.\n\n{register_input(active, area_options(md))}\n\n# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}", 5000)
     i = sec.find(MEETING_HEAD)
-    return with_muted(with_register(sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec, active), muted_items(transcript, lang))
+    sec = with_muted(with_register(sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec, active), muted_items(transcript, lang))
+    return with_threads(sec, thread_items(md, lang))
 
 
 # ---------------------------------------------------------------- PB-127: the Decisions register's fields
@@ -550,6 +552,131 @@ def with_muted(section: str, items: List[str]) -> str:
     while end > at + 1 and not lines[end - 1].strip():
         end -= 1
     return "\n".join(lines[:end] + ["- " + x for x in items] + lines[end:])
+
+
+# ---------------------------------------------------------------- ask threads B4: the call's questions in its notes
+THREADS_HEAD = "### Questions during the call"
+THREAD_WORDS = {
+    "en": {"not_found": "not found in the sources", "clarify": "needs a detail", "open": "no answer before the call ended",
+           "failed": "search failed, no checked answer", "limit": "the spend limit stopped the search", "sources": "sources"},
+    "uk": {"not_found": "не знайдено в джерелах", "clarify": "треба уточнити", "open": "немає відповіді до кінця дзвінка",
+           "failed": "пошук не вдався, перевіреної відповіді немає", "limit": "пошук зупинив ліміт витрат",
+           "sources": "джерела"},
+}
+
+
+def _threads_scope(md):
+    """PB-179 r5: the call's client scope, as the search during the call had it (engine._client_scope): the
+    preparation's sheet (<base>.sheet.json), else decided from the project folder and the call's file name."""
+    from . import client_scope as CS
+    from .sheet import aftercheck
+    base = Path(str(md))
+    for tail in (".named.md", ".app.md"):
+        if base.name.endswith(tail):
+            base = base.with_name(base.name[:-len(tail)] + ".md")
+            break
+    try:
+        for cand in (base, Path(str(md))):
+            sheet = aftercheck.load(aftercheck.sheet_for(cand))
+            if sheet is not None:
+                return CS.from_sheet(sheet)
+        return CS.decide(str(call_layout.live_folder(md).parent), "", [], base.name)
+    except Exception:  # noqa: BLE001  no scope known: the name rules still hide secrets
+        return None
+
+
+def threads_file(md) -> Optional[Path]:
+    """<call>.app.threads.jsonl (engine._thread_event) next to the transcript: the app copy, the plain or the .named one."""
+    t = str(md)
+    for tail in (".named.md", ".app.md", ".md"):
+        if t.endswith(tail):
+            t = t[:-len(tail)]
+            break
+    for stem in (t + ".app", t):
+        p = call_layout.sidecar(stem, ".threads.jsonl")
+        if p.is_file():
+            return p
+    return None
+
+
+def thread_items(md, lang: str) -> List[str]:
+    """One line per question the PM asked (a follow-up is its own line): its time, the question, the final answer and
+    its sources, or why there is none. Code only, no model: the preliminary answer never goes in."""
+    p = threads_file(md)
+    if p is None:
+        return []
+    W = THREAD_WORDS["uk" if lang == "uk" else "en"]
+    steps: Dict[str, dict] = {}
+    try:
+        rows = p.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    for raw in rows:
+        try:
+            e = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or e.get("kind") != "thread" or not e.get("step"):
+            continue
+        st = steps.setdefault(e["step"], {"q": "", "at": "", "status": "", "final": None, "options": []})
+        ev = e.get("event")
+        if ev == "status":
+            if e.get("status") == "searching" and e.get("q") and not st["q"]:
+                st["q"], st["at"] = str(e["q"]).strip(), str(e.get("at") or "")
+            if e.get("status"):
+                st["status"] = e["status"]
+        elif ev == "final":
+            st["final"] = e
+        elif ev == "clarify":
+            st["options"] = [str(o) for o in e.get("options") or [] if o]
+            st["status"] = "clarify"
+    out = []
+    scope, root = None, None
+    for st in steps.values():
+        if not st["q"]:
+            continue
+        f = st["final"] or {}
+        head = (f"[{st['at']}] " if st["at"] else "") + st["q"]
+        if f.get("answered") and str(f.get("short") or "").strip():
+            if root is None:
+                scope, root = _threads_scope(md), str(call_layout.live_folder(md).parent)
+            # PB-179 r5: only sources the search itself may read (no secrets, keys, hidden or other-client files)
+            refs = [str(x.get("ref")) for x in f.get("sources") or [] if isinstance(x, dict) and x.get("ref")
+                    and thread_files.ref_shown(str(x.get("ref")), scope, root)]
+            line = f"{head} → {str(f['short']).strip()}"
+            if refs:
+                line += f" ({W['sources']}: {', '.join(dict.fromkeys(refs))})"
+        elif st["status"] == "clarify":
+            line = f"{head} → {W['clarify']}" + (f": {' / '.join(st['options'])}" if st["options"] else "")
+        elif st["status"] == "limit":
+            # r1: the spend limit stopped the search (before it or midway): the limit, not "not found"
+            line = f"{head} → {W['limit']}"
+        elif st["status"] == "failed" or f.get("error"):
+            # r3/r4: a search that broke (an error, the server's files not reachable) is not "nothing found"
+            line = f"{head} → {W['failed']}"
+        elif st["final"] is not None or st["status"] == "not_found":
+            line = f"{head} → {W['not_found']}"
+        else:
+            line = f"{head} → {W['open']}"
+        out.append(line)
+    return out
+
+
+def with_threads(section: str, items: List[str]) -> str:
+    """The ### Questions during the call section: after the open questions, before ### Unclear; a second pass
+    replaces it."""
+    lines = section.rstrip().split("\n")
+    at = next((i for i, l in enumerate(lines) if l.strip().lower().rstrip(":") == THREADS_HEAD.lower()), None)
+    if at is not None:
+        end = next((i for i in range(at + 1, len(lines)) if lines[i].startswith("#")), len(lines))
+        lines = lines[:at] + lines[end:]
+    if not items:
+        return "\n".join(lines) if at is not None else section
+    block = [THREADS_HEAD] + ["- " + x for x in items]
+    unclear = next((i for i, l in enumerate(lines) if l.strip().lower().rstrip(":") == "### unclear"), None)
+    if unclear is None:
+        return "\n".join(lines + block)
+    return "\n".join(lines[:unclear] + block + lines[unclear:])
 
 
 def parts(text: str, size: int = PART_CHARS) -> List[str]:
