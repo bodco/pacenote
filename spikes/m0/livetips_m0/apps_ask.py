@@ -122,10 +122,13 @@ def dump_result(r: dict) -> dict:
     return {k: copy.deepcopy(r[k]) for k in RESULT_FIELDS}
 
 
-def ask_provider(cfg: dict, secret_loader: Callable[[str], str], recorder: "R.CallRecorder") -> "R.RoutedProvider":
+def ask_provider(cfg: dict, secret_loader: Callable[[str], str], recorder: "R.CallRecorder", gate) -> "R.RoutedProvider":
     """5.2, 5.3: the provider of one ask. Job name `ask` (ledger rows, chain_allowed), the person's `prep` route and the
     `prep` OpenAI and Gemini models (job_model("ask") would give the general defaults); LT_AI_ROUTE is ignored (it
-    names another job's way); no background probe and no hedged leg."""
+    names another job's way); no background probe and no hedged leg. T9: `gate` (ask_gate.AskGate, 6.3) is required and
+    stands in front of every leg.complete."""
+    if gate is None:
+        raise ValueError("an ask needs its call gate (6.3)")
     ai = cfg.get("ai") or {}
     route = (ai.get("routes") or {}).get("prep")
     key = R._secret(secret_loader, cfg.get("api_key_env", "CLAUDE_API"))
@@ -142,7 +145,7 @@ def ask_provider(cfg: dict, secret_loader: Callable[[str], str], recorder: "R.Ca
                             background=False, caps=ProviderCaps.from_cfg(cfg),
                             gemini_fallback=bool(ai.get("gemini_fallback", False)) or os.environ.get("LT_GEMINI_FALLBACK") == "1",
                             chain=R.chain_from(ai.get("chain")) if "chain" in ai else R.chain_from(os.environ.get("LT_AI_CHAIN")),
-                            recorder=recorder)
+                            recorder=recorder, gate=gate)
 
 
 def _prompt(messages: list) -> tuple:
@@ -157,11 +160,18 @@ def run(req: dict, provider: "R.RoutedProvider", recorder: "R.CallRecorder", *, 
         limits: dict, executor: dict, cost_usd: Optional[float]) -> dict:
     """One ask through `provider` (built with `recorder`), mapped to the result of 5.5. The caller gives the ids, the
     limits (6.1, T12), the executor and the cost from the ledger (6.4, T10); the gate, the record, the queue and the
-    seal are later tasks (T9 to T11)."""
+    seal are later tasks (T10, T11). T9: a provider without its call gate is refused; when the allowed routes are used
+    up and the next route the app would use is a paid route the gate refused, the answer is the 6.2 problem
+    paid_fallback_not_allowed (a dict with `type`) instead of a result."""
+    if getattr(provider, "gate", None) is None:
+        raise ValueError("an ask needs its call gate (6.3)")
     system, user = _prompt(req["messages"])
     c = provider.complete(model=model, system=system, user=user, max_tokens=req["max_output_tokens"], cache_ttl=None)
     ok = not c.error and bool(c.text)
     attempts = [dict(a) for a in recorder.attempts]
+    if not ok and getattr(provider, "would_use", None):
+        return {"type": "paid_fallback_not_allowed", "title": "Paid fallback not allowed", "status": 409,
+                "would_use": provider.would_use, "cap": None, "retry_at": None, "attempts": attempts}
     cut = (c.stop_reason or "") in ("max_tokens", "length") or bool(c.incomplete)
     return {"ask_id": ask_id,
             "status": "answered" if ok else "error",

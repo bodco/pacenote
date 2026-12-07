@@ -91,6 +91,14 @@ class Leg(Provider):
         return c
 
 
+def _gate():
+    """T9: an ask always has its call gate; both plan routes switched on by the person, on a Mac."""
+    from livetips_m0 import apps_rules
+    from livetips_m0.ask_gate import AskGate
+    return AskGate(mode="free_only", rules=apps_rules.load(), plan_switches={"code": True, "codex": True},
+                   platform="macos")
+
+
 def _cfg(tmp_path):
     return {"ai": {"routes": {"prep": "code", "tips": "api"}, "auto": True, "state": str(tmp_path / "ai-routes.json"),
                    "openai_models": {"prep": "gpt-custom-prep"}, "chain": ["code", "codex", "api", "local"]}}
@@ -101,7 +109,7 @@ def test_ask_provider_takes_the_prep_route_and_models(tmp_path, monkeypatch):
     monkeypatch.setenv("LT_AI_ROUTE", "api")                 # names another job's route: never the ask's
     monkeypatch.setattr(R, "make_legs", lambda *a, **kw: seen.update(kw) or {"code": Leg(), "local": Leg()})
     rec = R.CallRecorder()
-    rp = A.ask_provider(_cfg(tmp_path), lambda name: "", rec)
+    rp = A.ask_provider(_cfg(tmp_path), lambda name: "", rec, _gate())
     assert rp.job == "ask" and rp.preferred == "code" and rp.recorder is rec and not rp.background
     assert seen["openai_model"] == "gpt-custom-prep"
     from livetips_m0.gemini_provider import job_model as gemini_job_model
@@ -112,7 +120,7 @@ def test_run_maps_the_completion_and_the_recorder_to_the_result(tmp_path):
     rec = R.CallRecorder()
     code, local = Leg(error="You've hit your limit"), Leg()
     rp = R.RoutedProvider("ask", "code", {"code": code, "local": local},
-                          state=R.RouteState(str(tmp_path / "ai-routes.json")), chain=["code", "local"], recorder=rec)
+                          state=R.RouteState(str(tmp_path / "ai-routes.json")), chain=["code", "local"], recorder=rec, gate=_gate())
     req = A.parse_request(FIX["requests"][0])
     out = A.run(req, rp, rec, model="claude-sonnet-5-5", ask_id="ask_01", limits=FIX["results"][0]["limits"],
                 executor=FIX["results"][0]["executor"], cost_usd=None)
@@ -132,7 +140,7 @@ def test_run_unanswered_and_multi_turn(tmp_path):
     rec = R.CallRecorder()
     leg = Leg(error="ClaudeCode: TimeoutExpired: timed out after 90 s")
     rp = R.RoutedProvider("ask", "code", {"code": leg}, state=R.RouteState(str(tmp_path / "ai-routes.json")),
-                          chain=["code"], recorder=rec)
+                          chain=["code"], recorder=rec, gate=_gate())
     req = A.parse_request(dict(FIX["requests"][0], messages=[
         {"role": "user", "content": "Who leads the pilot?"}, {"role": "assistant", "content": "Mike."},
         {"role": "user", "content": "And Emily?"}]))
@@ -146,7 +154,7 @@ def test_run_unanswered_and_multi_turn(tmp_path):
 def test_run_billed_when_a_paid_route_was_called(tmp_path):
     rec = R.CallRecorder()
     rp = R.RoutedProvider("ask", "api", {"api": Leg()}, state=R.RouteState(str(tmp_path / "ai-routes.json")),
-                          chain=["api"], recorder=rec)
+                          chain=["api"], recorder=rec, gate=_gate())
     out = A.run(A.parse_request(FIX["requests"][0]), rp, rec, model="claude-sonnet-5-5", ask_id="ask_02",
                 limits={"as_of": "2026-12-03T10:15:03Z", "routes": []}, executor=FIX["results"][0]["executor"],
                 cost_usd=0.001)

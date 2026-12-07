@@ -648,6 +648,11 @@ class CallRecorder:
                               "reason": reason, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                               "paid": route in KEY_ROUTES})
 
+    def refuse(self, route: str, kind: str, reason: str) -> None:
+        """PB-162 T9 (6.3): the gate said no, no call was made."""
+        self.attempts.append({"route": route, "kind": kind, "result": "refused", "reason": reason,
+                              "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "paid": route in KEY_ROUTES})
+
 
 class RoutedProvider(Provider):
     """One job's provider: the chosen route, and with auto-switch the other route when the chosen one is out."""
@@ -656,8 +661,12 @@ class RoutedProvider(Provider):
     def __init__(self, job: str, preferred: str, legs: Dict[str, Optional[Provider]], auto: bool = True,
                  state: Optional[RouteState] = None, probe_every: float = PROBE_EVERY_S, background: bool = False,
                  api_blocked: Optional[Callable[[], bool]] = None, gemini_fallback: bool = False, caps=None,
-                 chain: Optional[list] = None, recorder: Optional[CallRecorder] = None):
+                 chain: Optional[list] = None, recorder: Optional[CallRecorder] = None, gate=None):
         self.job = job
+        # PB-162 T9 (spec 6.3): an ask's call gate (ask_gate.AskGate); None for the app's own jobs (nothing changes)
+        self.gate = gate
+        self.would_use: Optional[str] = None      # T9: the paid route the gate refused where the chain ended
+        self._refused: set = set()
         self.recorder = recorder      # PB-162 T2: sees every leg.complete (_call); None for the app's own jobs
         # 0.10.0 (AI chain, owner 12.11): the enabled AIs in the PM's order (LT_AI_CHAIN, sidecar ai.chain). None: an
         # older app, the switching rules of 0.9.x below. With a chain every chosen AI may switch, on its own outage.
@@ -716,10 +725,29 @@ class RoutedProvider(Provider):
 
     def order(self) -> list:
         """0.10.0 (AI chain): the AIs this job tries, in order (the chosen one first)."""
+        full = self.full_order()
+        return [r for r in full if self._refusal(r, "answer") is None] if self.gate is not None else full
+
+    def full_order(self) -> list:
+        """The order before the call gate (the order the app's own job would use)."""
         connected = {r for r, leg in self.legs.items() if leg is not None}
         return chain_order("tips" if self.background else self.job, self.preferred, self.chain or (), connected,
                            self.chain_auto)
 
+    def _refusal(self, route: str, kind: str) -> Optional[str]:
+        return None if self.gate is None else self.gate.reason(route, kind, self.preferred)
+
+    def _note_refused(self, upto: Optional[str]) -> None:
+        """PB-162 T9: one `refused` entry per route, once per ask, for each refused route the walk passes: every one
+        before `upto` in the order (all of them when None) that the app's own job would have taken (_try_now)."""
+        for r in self.full_order():
+            if r == upto:
+                return
+            why = self._refusal(r, "answer")
+            if why and r not in self._refused and self._try_now(r):
+                self._refused.add(r)
+                if self.recorder is not None:
+                    self.recorder.refuse(r, "answer", why)
     def _try_now(self, route: str) -> bool:
         """An AI of the chain worth a request now: usable, and not out (or out with its check due)."""
         return self.usable(route) and (not self.state.is_down(route) or self.state.due(route, self.probe_every))
@@ -727,6 +755,9 @@ class RoutedProvider(Provider):
     def _pick_chain(self) -> str:
         order = self.order()
         p = order[0]
+        if self.gate is not None and p != self.preferred:
+            # T9: the chosen route is refused; the first allowed route is not probed (the app would never probe it)
+            return next((r for r in order if self._ready(r)), next((r for r in order if self._try_now(r)), p))
         if self._ready(p) or self._recheck(p):
             return p
         for r in order[1:]:
@@ -743,9 +774,12 @@ class RoutedProvider(Provider):
         time when the error names one (else checked again in 15 minutes); every switch is written down."""
         order = self.order()
         tried = []
+        if not order:                       # T9: the gate refused every route of the order: no call at all
+            return self._gate_end(tried, kw)
         r = self._pick_chain()
         kind = "answer"
         while True:
+            self._note_refused(r)
             c = self._run(r, kind, **kw)
             tried.append(r)
             reason = out_reason(r, c.error)
@@ -763,15 +797,29 @@ class RoutedProvider(Provider):
                 nxt = next((x for x in order if x not in tried and self._try_now(x)), None) \
                     if quota_error(r, c.error) and not c.text else None
                 if nxt is None:
-                    return c
+                    return self._gate_end(tried, kw, c) if quota_error(r, c.error) and not c.text else c
                 r, kind = nxt, "quota_pass"
                 continue
             self.state.mark_down(r, reason, c.reset_at or reset_time(c.error), error=c.error)
             nxt = next((x for x in order if x not in tried and self._try_now(x)), None)
             if nxt is None:
-                return c
+                return self._gate_end(tried, kw, c)
             note_switch(self.job, r, nxt, reason, self.state.path)
             r, kind = nxt, "answer"
+
+    def _gate_end(self, tried: list, kw, c: Optional[Completion] = None) -> Completion:
+        """T9: the allowed order is used up. With a gate, the refused routes the walk would still take are noted and
+        `would_use` is the first paid one (a plan route never is, 6.3): the ask answers paid_fallback_not_allowed."""
+        if self.gate is None:
+            return c
+        self._note_refused(None)
+        self.would_use = next((x for x in self.full_order() if x not in tried and x in KEY_ROUTES
+                               and self._refusal(x, "answer") and self._try_now(x)), None)
+        if c is None:
+            c = Completion(model=kw.get("model", ""), t_start=time.monotonic(), t_done=time.monotonic(),
+                           error="Refused: no route the ask may use")
+            c.route = None
+        return c
 
     def pick(self) -> str:
         """The chosen route while it answers; with auto-switch the other one while it is out."""
@@ -816,6 +864,11 @@ class RoutedProvider(Provider):
         Fix round 5: `models` (precheck, an API key route only, PRECHECK_JOB_MODEL_ROUTES): the models the jobs use on
         this route, each asked once; the first failure stops the check, so a pass on a small model never clears a daily
         quota of the notes model (Gemini's quotas are per model)."""
+        why = self._refusal(route, "probe")
+        if why:                             # T9: a refused probe is no call, no touch, no mark
+            if self.recorder is not None:
+                self.recorder.refuse(route, "probe", why)
+            return False
         leg = self.legs.get(route)
         if leg is None:
             if not precheck:
@@ -862,6 +915,9 @@ class RoutedProvider(Provider):
     def _call(self, route: str, kind: str, leg: Provider, **kw) -> Completion:
         """PB-162 T2: the one place a leg is called (an answer, a probe, the quota_error pass), so a per-request
         recorder sees every provider call; the call gate of an ask (spec 6.3, T9) goes here too."""
+        why = self._refusal(route, kind)
+        if why:                             # T9 backstop: never reached through order(), probe() or _run
+            raise RuntimeError("call gate: refused call reached _call")
         c = leg.complete(**kw)
         if self.recorder is not None:
             self.recorder.note(route, kind, c)
@@ -898,7 +954,7 @@ class RoutedProvider(Provider):
     def complete(self, *, model, system, user, max_tokens, cache_ttl, on_text=None, extra=None):
         kw = dict(model=model, system=system, user=user, max_tokens=max_tokens, cache_ttl=cache_ttl,
                   on_text=on_text, extra=extra)
-        if self.chain is not None:
+        if self.chain is not None or self.gate is not None:     # T9: an ask never takes the 0.9.x switch rules
             return self._complete_chain(kw)
         r = self.pick()
         c = self._run(r, **kw)
