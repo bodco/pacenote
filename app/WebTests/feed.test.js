@@ -1192,6 +1192,24 @@ test('threads: the spend limit in the middle of a search ends it with status lim
   assert.strictEqual(get().threadsOpen, 0, 'a thread stopped by the limit is not at work');
 });
 
+test('threads: a search that broke is status failed with its error, not at work, never "not found" (PB-179 r3, B1)', () => {
+  const { f, get } = make();
+  f.addThreadEvents([TEV({ thread: 'q6', step: 'q6', event: 'status', status: 'searching', q: 'Who owns the rollout?' }),
+    TEV({ thread: 'q6', step: 'q6', event: 'preliminary', preliminary: true, gist: 'Mike owns it' }),
+    TEV({ thread: 'q6', step: 'q6', event: 'final', answered: false, error: 'server_sources_unavailable', route: 'api', model: 'claude-opus-5-5' }),
+    TEV({ thread: 'q6', step: 'q6', event: 'status', status: 'failed' })]);
+  const th = get().threads[0], st = th.steps[0];
+  assert.strictEqual(th.status, 'failed');
+  assert.strictEqual(st.answer.error, 'server_sources_unavailable');
+  assert.strictEqual(st.preliminary.gist, 'Mike owns it', 'the quick answer stays, marked preliminary');
+  assert.strictEqual(get().threadsOpen, 0, 'a failed search is not at work');
+  // the window says so in both languages: its own status, a line for a broken search, its own line for the server
+  const src = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
+  assert.ok(/failed: 'Search failed'/.test(src) && /failed: 'Пошук не вдався'/.test(src), 'status label EN and UK');
+  assert.strictEqual((src.match(/serverNA: '/g) || []).length, 2, 'server line EN and UK');
+  assert.ok(/!a\.answered && a\.error\)/.test(src) && /'server_sources_unavailable' \? th\.serverNA : th\.failed/.test(src), 'the error line is drawn');
+});
+
 test('threads: thread_ref is a thin quiet row in the feed, never an answer card or the hero', () => {
   const { f, get } = make();
   f.addItems([{ schema_version: 1, engine: 'app', kind: 'thread_ref', thread: 'q1', q: 'Was Stripe in Phase 2?', t: '10:40:00', at: '10:40:00' }]);

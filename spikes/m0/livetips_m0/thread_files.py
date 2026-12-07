@@ -25,7 +25,10 @@ SKIP_DIRS = {".git", "node_modules", "repos", "_archived", ".livetips-index", "_
              ".idea", ".vscode", ".Trash", ".cache", "Secrets", "secrets", "_to_delete", "_archive", "_Archive",
              "runs", "_judge", "worktrees", "build", "dist", ".build"}
 SKIP_DIR_GLOBS = ("wt-*",)
-SECRET_NAME = re.compile(r"(secret|credential|password|token|\.env$|apikey|api_key)", re.I)
+# review PB-179 r3: private keys and certificates too (id_rsa, *.pem, *.key, *.p12, *.pfx), anchored so a name like
+# key-decisions.md stays readable
+SECRET_NAME = re.compile(r"(secret|credential|password|token|\.env$|apikey|api_key|^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$"
+                         r"|\.(pem|key|p12|pfx)$)", re.I)
 IGNORE_FILE = ".livetipsignore"
 MAX_BYTES = 2 * 1024 * 1024          # a bigger file is not read (exports are cut by the index the same way)
 GREP_FILES_MAX = 4000                # files one grep walks at most

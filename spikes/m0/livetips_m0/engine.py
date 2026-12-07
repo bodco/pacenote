@@ -370,6 +370,22 @@ def not_answered(obj: Optional[dict]) -> bool:
     return (not obj) or bool(obj.get("skip")) or obj.get("answered") is False
 
 
+def search_roots(cfg: Optional[dict]) -> List[str]:
+    """The folders a search may read: the project folder and the folders added to the call, never the Company
+    playbook (PB-118: it has its own block, with no client scope). The one place for it: the engine's own search and
+    the CLI ways of a thread (thread_agent, review PB-179 r3: they took the raw folders) both use this."""
+    from . import company
+    cfg = cfg or {}
+    pb = company.playbook_dir(cfg)
+    roots: List[str] = []
+    for d in [cfg.get("project_root")] + list(cfg.get("extra_dirs") or []):
+        if isinstance(d, str) and d and d not in roots and Path(d).is_dir():
+            if pb and company.inside(d, pb):
+                continue
+            roots.append(d)
+    return roots
+
+
 def no_ready_answer(kind: str, uk: bool, searching: bool = True, playbook: bool = False,
                     say_uk: Optional[bool] = None) -> dict:
     """The card when the model has no answer: the gist in the tips language, the phrase in the call's (PB-106)."""
@@ -2880,15 +2896,7 @@ class Engine:
     def _search_roots(self) -> List[str]:
         """The project folder and every folder added to the call (2026-11-06: the added ones were searched only by
         the Claude Code lookup, so a typed question never saw them)."""
-        from . import company
-        pb = company.playbook_dir(self.cfg)
-        roots = []
-        for d in [self.cfg.get("project_root")] + list(self.cfg.get("extra_dirs") or []):
-            if isinstance(d, str) and d and d not in roots and Path(d).is_dir():
-                if pb and company.inside(d, pb):
-                    continue     # PB-118: the Company playbook is never searched as a project folder (own block, no client scope)
-                roots.append(d)
-        return roots
+        return search_roots(self.cfg)
 
     def _company_block(self, text: str, only_found: bool = False) -> str:
         """PB-118 (SX9): the Company playbook's passages for the text (org-wide, no client scope, searched here on the
@@ -3294,6 +3302,7 @@ class Engine:
                 res = thread_agent.search(self, prov, model, route, text, ctx, self._lang_spec())
                 if res is not None and res.get("error") and res.get("error") != "limit":
                     spent = float(res.get("cost_usd") or 0.0)
+                    agent_error = str(res.get("error"))
                     self.out_llm.write({"at": s_to_hms(self.clock()), "role": "thread_agent_failed", "q": text[:200],
                                         "route": route, "model": model, "error": res.get("error"), "cost_usd": spent})
                     billed = float(res.get("billed_usd") or 0.0)
@@ -3306,6 +3315,10 @@ class Engine:
                                                       self._deep_snippets(text)) or {})
                         res["cost_usd"] = float(res.get("cost_usd") or 0.0) + spent
                         res["billed_usd"] = billed
+                        if not res.get("answered") and not res.get("error"):
+                            # the passages alone said nothing, but the real search broke: that is a failure, not
+                            # "not found" (review PB-179 r3, B1)
+                            res["error"] = agent_error
                 elif res is None:
                     res = deep.thread_lookup(prov, model, text, ctx, self._lang_spec(), self._deep_snippets(text)) or {}
         except Exception as e:  # noqa: BLE001
@@ -3348,7 +3361,9 @@ class Engine:
                 st["preliminary"] = None
             step["answer"] = ans
             st["answer"] = ans
-            st["status"] = "found" if ans["answered"] else "not_found"
+            # review PB-179 r3 (B1): a search that broke (an error, the server's files not reachable) is not "nothing
+            # found": the PM must not read a failure as "the project has no answer"
+            st["status"] = "found" if ans["answered"] else ("failed" if res.get("error") else "not_found")
             self._thread_event(tid, sid, "final", **fin)
             self._thread_event(tid, sid, "status", status=st["status"])
 
