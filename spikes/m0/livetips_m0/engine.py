@@ -3297,9 +3297,15 @@ class Engine:
                     self.out_llm.write({"at": s_to_hms(self.clock()), "role": "thread_agent_failed", "q": text[:200],
                                         "route": route, "model": model, "error": res.get("error"), "cost_usd": spent})
                     billed = float(res.get("billed_usd") or 0.0)
-                    res = dict(deep.thread_lookup(prov, model, text, ctx, self._lang_spec(), self._deep_snippets(text)) or {})
-                    res["cost_usd"] = float(res.get("cost_usd") or 0.0) + spent
-                    res["billed_usd"] = billed
+                    if self.budget is not None and self.budget.state() == "hard" and (
+                            route in self.FAST_PREP_ROUTES or (route == "tips" and self._budget_stops())):
+                        # review PB-179 r2: the fallback is one more paid answer; over the limit the PM sees the limit
+                        res = {"answered": False, "error": "limit", "cost_usd": spent, "billed_usd": billed}
+                    else:
+                        res = dict(deep.thread_lookup(prov, model, text, ctx, self._lang_spec(),
+                                                      self._deep_snippets(text)) or {})
+                        res["cost_usd"] = float(res.get("cost_usd") or 0.0) + spent
+                        res["billed_usd"] = billed
                 elif res is None:
                     res = deep.thread_lookup(prov, model, text, ctx, self._lang_spec(), self._deep_snippets(text)) or {}
         except Exception as e:  # noqa: BLE001
@@ -4757,9 +4763,14 @@ class AgentContext:
     def __init__(self, engine):
         self.e = engine
 
+    def _scope(self) -> Optional[dict]:
+        """PB-70: the call's client scope, so the tools leave another client's files and calls out."""
+        f = getattr(self.e, "_client_scope", None)
+        return f() if callable(f) else None
+
     def search(self, query: str) -> str:
         from . import pn_tools
-        return pn_tools.search(self.e._search_roots(), query, self.e.cfg.get("lt_cmd"))
+        return pn_tools.search(self.e._search_roots(), query, self.e.cfg.get("lt_cmd"), scope=self._scope())
 
     def transcript(self, query: str, last: int = 40) -> str:
         from . import pn_tools
@@ -4777,19 +4788,19 @@ class AgentContext:
             return ""
         from . import pn_tools
         lt = self.e.cfg.get("lt_cmd")
-        return pn_tools.past_calls(root, 3, query, lt if isinstance(lt, list) else None)
+        return pn_tools.past_calls(root, 3, query, lt if isinstance(lt, list) else None, scope=self._scope())
 
     def commitments(self, open_only: bool = True) -> str:
         from . import pn_tools
-        return pn_tools.commitments(self.e.cfg.get("project_root"), open_only)
+        return pn_tools.commitments(self.e.cfg.get("project_root"), open_only, scope=self._scope())
 
     def decisions(self, area=None) -> str:
         from . import pn_tools
-        return pn_tools.decisions(self.e.cfg.get("project_root"), area)
+        return pn_tools.decisions(self.e.cfg.get("project_root"), area, scope=self._scope())
 
     def project_state(self) -> str:
         from . import pn_tools
-        return pn_tools.project_state(self.e.cfg.get("project_root"))
+        return pn_tools.project_state(self.e.cfg.get("project_root"), scope=self._scope())
 
 
 class SpeakerNames:

@@ -103,15 +103,18 @@ def _seen(kind: str, text: str, kept: List[tuple]) -> bool:
     return any(k == kind and register.similar(text, t, 0.7) for k, t in kept)
 
 
-def past_calls(root, n: int = 3, query: str = "", lt=None) -> str:
+def past_calls(root, n: int = 3, query: str = "", lt=None, scope: Optional[dict] = None) -> str:
     """The last n calls of the project: date, decisions, open questions, who promised what. Newest first; an item an
     earlier call repeats is shown once, at its newest date. With a query, the matching transcript passages follow
-    (the project index, then plain word matches: memory.gather)."""
+    (the project index, then plain word matches: memory.gather). PB-70: with the call's client scope, another
+    client's calls and their passages are left out."""
     root = Path(root) if root else None
     if root is None or not root.is_dir():
         return NO_DATA
+    from . import client_scope as CS
+    mine = lambda p: CS.side(scope, str(p)) != "other"  # noqa: E731  (no scope: side is None, nothing is hidden)
     out, kept = [], []
-    for md in call_files(root)[:max(1, min(int(n or 3), 8))]:
+    for md in [p for p in call_files(root) if mine(p)][:max(1, min(int(n or 3), 8))]:
         src, rows = call_facts(md)
         date = md.name[:10]
         head = "CALL {} \"{}\" (source: {})".format(call_when(md), callinfo.header(md)["title"], src)
@@ -125,7 +128,7 @@ def past_calls(root, n: int = 3, query: str = "", lt=None) -> str:
         out.append("\n".join([head] + (lines or ["- (nothing new)"])))
     if query.strip():
         from . import memory
-        ps = memory.gather(root, query, lt if isinstance(lt, list) else None)
+        ps = [p for p in memory.gather(root, query, lt if isinstance(lt, list) else None) if mine(p["file"])]
         if ps:
             out.append("PASSAGES MATCHING \"{}\":\n".format(query.strip()[:80]) + "\n\n".join(
                 "CALL {} ({}), {}:\n{}".format(p["file"].name[:10], p["file"].name[11:-3], p.get("t", ""), p["text"])
@@ -134,14 +137,17 @@ def past_calls(root, n: int = 3, query: str = "", lt=None) -> str:
 
 
 # ---------------------------------------------------------------- promises
-def commitments(root, open_only: bool = True, limit: int = 15) -> str:
-    """The commitments register: date | status | owner | text | due | the call it came from. Newest first."""
+def commitments(root, open_only: bool = True, limit: int = 15, scope: Optional[dict] = None) -> str:
+    """The commitments register: date | status | owner | text | due | the call it came from. Newest first.
+    PB-70: with the call's client scope, another client's items are left out."""
     if not root:
         return NO_DATA
     p = register.path_for(Path(root) / "live")
     if not p.exists():
         return NO_DATA
-    items = [i for i in register.load(p.parent) if i["status"] == "open" or not open_only]
+    from . import client_scope as CS
+    items = [i for i in register.load(p.parent) if (i["status"] == "open" or not open_only)
+             and CS.item_side(scope, i) != "other"]
     if not items:
         return "(no open promises)" if open_only else NO_DATA
     items.sort(key=lambda i: str(i.get("created") or ""), reverse=True)
@@ -162,18 +168,21 @@ def _snapshot_taken(text: str) -> str:
     return m.group(1).strip() if m else ""
 
 
-def decisions(root, area: Optional[str] = None, calls: int = 3, limit: int = 15) -> str:
+def decisions(root, area: Optional[str] = None, calls: int = 3, limit: int = 15, scope: Optional[dict] = None) -> str:
     """Active decisions: the Notion register's snapshot, plus the ones taken on the calls after it (newer wins: an
-    older decision that says the same is dropped). Cancelled or superseded lines are left out."""
+    older decision that says the same is dropped). Cancelled or superseded lines are left out. PB-70: with the
+    call's client scope, a decision that names only another client and another client's calls are left out."""
     if not root:
         return NO_DATA
     root = Path(root)
+    from . import client_scope as CS
     from .decision_notion import parse_snapshot
     snap = root / "pacenote" / "decisions.md"
     text = snap.read_text(encoding="utf-8", errors="replace") if snap.exists() else ""
     taken = _snapshot_taken(text)
-    rows = [dict(d, src="register") for d in parse_snapshot(text)]
-    for md in call_files(root)[:calls]:
+    rows = [dict(d, src="register") for d in parse_snapshot(text)
+            if CS.text_side(scope, "{} {}".format(d.get("title") or "", d.get("area") or "")) != "other"]
+    for md in [p for p in call_files(root) if CS.side(scope, str(p)) != "other"][:calls]:
         if taken and md.name[:10] < taken[:10]:
             continue
         src, facts = call_facts(md)
@@ -213,8 +222,9 @@ def front_matter(text: str) -> tuple:
     return meta, text[end + 4:].lstrip("\n")
 
 
-def project_state(root, limit: int = 4000) -> str:
-    """The project's Current State page from the local Notion copy, with how fresh it is."""
+def project_state(root, limit: int = 4000, scope: Optional[dict] = None) -> str:
+    """The project's Current State page from the local Notion copy, with how fresh it is. PB-70: with the call's
+    client scope, a section or a line that names only another client is left out."""
     if not root:
         return NO_DATA
     p = Path(root) / "_notion" / "current-state.md"
@@ -227,13 +237,17 @@ def project_state(root, limit: int = 4000) -> str:
         fresh = dt.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M") + " (file time)"
     head = "Project current state (source: _notion/current-state.md, edited in Notion {}{})".format(
         fresh[:16].replace("T", " "), ", copied " + meta["mirrored"][:10] if meta.get("mirrored") else "")
+    if scope:
+        from . import client_scope as CS
+        body = CS.filter_text(scope, body)[0]
     body = body.strip()
     return head + "\n" + (body[:limit] + ("\n[... cut]" if len(body) > limit else "") if body else NO_DATA)
 
 
 # ---------------------------------------------------------------- the folders and the live call
-def search(roots: Iterable[str], query: str, lt, k: int = 8, budget: int = 12000) -> str:
-    """The project index (lt search) over the project folder and the added folders: passages with file and date."""
+def search(roots: Iterable[str], query: str, lt, k: int = 8, budget: int = 12000, scope: Optional[dict] = None) -> str:
+    """The project index (lt search) over the project folder and the added folders: passages with file and date.
+    PB-70: with the call's client scope, another client's files are left out before anything is read."""
     roots = [r for r in roots if r]
     if not query.strip() or not roots:
         return ""
@@ -242,6 +256,9 @@ def search(roots: Iterable[str], query: str, lt, k: int = 8, budget: int = 12000
     from .context import index_snippets
     from .engine import Engine, fit_snippets, merge_hits, passages
     hits = merge_hits([index_snippets(lt, Path(r), query, k=k, timeout=15.0) for r in roots[:4]])
+    if scope:
+        from . import client_scope as CS
+        hits = [h for h in hits if CS.side(scope, h.get("path") or "") != "other"]
     return passages(fit_snippets(hits, budget, Engine._hit_text))
 
 
@@ -306,12 +323,14 @@ def call(ctx, name: str, args: dict) -> str:
 
 
 class FolderContext:
-    """The tools without a live call (the preparation, pn_mcp): the project folder, the added folders, lt search."""
+    """The tools without a live call (the preparation, pn_mcp): the project folder, the added folders, lt search.
+    scope: the call's client scope (PB-70), or None = nothing is hidden."""
 
-    def __init__(self, root: Optional[str], extra_dirs: Iterable[str] = (), lt=None):
+    def __init__(self, root: Optional[str], extra_dirs: Iterable[str] = (), lt=None, scope: Optional[dict] = None):
         self.root = root or ""
         self.extra = [d for d in extra_dirs or [] if d]
         self.lt = lt
+        self.scope = scope
 
     def roots(self) -> List[str]:
         out = []
@@ -321,7 +340,7 @@ class FolderContext:
         return out
 
     def search(self, query: str) -> str:
-        return search(self.roots(), query, self.lt)
+        return search(self.roots(), query, self.lt, scope=self.scope)
 
     def transcript(self, query: str = "", last: int = 40) -> str:
         return "(no live call)"
@@ -330,13 +349,13 @@ class FolderContext:
         return "(no brief yet)"
 
     def past_calls(self, query: str = "") -> str:
-        return past_calls(self.root, 3, query, self.lt)
+        return past_calls(self.root, 3, query, self.lt, scope=self.scope)
 
     def commitments(self, open_only: bool = True) -> str:
-        return commitments(self.root, open_only)
+        return commitments(self.root, open_only, scope=self.scope)
 
     def decisions(self, area: Optional[str] = None) -> str:
-        return decisions(self.root, area)
+        return decisions(self.root, area, scope=self.scope)
 
     def project_state(self) -> str:
-        return project_state(self.root)
+        return project_state(self.root, scope=self.scope)

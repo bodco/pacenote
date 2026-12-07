@@ -123,6 +123,100 @@ def test_the_other_clients_files_are_hidden(tmp_path):
     assert "globex" not in f.list_files("clients")
 
 
+def two_clients(tmp_path, monkeypatch):
+    """A project with acme and globex files and calls; the folder index (lt search) finds both clients' plans."""
+    root = project(tmp_path)
+    for c in ("acme", "globex"):
+        (root / "clients" / c).mkdir(parents=True)
+        (root / "clients" / c / "plan.md").write_text("Stripe plan of " + c + "\n", encoding="utf-8")
+    for name, who in (("2026-11-20-1000-globex-weekly.md", "globex"), ("2026-11-22-1000-acme-weekly.md", "acme")):
+        (root / "live" / name).write_text(
+            "# Live transcript: {} weekly\n\n- Project: proj\n- Start: {} 10:00:00\n\n"
+            "[10:00:01] Me (en): Stripe rollout for {} is on track.\n".format(who, name[:10], who), encoding="utf-8")
+    scope = {"client": "acme", "others": ["globex"], "root": str(root),
+             "folders": {"acme": ["clients/acme"], "globex": ["clients/globex"]}, "why": "test"}
+
+    def fake_index(lt, r, q, k=8, timeout=25.0):          # the shape of `lt search --json`: absolute paths
+        return [{"path": str(root / "clients" / c / "plan.md"), "rel": "clients/%s/plan.md" % c,
+                 "preview": "Stripe plan of " + c, "score": 1.0} for c in ("globex", "acme")]
+    from livetips_m0 import context
+    monkeypatch.setattr(context, "index_snippets", fake_index)
+    return root, scope
+
+
+class _Engine:
+    def __init__(self, root, scope):
+        self.cfg = {"project_root": str(root), "lt_cmd": ["python", "lt"]}
+        self._scope = scope
+
+    def _client_scope(self, sheet=None):
+        return self._scope
+
+    def _search_roots(self):
+        return [self.cfg["project_root"]]
+
+
+@pytest.mark.parametrize("way", ["kit", "pn_mcp"])
+def test_the_other_clients_passages_never_reach_the_model_through_search_and_past_calls(tmp_path, monkeypatch, way):
+    root, scope = two_clients(tmp_path, monkeypatch)
+    if way == "kit":                                         # the API ways during a call: Kit over engine.AgentContext
+        from livetips_m0.engine import AgentContext
+        kit = thread_agent.Kit(files=thread_files.LocalFiles([str(root)], scope=scope), ctx=AgentContext(_Engine(root, scope)))
+        run = kit.run
+    else:                                                    # the account ways: pn_mcp --threads with --scope-json
+        srv = pn_mcp.Server(str(root), [], ["python", "lt"], threads=True, scope=scope)
+        run = srv.call
+    found = run("search_folders", {"query": "Stripe plan"})
+    assert "Stripe plan of acme" in found and "globex" not in found
+    calls = run("past_calls", {"query": "Stripe rollout"})
+    assert "Stripe rollout for acme" in calls and "globex" not in calls
+
+
+@pytest.mark.parametrize("way", ["kit", "pn_mcp"])
+def test_the_other_clients_register_items_never_reach_the_model(tmp_path, monkeypatch, way):
+    from livetips_m0 import commitments as register
+    root, scope = two_clients(tmp_path, monkeypatch)
+    register.append(root / "live", [
+        {"op": "add", "id": "a-1", "text": "Send the Stripe plan", "owner": "me", "client": "acme",
+         "call": "2026-11-22-1000-acme-weekly.md", "created": "2026-11-22T10:30:00+02:00"},
+        {"op": "add", "id": "g-1", "text": "Send the globex invoice", "owner": "me", "client": "globex",
+         "call": "2026-11-20-1000-globex-weekly.md", "created": "2026-11-20T10:30:00+02:00"}])
+    (root / "pacenote").mkdir()
+    (root / "pacenote" / "decisions.md").write_text(
+        "# Active decisions\n\nSnapshot taken 2026-11-21 08:00.\n\n"
+        "- 2026-11-19 | Acme pays by card | Mike Johnson | Billing\n"
+        "- 2026-11-18 | Globex moves to annual billing | Emily Carter | Billing\n", encoding="utf-8")
+    (root / "_notion" / "current-state.md").write_text(
+        "---\nlast_edited: 2026-12-01\n---\n# Current State\n## Acme\nPilot is live.\n## Globex\nRenewal at risk.\n",
+        encoding="utf-8")
+    plain = pn_mcp.Server(str(root), [], None)
+    assert "globex" in plain.call("commitments", {}) and "Globex" in plain.call("decisions", {})
+    assert "Renewal at risk" in plain.call("project_state", {})        # no scope: nothing is hidden
+    if way == "kit":
+        from livetips_m0.engine import AgentContext
+        run = thread_agent.Kit(files=thread_files.LocalFiles([str(root)], scope=scope),
+                               ctx=AgentContext(_Engine(root, scope))).run
+    else:
+        run = pn_mcp.Server(str(root), [], None, threads=True, scope=scope).call
+    c, d, s = run("commitments", {}), run("decisions", {}), run("project_state", {})
+    assert "Send the Stripe plan" in c and "globex" not in c.lower()
+    assert "Acme pays by card" in d and "globex" not in d.lower()
+    assert "Pilot is live" in s and "Renewal at risk" not in s
+
+
+def test_without_a_scope_search_and_past_calls_hide_nothing(tmp_path, monkeypatch):
+    root, _ = two_clients(tmp_path, monkeypatch)
+    srv = pn_mcp.Server(str(root), [], ["python", "lt"], threads=True, scope=None)
+    assert "Stripe plan of globex" in srv.call("search_folders", {"query": "Stripe plan"})
+    assert "Stripe rollout for globex" in srv.call("past_calls", {"query": "Stripe rollout"})
+
+
+def test_the_scope_reaches_pn_mcp_without_the_thread_tools_too():
+    scope = {"client": "acme", "others": ["globex"], "root": "/p", "folders": {}, "why": "test"}
+    args = pn_mcp.mcp_config("/py", "/p", scope=scope)["mcpServers"]["pacenote"]["args"]
+    assert "--scope-json" in args and "--threads" not in args
+
+
 def test_a_bad_regex_is_searched_as_plain_text(tmp_path):
     f, root = files(tmp_path)
     (root / "research" / "q.md").write_text("cost (EUR\n", encoding="utf-8")
@@ -574,6 +668,36 @@ def test_a_failed_search_and_its_fallback_are_billed_once(tmp_path, monkeypatch)
     eng.on_thread("t1", "Was Stripe in Phase 2?", None)
     settle(eng)
     assert eng.budget.call_spent == pytest.approx(0.35)
+
+
+def test_a_failed_search_over_the_limit_does_not_pay_for_the_fallback(tmp_path, monkeypatch):
+    """Review PB-179 r2: the fallback answer after a failed search ran without the limit check."""
+    from test_ask_threads_b1 import events, settle
+    eng, out = _api_thread_engine(tmp_path, monkeypatch, [Turn(error="HTTP 500", usd=2.5)])
+    eng._budget_stops = lambda: False
+    asked = []
+    monkeypatch.setattr(deep, "thread_lookup", lambda *a, **k: asked.append(1) or dict(ANSWER, cost_usd=0.1))
+    eng.on_thread("t1", "Was Stripe in Phase 2?", None)
+    settle(eng)
+    assert asked == []
+    assert events(out, "t1")[-1]["status"] == "limit"
+    assert eng.budget.call_spent == pytest.approx(2.5)
+
+
+def test_an_account_way_over_the_key_limit_still_answers_by_the_fallback(tmp_path, monkeypatch):
+    """The key's limit does not stop the account ways (Claude Code, Codex): their fallback costs no key money."""
+    from test_ask_threads_b1 import events, settle
+    eng, out = _api_thread_engine(tmp_path, monkeypatch, [])
+    eng._thread_route = lambda: (SimpleNamespace(name="claude_code"), "sonnet", "code", False)
+    eng._budget_stops = lambda: False         # a routed provider that runs without the key; the key's limit is hit
+    eng.budget.add(2.5)
+    monkeypatch.setattr(thread_agent, "search", lambda *a, **k: {"answered": False, "error": "exit 1", "cost_usd": 0.0})
+    asked = []
+    monkeypatch.setattr(deep, "thread_lookup", lambda *a, **k: asked.append(1) or dict(ANSWER, cost_usd=0.0))
+    eng.on_thread("t1", "Was Stripe in Phase 2?", None)
+    settle(eng)
+    assert asked == [1]
+    assert events(out, "t1")[-1]["status"] == "found"
 
 
 def test_cli_ways_run_from_no_folder_when_there_is_no_project(monkeypatch):
