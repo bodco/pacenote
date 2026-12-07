@@ -13,18 +13,25 @@ import datetime as dt
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import call_layout
 
 from .commitments import norm_text
-from .replay import build_engine, finish_run_info, run_info
+from .replay import build_engine, call_context, finish_run_info, run_info
 from .transcript import hms_to_s, mute_marker, parse_line
 
 
 def now_sod() -> float:
     n = dt.datetime.now()
     return n.hour * 3600 + n.minute * 60 + n.second + n.microsecond / 1e6
+
+
+def _timed_context(cfg) -> tuple:
+    """PB-174: (the call context block, the seconds it took)."""
+    t = time.monotonic()
+    return call_context(cfg), time.monotonic() - t
 
 
 class Tail:
@@ -352,6 +359,8 @@ class LiveRun:
         if self.t_in:
             for raw in self.t_in.read():
                 handle_inbox(self.eng, raw)
+        if hasattr(self.eng, "tick"):
+            self.eng.tick()                              # PB-174: the call picture runs when its interval is over
 
     def read_timing(self) -> None:
         for raw in self.t_tm.read():
@@ -496,6 +505,10 @@ class LiveRun:
             self.claim_seq_of(ln, ln.preset_seq)
         elif not self.claim_seq(ln):
             self.unseq.append(ln)                # the row event may land after the line was read: see reconcile_seq
+        timing = getattr(self.eng, "out_timing", None)
+        if self.first_written is None and timing is not None:   # PB-174: the zero point of latency_audit.first_tip, any line
+            timing.write({"outcome": "first_line", "line_id": ln.line_id, "src": ln.t, "speaker": ln.speaker,
+                          "seg_end": ln.seg_end, "written": ln.written, "available_at": now_sod()})
         self.eng.on_line(ln)
         self.first_written = self.first_written or ln.written
         self.last_written = ln.written
@@ -586,11 +599,28 @@ def run(cfg, md: Path, out: Path, status: Path = None, idle_min: float = 6.0, po
         from_start: bool = False, provider=None, max_s: float = None, inbox: Path = None, state_dir: Path = None,
         context_marker: int = 0, context_prior: bool = False, prior_seconds: float = 0.0):
     out.mkdir(parents=True, exist_ok=True)
+    # PB-174: the call context (two lt runs, up to 35 s) needs no transcript; it was built after the first line was
+    # written, so the first line waited for it. Now it is built while the recorder loads its model and the PM starts
+    # to speak; the engine is the same, with the same context.
+    t0 = time.monotonic()
+    ctx_ex = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pacenote-call-context")
+    ctx_f = ctx_ex.submit(_timed_context, dict(cfg))
+    ctx_ex.shutdown(wait=False)
     wait_for(md)
+    t_md = time.monotonic()
     if cfg.get("variant") == "app":           # Pacenote 0.8: the register next to the transcript
         cfg.setdefault("register_dir", str(md.parent))
     cfg.setdefault("call_md", str(md))         # 0.8.7: the Sales summary goes next to the transcript
-    eng, stem = build_engine(cfg, md, out, now_sod, provider)
+    context, context_s = ctx_f.result()
+    t_ctx = time.monotonic()
+    eng, stem = build_engine(cfg, md, out, now_sod, provider, context=context)
+    # PB-174: what the engine start cost, from the transcript file's appearing (its first line) to reading lines
+    eng.out_timing.write({"outcome": "engine_ready", "ready_at": now_sod(), "md_wait_s": round(t_md - t0, 2),
+                          "context_s": round(context_s, 2), "context_wait_s": round(t_ctx - t_md, 2),
+                          "build_s": round(time.monotonic() - t_ctx, 2),
+                          # an lt run that timed out or failed leaves its part out without a word: say which came back
+                          "context_search": "LOCAL MATERIALS FOUND FOR THE CONTEXT" in context,
+                          "context_digest": "RECENT CALLS (digest;" in context})
     (call_layout.sidecar(out / stem, ".app.run.json")).write_text(json.dumps(run_info(
         eng.provider, cfg, md=md.name, mode="live", variant=cfg.get("variant"),
         cache_ttl=cfg.get("cache_ttl"), started=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False, indent=1))

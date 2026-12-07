@@ -259,7 +259,7 @@ struct TalkView: View {
     private var header: some View {
         let mine = model.slides.filter { $0.who == "me" }.count, shared = model.slides.filter { $0.who == "shared" }.count
         let other = model.slides.filter { $0.who == "other" }.count
-        let made = model.mtime.map { $0.formatted(date: Calendar.current.isDateInToday($0) ? .omitted : .abbreviated, time: .shortened) } ?? ""
+        let made = model.mtime.map { $0.formatted(date: ShotDemo.isToday($0) ? .omitted : .abbreviated, time: .shortened) } ?? ""
         return VStack(alignment: .leading, spacing: 8) {
             Text(L("talk.title")).font(PN.sys(22, .bold)).foregroundStyle(PN.C.text)
             Text(L("talk.meta", ["n": "\(model.slides.count)", "m": "\(mine)", "name": model.speakerName.isEmpty ? L("deck.colleague") : model.speakerName,
@@ -515,7 +515,7 @@ struct PrepareAgainSheet: View {
     @ViewBuilder private var reasons: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let c = call, let fr = Freshness.check(c), let made = Freshness.preparedAt(brief: CallLayout.sidecar(model.base, ".brief.md")) {
-                reason(L("again.age", ["d": "\(max(0, Calendar.current.dateComponents([.day], from: made, to: Date()).day ?? 0))", "n": "\(fr.changes.count)"]), nil)
+                reason(L("again.age", ["d": "\(max(0, Calendar.current.dateComponents([.day], from: made, to: ShotDemo.now).day ?? 0))", "n": "\(fr.changes.count)"]), nil)
             }
             if let c = call, let info = c.deck.info, let m = (try? FileManager.default.attributesOfItem(atPath: info.file))?[.modificationDate] as? Date, m > info.readAt {
                 reason(L("again.deckChanged"), nil)

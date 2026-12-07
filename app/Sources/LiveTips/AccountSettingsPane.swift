@@ -47,8 +47,9 @@ struct AccountSettingsPane: View {
                 Text(L("account.what.never")).fixedSize(horizontal: false, vertical: true)
                 Text(L("account.what.where")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 14) {
-                    Link(L("account.privacy"), destination: URL(string: "https://pacenote.bodco.pm/privacy/")!)
-                    Link(L("account.terms"), destination: URL(string: "https://pacenote.bodco.pm/terms/")!)
+                    // PB-23: the links of this build variant, hidden when it has none
+                    if let u = BuildVariant.link(BuildVariant.current.privacy) { Link(L("account.privacy"), destination: u) }
+                    if let u = BuildVariant.link(BuildVariant.current.terms) { Link(L("account.terms"), destination: u) }
                 }
                 .font(PN.Font.caption)
             } header: { Text(L("account.what.head")) }
@@ -162,7 +163,7 @@ struct AccountSettingsPane: View {
         guard let seen = d.lastSeen else { return v }
         let f = RelativeDateTimeFormatter(); f.unitsStyle = .full
         f.locale = Locale(identifier: L10n.lang)
-        let now = Date()
+        let now = ShotDemo.now
         // "in 0 seconds" for this Mac (seen just now, or a server clock a little ahead): say "active now" instead
         let when = now.timeIntervalSince(seen) < 60 ? L("account.devices.now")
             : L("account.devices.seen", ["when": f.localizedString(for: min(seen, now), relativeTo: now)])
@@ -254,7 +255,7 @@ struct AccountPlanSection: View {
     }
 
     private func trialLine(_ t: Entitlements.Trial, free: Bool) -> String {
-        if !t.ended && t.endsAt > Date() { return L("plan.trial.left", ["n": "\(t.daysLeft(now: Date()))"]) }
+        if !t.ended && t.endsAt > ShotDemo.now { return L("plan.trial.left", ["n": "\(t.daysLeft(now: ShotDemo.now))"]) }
         return L(free ? "plan.trial.endedBeta" : "plan.trial.ended")
     }
 }

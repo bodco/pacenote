@@ -35,6 +35,7 @@ final class AutoStart: NSObject, ObservableObject, UNUserNotificationCenterDeleg
     }
 
     func check() {
+        guard !ShotDemo.active else { return }       // PB-2: no "Start tips for ...?" offer in the shot modes
         guard enabled, CalendarService.shared.hasSource, !live else {
             if suggestion != nil && (live || !enabled) { suggestion = nil }
             return

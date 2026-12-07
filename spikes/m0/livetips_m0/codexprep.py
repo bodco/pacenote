@@ -9,6 +9,7 @@ from . import call_layout
 
 from . import localprep as prep
 from . import prompt_additions as PA
+from . import untrusted as UT
 from .codex_provider import CodexProvider, MODEL, find_codex_cli
 
 
@@ -51,12 +52,13 @@ class Preparation:
         languages = ", ".join(prep.lang_name(code) for code in codes)
         prep.say(stage="pack")
         pack, sources, self.manifest, self.summary = prep.build_pack_ex(request, route=self.route)
+        title = UT.label(request["title"])      # PB-24 (SEC-01): the title comes from an invite, it stays on one line
         call = "Call: %s; when: %s; project: %s; audience: %s; type: %s; languages: %s" % (
-            request["title"], request.get("when", ""), request.get("project_name", ""),
+            title, request.get("when", ""), request.get("project_name", ""),
             request.get("audience", "auto"), request.get("call_type", "auto"), languages)
         pack = call + "\n\n" + pack
         self._pack = pack
-        head = '# Live Brief: %s (prep, %s, %s)' % (request["title"], request.get("when", ""), self.head_route)
+        head = '# Live Brief: %s (prep, %s, %s)' % (title, request.get("when", ""), self.head_route)
         brief = prep.clean_md(self.ask("brief", PA.append(prep.BRIEF_SYS.format(
             BRIEF_LANG=brief_language, CALL_LANG=language, HEAD=head), "brief"), pack, 7000))   # PB-8
         speech = self.ask("speech", prep.SPEECH_SYS.format(BRIEF_LANG=brief_language, CALL_LANG=language), brief, 3000)
@@ -78,7 +80,8 @@ class Preparation:
         """The deck, the files the PM added (or the folder's speech documents) and the brief, for the talk passes."""
         from . import prepcontext
         request = self.request
-        parts = [request.get("deck_lines") or "", "## The deck\n" + prepcontext.deck_text(request["deck"])]
+        # PB-24 (SEC-01): the deck's lines are Pacenote's (who presents, timing); the deck and the documents are data
+        parts = [request.get("deck_lines") or "", "## The deck\n" + UT.fence("The deck (slide texts)", prepcontext.deck_text(request["deck"]))]
         docs = [m["path"] for m in self.manifest if m.get("kind") == "file"]
         if not docs:      # a folder only: its speech or talk documents that made it into the pack
             docs = [m["path"] for m in self.manifest if m.get("kind") == "folder_file" and m.get("status") in ("full", "compressed")
@@ -91,7 +94,7 @@ class Preparation:
         for d in docs:
             text, _ = prepcontext.compress(prepcontext.read_text(d), max(4000, room // max(1, len(docs))), d)
             label = "## Speech document (written for this deck, the PM's words per slide): " if d == sd else "## Speech document: "
-            parts.append(label + d + "\n" + text)
+            parts.append(label + UT.label(d) + "\n" + UT.fence(os.path.basename(d), text))
         return "\n\n".join(parts) + "\n\n## The brief\n" + brief
 
     def slides(self, brief, pack):

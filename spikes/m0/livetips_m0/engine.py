@@ -13,11 +13,13 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 import jsonschema
 
 from . import call_layout
+from . import call_language
+from . import say_lang
 from . import usage
 from . import codriver
 from . import topic_gate
@@ -30,7 +32,7 @@ from .cost import cost_usd
 from .prompt import disabled_triggers
 from .providers import HedgedProvider
 from .signals import Detector
-from .situation import jaccard, next_situation
+from .situation import jaccard, next_situation, fresh_asks, streamed_head, _dicts_with
 from .transcript import Line, s_to_hms
 
 WORD = re.compile(r"\w+", re.UNICODE)
@@ -215,6 +217,20 @@ class JsonlWriter:
             f.write(json.dumps(obj, ensure_ascii=False, default=lambda o: str(type(o).__name__)) + "\n")
 
 
+class PhraseLangWriter(JsonlWriter):
+    """PB-106: the tips file's writer; every tip, answer and card with a phrase passes `check` (the phrase language
+    backstop) right before it is written, whichever path made it."""
+
+    def __init__(self, path: Path, check: Callable[[dict], dict]):
+        super().__init__(path)
+        self.check = check
+
+    def write(self, obj: dict) -> None:
+        if isinstance(obj, dict) and obj.get("phrase"):
+            obj = self.check(obj)
+        super().write(obj)
+
+
 # 2026-10-26 review: the engine keeps a running picture of the call (Haiku, every ~10 s) instead of
 # judging every line alone: the topic and whose it is, open asks to the PM, what the PM took on,
 # decisions, which speech points were said. The window shows it as a status line and an "On me" panel.
@@ -346,7 +362,9 @@ def not_answered(obj: Optional[dict]) -> bool:
     return (not obj) or bool(obj.get("skip")) or obj.get("answered") is False
 
 
-def no_ready_answer(kind: str, uk: bool, searching: bool = True, playbook: bool = False) -> dict:
+def no_ready_answer(kind: str, uk: bool, searching: bool = True, playbook: bool = False,
+                    say_uk: Optional[bool] = None) -> dict:
+    """The card when the model has no answer: the gist in the tips language, the phrase in the call's (PB-106)."""
     gist = ("🆘 " if kind == "sos" else "") + ("Готової відповіді немає, шукаю в папці проєкту" if uk else
                                                    "No ready answer, searching the project folder")
     if searching and playbook:   # PB-118 r1: the playbook holds nothing for it, the project folder is searched next
@@ -357,7 +375,8 @@ def no_ready_answer(kind: str, uk: bool, searching: bool = True, playbook: bool 
         if playbook:     # PB-118 (SX9): the Company playbook was searched too and holds nothing for it
             gist = ("🆘 " if kind == "sos" else "") + ("Немає підтвердження ні в брифі, ні в плейбуці компанії" if uk else
                                                            "No evidence in the brief or the company playbook")
-    phrase = ("Дайте мені хвилину, я перевірю і скажу точно." if uk else "Give me a minute, I will check and tell you exactly.")
+    phrase = ("Дайте мені хвилину, я перевірю і скажу точно." if (uk if say_uk is None else say_uk)
+              else "Give me a minute, I will check and tell you exactly.")
     return {"gist": gist, "phrase": phrase, "level": "info", "topic": kind}
 
 
@@ -501,6 +520,31 @@ def _on_topic(key: set, words: set) -> bool:
     return False
 
 
+def help_now_hold(question: str, lang: str, rule: Optional[dict]) -> Optional[Tuple[str, str]]:
+    """PB-176 (rules/diet.yaml > help_now_hold): the holding line HELP NOW shows at once while the model answers, as
+    (kind, line), or None (no line in this language, or no rule). question is the other side's open question ("" when
+    there is none): the first kind whose pattern matches it, else "question"; no question: "other". No model call."""
+    rule = rule or {}
+    lang = str(lang or "")
+    pick = None
+    if question.strip():
+        # the last sentence, its leading fillers off, so "^when" means a question that starts with "when"
+        tail = [s for s in re.split(r"(?<=[.!?])\s+", question.strip()) if s.strip()][-1]
+        fill = "|".join(re.escape(str(w)) for w in (rule.get("fillers") or []))
+        if fill:
+            tail = re.sub(r"^\W*(?:(?:{})\b[\s,]*)+".format(fill), "", tail, flags=re.I)
+        tail = tail.strip(" \t,;:-")
+        for k in rule.get("kinds") or []:
+            if any(re.search(p, tail, re.I) for p in (k.get("match") or [])):
+                pick = (str(k.get("name") or "question"), k)
+                break
+        pick = pick or ("question", rule.get("question") or {})
+    else:
+        pick = ("other", rule.get("other") or {})
+    line = str(pick[1].get(lang) or "").strip()
+    return (pick[0], line) if line else None
+
+
 CYRILLIC = re.compile(r"^[а-щьюяєіїґ'ʼ’]+$")
 # PB-119 review r3: tags that name a kind of card, not its subject (rules/sales.yaml > help_now_card > generic_tags)
 CARD_GENERIC_TAGS = ("competitor", "competitors", "objection", "objections", "answer", "faq", "general", "конкурент",
@@ -600,6 +644,22 @@ def is_backchannel(text: str) -> bool:
         return False
     words = re.findall(r"[\w'ʼ’-]+", t.lower())
     return len(words) <= 1 or (len(words) <= 4 and all(w in BACKCHANNEL for w in words))
+
+
+def question_said(text: str, limit: int = 100) -> str:
+    """PB-169 r1: the question in a line as it was said, for a quote on a card: from the first sentence with "?" to
+    the last one ("... реліз експорту? Так?" keeps the question, not only the tag), the whole line when none has one.
+    Over `limit` the end is kept from a word boundary with a leading "…", so the "?" is never cut off (a long
+    preamble goes instead)."""
+    t = re.sub(r"\s+", " ", text or "").strip()
+    parts = re.split(r"(?<=[.!?…])\s+", t)
+    asked = [n for n, s in enumerate(parts) if "?" in s]
+    s = " ".join(parts[asked[0]:asked[-1] + 1]) if asked else t
+    if len(s) <= limit:
+        return s
+    tail = s[-(limit - 1):]
+    cut = tail.find(" ")
+    return "…" + (tail[cut + 1:] if 0 <= cut < len(tail) - 1 else tail)
 
 
 def last_question_and_answer(hist: List[Line]):
@@ -712,10 +772,10 @@ def find_event(text: str, snips: List[dict]) -> str:
             "otherwise gist = 'Nothing found in the project folder'.")
 
 
-def find_item(obj: dict, srcs: List[str], text: str, src: str, done: float) -> dict:
+def find_item(obj: dict, srcs: List[str], text: str, src: str, done: float, uk: bool = False) -> dict:
     note = obj.get("note") or ""
     if srcs and not note:
-        note = "Sources: " + ", ".join(srcs[:4])
+        note = ("Джерела: " if uk else "Sources: ") + ", ".join(srcs[:4])     # PB-106 r3: in the tips language
     item = {"schema_version": 1, "engine": "app", "t": s_to_hms(done), "src": src, "kind": "answer",
             "level": obj.get("level", "info"), "gist": "🔎 " + str(obj.get("gist", "")).lstrip("🔎 "),
             "phrase": obj.get("phrase", ""), "items": obj.get("items", []), "note": note, "at": s_to_hms(done),
@@ -723,9 +783,11 @@ def find_item(obj: dict, srcs: List[str], text: str, src: str, done: float) -> d
     return {k: v for k, v in item.items() if v not in ("", [], None)}
 
 
-def ask_span(line: Line, a: dict, now: float) -> dict:
+def ask_span(line: Line, a: dict, now: float, perf: Optional[dict] = None) -> dict:
+    """perf (PB-174): the call picture's stage times (sit_start, sit_asks_at, sit_early), so a replay splits an ask's
+    lag into the wait for the picture, the picture's own model call and the tip (latency_audit asks)."""
     return {"line_id": line.line_id, "src": line.t, "speaker": line.speaker, "seg_end": line.seg_end,
-            "written": line.written, "available_at": now, "route": "situation",
+            "written": line.written, "available_at": now, "route": "situation", **(perf or {}),
             "event": "Open {} to the PM from {}: {}. Give the PM the answer or the next step: gist = what is asked, "
                      "phrase = a ready sentence, items = 1-2 facts from the brief, fact book or call. Skip if the PM "
                      "already answered.".format(a.get("type", "question"), a.get("who", "someone"), a.get("what", "")),
@@ -956,12 +1018,14 @@ class Engine:
         self.pool = ThreadPoolExecutor(max_workers=cfg.get("max_parallel_calls", 4))
         self.futures = []
         self.tips: List[dict] = []
+        self._hold_open: set = set()              # PB-176: uids of HELP NOW holding lines no answer has replaced yet
         self.last_nonred_emit: Optional[float] = None
         self.last_classify_at: Optional[float] = None
         self.classify_busy = False
         self.classify_pending: Optional[Line] = None
         self.tipped_lines = set()
-        self.out_tips = JsonlWriter(Path(cfg["tips_out"]) if cfg.get("tips_out") else call_layout.sidecar(out_dir / stem, ".app.tips.jsonl"))
+        self.out_tips = PhraseLangWriter(Path(cfg["tips_out"]) if cfg.get("tips_out") else
+                                         call_layout.sidecar(out_dir / stem, ".app.tips.jsonl"), self._phrase_backstop)
         self.out_llm = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.llm.jsonl"))
         self.out_timing = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.timing.jsonl"))
         self.tip_validator = jsonschema.Draft202012Validator(rules.model_tip_schema)
@@ -1005,10 +1069,15 @@ class Engine:
         self.sit_busy = False
         self.sit_pending = False
         self.sit_last_at: Optional[float] = None
+        self.sit_paced_at: Optional[float] = None    # PB-174: the last round that restarted the interval
+        self.sit_pending_paced = False               # PB-174: a line due on the interval waits for the running round
         self.sit_last_line = -1
         self.sit_interval = cfg.get("situation_interval_s", 10)
         self.sit_enabled = cfg.get("situation", True) and bool(self.models.get("classify"))
         self.sit_asks_tipped = set()
+        self.sit_heads: Dict[int, tuple] = {}    # PB-174: last new line id -> (revision, streamed head) until it is in
+        self.sit_on_text = None                  # PB-174: the running picture round's stream callback
+        self.sit_waiting: Optional[bool] = None  # PB-174: a line not yet due waits for tick() (True: a strong one)
         self.mute_spans: List[list] = []         # PB-104: [[start, end or None], ...] HH:MM:SS, the PM's mic muted in Pacenote
         self.speech_items: List[str] = []
         self.speech_item: Optional[dict] = None
@@ -1131,9 +1200,212 @@ class Engine:
         return self._agree_client
 
     def _reply_lang(self, line: Line) -> str:
-        """The language of a phrase to say: the call's output language when set, else the line's own language."""
-        lang = str(self.cfg.get("output_language") or self.meta().get("output_language") or line.lang or "").lower()
-        return "uk" if lang.startswith("uk") else "en"
+        """The language of a phrase to say, as the agreement card takes it: "uk" or "en"."""
+        return "uk" if self._say_lang(line) == "uk" else "en"
+
+    # ---------- PB-106: the phrase to say is in the call's output language ----------
+    def _explicit_lang(self) -> Optional[str]:
+        """The PM's Output language choice for this call: the outlang sidecar, the config, the call's meta."""
+        side = None
+        if self.cfg.get("call_file"):
+            try:
+                side = call_language.read_sidecar(self.cfg["call_file"])["output_language"]
+            except Exception:  # noqa: BLE001  (an unreadable sidecar is no choice)
+                side = None
+        for c in (side, self.cfg.get("output_language"), self.meta().get("output_language")):
+            if call_language.normalize(c):
+                return call_language.normalize(c)
+        return None
+
+    def _theirs(self, line: Optional[Line]) -> Optional[str]:
+        """The language of a line of the other side (not the PM, not a teammate), else None."""
+        if line is None or line.speaker == "me" or self.speakers.side(line) == "team":
+            return None
+        return call_language.normalize(line.lang)
+
+    def _recent_lang(self) -> Optional[str]:
+        """The language most of the last 20 lines were spoken in (a tie: the newest)."""
+        recent = [c for c in (call_language.normalize(h.lang) for h in list(getattr(self, "history", [])[-20:])) if c]
+        if not recent:
+            return None
+        last = {c: i for i, c in enumerate(recent)}
+        return max(last, key=lambda c: (recent.count(c), last[c]))
+
+    def _say_lang(self, line: Optional[Line] = None) -> str:
+        """The language of a phrase said to the other side (two letters): the PM's Output language choice for this
+        call, else the language the other side spoke on the trigger line or last (the language of the moment), else
+        the language of most of the last 20 lines, else the first language of Start call, else en. Never the tips or
+        interface language."""
+        langs = list(self.meta().get("langs") or [])
+        return (self._explicit_lang() or self._theirs(line) or self._theirs(self._last_theirs()) or self._recent_lang()
+                or call_language.normalize(line.lang if line else None)
+                or (call_language.normalize(langs[0]) if langs else None) or call_language.DEFAULT)
+
+    def _say_ok(self, phrase: str, line: Optional[Line] = None) -> bool:
+        """A phrase fits the one language `_say_lang` names for its line (the PM's choice first); no second language
+        is accepted, not even right after a switch (fix round 1: a Ukrainian phrase passed at the switch moment)."""
+        return not say_lang.wrong_language(phrase, self._say_lang(line))
+
+    def _line_at(self, src) -> Optional[Line]:
+        """The transcript line a card was made for (its "src"), so a card in flight is judged by its own moment."""
+        if not src:
+            return None
+        for h in reversed(list(getattr(self, "history", []))):
+            if h.t == src:
+                return h
+        return None
+
+    def _last_theirs(self) -> Optional[Line]:
+        for h in reversed(list(getattr(self, "history", [])[-20:])):
+            if self._theirs(h):
+                return h
+        return None
+
+    def _tips_code(self) -> str:
+        return "uk" if self._ui_uk() else "en"
+
+    def _lang_spec(self) -> str:
+        """The language words for a lookup's prompt: the tips language, and the phrase's own when it differs."""
+        tips = call_language.language_name(self._tips_code())
+        say = call_language.language_name(self._say_lang())
+        return tips if say == tips else "{} (the phrase, said aloud to the other side: {})".format(tips, say)
+
+    def _phrase_backstop(self, obj: dict) -> dict:
+        """The last check before a card is written: a phrase in the other script than the call's output language
+        is never shown, the card goes on without it. The PM's own speech card and a phrase labelled for a teammate
+        ("→ Emily: ...") are left as they are. Logged to the timing file."""
+        phrase = obj.get("phrase")
+        if obj.get("kind") == "speech" or not isinstance(phrase, str) or phrase.startswith(say_lang.TEAM_MARK):
+            return obj
+        line = self._line_at(obj.get("src")) or self._last_theirs()
+        if self._say_ok(phrase, line):
+            return obj
+        want = self._say_lang(line)
+        obj.pop("phrase", None)        # fix round 2: in place, so the card kept in self.tips loses it too
+        self.out_timing.write({"outcome": "phrase_wrong_language", "uid": obj.get("uid"), "src": obj.get("src"),
+                               "kind": obj.get("kind"), "want": want, "emit_at": self.clock()})
+        return obj
+
+    def _helper_tips(self) -> Optional[str]:
+        """The tips language the helper text check uses: uk or en (the window's two); any other: no check."""
+        code = call_language.normalize(self.cfg.get("tips_lang") or self.meta().get("tips_lang") or "uk")
+        return code if code in ("uk", "en") else None
+
+    @staticmethod
+    def _strip_label(obj: dict) -> None:
+        """A "→ Name:" label the model wrote goes: only the engine labels a phrase to a teammate."""
+        ph = obj.get("phrase")
+        if isinstance(ph, str) and ph.startswith(say_lang.TEAM_MARK.strip()):
+            obj["phrase"] = re.sub(r"^→\s*(?:[^:\n]{1,40}:\s*)?", "", ph)
+
+    def _helper_lang(self, obj: dict, keep: bool, line: Optional[Line] = None, q: str = "",
+                     phrase_ok: Optional[bool] = None, strip: bool = True, items: bool = False) -> Optional[str]:
+        """The model's helper text before it is shown (PB-106 acceptance 2): gist, detail and note in the tips
+        language, never wholly in the other one, never two in one line. A detail or note that fails goes (the card
+        stays). A gist that fails: `keep` False, the caller drops the card; `keep` True (a red card, a question to
+        the PM, an answer the PM asked for) the engine writes the gist itself in the tips language: the question
+        quoted, else a pointer to what is left below (the phrase only if it passes the phrase check, `phrase_ok`).
+        Returns "mixed" or "other" when the gist failed, else None. `strip` False: the label is the engine's own."""
+        if strip:
+            self._strip_label(obj)
+        tips = self._helper_tips()
+        if not tips:
+            return None
+        for k in ("detail", "why", "note"):
+            if isinstance(obj.get(k), str) and say_lang.off_line(obj[k], tips):
+                obj.pop(k)
+        if items and isinstance(obj.get("items"), list):
+            # PB-169: on an answer card a bullet wholly in the other language goes (the card stays); a bullet with
+            # English terms stays, and other card kinds keep their bullets as before (r1)
+            obj["items"] = [i for i in obj["items"] if not say_lang.other_bullet(point_text(i), tips)]
+        gist = str(obj.get("gist") or "")
+        off = say_lang.off_line(gist, tips)
+        if off and keep:
+            if phrase_ok is None:
+                ph = str(obj.get("phrase") or "").strip()
+                phrase_ok = bool(ph) and self._say_ok(ph, line or self._last_theirs())
+            obj["gist"] = self._own_gist(gist, line, q, phrase_ok, bool(obj.get("items") or tip_detail(obj)))
+        return off
+
+    @staticmethod
+    def _as_said(q: str, line: Optional[Line]) -> str:
+        """PB-169: a question quoted on a card is what was said: when the model translated it (the line is in another
+        script than the quote), the line's own words are quoted instead."""
+        if line is None or not (line.text or "").strip() or not call_language.normalize(line.lang):
+            return q
+        return question_said(line.text) if say_lang.wrong_language(q, line.lang) else q
+
+    _ASKS_QUOTE = re.compile(r"\b(asks|is asking|питає|запитує)(\s*[:,]?\s*)([«“\"])(.+?)([»”\"])", re.I)
+
+    def _requote(self, obj: dict, line: Optional[Line]) -> None:
+        """PB-169: the question after "asks" in a gist ("🟠 Mike asks: «...»") is quoted as it was said, and the word
+        "asks" is in the tips language. Only that quote: a quoted source title or term stays as the model wrote it."""
+        gist = obj.get("gist")
+        if not isinstance(gist, str):
+            return
+        word = {"uk": "питає", "en": "asks"}.get(self._helper_tips() or "")
+
+        def fix(m):
+            q = self._as_said(m.group(4), line) if line is not None else m.group(4)
+            return (word or m.group(1)) + m.group(2) + m.group(3) + q + m.group(5)
+        obj["gist"] = self._ASKS_QUOTE.sub(fix, gist, count=1)
+
+    def _own_gist(self, gist: str, line: Optional[Line], q: str, phrase: bool, facts: bool) -> str:
+        """The engine's gist in the tips language for a card whose gist failed the language check: the model's
+        leading mark ("🆘 ", "🔎 ") kept, then who asks what (quoted, in the language it was said in) or a pointer
+        to what is left below, or that the answer came in the wrong language."""
+        uk = self._ui_uk()
+        lead = re.match(r"^[^\w«“\"]*", gist).group(0)
+        said = re.sub(r"[«»“”\"]", "", (q or (line.text if line else "") or "").strip())[:120]
+        if said and line is not None and not q:
+            who = self.speakers.who(line) or line.label
+            body = ("{} питає: «{}»" if uk else "{} asks: “{}”").format(who, said)
+        elif said:
+            body = ("Питання: «{}»" if uk else "Question: “{}”").format(said)
+        elif phrase:
+            body = "Готова фраза нижче" if uk else "Ready phrase below"
+        elif facts:
+            body = "Факти нижче" if uk else "Facts below"
+        else:
+            body = ("Відповідь прийшла не тією мовою, спробуй ще раз" if uk
+                    else "The answer came in the wrong language, try again")
+        return lead + body
+
+    def _tip_lang(self, run: "TipRun") -> Optional[str]:
+        """A tip's language before it is shown: a phrase in the wrong language goes (to a teammate of our side who
+        spoke the tips language it stays, labelled with the name); then a gist wholly in the other language or mixing
+        two stops the tip, or on a red card and a question to the PM is written by the engine instead. A red card
+        with nothing left under such a gist (no phrase, facts or detail) is not shown."""
+        obj = run.obj
+        self._strip_label(obj)
+        phrase = obj.get("phrase")
+        if isinstance(phrase, str) and phrase.strip():
+            want = self._say_lang(run.line)
+            if not self._say_ok(phrase, run.line):
+                # fix round 2: only a teammate who spoke the tips language on this line gets a phrase in it; a
+                # teammate speaking the call's language gets no label (the phrase goes, as for the other side)
+                if (run.line.speaker != "me" and self.speakers.side(run.line) == "team"
+                        and call_language.normalize(run.line.lang) == self._tips_code()
+                        and not say_lang.wrong_language(phrase, self._tips_code())):
+                    who = self.speakers.who(run.line) or run.line.label
+                    obj["phrase"] = "{}{}: {}".format(say_lang.TEAM_MARK, who, phrase)
+                else:
+                    obj.pop("phrase", None)
+                    run.span["phrase_lang"] = {"dropped": True, "want": want}
+        question = run.trigger == "direct_question"
+        answer = run.trigger == "question_any" or obj.get("trigger") == "question_any"
+        if answer:
+            self._requote(obj, run.line)
+        keep = obj.get("level") == "red" or question
+        off = self._helper_lang(obj, keep, run.line if question else None,
+                                phrase_ok=bool(str(obj.get("phrase") or "").strip()), strip=False,
+                                items=answer or question)
+        if off:
+            run.span["gist_lang"] = off + ("_rewritten" if keep else "")
+            if keep and not question and not (obj.get("phrase") or obj.get("items") or tip_detail(obj)):
+                return "gist_language"
+            return None if keep else "gist_language"
+        return None
 
     def _agreement_card(self, line: Line, now: float) -> None:
         """PB-149: the other side holds us to an agreement or a date and the register says otherwise (a condition, a
@@ -1264,6 +1536,8 @@ class Engine:
         now = self.clock()
         with self.lock:
             self.history.append(line)
+        if hasattr(self.prompt, "say_lang"):      # PB-106: the tip prompt names the phrase language of this moment
+            self.prompt.say_lang = call_language.language_name(self._say_lang(line))
         if line.speaker == "me" or self.speakers.side(line) == "team":
             with self.lock:                   # PB-105: the PM or a teammate answered aloud: no follow-up cards
                 self.topic_gate.cover(line.text, now, teammate=line.speaker != "me")
@@ -1370,9 +1644,9 @@ class Engine:
         _, tail = self._windows(line)
         return ["[{}] {}: {}".format(h.t, self.speakers.who(h), h.text) for h in tail][-60:]
 
-    def _state(self) -> dict:
+    def _state(self, sit_head: Optional[dict] = None) -> dict:
         """tips_given carries the numbers already shown (review 2026-10-23: "63 h" was shown three times
-        because the state held only gists)."""
+        because the state held only gists). sit_head (PB-174): the streamed picture of an early ask tip."""
         with self.lock:
             recent = [t for t in self.tips if not t.get("partial")][-10:]
         given = []
@@ -1383,7 +1657,7 @@ class Engine:
         rated = [r for r in getattr(self, "tip_ratings", {}).values() if r["verdict"] != "used"][-8:]
         if rated:                    # 0.9.4 (rules/learning.yaml > tip_rating): the PM's ratings in this call
             st["pm_ratings"] = [{k: v for k, v in r.items() if v} for r in rated]
-        sit = self.situation
+        sit = sit_head or self.situation
         if sit:
             st["situation"] = {"topic": sit.get("topic", ""), "owner": sit.get("owner", ""), "mine": sit.get("mine"),
                                "open_asks_to_pm": [a.get("what", "") for a in sit.get("asks") or [] if not a.get("unheard")][:4]}   # PB-104
@@ -1522,7 +1796,8 @@ class Engine:
     def _call(self, role: str, line: Line, event: str, on_text=None, provider=None, model=None):
         if role == "tip" and meeting_role(self.meta()) == "interviewer":
             event += INTERVIEWER_ROLE_NOTE
-        user = self.prompt.user(role, event, self._tail(line), self._state(), self._earlier(line))
+        user = self.prompt.user(role, event, self._tail(line), self._state(self._sit_head(line) if role == "tip" else None),
+                                self._earlier(line))
         max_tokens = self.cfg.get("max_tokens", {}).get(role, 60 if role == "classify" else 300)
         extra = (self.cfg.get("request_extra") or {}).get(role)
         # 2026-11-06 (owner): a typed question goes to the preparation's model (provider + model given)
@@ -1715,7 +1990,11 @@ class Engine:
         hold = self._early_hold(run)
         if hold == "wait":
             return                             # classify still running: the gist waits for its verdict
-        if hold or self._moved_on(run, part) or not self._early_admit(run, part, now):
+        # PB-106: a gist in the wrong language never shows early; checked before admission, so an early card that is
+        # not shown never counts against the full one (it would hold it as a repeat)
+        tips = self._helper_tips()
+        off = bool(tips) and say_lang.off_line(str(part.get("gist") or ""), tips)
+        if hold or off or self._moved_on(run, part) or not self._early_admit(run, part, now):
             run.shown = None                   # decided: wait for the full tip, no early card
             return
         self._show_early(run, part, now)
@@ -1841,7 +2120,8 @@ class Engine:
             if run.trigger == "topic_primer":
                 obj["gist"] = codriver.primer_gist(obj.get("gist"))     # Z3: 📌, never 🟢
         run.obj = obj
-        for step in (self._tip_blocked, self._tip_vetoed, self._tip_stale, self._tip_unseen_number, self._tip_brief,
+        for step in (self._tip_blocked, self._tip_vetoed, self._tip_stale, self._tip_unseen_number, self._tip_lang,
+                     self._tip_brief,
                      self._tip_aip_repeat, self._tip_diet):
             outcome = step(run)
             if outcome:
@@ -2152,7 +2432,7 @@ class Engine:
 
     # ---------- meeting concept and live mode ----------
     def meta(self) -> dict:
-        return getattr(self.prompt, "meta", None) or {}
+        return getattr(getattr(self, "prompt", None), "meta", None) or {}
 
     def set_meeting(self, change: dict) -> bool:
         """call_type / audience / hiring_role changed in the window's menu (status.json). Every meeting
@@ -2408,7 +2688,57 @@ class Engine:
                             **({"card_error": span["card_error"]} if "card_error" in span else {}))
         if self._budget_stops():
             return
+        if kind == "sos" and shown is None and self._hold_line(span, line, uid):
+            # PB-176: the answer takes the holding line's place; if none ever does, the line is taken back
+            self.futures.append(self.pool.submit(self._run_held, kind, text, line, span, uid))
+            return
         self.futures.append(self.pool.submit(self._run_request, kind, text, line, span))
+
+    def _hold_line(self, span: dict, line: Line, uid: str) -> bool:
+        """PB-176 (rules/diet.yaml > help_now_hold): HELP NOW with no card waits 2-3 s for the model; a holding line
+        that fits the open question shows at once, in the call language, as its own kind "hold" (never a tip or an
+        answer: no gist, no level, not in self.tips, so the topic gate, the report and the latency numbers never see
+        it). The answer written later under the same uid replaces it in the window. True when the line was written."""
+        rule = (getattr(getattr(self, "rules", None), "diet", None) or {}).get("help_now_hold") or {}
+        if not rule or rule.get("enabled") is False:
+            return False
+        if meeting_role(self.meta()) in ("observer", "coach") or getattr(getattr(self, "sales", None), "observed", False):
+            return False                       # the PM is not the one who answers the other side: nothing to say
+        last = getattr(self, "_sos_answer_s", None)
+        if last is not None and last < float(rule.get("skip_under_s", 1.0)):
+            # the answers of this call come in under a second: the answer is there before a line would help
+            span["hold_skipped"] = "fast"
+            return False
+        try:
+            lang = self._say_lang(line)
+            pick = help_now_hold(self._card_question(), lang, rule)
+            if not pick:
+                return False
+            now = self.clock()
+            item = {"schema_version": 1, "engine": "app", "kind": "hold", "uid": uid, "t": s_to_hms(now),
+                    "at": s_to_hms(now), "src": span["src"], "phrase": pick[1], "hold": pick[0], "lang": lang}
+            self.guard_phrase(item, {})        # PB-107: a line the brief rules out is not shown
+            if not str(item.get("phrase") or "").strip():
+                return False
+            with self.lock:
+                self._hold_open.add(uid)
+            self.out_tips.write(item)
+            span.update({"hold_uid": uid, "hold": pick[0], "hold_at": self.clock()})
+            return True
+        except Exception as e:  # noqa: BLE001  HELP NOW never fails for its holding line; the model answers as before
+            span["hold_error"] = type(e).__name__
+            return uid in self._hold_open
+
+    def _run_held(self, kind: str, text: str, line: Line, span: dict, uid: str) -> None:
+        """PB-176: the request behind a holding line. Whatever happens in it, the line never stays on screen alone."""
+        try:
+            self._run_request(kind, text, line, span)
+        finally:
+            with self.lock:
+                left = uid in self._hold_open
+                self._hold_open.discard(uid)
+            if left:
+                self._retract(uid)
 
     def _card_pick(self) -> Optional[tuple]:
         """PB-119 (SX10, rules/sales.yaml > help_now_card): the prepared answer card HELP NOW shows at once in sales
@@ -2832,11 +3162,21 @@ class Engine:
         done = self.clock()
         obj = first_json(c.text) if not c.error else None
         if not obj or obj.get("skip"):
-            obj = {"gist": "Nothing found in the project folder" if not c.error else "Search failed: " + c.error[:80]}
-        if not snips or "Nothing found" in str(obj.get("gist", "")):
+            obj = {"gist": "Search failed: " + c.error[:80]} if c.error else {}
+        # PB-106 r3: "nothing found" is decided here, and the engine's own gist is in the tips language (before: the
+        # English line on a Ukrainian window was rewritten into a quote of the question, the PM never saw "nothing found")
+        none = not c.error and (not obj or "Nothing found" in str(obj.get("gist", "")))
+        uk = self._ui_uk()
+        if none and (uk or not obj.get("gist")):     # an English window keeps the model's own words
+            obj["gist"] = "Нічого не знайдено в папці проєкту" if uk else "Nothing found in the project folder"
+        elif c.error and uk:
+            obj["gist"] = "Пошук не вдався, спробуй ще раз"       # the error itself stays in the timing row
+        if not snips or none:
             self._start_deep(text, "ask")
-        item = find_item(obj, unique_sources(snips), text, span["src"], done)
+        self._helper_lang(obj, True, q=text)                            # PB-106: the PM's own search
+        item = find_item(obj, unique_sources(snips), text, span["src"], done, uk=uk)
         self.guard_phrase(item, span)          # PB-107: the PM's own search keeps its card, a breaking sentence goes
+        self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
         with self.lock:
             self.tips.append(item)
         self.out_tips.write(item)
@@ -2937,11 +3277,16 @@ class Engine:
                 self.out_timing.write(span)
                 return
         obj = self._request_answer(c, kind, text, line)
+        self._helper_lang(obj, True, q=text if kind == "ask" else "", items=True)     # PB-106: the PM asked, never dropped
         item = request_item(obj, kind, text, span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
+        hold_uid = span.get("hold_uid") if kind == "sos" and not card_uid else None
         if card_uid:                 # PB-119 r6: the answer takes the card's place in the window, marked "updated"
             item.update({"uid": card_uid, "updated": True})
+        elif hold_uid:               # PB-176: the answer takes the holding line's place (no "updated": it was no answer)
+            item["uid"] = hold_uid
         said = bool(str(item.get("phrase") or "").strip())
         self.guard_phrase(item, span)          # PB-107: never held, only the sentence that breaks the brief goes
+        self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
         if card_uid and said and not str(item.get("phrase") or "").strip():
             # merge with PB-107: the guard cut the model's whole answer; the prepared card stays, no empty "updated"
             span.update({"outcome": "card_kept", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
@@ -2971,12 +3316,17 @@ class Engine:
                 gone = self._topic_supersede(item, text or self._open_question(line), done)
         self.out_tips.write(item)
         written = self.clock()
+        if hold_uid:
+            with self.lock:
+                self._hold_open.discard(hold_uid)
         for uid in gone:
-            if uid != card_uid:      # never the card this answer just replaced
+            if uid not in (card_uid, hold_uid):      # never the card or the holding line this answer just replaced
                 self._retract(uid)
         span.update({"outcome": "emitted", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
         if kind == "sos":            # PB-119 (SX10): the answer's first text in the tips file, for latency_audit
             span.update({"route": span.get("route") or "model", "first_text_at": written})
+            if span["route"] == "model":     # PB-176: how fast the model answers HELP NOW on this call (skip_under_s)
+                self._sos_answer_s = written - float(span.get("available_at", written))
         self.out_timing.write(span)
 
     def wrap_event(self) -> str:
@@ -3001,9 +3351,11 @@ class Engine:
         obj = first_json(c.text) if not c.error else None
         if not obj or obj.get("skip") or not obj.get("gist"):
             return
+        self._helper_lang(obj, True)                                    # PB-106: a red wrap card
         item = request_item(obj, "wrap", "", span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         item.update(kind="tip", level="red", trigger="timer_checkpoint", uid="wrap" + span["src"].replace(":", ""))
         self.guard_phrase(item, span)          # PB-107: the open items stay, a sentence that breaks the brief goes
+        self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
         with self.lock:
             self.tips.append(item)
         self.out_tips.write(item)
@@ -3064,6 +3416,7 @@ class Engine:
         if not obj or obj.get("skip"):
             from . import company
             obj = no_ready_answer(kind, uk, self.cfg.get("deep_lookup", True) and self._lookup_ok(),
+                                  say_uk=self._say_lang(line) == "uk",
                                   playbook=bool(company.playbook_dir(self.cfg)) and not c.error)
         # 2026-11-10 (owner, MinuteDesk KT #2): the model decides whether the project must be searched and for what
         # ("search"), from the moment and the PM's intent; no rule on the PM's words. Answered but with a search: the
@@ -3139,6 +3492,8 @@ class Engine:
         if not codriver.looks_like_question(q):       # Z3 (2026-11-14): never a heard card for a statement
             span["heard"] = "not_question"
             return
+        q = self._as_said(q, line)                    # PB-169: the question as it was said, not a translation of it
+        obj = dict(obj, heard=q)
         asked = line.text if line is not None else q
         uid = "h{}-{}".format(span.get("line_id", 0), int(now * 1000) % 1000000)
         ours = line is not None and self.speakers.side(line) == "team"
@@ -3225,7 +3580,7 @@ class Engine:
         from . import deep
         uk = self._ui_uk()
         t0 = self.clock()
-        lang = "Ukrainian" if uk else "English"
+        lang = self._lang_spec()                  # PB-106: the phrase in the call's output language
         try:
             res = None
             agent = self._call_agent()       # 0.9.6 (owner): one agent session for the call, behind a flag
@@ -3278,10 +3633,16 @@ class Engine:
         self.out_llm.write(row)
         if kind == "quiet" and (res.get("error") or res.get("skipped") or res.get("answered") is not True):
             return                            # a search the model asked for on its own: "not found" stays silent
+        if not res.get("error"):
+            self._helper_lang(res, True, q=question.split(" | ")[0], items=True)    # PB-106: the model's text, not the engine's
         body = deep_item(res, uk)
         if kind == "heard":                   # 0.10.0 co-driver: the heard card gets its answer, found or not
             if res.get("error") or res.get("answered") is not True:
-                body = dict(body, **codriver.not_found_card({} if res.get("error") else res, uk))
+                # PB-106 r2: the bridge phrase in the call's language; a model phrase in the wrong one gives way to it
+                base = {} if res.get("error") else dict(res)
+                if base.get("phrase") and not self._say_ok(str(base["phrase"]), self._last_theirs()):
+                    base.pop("phrase")
+                body = dict(body, **codriver.not_found_card(base, uk, say_uk=self._say_lang(self._last_theirs()) == "uk"))
             body["trigger"] = "heard_answer"
             with self.lock:           # the answer takes the heard card's place in the window (same uid)
                 uid, who = self.__dict__.get("cd_heard_uid", {}).pop(question, ("", ""))
@@ -3290,6 +3651,7 @@ class Engine:
         out = {"schema_version": 1, "engine": "app", "t": s_to_hms(done), "src": s_to_hms(t0), "kind": "answer",
                "q": question.split(" | ")[0], "at": s_to_hms(done), **body}
         out = {k: v for k, v in out.items() if v not in ("", [], None)}
+        self._phrase_backstop(out)             # PB-106 r2: at the source, before tips, ask log and gate read it
         # PB-105: auto, a search the engine started for a question to the PM, is gated like its own searches; the
         # search a typed question asked for answers the PM (never held, review round 10)
         if self._answer_held(out, question, "auto_ask" if auto else ("ask" if typed else kind), done):
@@ -3408,7 +3770,7 @@ class Engine:
         uk = self._ui_uk()
         t0 = self.clock()
         try:
-            res = agent.ask(question, tail, "Ukrainian" if uk else "English", background=True, who=who)
+            res = agent.ask(question, tail, self._lang_spec(), background=True, who=who)
         except Exception as e:  # noqa: BLE001
             res = {"error": "the call agent failed: " + type(e).__name__, "cost_usd": 0.0}
         if self.budget and res.get("cost_usd"):
@@ -3420,9 +3782,15 @@ class Engine:
         # Quiet: a card only when the sources hold the answer (no "not found" noise during the call).
         if res.get("error") or res.get("skipped") or res.get("answered") is not True:
             return
+        off = self._helper_lang(res, False, items=True)     # PB-106: a card nobody asked for, in the wrong language: not shown
+        if off:
+            self.out_timing.write({"outcome": "gist_language", "kind": "answer", "gist_lang": off, "q": question[:200],
+                                   "emit_at": done})
+            return
         out = {"schema_version": 1, "engine": "app", "t": s_to_hms(done), "src": s_to_hms(t0), "kind": "answer",
                "q": question, "who": who, "at": s_to_hms(done), "auto": True, **deep_item(res, uk)}
         out = {k: v for k, v in out.items() if v not in ("", [], None)}
+        self._phrase_backstop(out)             # PB-106 r2: at the source, before tips and the gate read it
         if self._answer_held(out, question, "proactive", done):
             return
         with self.lock:
@@ -3480,8 +3848,12 @@ class Engine:
         return True
 
     def _log_ask(self, question: str, answer: dict) -> None:
-        """Earlier asks go into the next ask's prompt ("more detail", "and the other one")."""
-        self.ask_log.append({"q": question, "a": (str(answer.get("gist", "")) + " " + str(answer.get("phrase", "")))[:200]})
+        """Earlier asks go into the next ask's prompt ("more detail", "and the other one"). PB-106 r2: a phrase in
+        the wrong language was never shown, so it is not remembered either."""
+        phrase = str(answer.get("phrase", ""))
+        if phrase and not phrase.startswith(say_lang.TEAM_MARK) and not self._say_ok(phrase, self._last_theirs()):
+            phrase = ""
+        self.ask_log.append({"q": question, "a": (str(answer.get("gist", "")) + " " + phrase)[:200]})
 
     # ---------- situation tracker (2026-10-26) ----------
     def _maybe_situation(self, line: Line, sig, now: float) -> None:
@@ -3491,16 +3863,57 @@ class Engine:
         if line.text.strip().lower().strip(".,! …") in {"mhm", "mm-hmm", "uh-huh", "угу", "мгм", "ага"}:
             return
         strong = strong_line(line, sig)
-        since = None if self.sit_last_at is None else now - self.sit_last_at
-        if not situation_due(since, self.sit_interval, strong):
+        due, paced = self._sit_due(now, strong)
+        if not due:
+            with self.lock:                   # PB-174: tick() runs a strong one when it is due (see tick)
+                self.sit_waiting = bool(self.sit_waiting) or strong
             return
+        self._start_situation(now, paced)
+
+    def _sit_due(self, now: float, strong: bool) -> tuple:
+        """(due, paced): a picture round is due on the interval (paced), or 3 s after any round for a strong line.
+        PB-174 round 1 review: a round started early by a strong line ("Does that sound right to everyone?"), also as
+        a rerun after a busy round, no longer restarts the interval, so a weak ask said seconds after it is still due
+        on the interval instead of waiting for the next line. At most one paced round per interval plus the strong
+        ones, 3 s apart or more; never two at once (a due line during a round reruns after it)."""
+        since = None if self.sit_last_at is None else now - self.sit_last_at
+        if not self.cfg.get("situation_early_off_pace", True):      # the rule before PB-174: every round restarts it
+            return situation_due(since, self.sit_interval, strong), True
+        since_paced = None if self.sit_paced_at is None else now - self.sit_paced_at
+        if since is None or situation_due(since_paced, self.sit_interval, False):
+            return True, True
+        return situation_due(since, self.sit_interval, strong), False
+
+    def _start_situation(self, now: float, paced: bool = True) -> None:
         with self.lock:
+            self.sit_waiting = None
             if self.sit_busy:
                 self.sit_pending = True
+                self.sit_pending_paced = self.sit_pending_paced or paced
                 return
             self.sit_busy = True
             self.sit_last_at = now
+            if paced:
+                self.sit_paced_at = now
         self.futures.append(self.pool.submit(self._run_situation))
+
+    def tick(self) -> None:
+        """PB-174 (lag): called by the live loop and the replay every fraction of a second. A line that came before
+        the picture's interval was over (an ask said 8 s after the last round) used to wait for the next line said
+        after it, seconds later or never on a pause. Now a strong waiting line (a name, "you", a question) gets its
+        round as soon as it is due, 3 s after the last round, and that round does not restart the interval. A weak
+        line still waits for the next line (round 1 review: a timer that also fired on a weak line, "Okay, that makes
+        sense to me.", took the interval just before an ask said seconds later, so the ask waited for the next
+        interval: bench --dense p50 8 s to 13 s; firing only after a pause of a whole interval still cost 9 s / 16 s,
+        because a line arrives only once it is said). Same limits: never two rounds at once."""
+        if not self.sit_enabled or not self.sit_waiting or self.sit_busy or not self.cfg.get("situation_tick", True):
+            return
+        if self.paused or self._budget_stops() or self.tips_off():
+            return
+        now = self.clock()
+        due, paced = self._sit_due(now, True)
+        if due:
+            self._start_situation(now, paced)
 
     def _run_situation(self) -> None:
         try:
@@ -3513,12 +3926,15 @@ class Engine:
     def _situation_done(self) -> None:
         with self.lock:
             self.sit_busy = False
-            again = self.sit_pending
-            self.sit_pending = False
+            again, paced = self.sit_pending, self.sit_pending_paced
+            self.sit_pending = self.sit_pending_paced = False
         if again:
             with self.lock:
+                self.sit_waiting = None       # this round reads every new line, the waiting ones too
                 self.sit_busy = True
                 self.sit_last_at = self.clock()
+                if paced:                     # PB-174: a rerun for a strong line only keeps the interval running
+                    self.sit_paced_at = self.sit_last_at
             self.futures.append(self.pool.submit(self._run_situation))
 
     def _situation_round(self) -> None:
@@ -3529,37 +3945,95 @@ class Engine:
         new = [h for h in hist if h.line_id > last_done]
         if not new:
             return
-        obj = self._situation_ask([h for h in hist if h.line_id <= last_done][-12:], new)
+        perf = {"sit_start": self.clock()}
+        on_head = None
+        if self.cfg.get("situation_stream_asks", True):
+            # PB-174 (lag): the asks are the fifth key of the picture; the rest (actions, decisions, the sales blocks)
+            # streams on for seconds. An ask's answer tip starts as soon as the asks are complete in the stream.
+            on_head = functools.partial(self._early_asks, hist, new, revision, perf)
+        self.sit_on_text = on_head        # one round at a time (sit_busy); _situation_ask keeps its two arguments
+        try:
+            obj = self._situation_ask([h for h in hist if h.line_id <= last_done][-12:], new)
+        finally:
+            self.sit_on_text = None
+        perf.setdefault("sit_asks_at", self.clock())
         if revision != self.context_revision:
             return
         if not isinstance(obj, dict):
             return
         pm_words = sum(len(h.text.split()) for h in new if h.speaker == "me")
-        self._apply_situation(obj, hist, new, pm_words, revision)
+        self._apply_situation(obj, hist, new, pm_words, revision, perf)
 
-    def _apply_situation(self, obj, hist, new, pm_words, revision):
+    def _apply_situation(self, obj, hist, new, pm_words, revision, perf=None):
         # Revision check and every derived local write form one transaction. No model/network wait here.
         with self.lock:
             if revision != self.context_revision:
                 return
             sit = next_situation(obj, self.situation or {}, pm_words, new[-1].t_s, self.cfg.get("ask_ttl_s", 360))
             self._publish_situation(sit, new[-1].line_id)
+            self.sit_heads.clear()                      # the whole picture is in: tips read it, not a streamed head
             self._maybe_primer(sit, new[-1])
-            self._asks_to_tips(sit, hist)
+            self._asks_to_tips(sit, hist, dict(perf or {}, sit_early=False))
             self._agenda_from_model(obj)
             self._commitments_done(obj)
             self._risk_cards(sit)
             self._conflict_cards(obj)
 
+    def _early_asks(self, hist: List[Line], new: List[Line], revision: int, perf: dict, buf: str) -> None:
+        """PB-174 (lag): the streamed picture's asks, once complete, go to their answer tips at once, by the same rules
+        as the whole picture (_asks_to_tips: once per ask, the other side's line, not stale, not tipped); the whole
+        picture later finds them taken. The tip's state reads this head (topic, owner, mine, open asks), as it would
+        read the published picture."""
+        if "sit_asks_at" in perf:
+            return
+        try:
+            self._early_asks_now(hist, new, revision, perf, buf)
+        except Exception as e:  # noqa: BLE001  (never into the provider's stream: the whole picture still comes)
+            perf.setdefault("sit_asks_at", self.clock())
+            self.out_timing.write({"outcome": "early_asks_error", "error": repr(e)[:200], "emit_at": self.clock()})
+
+    def _early_asks_now(self, hist: List[Line], new: List[Line], revision: int, perf: dict, buf: str) -> None:
+        head = streamed_head(buf)
+        if head is None:
+            return
+        perf["sit_asks_at"] = self.clock()
+        with self.lock:
+            if revision != self.context_revision:
+                return
+            asks = fresh_asks(_dicts_with(head.get("asks"), "what", limit=6), new[-1].t_s, self.cfg.get("ask_ttl_s", 360))
+            if not asks:
+                return
+            sit = dict(self.situation or {}, asks=asks)
+            if "topic" in head:                         # the keys before the asks parsed: the head's own picture
+                sit.update(topic=str(head.get("topic") or "")[:80], owner=str(head.get("owner") or "")[:40],
+                           mine=bool(head.get("mine")))
+            self.sit_heads.clear()                      # only the newest head is read (_sit_head); a failed picture
+            self.sit_heads[new[-1].line_id] = (revision, self.mark_unheard(sit))   # leaves one, not one per round
+            self._asks_to_tips({"asks": asks}, hist, dict(perf, sit_early=True))
+
+    def _sit_head(self, line: Line) -> Optional[dict]:
+        """The streamed picture a tip on this line reads while the whole one is still coming (PB-174), else None. A
+        head of an earlier context (a correction, a new brief) is never read."""
+        with self.lock:
+            if not self.sit_heads:
+                return None
+            last = max(self.sit_heads)
+            revision, sit = self.sit_heads[last]
+            ok = revision == self.context_revision and last > self.sit_last_line and line.line_id <= last
+            return sit if ok else None
+
     def _situation_ask(self, ctx: List[Line], new: List[Line]):
-        """One model call for the picture of the call; returns its JSON (or None) and logs what it cost."""
+        """One model call for the picture of the call; returns its JSON (or None) and logs what it cost. The stream
+        goes to sit_on_text (PB-174: the round's early asks)."""
+        on_text = self.sit_on_text
         c = self._bill(self.provider.complete(model=self.models["classify"], system=[{"text": self._situation_system()}],
                                               user=self._situation_user(ctx, new),
                                               max_tokens=self.cfg.get("situation_max_tokens", 900), cache_ttl=None,
-                                              extra=(self.cfg.get("request_extra") or {}).get("classify")))
+                                              extra=(self.cfg.get("request_extra") or {}).get("classify"),
+                                              on_text=on_text))
         self.out_llm.write({"at": s_to_hms(self.clock()), "role": "situation", "model": c.model, "line_id": new[-1].line_id,
-                            "total_ms": c.ms(c.t_done), "input": c.input_tokens, "output": c.output_tokens,
-                            "usd": c.usd, "error": c.error, "route": getattr(c, "route", None),
+                            "total_ms": c.ms(c.t_done), "ttft_ms": c.ms(c.t_first_token), "input": c.input_tokens,
+                            "output": c.output_tokens, "usd": c.usd, "error": c.error, "route": getattr(c, "route", None),
                             "incomplete": c.incomplete, "text_head": None if c.error else c.text[:160]})
         return first_json(c.text) if not c.error else None
 
@@ -3673,14 +4147,14 @@ class Engine:
             hms = s_to_hms(self.clock())
             self.out_tips.write(dict(self.sales.item(), schema_version=1, engine="app", t=hms, at=hms))
 
-    def _asks_to_tips(self, sit: dict, hist: List[Line]) -> None:
+    def _asks_to_tips(self, sit: dict, hist: List[Line], perf: Optional[dict] = None) -> None:
         """A new open question or request to the PM that no tip covered yet (a third-person request, an
         implicit question) gets one red "answer" tip, once per ask."""
         for a in sit.get("asks") or []:
             line = self._ask_line(a, hist)
             if line is None:
                 continue
-            self._submit_tip(line, "direct_question", ask_span(line, a, self.clock()))
+            self._submit_tip(line, "direct_question", ask_span(line, a, self.clock(), perf))
             # 2026-10-27 (owner): with no preparation, a question to the PM also starts a search of the project
             # folder at once, so the answer may be there before the PM has to ask for it.
             if a.get("type") == "question" and (getattr(self.prompt, "_brief", "") or "(no brief)").strip() == "(no brief)":

@@ -254,7 +254,7 @@ extension HomeView {
                 VChip(text: li.waiting ? L("menubar.status.waiting") : L("home.live"), kind: .state(.rec))
                 if let s = li.since, status.state == "recording" {
                     Text(L("home.hero.onCallFor") + " ").font(t.font(.text, VM.caption)).foregroundStyle(Color(pnHex: t.ink2))
-                        + Text(s, style: .timer).monospacedDigit().font(t.font(.mono, VM.mono)).foregroundStyle(Color(pnHex: t.ink))
+                        + (ShotDemo.active ? Text(ShotDemo.elapsed(since: s)) : Text(s, style: .timer)).monospacedDigit().font(t.font(.mono, VM.mono)).foregroundStyle(Color(pnHex: t.ink))
                 }
                 if !li.waiting { VChip(text: L("home.hero.listening"), kind: .state(li.hasBrief || li.preparing ? .ready : .needs), small: true) }
             }
@@ -298,7 +298,7 @@ extension HomeView {
         let st = state(of: r)
         let (k, txt) = tag(r, st)
         let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); f.dateFormat = "EEE HH:mm"
-        let when = weekday && !Calendar.current.isDateInToday(r.start) ? f.string(from: r.start) : Self.hhmm(r.start)
+        let when = weekday && !ShotDemo.isToday(r.start) ? f.string(from: r.start) : Self.hhmm(r.start)
         return Button { openCall(r) } label: {
             VRow(title: r.title, sub: when) { VChip(text: txt, kind: .state(k.chipState), small: true) }
                 .contentShape(Rectangle())
@@ -413,7 +413,7 @@ extension HomeView {
         let st = state(of: r)
         let (k, txt) = tag(r, st)
         let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); f.dateFormat = "EEE HH:mm"
-        let when = Calendar.current.isDateInToday(r.start) ? L("home.today") + " " + Self.hhmm(r.start) : f.string(from: r.start)
+        let when = ShotDemo.isToday(r.start) ? L("home.today") + " " + Self.hhmm(r.start) : f.string(from: r.start)
         let people = (r.event?.attendees ?? r.model?.participants ?? []).prefix(3).joined(separator: ", ")
         let over = overlaps(r, ahead).first.map { L("home.check.overlaps", ["title": $0.title]) } ?? ""
         let proj = r.model.map { $0.target.isEmpty ? "" : $0.targetName } ?? ""

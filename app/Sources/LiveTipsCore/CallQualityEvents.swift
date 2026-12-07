@@ -30,7 +30,7 @@ public enum CallQualityEvents {
     /// (spec 8.3), so these go when the personal switch is turned off, even for an organization that keeps analytics on.
     public static func needsPersonal(_ ev: [String: Any]) -> Bool {
         switch ev["e"] as? String {
-        case "tip_scored": return true
+        case "tip_scored", "call_usage": return true      // PB-170: the per-role token numbers need the personal switch too
         case "call_quality": return bool((ev["p"] as? [String: Any])?["judged"]) == true
         default: return false
         }
@@ -190,7 +190,9 @@ public enum CallQualityEvents {
     /// The file with `sent` filled in (the other sections as they were).
     public static func markSent(_ q: [String: Any], tipScored: Int, now: Date) -> [String: Any] {
         var out = q
-        out["sent"] = ["call_quality": ISO8601DateFormatter().string(from: now), "tip_scored": tipScored]
+        var sent = q["sent"] as? [String: Any] ?? [:]          // PB-170: keeps sent.call_usage when it was written first
+        sent["call_quality"] = ISO8601DateFormatter().string(from: now); sent["tip_scored"] = tipScored
+        out["sent"] = sent
         return out
     }
 
@@ -205,5 +207,36 @@ public enum CallQualityEvents {
     static func clamp(_ i: Int, _ hi: Int) -> Int { min(max(i, 0), hi) }
     static func put(_ p: inout [String: Any], _ k: String, _ v: Any?, max hi: Int) {
         if let i = int(v) { p[k] = clamp(i, hi) }
+    }
+}
+
+/// PB-177: the one definition of "asks" of a call. Questions put to the PM from the situation rows of the tips file
+/// (an "update" is a turn, not a question), distinct by their lowercased, whitespace-collapsed text. The quality file
+/// (quality.py `asks`) counts them the same way over the whole tips file, and `call_ended` takes its `asks` from
+/// `count(tipsFile:)` at the end of the call (not from the tips window, which may be closed), so the two events agree.
+/// Before, `call_ended.asks` counted the questions the PM typed in the tips window (that count is `ask_typed`).
+public struct CallAsks {
+    /// The asks of a whole tips file (report.py `jl`: a line that is not a JSON object, such as a half-written last
+    /// line, is skipped; no file is 0). The engine may still be writing: a tail cut inside a character spoils only that
+    /// line, not the file. Reads the file: call it off the main thread.
+    public static func count(tipsFile: String) -> Int {
+        guard let data = FileManager.default.contents(atPath: tipsFile) else { return 0 }
+        let text = String(decoding: data, as: UTF8.self)
+        var c = CallAsks()
+        for line in text.split(whereSeparator: \.isNewline) {
+            if let d = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] { c.add(row: d) }
+        }
+        return c.count
+    }
+
+    public private(set) var seen = Set<String>()
+    public init() {}
+    public var count: Int { seen.count }
+    public mutating func add(row: [String: Any]) {
+        guard row["kind"] as? String == "situation", let asks = row["asks"] as? [Any] else { return }
+        for case let a as [String: Any] in asks where a["type"] as? String != "update" {
+            let k = ((a["what"] as? String) ?? "").lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if !k.isEmpty { seen.insert(k) }
+        }
     }
 }

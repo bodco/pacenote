@@ -29,6 +29,7 @@ from typing import Callable, Dict, List, Optional
 import yaml
 
 from .. import cost as COST
+from .. import filelock
 from .. import routing as R
 from . import extract as X
 from . import ingest as IG
@@ -150,13 +151,8 @@ def call_active(path: Optional[Path] = None, now: Optional[float] = None) -> boo
         pid = int(json.loads(p.read_text(encoding="utf-8") or "{}").get("pid") or 0)
     except (OSError, ValueError, TypeError):
         pid = 0
-    if pid > 0:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
+    if pid > 0 and not filelock.pid_alive(pid):     # never os.kill(pid, 0): on Windows it terminates the process
+        return False
     return True
 
 
@@ -225,7 +221,11 @@ class ChildHandle(Handle):
     def cancel(self) -> None:
         self.cancelled = True
         try:
-            os.killpg(self.proc.pid, signal.SIGKILL)       # the child and any CLI it started
+            if hasattr(os, "killpg"):
+                os.killpg(self.proc.pid, signal.SIGKILL)   # the child and any CLI it started
+            else:                                          # Windows: no process groups; end the tree by pid
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.proc.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         except (ProcessLookupError, PermissionError):
             pass
 

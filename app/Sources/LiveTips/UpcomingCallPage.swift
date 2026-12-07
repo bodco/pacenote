@@ -137,7 +137,7 @@ struct UpcomingCallPage: View {
     private var barRight: some View {
         HStack(spacing: 10) {
             TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                let m = Int((model.callDate.timeIntervalSince(ctx.date) / 60).rounded(.up))
+                let m = Int((model.callDate.timeIntervalSince(ShotDemo.active ? ShotDemo.now : ctx.date) / 60).rounded(.up))
                 if m > 0 && m < 12 * 60 {
                     HomePlate(text: t.cased(m < 60 ? L("page.startsIn.min", ["n": "\(m)"]) : L("page.startsIn.hm", ["h": "\(m / 60)", "m": "\(m % 60)"])),
                               font: t.homeMono(12, .semibold))

@@ -1076,6 +1076,29 @@ test('PB-119: a rating of the HELP NOW card does not carry over to its update', 
   assert.strictEqual(get().cards[0].rating.v, 'used');
 });
 
+// PB-176 (tester 04.12): HELP NOW's holding line shows at once as its own kind, and the answer under its uid replaces it
+test('PB-176: the holding line is its own card and the answer takes its place', () => {
+  const { f, get } = make();
+  const hold = { t: '10:40:00', at: '10:40:00', kind: 'hold', uid: 'sos7-123', hold: 'question', lang: 'en', phrase: 'Good question, let me check that.' };
+  f.addItems([hold]);
+  let c = get().cards.find((x) => x.id === 'u:sos7-123');
+  assert.strictEqual(c.kind, 'hold');
+  assert.strictEqual(c.say, 'Good question, let me check that.');
+  assert.strictEqual(c.key, 'Good question, let me check that.');
+  f.mark('u:sos7-123', { state: 'hidden' });
+  f.addItems([{ t: '10:40:02', kind: 'tip', level: 'red', uid: 'sos7-123', gist: '\u{1F198} A seat is 40 USD', phrase: 'A seat is 40 USD a month.' }]);
+  const cards = get().cards.filter((x) => x.id === 'u:sos7-123');
+  assert.strictEqual(cards.length, 1, 'one card: the answer replaced the line');
+  c = cards[0];
+  assert.strictEqual(c.kind, 'answer');
+  assert.strictEqual(c.updated, false, 'not marked updated: the line was no answer');
+  assert.strictEqual(c.state, 'active', 'hiding the line never hides the answer');
+  f.addItems([hold]);
+  assert.strictEqual(get().cards.find((x) => x.id === 'u:sos7-123').kind, 'answer', 'a repeated line never goes back over the answer');
+  f.addItems([{ t: '10:41:00', at: '10:41:00', kind: 'hold', uid: 'sos8-1', phrase: 'One moment, let me check that.' }, { kind: 'retract', uid: 'sos8-1' }]);
+  assert.strictEqual(get().cards.find((x) => x.id === 'u:sos8-1'), undefined, 'a line with no answer is taken back');
+});
+
 // PB-107 review round 2: the window holds the same "card" name back for 10 minutes, so the engine names each goal
 // card by its line; a second goal card 6 minutes later is shown, a repeat of one name is not.
 test('PB-107: each goal card has its own name and passes', () => {

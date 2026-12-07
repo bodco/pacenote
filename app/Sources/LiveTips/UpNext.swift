@@ -39,13 +39,13 @@ final class UpNext: ObservableObject {
     /// Filters out the currently live call using a precomputed `callLive` flag (computed once per tick)
     /// and, PB-163, every missed call (its window is over; Home shows it in Recent calls).
     func visible(callLive: Bool) -> [StartCallModel] {
-        let now = Date()
+        let now = ShotDemo.now
         return items.filter { !isLive($0, callLive: callLive) && !isMissed($0, now: now) }
     }
 
     /// PB-163: a call never started whose time window is over. It is no longer Up next or Now; Home shows it in Recent calls.
     /// The end is the calendar event's, else the stored one, else a fallback length (UpNextWindow). In-memory data only.
-    func isMissed(_ m: StartCallModel, now: Date = Date()) -> Bool {
+    func isMissed(_ m: StartCallModel, now: Date = ShotDemo.now) -> Bool {
         UpNextWindow.isMissed(start: m.callDate, calendarEnd: endOf(m), now: now)
     }
     private func endOf(_ m: StartCallModel) -> Date? {
@@ -68,7 +68,7 @@ final class UpNext: ObservableObject {
             callLive: true,
             engineCallID: ce.currentCallID, engineEventID: ce.liveEventID, engineTitleKey: liveKey,
             itemID: m.id, itemEventID: m.calEventID, itemTitleKey: EditLog.seriesKey(m.effectiveTitle),
-            itemDate: m.callDate, now: Date()
+            itemDate: m.callDate, now: ShotDemo.now
         )
     }
 
@@ -79,7 +79,7 @@ final class UpNext: ObservableObject {
         items.removeAll { m in
             m === s || m.id == s.id
                 || (m.calEventID != nil && m.calEventID == s.calEventID)
-                || (!key.isEmpty && EditLog.seriesKey(m.effectiveTitle) == key && abs(m.callDate.timeIntervalSince(Date())) < 2 * 3600)
+                || (!key.isEmpty && EditLog.seriesKey(m.effectiveTitle) == key && abs(m.callDate.timeIntervalSince(ShotDemo.now)) < 2 * 3600)
         }
         if items.count != before { persist() }
     }
@@ -125,7 +125,7 @@ final class UpNext: ObservableObject {
         let candidateSpecs = candidateModels.map { (id: $0.model.id, root: $0.root, title: $0.model.effectiveTitle, date: $0.model.callDate, calEventID: $0.model.calEventID, seriesKey: $0.model.seriesKey) }
 
         BackgroundIO.workQueue.async {
-            let now = Date()
+            let now = ShotDemo.now      // PB-2: the frozen clock in a shot mode (prep freshness), the real one otherwise
             var wrongIDs = Set<UUID>()
             var adoptedExisting: [UUID: String] = [:]
             var briefMap: [String: Bool] = [:]
@@ -198,8 +198,8 @@ final class UpNext: ObservableObject {
         let held = CallHistory.shared.records
         let before = items.count
         items.removeAll { m in
-            if UpNextWindow.isStale(start: m.callDate, calendarEnd: endOf(m), now: Date()) { return true }      // PB-163
-            guard m.callDate < Date().addingTimeInterval(-30 * 60) else { return false }
+            if UpNextWindow.isStale(start: m.callDate, calendarEnd: endOf(m), now: ShotDemo.now) { return true }      // PB-163
+            guard m.callDate < ShotDemo.now.addingTimeInterval(-30 * 60) else { return false }
             let key = EditLog.seriesKey(m.effectiveTitle)
             return held.contains { EditLog.seriesKey($0.title) == key && abs($0.start.timeIntervalSince(m.callDate)) < 3 * 3600 }
         }
@@ -307,11 +307,11 @@ final class UpNext: ObservableObject {
         let runner = PrepRunner.shared
         let list: [[String: Any]] = visible.map { m in
             let st = prepState(m)
-            let when = Calendar.current.isDateInToday(m.callDate) ? f.string(from: m.callDate) : d.string(from: m.callDate)
+            let when = ShotDemo.isToday(m.callDate) ? f.string(from: m.callDate) : d.string(from: m.callDate)
             return ["id": m.id.uuidString, "title": m.effectiveTitle, "project": m.targetName, "when": when,
                     "prep": st.rawValue, "progress": st == .running ? runner.progress : 0,
                     "stage": st == .running ? runner.stage : "",
-                    "starts_in_min": m.callDate.timeIntervalSinceNow / 60]      // Pacenote 0.8: "Team retro in 8 min" 
+                    "starts_in_min": m.callDate.timeIntervalSince(ShotDemo.now) / 60]      // Pacenote 0.8: "Team retro in 8 min" 
         }
         let data = (try? JSONSerialization.data(withJSONObject: list)) ?? Data("[]".utf8)
         return String(data: data, encoding: .utf8) ?? "[]"

@@ -1,0 +1,69 @@
+# Pacenote: working rules for Claude (and any coding agent)
+
+Pacenote is Bohdan's own product: a call co-driver. A short brief before a call, quiet tips during it, notes after it.
+Audio stays on the computer; only text goes to the AI. Beta. The owner is Bohdan (PM); Claude is the co-maintainer.
+
+Keep this file current: when the layout, the commands, the process or a rule changes, update this file in the same
+change. Check it at every release. `AGENTS.md` only points here, so there is one copy of the rules.
+
+## Hard rules
+1. **Nothing leaves without the owner's word.** No commit to `main`, no push, no release, no site publish, no server
+   deploy unless Bohdan says so in the current message. When the `pacenote-ship` skill is available, run it for any
+   commit, push or release: it asks about scope, checks, screenshots and sub-agents first.
+2. **Nothing is deleted without his explicit OK** (files, branches, records, Notion pages).
+3. **Secrets by variable name only.** Values come from the owner's secrets file at run time. Never print a key, token
+   or password, never put one in a commit, a log, a QA artifact or a reply.
+4. **No em dash (U+2014) anywhere**: code, docs, commits, UI texts, replies. Use a hyphen, a comma or a new sentence.
+5. **Example names are American only** (Mike, Emily). Never use Ukrainian first names in docs, code, fixtures or
+   mockups: they can match real colleagues.
+6. **Language.** Chat with Bohdan, internal notes, audits and handoffs: Ukrainian. Repo, site, README, CHANGELOG,
+   commits, release texts: English, with a mirrored Ukrainian version (`README.uk.md`, `docs/uk/`) that says the same.
+7. Before a commit, check that the staged files hold no secrets, QA artifacts, call transcripts or private files.
+
+## Where things are
+- This repo (`bodco/pacenote`, historical names `live-tips`, `LiveTips.app` stay on purpose, see `DEVELOPMENT.md`,
+  section Names):
+  - `app/`: the macOS client (SwiftUI, menu bar). Builds and GUI checks only on a Mac.
+  - `recorder/`: the Python core (audio, transcription, diarization, tips engine). New logic goes here or to the
+    server, not into Swift or the Windows shell.
+  - `win/` (from W2): the Windows client (Tauri 2 shell over the same Python core). `win/spike/` holds spike code.
+  - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
+  - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.
+  - `skill/`: the Cowork skill `live-tips`. `tools/`: build, appcast, screenshot and test tools.
+- Server: separate repo `bodco/pacenote-server`. Website: built output in `bodco/pacenote.bodco.pm`; its page sources
+  live in the Control Tower site project (`npm run build:pacenote`), never edit the built site.
+- The white-label line for Bohdan's employer lives in separate private repos. Never touch it, never push to it, unless
+  Bohdan says "promote to Volya" in the current message.
+- Plans and handoffs (not in git, on the owner's Google Drive): `work/Bodco/Pacenote/research/`. Start with the latest
+  `handoff-pacenote-*.md` and `plan-pacenote-crossplatform.md`. The claude.ai project "Pacenote" holds copies.
+
+## Branches
+- Never commit straight to `main`. Work in a feature branch (`feature/...`, `fix/...`, `docs/...`, `win/...`).
+- The Windows spike works in its own branch with code in `win/spike/`; no commits to `main`, no push without the word.
+- `team/*` branches belong to the agent team (dispatcher, gate, merge scripts). Do not rewrite or delete them.
+
+## How a change is made
+1. Read the current code and docs first (`CHANGELOG.md`, `DEVELOPMENT.md`, `docs/en/roadmap.md`, the latest handoff), then make
+   the smallest change that does the job.
+2. A bug fix comes with a test that fails before the fix and passes after it.
+3. Run exactly the checks Bohdan chose. Typical: Mac: `swift build` and `swift run CoreChecks`; core and tools:
+   `pytest tools/tests` and the recorder tests; Windows: the core tests and the `win/` build. Say plainly what was not
+   checked ("not verified"), for example Swift changes while the Mac is off.
+4. `CHANGELOG.md`: one entry per user-visible change (Unreleased section).
+5. Docs EN and UK in the same change.
+6. If the site structure changes, update its sources in the Control Tower site project and rebuild; publishing only on
+   Bohdan's word.
+
+## Platforms
+- Development happens on Windows (native clone on `C:`, Claude Code); WSL2 only for scripts and the SSH build on the
+  Mac. Mac builds, GUI QA, signing, notarization, Sparkle and releases run on the Mac when it is on.
+- Every new Mac feature goes to the parity checklist `docs/parity.md` (from W3).
+- The app must adapt to the hardware (first-run benchmark, model choice: MLX, CUDA, OpenVINO or CPU int8).
+- The Python core runs on Windows too. File locks and process checks go through `spikes/m0/livetips_m0/filelock.py`
+  (`lock`, `try_lock`, `locked`, `pid_alive`); no top-level `fcntl`, `resource`, `termios` or `pwd`; never `os.kill(pid, 0)`
+  (on Windows it terminates the process); `os.killpg` only behind `hasattr`; tests signal themselves with
+  `signal.raise_signal`. `tests/test_windows_portability.py` guards this.
+
+## Reply format
+Short: what was done or found, then the changed files or the diff, then risks and questions for Bohdan. If a request
+is ambiguous, touches many files or public things (release, site), ask first.

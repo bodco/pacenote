@@ -22,8 +22,9 @@ final class TranscribeModel: ObservableObject {
     @Published var file: URL?
     @Published var link = ""
     @Published var langs: [String] = []
+    var langsTouched = false                   // the PM edited the chips: a project change keeps them
     @Published var people = 0                  // 0 = find out by itself
-    @Published var target = ""                 // "" none, "project:<slug>", "workspace:<name>"
+    @Published var target = "" { didSet { if target != oldValue { applyDefaultLangs() } } }   // "" none, "project:<slug>", "workspace:<name>"
     @Published var stage = 0                   // 0 getting the file, 1 preparing, 2 transcribing, 3 voices
     @Published var doneS = 0.0
     @Published var totalS = 0.0
@@ -66,7 +67,23 @@ final class TranscribeModel: ObservableObject {
         stop()
         phase = .input; file = nil; link = ""; soFar = []; lines = []; speakers = []; note = ""; notionURL = ""
         overrides = [:]; merged = [:]; md = nil; audio = nil; title = ""; date = nil
-        if langs.isEmpty { langs = [cfg.uiLanguage == "en" ? "en" : "uk"] }
+        langsTouched = false
+        applyDefaultLangs()
+    }
+
+    /// PB-173: the chips start with the languages remembered for the target, else the PM's call languages (Settings).
+    /// Never the interface language. A hand-edited set is kept until the window is reset.
+    func applyDefaultLangs() {
+        guard !langsTouched else { return }
+        let key = TranscribeLanguages.storageKey(target: target)
+        let remembered = UserDefaults.standard.stringArray(forKey: key)
+        let new = TranscribeLanguages.defaults(settings: cfg.callLanguage, remembered: remembered)
+        if new != langs { langs = new }
+    }
+
+    /// The chips binding: a write through it is the PM's hand (the chips write only on a click).
+    var langsBinding: Binding<[String]> {
+        Binding(get: { self.langs }, set: { self.langs = $0; self.langsTouched = true })
     }
 
     /// Review round 10, finding 4: the recorder's state and a start in progress are read in memory at once; the polled
@@ -107,6 +124,8 @@ final class TranscribeModel: ObservableObject {
     }
 
     private func run() {
+        // remembered only when the PM chose the languages: untouched defaults keep following Settings
+        if langsTouched, !langs.isEmpty { UserDefaults.standard.set(langs, forKey: TranscribeLanguages.storageKey(target: target)) }
         phase = .running; stage = 0; doneS = 0; totalS = 0; soFar = []; started = Date(); note = ""
         UsageLog.log("transcribe_run", ["source": link.trimmingCharacters(in: .whitespaces).isEmpty ? "file" : "link"])
         work = Task {
@@ -593,6 +612,7 @@ enum TranscribeWindow {
         let m = TranscribeModel.shared
         if let f = file, m.phase != .running, m.phase != .waiting { m.reset(); m.file = f }
         else if m.langs.isEmpty { m.reset() }
+        else if m.phase != .running, m.phase != .waiting { m.applyDefaultLangs() }      // PB-173: Settings may have changed
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { TranscribeView() }))
             w.tabbingMode = .disallowed      // 0.8.7 (A1): never tabs
@@ -665,7 +685,7 @@ struct TranscribeView: View {
             HStack { Spacer().frame(width: 118); NeedsComponent(id: "link_downloader") }
             HStack(spacing: 8) {
                 Text(L("tr.language")).frame(width: 110, alignment: .leading)
-                LanguageChips(codes: $m.langs)      // 0.8.7 (J2): chips and More…, not the list of 100
+                LanguageChips(codes: m.langsBinding)     // 0.8.7 (J2): chips and More…, not the list of 100
                 Spacer(minLength: 0)
             }
             Picker(L("tr.peopleSpeaking"), selection: $m.people) {

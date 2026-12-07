@@ -307,7 +307,7 @@ final class SettingsModel: ObservableObject {
             }
         }
     }
-    let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+    let store = SecretStore(service: BuildVariant.appBundleID)
 
     init() {
         // 0.8.7.1: presence only at start; the masks are read when a key row is shown (KeyRow.onAppear). Reading every
@@ -355,7 +355,7 @@ final class SettingsModel: ObservableObject {
     /// PB-167: "updated 10 minutes ago, 4472 pages", localized.
     static func updatedText(_ t: Date?, pages: Int?) -> String {
         guard let t else { return "" }
-        let rel = RelativeDateTimeFormatter().localizedString(for: t, relativeTo: Date())
+        let rel = RelativeDateTimeFormatter().localizedString(for: t, relativeTo: ShotDemo.now)
         return pages.map { L("nmb.updatedPages", ["when": rel, "n": "\($0)"]) } ?? L("nmb.updated", ["when": rel])
     }
 
@@ -900,10 +900,12 @@ struct SettingsView: View {
     @State private var aiChecking = false     // 0.8.2: Check now on the ways that are out
     @State private var aiTick = 0
     @ObservedObject var dest = NotionDestinationModel.shared
+    @ObservedObject private var acct = PacenoteAccount.shared       // PB-15 A19: the Team page follows the roles in /v1/me
 
     struct Pane: Identifiable { let id: String; let title: String; let symbol: String; let subtitle: String }
     static var panes: [Pane] { [   // titles follow the interface language
         Pane(id: "account", title: "Account", symbol: "person.crop.circle", subtitle: "Sign in to Pacenote: optional, your devices."),   // B7
+        Pane(id: "team", title: "Team", symbol: "person.3", subtitle: "Call analysis standards and what team leads see."),   // PB-15 A19 (spec 10.3)
         Pane(id: "general", title: "General", symbol: "gearshape", subtitle: "Your name on calls, folders, Notion and how the app behaves."),
         Pane(id: "projects", title: "Projects", symbol: "folder", subtitle: "Your workspaces and projects. Ticked ones show up in Start call."),
         Pane(id: "integrations", title: "Integrations", symbol: "point.3.connected.trianglepath.dotted", subtitle: "Notion, calendars and your CRM."),
@@ -920,7 +922,7 @@ struct SettingsView: View {
 
     /// 0.14.0 (D2): the sidebar groups. A pane missing here would not show, so CoreChecks-free: keep every pane id listed.
     static let groups: [(key: String, ids: [String])] = [
-        ("settings.group.you", ["account", "general"]),
+        ("settings.group.you", ["account", "team", "general"]),
         ("settings.group.calls", ["projects", "sheet", "recording", "transcription"]),
         ("settings.group.connect", ["integrations", "ai"]),
         ("settings.group.more", ["modules", "components", "usage", "help", "about"]),
@@ -940,7 +942,8 @@ struct SettingsView: View {
                 ForEach(Self.groups, id: \.key) { g in
                     Text(L(g.key)).pnLabel().foregroundStyle(PN.C.text3)
                         .padding(.horizontal, 8).padding(.top, g.key == Self.groups[0].key ? 2 : 12).padding(.bottom, 2)
-                    ForEach(Self.panes.filter { g.ids.contains($0.id) }) { p in
+                    // PB-15 A19: Team only for a team lead, admin, owner or C-level (the search still reaches it)
+                    ForEach(Self.panes.filter { g.ids.contains($0.id) && ($0.id != "team" || CallAnalysisTeamSettings.showsPage(acct.me)) }) { p in
                         Button { model.tab = p.id; model.integration = nil; model.projectDetail = nil } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: p.symbol).font(PN.sys(13)).frame(width: 18)
@@ -1004,6 +1007,7 @@ struct SettingsView: View {
             if let slug = model.projectDetail { ProjectSettingsPage(model: model, slug: slug) } else { projects }
         case "ai": ai
         case "account": AccountSettingsPane()      // B7 (server ADR 5.1)
+        case "team": TeamSettingsPane()            // PB-15 A19 (spec 10.3)
         case "recording": RecordingSettingsPane(model: model)
         case "transcription": TranscriptionSettingsPane(model: model)      // 0.10.0 (owner 12.11): the dictionary
         case "integrations": IntegrationsPane(model: model) { notion }
@@ -1123,9 +1127,14 @@ struct SettingsView: View {
                     GeminiModelPicker(selection: $model.config.ai.geminiAfter, job: "after")
                 } else if run("after") == AIRoute.local {
                     LocalModelRow()
-                } else if !run("after").isEmpty {      // nothing connected for the job: no models to pick
-                    ModelPicker(title: L("set.model"), selection: $model.config.models.analysis, choices: model.modelChoices, provider: .claude).help(L("set.summaryAndAnalysisNot"))
+                } else if !run("after").isEmpty {      // PB-126 (owner, 04.12): no model picker, the notes always run on Sonnet (CallEngine)
+                    Text(L("set.summaryAndAnalysisNot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 }
+                // PB-15 A9 (5.4, Decision 6 (a)): the person's own call analysis after each call; unset follows the default
+                Toggle(L("analysis.auto"), isOn: Binding(
+                    get: { CallAnalysisJob.autoOn(setting: model.config.analysisAuto, me: PacenoteAccount.shared.analysisMe) },
+                    set: { model.config.analysisAuto = $0 }))
+                    .help(L("analysis.auto.help"))
             } header: { Text(L("ai.job.after")).settingsAnchor("ai.after") } footer: {
                 Text(L("ai.after.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
@@ -1804,7 +1813,8 @@ struct AboutView: View {
     func checkUpdates() async {
         checking = true; updateURL = nil; updateNote = L("common.checking")
         defer { checking = false }
-        var r = URLRequest(url: URL(string: "https://api.github.com/repos/bodco/live-tips/releases/latest")!)
+        guard let api = BuildVariant.current.releasesAPI else { updateNote = L("settings.about.checkFailed"); return }   // PB-23
+        var r = URLRequest(url: api)
         r.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         r.timeoutInterval = 10
         guard let res = try? await URLSession.shared.data(for: r), (res.1 as? HTTPURLResponse)?.statusCode == 200,
@@ -1815,7 +1825,7 @@ struct AboutView: View {
         let mine = info["CFBundleShortVersionString"] as? String ?? "0"
         if AppVersion.isNewer(latest, than: mine) {
             updateNote = L("settings.about.newVersion", ["version": latest])
-            updateURL = URL(string: o["html_url"] as? String ?? "") ?? URL(string: "https://github.com/bodco/live-tips/releases/latest")
+            updateURL = URL(string: o["html_url"] as? String ?? "") ?? BuildVariant.link(BuildVariant.current.source + "/releases/latest")
         } else {
             updateNote = L("settings.about.upToDate", ["version": mine])
         }
@@ -1843,7 +1853,7 @@ struct AboutView: View {
                     Spacer()
                     // Asks GitHub for the latest release only when pressed; nothing is checked in the background.
                     // 0.16.0 (D3): only in builds without Sparkle (no key); otherwise About > Updates below.
-                    if !UpdateService.shared.isOn {
+                    if !UpdateService.shared.isOn, BuildVariant.current.releasesAPI != nil {   // PB-23: a variant without a source has no manual check
                         Button(L("settings.about.checkUpdates")) { Task { await checkUpdates() } }
                             .buttonStyle(.pnSecondary).disabled(checking)
                     }
@@ -1856,8 +1866,8 @@ struct AboutView: View {
                 }
                 Text(L("app.description")).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 16) {
-                    Link(L("settings.about.website"), destination: URL(string: "https://tower.bodco.pm/pacenote/")!)
-                    Link("GitHub", destination: URL(string: "https://github.com/bodco/live-tips")!)
+                    if let u = BuildVariant.link(BuildVariant.current.website) { Link(L("settings.about.website"), destination: u) }   // PB-23
+                    if let u = BuildVariant.link(BuildVariant.current.source) { Link("GitHub", destination: u) }
                     Link("PM Control Tower", destination: URL(string: "https://tower.bodco.pm")!)
                 }
             }
@@ -1867,9 +1877,9 @@ struct AboutView: View {
                 Text(L("settings.about.dataBody"))
                     .font(PN.sys(.callout, 12)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 16) {
-                    Link(L("settings.about.privacy"), destination: URL(string: "https://tower.bodco.pm/pacenote/privacy/")!)
-                    Link(L("settings.about.terms"), destination: URL(string: "https://tower.bodco.pm/pacenote/terms/")!)
-                    Link(L("settings.about.license"), destination: URL(string: "https://github.com/bodco/live-tips/blob/main/LICENSE")!)
+                    if let u = BuildVariant.link(BuildVariant.current.privacy) { Link(L("settings.about.privacy"), destination: u) }   // PB-23
+                    if let u = BuildVariant.link(BuildVariant.current.terms) { Link(L("settings.about.terms"), destination: u) }
+                    if let u = BuildVariant.link(BuildVariant.current.source + "/blob/main/LICENSE") { Link(L("settings.about.license"), destination: u) }
                 }
             } header: { Text(L("settings.about.yourData")) }
             // 0.16.0 (D3): the parts, their sizes and Remove moved to Settings > Components; here the signature and a link
@@ -1923,7 +1933,7 @@ final class SettingsWindow {
         switch tab {
         case "how": return L("settings.how.title")
         case "about": return L("settings.about.windowTitle")
-        case "account", "general", "projects", "ai", "recording", "transcription", "integrations", "usage", "help", "modules", "sheet", "components": return L("settings.tab." + tab)
+        case "account", "team", "general", "projects", "ai", "recording", "transcription", "integrations", "usage", "help", "modules", "sheet", "components": return L("settings.tab." + tab)
         default: return L("settings.windowTitle")
         }
     }

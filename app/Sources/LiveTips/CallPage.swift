@@ -46,6 +46,9 @@ final class CallPageModel: ObservableObject {
     @Published private(set) var recordingMeta: RecordingMeta?
     @Published private(set) var followUpLanguage = CallLanguage.defaultCode
     @Published private(set) var notionLinks: [String: [String: [String: String]]] = [:]
+    /// PB-15 A8: the call's analysis runs (<stem>.analysis.json, latest first) and the rules they are read with.
+    @Published private(set) var analysisRuns: [CallAnalysisRuns.Stored] = []
+    @Published private(set) var analysisRules = CallAnalysisPresets.File()
 
     private var seq = 0
     private var agendaWrite = 0
@@ -110,6 +113,9 @@ final class CallPageModel: ObservableObject {
             let transcriptText = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
             let fuLang = CallLanguage.outputLanguage(transcript: path, text: transcriptText)
             let nLinks = NotionCallLinks.all(path)
+            let aRuns: [CallAnalysisRuns.Stored]
+            if case .runs(let r) = CallAnalysisRuns.load(path: CallAnalysisRuns.path(transcript: path)) { aRuns = r } else { aRuns = [] }
+            let aRules = callAnalysisRules      // PB-15 A9: also without a run, for "Analyse with..."
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.seq == mySeq else { return }
@@ -128,6 +134,8 @@ final class CallPageModel: ObservableObject {
                     self.recordingMeta = recMeta
                     self.followUpLanguage = fuLang
                     self.notionLinks = nLinks
+                    self.analysisRuns = aRuns
+                    self.analysisRules = aRules
                     self.loaded = true
                     if logFirst {
                         let shown = ProcessInfo.processInfo.systemUptime
@@ -146,6 +154,7 @@ struct CallPageView: View {
     @ObservedObject var history = CallHistory.shared
     @ObservedObject var sync: CallPageSync
     @ObservedObject private var serverSync = CallSyncService.shared
+    @ObservedObject private var analysis = CallAnalysisService.shared     // PB-15 A8: running, the last outcome
     @ObservedObject private var regStore = ProjectRegistryStore.shared
     @State private var note = ""
     @State private var added: [String: String] = [:]     // risk text -> its Notion page URL ("" when none came back)
@@ -256,6 +265,10 @@ struct CallPageView: View {
                             }
                         case "sales":
                             salesSection(cardRoot(proj, ws))
+                        case "analysis":
+                            CallAnalysisSectionView(file: file, runs: page.analysisRuns, rules: page.analysisRules, status: analysisStatus) { at in
+                                transcriptAt = at; tab = "transcript"
+                            }
                         case "discussed":
                             summaryTab(o, agenda)        // 0.9.5.2: the former Summary, as it was
                         default:
@@ -277,6 +290,7 @@ struct CallPageView: View {
         .onReceive(NotificationCenter.default.publisher(for: CallReassignService.changed)) { _ in tick += 1; page.reload() }   // 0.10.1 (A3)
         .onChange(of: seriesPicking) { if !seriesPicking { tick += 1 } }      // PB-109: the series' count after the picker
         .onReceive(NotificationCenter.default.publisher(for: NotesRewrite.finished)) { n in if (n.object as? String) == file { tick += 1; page.reload() } }
+        .onReceive(NotificationCenter.default.publisher(for: CallAnalysisService.finished)) { n in if (n.object as? String) == file { page.reload() } }   // PB-15 A8
         .onChange(of: tick) { page.reload() }
         .onChange(of: links.n) { page.reload() }
         .onChange(of: file) { page.reload(timed: true) }     // PB-164: a page view reused for another call times it too
@@ -428,10 +442,12 @@ struct CallPageView: View {
     @ViewBuilder private func statusLines(_ o: CallOutcome) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             CallPageSyncLine(sync: sync)       // 0.8.7 (E5)
+            CRMNoTargetLine(file: file)        // PB-175: no HubSpot contact or company for this call: why, and a picker
             CallConsentLine(file: file)        // 0.13.0 (B8 part 2): the consent record of the call
             RecordingRow(file: file)           // 0.9.5: the call recording, if there is one
             ServerSyncRow(file: file)          // 0.12.1 (B8): the call's copy on the Pacenote server
             CallOrgRow(file: file)             // 0.17.0 (B6b): its organization, who sees it, Private
+            EvidenceNoticePageLine()           // PB-15 A16 (6.1): the evidence notice on each call page until Got it
             OrgStateUpdateLine(file: file, decisions: decisions(o), risks: o.risks).padding(.top, 10)   // 0.17.0 (contract 9 block 5)
             OutputLanguageBar(file: file, minutes: record?.minutes)     // PB-32 (FB2): only for a call with 2-3 languages
             PromptStampLine(transcript: file).padding(.top, 6)          // PB-8: which prompt wrote what (default or your additions)
@@ -656,6 +672,14 @@ struct CallPageView: View {
         [("summary", L("page.tab.summary")), ("discussed", L("page.sum.discussed")), ("decisions", L("page.tab.decisions")), ("tasks", L("page.tab.nextSteps")),
          ("risks", L("page.tab.risks")), ("followup", L("page.tab.followup")), ("transcript", L("call.page.transcript"))]
             + (hasSales ? [("sales", L("sales.section"))] : [])
+            + (CallAnalysisSection.visible(hasRuns: !page.analysisRuns.isEmpty, status: analysisStatus,
+                                           canAnalyse: !(CallEngine.shared.isRunning && CallEngine.shared.lastFile == file)
+                                               && !page.analysisRules.presets.isEmpty) ? [("analysis", L("analysis.title"))] : [])   // PB-15 A9
+    }
+
+    /// PB-15 A8: the analysis job's state line for this call (running, or how the last run of this session ended).
+    private var analysisStatus: CallAnalysisSection.Text? {
+        CallAnalysisSection.status(running: analysis.runningFile == file, last: analysis.last[file], rerun: analysis.lastRerun.contains(file))
     }
 
     /// "2/4": the criteria of the sales method known so far (board SL).
@@ -1106,7 +1130,7 @@ struct CallPageView: View {
     private var nextCallLabel: String {
         let key = EditLog.seriesKey(Self.title(file))
         let base = L("page.sum.next")
-        guard let e = CalendarService.shared.events.first(where: { $0.start > Date() && EditLog.seriesKey($0.title) == key }) else { return base }
+        guard let e = CalendarService.shared.events.first(where: { $0.start > ShotDemo.now && EditLog.seriesKey($0.title) == key }) else { return base }
         let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); f.setLocalizedDateFormatFromTemplate("EEEHHmm")
         return base + " · " + f.string(from: e.start)
     }

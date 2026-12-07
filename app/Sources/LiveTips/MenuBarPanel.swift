@@ -17,7 +17,7 @@ struct AheadCall: Identifiable {
     @MainActor var title: String { model?.effectiveTitle ?? event?.title ?? "" }
 
     /// The same list as Home's "Ahead": the calendars and Up next, without the call being recorded.
-    @MainActor static func list(now: Date = Date(), isLive: Bool? = nil) -> [AheadCall] {
+    @MainActor static func list(now: Date = ShotDemo.now, isLive: Bool? = nil) -> [AheadCall] {
         let cal = CalendarService.shared, upnext = UpNext.shared, ce = CallEngine.shared
         let callLive = isLive ?? LiveStatusStore.shared.isLive
         let visibleItems = upnext.visible(callLive: callLive)
@@ -440,7 +440,7 @@ struct MenuBarPanel: View {
     }
 
     static func time(_ d: Date) -> String {
-        let f = DateFormatter(); f.dateFormat = Calendar.current.isDateInToday(d) ? "HH:mm" : "EEE HH:mm"
+        let f = DateFormatter(); f.dateFormat = ShotDemo.isToday(d) ? "HH:mm" : "EEE HH:mm"
         f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US")
         return f.string(from: d)
     }
@@ -449,7 +449,7 @@ struct MenuBarPanel: View {
         let f = RelativeDateTimeFormatter()
         f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US")
         f.unitsStyle = .short
-        return d <= Date() ? L("menubar.now") : f.localizedString(for: d, relativeTo: Date())
+        return d <= ShotDemo.now ? L("menubar.now") : f.localizedString(for: d, relativeTo: ShotDemo.now)
     }
 }
 

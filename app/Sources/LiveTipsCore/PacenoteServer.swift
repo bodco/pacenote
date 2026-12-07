@@ -7,7 +7,8 @@ import Foundation
 // (CoreChecks); the network is in the app (PacenoteAccount.swift).
 
 public enum PacenoteServer {
-    public static let defaultURL = "https://pacenote-api.bodco.pm"
+    /// PB-23: this build variant's server (app/variants/<id>.json); empty in a build without one.
+    public static var defaultURL: String { BuildVariant.current.api }
 
     /// The server address: an override for a development server (UserDefaults "pacenoteServerURL"), else the default.
     /// Only https, or http to this Mac, is accepted; anything else falls back to the default.
@@ -17,7 +18,8 @@ public enum PacenoteServer {
            s == "https" || (s == "http" && (h == "127.0.0.1" || h == "localhost")) {
             return URL(string: o.hasSuffix("/") ? String(o.dropLast()) : o)!
         }
-        return URL(string: defaultURL)!
+        // PB-23: a build without a server address gets the reserved .invalid name (no request reaches anyone)
+        return BuildVariant.link(defaultURL) ?? URL(string: "https://server.invalid")!
     }
 
     /// What the app keeps in the Keychain (SecretStore.Key.pacenoteSession): the refresh token and who signed in.
@@ -90,6 +92,8 @@ public enum PacenoteServer {
         public var visibleTo: [String] = []     // who sees my calls here: team_lead and/or c_level
         /// 0.18.0 (B3, server 0.9.0): changes when the organization's rights change; compared with the entitlements cache.
         public var entitlementsETag = ""
+        /// PB-15 A5: the call analysis block (preset resolution of spec 7.4); nil from a server without it.
+        public var analysis: CallAnalysisTeamType.Block?
         public init(id: String, name: String, kind: String, role: String, plan: String, requireTranscriptInDrive: Bool = false) {
             self.id = id; self.name = name; self.kind = kind; self.role = role; self.plan = plan
             self.requireTranscriptInDrive = requireTranscriptInDrive
@@ -155,10 +159,11 @@ public enum PacenoteServer {
     public static func consoleNoteKey(_ me: Me) -> String { me.runsSomething ? "console.note" : "console.note.me" }
 
     /// The console's host. The tab's web view stays on it; any other link opens in the browser.
-    public static let consoleHost = "pacenote-admin.bodco.pm"
+    /// PB-23: from this build variant (app/variants/<id>.json); "" when it has no console.
+    public static var consoleHost: String { BuildVariant.current.consoleHost }
 
     public static func isConsoleURL(_ u: URL?) -> Bool {
-        guard let u, u.scheme == "https" else { return false }
+        guard let u, u.scheme == "https", !consoleHost.isEmpty else { return false }
         return u.host?.lowercased() == consoleHost
     }
 
@@ -305,6 +310,7 @@ public enum PacenoteServer {
             // heads_departments is deprecated (always []) and not read (D37)
             let vis = ((g["visible_to"] as? [String]) ?? []).filter { ["team_lead", "c_level"].contains($0) }
             org.visibleTo = vis.isEmpty && (g["visible_to_manager"] as? Bool) == true ? ["team_lead"] : vis
+            org.analysis = CallAnalysisTeamType.block(g["analysis"])
             return org
         }
         var me = Me(email: email, name: (u["name"] as? String) ?? "", orgs: orgs, userID: (u["id"] as? String) ?? "",

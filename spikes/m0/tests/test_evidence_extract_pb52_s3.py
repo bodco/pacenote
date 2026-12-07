@@ -513,10 +513,9 @@ def test_abort_kills_the_cli_process_group(env, tmp_path, monkeypatch):
     assert pidfile.exists() and fired, ("the fake codex never started", res, errs)
     assert res["status"] == "paused_call" and time.monotonic() - fired[0] < 2.5, (res, errs)
     pid = int(pidfile.read_text().strip())
+    from livetips_m0.filelock import pid_alive          # os.kill(pid, 0) would itself end it on Windows
     for _ in range(40):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not pid_alive(pid):
             break
         time.sleep(0.05)
     else:

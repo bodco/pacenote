@@ -219,7 +219,7 @@ struct CallPageSyncLine: View {
                 let (kind, value, err): (HomeTag, String, Bool) = {
                     switch sync.state {
                     case .pending, .syncing: return (.answer, L("callEdit.syncing"), false)
-                    case .ok: return (.ready, L("callEdit.syncedAgo", ["ago": Self.ago(sync.at, ctx.date)]), false)
+                    case .ok: return (.ready, L("callEdit.syncedAgo", ["ago": Self.ago(sync.at, ShotDemo.active ? ShotDemo.now : ctx.date)]), false)
                     case .failed(let e): return (.notReady, L("callEdit.notSynced", ["err": e]), true)
                     case .idle: return (.ready, L("callEdit.inNotion"), false)
                     }

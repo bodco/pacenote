@@ -13,7 +13,7 @@ public struct AppConfig: Codable, Equatable {
     public struct Models: Codable, Equatable {
         public var classify = "claude-haiku-5-5"
         public var tip = "claude-haiku-5-5"      // 0.8.7: Haiku for live tips (owner, 29.10: fast and cheap enough; Sonnet if tips run late)
-        public var analysis = "claude-opus-5-5"
+        public var analysis = "claude-sonnet-5-5"   // PB-126: not used for any request (notes are fixed on Sonnet in CallEngine); kept so saved configs decode
         public init() {}
     }
     public struct Budget: Codable, Equatable {
@@ -427,6 +427,12 @@ public struct AppConfig: Codable, Equatable {
     /// PB-149 (owner 29.11): Settings > AI > Tips > Agreement check, a card when the other side contradicts an earlier
     /// agreement. On by default; when turned off, nothing of the check runs in a call.
     public var agreementCheck = true
+    /// PB-15 A7 (spec 5.4, Decision 6 (a)): the person's own call analysis after each call (`analysis.auto`). nil until
+    /// the person sets it: then the default of CallAnalysisJob.autoDefault (A13: on when an organization has set a
+    /// standard, off in a personal space).
+    public var analysisAuto: Bool? = nil
+    /// PB-15 A9 (spec 5.4): the first-run note of call analysis (`analysis.first_run`) was shown; it shows once.
+    public var analysisFirstRunSeen = false
     /// 2026-10-26 (owner): consent when a recording starts, both off by default. Say: macOS speaks the
     /// message through the speakers so the others hear it via the microphone. Chat: the message is copied
     /// for the meeting chat (paste it with Command-V).
@@ -522,6 +528,8 @@ public struct AppConfig: Codable, Equatable {
         answerAny = (try? c.decode(Bool.self, forKey: .answerAny)) ?? d.answerAny
         tipFrequency = TipFrequency.clean((try? c.decode(String.self, forKey: .tipFrequency)) ?? d.tipFrequency)
         agreementCheck = (try? c.decode(Bool.self, forKey: .agreementCheck)) ?? d.agreementCheck
+        analysisAuto = (try? c.decodeIfPresent(Bool.self, forKey: .analysisAuto)) ?? nil
+        analysisFirstRunSeen = (try? c.decode(Bool.self, forKey: .analysisFirstRunSeen)) ?? d.analysisFirstRunSeen
         consentSay = (try? c.decode(Bool.self, forKey: .consentSay)) ?? d.consentSay
         consentChat = (try? c.decode(Bool.self, forKey: .consentChat)) ?? d.consentChat
         consentTextEN = (try? c.decode(String.self, forKey: .consentTextEN)) ?? d.consentTextEN

@@ -8,7 +8,8 @@ import Foundation
 public enum Entitlements {
     /// Public keys (kid -> raw 32 bytes, base64url). Rotation: a new key ships in an app release first, the server
     /// switches to it later, the old one goes a release after that. `GET /v1/entitlements/keys` is never trusted instead.
-    public static let builtInKeys: [String: String] = ["pn-ent-1": "1VxOKsFcBMYehhiPLSEPQLCUbBqO83CNDaCaBTO8LoA"]
+    /// PB-23: the public keys of this build variant (app/variants/<id>.json > entitlementKeys, Info.plist PNVariant).
+    public static var builtInKeys: [String: String] { BuildVariant.current.entitlementKeys }
     /// Sent with every request to the Pacenote server: plan answers come as 403 `type: plan`, quotas as 402 `type: quota`.
     public static let problemsHeader = (name: "Pacenote-Problems", value: "2")
     public static let refreshEvery: TimeInterval = 6 * 3600

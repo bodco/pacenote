@@ -271,7 +271,7 @@ struct NotionTasksSection: View {
         // 0.8.8: "Add automatically after each call" moved to Databases > Tasks (the same value)
         HStack {
             if nt.ready {
-                Text(L("ntset.status", ["n": "\(tasks.tasks.count)", "ago": tasks.syncedAt.map { RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: Date()) } ?? "-"]))
+                Text(L("ntset.status", ["n": "\(tasks.tasks.count)", "ago": tasks.syncedAt.map { RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: ShotDemo.now) } ?? "-"]))
                     .font(PN.Font.caption).foregroundStyle(PN.C.text3)
             } else {
                 // 0.8.6 (owner: Refresh was grey with no reason): say what is missing

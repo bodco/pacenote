@@ -1,0 +1,21 @@
+{
+  "_doc": "PB-23: the Volya build variant (its own server, console, update feed and entitlements key). shared lists the fields this variant keeps equal to Pacenote on purpose; CoreChecks (variantPB23) and variant.py fail on any other Pacenote value here. Empty URLs are off until the owner gives the Volya addresses (Google Picker opens the file in the browser, no telemetry, no website, privacy or terms links).",
+  "id": "volya",
+  "name": "Pacenote",
+  "bundleID": "io.github.example.livetips",
+  "defaultStyle": "broadsheet",
+  "mark": {"shape": "route-p", "ink": "#1C1D21", "dot": "#0A6CFF", "tileTop": "#FFFFFF", "tileBottom": "#E6E8ED"},
+  "urls": {
+    "api": "https://pacenote-volya-api.bodco.pm",
+    "console": "https://pacenote-volya-admin.bodco.pm",
+    "site": "",
+    "website": "",
+    "privacy": "",
+    "terms": "",
+    "appcast": "https://pacenote-volya-api.bodco.pm/updates/appcast.xml",
+    "source": "",
+    "telemetry": ""
+  },
+  "entitlementKeys": {"pn-ent-volya-1": "p0I3P2qFxqh1-wzCFoGNP8vIiWxAKQtDfYlsi5e7RZA"},
+  "shared": ["name", "bundleID", "defaultStyle", "mark"]
+}

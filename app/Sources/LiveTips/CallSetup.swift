@@ -110,7 +110,7 @@ struct CallSetupView: View {
         HStack(spacing: 8) {
             Circle().fill(PN.C.rec).frame(width: 8, height: 8).accessibilityHidden(true)
             Text(L("call.recording", ["title": liveTitle])).font(PN.Font.body.weight(.medium)).lineLimit(1)
-            if let d = liveSince { Text(d, style: .timer).font(PN.Font.body.monospacedDigit()).foregroundStyle(PN.C.text3) }
+            if let d = liveSince { (ShotDemo.active ? Text(ShotDemo.elapsed(since: d)) : Text(d, style: .timer)).font(PN.Font.body.monospacedDigit()).foregroundStyle(PN.C.text3) }
             Spacer()
             Button(L("menubar.showTips")) { (NSApp.delegate as? AppDelegate)?.showTips() }.buttonStyle(.pnTertiary)
         }
@@ -450,7 +450,7 @@ struct CallSetupView: View {
                 if let path = PrepDocWindow.path(for: model) { Button(L("common.open")) { PrepDocWindow.show(path: path, title: model.effectiveTitle) }.buttonStyle(.pnTertiary) }
             } else if let p = model.prep, p.matches {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(PN.C.turn)
-                Text(L("home.check.briefReady", ["at": p.made.formatted(date: Calendar.current.isDateInToday(p.made) ? .omitted : .abbreviated, time: .shortened)]))
+                Text(L("home.check.briefReady", ["at": p.made.formatted(date: ShotDemo.isToday(p.made) ? .omitted : .abbreviated, time: .shortened)]))
                     .font(PN.Font.body).foregroundStyle(PN.C.text)
                 Spacer()
                 if let path = PrepDocWindow.path(for: model) { Button(L("common.open")) { PrepDocWindow.show(path: path, title: model.effectiveTitle) }.buttonStyle(.pnTertiary) }
@@ -518,7 +518,7 @@ struct CallSetupView: View {
     }
     private var againMessage: String {
         guard let path = PrepDocWindow.path(for: model), let made = Freshness.preparedAt(brief: path) else { return L("again.keepBrief") }
-        let days = max(0, Calendar.current.dateComponents([.day], from: made, to: Date()).day ?? 0)
+        let days = max(0, Calendar.current.dateComponents([.day], from: made, to: ShotDemo.now).day ?? 0)
         let n = Freshness.check(model)?.changes.count ?? 0
         return L("again.age", ["d": "\(days)", "n": "\(n)"]) + "\n" + L("again.keepBrief")
     }

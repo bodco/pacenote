@@ -31,7 +31,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import resource
+try:
+    import resource
+except ImportError:                 # Windows
+    resource = None
 import sys
 import threading
 import time
@@ -100,6 +103,12 @@ class Engine:
 
 
 def rss_bytes() -> int:
+    if resource is None:
+        try:
+            import psutil
+            return int(psutil.Process().memory_info().peak_wset)
+        except Exception:  # noqa: BLE001
+            return 0
     r = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return int(r if sys.platform == "darwin" else r * 1024)
 

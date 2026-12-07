@@ -82,10 +82,10 @@ def test_read_wav_resamples(F, tmp_path):
     assert abs(len(F.read_wav(p)) - 16000) <= 2
 
 
-def run_file(T, F, tmp_path, wav):
+def run_file(T, F, tmp_path, wav, langs="en", ui_lang="en"):
     out = tmp_path / "live" / "2026-10-30-1000-orbit-review.md"
-    args = SimpleNamespace(from_file=str(wav), out=str(out), langs="en", model=None, slug="orbit", people="Emily Clark,Ann Lee",
-                           title="Orbit review", prompt=None, ui_lang="en", fake_whisper=True, no_speakers=True,
+    args = SimpleNamespace(from_file=str(wav), out=str(out), langs=langs, model=None, slug="orbit", people="Emily Clark,Ann Lee",
+                           title="Orbit review", prompt=None, ui_lang=ui_lang, fake_whisper=True, no_speakers=True,
                            speakers=0, source="link", source_ref="https://example.com/v", when="2026-10-30 10:00:00",
                            workspace="")
     assert F.run(args, T) == 0
@@ -149,3 +149,15 @@ def test_link_sources():
     assert L.drive_id("https://drive.google.com/file/d/1AbCdEfGhIjK/view?usp=sharing") == "1AbCdEfGhIjK"
     assert L.drive_id("https://drive.google.com/uc?export=download&id=1AbCdEfGhIjK") == "1AbCdEfGhIjK"
     assert L.needs_sign_in("ERROR: Private video. Sign in if you've been granted access")
+
+
+def test_ui_language_does_not_pick_the_transcript_language_pb173(T, F, tmp_path):
+    """PB-173: UI language en with the PM's languages uk+en: the transcript is tagged with the first call language (uk),
+    not forced to English. Real language detection among the set is not run here (fake whisper)."""
+    sr = 16000
+    tone = 0.3 * np.sin(2 * np.pi * 220 * np.arange(2 * sr) / sr).astype(np.float32)
+    wav = tmp_path / "rec.wav"
+    write_wav(wav, tone)
+    out = run_file(T, F, tmp_path, wav, langs="uk+en", ui_lang="en")
+    rows = [l for l in out.read_text(encoding="utf-8").splitlines() if l.startswith("[")]
+    assert rows and all("(uk)" in r for r in rows)

@@ -24,7 +24,7 @@ enum SpendWatch {
     static var shotConnected: [String]?          // shot mode only: the demo has no keys
     static var connected: [String] {
         if let c = shotConnected { return c }
-        let s = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+        let s = SecretStore(service: BuildVariant.appBundleID)
         return AIUsage.providers.filter { s.has($0 == "claude" ? .claudeAPIKey : $0 == "openai" ? .openaiAPIKey : .geminiAPIKey) }
     }
 

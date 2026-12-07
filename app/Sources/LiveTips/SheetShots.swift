@@ -43,6 +43,12 @@ final class SheetShots: NSObject, NSApplicationDelegate {
     nonisolated static func prepare(out: String) {
         let work = (out as NSString).appendingPathComponent("work")
         let sup = work + "/support"
+        // PB-2: every run starts from the same demo files; only a folder an earlier shot run wrote is deleted, any other
+        // folder at <out>/work stops the run before anything is written into it
+        guard ShotDemo.claimWorkFolder(work) else {
+            FileHandle.standardError.write(Data("--render-sheet-shots: \(work) exists and was not written by a shot run; nothing was changed. Pick another output folder.\n".utf8))
+            exit(2)
+        }
         let fm = FileManager.default
         for d in [sup, work + "/app/state", work + "/projects"] { try? fm.createDirectory(atPath: d, withIntermediateDirectories: true) }
         setenv("LT_SUPPORT_DIR", sup, 1)
@@ -68,6 +74,8 @@ final class SheetShots: NSObject, NSApplicationDelegate {
         try? "# Pricing notes\n\nDiscovery workshop: fixed price.\n".write(toFile: sales + "/cases/pricing-notes.md", atomically: true, encoding: .utf8)
         prepareB7b(sales: sales)
         if r3 { prepareR3(work: work) }      // 0.25 (R3a): the board projects (SheetShotsR3.swift)
+        ShotDemoState.root = work            // PB-2: file dates on the frozen clock
+        ShotDemoState.stampFiles()
     }
 
     // MARK: 0.11.0 (B7a, B7b smoke): Settings > Account, Settings > Call recording, the call page's recording line
@@ -76,7 +84,7 @@ final class SheetShots: NSObject, NSApplicationDelegate {
     /// gone, a call without a recording whose transcript is in Drive. Only meta files; no audio or video.
     nonisolated static func prepareB7b(sales: String) {
         try? FileManager.default.createDirectory(atPath: sales + "/video", withIntermediateDirectories: true)
-        let start = Date().addingTimeInterval(-26 * 3600)
+        let start = ShotDemo.now.addingTimeInterval(-26 * 3600)
         for (stem, state) in [("2026-11-14-1030-weekly-sync", "uploaded"), ("2026-11-14-1500-pricing-review", "gone"), ("2026-11-14-1700-quick-check", "none")] {
             let t = sales + "/live/" + stem + ".app.md"
             try? "# Live transcript: x\n\n[10:30:05] Me (en): Hi Emily\n".write(toFile: t, atomically: true, encoding: .utf8)
@@ -151,12 +159,12 @@ final class SheetShots: NSObject, NSApplicationDelegate {
             return AnyView(AccountSettingsPane())
         }))
         s.append(Scene(name: "settings-account-signed-in", size: NSSize(width: 720, height: 1300), make: {
-            let ses = PacenoteServer.Session(refreshToken: "demo", refreshExpires: Date().addingTimeInterval(50 * 86400),
+            let ses = PacenoteServer.Session(refreshToken: "demo", refreshExpires: ShotDemo.now.addingTimeInterval(50 * 86400),
                                              email: "mike@example.com", name: "Mike Carter")
             let iso = ISO8601DateFormatter()
             let devs = PacenoteServer.devices([
-                ["id": "d1", "name": "Mike's MacBook Pro", "app_version": "0.11.0", "last_seen_at": iso.string(from: Date()), "current": true],
-                ["id": "d2", "name": "Mike's Mac mini", "app_version": "0.10.2", "last_seen_at": iso.string(from: Date().addingTimeInterval(-3 * 86400))]])
+                ["id": "d1", "name": "Mike's MacBook Pro", "app_version": "0.11.0", "last_seen_at": iso.string(from: ShotDemo.now), "current": true],
+                ["id": "d2", "name": "Mike's Mac mini", "app_version": "0.10.2", "last_seen_at": iso.string(from: ShotDemo.now.addingTimeInterval(-3 * 86400))]])
             PacenoteAccount.shared.shotState(session: ses, me: me(false), devices: devs)
             return AnyView(AccountSettingsPane())
         }))
@@ -167,7 +175,7 @@ final class SheetShots: NSObject, NSApplicationDelegate {
 
     lazy var callDate: Date = {
         let cal = Calendar.current
-        let d = cal.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+        let d = cal.date(byAdding: .day, value: 1, to: ShotDemo.now) ?? ShotDemo.now
         return cal.date(bySettingHour: 16, minute: 0, second: 0, of: d) ?? d
     }()
 
@@ -423,6 +431,7 @@ final class SheetShots: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        ShotDemoState.apply()       // PB-2: fixed component and permission state
         log("launched, work " + work)
         writeSheet()
         let only = ProcessInfo.processInfo.environment["LT_SHEETSHOTS_ONLY"] ?? ""   // a prefix, or several split by commas
@@ -470,7 +479,7 @@ final class SheetShots: NSObject, NSApplicationDelegate {
         w.orderFrontRegardless()
         DispatchQueue.main.asyncAfter(deadline: .now() + (sc.still ? 0.3 : 1.0)) { [self] in
             sc.tweak?()
-            DispatchQueue.main.asyncAfter(deadline: .now() + (sc.still ? 0.3 : 0.7)) { [self] in
+            ShotDemoState.settle(after: sc.still ? 0.3 : 0.7) { [self] in
                 host.layoutSubtreeIfNeeded()
                 save(host, sc.name + suffix, fallback: root, dark: dark)
                 w.orderOut(nil)

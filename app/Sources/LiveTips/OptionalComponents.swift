@@ -59,6 +59,7 @@ final class OptionalComponents: ObservableObject {
     func isInstalled(_ id: String) -> Bool { if case .installed = state(id) { return true }; return false }
 
     func refresh() {
+        guard !ShotDemo.active else { return }       // PB-2: the shot modes keep the fixed demo state (ShotDemoState)
         LocalLLM.shared.refresh()
         Task {
             var out = ""
@@ -126,7 +127,7 @@ final class OptionalComponents: ObservableObject {
     }
 
     /// A size of 0 (the folder is not there) counts as not measured, so the estimate shows instead of "0 MB".
-    func measure(_ id: String) async { if let v = await size(id), v > 0 { sizes[id] = v } else { sizes[id] = nil } }
+    func measure(_ id: String) async { if ShotDemo.active { return }; if let v = await size(id), v > 0 { sizes[id] = v } else { sizes[id] = nil } }
 
     /// Measures every part, required and optional (Settings > Components, onboarding step 5).
     func measureAll() async {

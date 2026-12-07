@@ -484,6 +484,31 @@ presentation mode, and saves each as `<name>-dark.png` and `<name>-light.png` at
 WebP and put them in the website's `public/live-tips/shots/`. Run it again after every visible change
 in the app, so the site always shows the current windows.
 
+Both shot modes (`--shots` and `--render-sheet-shots`) use a fixed demo state (PB-2), so that two runs of the same build
+give the same pictures and a screenshot compare before a release shows only real UI changes. `main.swift` turns on
+`ShotDemo` (`LiveTipsCore/ShotDemo.swift`) in these two branches only:
+
+- a frozen clock, Wednesday 18 Nov 2026 10:25 local time (`ShotDemo.now`, used by the demo data, Home, Up next, the menu
+  bar and the calendar; the tips page gets the same instant through a document-start script);
+- live timers drawn as fixed text and the brand animations (route mark, listening ring, level bars) as a still frame;
+- fixed component and permission state (`LiveTips/ShotDemoState.swift`): every required part installed, the call agent
+  installed, the link downloader and the local model not installed, the app notarized, microphone, system audio and screen
+  recording granted, a fixed free disk space; the live checks (`setup.sh check`, Ollama, `spctl`, disk sizes) do not run;
+- the demo folders are removed and written again at the start of every run (`<out>/work` only when an earlier shot run
+  wrote it: its `.pacenote-sheet-shots` marker, or from a build before the marker a support config pointing at
+  `<out>/work/projects` and `<out>/work/app`; an empty folder counts too, `ShotDemo.claimWorkFolder`; any other folder
+  there stops the run with exit code 2 and is not touched), and files written outside them get the frozen date too; the Meeting Sheet reminder sends nothing;
+- before each picture the run waits for the background loads (`ShotDemoState.settle`) and, for the tips window, for the
+  page and its fonts (`ShotDemoState.webReady`); a picture taken at the wait limit leaves a `PB-2 shot demo` line in the
+  system log.
+
+`tools/tests/test_shot_demo_pb2.py` fails on a new `Date()` in a shot screen (including `let now = Date()` passed on) and
+on any `timeIntervalSinceNow` in the app target, until it uses `ShotDemo.now` (or `ShotDemo.isToday` and friends) or is
+listed there with the reason it never reaches a picture. Other spellings of the real clock are not checked.
+
+Outside the shot modes `ShotDemo.now` is `Date()` and nothing changes. Tests: CoreChecks `shotDemoPB2`,
+`tools/tests/test_shot_demo_pb2.py`.
+
 ## Learning from corrections (0.9.3, 0.9.4)
 
 The app and the skill learn from what you change and from how you rate tips. The rules are in `rules/learning.yaml`; they
@@ -538,18 +563,52 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
 
 ## Default style per build (0.28.0, PB-152)
 
-- `buildtools/bundle.sh` writes `PNDefaultStyle` into Info.plist from `PACENOTE_DEFAULT_STYLE` (`roadbook`,
-  `broadsheet` or `volya`; any other value stops the build). Unset, and in `swift run` or CoreChecks, the default is
-  Broadsheet. `AppConfig.buildDefaultStyle` reads it; a fresh config, a config without a style and the one-time 0.28.0
+- `buildtools/bundle.sh` writes `PNDefaultStyle` into Info.plist from the variant's `defaultStyle`
+  (`app/variants/<id>.json`); `PACENOTE_DEFAULT_STYLE` (`roadbook`, `broadsheet` or `volya`; any other value stops the
+  build) still overrides it. In `swift run` or CoreChecks the default is Broadsheet. `AppConfig.buildDefaultStyle` reads it; a fresh config, a config without a style and the one-time 0.28.0
   pass (Roadbook moves to the build default, `appearanceStyleBuildPass` marks it done) use it. The mode never changes.
   `PNStyle.buildDefault` in PacenoteDesign stays Roadbook: the shot modes reset to it.
+
+## Build variants (PB-23)
+
+- One file per variant in `app/variants` (`pacenote.json`, `volya.json`): `name`, `bundleID`, `defaultStyle`, `mark`
+  (shape `route-p` and four `#RRGGBB` colors for `buildtools/make_icon.swift`), `urls` (`api`, `console`, `site`,
+  `website`, `privacy`, `terms`, `appcast`, `telemetry`, `source` (the GitHub repository for About and the manual
+  update check); `api` and `console` required, the rest https or empty),
+  `entitlementKeys` (key id to public key) and `shared` (fields kept equal to another variant on purpose: only `name`,
+  `bundleID`, `defaultStyle`, `mark`). No host or key of any variant is written anywhere else in the app.
+- `buildtools/bundle.sh <version> <build> [identity] [variant]` (or `LIVETIPS_VARIANT`) reads the file through
+  `buildtools/variant.py` (`env`, `plist`, `check`, `name`, `validate`). Pacenote builds to `$SCRATCH/LiveTips.app`
+  as before, another variant to `$SCRATCH/variant-<id>/LiveTips.app`. `LIVETIPS_BUNDLE_ID`, `LIVETIPS_APP_NAME`,
+  `PACENOTE_DEFAULT_STYLE` and `PACENOTE_SPARKLE_FEED` still override the file for older scripts.
+- Info.plist gets `PNVariant` (id, the URLs except the feed, the entitlements keys); `BuildVariant.current`
+  (LiveTipsCore) reads it. A bundle without it has no addresses; an unbundled run (`swift run`, CoreChecks) reads
+  `app/variants/pacenote.json` from the source tree (`PN_VARIANT=volya` picks another file).
+- Before signing, `variant.py check` scans Info.plist, the binary and the bundled text files; another variant's host,
+  key id, key or bundle id stops the build. The name is checked only where it names the app: `CFBundleName` and
+  `CFBundleDisplayName` in Info.plist and `InfoPlist.strings` (a permission text or a comment saying Pacenote is not an
+  identity). CoreChecks `variantPB23` checks the configs, the resolver and that no variant's host, key or bundle id is
+  hard-coded in `Sources/LiveTips`, `Sources/LiveTipsCore` or the trees bundle.sh copies into the app, with a test
+  Volya that has its own name and bundle id (`--pb23-rev <rev>` scans the sources of an older commit, `PB23_LIST=1`
+  lists the hits). When a `LiveTips` binary newer than the sources sits next to CoreChecks (`swift build`), it is
+  scanned too. pytest: `tools/tests/test_variant_build.py`.
+- The app gets its bundle id (the Keychain service of its secrets) from `BuildVariant.appBundleID`: `Bundle.main`'s,
+  or the source tree variant's `bundleID` in an unbundled run. The Application Support folder goes by the id's shape
+  (`SupportFolder`): `LiveTips` for an id ending in `.livetips` (Pacenote's existing folder), `LiveTips-<last part>` for
+  any other. `variant.py validate` stops when two variants with different ids would share a folder.
 
 ## Updates (0.16.0, Sparkle 2)
 
 - Sparkle comes from SwiftPM (`app/Package.swift`, pinned in `Package.resolved`); `buildtools/bundle.sh` copies
   `Sparkle.framework` into `Contents/Frameworks`, signs its helpers and the framework, and writes `SUFeedURL`
-  (`https://pacenote.bodco.pm/appcast.xml`) and `SUPublicEDKey` into Info.plist only when the build machine has
-  `PACENOTE_SPARKLE_PUBLIC_KEY` in its environment. Without it the build has updates off (developer builds).
+  (the variant's `urls.appcast`, `https://pacenote.bodco.pm/appcast.xml` for Pacenote; a variant without an appcast
+  builds with updates off) and `SUPublicEDKey` into Info.plist from `PACENOTE_SPARKLE_PUBLIC_KEY` in
+  the build machine's environment. PB-24 (SEC-02): `buildtools/sparkle_keys.sh` checks it before `swift build`;
+  missing or not a Sparkle EdDSA public key (base64 of 32 bytes), the build stops. A developer build with updates off
+  sets `PACENOTE_SPARKLE_OFF=1` (the log then says "sparkle: no PACENOTE_SPARKLE_PUBLIC_KEY in the environment,
+  updates are off in this build"). With `SUPublicEDKey` Sparkle installs only updates whose EdDSA signature matches;
+  without it `UpdateService` keeps updates off. `tools/tests/test_sparkle_key_pb24.py` also checks that no tracked
+  file holds a private key or `sign_update`'s key file option.
 - The private EdDSA key never enters this repository: it lives in the maintainer's login Keychain with an offline copy
   outside the repo. Sign a release DMG with Sparkle's `sign_update` (in the SwiftPM artifacts of the build folder) and
   write the feed with `tools/make_appcast.py`; the feed's source is `public/pacenote/appcast.xml` of the website

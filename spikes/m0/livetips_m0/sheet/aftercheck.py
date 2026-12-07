@@ -165,9 +165,15 @@ def check(md: Path, transcript: str, lang: str, ask: Callable[[str, str, int], s
 
 def add_to_notes(md: Path, notes: str, transcript: str, lang: str, ask) -> str:
     """Writes <stem>.sheet-check.json and returns the notes with the section; the notes unchanged when no sheet."""
+    return apply(notes, run(md, transcript, lang, ask), lang)
+
+
+def run(md: Path, transcript: str, lang: str, ask) -> Optional[dict]:
+    """PB-174: the check and its <stem>.sheet-check.json, without the notes. Its input is the transcript and the sheet
+    only, so the notes run starts it at once, beside the notes requests, and adds the section with apply()."""
     res = check(md, transcript, lang, ask)
     if not res:
-        return notes
+        return None
     name = md.name[:-3].replace(".named", "") if md.name.endswith(".md") else md.name
     try:
         pc = CL.place(name + ".sheet-check.json", md.parent)
@@ -175,7 +181,12 @@ def add_to_notes(md: Path, notes: str, transcript: str, lang: str, ask) -> str:
         pc.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     except OSError:
         pass
-    return put_section(notes, render(res, lang))
+    return res
+
+
+def apply(notes: str, res: Optional[dict], lang: str) -> str:
+    """PB-174: the notes with the check's section; unchanged when there was no check."""
+    return put_section(notes, render(res, lang)) if res else notes
 
 
 def followup_lines(md: Path) -> List[str]:

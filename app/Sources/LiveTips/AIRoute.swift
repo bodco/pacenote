@@ -251,14 +251,14 @@ enum AIRoute {
     static func outReason(_ r: String, _ text: String) -> String? { AICredit.outReason(r, text) }    // PB-132 fix round 2
 
     static var hasKey: Bool {
-        SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips").has(.claudeAPIKey)     // 0.8.7.1: presence only
+        SecretStore(service: BuildVariant.appBundleID).has(.claudeAPIKey)     // 0.8.7.1: presence only
     }
 
     /// The way can be tried at all: a key for the API, the Claude Code tool for the account.
     static func available(_ r: String) -> Bool {
         if r == codex { return CodexAccount.cliPath != nil }
-        if r == openai { return SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips").has(.openaiAPIKey) }
-        if r == gemini { return SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips").has(.geminiAPIKey) }
+        if r == openai { return SecretStore(service: BuildVariant.appBundleID).has(.openaiAPIKey) }
+        if r == gemini { return SecretStore(service: BuildVariant.appBundleID).has(.geminiAPIKey) }
         return r == api ? hasKey : r == local ? true : PrepRunner.claudePath != nil
     }
 
@@ -294,7 +294,7 @@ enum AIRoute {
     static func env(job: String, config c0: AppConfig, base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         let c = effective(c0)
         var env = base
-        let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+        let store = SecretStore(service: BuildVariant.appBundleID)
         if let k = store.get(.claudeAPIKey), !k.isEmpty { env["CLAUDE_API"] = k } else { env.removeValue(forKey: "CLAUDE_API") }
         if let k = store.get(.openaiAPIKey), !k.isEmpty { env["OPENAI_API_KEY"] = k } else { env.removeValue(forKey: "OPENAI_API_KEY") }
         if let k = store.get(.geminiAPIKey), !k.isEmpty { env["GEMINI_API_KEY"] = k } else { env.removeValue(forKey: "GEMINI_API_KEY") }

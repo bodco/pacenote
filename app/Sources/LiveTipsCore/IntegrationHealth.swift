@@ -141,7 +141,7 @@ public final class IntegrationIssues: @unchecked Sendable {
     }
 
     /// The problems to show now, Notion first; a rate limit or an outage older than its fade time is not shown.
-    public func active(now: Date = Date()) -> [IntegrationIssue] {
+    public func active(now: Date = ShotDemo.now) -> [IntegrationIssue] {
         let all = lock.withLock { Array(last.values) }
         return Self.visible(all, now: now)
     }

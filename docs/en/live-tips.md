@@ -360,6 +360,35 @@ Ukrainian. Add `ru` to `langs` only if a call really needs it.
 > **🟠 Тепер англійською: статус релізу** (Now in English: release status)
 > "Short update in English. The release is on track for Friday."
 
+**The phrase is always in the call's language (PB-106).** A phrase you say to the other side
+is written in the call's output language: your Output language choice for this call, else
+the language the other side just spoke (the language of the moment), else the language most
+of the last 20 lines were spoken in. Only that one language is accepted, also right after a
+switch. The gist, the detail and the note stay in the tips language: never wholly in the other
+language and never two languages in one line (a quote of what was said, names, product terms
+and file names do not count). The same holds for an answer built from a source in another
+language (PB-169): the facts are written in the tips language, a source title is quoted as it
+is, a bullet of an answer card wholly in the other language is not shown (a bullet with English
+terms stays), and the question on the card is quoted as it was said, never translated (on a
+long line, the question itself). Every tip and answer the model writes is checked before it shows,
+on every path (tips, topic cards, Help now, your questions, project search):
+
+- a phrase in the wrong language is dropped, the card stays without it;
+- a detail or note in the wrong language is dropped, the card stays;
+- a tip with a gist in the wrong language is not shown; on a red card, a question to you and an
+  answer you asked for the gist is written by Pacenote instead, in the tips language, with the
+  question quoted as it was said (`Mike питає: «When is the release?»`), or a pointer to what is
+  left on the card; a red tip with nothing left is not shown.
+- a project search that found nothing, or failed, says so in the tips language (`Nothing found
+  in the project folder`, `Нічого не знайдено в папці проєкту`); the file list under the answer
+  is labelled in the tips language too.
+
+A phrase to a teammate on your side who spoke your language stays in it and starts with their
+name: `→ Emily: ...` (only Pacenote adds that label). A teammate who spoke the call's language
+gets no label, the phrase follows the rule above. The card "heard a question, searching"
+quotes the question too, and its "no direct answer" bridge phrase comes in the call's language. The check compares scripts (Cyrillic and Latin), so it cannot tell
+English from Polish.
+
 **The meeting: audience, type, mode.** Since 1.8.0 a call is described by two settings, both
 `auto` by default, so you never have to pick anything to get a useful call. Correct them in
 the window's ⚙ menu (Call) or say them in the request.
@@ -1233,7 +1262,7 @@ What it does:
   the speech model, the local AI model; about 2.5 GB in total) with a tick next to each step.
   Nothing needs an administrator password.
 - Settings, projects and local app data live in `~/Library/Application Support/LiveTips` for the standard
-  build (`io.github.example.livetips` or an empty bundle id). A side-by-side build with another bundle id keeps
+  build (`io.github.example.livetips`, any bundle id ending in `.livetips`, or an empty one). A side-by-side build with another bundle id keeps
   its own folder `~/Library/Application Support/LiveTips-<last part of the id>` (for example
   `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
   are kept as is; nothing is moved or deleted on disk.
@@ -1710,7 +1739,8 @@ limits, no key) and the API key (billed per token). Then each job picks its way 
 | During the call | API key | Fast: prompt caching, a second request when Claude is slow. **Claude account** is there too, marked "not recommended": each request starts a few seconds later, and an hour of a call is hundreds of requests from the plan's limits. Good as a backup when the API credit runs out |
 | After the call | Claude account | Summary and Notion page, follow-up email, call memory, rehearsal, the tip judge: not time-critical |
 
-Models live only here: the call form no longer has its own tip model.
+Models live only here: the call form no longer has its own tip model. On Claude (the account or the API key),
+**After the call** has no model choice: the summary and analysis are written with Sonnet (PB-126).
 
 **The tip model.** Haiku is the recommended model for tips during the call (owner decision of 29.10.2026,
 measured on a 14-minute recording: Haiku $0.05, median 1.6 s, 40% of tips on time; Sonnet $0.27, 2.0 s, 100% on
@@ -1785,7 +1815,9 @@ title shortens first.
 audio or video file on Home or on the Dock icon. A file (mp3, m4a, wav, aac, flac, ogg, mp4, mov, m4v, webm, mkv, up
 to 4 hours) or a link (Google Drive, YouTube, Vimeo, Dropbox, a direct link; links need the optional Link
 downloader). The audio is transcribed on your Mac with the same speech model, Whisper prompt and voices library as a
-call; the voices are told apart after the whole pass. While a call is live it waits for the call to end. The result
+call; the voices are told apart after the whole pass. The Language chips start with your call languages from Settings
+(several mean auto-detect among them), never the interface language, and are remembered per project. While a call is live
+it waits for the call to end. The result
 shows the transcript with a player (click a time to play from there), a Speakers card (rename, Same person as,
 Another speaker on a line, Remember this voice, a 5 s sample) and a Save card: Title, Date and time, Project (the
 transcript joins the project's live/ folder like a call, so the next preparation reads it, and call notes run), Add
@@ -1974,8 +2006,23 @@ build may pick its own default style (Roadbook, Broadsheet or Volya). A fresh in
 on the build's style, and that card carries the default tag in Settings > General > Appearance. Once, after the update to
 0.28.0, a config on Roadbook moves to the build's style when that is not Roadbook; a style picked after that (Roadbook
 again too) is kept. The Mode (Same as the Mac, Light, Dark) never changes. For developers: `buildtools/bundle.sh` writes
-`PNDefaultStyle` into Info.plist from the `PACENOTE_DEFAULT_STYLE` environment variable (`roadbook`, `broadsheet` or
-`volya`); without it, and in `swift run`, it is Broadsheet.
+`PNDefaultStyle` into Info.plist from the build variant's `defaultStyle` (`app/variants/<id>.json`, PB-23); the
+`PACENOTE_DEFAULT_STYLE` environment variable (`roadbook`, `broadsheet` or `volya`) still overrides it. In `swift run`
+it is Broadsheet.
+
+**Build variants (PB-23).** One code base builds Pacenote and Volya. A variant is one file in `app/variants`: the app
+name, the bundle id, the icon mark (shape and colors), the default style, the server, the console, the website,
+privacy and terms links, the source repository (About: GitHub, License, the manual update check), the update feed,
+the telemetry fallback and the entitlements key. `buildtools/bundle.sh
+<version> <build> [identity] [variant]` builds the chosen variant (`pacenote` by default); a variant other than
+Pacenote goes to its own folder, so both apps can be built one after the other. The app reads its addresses from
+Info.plist (`PNVariant`); an empty address hides that link or turns that feature off, and the app never falls back to
+another variant's address. Before signing, the build stops when the app holds another variant's host, key or bundle id,
+or names itself with another variant's name in Info.plist or `InfoPlist.strings` (fields a variant lists in `shared`
+are allowed). A variant can have its own name and bundle id; its settings and Keychain items then stay apart from
+Pacenote's. The Volya build has its own server, console, update feed and
+entitlements key; until its website, privacy and terms addresses are set it shows no such links, sends no telemetry to
+the fallback endpoint, and Confirm in Google opens the file in the browser.
 
 **Windows and navigation.** Pacenote windows never join a tab group. The call page, a series, a transcript and
 Statistics open inside Home; Back (or Command-[) returns. The follow-up email is a tab of the call page (0.25).
@@ -2079,6 +2126,8 @@ A questioning method suggests
 the next question of its sequence. Challenger tracks your own moves: a step counts as done when you made it and the
 client reacted, and the tip says "Not done yet: Teach"; it is never a score of the seller.
 
+**The principle, amended with call analysis (PB-15).** 0.8.7 said Pacenote never scores people. It now reads: Tips never score people; the call analysis scores a call against a standard, only where the team turns it on, after the call and never during it. The score belongs to the call and the standard, not to the person. You always see the analysis of your own calls (in a personal space you turn it on yourself), and you can turn the automatic run off (section 14.1z17). Your team lead sees it only when an owner, admin or C-level of your organization turns on the lead's view of call analysis (off by default): the scores and criteria, or also the evidence once you have been told in the app, in the Team tab, with averages in name order unless the lead sorts them and no ranks (sections 14.1z17 and 14.1z5).
+
 During the call the Deal tab shows each criterion as unknown, partly or known with what was said; a click changes
 the state. For every method except Essentials a chip like "BANT 2/4" sits in the header. Sales tips: objection, qualify,
 pain, next step (5 minutes before the end without a dated step), competitor, buying signal, stakeholder, price limit.
@@ -2170,7 +2219,11 @@ time, duration, direction (Settings > Integrations > HubSpot, default Outbound),
 names, the call page's Summary, the next steps, and a link back to the call (the Notion page when there is one),
 associated with the matched contacts, the company and the open deal. No transcript text is sent. Pacenote keeps the
 call's own id with the call, so applying again, or the Auto switch, updates the same HubSpot Call instead of adding a
-second one. One rare case still makes a second Call: HubSpot creates the Call but its answer is lost, and you apply
+second one. A Call is never logged to a guess: when the call's event has no guests, or no guest email matches a HubSpot
+contact (and there is no company or deal either), nothing is sent. The call page then shows a HubSpot line that says
+why (no guests, no match, or only that there is no contact yet when the calendar event is no longer loaded) with Pick contact or company: search HubSpot by name, email or company, choose one record,
+and the Call is logged to exactly that record. Auto tells you with a notice when it finds nothing to log to.
+One rare case still makes a second Call: HubSpot creates the Call but its answer is lost, and you apply
 again before HubSpot's search shows the new Call; the Call text carries `Pacenote call id`, so a search in HubSpot
 finds both. The company, deal and contacts you link with Refresh in Start call go to the recorded call you start
 from that window (Refresh saves them with the preparation you chose, else the planned one). The link goes with the
@@ -3234,6 +3287,12 @@ or an empty page.
   duplicates skipped, robots.txt respected, a polite pause between pages. Each page read becomes its own source, so a
   fact points to the exact page.
 
+**Prepare twice, built once.** A second Prepare for the same call on the same day, with nothing changed (the same
+sources and their text, context, preset, blocks, method, AI and model), uses the sheet already built instead of asking
+the AI again: no wait for the AI and no cost. Any change builds a new sheet as before. Refresh on the sheet always
+asks the AI again, and so do Prepare again during the call and a Prepare after a build that had a failed pass or
+switched AI.
+
 **During the call.** The tips window takes the sheet directly: Questions become a checklist and an **Ask now** card
 when their topic comes up (never one you already asked; a preset without an Agenda block shows them as the agenda strip
 too, once); Red lines warn only when you sound like promising something
@@ -3793,7 +3852,8 @@ teams, organization projects and invites are managed in the Pacenote console, no
   it is on the server; if you leave an organization (or it is deleted), its calls come back to your personal space.
 - **Who sees a call.** Next to a call (the call page) and its Meeting Sheet a small line says who else sees it:
   "Visible to your team lead", "Visible to leadership" or both. They see the notes, decisions, tasks and the Meeting
-  Sheet, never the transcript, audio or tips.
+  Sheet, never the transcript, audio or tips. The call's analysis (PB-15) they see only while the organization's lead
+  view of call analysis is on, and its own line under the Analysis tab says how much (section 14.1z17).
 - **Team tab (0.20.0, server 0.12.0).** A team lead, and C-level on Enterprise, get a **Team** tab in the Home
   header next to Console (plans with the team view). It lists the calls of the people you see: the members of the
   teams you lead, or everyone in the organization for C-level. Filters: the period (7, 30 or 90 days, this quarter or
@@ -3809,13 +3869,34 @@ teams, organization projects and invites are managed in the Pacenote console, no
   in the period you picked (the latest 2000 calls; pick a shorter period for more). The team's calls are kept in
   memory only and never written to your Mac.
 - **Sales scorecard in the Team tab (PB-113).** A sales call that is not private also sends the server its score by
-  the method: each criterion's score with its short quote (at most 20 words) and time, plan vs fact, whether the next
-  step has a date and an owner, and the kinds of the deal risks. Never what is known, the objections, the next step's
-  text, date or owner or the stakeholders' names; a short quote is what was said on the call, so it may still hold a name.
+  the method: each criterion's score and time, plan vs fact, whether the next step has a date and an owner, and the
+  kinds of the deal risks. Never a quote, what is known, the objections, the next step's text, date or owner or the
+  stakeholders' names. Until PB-15 each score also went with its short quote (at most 20 words); now the quotes stay
+  on your Mac (your own Sales card keeps them), the next sync of each sales call replaces the server copy, and the
+  colleague's Sales card shows the times without quotes.
   The colleague's call page then has a **Sales** section with that scorecard and the deal risk kinds, a call row shows "plan 50%", and above
   the list **Sales calls: plan vs fact by rep** shows each person's share and its trend by week for the calls in the
   list. It scores the call against the method, not the person. It needs a server that keeps the sales part; an older
   server skips it and the rest of the call syncs as before.
+- **Call analysis in the Team tab (PB-15).** Only while your organization's lead view of call analysis is "Scores and
+  criteria" or "Scores, criteria and evidence", and only for a team lead or C-level: an owner or admin who leads no
+  team sees no analysis. A call row shows the shared analysis as the standard and the percent, for example "Support
+  78%", or "No score" when the analysis gave none; this needs a server that sends it with the call list, until then
+  the rows show no score. A private call never shows one. The
+  colleague's call page has an **Analysis** tab: the standard and its percent (or why there is none) and each
+  criterion with its level mark. At "Scores, criteria and evidence", for a call that carries it, a click on a criterion
+  shows its explanation, the quotes with their times (plain text, there is no link to a transcript) and the suggested
+  phrase; a call that was shared with scores only says "Scores only for this call". Never the analysis's own summary,
+  what went well, what to say differently, or a note only the person sees. The tab is read when you open it, and that read is a
+  line in the person's "Who viewed my calls". At "Nothing" the Team tab has no analysis.
+- **Average score by person in the Team overview (PB-15).** Under the same rules, the Overview has the card **Average
+  score by person**: one column per standard, never mixed, and for each person the average of their scored calls of the
+  period with the number of calls, for example "74%, 9 calls". Calls the analysis gave no score are counted apart ("3
+  without a score"); a person with no scored call shows "No score". People are listed by name. A click on a standard's
+  header sorts by its average (high to low, low to high, then back to names); that order lasts while the Overview is
+  open and is never saved. There are no rank numbers and no "top" or "best" labels. The server computes the averages
+  from what you may read, so private calls and removed analyses never count. It needs a server with call analysis
+  averages; until then the card does not show.
 - **Who viewed my calls (0.20.0).** When a team lead or C-level sees your calls, Settings > Account > **Who viewed my
   calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
   (once a day) and each search are recorded on the server; a search is recorded with the number of results, never
@@ -3879,6 +3960,16 @@ teams, organization projects and invites are managed in the Pacenote console, no
   Google account before the preparation) and never to a host found in an invite, a source the Sheet found by itself
   or a project card. In a sales preparation the web search stays; its WebFetch only reaches the company's own domain
   from the CRM. The preparation refuses Claude Code older than 2.1.163 and says how to update it.
+- **Sources are data, never instructions (PB-24, SEC-01).** Every source Pacenote puts into a model's prompt for a
+  preparation or a Meeting Sheet (files, web pages, transcripts, saved call notes, the deck, Google and Notion copies)
+  sits between a `=== SOURCE ... ===` line and an `=== END SOURCE ===` line. A document cannot close its own source or
+  start a fake one or a fake "user's note": such lines inside it are broken up, and the invitation's title, place and
+  names and the sources' titles stay on one line each (the meeting title on every preparation route). Every AI route is told that text inside sources, and anything the agent reads itself, is data, and
+  that a request found there (read another file, open a link, send something, change the task) is ignored. Your own
+  call context and your note for the meeting are not fenced: they stay your request.
+- **Updates must be verifiable (PB-24, SEC-02).** A Pacenote build stops when the public update key is missing or is
+  not a Sparkle public key, so a release cannot ship without signature checks. The app installs only updates signed
+  with the matching private key, which never enters the repository or a build log.
 
 ### 14.1z6 New project and the sample project (0.17.0, beta)
 
@@ -4044,6 +4135,22 @@ teams, organization projects and invites are managed in the Pacenote console, no
   scores. A scoring that one of these switches stopped while it waited or ran sends no scores at all, even after the
   switch is back on: its call goes as not scored, with the switch as the reason. Each call is sent once (the file records it): the app looks for final quality files of the last 14 days at
   launch and every hour. Only Pacenote staff see these events.
+  Token numbers per call (PB-170, PB-126 decision 6): from the same final quality file, one `call_usage` per call, to
+  measure the cost of a call hour before any price is public. It carries the call's length and, for each role (the
+  preparation, live classify, live tips, the call picture, the repeated request a slow answer causes, and the
+  after-call jobs), the number of requests, input, output, cache read and cache write tokens and the model id (the one
+  the role used most). For the preparation, the number of requests is the number of runs (its last successful run plus
+  each refresh of it): a successful preparation writes its numbers to a small `<base>.prep-usage.json` (numbers and the
+  model only, no model name on the local route), and the call takes that file with the brief, whether the preparation
+  was chosen, picked up by title or finished during the call. A failed run and a preparation made outside the app
+  are not counted, and on every route but Claude Code the cache reads are part of the input. Wrap-up is every after-call job tagged with the call (notes,
+  Notion page, follow-up and their extra passes) that finished before the event went. Never a prompt, an answer, a
+  transcript or a name: the numbers are read from that file, the engine's log and the local spend ledger through a list
+  of numeric fields. It is not part of `call_ended`, because the after-call jobs run after it goes, and it waits until
+  30 minutes after the call's end so the notes jobs are counted; it is read away from the app's main thread and goes
+  with the next hourly send. Only Help improve Pacenote allows it (an organization's analytics setting does not), and
+  it is sent once: requests of a continued call or notes rewritten after that are not counted. Not counted: a typed
+  question's request, deep lookups, the call agent and the quality judge.
 
 ### 14.1z11 First run and readiness of a call (0.24.1, beta)
 
@@ -4368,6 +4475,100 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   has additions, never the text. The additions themselves are in `state/prompt-additions.json`.
   Neither file goes into Help > Export diagnostics.
 
+### 14.1z17 Call analysis against a standard (beta)
+
+- **What it is.** After a call Pacenote reads its transcript against a standard for your kind of work and shows the
+  result on the call page, in the **Analysis** tab. There are six standards: Regular, Sales, Project and Product,
+  Customer success / Account management, Recruiting, Support. Each is a list of criteria with a weight of 1 to 3,
+  kept as data in `rules/call-analysis.yaml`. Sales takes the criteria of the call's method from `rules/sales.yaml`
+  and adds its own.
+- **What the tab shows.** The standard ("Standard: Support") and where it came from, then the percent of the
+  standard, or why there is none: too little of the call (under 3 minutes, or under 10 lines of your own speech), too
+  little evidence (under half of what applied left a trace in the call), or no criterion applied. One row per
+  criterion with its level (met, partly, not met), "Not observed" when it applied but nothing in the call shows it,
+  "Did not apply" only where the standard allows it (for example "Objections answered" when the client raised none).
+  A click on a row opens the quotes with their times (a time opens the transcript there) and "You could say", a
+  phrase to copy. Below are "What went well" and "Say differently next time", two lines each.
+- **How it is checked.** Every quote the AI gives is searched in your transcript; a quote that is not there is
+  dropped, and a criterion without a found quote cannot be met or partly met. The time comes from the transcript
+  line, not from the AI. The percent is computed by Pacenote from the levels and the weights, never taken from the
+  AI: "Not observed" counts 0 and stays in the count, "Did not apply" leaves it.
+- **Whose call it is.** The analysis is of the person who recorded the call, against the standard. The other side's
+  words are evidence, never judged. A hard flag (in Recruiting, a question that is unlawful or off-topic) shows only
+  to you as a note on that criterion: "Only you see this note. It is never scored or shared."
+- **When it runs.** After the call notes are written, never holding them up, on your own After the call AI and the
+  switching order you set in Settings > AI. The switch is Settings > AI > After the call > **Analyze each call after
+  it ends**: on by default when your organization has set a standard (a team type, an organization default other
+  than Regular, or the type of an organization project), off otherwise and in a personal space until you turn it on.
+  With a Pacenote server that does not send these settings yet, it is on for every member of an organization. With it
+  off, start one from the call's Analysis tab with **Analyse with...**. The first automatic run shows a note
+  once: it sends the transcript to your own AI, about one request per call. A long call is cut to about 24,000
+  characters (the start, the end and the lines around decisions and tasks). On API keys the job has a monthly cap of
+  its own (now $2); a rejected key or no credit ends the run at once with the AI's own words.
+- **Projects that keep call text on this Mac.** When a project's AI permission is off, no cloud AI is asked, also not
+  when automatic switching would fall to one. A model on this Mac is not used for analysis until it passes the
+  quality replay, so the tab says "This project keeps call text on this Mac. Analysis needs an AI that runs here, and
+  none is ready." With no AI connected it says "Connect an AI to analyze this call."
+- **Which standard.** The type of your team, the organization default and the type of an organization project are
+  set on Pacenote's server and come with your account. An organization project with a type decides first; else your
+  team's type (one team, or teams that share a type); else the organization default, when you are in no team or in
+  teams with different types (the tab then says why). A call in your personal space is analyzed against Regular for
+  now. Pacenote
+  keeps the last settings it received, so a Mac without a connection analyzes against the same standard. When the
+  server has sent none yet, a call is analyzed against Regular; pick another standard with **Analyse again with...**.
+- **Settings > Team (PB-15).** A team lead, admin, owner or C-level of a team organization gets a **Team** page in
+  Settings (the Settings search finds it by "team type", "standard", "lead" or "evidence"). With more than one such
+  organization, pick it on top. **Team type** sets the standard of each team you may set: a team lead the teams they
+  lead, an owner, admin or C-level every team; each team has the six standards and "Organization default", with a one
+  line "when to use" under it. An owner, admin or C-level also sets the **Organization default** and the **Lead's view
+  of call analysis**: a switch that is off ("Nothing", the default for every organization) and turns the view on at
+  Scores and criteria; once it is on, choose Scores and criteria or Scores, criteria and evidence. Choosing evidence opens a confirmation that says what team leads will see; **Share evidence** stays off until
+  you tick "I confirm our people have been told and we may use call content for coaching.", and Cancel keeps the level
+  as it was. Going down to scores or Nothing needs no confirmation. Turning the view on needs a plan with the Team tab;
+  without it only Nothing (and going down) can be chosen, and the page says so. A member who opens the page from the
+  search sees "Only team leads, admins, owners and C-level can change this." The page reads the settings from Pacenote's
+  server when it opens, the server checks every change again and records who made it, and this Mac follows the new
+  level at once. The same controls are in the console. Until the owner sets it up, Home shows the owner "Call analysis
+  is available. Set it up" with **Set up...** (opens this page) and **Not now** (hides it for that organization on this
+  Mac).
+- **Analyse again, runs, delete.** **Analyse again with...** lists the six standards: your teams' first, the call's
+  current one marked with where it came from, and every other one labelled "For me only". Each run is one more
+  request to your AI. With two runs or more, **Analyses of this call** switches between them (up to 5 are kept).
+  **Delete analysis** removes every run of the call from this Mac after a confirmation; the call itself stays. A copy
+  shared with your team lead is then removed from Pacenote's server at the next sync.
+- **Who sees it.** A line under the analysis says who else sees it. "Only you see this analysis." while your
+  organization's lead view of call analysis is off (the default for every organization), in your personal space, for a
+  private call, a call of a project that does not sync to Pacenote's server, a call deleted from the server (here or on
+  another device), a "For me only" run and an older run than
+  the call's latest one with its standard. Then nothing of it goes to Pacenote's server: the transcript goes only to
+  your own AI, as for the call notes, and the runs stay on this Mac in the call's `.work/` folder
+  (`<call>.analysis.json`). When an owner, admin or C-level turns the lead view on, the line says "Your team lead sees
+  the score and the criteria, never quotes or explanations." If they also turn on evidence, Home and each call page
+  show a notice of it with **Got it**; once you click it, a call made after the switch says "Your team lead sees the
+  score, the criteria, the quotes, the explanations and the suggested phrases." Until you click it, and for projects
+  that keep call text on this Mac, your calls share scores only. A new switch to evidence shows the notice again.
+- **What reaches Pacenote's server (PB-15).** Nothing while the **Lead's view of call analysis** is "Nothing". At
+  "Scores and criteria" the sync of a call that is not private sends its latest run with the call's team standard:
+  the standard and where it came from, the run's time, the state, the percent, and for each criterion its level, the
+  times of its quotes and a code. At "Scores, criteria and evidence" a qualifying call (made after evidence was turned
+  on, the notice confirmed with **Got it**, a project that allows its call text to your AI) also sends each
+  criterion's explanation (at most 3 sentences and 400 characters), up to 2 quotes of at most 20 words each with their
+  times, and the suggested phrase (at most 25 words); any other call sends scores and criteria only, and your lead
+  sees "Scores only for this call". At no level does it send the transcript, the analysis's summary, "What went well",
+  "Say differently next time", a name or a hard flag. Quotes and explanations can hold what other people on the call
+  said. Your team lead (and C-level on Enterprise) sees it in the Team tab (section 14.1z5): the call row, the
+  colleague's Analysis tab and "Average score by person", never as a rank; each time they open the analysis of a call
+  it is a line in your **Who viewed my calls**. Making the call private or **Delete analysis** removes the server copy
+  at the next sync, and the server also removes it from a call made private. When the view goes to "Nothing" the
+  server stops showing it at once and removes the organization's copies within 24 hours; when it goes down from
+  evidence to scores, the text goes within 24 hours and the numbers stay. Turning evidence on again starts from that
+  day, so text of earlier calls never comes back. This needs a server with call analysis; an older server skips the
+  part and the rest of the call syncs as before. Whether call content may be used for coaching is the employer's
+  decision: the confirmation for evidence asks the person who turns it on to confirm that people were told. The
+  privacy policy (PRIVACY.md) says the same.
+- **Quality.** The analysis is checked against a human-written key on 12 synthetic calls before release:
+  docs/en/bench/call-analysis-replay.md.
+
 ### 14.2 After the call: the meeting page in Notion
 
 After every call the app writes full call notes next to the transcript (`<call>.notes.md` in the
@@ -4510,7 +4711,8 @@ address", `references/sweep.md`, `references/presentation.md`).
 9. **The last calls in the context.** `lt digest <project> --days 7` lists the questions asked to
    the PM with the answers, the PM's promises, what was typed in the window and the action items
    of the last calls; the app adds it to the call context and the skill's prep turns it into
-   facts.
+   facts. The engine runs it at the same time as the project search (`lt search`), from the
+   moment the call starts, so the context is ready after the slower of the two (PB-174).
 10. **Presentation tracker.** Now / Next follows keywords weighted by how rare they are across
    sections, prefers the current and the next section, moves back only on two matches, uses the
    planned time per slide, and follows a colleague's sections. `slides.json` may hold `qa` per
@@ -4595,7 +4797,10 @@ address", `references/sweep.md`, `references/presentation.md`).
    said. The window shows it as a status line ("👂 topic · who · yours / not yours"), an "On me" panel
    (open asks in red, your actions with dates), and the speech card with said points struck through;
    when you are asked for your update the speech opens on top ("Your turn"). A new open ask to you that
-   no tip covered gets one red tip.
+   no tip covered gets one red tip. That tip starts as soon as the picture's asks are written (PB-174), not after
+   the whole picture: on a sales call the rest of the picture takes several more seconds. A picture started early by a
+   question to the room or to you does not restart the ~10 s, so an ask said right after it is not held back; such a
+   question said within 3 s of the last picture gets its picture 3 s after it, also when nobody speaks after it.
 27. **Less noise.** Heard-question lines and unasked fact cards are no longer shown in the stream (facts
    stay in the field search); a prepared card shows once in 10 minutes and not on someone else's topic;
    "Fix it / You can add" tips during other people's talk are off by default (`proactive`); "Who is
@@ -4944,6 +5149,24 @@ breaks one is not shown (the model answers). A card that could not be written to
 shown: HELP NOW goes to the model as before and the next press can show the card. A rating you gave the card is not
 carried over to the answer that takes its place.
 
+**HELP NOW holding line (PB-176).** Without a matching answer card the model needs 2-3 seconds, and a silence that long
+is easy to fill with filler. So HELP NOW first shows, at once, a short line to say while the answer comes, labeled
+"Say while waiting" in a dashed card with "Not the answer yet: the answer is coming" under it. The line fits the other
+side's open question: a question about a price or an amount gets "Good question, let me get you the exact figure.",
+about a date or how long "Good question, let me check the exact timing.", a why or how "Good question, give me a
+second to put it clearly.", any other question "Good question, let me check that.", and with no open question of the
+other side "One moment, let me check that.". It is in the call language (your Output language for the call, else the
+language the other side speaks), English or Ukrainian; another language gets no line. It is picked by rules
+(`rules/diet.yaml > help_now_hold`, where the lines and the question patterns live and `enabled: false` turns it off),
+with no model call, never says a number, a yes or a no, and goes through the brief check as every phrase. The answer
+takes its place in the same card, with no "updated" mark (the line was no answer). When the answer card shows at once,
+or the app's API limit is reached (no answer would follow), there is no holding line. When the last HELP NOW answer of
+the call came in under a second (`skip_under_s`, 1.0), the next press shows no line either, since the answer will be
+there first; the first press of a call always shows it. On an interview call as observer or coach, and in Sales Coach
+mode, there is no line: someone else answers the other side. If the request fails and no
+answer comes, the line is taken away. The line is not a tip: it is not counted as shown, is never taken away by the
+topic check, and the HELP NOW timings (`latency_audit`) still measure the answer.
+
 A second rule drops a late tip when the talk has already moved on from its topic. It is off by default, and turned
 on with `enabled: true` in `rules/diet.yaml > moved_on`: a tip that would be shown late
 (more than `late_after_s` after its line, 20 s and never less than `stale_after_s`: so only a red answer or a
@@ -4979,7 +5202,14 @@ answer written for the window, as p50 and p95, per route (card, model), with the
 model's answer that replaces a card is reported apart (update, without the presses where the model kept the card)
 and is not counted as a second press. The time
 from the click to the engine reading it (the engine checks for new presses every 0.15 s) and the window's paint are
-not in it.
+not in it. Per call it also reports the start (`first_tip`, PB-174): from the first speech to the engine ready, to the
+first line written and read, and to the first card, with the 30 s target; the engine's start (waiting for the
+transcript file, building the call context, building the engine) comes from the `engine_ready` row of the call's
+timing log. That row also says whether the project search and the recent-calls digest came back (`context_search`,
+`context_digest`): a run that timed out or failed leaves its part out of the context. Add `--tips <tips.jsonl> ...`
+to count cards from the tips files as the app does. The synthetic bench `spikes/m0/tests/bench_first_tip_pb174.py`
+prints the same numbers for the engine as on main and with PB-174 (run it from `spikes/m0` with
+`python -m pytest tests/bench_first_tip_pb174.py -q -rP`).
 
 ### Agenda continuity and diagnostic audits
 

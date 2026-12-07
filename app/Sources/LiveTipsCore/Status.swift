@@ -18,7 +18,7 @@ public struct MirrorStatus: Equatable {
     }
 
     /// "ok", "stale" (older than 24 h), "failed", "missing".
-    public func health(now: Date = Date()) -> String {
+    public func health(now: Date = ShotDemo.now) -> String {
         if result.uppercased() != "OK" { return result.isEmpty ? "missing" : "failed" }
         guard let t = lastRunUTC else { return "failed" }
         return now.timeIntervalSince(t) > 24 * 3600 ? "stale" : "ok"
@@ -53,7 +53,7 @@ public struct MirrorStatus: Equatable {
 public enum SpendLedger {
     public static var defaultPath: String { (NSHomeDirectory() as NSString).appendingPathComponent(".livetips/spend.json") }
 
-    public static func monthSpent(path: String = defaultPath, now: Date = Date()) -> Double {
+    public static func monthSpent(path: String = defaultPath, now: Date = ShotDemo.now) -> Double {
         guard let d = FileManager.default.contents(atPath: path),
               let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return 0 }
         let f = DateFormatter()

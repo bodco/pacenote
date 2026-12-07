@@ -8,7 +8,8 @@ public enum Telemetry {
     /// 0.18.0 (B3, contract 5): the batch goes to the Pacenote server (`POST /v1/telemetry/batch`, no sign-in, the
     /// same body); the Cloudflare Worker stays the fallback while the move lasts.
     public static let serverPath = "/v1/telemetry/batch"
-    public static let workerEndpoint = "https://pacenote-telemetry.neymet-bogdan.workers.dev/v1/batch"
+    /// PB-23: from this build variant (app/variants/<id>.json); "" = no Worker fallback, the server only.
+    public static var workerEndpoint: String { BuildVariant.current.telemetry }
     public static func serverURL(base: URL) -> URL { base.appendingPathComponent(String(serverPath.dropFirst())) }
 
     /// What one answer means: the server says 202, the Worker 200. No answer or 5xx from the server: try the Worker

@@ -1,0 +1,21 @@
+{
+  "_doc": "PB-23: the Pacenote build variant. bundle.sh <version> <build> [identity] [variant] reads it through app/buildtools/variant.py. Every value that differs between variants lives in app/variants, nowhere else in the app. An empty URL turns that feature or link off.",
+  "id": "pacenote",
+  "name": "Pacenote",
+  "bundleID": "io.github.example.livetips",
+  "defaultStyle": "broadsheet",
+  "mark": {"shape": "route-p", "ink": "#1C1D21", "dot": "#0A6CFF", "tileTop": "#FFFFFF", "tileBottom": "#E6E8ED"},
+  "urls": {
+    "api": "https://pacenote-api.bodco.pm",
+    "console": "https://pacenote-admin.bodco.pm",
+    "site": "https://pacenote.bodco.pm",
+    "website": "https://pacenote.bodco.pm/",
+    "privacy": "https://pacenote.bodco.pm/privacy/",
+    "terms": "https://pacenote.bodco.pm/terms/",
+    "appcast": "https://pacenote.bodco.pm/appcast.xml",
+    "source": "https://github.com/bodco/live-tips",
+    "telemetry": "https://pacenote-telemetry.neymet-bogdan.workers.dev/v1/batch"
+  },
+  "entitlementKeys": {"pn-ent-1": "1VxOKsFcBMYehhiPLSEPQLCUbBqO83CNDaCaBTO8LoA"},
+  "shared": []
+}

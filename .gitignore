@@ -54,6 +54,8 @@ spikes/m0/bench/g0/results/C-2026-11-28.json
 # PB-8: per-call prompt stamps are runtime files next to transcripts, never committed
 *.prompts.json
 *.prompts.json.lock
+# PB-122: spec drafts of a dev step (agents cannot delete; the harness untracks ignored files, L55)
+.scratch/
 # PB-116: merge scratch folders (.pb<n>main/); main tracks the PB-116 check script, keep it visible
 **/.pb*/*
 !.pb116main/run_head.py

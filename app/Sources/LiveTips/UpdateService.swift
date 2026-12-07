@@ -7,7 +7,7 @@ import SwiftUI
 /// Checks at launch and twice a day (Info.plist SUScheduledCheckInterval), downloads in the background when that
 /// switch is on, and installs only when the person says so: "Install and restart" in About > Updates, the line on
 /// Home or the dot on the menu bar icon. Never during a call: no checks while a call is live, and an install asked
-/// for during a call waits for the call to end. The appcast is pacenote.bodco.pm/appcast.xml, every update is signed
+/// for during a call waits for the call to end. The appcast is the variant's urls.appcast (app/variants), every update is signed
 /// with the EdDSA key whose public half is SUPublicEDKey in Info.plist. A build without that key (a developer build)
 /// has updates off and keeps the manual "Check for updates" against GitHub in About.
 ///

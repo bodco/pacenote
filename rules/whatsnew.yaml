@@ -357,3 +357,27 @@ items:
     title_uk: "Локальна копія Notion усередині Pacenote"
     body_en: "Pacenote keeps it up to date by itself every 2 hours. Settings > Integrations > Notion."
     body_uk: "Pacenote сам оновлює її кожні 2 години. Налаштування > Інтеграції > Notion."
+  - id: call_analysis
+    version: 0.29.0
+    title_en: "Call analysis against a standard"
+    title_uk: "Аналіз дзвінка за стандартом"
+    body_en: "The Analysis tab of a call shows each criterion of your kind of work with quotes and a phrase you could say. The analysis runs on your own AI, and a line under it says who else sees it. Settings > AI > After the call."
+    body_uk: "Вкладка Аналіз дзвінка показує кожен критерій вашого типу роботи з цитатами і фразою, яку можна сказати. Аналіз працює на вашому власному AI, а рядок під ним каже, хто ще його бачить. Налаштування > AI > Після дзвінка."
+  - id: call_analysis_lead
+    version: 0.29.0
+    title_en: "Call analysis for team leads"
+    title_uk: "Аналіз дзвінків для керівників команд"
+    body_en: "In a team organization the owner, an admin or C-level can let team leads see the scores of shared call analyses in the Team tab, with each person's average and no ranks. Off until they turn it on. Settings > Team."
+    body_uk: "У командній організації власник, адмін чи C-level може дозволити керівникам команд бачити оцінки спільних аналізів дзвінків у вкладці Команда, із середньою оцінкою кожної людини і без рейтингу. Вимкнено, доки його не ввімкнуть. Налаштування > Команда."
+  - id: faster_tips
+    version: 0.29.0
+    title_en: "Tips and notes come sooner"
+    title_uk: "Підказки і нотатки приходять швидше"
+    body_en: "The first tip of a call, answers to questions and the notes after the call are ready sooner, and a second Prepare of an unchanged call reuses the sheet at no cost."
+    body_uk: "Перша підказка дзвінка, відповіді на питання і нотатки після дзвінка готові швидше, а повторний Prepare незміненого дзвінка бере вже готовий лист без витрат."
+  - id: help_now_holding
+    version: 0.29.0
+    title_en: "HELP NOW gives you something to say at once"
+    title_uk: "HELP NOW одразу дає, що сказати"
+    body_en: "A short holding line that fits the question shows right away in the call language, and the full answer replaces it when it arrives."
+    body_uk: "Коротка фраза, що пасує до питання, з'являється одразу мовою дзвінка, а повна відповідь замінює її, щойно надходить."

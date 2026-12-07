@@ -43,7 +43,7 @@ QUESTION_ANY_EVENT = (
     "question from it); why = what the sources say; "
     "phrase = the answer the PM can say or add, short answer first; note = the source. "
     "If nothing here answers it, do NOT invent and do NOT plain-skip: return "
-    "{{\"skip\": true, \"reason\": \"not in context\", \"heard\": \"<the question itself in one short sentence, tips language, without who asks>\", "
+    "{{\"skip\": true, \"reason\": \"not in context\", \"heard\": \"<the question itself in one short sentence, in the language it was said (never translated), without who asks>\", "
     "\"who\": \"<who asked>\", \"search\": \"<what to find in the project: earlier calls, notes, tickets>\"}}. "
     "Plain skip only when it was already answered aloud, is small talk, or the speaker answered it himself.")
 
@@ -78,7 +78,13 @@ def event_for(trigger: str, who: str = "", topic: str = "", passages: str = "", 
     ev += " " + NAMES_RULE
     if lang:
         # Z3 (2026-11-14): a primer came in English on a Ukrainian call; gist, why and items follow the tips window
-        ev += " Write gist, why and items in {}; phrase in the language of the call.".format(lang)
+        # PB-169: every text field, also the word "asks" of the gist template, and a source in another language
+        ev += (" Write gist, why, items and note in {lang}; phrase in the language of the call (the Phrase language below "
+               "when given), not in {lang} unless they are the same. A passage, file or English source does not change "
+               "the language: write its facts in {lang} and quote file names and source titles as they are.").format(lang=lang)
+        if trigger == "question_any":
+            ev += (" In the gist write the word 'asks' in {lang} and quote the question in the language it was said, "
+                   "never translated.").format(lang=lang)
     if passages:
         ev += "\n\nPROJECT PASSAGES (searched just now, newest first; facts only from here, the brief or the transcript):\n" + passages
     return ev
@@ -115,26 +121,30 @@ def heard_card(obj: dict, uid: str, src: str, at: str, uk: bool, fast: bool) -> 
     """The card shown at once for a question the context does not answer: heard, searching."""
     q = heard_text(obj.get("heard"))
     who = str(obj.get("who") or "").strip()
+    qq = q[:max(40, 140 - len(who))]   # PB-106: cut before the quotes (gist[:160]), the closing quote stays
     if uk:
-        gist = "🔎 " + ((who + " питає: ") if who else "Питання: ") + q
+        # PB-106: the question is quoted, it is said in the call's language (a quote is not two languages in a line)
+        gist = "🔎 " + ((who + " питає: ") if who else "Питання: ") + "«" + qq + "»"
         note = "чую питання, шукаю в проєкті" + (", кілька секунд" if fast else ", до хвилини")
     else:
-        gist = "🔎 " + ((who + " asks: ") if who else "Question: ") + q
+        gist = "🔎 " + ((who + " asks: ") if who else "Question: ") + "“" + qq + "”"
         note = "heard the question, searching the project" + (", a few seconds" if fast else ", up to a minute")
     return {k: v for k, v in {"schema_version": 1, "engine": "app", "uid": uid, "t": at, "src": src, "kind": "answer",
                               "level": "orange", "gist": gist[:160], "q": q, "who": who, "note": note, "trigger": "heard",
                               "pending": True, "at": at}.items() if v not in ("", None)}
 
 
-def not_found_card(res: dict, uk: bool) -> dict:
-    """The answer card for a heard question the project search did not answer: say so, nearest known, a bridge."""
+def not_found_card(res: dict, uk: bool, say_uk: Optional[bool] = None) -> dict:
+    """The answer card for a heard question the project search did not answer: say so, nearest known, a bridge.
+    The gist in the tips language (`uk`), the bridge phrase in the call's (`say_uk`, PB-106; default `uk`)."""
     near = str(res.get("gist") or "").lstrip("🔎 ").strip()
     if uk:
         gist = "🔎 У проєкті прямої відповіді нема" + ((": найближче, " + near) if near else "")
-        phrase = res.get("phrase") or "Хороше питання, я уточню і повернусь з відповіддю сьогодні."
     else:
         gist = "🔎 No direct answer in the project" + ((". Nearest: " + near) if near else "")
-        phrase = res.get("phrase") or "Good question. Let me check and come back to you today."
+    phrase = res.get("phrase") or ("Хороше питання, я уточню і повернусь з відповіддю сьогодні."
+                                   if (uk if say_uk is None else say_uk)
+                                   else "Good question. Let me check and come back to you today.")
     return {"gist": gist[:160], "phrase": phrase, "level": "info",
             "items": [str(x) for x in (res.get("items") or [])][:3]}
 

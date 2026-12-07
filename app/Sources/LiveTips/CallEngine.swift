@@ -405,12 +405,22 @@ final class CallEngine {
             let lastKnownFile = self?.lastFile
             Self.statusQueue.async {
                 let ended = !p.isRunning
-                let st = EngineStatus.load(path: path)
+                var st = EngineStatus.load(path: path)
+                // PB-172: a recorder that died in the model load left its status live; close it at once (the load it
+                // died in still counts for the NothingRecorded reason and rec_model_load ok=false)
+                var diedLoading = false
+                if ended, DeadCall.closeIfDead(statusPath: path, engineRunning: false) {
+                    diedLoading = st.state == "loading_model"; st.state = "stopped"
+                }
                 // A last known file is captured on main before the status read starts.
                 let saved = ended && (st.file ?? lastKnownFile).map { FileManager.default.fileExists(atPath: $0) } == true
                 DispatchQueue.main.async {
                     state.reading = false
                     guard let self, t.isValid, self.poll === t else { return }
+                    if diedLoading {
+                        self.sawLoading = true
+                        if self.loadingSince == nil { self.loadingSince = self.usageStart ?? Date() }
+                    }
                     self.pollTick(t, st, state, ended: ended, saved: saved)
                 }
             }
@@ -543,7 +553,11 @@ final class CallEngine {
             }
             NotificationCenter.default.post(name: CallEngine.callEnded, object: nil, userInfo: info)
             if let file = st.file ?? self.lastFile {
-                if p.resume != nil {
+                if DeadCall.skipsNotes(lines: lines) {
+                    // PB-172: nothing was recorded (the recorder ended in the model load): no notes, no Notion page, no judge.
+                    // The call page shows why (NothingRecorded).
+                    AppLog.app("call: no lines, the notes after the call are skipped")
+                } else if p.resume != nil {
                     // PB-130 (R2): the entry written by partEnded drives it (rebuild, or only the held add; nothing
                     // for a project without the AI permission); today's three calls never run for a continued part
                     MainActor.assumeIsolated { self.runRebuild(file: file) }
@@ -554,6 +568,10 @@ final class CallEngine {
                 } else {
                     self.runJudge(file: file, why: "no_route")     // PB-92: AI off for the project, only the skip is written
                 }
+                // PB-15 A7: the person's call analysis joins its queue at the notes' moment and runs after them, never
+                // blocking them; a project with the AI off gets the local-only state there with no request (A6)
+                // (a continued part is analyzed as a whole call when its rebuild ends, CallEngineContinue.runSteps)
+                if p.resume == nil { MainActor.assumeIsolated { CallAnalysisService.shared.afterCall(file: file, apiAllowed: p.apiAllowed) } }
             }
     }
 
@@ -568,8 +586,11 @@ final class CallEngine {
         if fm.fileExists(atPath: CallLayout.sidecar(stem, ".brief.md")), fm.fileExists(atPath: CallLayout.sidecar(base, ".brief.md")) {
             try? fm.removeItem(atPath: CallLayout.sidecar(stem, ".brief.prev.md")); try? fm.copyItem(atPath: CallLayout.sidecar(stem, ".brief.md"), toPath: CallLayout.sidecar(stem, ".brief.prev.md"))
         }
+        // PB-170: the replaced preparation's numbers never stay with the call (the late one may have none)
+        if !fm.fileExists(atPath: CallLayout.sidecar(base, CallUsageEvents.prepSuffix)) { try? fm.removeItem(atPath: CallLayout.sidecar(stem, CallUsageEvents.prepSuffix)) }
         // 0.10.0 (Meeting Sheet, phase 7): + .sheet.json, live takes the sheet as its base
-        for ext in [".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json", PromptAdditions.stampSuffix] where fm.fileExists(atPath: CallLayout.sidecar(base, ext)) {
+        for ext in [".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json", PromptAdditions.stampSuffix,
+                    CallUsageEvents.prepSuffix] where fm.fileExists(atPath: CallLayout.sidecar(base, ext)) {
             let dst = CallLayout.sidecar(stem, ext)
             let tmp = dst + ".tmp"
             try? fm.removeItem(atPath: tmp)
@@ -614,7 +635,8 @@ final class CallEngine {
             auto = false
             let base = String(chosen.dropLast(chosen.hasSuffix(".sheet.json") ? ".sheet.json".count : ".brief.md".count))
             let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
-            for ext in [".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json", PromptAdditions.stampSuffix] {
+            for ext in [".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json", PromptAdditions.stampSuffix,
+                        CallUsageEvents.prepSuffix] {      // PB-170: the preparation's numbers for call_usage
                 let dst = CallLayout.sidecar(stem, ext)
                 if FileManager.default.fileExists(atPath: CallLayout.sidecar(base, ext)), !FileManager.default.fileExists(atPath: dst) {
                     try? FileManager.default.copyItem(atPath: CallLayout.sidecar(base, ext), toPath: dst)
@@ -1143,7 +1165,7 @@ final class CallEngine {
             AppLog.app("notion: not written (\(lines ?? 0) lines) call=\(AppLog.stem(file))")
             notionResult = L("notion.tooShort"); notify(notionResult); skip(); return
         }
-        let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+        let store = SecretStore(service: BuildVariant.appBundleID)
         // PB-127 (review): the page makes no model request, so it needs the Notion token only, not an AI for After the call
         guard let notionToken = NotionAuth.token() else {
             AppLog.app("notion: not written (no token) call=\(AppLog.stem(file))")
@@ -1525,8 +1547,10 @@ final class CallEngine {
             self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil)
             self.runJudge(file: file)
             self.notionTasksAfterCall(file: file)
+            MainActor.assumeIsolated { CallAnalysisService.shared.afterCall(file: file, apiAllowed: true) }      // PB-15 A7
         } else if saved {
             self.runJudge(file: file, why: "no_route")     // PB-92: AI off for the project, only the skip is written
+            MainActor.assumeIsolated { CallAnalysisService.shared.afterCall(file: file, apiAllowed: false) }     // PB-15 A7: local only
         }
     }
 
@@ -1642,6 +1666,17 @@ final class CallEngine {
         }
     }
 
+    /// PB-172: orphan cleanup at launch: a status still live after a recorder that died (force quit, a crash in the model
+    /// load) is closed off the main thread, so Home shows no running call; `then` runs on the main thread afterwards (a
+    /// continued part left open takes its finish there).
+    func closeDeadCallAtLaunch(then: @escaping @MainActor () -> Void) {
+        let status = statusPath
+        Self.statusQueue.async {
+            if DeadCall.closeIfDead(statusPath: status, engineRunning: false) { AppLog.app("launch: closed the status of a dead call") }
+            DispatchQueue.main.async { MainActor.assumeIsolated { then() } }
+        }
+    }
+
     func stop(done: (@MainActor () -> Void)? = nil) {
         stopAt = Date()
         lastCallSummary = ""
@@ -1652,12 +1687,25 @@ final class CallEngine {
             defer { if let done { DispatchQueue.main.async { done() } } }
             let state = EngineStatus.load(path: status).state
             AppLog.app("call: End call pressed (state \(state))")
+            // PB-172: End call always closes: a recorder that is gone leaves a live status behind, which is closed now
+            // (Home, the menu and the tips window stop showing a running call at once)
+            let alive = process?.isRunning == true
+            if DeadCall.closeIfDead(statusPath: status, engineRunning: alive) {
+                AppLog.app("call: End call closed a call whose recorder was gone (state \(state))")
+                return
+            }
             if let process, !process.isRunning { return }
             FileManager.default.createFile(atPath: stopFile, contents: Data())
             // The recorder does not read its stop file until the speech model is loaded.
-            if state == "loading_model", let process, process.isRunning {
-                AppLog.app("call: stopped during the model load")
-                process.terminate()
+            if state == "loading_model" {
+                if let process, process.isRunning {
+                    AppLog.app("call: stopped during the model load")
+                    process.terminate()
+                } else if process == nil {
+                    // an orphan recorder of an earlier app run: no poll watches it, so End call closes its status itself
+                    let closed = DeadCall.stopOrphan(statusPath: status)
+                    AppLog.app("call: stopped an orphan recorder during the model load (status closed: \(closed))")
+                }
             }
         }
     }
@@ -1686,7 +1734,7 @@ final class CallEngine {
             judgeFacts = ["--minutes", String(callMins), "--brief", brief,                     // PB-92
                           "--type", Analytics.callType(callRequest["call_type"] as? String)]
             judgeFactsFile = file
-            AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief, resumed: resumed) }
+            AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief, resumed: resumed, tipsFile: file.map { CallLayout.sidecar(of: $0, ".tips.jsonl") }) }   // PB-177: the file quality.py reads
             qualityArgs = ["--minutes", "\(callMins)", "--brief", brief]   // PB-91: the same values for quality.json
         }
         qualityArgs += ["--type", Analytics.callType(callRequest["call_type"] as? String), "--sheet", CallBriefSignal.sheet(callRequest)]

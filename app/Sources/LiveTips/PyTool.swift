@@ -28,7 +28,7 @@ enum PyTool {
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else {
             done(["ok": false, "error": L("py.noEngine")]); return
         }
-        let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+        let store = SecretStore(service: BuildVariant.appBundleID)
         // 0.8.2: the "After the call" way from Settings > AI (the key or Claude Code, with auto-switch).
         if needsAI && !notion && !AIRoute.canRun(job: "after", config: c) { done(["ok": false, "error": L("prep.err.noKey")]); return }
         let p = Process()

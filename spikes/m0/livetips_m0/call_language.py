@@ -13,7 +13,6 @@ project client_language (hint) > Settings > "en".
 from __future__ import annotations
 
 import collections
-import fcntl
 import json
 import os
 import re
@@ -21,6 +20,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from . import call_layout
+from . import filelock
 
 DEFAULT = "en"
 SPOKEN_MIN_SHARE = 0.10
@@ -197,7 +197,7 @@ def write_sidecar(transcript, output_language=None, artifact=None, written_in=No
     p = sidecar_path(transcript)
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p.with_name(p.name + ".lock"), "a") as lk:     # one lock for the whole read-merge-replace (the app takes the same flock)
-        fcntl.flock(lk, fcntl.LOCK_EX)
+        filelock.lock(lk)
         cur = read_sidecar(transcript)
         if output_language is not None:
             c = normalize(output_language)

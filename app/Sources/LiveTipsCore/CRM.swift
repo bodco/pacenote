@@ -163,7 +163,8 @@ public enum CRMCallSync {
     /// checked against, once the link passed, so the sync line names it (never the link read after the request).
     public static func log(_ entry: CRMCallLog, connector c: CRMConnector, queue: CRMCallQueue = .shared, fallback: CRMCallTarget,
                            allowed: @escaping () async -> Bool = { true }, checked: @escaping (String) -> Void = { _ in },
-                           load: @escaping () -> CRMCallTarget?, save: @escaping (String) -> Void) async throws -> CRMCallResult {
+                           load: @escaping () -> CRMCallTarget?, save: @escaping (String) -> Void,
+                           requireTarget: Bool = false) async throws -> CRMCallResult {
         try await queue.run(entry.key) {
             guard await allowed() else { throw CRMError(code: notAllowedCode, message: "", scope: "auto") }
             let stored = load()
@@ -172,6 +173,8 @@ public enum CRMCallSync {
             guard t.callKey == entry.key, t.portalId == fallback.portalId else {
                 throw CRMError(code: CRMPortal.mismatchCode, message: "This call was linked again while it was written. Try again.", scope: "portal")
             }
+            // PB-175: a call with no contact, company or deal is never logged to a guess: the PM picks one first
+            guard !requireTarget || CRMTargetGap.reason(targets: t.associations, guests: 0) == nil else { throw CRMTargetGap.error() }
             checked(t.portalId)
             try await CRMPortal.verify(link: t.portalId, connector: c)
             let r = try await c.upsertCall(entry, knownId: t.callId, associations: t.associations)

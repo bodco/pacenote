@@ -23,6 +23,8 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         let fm = FileManager.default
         let sup = demoRoot + "/support", work = demoRoot + "/work", app = demoRoot + "/app"
         let orbit = work + "/Northwind Studio/Orbit SaaS Launch", play = work + "/Northwind Studio/Internal Delivery Playbook"
+        // PB-2: every run starts from the same demo files (a file left by an earlier run on another day showed as a recent call).
+        for d in [sup, work, app] { try? fm.removeItem(atPath: d) }
         for d in [sup, orbit + "/live", play + "/live", app + "/voices", work + "/Northwind Studio"] {
             try? fm.createDirectory(atPath: d, withIntermediateDirectories: true)
         }
@@ -37,7 +39,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
                                                   (2, "1100", "orbit-pilot-planning", "Orbit pilot planning", orbit, 55),
                                                   (2, "1600", "team-sync", "Team sync", play, 18),
                                                   (3, "0930", "orbit-kickoff", "Orbit kickoff", orbit, 64)] {
-            let d = df.string(from: Date().addingTimeInterval(-Double(days) * 86400 - 3600))
+            let d = df.string(from: ShotDemo.now.addingTimeInterval(-Double(days) * 86400 - 3600))
             let f = "\(dir)/live/\(d)-\(hm)-\(slug).app.md"
             let h = Int(hm.prefix(2)) ?? 10, m = Int(hm.suffix(2)) ?? 0
             let endM = h * 60 + m + len
@@ -62,7 +64,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             }
         }
         // Pacenote 0.8 (F6): a presentation preparation with an outline, for the rehearsal window.
-        let pbase = orbit + "/live/prep-" + df.string(from: Date()) + "-1400-orbit-pilot-demo"
+        let pbase = orbit + "/live/prep-" + df.string(from: ShotDemo.now) + "-1400-orbit-pilot-demo"
         try? "# Live Brief: Orbit pilot demo\n\n**Goal:** agree the pilot plan.\n".write(toFile: pbase + ".brief.md", atomically: true, encoding: .utf8)
         write(["sections": [["title": "Where we are", "sec": 90, "points": ["Export is on staging", "QA signed off the release checklist"]],
                             ["title": "Pilot plan", "sec": 120, "points": ["5 users, 2 weeks, starts Monday", "Our QA covers week one"]],
@@ -70,7 +72,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
               pbase + ".outline.json")
         // Pacenote 0.8 (F5): the commitments register for Home's On you and the readiness checks (demo items only).
         let iso = ISO8601DateFormatter()
-        let yesterday = df.string(from: Date().addingTimeInterval(-86400)), today = df.string(from: Date().addingTimeInterval(-3600))
+        let yesterday = df.string(from: ShotDemo.now.addingTimeInterval(-86400)), today = df.string(from: ShotDemo.now.addingTimeInterval(-3600))
         let regItems: [(String, String, String, String, String, Double)] = [
             ("Send the test account list", "me", yesterday, "orbit-saas-launch", "Orbit weekly with the client", 2),
             ("Share the release notes draft", "me", "Friday", "internal-delivery-playbook", "Release checklist review", 1),
@@ -83,10 +85,10 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             let call = "\(today)-1000-" + title.lowercased().replacingOccurrences(of: " ", with: "-") + ".app.md"
             CommitmentRegister.append(folder: folder, [["op": "add", "id": CommitmentRegister.makeID(call: call, owner: owner, text: text),
                 "text": text, "owner": owner, "project": proj, "series": CommitmentRegister.seriesKey(project: proj, title: title),
-                "call": call, "t": "10:20:00", "created": iso.string(from: Date().addingTimeInterval(-days * 86400)), "due": due, "by": "app"]])
+                "call": call, "t": "10:20:00", "created": iso.string(from: ShotDemo.now.addingTimeInterval(-days * 86400)), "due": due, "by": "app"]])
         }
         let k = DateFormatter(); k.dateFormat = "yyyy-MM-dd"
-        write([k.string(from: Date()): 0.62, k.string(from: Date().addingTimeInterval(-86400)): 0.41, k.string(from: Date().addingTimeInterval(-2 * 86400)): 0.95], sup + "/spend-days.json")
+        write([k.string(from: ShotDemo.now): 0.62, k.string(from: ShotDemo.now.addingTimeInterval(-86400)): 0.41, k.string(from: ShotDemo.now.addingTimeInterval(-2 * 86400)): 0.95], sup + "/spend-days.json")
         let cfg: [String: Any] = ["workRoot": work, "appRoot": app, "uiLanguage": "en", "speakersEnabled": true]
         write(cfg, sup + "/config.json")
         var reg = ProjectRegistry()
@@ -109,6 +111,8 @@ final class ShotMode: NSObject, NSApplicationDelegate {
                           "Emily C.": voice("client", ["project:orbit-saas-launch"], 6),
                           "David K.": voice("client", ["project:orbit-saas-launch", "project:internal-delivery-playbook"], 3)]],
               app + "/voices/voices.json")
+        ShotDemoState.root = demoRoot        // PB-2: file dates on the frozen clock
+        ShotDemoState.stampFiles()
     }
 
     nonisolated static func write(_ o: Any, _ path: String) {
@@ -117,6 +121,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        ShotDemoState.apply()       // PB-2: fixed component and permission state
         log("launched")
         // Pacenote 0.8: every screen in English and Ukrainian (files of the Ukrainian pass end in -uk).
         // LT_SHOTS_ONLY=tips: only the tips window, =ai: only Settings > AI, when nothing else changed.
@@ -385,7 +390,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         m.title = "Orbit weekly with the client"
         m.context = "Goal: agree the pilot plan and the export release date.\nParticipants: Emily Clark, David Kim.\nOpen questions: who tests the pilot, the test accounts.\nWhere to look: kickoff notes, export spec."
         StartCallWindow.show(delegate: AppDelegate(), prepared: m)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [self] in
+        ShotDemoState.settle(after: 2.0) { [self] in
             if let w = StartCallWindow.window { capture(w, "start-call-\(theme)"); w.close() }
             next()
         }
@@ -406,11 +411,11 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     func planCall(_ theme: String) {
         let st = (CallEngine.shared.statusPath as NSString).deletingLastPathComponent
         try? FileManager.default.createDirectory(atPath: st, withIntermediateDirectories: true)
-        let started = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-14 * 60))
+        let started = ISO8601DateFormatter().string(from: ShotDemo.now.addingTimeInterval(-14 * 60))
         Self.write(["state": "recording", "title": "Orbit weekly with the client", "started_at": started, "pid": Int(getpid())], CallEngine.shared.statusPath)
         CallEngine.shared.callRequest["title"] = "Orbit weekly with the client"
         StartCallWindow.show(delegate: AppDelegate(), prepared: planned)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [self] in
+        ShotDemoState.settle(after: 2.0) { [self] in
             if let w = StartCallWindow.window { capture(w, "plan-call-\(theme)"); w.close() }
             UpNext.shared.save(planned)
             try? FileManager.default.removeItem(atPath: CallEngine.shared.statusPath)
@@ -420,7 +425,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
 
     /// Home on demo calendars: two calls at the same time (one skipped, one joined), Up next, recent calls.
     func home(_ theme: String) {
-        let now = Date()
+        let now = ShotDemo.now
         let hour = StartCallModel.nextFullHour()
         func ev(_ id: String, _ t: String, _ s: Date, _ mins: Double, _ acc: String, _ cal: String, _ c: NSColor, _ rec: Bool, _ who: [String]) -> CalendarService.CalEvent {
             .init(id: id, seriesKey: rec ? "cal:" + id : "title:" + StartCallModel.slugify(t), title: t, start: s, end: s.addingTimeInterval(mins * 60),
@@ -437,12 +442,12 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         if let r = CallHistory.shared.visible.first { CallHistory.shared.setNotion(file: r.file, url: "https://www.notion.so/demo") }
         HomeNav.shared.path = []      // 0.8.7.1: the pictures of Home showed the series left open by an earlier step
         HomeWindow.show(delegate: AppDelegate())
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [self] in
+        ShotDemoState.settle(after: 2.0) { [self] in
             if let w = HomeWindow.window { w.setContentSize(NSSize(width: 820, height: 1080)) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
+            ShotDemoState.settle(after: 0.6) { [self] in
                 if let w = HomeWindow.window { capture(w, "home-\(theme)"); w.setContentSize(NSSize(width: 1200, height: 800)) }
                 // The wide Home (the week next to the calls): the first picture on the site.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+                ShotDemoState.settle(after: 0.8) { [self] in
                     if let w = HomeWindow.window { capture(w, "home-wide-\(theme)"); w.close(); HomeWindow.window = nil }
                     prepare(theme, evs[1])
                 }
@@ -456,23 +461,23 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         m.applyEvent(e)
         m.target = "project:orbit-saas-launch"
         let f = DateFormatter(); f.dateFormat = "d MMM"
-        m.appliedFrom = "Set up like the last \u{201C}\(e.title)\u{201D} call (\(f.string(from: Date().addingTimeInterval(-7 * 86400)))): correct what changed."
+        m.appliedFrom = "Set up like the last \u{201C}\(e.title)\u{201D} call (\(f.string(from: ShotDemo.now.addingTimeInterval(-7 * 86400)))): correct what changed."
         m.context = "Goal: agree the pilot plan and the export release date.\nParticipants: Emily Clark, David Kim\nOpen questions: who tests the pilot, the test accounts.\nWhere to look: kickoff notes, export spec."
         StartCallWindow.show(delegate: AppDelegate(), prepared: m, mode: .prepare)     // Pacenote 0.8: the same form
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
+        ShotDemoState.settle(after: 1.6) { [self] in
             if let w = StartCallWindow.window { capture(w, "prepare-\(theme)"); w.close() }
             next()
         }
     }
 
     var demoCall: CallHistory.Record? { CallHistory.shared.visible.first { $0.title.hasPrefix("Orbit weekly") } }
-    nonisolated static func day() -> String { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: Date()) }
+    nonisolated static func day() -> String { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: ShotDemo.now) }
 
     /// Opens a window and captures the key window after it settles.
     func window(_ name: String, open: () -> Void) {
         let before = Set(NSApp.windows.filter { $0.isVisible }.map { ObjectIdentifier($0) })
         open()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
+        ShotDemoState.settle(after: 1.6) { [self] in
             // The window that has just appeared (the key window is not reliable while shots run).
             let w = NSApp.windows.last { $0.isVisible && !before.contains(ObjectIdentifier($0)) } ?? NSApp.keyWindow
             if let w = w { capture(w, name); w.close() } else { log("no window for " + name) }
@@ -482,7 +487,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
 
     func howItWorks(_ theme: String) {
         HowItWorksWindow.show()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in
+        ShotDemoState.settle(after: 1.2) { [self] in
             if let w = HowItWorksWindow.window { capture(w, "how-it-works-\(theme)"); w.close() }
             next()
         }
@@ -490,7 +495,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
 
     func settings(_ tab: String, _ theme: String) {
         SettingsWindow.show(tab: tab)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
+        ShotDemoState.settle(after: 1.6) { [self] in
             if let w = SettingsWindow.window { capture(w, "settings-\(tab)-\(theme)") }
             if tab == "projects" { SettingsWindow.window?.close() }
             next()
@@ -522,7 +527,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         for st in PNStyle.allCases {
             let tt = st.rawValue + "-" + theme
             steps.append { [unowned self] in PNThemeModel.shared.style = st; self.next(after: 0.6) }
-            for tab in ["summary", "discussed", "decisions", "tasks", "risks", "followup", "transcript", "sales", "none"] {
+            for tab in ["summary", "discussed", "decisions", "tasks", "risks", "followup", "transcript", "sales", "analysis", "none"] {
                 steps.append { [unowned self] in self.r2Past(tab, tt) }
             }
             for tab in ["setup", "sheet", "tasks", "earlier"] {
@@ -554,10 +559,10 @@ final class ShotMode: NSObject, NSApplicationDelegate {
                     steps.append { [unowned self] in
                         flags(open ? "1" : "0")
                         SettingsWindow.show(tab: pane)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [self] in
+                        ShotDemoState.settle(after: 1.4) { [self] in
                             guard let w = SettingsWindow.window else { next(); return }
                             w.setContentSize(NSSize(width: 960, height: open ? 1500 : 660))
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [self] in
+                            ShotDemoState.settle(after: 0.9) { [self] in
                                 capture(w, "r5-\(pane)-\(open ? "adv" : "top")-\(tt)")
                                 w.setContentSize(NSSize(width: 960, height: 660))
                                 next()
@@ -659,7 +664,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     /// (`<project>/_notion/{tasks,decisions,risks}/<page>.md` with a YAML header, `<work>/_notion/MIRROR_STATUS.md`).
     /// Demo projects and names only. Written before the Notion shots and removed after them, so no other shot sees it.
     static let demoMirror: [(proj: String, kind: String, id: String, title: String, props: [(String, String)])] = {
-        let d = { (n: Int) -> String in let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX"); return f.string(from: Date().addingTimeInterval(Double(n) * 86400)) }
+        let d = { (n: Int) -> String in let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX"); return f.string(from: ShotDemo.now.addingTimeInterval(Double(n) * 86400)) }
         let o = "Orbit SaaS Launch", pb = "Internal Delivery Playbook", ow = "Orbit weekly with the client", op = "Orbit pilot planning", rc = "Release checklist review"
         return [
             (o, "tasks", "demo-t1", "Prepare the security pack for David", [("Owner", "Mike Johnson"), ("Due date", d(1)), ("Status", "In progress"), ("Meeting", ow)]),
@@ -698,7 +703,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         }
         try? fm.createDirectory(atPath: demoRoot + "/work/_notion", withIntermediateDirectories: true)
         let iso = ISO8601DateFormatter()
-        try? "# Mirror status\n\n- result: OK\n- last_run_utc: \(iso.string(from: Date().addingTimeInterval(-240)))\n- pages_in_mirror: \(demoMirror.count)\n- mode: demo\n"
+        try? "# Mirror status\n\n- result: OK\n- last_run_utc: \(iso.string(from: ShotDemo.now.addingTimeInterval(-240)))\n- pages_in_mirror: \(demoMirror.count)\n- mode: demo\n"
             .write(toFile: demoRoot + "/work/_notion/MIRROR_STATUS.md", atomically: true, encoding: .utf8)
     }
 
@@ -711,7 +716,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         if HomeWindow.window == nil { HomeWindow.show(delegate: AppDelegate()) }
         HomeWindow.window?.setContentSize(NSSize(width: width, height: 1000))
         HomeNav.shared.open(route)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [self] in
+        ShotDemoState.settle(after: 2.4) { [self] in
             if let win = HomeWindow.window { capture(win, name) }
             next()
         }
@@ -759,6 +764,36 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         "asks": ["budget": "Is there a budget for this already?", "timeline": "When would you like this to be live?"]
     ]
 
+    /// PB-15 A8: the Analysis tab's run (Regular, 64%), with every level mark, quotes and phrases.
+    static let r2Analysis: [String: Any] = [
+        "version": 1,
+        "runs": [[
+            "id": "shot-run-1", "at": "2026-11-17T10:45:00Z", "preset": "regular", "preset_source": "personal",
+            "route": "claude", "model": "claude",
+            "result": [
+                "state": "scored", "score": 64,
+                "summary": "A pilot scoping call with Emily: the goal and the decisions were clear, the tasks had no dates.",
+                "went_well": ["goal", "decisions"], "next_time": ["tasks", "recap"],
+                "criteria": [
+                    ["criterion": "goal", "level": 2, "code": "", "explanation": "The goal was said in the first minute.",
+                     "evidence": [["quote": "Today I'd like us to agree on the pilot scope", "t": "10:01:12"]], "better": ""],
+                    ["criterion": "agenda", "level": "na", "code": "", "explanation": "A short call with one topic.", "evidence": [], "better": ""],
+                    ["criterion": "everyone_heard", "level": 1, "code": "", "explanation": "Emily spoke for a third of the call and was asked one question.",
+                     "evidence": [["quote": "Emily, does that work for your security team?", "t": "10:22:40"]],
+                     "better": "Emily, what would your security team need to see before January?"],
+                    ["criterion": "decisions", "level": 2, "code": "", "explanation": "The pilot team and the start month were said out loud.",
+                     "evidence": [["quote": "So we start with the reporting team in January", "t": "10:31:05"]], "better": ""],
+                    ["criterion": "tasks", "level": 0, "code": "", "explanation": "Mike offered to send the security pack, but no date was given.",
+                     "evidence": [], "better": "I'll send the security pack by Thursday."],
+                    ["criterion": "open_questions", "level": 1, "code": "", "explanation": "The price question was parked, the owner was not named.",
+                     "evidence": [["quote": "Let's come back to the price next week", "t": "10:36:20"]], "better": "Emily, can you check the budget before our next call?"],
+                    ["criterion": "recap", "level": "not_observed", "code": "no_evidence", "explanation": "", "evidence": [],
+                     "better": "To recap: the reporting team in January, the security pack by Thursday."]
+                ]
+            ]
+        ]]
+    ]
+
     /// One past call shot: the tab, with the Sales picture for "sales" and the notes moved away for "none".
     func r2Past(_ tab: String, _ tt: String, width: CGFloat = 1280, prefix: String = "r2") {
         guard let r = demoCall else { next(); return }
@@ -766,6 +801,11 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         let sales = CallLayout.sidecar(Self.r2Stem(r.file), ".sales.json")
         let notes = CallNotes.path(r.file), aside = notes + ".r2aside"
         if tab == "sales", let d = try? JSONSerialization.data(withJSONObject: Self.r2Sales, options: [.prettyPrinted]) { try? d.write(to: URL(fileURLWithPath: sales)) }
+        let analysis = CallAnalysisRuns.path(transcript: r.file)      // PB-15 A8
+        if tab == "analysis", let d = try? JSONSerialization.data(withJSONObject: Self.r2Analysis, options: [.prettyPrinted]) {
+            try? fm.createDirectory(atPath: (analysis as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try? d.write(to: URL(fileURLWithPath: analysis))
+        }
         if tab == "none", fm.fileExists(atPath: notes) { try? fm.moveItem(atPath: notes, toPath: aside) }
         CallPageView.shotTab = tab == "none" ? "summary" : tab
         HomeNav.shared.path = []; HomeNav.shared.followUp = nil
@@ -773,10 +813,11 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         HomeWindow.window?.setContentSize(NSSize(width: width, height: width < 1000 ? 1500 : (tab == "transcript" ? 900 : 1100)))
         CallPageWindow.show(file: r.file)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { NotificationCenter.default.post(name: .pnShotTab, object: tab == "none" ? "summary" : tab) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [self] in
+        ShotDemoState.settle(after: 2.2) { [self] in
             if let win = HomeWindow.window { capture(win, "\(prefix)-past-\(tab)-\(tt)\(L10n.lang == "uk" ? "-uk" : "")") }
             CallPageView.shotTab = nil
             if tab == "sales" { try? fm.removeItem(atPath: sales) }
+            if tab == "analysis" { try? fm.removeItem(atPath: analysis) }
             if tab == "none", fm.fileExists(atPath: aside) { try? fm.moveItem(atPath: aside, toPath: notes) }
             next()
         }
@@ -790,7 +831,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         HomeWindow.window?.setContentSize(NSSize(width: width, height: width < 1000 ? 1500 : 1000))
         UpcomingPages.open(planned)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { NotificationCenter.default.post(name: .pnShotTab, object: tab) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [self] in
+        ShotDemoState.settle(after: 2.2) { [self] in
             if let win = HomeWindow.window { capture(win, "\(prefix)-up-\(tab)-\(tt)\(L10n.lang == "uk" ? "-uk" : "")") }
             UpcomingCallPage.shotTab = nil
             next()
@@ -819,7 +860,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             HomeNav.shared.path = []
             if HomeWindow.window == nil { HomeWindow.show(delegate: AppDelegate()) }
             HomeWindow.window?.setContentSize(NSSize(width: 680, height: 900))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
+            ShotDemoState.settle(after: 1.6) { [self] in
                 if let w = HomeWindow.window { capture(w, "volya-home-680-\(tt)"); w.close(); HomeWindow.window = nil }
                 next()
             }
@@ -861,7 +902,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     /// Demo data of pb163(): `missed` calls never started (today and yesterday, ended), the next call with a failed
     /// preparation and its reason, and a later call. Shot mode runs on its own demo folder, so Up next is replaced.
     static func pb163Seed(missed: Int, reason: String) {
-        let now = Date()
+        let now = ShotDemo.now
         func ev(_ id: String, _ t: String, _ s: Date, _ mins: Double) -> CalendarService.CalEvent {
             .init(id: id, seriesKey: "cal:" + id, title: t, start: s, end: s.addingTimeInterval(mins * 60), calendar: "Work",
                   account: "mike.johnson@gmail.example", color: .systemBlue, attendees: ["Emily Clark", "David Kim"], link: nil, recurring: true)
@@ -903,7 +944,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         c.model.monthCap = 100
         keep.append(c); keep.append(app)
         guard let w = c.windowForShots() else { next(); return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
+        ShotDemoState.settle(after: 1.0) { [self] in
             c.place()
             capture(w, name)
             w.orderOut(nil)
@@ -918,10 +959,10 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         HomeNav.shared.path = []
         HomeWindow.window?.close(); HomeWindow.window = nil
         HomeWindow.show(delegate: AppDelegate())
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
+        ShotDemoState.settle(after: 1.6) { [self] in
             guard let w = HomeWindow.window else { next(); return }
             w.setContentSize(NSSize(width: width, height: 1100))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [self] in
+            ShotDemoState.settle(after: 0.9) { [self] in
                 capture(w, name)
                 next()
             }
@@ -930,7 +971,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
 
     /// One picture of Home on the demo day of home(): 1280 pt wide like the boards, and 820 pt for the narrow layout.
     func homeR1(_ theme: String, state: String, narrow: Bool) {
-        let now = Date()
+        let now = ShotDemo.now
         let hour = StartCallModel.nextFullHour()
         func ev(_ id: String, _ t: String, _ s: Date, _ mins: Double, _ acc: String, _ cal: String, _ c: NSColor, _ rec: Bool, _ who: [String]) -> CalendarService.CalEvent {
             .init(id: id, seriesKey: rec ? "cal:" + id : "title:" + StartCallModel.slugify(t), title: t, start: s, end: s.addingTimeInterval(mins * 60),
@@ -947,13 +988,13 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         HomeNav.shared.path = []
         HomeWindow.window?.close(); HomeWindow.window = nil
         HomeWindow.show(delegate: AppDelegate())
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
+        ShotDemoState.settle(after: 1.6) { [self] in
             guard let w = HomeWindow.window else { next(); return }
             w.setContentSize(NSSize(width: 1280, height: 900))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [self] in
+            ShotDemoState.settle(after: 0.9) { [self] in
                 capture(w, "home024-\(state)-\(theme)")
                 if narrow { w.setContentSize(NSSize(width: 820, height: 1240)) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + (narrow ? 0.9 : 0.1)) { [self] in
+                ShotDemoState.settle(after: narrow ? 0.9 : 0.1) { [self] in
                     if narrow { capture(w, "home024-narrow-\(theme)") }
                     w.close(); HomeWindow.window = nil
                     next()
@@ -1020,12 +1061,12 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         let c = PrompterController(args: pa)
         c.show()
         keep.append(c)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [self] in
+        ShotDemoState.settle(after: 3.0) { [self] in
             c.web.evaluateJavaScript("""
               try { \(Self.stillJS) window.setPrepDoc && window.setPrepDoc({text: \(Self.demoBriefJS), at: '09:40'}); \(js) } catch (e) {}
             """, completionHandler: nil)
             c.window.setContentSize(size)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [self] in
+            ShotDemoState.settle(after: 1.4) { [self] in
                 capture(c.window, "\(name)-\(theme)", web: c.web) { [self] in c.window.close(); next() }
             }
         }
@@ -1063,8 +1104,9 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     func prepDoc(_ theme: String) {
         let path = out.appendingPathComponent("demo-prep.brief.md").path
         try? Self.demoBrief.write(toFile: path, atomically: true, encoding: .utf8)
+        ShotDemoState.stamp(path)      // PB-2: written in out, outside the stamped demo folder
         PrepDocWindow.show(path: path, title: "Orbit weekly with the client")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
+        ShotDemoState.settle(after: 1.6) { [self] in
             if let w = PrepDocWindow.windows[path] { capture(w, "prep-doc-\(theme)"); w.close(); PrepDocWindow.windows[path] = nil }
             try? FileManager.default.removeItem(atPath: path)
             next()
@@ -1082,7 +1124,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             SettingsWindow.model.config = c
             SpendWatch.shotConnected = ["claude", "openai"]
             SettingsWindow.show(tab: "ai")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
+            ShotDemoState.settle(after: 1.6) { [self] in
                 guard let w = SettingsWindow.window else { next(); return }
                 @MainActor func scrolls(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrolls) }
                 let sv = (w.contentView.map(scrolls) ?? []).max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
@@ -1094,7 +1136,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
                     let y = min(CGFloat(i) * page, max(0, doc.frame.height - sv.contentView.bounds.height))
                     sv.contentView.scroll(to: NSPoint(x: 0, y: doc.isFlipped ? y : doc.frame.height - sv.contentView.bounds.height - y))
                     sv.reflectScrolledClipView(sv.contentView)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
+                    ShotDemoState.settle(after: 0.6) { [self] in
                         capture(w, "spend-ai-\(i)-\(theme)")
                         shot(i + 1)
                     }
@@ -1113,7 +1155,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
                 m.monthCap = 100
                 keep.append(c); keep.append(app)
                 guard let w = c.windowForShots() else { next(); return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
+                ShotDemoState.settle(after: 1.0) { [self] in
                     c.place()
                     capture(w, "spend-menu-\(eco ? "economy" : "normal")-\(theme)")
                     w.orderOut(nil)
@@ -1128,7 +1170,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         let c = MenuBarPanelController(app: app, button: nil)
         let m = c.model
         func call(_ title: String, _ inMin: Double, _ st: UpNext.PrepState) -> MenuBarModel.Call {
-            let d = Date().addingTimeInterval(inMin * 60)
+            let d = ShotDemo.now.addingTimeInterval(inMin * 60)
             return MenuBarModel.Call(id: title, title: title, startsAt: d, state: st, note: "Orbit SaaS Launch",
                                      ahead: AheadCall(id: title, event: nil, model: nil, start: d))
         }
@@ -1145,7 +1187,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         m.thisCallSpend = 0.21
         keep.append(c); keep.append(app)
         guard let w = c.windowForShots() else { next(); return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
+        ShotDemoState.settle(after: 1.0) { [self] in
             c.place()
             capture(w, live ? "menubar-panel-live-\(theme)" : "menubar-panel-\(theme)")
             w.orderOut(nil)
@@ -1157,7 +1199,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     func splash(_ theme: String) {
         OnboardingWindow.show()
         OnboardingWindow.model.step = .welcome
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [self] in
+        ShotDemoState.settle(after: 1.4) { [self] in
             if let w = OnboardingWindow.window { capture(w, "onboarding-0-welcome-\(theme)"); w.close() }
             next()
         }
@@ -1167,14 +1209,14 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     func onboarding(_ st: OnboardingModel.Step, _ theme: String) {
         OnboardingWindow.show()
         OnboardingWindow.model.step = st
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [self] in
+        ShotDemoState.settle(after: 1.4) { [self] in
             if let w = OnboardingWindow.window { capture(w, "onboarding-\(st.rawValue)-\(st)-\(theme)") }
             if st == OnboardingModel.Step.allCases.last { OnboardingWindow.window?.close() }
             next()
         }
     }
 
-    /// 0.23.0: the pictures for pacenote.bodco.pm in Roadbook (the site's default style): the co-driver card,
+    /// 0.23.0: the pictures for the Pacenote website in Roadbook (the site's default style): the co-driver card,
     /// the presentation window, the tips window during a call and Home. Files site-*-<theme>(-uk).png.
     func siteShots(_ theme: String) {
         let rb = "LiveTips.setStyle('roadbook');"
@@ -1202,7 +1244,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         let c = PrompterController(args: pa)
         c.show()
         keep.append(c)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [self] in
+        ShotDemoState.settle(after: 3.0) { [self] in
             if !presentation {   // the transcript pane with named speakers, as during a call
                 c.web.evaluateJavaScript("""
                   try { \(Self.stillJS) LiveTips.openTab('transcript');
@@ -1218,7 +1260,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             // The same size in both themes, so the dark and light pictures match on the site.
             c.window.setContentSize(presentation ? NSSize(width: 1040, height: 560) : NSSize(width: 1040, height: 640))
             if !presentation { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { c.window.setContentSize(NSSize(width: 1040, height: 640)) } }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in
+            ShotDemoState.settle(after: 1.2) { [self] in
                 capture(c.window, presentation ? "tips-presentation-\(theme)" : "tips-\(theme)", web: c.web) { [self] in
                     c.window.close()
                     next()
@@ -1228,6 +1270,12 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     }
 
     func capture(_ w: NSWindow, _ name: String, web: WKWebView? = nil, done: (() -> Void)? = nil) {
+        // PB-2: a web window waits for its page and fonts before the picture (native windows wait in ShotDemoState.settle).
+        guard let web = web else { captureNow(w, name, done: done); return }
+        ShotDemoState.webReady(web) { [self] in captureNow(w, name, web: web, done: done) }
+    }
+
+    func captureNow(_ w: NSWindow, _ name: String, web: WKWebView? = nil, done: (() -> Void)? = nil) {
         guard let frame = w.contentView?.superview, let base = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { done?(); return }
         // Always 2x (sharp on retina screens), whatever the scale of the screen the window is on.
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(frame.bounds.width * 2), pixelsHigh: Int(frame.bounds.height * 2),
@@ -1273,7 +1321,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         d.path = "/Users/Shared/LiveTipsDemo/Orbit-pilot-review.key"
         if phase == .ready {
             let sl = DemoTalk.slides.map { DeckSlide(n: $0["n"] as? Int ?? 0, title: $0["title"] as? String ?? "", text: "") }
-            d.info = DeckInfo(file: d.path!, format: "Keynote", slides: sl, readAt: Date().addingTimeInterval(-120), dir: Self.demoRoot + "/decks/none")
+            d.info = DeckInfo(file: d.path!, format: "Keynote", slides: sl, readAt: ShotDemo.now.addingTimeInterval(-120), dir: Self.demoRoot + "/decks/none")
             d.speakers = ["Ann Lee"]
             for n in [1, 14] { d.owners[n] = DeckOwners.all }
             for n in 5...9 { d.owners[n] = "Ann Lee" }
@@ -1388,7 +1436,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
                 if HomeWindow.window == nil { HomeWindow.show(delegate: AppDelegate()) }
                 HomeWindow.window?.setContentSize(NSSize(width: w, height: 860))
                 UpcomingPages.open(self.planned)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [self] in
+                ShotDemoState.settle(after: 2.0) { [self] in
                     let uk = L10n.lang == "uk" ? "-uk" : ""
                     if let win = HomeWindow.window { capture(win, "upcoming-\(tab)-\(Int(w))-\(theme)\(uk)") }
                     UpcomingCallPage.shotTab = nil
@@ -1409,7 +1457,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
                 if HomeWindow.window == nil { HomeWindow.show(delegate: AppDelegate()) }
                 HomeWindow.window?.setContentSize(NSSize(width: w, height: h))
                 if let r = self.demoCall { CallPageWindow.show(file: r.file) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [self] in
+                ShotDemoState.settle(after: 2.0) { [self] in
                     let uk = L10n.lang == "uk" ? "-uk" : ""
                     if let win = HomeWindow.window { capture(win, "callpage-\(tab)-\(Int(w))-\(theme)\(uk)") }
                     CallPageView.shotTab = nil; CallPageView.shotExport = false
@@ -1493,7 +1541,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         if HomeWindow.window == nil { HomeWindow.show(delegate: AppDelegate()) }   // shot mode has no AppDelegate of its own
         HomeWindow.window?.setContentSize(NSSize(width: 1440, height: 860))           // wide enough for the follow-up inspector
         open()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [self] in
+        ShotDemoState.settle(after: 2.0) { [self] in
             if let w = HomeWindow.window { capture(w, name) } else { log("no Home for " + name) }
             HomeNav.shared.followUp = nil
             next()
@@ -1507,7 +1555,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
                               (.reading(6, 14), "p2-deck-reading"), (.failed(L("deck.err.keynote")), "p2-deck-error")] {
             steps.append { [unowned self] in
                 StartCallWindow.show(delegate: AppDelegate(), prepared: self.demoPresentationModel(phase))
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [self] in
+                ShotDemoState.settle(after: 2.0) { [self] in
                     if let w = StartCallWindow.window {
                         if let sv = (w.contentView?.subviews.first?.subviews.first as? NSScrollView) ?? nil { sv.contentView.scroll(to: NSPoint(x: 0, y: 360)) }
                         capture(w, "\(name)-\(theme)"); w.close()
@@ -1553,10 +1601,10 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         steps.append { [unowned self] in
             var pa = prompterArgs(["LiveTips", "--prompter-demo"]); pa.title = "Orbit weekly with the client"
             let c = PrompterController(args: pa); c.show(); self.keep.append(c)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [self] in
+            ShotDemoState.settle(after: 2.5) { [self] in
                 c.showCallEnded(["saved": true, "file": "/tmp/demo.md", "lines": 42])
                 c.window.setContentSize(NSSize(width: 560, height: 300))
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in
+                ShotDemoState.settle(after: 1.2) { [self] in
                     capture(c.window, "titlebar-ended-\(theme)", web: c.web) { [self] in c.window.close(); next() }
                 }
             }

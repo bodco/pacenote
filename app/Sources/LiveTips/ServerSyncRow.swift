@@ -46,7 +46,7 @@ struct ServerSyncRow: View {
         switch s {
         case .synced(let d):
             let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US")
-            f.setLocalizedDateFormatFromTemplate(Calendar.current.isDateInToday(d) ? "HHmm" : "dMMMHHmm")
+            f.setLocalizedDateFormatFromTemplate(ShotDemo.isToday(d) ? "HHmm" : "dMMMHHmm")
             return L("sync.line.synced", ["when": f.string(from: d)])
         case .syncing: return L("sync.line.syncing")
         case .waiting: return L("sync.line.waiting")

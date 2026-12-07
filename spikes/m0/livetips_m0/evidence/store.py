@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime as _dt
-import errno
-import fcntl
 import hashlib
 import json
 import os
@@ -21,6 +19,8 @@ import time
 import uuid
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
+
+from .. import filelock
 
 SCHEMA_VERSION = 1
 RULES_VERSION = "g2-s1"
@@ -236,19 +236,14 @@ def store_path(uid: str) -> Path:
 def _flock(path: Path, timeout: float):
     path.parent.mkdir(parents=True, exist_ok=True)
     f = open(path, "a+")
-    end = time.monotonic() + max(0.0, timeout)
-    while True:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        if filelock.lock(f, timeout=max(0.0, timeout)):
             return f
-        except OSError as e:
-            if e.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
-                f.close()
-                raise
-            if time.monotonic() >= end:
-                f.close()
-                return None
-            time.sleep(0.02)
+    except OSError:
+        f.close()
+        raise
+    f.close()
+    return None
 
 
 class Store:

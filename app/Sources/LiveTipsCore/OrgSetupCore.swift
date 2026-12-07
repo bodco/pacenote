@@ -3,7 +3,7 @@ import Foundation
 /// 0.17.0 (spec 5.3, D39, Bohdan 16.11): setting up an organization after the upgrade, for its owner. The organization
 /// already exists (the upgrade happens in the console; the server has no `POST /v1/orgs`), so the steps start from it:
 /// 1 its name, 2 projects (move mine in, or a new one with the 5.2 wizard), 3 invites, 4 teams and leads, 5 policy.
-/// Steps 3-5 can wait: the console (pacenote-admin.bodco.pm/org/{id}) does the same. Pure rules here (CoreChecks);
+/// Steps 3-5 can wait: the console (<console host>/org/{id}) does the same. Pure rules here (CoreChecks);
 /// the window is in the app (OrgSetupView.swift).
 public enum OrgSetup {
     public enum Step: String, CaseIterable { case name, projects, invite, teams, policy }
@@ -78,8 +78,10 @@ public enum OrgSetup {
     public struct Team: Equatable, Identifiable {
         public var id: String, name: String, leadID: String
         public var memberIDs: [String]
-        public init(id: String, name: String, leadID: String = "", memberIDs: [String] = []) {
-            self.id = id; self.name = name; self.leadID = leadID; self.memberIDs = memberIDs
+        /// PB-15 A19: the team's own type (a preset key); nil when it follows the organization default.
+        public var teamType: String?
+        public init(id: String, name: String, leadID: String = "", memberIDs: [String] = [], teamType: String? = nil) {
+            self.id = id; self.name = name; self.leadID = leadID; self.memberIDs = memberIDs; self.teamType = teamType
         }
     }
 
@@ -87,7 +89,8 @@ public enum OrgSetup {
         a.compactMap { t in
             guard let id = t["id"] as? String else { return nil }
             return Team(id: id, name: (t["name"] as? String) ?? "", leadID: (t["lead_user_id"] as? String) ?? "",
-                        memberIDs: (t["member_ids"] as? [String]) ?? [])
+                        memberIDs: (t["member_ids"] as? [String]) ?? [],
+                        teamType: (t["team_type"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }

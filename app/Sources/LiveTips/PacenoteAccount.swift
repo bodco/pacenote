@@ -46,8 +46,54 @@ final class PacenoteAccount: ObservableObject {
     @Published private(set) var orgProjects: [String: [PacenoteServer.OrgProject]] = [:]
     @Published var inviteProblem: String?
     static let orgsChanged = Notification.Name("PacenoteOrgsChanged")
+    /// PB-15 A15: an organization's call analysis policy, `evidence_since` or epoch changed in `/v1/me`.
+    static let analysisPolicyChanged = Notification.Name("PacenoteAnalysisPolicyChanged")
+    static func analysisPolicies(_ m: PacenoteServer.Me) -> [String: String] {
+        Dictionary(m.orgs.map { o in
+            (o.id, o.analysis.map { "\($0.policy.rawValue) \($0.epoch) \($0.evidenceSince?.timeIntervalSince1970 ?? 0)" } ?? "")
+        }, uniquingKeysWith: { a, _ in a })
+    }
 
     var signedIn: Bool { session != nil }
+
+    /// PB-15 A13: the last `/v1/me` as call analysis needs it (CallAnalysisMeCache), read once at start off the main
+    /// thread, replaced by each good `/v1/me` and removed at sign-out. Only call analysis uses it, through `analysisMe`.
+    private var analysisSnapshot: PacenoteServer.Me?
+    private var analysisSnapshotTouched = false
+    /// PB-15 A13: the `/v1/me` call analysis resolves with: the live one, else the last one of the person signed in now,
+    /// so an offline Mac keeps its standard and its default instead of falling to Regular.
+    var analysisMe: PacenoteServer.Me? {
+        CallAnalysisMeCache.pick(live: me, cached: analysisSnapshot, sessionUserID: session?.userID)
+    }
+    static var analysisCachePath: String {
+        let c = AppConfigStore.shared.config
+        return ((c.effectiveAppRoot(appSupport: AppPaths.support.path) as NSString).appendingPathComponent("state") as NSString)
+            .appendingPathComponent(CallAnalysisMeCache.file)
+    }
+    private func loadAnalysisSnapshot(userID: String?) {
+        guard let uid = userID, !uid.isEmpty, !SheetShots.active else { return }
+        let path = Self.analysisCachePath
+        Task {
+            let m = await Task.detached(priority: .utility) {
+                CallAnalysisMeCache.decode(FileManager.default.contents(atPath: path), userID: uid)
+            }.value
+            if !analysisSnapshotTouched { analysisSnapshot = m }     // a fetch or a sign-out that came first is newer
+        }
+    }
+    private func saveAnalysisSnapshot(_ m: PacenoteServer.Me?) {
+        analysisSnapshot = m; analysisSnapshotTouched = true
+        guard !SheetShots.active else { return }
+        let path = Self.analysisCachePath
+        let data = m.flatMap { CallAnalysisMeCache.encode($0) }
+        BackgroundIO.saveQueue.async {
+            if let data {
+                try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            } else {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+        }
+    }
     /// 0.22.0 (D50): the Keychain has answered (a session or none). Until then the app shows neither the sign-in screen
     /// nor Home.
     @Published private(set) var sessionKnown = false
@@ -78,7 +124,7 @@ final class PacenoteAccount: ObservableObject {
     @Published var unlockProblem: String?
     static let sessionChanged = Notification.Name("PacenoteSessionChanged")
     var base: URL { PacenoteServer.baseURL(override: UserDefaults.standard.string(forKey: "pacenoteServerURL")) }
-    var store: SecretStore { SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips") }
+    var store: SecretStore { SecretStore(service: BuildVariant.appBundleID) }
 
     private var access: (token: String, expires: Date)?
     /// One refresh at a time: the server rotates the refresh token, and a second request with the old one would make
@@ -114,6 +160,7 @@ final class PacenoteAccount: ObservableObject {
     private var watchingActive = false
     private func start(_ s: PacenoteServer.Session) {
         session = s
+        if !analysisSnapshotTouched { loadAnalysisSnapshot(userID: s.userID) }     // PB-15 A13: offline, the last values
         guard !watchingActive else { Task { await refreshInfo() }; return }
         watchingActive = true
         Task { await refreshInfo() }
@@ -270,9 +317,13 @@ final class PacenoteAccount: ObservableObject {
             let (md, mc) = try await call("GET", "/v1/me")
             guard mc == 200, let m = PacenoteServer.me(json(md)) else { throw PacenoteAccountError.server(mc, PacenoteServer.problem(md, status: mc)) }
             let before = me.map { Set($0.orgs.map(\.id)) }
+            let policiesBefore = me.map(Self.analysisPolicies)
             me = m
+            saveAnalysisSnapshot(m)                     // PB-15 A13: the call analysis block for an offline Mac
             EntitlementsStore.shared.meLoaded(m)        // 0.18.0 (B3): a changed entitlements_etag asks again
             if let b = before, b != Set(m.orgs.map(\.id)) { NotificationCenter.default.post(name: Self.orgsChanged, object: nil) }
+            // PB-15 A15 (6.5): a changed lead-view policy or epoch sends or removes the calls' analysis parts
+            else if let p = policiesBefore, p != Self.analysisPolicies(m) { NotificationCenter.default.post(name: Self.analysisPolicyChanged, object: nil) }
             if m.pendingInvites > 0 { await loadInvites() } else { invites = [] }
             askTwoFactorIfNeeded(m)
             if var s = session, s.name != m.name || (s.email != m.email && !m.email.isEmpty) {
@@ -439,6 +490,7 @@ final class PacenoteAccount: ObservableObject {
         pendingTwoFactor = nil; lockedSession = nil; twoFactorAsk = .none; twoFactorAsked = false
         twoFactorGate = false; afterTwoFactor = nil; unlockAsked = nil
         _ = store.remove(.pacenoteSession)
+        saveAnalysisSnapshot(nil)                       // PB-15 A13: no organization's analysis block stays after sign-out
         EntitlementsStore.shared.signedOut()
         CompanyPlaybookSync.shared.signedOut()      // PB-118: no organization's playbook stays after sign-out
         NotificationCenter.default.post(name: Self.sessionChanged, object: nil)     // 0.22.0 (D50): back to the sign-in screen
@@ -856,6 +908,21 @@ final class PacenoteAccount: ObservableObject {
             throw PacenoteAccountError.held
         }
         return r
+    }
+
+    /// PB-15 A15: the call sync's request with the answer's headers (the `ETag` of a DELETE of the analysis part), gated
+    /// like `api(_:_:body:allowed:)`.
+    func apiWithHeaders(_ method: String, _ path: String, body: Data? = nil,
+                        allowed: @escaping @MainActor () async -> Bool) async throws -> (Data, Int, [String: String]) {
+        guard let r = try await CallSync.authorizedSend(token: { try await self.accessToken() }, dropToken: { self.access = nil },
+                                                        allowed: allowed,
+                                                        send: { tok -> ((Data, [String: String]), Int) in
+                                                            let f = try await self.rawFull(method, path, body: body, token: tok)
+                                                            return ((f.0, f.2), f.1)
+                                                        }) else {
+            throw PacenoteAccountError.held
+        }
+        return (r.0.0, r.1, r.0.1)
     }
 
     /// An authorized request; a 401 on a fresh-looking access token gets one refresh and one retry.
