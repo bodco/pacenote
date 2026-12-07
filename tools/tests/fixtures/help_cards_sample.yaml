@@ -1,0 +1,40 @@
+# PB-178: a small cards file for tools/tests/test_help_cards.py (the tree around it is built by the test).
+- id: your_name
+  topic: general
+  status: reviewed
+  chip: 1
+  settings: [gen.name]
+  docs: [{slug: "1-general", file: live-tips}]
+  title: {en: "Your name on calls", uk: "Ваше імʼя на дзвінках"}
+  words: {en: "name, alias", uk: "імʼя, псевдонім"}
+  what: {en: "The name used for you in the notes, for example Mike.", uk: "Імʼя, яким вас підписують у нотатках, наприклад Mike."}
+  toggle: {en: "Type your name in the field.", uk: "Впишіть імʼя в поле."}
+  where: {en: "Settings > General", uk: "Налаштування > Загальні"}
+  limits: {en: "It only labels your lines.", uk: "Воно лише підписує ваші репліки."}
+  needs: []
+
+- id: tips_window
+  topic: tips
+  status: reviewed
+  settings: [gen.hide]
+  docs: [{slug: "the-tips-window", file: live-tips}]
+  title: {en: "The tips window", uk: "Вікно підказок"}
+  words: {en: "tips, window, hide", uk: "підказки, вікно, сховати"}
+  what: {en: "A small window with short tips during a call.", uk: "Маленьке вікно з короткими підказками під час дзвінка."}
+  toggle: {en: "Turn on Hide the tips window to keep it closed.", uk: "Увімкніть Сховати вікно підказок, щоб воно не відкривалось."}
+  where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
+  limits: {en: "Emily on the call never sees it.", uk: "Emily на дзвінку його не бачить."}
+  needs: [ai]
+
+- id: rec_mode
+  topic: recording
+  status: stub
+  title: {en: "Recording", uk: "Запис"}
+  words: {en: "", uk: ""}
+  what: {en: "", uk: ""}
+  toggle: {en: "", uk: ""}
+  where: {en: "", uk: ""}
+  limits: {en: "", uk: ""}
+  settings: [rec.mode]
+  docs: []
+  needs: []

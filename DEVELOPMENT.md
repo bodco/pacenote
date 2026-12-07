@@ -706,14 +706,20 @@ are checked against it (CoreChecks `promptAdditionsPB8`, pytest `spikes/m0/tests
 
 ## Help cards (PB-178)
 
-`rules/help_cards.yaml` holds one card per feature or settings group (what, how, where, limits, docs anchor, EN and UK).
-Help > Ask about Pacenote uses them as the pieces the model reads and as the answer when no AI route works.
+`docs/help/cards.yaml` holds one card per feature or settings group (what it does, how to turn it on and off, where,
+limits, setting ids, docs anchor, topic; EN and UK). Help > Ask about Pacenote uses them as the pieces the model reads and
+as the answer when no AI route works. How to write a card: `docs/help/README.md`; the full rules: spec
+`docs/specs/PB-178-ask-about-pacenote.md`, sections 3 and 9.
 
-- **Refresh at every release.** When a setting is added to `SettingsSearch.entries`, give it a card (or add its id to one);
-  when a docs heading is renamed, fix the anchor (GitHub slug of the heading: lower case, no punctuation, spaces to hyphens).
-  Keep the one-line-per-field shape: CoreChecks reads the file line by line, the Swift package has no YAML library.
-- **Checks.** CoreChecks `helpCardsPB178` (`HelpCardsChecks.swift`); pytest `tools/tests/test_help_cards_pb178.py`: every
-  setting id exists and is covered, every anchor is a heading in both docs, every field in both languages, no em dash.
+- **After every change to the cards or to the headings of `docs/<lang>/live-tips.md`:** `python3 tools/gen_help_cards.py`
+  (checks, then writes `app/Sources/LiveTipsCore/HelpCatalog.swift`; never edit that file by hand).
+- **At every release** (the CHANGELOG and docs step): `python3 tools/gen_help_cards.py --report` lists settings entries
+  with no card and docs headings no card links to; `--seed` adds a stub card for each new entry. Write the stub's text, set
+  `status: reviewed`, run the sync. A stub is never shipped.
+- **Checks.** `tools/check_help_cards.py` (pytest `tools/tests/test_help_cards.py`): setting ids exist, docs anchors are
+  live headings and EN/UK keep the same headings, card shape in both languages (320 characters, no em dash, no code, no
+  Ukrainian first names), `help.ask.*` strings in both languages, the generated catalog is current. CoreChecks
+  `helpCardsPB178` (`HelpCardsChecks.swift`) repeats the ids against the compiled `SettingsSearch.entries` and the freshness.
 
 ## Responsiveness (PB-99, owner 25.11)
 
