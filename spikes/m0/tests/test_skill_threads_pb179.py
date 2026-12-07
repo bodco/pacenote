@@ -59,6 +59,36 @@ def test_old_ask_line_stays_and_unknown_kinds_never_print_empty_ask(tmp_path):
     assert "@@THREAD" not in out
 
 
+def test_window_commands_typed_as_threads_stay_ask(tmp_path):
+    """The window sends every Enter as kind thread (tips.js askThread), so a command typed in the input ("стоп",
+    "фокус: X", "онови спіч", "find: X", the quick asks) must still reach the skill as @@ASK, @@SOS or @@OFFTOPIC."""
+    cmds = ["стоп", "Stop", "все", "кінець дзвінка", "end live", "фокус: billing", "Focus: Stripe", "онови спіч",
+            "refresh speech", "find: Stripe price", "refresh context", "catch me up", "what was decided"]
+    lines = [{"t": "10:00:%02d" % i, "kind": "thread", "id": "c%d" % i, "text": c} for i, c in enumerate(cmds)]
+    lines += [{"t": "10:01:00", "kind": "thread", "id": "s1", "text": "SOS"},
+              {"t": "10:01:01", "kind": "thread", "id": "o1", "text": "off topic"}]
+    out, tips = run_rd(tmp_path, lines)
+    assert "@@THREAD" not in out
+    asks = [x for x in out.splitlines() if x.startswith("@@ASK")]
+    assert asks == ["@@ASK [10:00:%02d] %s" % (i, c) for i, c in enumerate(cmds)]
+    assert "@@SOS [10:01:00]" in out and "@@OFFTOPIC [10:01:01]" in out
+    assert rows(tips) == [] and not tips.with_name("call.app.threads.jsonl").exists()
+
+
+def test_questions_that_only_mention_a_command_stay_threads(tmp_path):
+    out, _ = run_rd(tmp_path, [
+        {"t": "10:00:01", "kind": "thread", "id": "q1", "text": "Should we stop the Stripe work?"},
+        {"t": "10:00:02", "kind": "thread", "id": "q2", "text": "what is the focus of phase 2?"},
+        {"t": "10:00:03", "kind": "thread", "id": "q3", "text": "стоп", "parent": "q1"},     # a follow-up is a question
+        {"t": "10:00:04", "kind": "thread", "id": "q4", "text": "все про оплату Stripe?"}])
+    assert [x for x in out.splitlines() if x.startswith("@@THREAD")] == [
+        "@@THREAD [10:00:01] id=q1 parent=- Should we stop the Stripe work?",
+        "@@THREAD [10:00:02] id=q2 parent=- what is the focus of phase 2?",
+        "@@THREAD [10:00:03] id=q3 parent=q1 стоп",
+        "@@THREAD [10:00:04] id=q4 parent=- все про оплату Stripe?"]
+    assert "@@ASK" not in out
+
+
 def _final_line(**kw):
     d = {"kind": "thread", "thread": "q1", "event": "final", "answered": True,
          "short": "Yes, Stripe subscriptions were in Phase 2",

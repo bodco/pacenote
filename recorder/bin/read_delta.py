@@ -25,7 +25,10 @@ OFFSET `auto` takes `offset` (and `inbox_offset`, unless --inbox-offset is given
      @@ASK [HH:MM:SS] <text>         one per new question from the tips window
      @@THREAD [HH:MM:SS] id=<id> parent=<p|-> <text>
                                      a question typed in the Questions tab (inbox kind "thread"): answer it
-                                     in the thread format (skill/references/window.md), never as kind: answer
+                                     in the thread format (skill/references/window.md), never as kind: answer.
+                                     The window sends all typed text as kind thread; a command (window_command:
+                                     "стоп", "фокус: X", "find: X", "онови спіч", a quick ask, sos, off topic)
+                                     with no parent still prints as @@ASK / @@SOS / @@OFFTOPIC
      @@SOS [HH:MM:SS]                the red HELP NOW button (ask text "sos")
      @@OFFTOPIC [HH:MM:SS]           the "Not this topic" button (ask text "off topic")
      @@SET <key>=<value>             a setting changed with a button in the tips window
@@ -100,6 +103,21 @@ def _sec(hms):
 # file the window reads, plus one thin thread_ref row in tips.jsonl per new thread.
 THREAD_EVENTS = ("status", "preliminary", "final", "clarify")
 THREAD_STATUSES = ("searching", "found", "not_found", "clarify", "limit")
+
+
+# The window sends every Enter in its input as an inbox line of kind thread (tips.js askThread), commands too. A
+# command (the whole text, or an anchored prefix) still goes to the skill as @@ASK / @@SOS / @@OFFTOPIC; a follow-up
+# in a thread (parent set) is always a question. Matched narrowly: a real question must never lose its thread.
+WINDOW_COMMANDS = {"стоп", "stop", "все", "кінець", "кінець дзвінка", "end live", "онови спіч", "онови спич",
+                   "refresh speech", "update speech", "refresh context", "catch me up", "what was decided",
+                   "what to ask now", "suggest a reply", "sos", "off topic", "offtopic"}
+WINDOW_COMMAND_PREFIX = re.compile(r"^(фокус|focus|find)\s*:", re.I)
+
+
+def window_command(text):
+    """True when a text typed in the window is a skill command, not a question for the Questions tab."""
+    low = re.sub(r"[\s_-]+", " ", str(text or "").lower()).strip().rstrip(".!")
+    return low in WINDOW_COMMANDS or bool(WINDOW_COMMAND_PREFIX.match(low))
 
 
 def threads_file(tips_path, base):
@@ -673,7 +691,9 @@ def main():
                                 ff.write(json.dumps({"t": q.get("t"), "value": q.get("value")}, ensure_ascii=False) + "\n")
                         except OSError:
                             pass
-                elif q.get("kind") == "thread":
+                elif q.get("kind") == "thread" and (str(q.get("parent") or "").strip()
+                                                    or not window_command(q.get("text"))):
+                    # (a command typed in the window falls through to the old @@ASK / @@SOS / @@OFFTOPIC branch)
                     # ask thread (Questions tab): answer it in the thread format, never as a kind: answer card
                     tid, ttxt = str(q.get("id") or "").strip(), str(q.get("text") or "").strip()
                     if tid and ttxt:

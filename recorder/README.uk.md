@@ -44,6 +44,9 @@ bash ~/code/Tools/live-transcriber/install.sh
   Крім транскрипту скрипт друкує рядки `@@`: `@@ASK`, `@@THREAD` (питання з вкладки Questions: `@@THREAD [t] id=<id> parent=<p або -> <текст>`), `@@SOS`, `@@OFFTOPIC`, `@@SET`, `@@OFFSET`, `@@CARD`,
   `@@LATE`, `@@STATUS` (або `@@STATUS stale ...`, коли записувач перестав оновлюватися), `@@MODE`, `@@SPEAKERS`
   і нагадування `@@DUE` (`prep`, `state`, `ack <ключ>`, `wrapup`). Повний перелік у docstring скрипта.
+  Вікно шле кожен текст, набраний у полі, як тред; команда ("стоп", "end live", "фокус: X", "focus: X", "find: X",
+  "онови спіч", "refresh context", швидке питання, "sos", "off topic") все одно виходить як `@@ASK` (або `@@SOS`,
+  `@@OFFTOPIC`), ніколи як `@@THREAD`. Уточнення всередині треду завжди питання.
   Треди запитань без рушія: скіл сам відповідає на `@@THREAD` і шле рядки `{"kind":"thread",...}` (`event`: status,
   final або clarify) у тому самому heredoc. `read_delta` пише їх у `<stem>.threads.jsonl` поруч із файлом підказок
   (це файл, який читає вікно; `<stem>.tips.jsonl` стає `<stem>.threads.jsonl`), сам додає завершальний рядок статусу

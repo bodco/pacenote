@@ -71,6 +71,9 @@ Read once early in the call (in a quiet poll after the speech), and again when a
   like chat messages during the loop (answer first, briefly), and send the answer back to
   the window as `kind: answer` (and to the chat too in `both`). "стоп" typed in the window
   stops the call like in the chat. "онови спіч" regenerates the speech (`references/speech.md`).
+  The window sends every Enter as a thread; `read_delta` turns a command back into `@@ASK` ("стоп", "все",
+  "кінець", "кінець дзвінка", "end live", "фокус: X", "focus: X", "find: X", "онови спіч", "refresh speech",
+  "refresh context", the quick asks, "sos", "off topic"); any other text comes as `@@THREAD`.
 - **`@@ASK find: <query>`** (Enter in the input after the local fact search found nothing useful).
   Search the fact book first, then the local semantic index of the project folder (it
   includes the local Notion mirror): `python3 <tool_root>/bin/lt search "<query>" --root
@@ -104,6 +107,8 @@ Read once early in the call (in a quiet poll after the speech), and again when a
   `short` is rejected with `@@EMIT_ERROR`. Send the three lines in the same heredoc when the search is quick; for a
   slow search send the `searching` status first and the `final` in a later poll. While tips are paused a thread is
   still answered.
+  6. A `@@THREAD` (with `parent=-`) whose text is plainly a command `read_delta` did not catch (for example "стоп
+     будь ласка", "focus Stripe"): handle it as the command, the same as an `@@ASK`, and write no thread lines.
 - **"фокус: X" / "focus: X"** (chat or window): the PM tells where to look now. Start one
   background research job (not blocking) for X: all tracker tickets matching X with
   estimates, status, assignee, dates; decisions; the named document or thread. Merge the
@@ -116,7 +121,8 @@ Read once early in the call (in a quiet poll after the speech), and again when a
   such as "Use Mac mic"). Dock: the agenda as one line with progress (expands on click),
   Now/Next in a presentation, then pinned cards (📌 on any tip, the speech, the checklist,
   the status and the wrap-up; an unpinned card returns to its place). Bottom row: one input
-  (typing searches the fact book locally, Enter sends the text to Claude as `@@ASK`),
+  (typing searches the fact book locally, Enter sends the text to Claude as a thread, `@@THREAD`, or as `@@ASK`
+  for a command),
   ⏸/▶ pause or resume tips (`@@SET tips_paused=on|off`) and 🆘 HELP NOW (`@@SOS`), plus the
   quick-ask chips. A slim line under the top bar shows who is speaking now (from the voice
   clusters: a name or "Speaker 2"); clicking it renames the speaker, fixes one line or merges
