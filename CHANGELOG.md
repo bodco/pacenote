@@ -3,6 +3,18 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **The meeting page no longer freezes the app when a project has many open commitments (PB-183).** The page of an
+  upcoming call (and Get ready from it) sorted every open commitment again on each redraw, reading two dates with new
+  date readers on both sides of every comparison; with a register of 230+ items the app stopped answering until Force
+  Quit. The order is now worked out once, when the register is read, off the main thread, and the page only reads it.
+  The tips window's On me list (refreshed every 10 s during a call) uses the same quick order; Home's On you list
+  reads each item's dates once instead of on every comparison.
+  The order itself is unchanged. Measured in CoreChecks (release build) on 1000 made-up items: 9.2 s before, 72 ms
+  now, and the meeting page itself no longer reads any date to show the list. Checked with `swift build` and
+  `swift run CoreChecks`, not yet in the running app.
+
 ## 0.29.0 (2026-12-07)
 
 - **A second Prepare of an unchanged call no longer builds the sheet again (PB-174).** A tester's call was prepared
