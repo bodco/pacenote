@@ -187,41 +187,63 @@ def user_text(question: str, context: dict) -> str:
 
 
 def run(stepper, question: str, context: dict, lang: str, kit: Kit, max_turns: int = MAX_TURNS,
-        can_spend: Optional[Callable[[], bool]] = None) -> dict:
+        can_spend: Optional[Callable[[], bool]] = None, bill: Optional[Callable[[float], None]] = None) -> dict:
     """The tool loop: up to max_turns turns with tools, then one turn that must answer. The thread contract of
-    deep.thread_result plus cost_usd (tokens and web searches) and tool_calls."""
+    deep.thread_result plus cost_usd (tokens and web searches), tool_calls and billed_usd. bill(usd) gets each
+    turn's and each web search's cost as it finishes, so can_spend sees this thread's own spend; billed_usd is what
+    already went to bill (the caller adds only the rest)."""
     from .deep import thread_result
     from .engine import first_json
     stepper.start(SYSTEM.replace("{lang}", lang or "the call language"), user_text(question, context),
                   tools(kit.web is not None))
     cost, n_calls, turn = 0.0, 0, 0
+    billed = [0.0]
 
     def spent() -> float:
         return round(cost + kit.spent, 6)
+
+    def charge() -> None:
+        delta = round(spent() - billed[0], 6)
+        if bill is None or delta <= 0:
+            return
+        billed[0] += delta
+        try:
+            bill(delta)
+        except OSError:               # an unwritable ledger never takes the PM's answer away
+            pass
+
+    def out(res: dict) -> dict:
+        charge()
+        res.setdefault("cost_usd", spent())
+        res.setdefault("tool_calls", n_calls)
+        res["billed_usd"] = round(billed[0], 6)
+        return res
     while True:
         if can_spend is not None and not can_spend():
-            return {"error": "limit", "cost_usd": spent(), "tool_calls": n_calls}
+            return out({"error": "limit"})
         final = turn >= max_turns
         t = stepper.step(final=final)
         cost += float(t.usd or 0.0)
+        charge()
         if t.error:
-            return {"error": str(t.error)[:80], "cost_usd": spent(), "tool_calls": n_calls}
+            return out({"error": str(t.error)[:80]})
         if t.calls and not final:
             results = [(c, kit.run(c.name, c.args)) for c in t.calls]
             n_calls += len(t.calls)
+            charge()
             stepper.give(results)
             turn += 1
             continue
         obj = first_json(t.text or "") or {}
         if not obj:
-            return {"error": "no answer from the search", "cost_usd": spent(), "tool_calls": n_calls}
+            return out({"error": "no answer from the search"})
         res = thread_result(obj, [])
         res["clarify"] = [str(x) for x in (obj.get("clarify") or []) if str(x).strip()][:3]
         res["cost_usd"] = spent()
         res["tool_calls"] = n_calls
         if kit.web_queries:
             res["web_queries"] = list(kit.web_queries)
-        return res
+        return out(res)
 
 
 # ---------------------------------------------------------------- the API steppers
@@ -510,13 +532,19 @@ def _cli_result(text: str) -> Optional[dict]:
     return res
 
 
+def _cwd(cfg: dict) -> Optional[str]:
+    """The CLI's working folder: the project folder, or none (never the folder "None")."""
+    root = cfg.get("project_root")
+    return str(root) if root else None
+
+
 def run_claude(cfg: dict, cli: str, model: str, question: str, context: dict, lang: str, scope: Optional[dict],
                timeout: float) -> dict:
     from .routing import cc_env, cc_stream_result, note_account_usage
     system = SYSTEM.replace("{lang}", lang or "the call language")
     args = claude_args(cfg, cli, model, user_text(question, context), system, scope)
     try:
-        r = subprocess.run(args, cwd=str(cfg.get("project_root") or None), env=cc_env(os.environ),
+        r = subprocess.run(args, cwd=_cwd(cfg), env=cc_env(os.environ),
                            capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"error": "the search took too long", "cost_usd": 0.0}
@@ -542,7 +570,7 @@ def run_codex(cfg: dict, cli: str, question: str, context: dict, lang: str, scop
     from .providers import Completion
     prompt = SYSTEM.replace("{lang}", lang or "the call language") + "\n\n" + user_text(question, context)
     try:
-        r = subprocess.run(codex_args(cfg, cli, scope), input=prompt, cwd=str(cfg.get("project_root") or None),
+        r = subprocess.run(codex_args(cfg, cli, scope), input=prompt, cwd=_cwd(cfg),
                            env=account_env(os.environ), capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"error": "the search took too long", "cost_usd": 0.0}
@@ -599,5 +627,9 @@ def search(engine, prov, model: str, route: str, question: str, context: dict, l
         return None
     from .engine import AgentContext
     kit = Kit(engine._thread_files(), AgentContext(engine), web if use_web else None)
+    budget = engine.budget
+    # this way pays with the API key itself, so the app's hard limit stops it even when the routed provider could
+    # run other jobs without the key (engine._budget_stops says no then)
     return run(st, question, context, lang, kit, max_turns=int(cfg.get("thread_max_turns", MAX_TURNS)),
-               can_spend=lambda: not engine._budget_stops())
+               can_spend=lambda: not (budget is not None and budget.state() == "hard"),
+               bill=(budget.add if budget is not None else None))

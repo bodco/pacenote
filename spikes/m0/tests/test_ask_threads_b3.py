@@ -497,6 +497,112 @@ def test_engine_tells_when_the_server_sources_are_not_there(tmp_path):
     assert fin["answered"] is False and fin.get("error") == "server_sources_unavailable"
 
 
+def test_mixed_case_secret_archived_and_ignored_folders_never_show(tmp_path):
+    """Review PB-179 r0: the skip and .livetipsignore checks compared names case included; on a case-insensitive
+    Mac disk SECRETS/ or _ARCHIVED/ (or a path the model typed in another case) got past them."""
+    root = tmp_path / "proj"
+    for rel in ("SECRETS/keys.md", "_ARCHIVED/old.md", "Node_Modules/x.md", "Drafts/plan.md", "ok/fine.md"):
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("Stripe " + rel + "\n", encoding="utf-8")
+    (root / ".livetipsignore").write_text("drafts/\n", encoding="utf-8")
+    f = thread_files.LocalFiles([str(root)])
+    out = f.grep("Stripe")
+    assert "ok/fine.md" in out
+    for bad in ("SECRETS", "_ARCHIVED", "Node_Modules", "Drafts"):
+        assert bad not in out, bad
+    for bad in ("SECRETS/keys.md", "_ARCHIVED/old.md", "Node_Modules/x.md", "Drafts/plan.md"):
+        assert "(not available)" in f.read_file(bad), bad
+    assert "SECRETS" not in f.list_files("") and "Drafts" not in f.list_files("")
+
+
+def test_the_loop_bills_every_turn_as_it_finishes(tmp_path):
+    """Review PB-179 r0: the thread's cost reached the budget only at the end, so the limit check inside a thread
+    never saw its own spend. Each turn (and each web search) is billed as it finishes, never twice."""
+    f, _ = files(tmp_path)
+    st = Scripted([Turn(calls=[Call("w", "web_search", {"query": "Stripe Billing"})], usd=0.002),
+                   Turn(calls=[Call("c", "grep", {"pattern": "x"})], usd=0.003),
+                   Turn(text=json.dumps(ANSWER), usd=0.004)])
+    billed = []
+    kit = thread_agent.Kit(files=f, ctx=None, web=lambda q: "x", web_usd=0.01)
+    res = thread_agent.run(st, "q", {}, "en", kit, bill=billed.append)
+    assert len(billed) >= 3
+    assert sum(billed) == pytest.approx(res["cost_usd"]) == pytest.approx(0.019)
+    assert res["billed_usd"] == pytest.approx(0.019)
+
+
+def _api_thread_engine(tmp_path, monkeypatch, turns):
+    from test_ask_threads_b1 import engine
+    eng, _, out = engine(tmp_path)
+    leg = SimpleNamespace(name="anthropic", client=object())
+    eng._thread_route = lambda: (leg, "claude-sonnet-5-5", "api", False)
+    monkeypatch.setattr(thread_agent, "AnthropicStepper", lambda client, model: Scripted(turns))
+    monkeypatch.setattr(thread_agent, "anthropic_web", lambda client, model: (lambda q: "x"))
+    return eng, out
+
+
+def test_the_spend_limit_in_the_middle_of_a_search_gives_status_limit(tmp_path, monkeypatch):
+    """Review PB-179 r0: a search stopped by the limit wrote final + not_found; the PM must see the limit."""
+    from test_ask_threads_b1 import events, settle
+    turns = [Turn(calls=[Call("c%d" % i, "grep", {"pattern": "x"})], usd=1.5) for i in range(6)]
+    eng, out = _api_thread_engine(tmp_path, monkeypatch, turns)
+    # a routed provider that could run other jobs without the key: the API leg itself must still stop
+    eng._budget_stops = lambda: False
+    eng.on_thread("t1", "Was Stripe in Phase 2?", None)
+    settle(eng)
+    ev = events(out, "t1")
+    assert not [e for e in ev if e["event"] == "final"], ev
+    assert ev[-1]["event"] == "status" and ev[-1]["status"] == "limit"
+    assert eng.threads["t1"]["status"] == "limit"
+    assert eng.budget.call_spent == pytest.approx(3.0), "two turns of 1.5 reach the 2 USD hard limit, no third"
+
+
+def test_a_finished_search_is_billed_once(tmp_path, monkeypatch):
+    from test_ask_threads_b1 import settle
+    turns = [Turn(calls=[Call("c", "grep", {"pattern": "x"})], usd=0.25), Turn(text=json.dumps(ANSWER), usd=0.25)]
+    eng, _ = _api_thread_engine(tmp_path, monkeypatch, turns)
+    eng.on_thread("t1", "Was Stripe in Phase 2?", None)
+    settle(eng)
+    assert eng.budget.call_spent == pytest.approx(0.5)
+
+
+def test_a_failed_search_and_its_fallback_are_billed_once(tmp_path, monkeypatch):
+    from test_ask_threads_b1 import settle
+    turns = [Turn(calls=[Call("c", "grep", {"pattern": "x"})], usd=0.25), Turn(error="HTTP 500", usd=0.0)]
+    eng, _ = _api_thread_engine(tmp_path, monkeypatch, turns)
+    monkeypatch.setattr(deep, "thread_lookup", lambda *a, **k: dict(ANSWER, cost_usd=0.1))
+    eng.on_thread("t1", "Was Stripe in Phase 2?", None)
+    settle(eng)
+    assert eng.budget.call_spent == pytest.approx(0.35)
+
+
+def test_cli_ways_run_from_no_folder_when_there_is_no_project(monkeypatch):
+    """Below-threshold PB-179 r0: cwd=str(None) became the folder "None" and the search fell back silently."""
+    seen = []
+
+    def fake_run(args, **kw):
+        seen.append(kw.get("cwd"))
+        raise OSError("stop")
+    monkeypatch.setattr(thread_agent.subprocess, "run", fake_run)
+    thread_agent.run_claude({}, "claude", "sonnet", "q", {}, "en", None, 1.0)
+    thread_agent.run_codex({}, "codex", "q", {}, "en", None, 1.0)
+    assert seen == [None, None]
+
+
+def test_privacy_says_what_the_web_search_of_each_way_really_sends():
+    """Review PB-179 r0: PRIVACY promised a separate request of at most 120 characters on the Claude Code and Codex
+    ways too; there the model's own web tool runs inside the session and nothing cuts the query."""
+    assert thread_agent.WEB_QUERY_MAX == 120
+    for name, words in (("PRIVACY.md", ("cut by the app to at most 120 characters", "does not limit those queries",
+                                         "the app does not check")),
+                        ("PRIVACY.uk.md", ("обрізаний застосунком до 120 символів", "застосунок ці запити не обмежує",
+                                           "застосунок не перевіряє"))):
+        text = (APP / name).read_text(encoding="utf-8")
+        for w in words:
+            assert w in text, (name, w)
+        assert "Codex on your account) that carries only a few keywords" not in text
+
+
 def test_web_switch_reaches_the_engine_config():
     src = (APP / "app/Sources/LiveTips/AIRoute.swift").read_text(encoding="utf-8")
     assert '"thread_web"' in src and "threadWeb" in src

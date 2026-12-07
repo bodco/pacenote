@@ -3296,15 +3296,19 @@ class Engine:
                     spent = float(res.get("cost_usd") or 0.0)
                     self.out_llm.write({"at": s_to_hms(self.clock()), "role": "thread_agent_failed", "q": text[:200],
                                         "route": route, "model": model, "error": res.get("error"), "cost_usd": spent})
+                    billed = float(res.get("billed_usd") or 0.0)
                     res = dict(deep.thread_lookup(prov, model, text, ctx, self._lang_spec(), self._deep_snippets(text)) or {})
                     res["cost_usd"] = float(res.get("cost_usd") or 0.0) + spent
+                    res["billed_usd"] = billed
                 elif res is None:
                     res = deep.thread_lookup(prov, model, text, ctx, self._lang_spec(), self._deep_snippets(text)) or {}
         except Exception as e:  # noqa: BLE001
             res = {"error": type(e).__name__}
-        if self.budget and res.get("cost_usd"):
+        # the agent's loop bills each turn as it ends (thread_agent.run, billed_usd); only the rest is added here
+        rest = round(float(res.get("cost_usd") or 0.0) - float(res.get("billed_usd") or 0.0), 6)
+        if self.budget and rest > 0:
             try:
-                self.budget.add(float(res["cost_usd"]))
+                self.budget.add(rest)
             except OSError:               # an unwritable ledger never takes the PM's answer away
                 pass
         done = self.clock()
@@ -3318,6 +3322,11 @@ class Engine:
             step["done"].set()
             st = self.threads[tid]
             pre = step.get("preliminary")
+            if res.get("error") == "limit" and not res.get("answered"):
+                # the app's spend limit stopped the search midway: the PM sees the limit, not "not found"
+                st["status"] = "limit"
+                self._thread_event(tid, sid, "status", status="limit", route=route, model=model)
+                return
             if clarify and not res.get("answered"):
                 st["status"] = "clarify"
                 self._thread_event(tid, sid, "clarify", options=clarify, route=route, model=model)

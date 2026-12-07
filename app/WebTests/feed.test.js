@@ -518,7 +518,8 @@ test('0.8.7 Sales: a deal item gives the Deal state with the chip numbers; witho
   assert.strictEqual(d.criteria[1].state, 'unknown', 'an unknown state falls back to unknown');
   assert.deepStrictEqual(d.objections, ['Price is high']); assert.strictEqual(d.nextStep, 'Demo on Friday');
   const src = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
-  assert.ok(/S\.deal \? \['transcript', 'onme', 'deal', 'brief'\]/.test(src), 'the Deal tab only when there is a deal');
+  assert.ok(/S\.deal \? \['transcript', 'questions', 'onme', 'deal', 'brief'\] : \['transcript', 'questions', 'onme', 'brief'\]/.test(src),
+    'the Deal tab only when there is a deal; the Questions tab always');
   assert.ok(/deal_fix/.test(src), 'a criterion edit goes to the engine');
   f.addItems([{ t: '10:05:00', kind: 'tip', sales: 'objection', uid: 'sales-objection-price', level: 'orange', gist: 'Price is high', phrase: 'Compare with the cost of the delay.' }]);
   assert.ok(get().cards.some((c) => c.kind === 'objection'), 'a sales tip keeps its kind for the label');
@@ -1177,6 +1178,18 @@ test('threads: Codex says its model is fixed; a not found answer keeps the preli
   assert.strictEqual(th.status, 'not_found');
   assert.strictEqual(st.answer.modelFixed, true);
   assert.strictEqual(st.preliminary.gist, 'About 40 hours', 'nothing found does not take the quick answer away');
+});
+
+test('threads: the spend limit in the middle of a search ends it with status limit and no answer (PB-179 r1)', () => {
+  const { f, get } = make();
+  f.addThreadEvents([TEV({ thread: 'q5', step: 'q5', event: 'status', status: 'searching', q: 'Budget left?' }),
+    TEV({ thread: 'q5', step: 'q5', event: 'preliminary', preliminary: true, gist: 'About 40 hours' }),
+    TEV({ thread: 'q5', step: 'q5', event: 'status', status: 'limit', route: 'api', model: 'claude-sonnet-5-5' })]);
+  const th = get().threads[0], st = th.steps[0];
+  assert.strictEqual(th.status, 'limit');
+  assert.ok(!st.answer, 'no final answer');
+  assert.strictEqual(st.preliminary.gist, 'About 40 hours');
+  assert.strictEqual(get().threadsOpen, 0, 'a thread stopped by the limit is not at work');
 });
 
 test('threads: thread_ref is a thin quiet row in the feed, never an answer card or the hero', () => {

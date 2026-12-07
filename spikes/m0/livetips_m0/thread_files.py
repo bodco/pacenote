@@ -36,8 +36,13 @@ class SourcesUnavailable(Exception):
     pass
 
 
+_SKIP_FOLDED = {d.casefold() for d in SKIP_DIRS}
+
+
 def _skip_dir(name: str) -> bool:
-    return name in SKIP_DIRS or name.startswith(".") or any(fnmatch.fnmatchcase(name, g) for g in SKIP_DIR_GLOBS)
+    # case does not matter: a Mac disk is case-insensitive, so SECRETS/ is Secrets/ (client_scope folds names too)
+    low = name.casefold()
+    return low in _SKIP_FOLDED or name.startswith(".") or any(fnmatch.fnmatchcase(low, g) for g in SKIP_DIR_GLOBS)
 
 
 def _load_ignore(base: Path) -> Tuple[list, list]:
@@ -56,14 +61,16 @@ def _load_ignore(base: Path) -> Tuple[list, list]:
         lead = pat.startswith("/")
         pat = pat.lstrip("/")
         if pat:
-            (anchored if lead or "/" in pat else names).append((pat, dir_only))
+            (anchored if lead or "/" in pat else names).append((pat.casefold(), dir_only))
     return names, anchored
 
 
 def _ignored(parts: tuple, is_dir: bool, ignore) -> bool:
+    """Patterns and names are compared case-folded (the Mac disk is case-insensitive)."""
     names, anchored = ignore
     if not parts:
         return False
+    parts = tuple(p.casefold() for p in parts)
     for pat, dir_only in names:
         if (is_dir or not dir_only) and fnmatch.fnmatchcase(parts[-1], pat):
             return True
