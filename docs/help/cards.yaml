@@ -1,0 +1,885 @@
+# PB-178: the cards behind Help > Ask about Pacenote (Settings > About and Settings > Help).
+#
+# One card per feature or settings group. Used two ways:
+#   1. the pieces the model gets next to the question (docs_ask.py), and
+#   2. the answer itself when no AI route works (source = "card"): what / how / where / limits are shown as written.
+# So every field is plain words for a person who is not technical, one or two sentences, and true without the docs.
+#
+# Spec: docs/specs/PB-178-ask-about-pacenote.md, section 3. How to add or change a card: docs/help/README.md.
+# The app never reads this file: tools/gen_help_cards.py turns it into app/Sources/LiveTipsCore/HelpCatalog.swift
+# (run it after every change here or in the headings of docs/<lang>/live-tips.md; CoreChecks and pytest fail on an old copy).
+#
+# Fields of a card:
+#   id        ^[a-z0-9_]{1,40}$, unique, never sent anywhere
+#   topic     one of: tips, prep, recording, transcription, notion, hubspot, ai, privacy, account, calendar, general, other
+#             (the analytics help_topic list; the only part of a card that goes out, under the usage-sharing consent)
+#   status    stub | reviewed; a stub is never shipped
+#   chip      optional, 1 to 6: the order of the card among the first-view chips (shown before anything is typed)
+#   settings  0 to 3 SettingsSearch ids (app/Sources/LiveTipsCore/SettingsSearch.swift); the first is the Open setting target
+#   docs      0 to 3 {slug, file}: the English GitHub heading slug in docs/en/<file>.md (the UK link uses the heading at the
+#             same position in docs/uk/<file>.md)
+#   title, words (search words, comma separated), what, toggle (how to turn it on and off), where (the pane path as in the
+#             app), limits: {en, uk}, at most 320 characters each, plain words, no code, no paths, no markdown
+#   needs     optional, closed list: ai, mac, windows, account, notion, hubspot, google
+# No em dash. Example names: Mike, Emily.
+
+# ---- General ----
+- id: your_name
+  topic: general
+  status: reviewed
+  settings: [gen.name]
+  docs: [{slug: "14-pacenote-app-beta", file: live-tips}]
+  title: {en: "Your name on calls", uk: "Ваше імʼя на дзвінках"}
+  what: {en: "The name Pacenote uses for you in the transcript and in the notes, so your own lines are marked as yours.", uk: "Імʼя, яким Pacenote позначає вас у транскрипті й нотатках, щоб ваші репліки були підписані як ваші."}
+  toggle: {en: "Type your name in the field. Add a nickname if people call you by it.", uk: "Впишіть імʼя в поле. Додайте прізвисько, якщо вас так називають."}
+  where: {en: "Settings > General", uk: "Налаштування > Загальні"}
+  limits: {en: "It only labels your lines. It does not sign you in.", uk: "Воно лише підписує ваші репліки. Це не вхід в акаунт."}
+  words: {en: "name, alias, me, who am i", uk: "імʼя, ім'я, псевдонім, я"}
+  needs: []
+
+- id: folders
+  topic: general
+  status: reviewed
+  settings: [gen.folder, gen.appfolder]
+  docs: [{slug: "14-pacenote-app-beta", file: live-tips}]
+  title: {en: "Work folder and app folder", uk: "Робоча папка і папка застосунку"}
+  what: {en: "The work folder is where your project folders live. The app folder is where Pacenote keeps its own files, settings and logs on this computer.", uk: "Робоча папка - це місце, де лежать ваші проєкти. Папка застосунку - де Pacenote тримає власні файли, налаштування і журнали на цьому компʼютері."}
+  toggle: {en: "Choose the work folder once. Open the app folder from the same page when you need to look at your data.", uk: "Оберіть робочу папку один раз. Папку застосунку можна відкрити з тієї ж сторінки, коли треба глянути на свої дані."}
+  where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
+  limits: {en: "Audio stays on this computer. Text goes to the AI you set up, and to the Pacenote server only if you turn sync on.", uk: "Аудіо лишається на цьому компʼютері. Текст іде до AI, який ви налаштували, і до сервера Pacenote лише якщо ви увімкнули синхронізацію."}
+  words: {en: "folder, work folder, app folder, data, storage, where are my files", uk: "папка, тека, робоча папка, дані, де мої файли"}
+  needs: []
+
+- id: interface_language
+  topic: general
+  status: reviewed
+  settings: [gen.lang]
+  docs: [{slug: "14-pacenote-app-beta", file: live-tips}]
+  title: {en: "Interface language", uk: "Мова інтерфейсу"}
+  what: {en: "The language of the buttons and texts of Pacenote itself, English or Ukrainian. It is not the language of your calls.", uk: "Мова кнопок і текстів самого Pacenote, англійська або українська. Це не мова ваших дзвінків."}
+  toggle: {en: "Pick a language in the list. It changes at once.", uk: "Оберіть мову у списку. Вона змінюється одразу."}
+  where: {en: "Settings > General", uk: "Налаштування > Загальні"}
+  limits: {en: "For the language people speak on a call, use Call languages under Transcription.", uk: "Мову, якою говорять на дзвінку, обирають у розділі Мови дзвінка на вкладці Транскрипція."}
+  words: {en: "language, english, ukrainian, interface", uk: "мова, англійська, українська, інтерфейс"}
+  needs: []
+
+- id: appearance
+  topic: general
+  status: reviewed
+  settings: [gen.theme]
+  docs: [{slug: "14-pacenote-app-beta", file: live-tips}]
+  title: {en: "Appearance", uk: "Вигляд"}
+  what: {en: "The look of the app: the style and the light or dark mode.", uk: "Як виглядає застосунок: стиль і світлий або темний режим."}
+  toggle: {en: "Choose a style and a mode. The windows change right away.", uk: "Оберіть стиль і режим. Вікна змінюються одразу."}
+  where: {en: "Settings > General", uk: "Налаштування > Загальні"}
+  limits: {en: "Looks only. Nothing about your calls changes.", uk: "Лише вигляд. На дзвінки це не впливає."}
+  words: {en: "appearance, theme, dark, light, style, mode", uk: "вигляд, тема, темна, світла, стиль, режим"}
+  needs: []
+
+- id: dock_icon
+  topic: general
+  status: reviewed
+  settings: [gen.dock]
+  docs: [{slug: "14-pacenote-app-beta", file: live-tips}]
+  title: {en: "Pacenote in the Dock", uk: "Pacenote в Dock"}
+  what: {en: "Shows or hides the Pacenote icon in the Dock. The menu bar icon stays either way.", uk: "Показує або ховає значок Pacenote в Dock. Значок у рядку меню лишається в обох випадках."}
+  toggle: {en: "Turn Show Pacenote in the Dock on or off.", uk: "Увімкніть або вимкніть Показувати Pacenote у Dock."}
+  where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
+  limits: {en: "Looks only.", uk: "Лише вигляд."}
+  words: {en: "dock, icon, menu bar", uk: "dock, док, іконка, значок"}
+  needs: []
+
+- id: hide_tips_window
+  topic: tips
+  status: reviewed
+  settings: [gen.stealth]
+  docs: [{slug: "the-tips-window", file: live-tips}]
+  title: {en: "Hide the tips window from screen sharing", uk: "Сховати вікно підказок від демонстрації екрана"}
+  what: {en: "Keeps the tips window out of screen sharing and screenshots, so the people on the call do not see it.", uk: "Не пускає вікно підказок у демонстрацію екрана і скриншоти, тож учасники дзвінка його не бачать."}
+  toggle: {en: "Turn on Hide the tips window from screen sharing and screenshots.", uk: "Увімкніть Ховати вікно підказок від демонстрації екрана і скриншотів."}
+  where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
+  limits: {en: "It hides the window from the sharing tool. It cannot hide your screen from someone standing next to you.", uk: "Воно ховає вікно від програми демонстрації. Від людини поруч з вами екран воно не сховає."}
+  words: {en: "stealth, hide, screen sharing, invisible, screenshot", uk: "сховати, приховати, демонстрація екрана, невидиме, скриншот"}
+  needs: []
+
+- id: tips_mode
+  topic: tips
+  status: reviewed
+  settings: [gen.tipsMode]
+  docs: [{slug: "141z12-the-tip-card-under-the-camera-025-beta", file: live-tips}]
+  title: {en: "Live tips during a call: compact card or full window", uk: "Підказки під час дзвінка: компактна картка чи повне вікно"}
+  what: {en: "Chooses how tips show up: a small card under the camera with one tip at a time, or the full tips window.", uk: "Обирає, як зʼявляються підказки: маленька картка під камерою з однією підказкою або повне вікно підказок."}
+  toggle: {en: "Pick Compact card or the full window.", uk: "Оберіть Компактна картка або повне вікно."}
+  where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
+  limits: {en: "The choice is about the look. The tips themselves are the same.", uk: "Вибір стосується вигляду. Самі підказки однакові."}
+  words: {en: "compact, card, camera, tips window, mode", uk: "компактна, картка, камера, вікно підказок, режим"}
+  needs: []
+
+- id: floating_controls
+  topic: tips
+  status: reviewed
+  settings: [gen.floating]
+  docs: [{slug: "floating-call-controls", file: live-tips}]
+  title: {en: "Floating call controls", uk: "Плаваюча панель дзвінка"}
+  what: {en: "A small movable panel above your other windows during a call, with the transcript and recording buttons.", uk: "Маленька панель над іншими вікнами під час дзвінка, яку можна пересувати, з кнопками транскрипту і запису."}
+  toggle: {en: "Turn on Show floating call controls and drag the panel where you want it.", uk: "Увімкніть Показувати плаваючу панель дзвінка і перетягніть її куди зручно."}
+  where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
+  limits: {en: "It shows only while a call is live.", uk: "Вона зʼявляється лише поки йде дзвінок."}
+  words: {en: "floating, panel, controls, buttons, pause, stop", uk: "плаваюча, панель, кнопки, пауза, стоп"}
+  needs: []
+
+- id: prompts
+  topic: tips
+  status: reviewed
+  settings: [gen.prompts]
+  docs: [{slug: "141z16-prompts-in-settings-beta", file: live-tips}]
+  title: {en: "Prompts", uk: "Промпти"}
+  what: {en: "Your own short instructions added to what Pacenote asks the AI, for example how formal the tips should sound.", uk: "Ваші короткі інструкції, які додаються до того, що Pacenote просить в AI, наприклад наскільки офіційно мають звучати підказки."}
+  toggle: {en: "Open Prompts, pick the job (preparation, tips, after the call) and type your addition.", uk: "Відкрийте Промпти, оберіть завдання (підготовка, підказки, після дзвінка) і впишіть свою добавку."}
+  where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
+  limits: {en: "Your text is added to the built-in instructions, it does not replace them.", uk: "Ваш текст додається до вбудованих інструкцій і не замінює їх."}
+  words: {en: "prompt, instructions, additions, tone, style of tips", uk: "промпт, інструкції, доповнення, тон"}
+  needs: []
+
+- id: shortcuts
+  topic: general
+  status: reviewed
+  settings: [gen.shortcuts]
+  docs: [{slug: "144-shortcuts", file: live-tips}]
+  title: {en: "Shortcuts", uk: "Гарячі клавіші"}
+  what: {en: "Keyboard shortcuts for the actions you need during a call, such as pausing tips or asking for help.", uk: "Поєднання клавіш для дій, які потрібні під час дзвінка, наприклад пауза підказок або запит допомоги."}
+  toggle: {en: "Click a shortcut and press the keys you want.", uk: "Натисніть на поєднання і введіть потрібні клавіші."}
+  where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
+  limits: {en: "A shortcut another app already uses may not work. Pick a different one.", uk: "Поєднання, яке вже займає інший застосунок, може не працювати. Оберіть інше."}
+  words: {en: "shortcut, hotkey, keys, keyboard", uk: "клавіші, гарячі клавіші, комбінація, клавіатура"}
+  needs: []
+
+- id: usage_log
+  topic: privacy
+  status: reviewed
+  settings: [gen.usage]
+  docs: [{slug: "141q-rate-tips-one-person-with-many-names-meet-names-the-voices-help-improve-pacenote-094-beta", file: live-tips}]
+  title: {en: "Local log of features you use", uk: "Локальний журнал функцій, якими ви користуєтесь"}
+  what: {en: "A log on this computer of which features you use: only event names and numbers, never the words of a call.", uk: "Журнал на цьому компʼютері про те, якими функціями ви користуєтесь: лише назви подій і числа, ніколи слова з дзвінка."}
+  toggle: {en: "Turn Keep a local log of which features you use on or off.", uk: "Увімкніть або вимкніть Вести локальний журнал того, якими функціями ви користуєтесь."}
+  where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
+  limits: {en: "It stays on this computer until you choose to send it (see Help improve Pacenote).", uk: "Він лишається на цьому компʼютері, поки ви самі не вирішите його надіслати (див. Допомогти покращити Pacenote)."}
+  words: {en: "usage log, statistics, log, events", uk: "журнал, статистика, лог, події"}
+  needs: []
+
+- id: help_improve
+  topic: privacy
+  status: reviewed
+  settings: [gen.telemetry]
+  docs: [{slug: "141q-rate-tips-one-person-with-many-names-meet-names-the-voices-help-improve-pacenote-094-beta", file: live-tips}]
+  title: {en: "Help improve Pacenote", uk: "Допомогти покращити Pacenote"}
+  what: {en: "Sends the author which screens and features you use, errors by code and how fast things are. Never the words of a call, names, titles or files.", uk: "Надсилає автору, якими екранами й функціями ви користуєтесь, помилки за кодом і швидкість роботи. Ніколи не слова з дзвінка, імена, назви чи файли."}
+  toggle: {en: "Turn Help improve Pacenote on or off.", uk: "Увімкніть або вимкніть Допомогти покращити Pacenote."}
+  where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
+  limits: {en: "When you are signed in, your organization's owner and admins can see your usage totals.", uk: "Якщо ви увійшли в акаунт, власник і адміни вашої організації бачать підсумки вашого використання."}
+  words: {en: "telemetry, share, privacy, analytics, send data", uk: "телеметрія, поділитися, приватність, аналітика, надсилати дані"}
+  needs: []
+
+- id: rate_tips
+  topic: tips
+  status: reviewed
+  settings: [gen.quality]
+  docs: [{slug: "141q-rate-tips-one-person-with-many-names-meet-names-the-voices-help-improve-pacenote-094-beta", file: live-tips}]
+  title: {en: "Rate tips on some calls", uk: "Оцінювати підказки на деяких дзвінках"}
+  what: {en: "A few times a week, after a prepared call of 10 minutes or more, your After the call AI scores up to 20 tips against the transcript and notes where a tip was missing.", uk: "Кілька разів на тиждень, після підготовленого дзвінка від 10 хвилин, ваш AI для Після дзвінка оцінює до 20 підказок за транскриптом і відмічає, де підказки бракувало."}
+  toggle: {en: "Turn Rate tips on some calls on or off.", uk: "Увімкніть або вимкніть Оцінювати підказки на деяких дзвінках."}
+  where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
+  limits: {en: "The transcript goes only to that AI. For now the scores stay on this computer.", uk: "Транскрипт іде лише до цього AI. Поки що оцінки лишаються на цьому компʼютері."}
+  words: {en: "rate tips, quality, judge, score, privacy", uk: "оцінювати, підказки, якість, оцінка, приватність"}
+  needs: []
+
+- id: optional_addons
+  topic: general
+  status: reviewed
+  settings: [gen.addons]
+  docs: [{slug: "141h-pacenote-086-transcribe-a-recording-your-notion-tasks-optional-add-ons", file: live-tips}]
+  title: {en: "Optional add-ons", uk: "Необовʼязкові доповнення"}
+  what: {en: "Extra pieces you can install, such as the link downloader for transcribing a video from a link. None of them is needed to record calls.", uk: "Додаткові частини, які можна встановити, наприклад завантажувач за посиланням для транскрипції відео. Жодна не потрібна для запису дзвінків."}
+  toggle: {en: "Install only what you need from the add-ons list. Remove one later in Components.", uk: "Встановлюйте лише те, що вам потрібно, зі списку доповнень. Прибрати можна пізніше в Компонентах."}
+  where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
+  limits: {en: "Each add-on takes disk space. Components shows how much.", uk: "Кожне доповнення займає місце на диску. У Компонентах видно скільки."}
+  words: {en: "add-on, link, downloader, video, yt-dlp", uk: "доповнення, посилання, завантажувач, відео"}
+  needs: []
+
+# ---- Call recording ----
+- id: recording
+  topic: recording
+  status: reviewed
+  settings: [rec.what]
+  docs: [{slug: "141s-call-recording-095-beta", file: live-tips}]
+  title: {en: "Recording a call", uk: "Запис дзвінка"}
+  what: {en: "Pacenote can record the sound, or the sound and the screen, of your calls. The file is saved on this computer, in the project's video folder, and never sent to an AI.", uk: "Pacenote може записувати звук або звук і екран ваших дзвінків. Файл зберігається на цьому компʼютері, в папці video проєкту, і ніколи не йде в AI."}
+  toggle: {en: "Choose what to record. If automatic recording is off, choose it per call in Start call, or start it in the call window's top bar.", uk: "Оберіть, що записувати. Якщо автозапис вимкнено, обирайте його для кожного дзвінка в Start call або запускайте у верхній панелі вікна дзвінка."}
+  where: {en: "Settings > Call recording", uk: "Налаштування > Запис дзвінка"}
+  limits: {en: "macOS asks once for the Screen & System Audio Recording permission. Recording needs it even for sound only.", uk: "macOS один раз попросить дозвіл Screen & System Audio Recording. Він потрібен для запису навіть самого звуку."}
+  words: {en: "record, recording, audio, video, screen", uk: "запис, записувати, аудіо, відео, екран, звук"}
+  needs: []
+
+- id: recording_consent
+  topic: recording
+  status: reviewed
+  chip: 3
+  settings: [rec.consent, rec.privacy]
+  docs: [{slug: "11-privacy-and-etiquette", file: live-tips}]
+  title: {en: "Recording consent and the screen permission", uk: "Згода на запис і дозвіл на екран"}
+  what: {en: "By default nothing is shown or played to the others. Pacenote can play an audio message or copy a chat message that tells them the call is recorded.", uk: "Типово іншим нічого не показується і не відтворюється. Pacenote може програти аудіоповідомлення або скопіювати повідомлення для чату, що дзвінок записується."}
+  toggle: {en: "Under Recording consent, turn on Play an audio consent message or Copy a consent message for the meeting chat. If the screen permission is off, open the macOS privacy settings from the button and allow Pacenote.", uk: "У розділі Згода на запис увімкніть Програвати аудіоповідомлення про згоду або Копіювати повідомлення про згоду для чату зустрічі. Якщо дозволу на екран немає, відкрийте налаштування приватності macOS кнопкою і дозвольте Pacenote."}
+  where: {en: "Settings > Call recording > Advanced", uk: "Налаштування > Запис дзвінка > Додатково"}
+  limits: {en: "Pacenote does not decide for you whether consent is required where you and the others are. Check the local rules.", uk: "Pacenote не вирішує за вас, чи потрібна згода там, де ви з іншими перебуваєте. Перевірте місцеві правила."}
+  words: {en: "consent, agree, permission, privacy, screen permission", uk: "згода, дозвіл, приватність, запис"}
+  needs: []
+
+- id: recording_picture_quality
+  topic: recording
+  status: reviewed
+  settings: [rec.picture, rec.quality]
+  docs: [{slug: "141s-call-recording-095-beta", file: live-tips}]
+  title: {en: "Recording picture and quality", uk: "Картинка і якість запису"}
+  what: {en: "Picture chooses what is on the screen recording: a call window found by itself (Zoom, Teams, Webex, FaceTime, a Slack huddle, a browser tab) or a whole display. Quality sets the file size.", uk: "Картинка обирає, що буде на відеозаписі: вікно дзвінка, знайдене само (Zoom, Teams, Webex, FaceTime, Slack huddle, вкладка браузера), або весь дисплей. Якість задає розмір файлу."}
+  toggle: {en: "Pick the window or display, then a quality.", uk: "Оберіть вікно чи дисплей, потім якість."}
+  where: {en: "Settings > Call recording > Advanced", uk: "Налаштування > Запис дзвінка > Додатково"}
+  limits: {en: "Pacenote's own windows (tips, brief) are never in the recording.", uk: "Власні вікна Pacenote (підказки, бриф) ніколи не потрапляють у запис."}
+  words: {en: "picture, window, display, quality, codec, size", uk: "картинка, вікно, дисплей, якість, кодек, розмір"}
+  needs: []
+
+- id: recording_upload
+  topic: recording
+  status: reviewed
+  settings: [rec.drive]
+  docs: [{slug: "141z4-google-drive-the-folder-and-the-transcript-0110-beta", file: live-tips}]
+  title: {en: "Upload recordings to Google Drive", uk: "Вивантаження записів у Google Drive"}
+  what: {en: "Puts a copy of the recording in the Pacenote folder of your Google Drive, one folder per project, so you can share it. The original stays on this computer.", uk: "Кладе копію запису в папку Pacenote у вашому Google Drive, по одній папці на проєкт, щоб ви могли ним поділитися. Оригінал лишається на цьому компʼютері."}
+  toggle: {en: "Turn on the upload here and choose the Drive folder.", uk: "Увімкніть вивантаження тут і оберіть папку на Drive."}
+  where: {en: "Settings > Call recording > Advanced", uk: "Налаштування > Запис дзвінка > Додатково"}
+  limits: {en: "Pacenote sees only the files it made in Drive. To share more widely, move or share the folder in Google Drive.", uk: "Pacenote бачить у Drive лише файли, які сам створив. Щоб поділитися ширше, перенесіть або розшаріть папку в Google Drive."}
+  words: {en: "google drive, upload, folder, share recording", uk: "google drive, вивантаження, диск, папка, поділитися записом"}
+  needs: []
+
+# ---- Transcription ----
+- id: call_languages
+  topic: transcription
+  status: reviewed
+  settings: [tr.lang]
+  docs: [{slug: "51-during-the-call", file: live-tips}]
+  title: {en: "Call languages", uk: "Мови дзвінка"}
+  what: {en: "The languages people speak on your calls, so the transcript is written correctly. It is separate from the language of the app.", uk: "Мови, якими говорять на ваших дзвінках, щоб транскрипт був написаний правильно. Це окремо від мови застосунку."}
+  toggle: {en: "Pick the language or languages you usually hear on calls.", uk: "Оберіть мову або мови, які ви зазвичай чуєте на дзвінках."}
+  where: {en: "Settings > Transcription", uk: "Налаштування > Транскрипція"}
+  limits: {en: "A wrong language gives a poor transcript, and the tips get worse with it.", uk: "Неправильна мова дає слабкий транскрипт, а підказки гіршають разом з ним."}
+  words: {en: "language, languages, call language, english, ukrainian, transcript language", uk: "мова, мови, мови дзвінка, англійська, українська, мова транскрипту"}
+  needs: []
+
+- id: speakers
+  topic: transcription
+  status: reviewed
+  settings: [tr.speakers]
+  docs: [{slug: "speaker-identification-optional", file: live-tips}]
+  title: {en: "Speakers and voices", uk: "Мовці та голоси"}
+  what: {en: "Pacenote can tell who is speaking and remember a voice, so the transcript says Emily or Mike instead of Speaker 1.", uk: "Pacenote може розрізняти, хто говорить, і памʼятати голос, тож у транскрипті буде Emily або Mike замість Speaker 1."}
+  toggle: {en: "Name a speaker during or after a call. The voice library keeps the names you confirmed.", uk: "Підпишіть мовця під час або після дзвінка. Бібліотека голосів зберігає імена, які ви підтвердили."}
+  where: {en: "Settings > Transcription > Advanced", uk: "Налаштування > Транскрипція > Додатково"}
+  limits: {en: "Voice prints stay on this computer. A name can still be wrong, so check it.", uk: "Голосові відбитки лишаються на цьому компʼютері. Імʼя все одно може бути хибним, тож перевіряйте."}
+  words: {en: "speakers, voices, who is speaking, voice library, names", uk: "мовці, спікери, голоси, хто говорить, бібліотека голосів"}
+  needs: []
+
+- id: dictionary
+  topic: transcription
+  status: reviewed
+  settings: [tr.dict]
+  docs: [{slug: "141z-your-own-words-in-the-transcript-a-folding-speakers-block-0100-beta", file: live-tips}]
+  title: {en: "Dictionary", uk: "Словник"}
+  what: {en: "Your own words: company, product and people names the transcript gets wrong. Each correct word is given to the transcription first, and the wrong variants are replaced in the text.", uk: "Ваші слова: назви компаній, продуктів і імена, які транскрипт пише неправильно. Правильне слово спершу подається в транскрипцію, а хибні варіанти замінюються в тексті."}
+  toggle: {en: "Add the correct word, and the ways it was heard wrong, separated by commas.", uk: "Додайте правильне слово і через кому те, як його помилково розпізнають."}
+  where: {en: "Settings > Transcription > Advanced", uk: "Налаштування > Транскрипція > Додатково"}
+  limits: {en: "It fixes the spelling of a line before it is shown, saved or sent to the AI.", uk: "Воно виправляє написання рядка до того, як його покажуть, збережуть або надішлють в AI."}
+  words: {en: "dictionary, words, spelling, names, wrong word", uk: "словник, слова, написання, імена, неправильне слово"}
+  needs: []
+
+# ---- Meeting Sheet ----
+- id: sheet_mode
+  topic: prep
+  status: reviewed
+  settings: [sh.mode, sh.presets]
+  docs: [{slug: "141x-meeting-sheet-the-preparation-0100-beta", file: live-tips}]
+  title: {en: "Meeting Sheet: Quick or Expert, and presets", uk: "Meeting Sheet: Quick чи Expert, і пресети"}
+  what: {en: "The Meeting Sheet is the short preparation before a call: Quick is the fast version, Expert asks for more detail. A preset is a saved template of blocks.", uk: "Meeting Sheet - це коротка підготовка перед дзвінком: Quick швидка, Expert вимагає більше деталей. Пресет - це збережений шаблон блоків."}
+  toggle: {en: "Choose the default mode, and the rules that pick it for some calls. Save your own preset from the Blocks step.", uk: "Оберіть типовий режим і правила, які вибирають його для окремих дзвінків. Свій пресет зберігайте з кроку Blocks."}
+  where: {en: "Settings > Meeting Sheet", uk: "Налаштування > Meeting Sheet"}
+  limits: {en: "The switch in the sheet window always wins over the rules. Deleting a preset moves the file aside, it does not erase it.", uk: "Перемикач у вікні Sheet завжди сильніший за правила. Видалення пресету відсуває файл убік, а не стирає його."}
+  words: {en: "quick, expert, prep, preparation, preset, template, meeting sheet", uk: "quick, expert, підготовка, пресет, шаблон, meeting sheet"}
+  needs: []
+
+- id: sheet_focus_reminders
+  topic: prep
+  status: reviewed
+  settings: [sh.focus, sh.timing]
+  docs: [{slug: "141x-meeting-sheet-the-preparation-0100-beta", file: live-tips}]
+  title: {en: "My focus, old facts and reminders", uk: "My focus, застарілі факти й нагадування"}
+  what: {en: "My focus is 3 to 7 fields you want to see first on every sheet, such as Budget or Next step. The timing settings say when a fact counts as old and when a reminder comes.", uk: "My focus - це від 3 до 7 полів, які ви хочете бачити першими на кожному Sheet, наприклад Budget або Next step. Налаштування часу кажуть, коли факт вважається застарілим і коли приходить нагадування."}
+  toggle: {en: "Type your fields, set the number of months after which a fact is old, and choose when the reminder comes.", uk: "Впишіть свої поля, задайте кількість місяців, після яких факт застарілий, і оберіть, коли приходить нагадування."}
+  where: {en: "Settings > Meeting Sheet > Advanced", uk: "Налаштування > Meeting Sheet > Додатково"}
+  limits: {en: "The reminder is a macOS notification, so it needs notifications allowed for Pacenote.", uk: "Нагадування - це сповіщення macOS, тож для Pacenote мають бути дозволені сповіщення."}
+  words: {en: "focus, my focus, reminder, old facts, stale, timing", uk: "фокус, my focus, нагадування, застарілі факти, час"}
+  needs: []
+
+# ---- Account, plan, team, modules ----
+- id: account
+  topic: account
+  status: reviewed
+  settings: [acc.head, acc.methods, acc.devices]
+  docs: [{slug: "141z3-pacenote-account-0110-beta-required-since-0220", file: live-tips}]
+  title: {en: "Pacenote account, sign-in methods and devices", uk: "Акаунт Pacenote, способи входу і пристрої"}
+  what: {en: "Your Pacenote account is how you sign in, keep your plan and, if you choose, sync projects to the server. You can sign in with a password or with Google, and see or sign out your devices.", uk: "Акаунт Pacenote - це ваш вхід, ваш план і, якщо ви вирішите, синхронізація проєктів із сервером. Входити можна паролем або через Google, а пристрої можна переглянути і вийти з них."}
+  toggle: {en: "Sign in on the Account page. Change the password or add a sign-in method under Sign-in methods, and use Sign out everywhere under Devices if a computer is lost.", uk: "Увійдіть на сторінці Акаунт. Змініть пароль або додайте спосіб входу в Способах входу, а в Пристроях є Вийти на всіх пристроях, якщо компʼютер загублено."}
+  where: {en: "Settings > Account", uk: "Налаштування > Акаунт"}
+  limits: {en: "Your last way to sign in cannot be removed. Add another one first.", uk: "Свій останній спосіб входу видалити не можна. Спершу додайте інший."}
+  words: {en: "account, sign in, login, password, google sign-in, devices, sign out", uk: "акаунт, вхід, увійти, пароль, пристрої, вийти"}
+  needs: [account]
+
+- id: organizations
+  topic: account
+  status: reviewed
+  settings: [acc.orgs]
+  docs: [{slug: "141z5-organizations-private-calls-and-a-safer-preparation-0170-beta-server-060", file: live-tips}]
+  title: {en: "Organizations", uk: "Організації"}
+  what: {en: "An organization is your company or team on the Pacenote server. You can join one by invitation, manage its people if you are an owner, and choose where your new calls go.", uk: "Організація - це ваша компанія чи команда на сервері Pacenote. До неї можна приєднатися за запрошенням, керувати людьми, якщо ви власник, і обирати, куди йдуть ваші нові дзвінки."}
+  toggle: {en: "Open Organizations, accept an invitation or choose the default organization. Mark a call private when you do not want the team to see it.", uk: "Відкрийте Організації, прийміть запрошення або оберіть організацію за замовчуванням. Позначте дзвінок приватним, коли не хочете, щоб команда його бачила."}
+  where: {en: "Settings > Account > Advanced", uk: "Налаштування > Акаунт > Додатково"}
+  limits: {en: "Being in an organization does not show anyone your calls by itself. A private call shows your lead only that a call happened and how long it was.", uk: "Сама участь в організації не відкриває нікому ваші дзвінки. Приватний дзвінок показує керівникові лише те, що він був і скільки тривав."}
+  words: {en: "organization, team, invite, join, private call, default organization", uk: "організація, команда, запрошення, приєднатися, приватний дзвінок"}
+  needs: [account]
+
+- id: plan_and_use
+  topic: account
+  status: reviewed
+  settings: [acc.plan, acc.usage]
+  docs: [{slug: "141z9-your-plan-the-beta-and-what-a-closed-feature-looks-like-0190-beta-server-090", file: live-tips}]
+  title: {en: "Your plan and your use", uk: "Ваш план і ваше використання"}
+  what: {en: "Plan shows what you have, what each plan includes, and lets you ask to switch. Your use shows calls, hours and active days.", uk: "План показує, що у вас є, що входить у кожен план, і дає змогу попросити зміну. Ваше використання показує дзвінки, години й активні дні."}
+  toggle: {en: "Open Plan to compare plans or send a request. Open Your use under Advanced for the overview.", uk: "Відкрийте План, щоб порівняти плани чи надіслати запит. Ваше використання є в Додатково."}
+  where: {en: "Settings > Account", uk: "Налаштування > Акаунт"}
+  limits: {en: "Some features are closed on some plans. A closed feature says so and offers to ask for access.", uk: "Деякі функції закриті на частині планів. Закрита функція сама про це каже і пропонує попросити доступ."}
+  words: {en: "plan, price, trial, limit, seats, storage, upgrade, usage, hours", uk: "план, ціна, тріал, ліміт, місця, сховище, використання, години"}
+  needs: [account]
+
+- id: server_data
+  topic: account
+  status: reviewed
+  settings: [acc.delete]
+  docs: [{slug: "141z3-pacenote-account-0110-beta-required-since-0220", file: live-tips}]
+  title: {en: "Your data on the server", uk: "Ваші дані на сервері"}
+  what: {en: "Deletes your account and everything of yours on the Pacenote server. The content key is destroyed at once and the rest is purged within 30 days.", uk: "Видаляє ваш акаунт і все ваше на сервері Pacenote. Ключ змісту знищується одразу, а решта вичищається протягом 30 днів."}
+  toggle: {en: "Choose Delete server data and confirm twice.", uk: "Оберіть Видалити дані на сервері і підтвердіть двічі."}
+  where: {en: "Settings > Account > Advanced", uk: "Налаштування > Акаунт > Додатково"}
+  limits: {en: "It cannot be undone. Calls on this computer and files in your Google Drive stay.", uk: "Це не можна скасувати. Дзвінки на цьому компʼютері і файли у вашому Google Drive лишаються."}
+  words: {en: "delete, export, server data, remove my data", uk: "видалити, експорт, дані на сервері, прибрати мої дані"}
+  needs: [account]
+
+- id: team_analysis
+  topic: account
+  status: reviewed
+  settings: [team.type, team.leadView]
+  docs: [{slug: "141z17-call-analysis-against-a-standard-beta", file: live-tips}]
+  title: {en: "Team type and the lead's view of call analysis", uk: "Тип команди і що бачить керівник в аналізі дзвінків"}
+  what: {en: "Team type sets the standard a team's calls are analyzed against. The lead's view says how much of that analysis, scores only or scores with evidence, the team lead sees.", uk: "Тип команди задає стандарт, за яким аналізуються дзвінки команди. Вигляд керівника визначає, скільки з цього аналізу бачить лідер: лише оцінки чи оцінки з доказами."}
+  toggle: {en: "Pick the team type, or follow the organization default. Choose the lead's view level.", uk: "Оберіть тип команди або залиште типовий для організації. Оберіть рівень того, що бачить керівник."}
+  where: {en: "Settings > Team", uk: "Налаштування > Команда"}
+  limits: {en: "With scores only, quotes and explanations stay on each person's computer. With evidence they are also sent, for calls made after you turn it on.", uk: "Якщо лише оцінки, цитати й пояснення лишаються на компʼютері кожної людини. З доказами вони теж надсилаються, для дзвінків після увімкнення."}
+  words: {en: "team type, standard, call analysis, lead, manager, scores, evidence", uk: "тип команди, стандарт, аналіз дзвінків, керівник, оцінки, докази"}
+  needs: [account]
+
+- id: tracker_module
+  topic: general
+  status: reviewed
+  settings: [mod.tracker]
+  docs: [{slug: "141m-pacenote-090-home-call-pages-tracker", file: live-tips}]
+  title: {en: "Tracker", uk: "Трекер"}
+  what: {en: "One screen with the tasks, decisions and risks of every project.", uk: "Один екран із задачами, рішеннями і ризиками всіх проєктів."}
+  toggle: {en: "Turn the Tracker module on or off. Off removes it from the navigation.", uk: "Увімкніть або вимкніть модуль Трекер. Вимкнений зникає з навігації."}
+  where: {en: "Settings > Modules", uk: "Налаштування > Модулі"}
+  limits: {en: "Off, the call pages still keep their own Tasks, Decisions and Risks tabs.", uk: "Коли він вимкнений, на сторінках дзвінків усе одно лишаються їхні вкладки Задачі, Рішення і Ризики."}
+  words: {en: "tracker, tasks, module, decisions, risks", uk: "трекер, задачі, модуль, рішення, ризики"}
+  needs: []
+
+# ---- Components and Help ----
+- id: components
+  topic: general
+  status: reviewed
+  settings: [comp.disk, comp.optional, comp.required]
+  docs: [{slug: "141h-pacenote-086-transcribe-a-recording-your-notion-tasks-optional-add-ons", file: live-tips}]
+  title: {en: "Components and disk space", uk: "Компоненти і місце на диску"}
+  what: {en: "Shows what Pacenote installed on this computer and how much space it takes. Required parts are needed for every call, optional ones such as the local model or the call agent can be removed.", uk: "Показує, що Pacenote встановив на цьому компʼютері і скільки це займає. Обовʼязкові частини потрібні для кожного дзвінка, необовʼязкові, як-от локальну модель чи агента дзвінка, можна прибрати."}
+  toggle: {en: "Remove an optional component with its Remove button. Use Repair if something required is missing or broken.", uk: "Прибрати необовʼязковий компонент можна його кнопкою Прибрати. Якщо щось обовʼязкове зникло чи зламалося, натисніть Відновити."}
+  where: {en: "Settings > Components", uk: "Налаштування > Компоненти"}
+  limits: {en: "You can install or remove components only when no call is live. Repair never touches the optional ones.", uk: "Встановлювати чи прибирати компоненти можна лише коли немає живого дзвінка. Відновлення не чіпає необовʼязкові."}
+  words: {en: "components, disk, space, remove, uninstall, repair, reinstall, storage", uk: "компоненти, диск, місце, видалити, прибрати, відновити, перевстановити"}
+  needs: []
+
+- id: whats_new
+  topic: general
+  status: reviewed
+  settings: [help.whatsnew]
+  docs: [{slug: "14-pacenote-app-beta", file: live-tips}]
+  title: {en: "What's new", uk: "Що нового"}
+  what: {en: "The list of changes in each version of Pacenote.", uk: "Список змін у кожній версії Pacenote."}
+  toggle: {en: "Open What's new in Help.", uk: "Відкрийте Що нового в Довідці."}
+  where: {en: "Settings > Help", uk: "Налаштування > Довідка"}
+  limits: {en: "It lists released versions only.", uk: "Тут лише випущені версії."}
+  words: {en: "what's new, changes, release notes, update, version", uk: "що нового, зміни, оновлення, версія"}
+  needs: []
+
+# ---- AI ----
+- id: ai_access
+  topic: ai
+  status: reviewed
+  chip: 5
+  settings: [ai.claude, ai.openai, ai.gemini]
+  docs: [{slug: "141f-access-to-claude-the-api-key-or-your-claude-account-082", file: live-tips}]
+  title: {en: "Connect Claude, ChatGPT or Gemini (API keys)", uk: "Підключити Claude, ChatGPT чи Gemini (API-ключі)"}
+  what: {en: "Pacenote needs one AI to prepare, give tips and write notes. Sign in to your Claude, ChatGPT or Gemini account or paste an API key, and Pacenote uses it.", uk: "Pacenote потрібен один AI, щоб готувати, давати підказки і писати нотатки. Увійдіть у свій акаунт Claude, ChatGPT чи Gemini або вставте API-ключ, і Pacenote ним користується."}
+  toggle: {en: "Sign in, or paste the key into its field. Keys are kept in the macOS Keychain, once for the whole app.", uk: "Увійдіть або вставте ключ у його поле. Ключі зберігаються в зв'язці ключів macOS, один раз для всього застосунку."}
+  where: {en: "Settings > AI", uk: "Налаштування > AI"}
+  limits: {en: "Only text goes to the AI, never audio. For Gemini use a key of a project with billing on (paid tier), because Google may use free-tier content to improve its products.", uk: "До AI йде лише текст, ніколи аудіо. Для Gemini беріть ключ проєкту з увімкненим білінгом (платний рівень), бо Google може використовувати вміст безкоштовного рівня для покращення своїх продуктів."}
+  words: {en: "api key, key, claude, anthropic, openai, chatgpt, gemini, connect ai, sign in to claude", uk: "ключ, api ключ, claude, anthropic, openai, chatgpt, gemini, підключити ai"}
+  needs: [ai]
+
+- id: ai_models
+  topic: ai
+  status: reviewed
+  settings: [ai.prep, ai.tips, ai.after]
+  docs: [{slug: "141y-one-ai-chain-and-the-limit-status-icon-0100-beta", file: live-tips}]
+  title: {en: "Which AI does each job", uk: "Який AI робить кожне завдання"}
+  what: {en: "You can choose the AI for the preparation, for the tips during the call and for the notes after it.", uk: "Можна обрати AI для підготовки, для підказок під час дзвінка і для нотаток після нього."}
+  toggle: {en: "Pick a model for each of the three jobs in its list.", uk: "Оберіть модель для кожного з трьох завдань у його списку."}
+  where: {en: "Settings > AI > Advanced", uk: "Налаштування > AI > Додатково"}
+  limits: {en: "Tips during a call never use the model on this computer, it is too slow.", uk: "Підказки під час дзвінка ніколи не використовують модель на цьому компʼютері, вона надто повільна."}
+  words: {en: "model, prep model, tips model, notes model, which ai", uk: "модель, модель підготовки, модель підказок, який ai"}
+  needs: [ai]
+
+- id: ai_chain
+  topic: ai
+  status: reviewed
+  settings: [ai.chain]
+  docs: [{slug: "141y-one-ai-chain-and-the-limit-status-icon-0100-beta", file: live-tips}]
+  title: {en: "The backup chain of AIs", uk: "Ланцюжок запасних AI"}
+  what: {en: "If the chosen AI is out, Pacenote tries the other connected AIs in the order of the chain.", uk: "Якщо обраний AI недоступний, Pacenote пробує інші підключені AI в порядку ланцюжка."}
+  toggle: {en: "Drag the chain into the order you want.", uk: "Переставте ланцюжок у потрібний порядок."}
+  where: {en: "Settings > AI > Advanced", uk: "Налаштування > AI > Додатково"}
+  limits: {en: "When the chosen AI is out, call text may go to another provider you connected.", uk: "Коли обраний AI недоступний, текст дзвінка може піти до іншого підключеного провайдера."}
+  words: {en: "fallback, backup, chain, out of limit, limit reached", uk: "резерв, ланцюг, ланцюжок, ліміт вичерпано"}
+  needs: [ai]
+
+- id: ai_spend
+  topic: ai
+  status: reviewed
+  settings: [ai.spend, ai.economy]
+  docs: [{slug: "141g-what-a-preparation-costs-and-how-the-ways-compare-085", file: live-tips}]
+  title: {en: "Spending limits and Economy mode", uk: "Ліміти витрат і економ-режим"}
+  what: {en: "Spending limits set what you allow Pacenote to spend per provider each month, and where it stops. Economy mode uses the least API money: where your account's plan can pay, it pays.", uk: "Ліміти витрат задають, скільки на місяць ви дозволяєте Pacenote витратити на кожного провайдера, і де він зупиняється. Економ-режим витрачає найменше API-грошей: де може заплатити план вашого акаунта, платить він."}
+  toggle: {en: "Set a monthly limit for each provider. Switch Economy mode on or off at any time, also during a call.", uk: "Задайте місячний ліміт для кожного провайдера. Економ-режим можна вмикати й вимикати будь-коли, також під час дзвінка."}
+  where: {en: "Settings > AI > Advanced", uk: "Налаштування > AI > Додатково"}
+  limits: {en: "Economy mode uses cheaper models for tips and some jobs, so answers can be a little less rich.", uk: "Економ-режим використовує дешевші моделі для підказок і частини завдань, тож відповіді можуть бути трохи бідніші."}
+  words: {en: "limit, spend, budget, money, cost, economy, cheap, save", uk: "ліміт, витрати, бюджет, гроші, вартість, економ, дешево"}
+  needs: [ai]
+
+- id: ai_local
+  topic: ai
+  status: reviewed
+  settings: [ai.local, ai.localLayer]
+  docs: [{slug: "local-semantic-layer-optional", file: live-tips}]
+  title: {en: "Model on this computer and instant search", uk: "Модель на цьому компʼютері й миттєвий пошук"}
+  what: {en: "The local model (Ollama) writes text for free and privately, slower and simpler than Claude. Instant search finds things in your materials on this computer, so nothing leaves it.", uk: "Локальна модель (Ollama) пише текст безкоштовно і приватно, повільніше і простіше за Claude. Миттєвий пошук знаходить потрібне у ваших матеріалах на цьому компʼютері, нічого з нього не виходить."}
+  toggle: {en: "Install the model or the search in Components, then choose On this Mac for a job or turn on the search here.", uk: "Встановіть модель або пошук у Компонентах, потім оберіть На цьому Mac для завдання або ввімкніть пошук тут."}
+  where: {en: "Settings > AI > Advanced", uk: "Налаштування > AI > Додатково"}
+  limits: {en: "The local model is used for the preparation and the notes after a call, not for tips during a call.", uk: "Локальна модель працює для підготовки і нотаток після дзвінка, але не для підказок під час дзвінка."}
+  words: {en: "ollama, gemma, local, offline, embedding, instant search, on this mac", uk: "ollama, gemma, локальна, офлайн, миттєвий пошук, на цьому mac"}
+  needs: []
+
+- id: ai_web_search
+  topic: ai
+  status: reviewed
+  settings: [ai.salesWeb, ai.threadWeb]
+  docs: [{slug: "141u-research-preparation-096-beta", file: live-tips}]
+  title: {en: "Web search for sales prep and for questions", uk: "Пошук в інтернеті для підготовки продажів і для питань"}
+  what: {en: "Pacenote can look up the other company on the web before a sales call, and can let your questions during a call search the web too.", uk: "Pacenote може пошукати компанію співрозмовника в інтернеті перед дзвінком із продажу, а також дозволити, щоб ваші питання під час дзвінка теж шукали в інтернеті."}
+  toggle: {en: "Turn on Research the company on the web before sales calls, or Questions may also search the web.", uk: "Увімкніть Шукати інформацію про компанію в інтернеті перед дзвінками з продажу або Питання можуть шукати і в інтернеті."}
+  where: {en: "Settings > AI > Advanced", uk: "Налаштування > AI > Додатково"}
+  limits: {en: "The model is told to search with a few keywords of the question only, never names, figures or lines from your calls or files. The company search uses only the company name or domain.", uk: "Модель має інструкцію шукати лише за кількома ключовими словами питання, ніколи за іменами, цифрами чи рядками з дзвінків або файлів. Пошук компанії використовує лише її назву або домен."}
+  words: {en: "web search, internet, company research, search the web, questions", uk: "пошук в інтернеті, інтернет, дослідження компанії, питання"}
+  needs: [ai]
+
+- id: call_agent
+  topic: ai
+  status: reviewed
+  settings: [ai.agent]
+  docs: [{slug: "141z1-co-driver-a-prompter-and-answers-to-anyones-questions-0100-beta", file: live-tips}]
+  title: {en: "Call agent (beta)", uk: "Агент дзвінка (бета)"}
+  what: {en: "One Claude agent for the whole call. When the brief has no answer, it looks through the brief, the call so far, your project folders and earlier calls.", uk: "Один агент Claude на весь дзвінок. Коли в брифі немає відповіді, він шукає в брифі, в дзвінку досі, у ваших папках проєктів і в попередніх дзвінках."}
+  toggle: {en: "Turn the agent on, then choose its model and how much it may spend on one call.", uk: "Увімкніть агента, потім оберіть його модель і скільки він може витратити на один дзвінок."}
+  where: {en: "Settings > AI > Advanced", uk: "Налаштування > AI > Додатково"}
+  limits: {en: "It needs a Claude API key, your Claude account is not used for it. Sonnet answers best, Haiku costs about twenty times less.", uk: "Йому потрібен API-ключ Claude, ваш акаунт Claude для нього не використовується. Sonnet відповідає найкраще, Haiku коштує приблизно у двадцять разів менше."}
+  words: {en: "agent, call agent, answers, search folders", uk: "агент, агент дзвінка, відповіді, пошук по папках"}
+  needs: [ai]
+
+# ---- Integrations ----
+- id: notion_connect
+  topic: notion
+  status: reviewed
+  chip: 4
+  settings: [int.notion.token, int.notion.meetDB, int.notion.pages]
+  docs: [{slug: "142-after-the-call-the-meeting-page-in-notion", file: live-tips}]
+  title: {en: "Connect Notion and choose where meeting pages go", uk: "Підключити Notion і обрати, куди йдуть сторінки зустрічей"}
+  what: {en: "Once Notion is connected, Pacenote writes a page for each call into your Meetings database. The connection is kept in the macOS Keychain.", uk: "Коли Notion підключено, Pacenote пише сторінку кожного дзвінка у вашу базу Meetings. Звʼязок зберігається в зв'язці ключів macOS."}
+  toggle: {en: "Press Connect with Notion and pick the pages Pacenote may see, or paste an integration key instead. Then choose the Meetings database, or let Pacenote create one.", uk: "Натисніть Connect with Notion і оберіть сторінки, які Pacenote може бачити, або вставте ключ інтеграції. Потім оберіть базу Meetings або дозвольте Pacenote створити її."}
+  where: {en: "Settings > Integrations > Notion", uk: "Налаштування > Інтеграції > Notion"}
+  limits: {en: "Connect with Notion needs a Pacenote account. Pacenote sees only the pages you pick in Notion.", uk: "Connect with Notion потребує акаунта Pacenote. Pacenote бачить лише сторінки, які ви оберете в Notion."}
+  words: {en: "notion, token, meetings database, meeting pages, connect notion", uk: "notion, токен, база мітингів, сторінки зустрічей, підключити notion"}
+  needs: [notion]
+
+- id: notion_databases_tasks
+  topic: notion
+  status: reviewed
+  settings: [int.notion.dbs, int.notion.tasks, int.notion.local]
+  docs: [{slug: "141h-pacenote-086-transcribe-a-recording-your-notion-tasks-optional-add-ons", file: live-tips}]
+  title: {en: "Notion databases, my tasks and the local copy", uk: "Бази Notion, мої задачі і локальна копія"}
+  what: {en: "Databases are where meetings, tasks, risks and decisions go, one of each kind for all projects. My tasks brings your open Notion tasks into On you, and the local copy is an optional mirror of Notion on this computer.", uk: "Бази - це місця для зустрічей, задач, ризиків і рішень, по одній кожного виду на всі проєкти. Мої задачі приносять ваші відкриті задачі з Notion в На вас, а локальна копія - необовʼязкове дзеркало Notion на цьому компʼютері."}
+  toggle: {en: "Choose each database, the property that names the project, and which tasks count as yours. Turn the local copy on if you want it.", uk: "Оберіть кожну базу, властивість із назвою проєкту і які задачі вважаються вашими. Увімкніть локальну копію, якщо вона вам потрібна."}
+  where: {en: "Settings > Integrations > Notion > Advanced", uk: "Налаштування > Інтеграції > Notion > Додатково"}
+  limits: {en: "Nothing is written to Notion unless you tick, remove or add a task, or turn on an automatic switch.", uk: "У Notion нічого не пишеться, поки ви не відмітите, не приберете чи не додасте задачу, або не ввімкнете автоматичний перемикач."}
+  words: {en: "notion database, tasks, on you, risks, decisions, mirror, local copy, sync", uk: "база notion, задачі, на вас, ризики, рішення, дзеркало, локальна копія, синхронізація"}
+  needs: [notion]
+
+- id: calendars
+  topic: calendar
+  status: reviewed
+  settings: [int.calendars]
+  docs: [{slug: "141c-home-calendars-and-regular-meetings", file: live-tips}]
+  title: {en: "Mac Calendar", uk: "Календар Mac"}
+  what: {en: "Pacenote reads the calendars set up on this Mac (Google, Microsoft, iCloud) so you can pick the calls to prepare and start.", uk: "Pacenote читає календарі, налаштовані на цьому Mac (Google, Microsoft, iCloud), щоб ви могли обирати дзвінки для підготовки й старту."}
+  toggle: {en: "Allow calendar access when macOS asks, then tick the calendars to use.", uk: "Дозвольте доступ до календаря, коли macOS спитає, і відмітьте календарі, які використовувати."}
+  where: {en: "Settings > Integrations > Mac Calendar", uk: "Налаштування > Інтеграції > Календар Mac"}
+  limits: {en: "If a calendar is not on this Mac, add its account in macOS first.", uk: "Якщо календаря немає на цьому Mac, спершу додайте його акаунт у macOS."}
+  words: {en: "calendar, events, google calendar, outlook, icloud", uk: "календар, події, google календар, outlook, icloud"}
+  needs: [mac]
+
+- id: google
+  topic: calendar
+  status: reviewed
+  settings: [int.google]
+  docs: [{slug: "141n-google-accounts-and-a-resizable-tips-window-091-beta", file: live-tips}]
+  title: {en: "Google accounts", uk: "Акаунти Google"}
+  what: {en: "Connects a Google account so Pacenote can read the Docs, Slides and Sheets you link and upload recordings and transcripts to Google Drive.", uk: "Підключає акаунт Google, щоб Pacenote міг читати Docs, Slides і Sheets за вашими посиланнями та вивантажувати записи й транскрипти в Google Drive."}
+  toggle: {en: "Press Connect and sign in with Google in the browser.", uk: "Натисніть Підключити і увійдіть у Google у браузері."}
+  where: {en: "Settings > Integrations > Google", uk: "Налаштування > Інтеграції > Google"}
+  limits: {en: "For recordings, Pacenote sees in Drive only the files it made itself.", uk: "Для записів Pacenote бачить на Drive лише файли, які сам створив."}
+  words: {en: "google, drive, docs, slides, sheets, google account", uk: "google, диск, docs, slides, sheets, акаунт google"}
+  needs: [google]
+
+- id: hubspot_connect
+  topic: hubspot
+  status: reviewed
+  settings: [int.hubspot.key, int.hubspot.match]
+  docs: [{slug: "141i-pacenote-087-integrations-editable-call-page-sales-mode-hubspot", file: live-tips}]
+  title: {en: "HubSpot key and matching", uk: "Ключ HubSpot і зіставлення"}
+  what: {en: "A HubSpot key connects Pacenote to your CRM. Matching says how a call is linked to a HubSpot owner and company, for example by the company's domain.", uk: "Ключ HubSpot зʼєднує Pacenote з вашою CRM. Зіставлення визначає, як дзвінок привʼязується до власника і компанії в HubSpot, наприклад за доменом компанії."}
+  toggle: {en: "Paste the HubSpot key on the first tab, then set the matching on the next one.", uk: "Вставте ключ HubSpot на першій вкладці, потім налаштуйте зіставлення на наступній."}
+  where: {en: "Settings > Integrations > HubSpot", uk: "Налаштування > Інтеграції > HubSpot"}
+  limits: {en: "The key is kept in the macOS Keychain. Pacenote can only do what the key's HubSpot permissions allow.", uk: "Ключ зберігається в зв'язці ключів macOS. Pacenote може лише те, що дозволяють права ключа в HubSpot."}
+  words: {en: "hubspot, crm, key, owner, company, domain, matching", uk: "hubspot, crm, ключ, власник, компанія, домен, зіставлення"}
+  needs: [hubspot]
+
+- id: hubspot_write_sync
+  topic: hubspot
+  status: reviewed
+  settings: [int.hubspot.write, int.hubspot.sync]
+  docs: [{slug: "141i-pacenote-087-integrations-editable-call-page-sales-mode-hubspot", file: live-tips}]
+  title: {en: "What Pacenote writes to HubSpot, and sync", uk: "Що Pacenote пише в HubSpot, і синхронізація"}
+  what: {en: "You choose what Pacenote may write to HubSpot (notes, deals, tasks, call logs) and whether it syncs automatically.", uk: "Ви обираєте, що Pacenote може писати в HubSpot (нотатки, угоди, задачі, журнал дзвінків), і чи синхронізувати автоматично."}
+  toggle: {en: "Open What Pacenote can write or Sync settings and switch things on one by one.", uk: "Відкрийте Що Pacenote може записати або Налаштування синхронізації і вмикайте пункти по одному."}
+  where: {en: "Settings > Integrations > HubSpot", uk: "Налаштування > Інтеграції > HubSpot"}
+  limits: {en: "Nothing is written until you allow it. The sync settings include a journal and an undo.", uk: "Нічого не пишеться, поки ви не дозволите. У налаштуваннях синхронізації є журнал і скасування."}
+  words: {en: "hubspot write, auto log, sync, undo, field mapping", uk: "запис у hubspot, синхронізація, скасувати, поля"}
+  needs: [hubspot]
+
+- id: hubspot_tasks_qualification
+  topic: hubspot
+  status: reviewed
+  settings: [int.hubspot.tasks, int.hubspot.qual]
+  docs: [{slug: "141i-pacenote-087-integrations-editable-call-page-sales-mode-hubspot", file: live-tips}]
+  title: {en: "HubSpot tasks and qualification fields", uk: "Задачі HubSpot і поля кваліфікації"}
+  what: {en: "How HubSpot tasks from a call are queued, and which qualification fields (such as BANT) Pacenote fills in.", uk: "Як ставляться в чергу задачі HubSpot після дзвінка і які поля кваліфікації (наприклад BANT) заповнює Pacenote."}
+  toggle: {en: "Open HubSpot tasks or Qualification fields and choose what to use.", uk: "Відкрийте Задачі HubSpot або Поля кваліфікації і оберіть, що використовувати."}
+  where: {en: "Settings > Integrations > HubSpot", uk: "Налаштування > Інтеграції > HubSpot"}
+  limits: {en: "It needs a connected HubSpot account. Nothing is written until you allow it.", uk: "Потрібен підключений акаунт HubSpot. Нічого не пишеться, поки ви не дозволите."}
+  words: {en: "hubspot tasks, task queue, priority, due, qualification, bant", uk: "задачі hubspot, черга, пріоритет, кваліфікація, bant"}
+  needs: [hubspot]
+
+# ---- Projects ----
+- id: projects_add
+  topic: prep
+  status: reviewed
+  settings: [pr.scan, pr.import]
+  docs: [{slug: "141z6-new-project-and-the-sample-project-0170-beta", file: live-tips}]
+  title: {en: "Add projects from the work folder", uk: "Додати проєкти з робочої папки"}
+  what: {en: "Scanning the work folder finds your project folders and lists them. Importing configs brings in projects already described in project config files.", uk: "Сканування робочої папки знаходить ваші папки проєктів і додає їх у список. Імпорт конфігів додає проєкти, вже описані у файлах конфігів проєктів."}
+  toggle: {en: "Press Scan work folder, then tick the projects you want in Start call. Click a project to open its settings.", uk: "Натисніть Сканувати робочу папку, потім відмітьте проєкти для Start call. Клацніть на проєкті, щоб відкрити його налаштування."}
+  where: {en: "Settings > Projects", uk: "Налаштування > Проєкти"}
+  limits: {en: "Only ticked projects show up in Start call.", uk: "У Start call зʼявляються лише відмічені проєкти."}
+  words: {en: "scan, add project, work folder, import, configs, workspace", uk: "сканувати, додати проєкт, робоча папка, імпорт, конфіги"}
+  needs: []
+
+- id: project_notion_sales
+  topic: notion
+  status: reviewed
+  settings: [pr.notion, pr.sales]
+  docs: [{slug: "141i-pacenote-087-integrations-editable-call-page-sales-mode-hubspot", file: live-tips}]
+  title: {en: "A project's name in Notion, and Sales mode", uk: "Назва проєкту в Notion і режим Sales"}
+  what: {en: "In Notion sets the value of the Project property on this project's meeting and risk pages. Sales starts this project's calls in Sales mode, with the method you choose.", uk: "У Notion задає значення властивості Project на сторінках зустрічей і ризиків цього проєкту. Sales запускає дзвінки проєкту в режимі Sales із методом, який ви оберете."}
+  toggle: {en: "Open the project, type the Notion value if it differs from the project's name, and choose the sales method if you need it.", uk: "Відкрийте проєкт, впишіть значення для Notion, якщо воно відрізняється від назви проєкту, і оберіть метод продажу, якщо потрібно."}
+  where: {en: "Settings > Projects > a project", uk: "Налаштування > Проєкти > проєкт"}
+  limits: {en: "Empty means the project's own name is used.", uk: "Порожнє поле означає, що береться власна назва проєкту."}
+  words: {en: "notion name, project property, sales mode, bant, spiced, meddic", uk: "назва в notion, властивість проєкту, режим sales, bant, spiced, meddic"}
+  needs: [notion]
+
+- id: answer_cards
+  topic: prep
+  status: reviewed
+  settings: [pr.cards]
+  docs: [{slug: "141i-pacenote-087-integrations-editable-call-page-sales-mode-hubspot", file: live-tips}]
+  title: {en: "Answer cards", uk: "Картки відповідей"}
+  what: {en: "Short ready answers to questions clients ask, shown to you during sales calls.", uk: "Короткі готові відповіді на питання, які ставлять клієнти, їх вам показують під час дзвінків з продажу."}
+  toggle: {en: "Open a project and add or edit its answer cards.", uk: "Відкрийте проєкт і додайте або змініть його картки відповідей."}
+  where: {en: "Settings > Projects > a project", uk: "Налаштування > Проєкти > проєкт"}
+  limits: {en: "They belong to one project and are shown during sales calls.", uk: "Вони належать одному проєкту і показуються під час дзвінків з продажу."}
+  words: {en: "answer cards, cards, sales answers, objections", uk: "картки відповідей, картки, відповіді, заперечення"}
+  needs: []
+
+- id: project_ai_index
+  topic: prep
+  status: reviewed
+  settings: [pr.ai, pr.index]
+  docs: [{slug: "local-semantic-layer-optional", file: live-tips}]
+  title: {en: "Use Claude for tips, and search this folder", uk: "Використовувати Claude для підказок і шукати в цій папці"}
+  what: {en: "Use Claude for tips allows Claude to give tips for this project. Search this folder indexes the project's files so Pacenote can find answers in them quickly.", uk: "Використовувати Claude для підказок дозволяє Claude давати підказки для цього проєкту. Шукати в цій папці індексує файли проєкту, щоб Pacenote швидко знаходив у них відповіді."}
+  toggle: {en: "Open the project and switch each one on or off. Reindex after you add many files.", uk: "Відкрийте проєкт і вмикайте чи вимикайте кожен пункт. Після додавання багатьох файлів переіндексуйте."}
+  where: {en: "Settings > Projects > a project", uk: "Налаштування > Проєкти > проєкт"}
+  limits: {en: "The first switch is about tips of this project. Instant search runs on this computer.", uk: "Перший перемикач стосується підказок цього проєкту. Миттєвий пошук працює на цьому компʼютері."}
+  words: {en: "use claude, ai allowed, index, search folder, reindex", uk: "використовувати claude, ai дозволено, індекс, пошук по папці, переіндексувати"}
+  needs: []
+
+- id: project_card
+  topic: prep
+  status: reviewed
+  settings: [pr.card]
+  docs: [{slug: "141z6-new-project-and-the-sample-project-0170-beta", file: live-tips}]
+  title: {en: "Project card", uk: "Картка проєкту"}
+  what: {en: "A short card about the project: the client, the goal, terms and glossary, links and a sample. Pacenote reads it when it prepares and gives tips.", uk: "Коротка картка про проєкт: клієнт, мета, терміни й глосарій, посилання і приклад. Pacenote читає її, коли готує і дає підказки."}
+  toggle: {en: "Open the project and fill the card. The more exact it is, the better the tips.", uk: "Відкрийте проєкт і заповніть картку. Чим точніша вона, тим кращі підказки."}
+  where: {en: "Settings > Projects > a project", uk: "Налаштування > Проєкти > проєкт"}
+  limits: {en: "It is your own card on this computer. The shared card of an organization project is separate.", uk: "Це ваша власна картка на цьому компʼютері. Спільна картка проєкту організації - окрема."}
+  words: {en: "project card, client, goal, terms, glossary, links", uk: "картка проєкту, клієнт, мета, терміни, глосарій, посилання"}
+  needs: []
+
+- id: project_sync_move
+  topic: prep
+  status: reviewed
+  settings: [pr.sync, pr.orgProject, pr.orgMove]
+  docs: [{slug: "141z7-colleagues-changes-the-shared-project-card-setting-up-an-organization-0170-server-070", file: live-tips}]
+  title: {en: "Sync to the server and organization project", uk: "Синхронізація із сервером і проєкт організації"}
+  what: {en: "Sync to Pacenote server keeps this project's calls on the server, and linking an organization project sends its new calls to that organization. Move transfers the project, with its calls, to another organization.", uk: "Синхронізація із сервером Pacenote зберігає дзвінки проєкту на сервері, а привʼязка до проєкту організації відправляє нові дзвінки в цю організацію. Перенести передає проєкт з дзвінками в іншу організацію."}
+  toggle: {en: "Open the project, turn on sync, and link an organization project if you have one. Use Move to change the organization.", uk: "Відкрийте проєкт, увімкніть синхронізацію і привʼяжіть проєкт організації, якщо він є. Для зміни організації скористайтеся Перенести."}
+  where: {en: "Settings > Projects > a project", uk: "Налаштування > Проєкти > проєкт"}
+  limits: {en: "Being on a project shows nobody your calls. Private calls stay private after a move, and the files on your computer do not move.", uk: "Участь у проєкті не відкриває нікому ваші дзвінки. Приватні дзвінки після перенесення лишаються приватними, а файли на вашому компʼютері не рухаються."}
+  words: {en: "sync, server, organization project, move, transfer, link project", uk: "синхронізація, сервер, проєкт організації, перенести, привʼязати проєкт"}
+  needs: []
+
+- id: org_project_card_state
+  topic: prep
+  status: reviewed
+  settings: [pr.orgCard, pr.orgState]
+  docs: [{slug: "141z7-colleagues-changes-the-shared-project-card-setting-up-an-organization-0170-server-070", file: live-tips}]
+  title: {en: "Shared project card and current state", uk: "Спільна картка проєкту і поточний стан"}
+  what: {en: "The shared card (people, glossary, rules) and the current state are written once for everyone on an organization project. Anyone on the project can change them, and every change is kept in the history.", uk: "Спільна картка (люди, глосарій, правила) і поточний стан пишуться один раз для всіх у проєкті організації. Змінювати їх може кожен із проєкту, і кожна зміна зберігається в історії."}
+  toggle: {en: "Open the project, edit the card or the state and press Save. For the state, review the changes and press Send.", uk: "Відкрийте проєкт, змініть картку чи стан і натисніть Зберегти. Для стану перегляньте зміни і натисніть Надіслати."}
+  where: {en: "Settings > Projects > a project", uk: "Налаштування > Проєкти > проєкт"}
+  limits: {en: "Organization projects need the Enterprise plan. If someone saved meanwhile, your changes are kept on top of theirs: check and save again.", uk: "Проєкти організації потребують плану Enterprise. Якщо хтось зберіг раніше, ваші зміни лишаються поверх його: перевірте й збережіть ще раз."}
+  words: {en: "shared card, organization card, current state, status, people, rules", uk: "спільна картка, картка організації, поточний стан, статус, люди, правила"}
+  needs: []
+
+- id: org_sources_index_history
+  topic: prep
+  status: reviewed
+  settings: [pr.orgSources, pr.orgIndex, pr.orgHistory]
+  docs: [{slug: "141z8-console-tab-project-state-sources-file-index-history-0170-server-080", file: live-tips}]
+  title: {en: "Sources, file index and history of an organization project", uk: "Джерела, індекс файлів та історія проєкту організації"}
+  what: {en: "Sources lists where to look for the project: Drive folders or files, Notion pages and links. The file index makes them searchable, and History shows earlier versions you can restore.", uk: "Джерела - це місця, де шукати по проєкту: папки чи файли Drive, сторінки Notion і посилання. Індекс файлів робить їх доступними для пошуку, а Історія показує попередні версії, які можна відновити."}
+  toggle: {en: "Add a source as an https link. Open File index to check what is searchable, and History to restore a version.", uk: "Додайте джерело як https-посилання. У Індексі файлів видно, що доступне для пошуку, а в Історії можна відновити версію."}
+  where: {en: "Settings > Projects > a project", uk: "Налаштування > Проєкти > проєкт"}
+  limits: {en: "Pacenote keeps the link, not the file. Only the person who added a source, or someone who manages projects, can remove it.", uk: "Pacenote зберігає посилання, а не файл. Прибрати джерело може лише той, хто його додав, або хто керує проєктами."}
+  words: {en: "sources, file index, history, restore, undo, drive folder", uk: "джерела, індекс файлів, історія, відновити, скасувати, папка drive"}
+  needs: []
+
+# ---- Flows: before, during and after a call, privacy, trouble ----
+- id: prepare_before_call
+  topic: prep
+  status: reviewed
+  chip: 2
+  settings: []
+  docs: [{slug: "50-before-the-call-model-and-preparation", file: live-tips}]
+  title: {en: "Prepare before a call", uk: "Підготовка перед дзвінком"}
+  what: {en: "A short brief before the call: facts from your project folders and notes, so the tips during the call are richer.", uk: "Короткий бриф перед дзвінком: факти з ваших папок проєкту і нотаток, щоб підказки під час дзвінка були багатші."}
+  toggle: {en: "Open Start call, pick the call and press Prepare now. Two lines in Call context (the goal, what to look for) already help a lot.", uk: "Відкрийте Start call, оберіть дзвінок і натисніть Prepare now. Дві стрічки в Call context (мета, на що звернути увагу) уже дуже допомагають."}
+  where: {en: "Start call", uk: "Start call"}
+  limits: {en: "It takes time and some AI cost. Which AI does it is chosen in Settings > AI.", uk: "Це забирає час і трохи грошей на AI. Який AI це робить, обирають у Налаштування > AI."}
+  words: {en: "prepare, prepare now, brief, preparation, before the call, prep", uk: "підготовка, підготувати, бриф, перед дзвінком, prepare now"}
+  needs: []
+
+- id: start_without_prep
+  topic: prep
+  status: reviewed
+  settings: []
+  docs: [{slug: "141a-no-time-to-prepare-start-the-call-anyway", file: live-tips}]
+  title: {en: "No time to prepare", uk: "Не встиг підготуватися"}
+  what: {en: "You can start the call anyway. Recording begins at once, HELP NOW and tips when you are asked something work from the first minute, and a preparation that finishes later joins the call by itself.", uk: "Все одно можна починати дзвінок. Запис іде одразу, HELP NOW і підказки, коли вас про щось питають, працюють з першої хвилини, а підготовка, що завершиться пізніше, сама приєднається до дзвінка."}
+  toggle: {en: "Press Start call. Type the goal in Call context if you have a few seconds.", uk: "Натисніть Start call. Якщо є кілька секунд, впишіть мету в Call context."}
+  where: {en: "Start call", uk: "Start call"}
+  limits: {en: "Without a preparation there is no speech card and no instant fact cards. The worst case is a quieter first few minutes.", uk: "Без підготовки немає картки виступу і миттєвих карток фактів. Найгірший випадок - тихіші перші хвилини."}
+  words: {en: "no time, start anyway, without preparation, late, skip prep", uk: "немає часу, почати все одно, без підготовки, пропустити підготовку"}
+  needs: []
+
+- id: tips_during_call
+  topic: tips
+  status: reviewed
+  chip: 1
+  settings: []
+  docs: [{slug: "51-during-the-call", file: live-tips}]
+  title: {en: "Tips during a call", uk: "Підказки під час дзвінка"}
+  what: {en: "While the call runs, Pacenote listens and shows quiet tips: a red one when you are addressed or a date or commitment is made, and facts from your materials. You can also type a question in the window.", uk: "Поки йде дзвінок, Pacenote слухає і показує тихі підказки: червону, коли звертаються до вас чи лунає дата або зобовʼязання, і факти з ваших матеріалів. Можна також набрати питання у вікні."}
+  toggle: {en: "Open the tips window or the compact card. Pause tips from the window or with the shortcut when you do not want them.", uk: "Відкрийте вікно підказок або компактну картку. Призупиніть підказки у вікні чи гарячою клавішею, коли вони не потрібні."}
+  where: {en: "The call window", uk: "Вікно дзвінка"}
+  limits: {en: "Tips are a help, not an authority. Check a number or a promise before you say it.", uk: "Підказки - це допомога, а не істина. Перевіряйте цифру чи обіцянку, перш ніж їх сказати."}
+  words: {en: "tips, during call, tip card, red tip, pause tips, no tips", uk: "підказки, під час дзвінка, картка підказки, червона підказка, пауза, немає підказок"}
+  needs: []
+
+- id: tip_anatomy
+  topic: tips
+  status: reviewed
+  settings: []
+  docs: [{slug: "what-a-tip-looks-like", file: live-tips}]
+  title: {en: "What a tip looks like", uk: "Як виглядає підказка"}
+  what: {en: "A tip is a short card: one plain sentence about what was said and what it means for you, a line of context, a phrase you can say, up to three facts and the source with its date.", uk: "Підказка - це коротка картка: одне просте речення про те, що сказано і що це означає для вас, рядок контексту, фраза, яку можна сказати, до трьох фактів і джерело з датою."}
+  toggle: {en: "Read the first line, then the phrase in quotes if you need words. Check the source line at the bottom if you doubt a fact.", uk: "Читайте перший рядок, потім фразу в лапках, якщо потрібні слова. Якщо сумніваєтесь у факті, гляньте на рядок джерела внизу."}
+  where: {en: "The call window", uk: "Вікно дзвінка"}
+  limits: {en: "The source line says which document the facts came from. Check it before you quote a number.", uk: "Рядок джерела каже, з якого документа взяті факти. Перевірте його, перш ніж називати цифру."}
+  words: {en: "tip, card, source, what is a tip, rate tip", uk: "підказка, картка, джерело, що таке підказка, оцінити підказку"}
+  needs: []
+
+- id: help_now
+  topic: tips
+  status: reviewed
+  settings: []
+  docs: [{slug: "141z1-co-driver-a-prompter-and-answers-to-anyones-questions-0100-beta", file: live-tips}]
+  title: {en: "HELP NOW and typed questions", uk: "HELP NOW і питання вручну"}
+  what: {en: "HELP NOW gives the next sentence to say, built from what was just said. You can also type a question and get an answer from the call so far and your project folders.", uk: "HELP NOW дає наступне речення, яке можна сказати, зі сказаного щойно. Також можна набрати питання і отримати відповідь із дзвінка досі та ваших папок проєкту."}
+  toggle: {en: "Press HELP NOW in the tips window, or type your question in its field.", uk: "Натисніть HELP NOW у вікні підказок або впишіть питання в його поле."}
+  where: {en: "The call window", uk: "Вікно дзвінка"}
+  limits: {en: "A typed question never ends with a bare no: you get what is known nearest and a sentence to buy time.", uk: "Питання вручну ніколи не закінчується голою відмовою: ви отримаєте найближче відоме і фразу, щоб виграти час."}
+  words: {en: "help now, ask, question, prompter, what do i say, answer", uk: "help now, питання, суфлер, що сказати, відповідь"}
+  needs: []
+
+- id: end_and_continue
+  topic: other
+  status: reviewed
+  settings: []
+  docs: [{slug: "61-continue-an-ended-call-the-app", file: live-tips}]
+  title: {en: "End a call, or continue one that ended too early", uk: "Завершити дзвінок або продовжити той, що завершився зарано"}
+  what: {en: "End call closes the transcript and starts the notes. If you ended too early, Continue call goes on with the same call and the same transcript.", uk: "End call закриває транскрипт і запускає нотатки. Якщо ви завершили зарано, Continue call продовжує той самий дзвінок і той самий транскрипт."}
+  toggle: {en: "Use End call in the call window. Continue call is in the menu bar panel and on the call page.", uk: "Скористайтеся End call у вікні дзвінка. Continue call є в панелі рядка меню і на сторінці дзвінка."}
+  where: {en: "The call page", uk: "Сторінка дзвінка"}
+  limits: {en: "Continue is offered for 60 minutes after the end, and only while no other call has started.", uk: "Continue пропонується 60 хвилин після завершення і лише поки не почався інший дзвінок."}
+  words: {en: "end call, stop, continue call, ended by mistake, resume", uk: "завершити дзвінок, стоп, продовжити дзвінок, завершив помилково, відновити"}
+  needs: []
+
+- id: after_call
+  topic: other
+  status: reviewed
+  settings: []
+  docs: [{slug: "7-what-happens-after-the-call", file: live-tips}]
+  title: {en: "After the call: notes, tasks and the Notion page", uk: "Після дзвінка: нотатки, задачі і сторінка в Notion"}
+  what: {en: "When the call ends, Pacenote writes a summary, lists decisions and commitments, and, if Notion is connected, creates the meeting page. The call page keeps it all.", uk: "Коли дзвінок завершується, Pacenote пише підсумок, збирає рішення і зобовʼязання і, якщо підключено Notion, створює сторінку зустрічі. Сторінка дзвінка тримає все це разом."}
+  toggle: {en: "Open the call page from Home or the menu bar. Edit the notes there, and add a task, a decision or a risk to your trackers.", uk: "Відкрийте сторінку дзвінка з Home або з рядка меню. Редагуйте там нотатки і додавайте задачу, рішення чи ризик у трекери."}
+  where: {en: "The call page", uk: "Сторінка дзвінка"}
+  limits: {en: "The notes are the AI's draft. Read them before you share them.", uk: "Нотатки - це чернетка від AI. Прочитайте їх, перш ніж ділитися."}
+  words: {en: "after call, summary, notes, wrap-up, meeting page, follow-up, commitments", uk: "після дзвінка, підсумок, нотатки, сторінка зустрічі, фоллоу-ап, зобовʼязання"}
+  needs: []
+
+- id: decision_register
+  topic: other
+  status: reviewed
+  settings: []
+  docs: [{slug: "141j-pacenote-088-the-decision-register-automatic-add-workspace", file: live-tips}]
+  title: {en: "Decisions register", uk: "Реєстр рішень"}
+  what: {en: "The decisions made on calls can be kept in one register in Notion, with the date, the area and who stated them.", uk: "Рішення, прийняті на дзвінках, можна тримати в одному реєстрі в Notion, з датою, областю і тим, хто їх озвучив."}
+  toggle: {en: "Add a decision from the call page, or turn on the automatic add for decisions in the Notion settings.", uk: "Додайте рішення зі сторінки дзвінка або ввімкніть автододавання рішень у налаштуваннях Notion."}
+  where: {en: "The call page", uk: "Сторінка дзвінка"}
+  limits: {en: "It needs Notion connected and a Decisions database chosen.", uk: "Потрібно підключити Notion і обрати базу Decisions."}
+  words: {en: "decision, decisions, register, decision log", uk: "рішення, реєстр, журнал рішень"}
+  needs: []
+
+- id: up_next
+  topic: calendar
+  status: reviewed
+  settings: []
+  docs: [{slug: "141b-back-to-back-calls-up-next", file: live-tips}]
+  title: {en: "Back-to-back calls: Up next", uk: "Дзвінки один за одним: Up next"}
+  what: {en: "While a call is running you can plan and prepare the next ones, and switch to the next call with one question.", uk: "Поки йде дзвінок, можна планувати й готувати наступні та перемикатися на наступний одним питанням."}
+  toggle: {en: "Choose Plan an upcoming call in the menu bar, then Add to Up next. When the call ends, press Start next.", uk: "Оберіть Plan an upcoming call у рядку меню, потім Add to Up next. Коли дзвінок завершиться, натисніть Start next."}
+  where: {en: "The menu bar", uk: "Рядок меню"}
+  limits: {en: "Only one call records at a time. One preparation runs at a time, the others wait in line.", uk: "Одночасно записується лише один дзвінок. Одна підготовка йде за раз, решта чекає в черзі."}
+  words: {en: "up next, next call, back to back, switch call, plan call", uk: "up next, наступний дзвінок, один за одним, перемкнути дзвінок, запланувати"}
+  needs: []
+
+- id: home_readiness
+  topic: general
+  status: reviewed
+  settings: []
+  docs: [{slug: "141z11-first-run-and-readiness-of-a-call-0241-beta", file: live-tips}]
+  title: {en: "Home, first run and Ready for a call", uk: "Home, перший запуск і Ready for a call"}
+  what: {en: "Home shows your next calls, what is on you and problems that need attention. The first run and the Ready for a call check make sure the parts a call needs are installed and allowed.", uk: "Home показує ваші найближчі дзвінки, що на вас і проблеми, які потребують уваги. Перший запуск і перевірка Ready for a call стежать, щоб потрібні для дзвінка частини були встановлені й дозволені."}
+  toggle: {en: "Open Home. If something is not ready, follow the line that says what to fix.", uk: "Відкрийте Home. Якщо щось не готове, виконайте підказку в рядку, що саме виправити."}
+  where: {en: "Home", uk: "Home"}
+  limits: {en: "A call can still start when something optional is missing. A missing required part is shown before you start.", uk: "Дзвінок можна почати, навіть якщо бракує чогось необовʼязкового. Брак обовʼязкової частини показується до старту."}
+  words: {en: "home, ready, first run, setup, not ready, permission, microphone", uk: "home, готовність, перший запуск, налаштування, не готово, дозвіл, мікрофон"}
+  needs: []
+
+- id: privacy
+  topic: privacy
+  status: reviewed
+  chip: 6
+  settings: []
+  docs: [{slug: "11-privacy-and-etiquette", file: live-tips}]
+  title: {en: "Privacy: what stays and what goes out", uk: "Приватність: що лишається і що йде назовні"}
+  what: {en: "Audio stays on this computer. Text goes to the AI provider and Notion you set up, with your own keys, and to the Pacenote server only if you sign in and turn sync on for a project.", uk: "Аудіо лишається на цьому компʼютері. Текст іде до AI-провайдера і Notion, які ви налаштували, з вашими ключами, і до сервера Pacenote лише якщо ви увійшли й увімкнули синхронізацію проєкту."}
+  toggle: {en: "Read Your data in About. Turn Help improve Pacenote off if you do not want to send usage numbers.", uk: "Прочитайте розділ Ваші дані в Про застосунок. Вимкніть Допомогти покращити Pacenote, якщо не хочете надсилати числа використання."}
+  where: {en: "Settings > About", uk: "Налаштування > Про застосунок"}
+  limits: {en: "Tell the people on your calls that you transcribe them, and get consent where it is required.", uk: "Скажіть людям на дзвінках, що ви їх транскрибуєте, і отримайте згоду там, де це потрібно."}
+  words: {en: "privacy, data, where does my data go, consent, security, is it safe", uk: "приватність, дані, куди йдуть мої дані, згода, безпека, безпечно"}
+  needs: []
+
+- id: troubleshooting
+  topic: general
+  status: reviewed
+  settings: []
+  docs: [{slug: "10-troubleshooting", file: live-tips}]
+  title: {en: "Something does not work", uk: "Щось не працює"}
+  what: {en: "The troubleshooting section lists common problems, such as a microphone that stops recording, no sound from the other side, tips that arrive late or a wrong language in the transcript, with the cause and what to try for each.", uk: "У розділі траблшутінгу зібрані типові проблеми, як-от мікрофон перестав писати, немає звуку співрозмовника, підказки запізнюються чи неправильна мова транскрипту, з причиною і тим, що спробувати."}
+  toggle: {en: "Check Home for a line about what is not ready, then the troubleshooting section. Repair in Components fixes missing required parts.", uk: "Подивіться на Home, чи є рядок про те, що не готово, потім у розділ траблшутінгу. Відновити в Компонентах виправляє відсутні обовʼязкові частини."}
+  where: {en: "Home", uk: "Home"}
+  limits: {en: "If it still does not work, write to support from Ask about Pacenote and the question is prefilled.", uk: "Якщо все одно не працює, напишіть у підтримку з Ask about Pacenote, і питання вже буде підставлене."}
+  words: {en: "not working, problem, error, no sound, no tips, bug, broken, troubleshooting", uk: "не працює, проблема, помилка, немає звуку, немає підказок, баг, зламалося, траблшутінг"}
+  needs: []

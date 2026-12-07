@@ -704,6 +704,23 @@ are checked against it (CoreChecks `promptAdditionsPB8`, pytest `spikes/m0/tests
   `prompt_additions {prompt, has_additions}` only.
 - **Default text.** `python -m livetips_m0.prompt_additions --defaults` reads the live constants; Settings shows that.
 
+## Help cards (PB-178)
+
+`docs/help/cards.yaml` holds one card per feature or settings group (what it does, how to turn it on and off, where,
+limits, setting ids, docs anchor, topic; EN and UK). Help > Ask about Pacenote uses them as the pieces the model reads and
+as the answer when no AI route works. How to write a card: `docs/help/README.md`; the full rules: spec
+`docs/specs/PB-178-ask-about-pacenote.md`, sections 3 and 9.
+
+- **After every change to the cards or to the headings of `docs/<lang>/live-tips.md`:** `python3 tools/gen_help_cards.py`
+  (checks, then writes `app/Sources/LiveTipsCore/HelpCatalog.swift`; never edit that file by hand).
+- **At every release** (the CHANGELOG and docs step): `python3 tools/gen_help_cards.py --report` lists settings entries
+  with no card and docs headings no card links to; `--seed` adds a stub card for each new entry. Write the stub's text, set
+  `status: reviewed`, run the sync. A stub is never shipped.
+- **Checks.** `tools/check_help_cards.py` (pytest `tools/tests/test_help_cards.py`): setting ids exist, docs anchors are
+  live headings and EN/UK keep the same headings, card shape in both languages (320 characters, no em dash, no code, no
+  Ukrainian first names), `help.ask.*` strings in both languages, the generated catalog is current. CoreChecks
+  `helpCardsPB178` (`HelpCardsChecks.swift`) repeats the ids against the compiled `SettingsSearch.entries` and the freshness.
+
 ## Responsiveness (PB-99, owner 25.11)
 
 The target: a click shows something within 100 ms, and the main thread is not busy for more than 250 ms on Home and

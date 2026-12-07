@@ -312,4 +312,8 @@ def test_every_rules_yaml_is_valid_yaml():
     files = sorted((ROOT / "rules").glob("*.yaml"))
     assert len(files) > 10
     for f in files:
-        assert isinstance(yaml.safe_load(f.read_text(encoding="utf-8")), dict), f.name
+        data = yaml.safe_load(f.read_text(encoding="utf-8"))
+        if f.name == "help_cards.yaml":   # PB-178 contract: the help cards are a list of cards, not a mapping
+            assert isinstance(data, list) and data and all(isinstance(c, dict) for c in data), f.name
+        else:
+            assert isinstance(data, dict), f.name
