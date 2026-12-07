@@ -98,6 +98,26 @@ rubric:
   correct: ['yes', 'no', unknown]  # quoted: YAML 1.1 (safe_load) reads bare yes, no, off as booleans; against the transcript; unknown when the transcript cannot tell
   reasons: [good, generic, redundant, off_topic, late, wrong_fact, too_long, noise, unclear]
 
+# --- judge calibration (CQ6, PB-95; livetips_m0/judge_calibration.py, research/pacenote-judge-calibration-2026-12-04.md)
+# Rule: any change to what decides a score (quality_judge.SYSTEM_V2, the presentation and interview parts, the rubric
+# block above, the code that builds the request and reads the answer: judge.window, quality_judge.tip_user, system_v2,
+# parse_v2; judge.window_before_s, window_after_s, max_output_tokens) changes the fingerprint. Then rubric.version is
+# bumped, the new version and its fingerprint are added below (old rows stay), and the golden set is run again on every
+# judge model before the console compares numbers of the new version with each other. Scores of two rubric versions
+# are never averaged together. tests/test_judge_calibration_pb95.py fails when the fingerprint is not recorded.
+calibration:
+  fingerprints:                    # rubric version: rubric_fingerprint() at the time it was frozen
+    v2: 836e92dfeec0f5ea
+  golden:
+    g0: spikes/m0/bench/g0/judge_golden.yaml   # invented hints on the G0 target calls, team labels (not the owner's)
+    owner: [edits.jsonl tip_rating, manual labels file]   # read from this Mac at run time, never committed
+  # tip_rated is three-level: a 1 to 5 score is compared with it as a band (4 and 5 used, 3 partly, 1 and 2 not_useful)
+  # the bottom of `used` (4) is also the useful threshold an owner '+' label is compared with (judge_calibration binary)
+  bands: {used: [4, 5], partly: [3], not_useful: [1, 2]}
+  min_owner_scores: 30             # owner 1 to 5 scores a model needs before it gets a correction offset
+  # the judge models of the user routes (spec 4.4 and the owner's list): the report shows "not run" for a missing one
+  models: [claude-haiku-5-5, claude-sonnet-5-5, gpt-6.1-sol, codex/default]
+
 # --- events (CQ4 copies these into rules/analytics.yaml) ---------------------------------------------------------------
 # Types are names from rules/analytics.yaml (types or enums) or the new enums below.
 new_enums:

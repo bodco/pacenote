@@ -281,6 +281,16 @@ Pacenote. Earlier versions are described in the commit messages and in
   About and Account privacy and terms links now open pacenote.bodco.pm directly (the same pages as before). The
   Meeting Sheet's web reader no longer names the website in its User-Agent.
 
+- **For developers: judge calibration (PB-95, CQ6).** `python -m livetips_m0.judge_calibration` builds a golden set
+  (17 invented hints on the G0 benchmark calls, labelled by the team, plus the owner's own tip ratings and 1 to 5
+  labels read on the owner's Mac, never committed), runs the tip judge of rubric v2 on it per judge model, and reports
+  exact, within-1, band and timely agreement with a correction offset or a comparability note per model
+  (`research/pacenote-judge-calibration-2026-12-04.md`). A rubric change now needs a version bump: the rubric's
+  fingerprint is recorded per version in `rules/quality.yaml > calibration` and a test fails when it changes alone.
+  Its `binary` command compares the owner's plus or minus and late labels with the judge's 1 to 5 scores; the first
+  numbers (tips of two calls scored by the old quick judge, rubric v1, all marked useful by the owner) are in the
+  research report. Nothing changes in
+  the app.
 - **Tip rating reasons in one click (PB-124).** After the wave or the cross on a tip, the reason chips are now Wrong
   fact, Too late, Too long, Not relevant and Not for this client, in the app's tips window and in the skill's window.
   One click on a chip records the rating, no Save needed; the comment stays optional. Usage analytics (`tip_rated`)
