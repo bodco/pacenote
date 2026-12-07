@@ -5152,5 +5152,22 @@
  "team.evidence_confirm.check": "I confirm our people have been told and we may use call content for coaching.",
  "team.evidence_confirm.ok": "Share evidence",
  "team.privacy_note": "The analysis runs on each person's own AI. The transcript never goes to Pacenote.",
- "team.only_leads": "Only team leads, admins, owners and C-level can change this."
+ "team.only_leads": "Only team leads, admins, owners and C-level can change this.",
+ "ask.title": "Ask about Pacenote",
+ "ask.placeholder": "Ask how something works, for example: how do I turn on follow-up emails?",
+ "ask.send": "Ask",
+ "ask.clear": "Clear",
+ "ask.privacy": "Only your question, the earlier questions and answers here, and the help text it needs go to the AI chosen for preparation. Nothing from your calls. Without a working AI, you get a built-in help card instead.",
+ "ask.working": "Looking it up...",
+ "ask.card": "From the built-in help (no AI was used)",
+ "ask.how": "How to turn it on or off",
+ "ask.where": "Where",
+ "ask.limits": "Good to know",
+ "ask.open": "Open: {setting}",
+ "ask.docs": "Read in the docs",
+ "ask.docsTitle": "Docs: {title}",
+ "ask.none": "I could not find an answer to that. You can write to support and we will help.",
+ "ask.noneNoMail": "I could not find an answer to that.",
+ "ask.write": "Write to support",
+ "ask.mail.subject": "Question about Pacenote"
 }

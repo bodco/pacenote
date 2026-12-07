@@ -16,6 +16,7 @@
     "source": "",
     "telemetry": ""
   },
+  "support": "",
   "entitlementKeys": {"pn-ent-volya-1": "p0I3P2qFxqh1-wzCFoGNP8vIiWxAKQtDfYlsi5e7RZA"},
   "shared": ["name", "bundleID", "defaultStyle", "mark"]
 }

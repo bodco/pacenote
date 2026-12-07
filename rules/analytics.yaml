@@ -31,6 +31,8 @@ types:
   screen: {kind: list, of: screens}                                # a key of `screens`
   screen_sub: {kind: list, of: screens.sub}                        # a part listed under that screen
   action: {kind: list, of: actions}
+  topic_id: {kind: pattern, re: '^[a-z0-9_]{1,40}$'}               # PB-178: a help card id, or none
+  question_hash: {kind: pattern, re: '^[0-9a-f]{16}$'}             # PB-178: a hash of a question, never its words
 # Any other name used as a type is a key of `enums`.
 
 # --- closed lists ------------------------------------------------------------------------------------------------------
@@ -228,6 +230,8 @@ events:
   tip_action: {kind: code, action: code}
   help_now: {}
   ask_typed: {}
+  # PB-178 (Help > Ask about Pacenote): a question the help could not answer. Topic and hash only; the words stay on the Mac.
+  ask_docs_gap: {topic: topic_id, hash: question_hash}
   hotkey: {name: code}
   update_crm: {fields: count}
   answer_card_saved: {}

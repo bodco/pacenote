@@ -16,6 +16,7 @@
     "source": "https://github.com/bodco/live-tips",
     "telemetry": "https://pacenote-telemetry.neymet-bogdan.workers.dev/v1/batch"
   },
+  "support": "desk@bodco.pm",
   "entitlementKeys": {"pn-ent-1": "1VxOKsFcBMYehhiPLSEPQLCUbBqO83CNDaCaBTO8LoA"},
   "shared": []
 }

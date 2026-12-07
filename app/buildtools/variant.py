@@ -67,6 +67,8 @@ def validate(v, vid):
             need(p.scheme == "https" and p.hostname, f"urls.{k} must be an https URL or empty")
     for k in REQUIRED_URLS:
         need(urls[k], f"urls.{k} is required")
+    need(isinstance(v.get("support", ""), str) and re.fullmatch(r"([^@\s?&,]+@[^@\s?&,]+\.[^@\s?&,]+)?", v.get("support", "")),
+         "support must be an email address or empty")
     keys = v.get("entitlementKeys")
     need(isinstance(keys, dict) and keys and all(isinstance(a, str) and isinstance(b, str) and a and b for a, b in keys.items()),
          "entitlementKeys needs at least one kid and key")
@@ -169,6 +171,7 @@ def plist(vid, base=DIR):
     rows = [f"<key>id</key><string>{escape(vid)}</string>"]
     rows += [f"<key>{k}</key><string>{escape(v['urls'][k])}</string>" for k in URL_FIELDS if k != "appcast"]
     keys = "".join(f"<key>{escape(a)}</key><string>{escape(b)}</string>" for a, b in sorted(v["entitlementKeys"].items()))
+    rows.append(f"<key>support</key><string>{escape(v.get('support', ''))}</string>")   # PB-178: not a URL, not an identity token
     rows.append(f"<key>entitlementKeys</key><dict>{keys}</dict>")
     return "<key>PNVariant</key><dict>" + "".join(rows) + "</dict>\n"
 
