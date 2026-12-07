@@ -391,5 +391,5 @@ items:
     version: 0.30.0
     title_en: "Ask about Pacenote"
     title_uk: "Запитати про Pacenote"
-    body_en: "Type how something works and get a short answer from Pacenote's help, with a button to open the setting and a link to the docs. Settings > Help or About."
-    body_uk: "Напишіть, як щось працює, і отримайте коротку відповідь із довідки Pacenote, з кнопкою відкрити налаштування і посиланням на документацію. Налаштування > Довідка або Про застосунок."
+    body_en: "Type how something works and get a short answer from Pacenote's help, with a button to open the setting and a link to the docs. Settings > Help and About."
+    body_uk: "Напишіть, як щось працює, і отримайте коротку відповідь із довідки Pacenote, з кнопкою відкрити налаштування і посиланням на документацію. Налаштування > Довідка і Про застосунок."

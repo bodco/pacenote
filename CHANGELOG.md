@@ -22,16 +22,20 @@ Pacenote. Earlier versions are described in the commit messages and in
   preparation (with a ChatGPT account, Codex shows that its model is fixed). There is no limit on questions per call,
   only the spending limit. Jira and Slack are not searched yet. Web search can be switched off in Settings > AI >
   Questions during a call; PRIVACY EN and UK say what it sends.
-- **Question threads go into the call notes (PB-179).** The question, the final answer and the sources appear under
-  **Questions during the call** on the call page, in Copy and Export, and on the Notion page. A preliminary answer is
-  never written there. On me is unchanged.
+- **The questions you asked during the call are in its notes (PB-179).** The meeting notes get a section "Questions
+  during the call": every question you typed in the Questions tab, with its time, the final answer of the search and
+  its sources. A question the search could not answer says why: not found in the sources, needs a detail (with the
+  options), the search failed, the spend limit stopped it, or no answer before the call ended. The quick preliminary
+  answer never goes in. Sources the search may not read (secrets, private keys, hidden folders, another client's
+  files) are never listed. The section is on the call page, in Copy and Export and on the Notion page; it is written
+  from the call's own question log with no AI call. "On me" does not change.
 - **Ask about Pacenote in Settings > Help and About (PB-178).** Type how something works and get a short answer from
   Pacenote's own help, in the language of the interface, with a button that opens the setting and a link to the
   matching heading of the docs on GitHub. Follow-ups and Clear work in the same conversation. Only your question, the
   earlier turns and the help text it needs go to the AI chosen for preparation, never anything from your calls; with no
   AI you get the built-in help card. When the help has no answer, **Write to support** opens a draft email with your
   question and the app version filled in, and you send it yourself. With Help improve Pacenote on, an unanswered
-  question sends only a topic and a short hash, never its words. Docs EN and UK (14.1z19), PRIVACY EN and UK updated.
+  question sends only the id of the nearest help card and a short hash, never its words. Docs EN and UK (14.1z19), PRIVACY EN and UK updated.
 - **For developers: judge calibration (PB-95, CQ6).** `python -m livetips_m0.judge_calibration` builds a golden set
   (17 invented hints on the G0 benchmark calls, labelled by the team, plus the owner's own tip ratings and 1 to 5
   labels read on the owner's Mac, never committed), runs the tip judge of rubric v2 on it per judge model, and reports

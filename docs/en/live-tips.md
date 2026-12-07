@@ -4574,14 +4574,15 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
 
 - **Where.** The tips window has a **Questions** tab next to Transcript, On me and Brief, with a count of the questions
   still being searched. Inside it, every question is its own thread, shown as a small tab with a short title and a
-  status: preliminary, searching, found, not found or needs a detail.
+  status: Preliminary, Searching, Found, Not found, Needs a detail, Search failed or Spend limit.
 - **Ask without waiting.** The field next to HELP NOW and the field in the compact card under the camera both start a
   new thread and do not block: type the next question at once. The answer does not go into the tip feed any more. The
   feed shows one thin line, "Answer in the Questions tab", and the tab carries a mark when a thread got an answer while
   you were looking at another tab.
 - **Preliminary, then final.** A quick answer from the tips model appears first and is marked **preliminary**. The
   search then replaces it. If the search disagrees with the quick answer, the thread says what changed (**Updated**, with what it
-  was and what it is now) instead of leaving two answers that contradict each other.
+  was and what it is now) instead of leaving two answers that contradict each other. If the search breaks off, the
+  thread says **Search failed**, not "not found", and marks the preliminary answer as unchecked: ask again in a moment.
 - **What an answer holds.** A short answer; what to say, in the language of the call; details without the four-line
   limit of a tip; facts with dates and owners; and sources. A source is a file in your project folder, a Notion page or a
   web address; one click opens it, and a quote shows why it was used. Only web addresses and files inside your project
@@ -4590,13 +4591,13 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   Mike". The thread remembers its earlier steps. A vague question gets the status "needs a detail" with two or three
   options to pick from.
 - **Where it searches.** The whole project folder (including past calls and the local Notion copy), the folders you
-  added to the project and the web. Files named like secrets, hidden folders, folders listed in `.livetipsignore` and
-  another client's files are never read. Jira and Slack are not searched in this version.
+  added to the project and the web. Files named like secrets, private keys and certificates, hidden files and folders,
+  folders listed in `.livetipsignore` and another client's files are never read. Jira and Slack are not searched in this version.
 - **Which AI.** The search uses the way and the model you chose for preparation (Settings > AI > Preparation), not the
   model of the tips. The quick preliminary answer stays on the tips model. With a ChatGPT account (Codex) the model is
   fixed by Codex, and the thread says so.
 - **Cost.** There is no limit on the number of questions in a call. Only the spending limit from Settings applies; when
-  it is reached the thread says so and stops. Threads have their own workers, so the automatic searches of the call are
+  it is reached the thread shows **Spend limit** and the search stops. Threads have their own workers, so the automatic searches of the call are
   not slowed down and do not use up the threads.
 - **Web search.** On by default; switch it off in Settings > AI > Questions during a call. With your own API key the
   web query is cut to 120 characters. With Claude Code or Codex on your account the model searches the web inside its
@@ -4604,7 +4605,10 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   told to use only a few keywords of the question, but the app does not check that. See PRIVACY.md.
 - **After the call.** Every thread goes into the notes of the call: the question, the final answer and the sources, in
   the **Questions during the call** section of the call page, of Copy and Export and of the Notion page. A question
-  without an answer says "not found in the sources". The preliminary answer is never written there. **On me** is
+  without an answer says why: not found in the sources, needs a detail (with the options), the search failed, the
+  spend limit stopped the search, or no answer before the call ended. The preliminary answer is never written there,
+  and a source the search may not read (a secret, a private key, a hidden or ignored folder, another client's file) is
+  never listed. **On me** is
   unchanged: your promises still come from the summary of the meeting.
 
 ### 14.1z19 Ask about Pacenote in Help and About (0.30.0, beta)
@@ -4623,7 +4627,7 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   address with your question and the version of Pacenote already filled in. You send it from your own mail app; the app
   sends nothing by itself.
 - **Help gaps.** When Help improve Pacenote is on (Settings > General > Privacy), a question the help could not answer
-  sends the author only a topic and a short hash. The words of your question stay on your Mac, and the hash cannot be
+  sends the author only the id of the nearest help card (or "none") and a short hash. The words of your question stay on your Mac, and the hash cannot be
   turned back into text. With the setting off, nothing is sent. Whatever the setting, the words of an unanswered
   question are kept in a small local file in Pacenote's data folder on your Mac (`help/docs-gaps.jsonl`, each
   question cut to 400 characters, older ones dropped once the file passes about 256 KB); it is never sent, and you can
