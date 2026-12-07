@@ -112,6 +112,7 @@ calibration:
     g0: spikes/m0/bench/g0/judge_golden.yaml   # invented hints on the G0 target calls, team labels (not the owner's)
     owner: [edits.jsonl tip_rating, manual labels file]   # read from this Mac at run time, never committed
   # tip_rated is three-level: a 1 to 5 score is compared with it as a band (4 and 5 used, 3 partly, 1 and 2 not_useful)
+  # the bottom of `used` (4) is also the useful threshold an owner '+' label is compared with (judge_calibration binary)
   bands: {used: [4, 5], partly: [3], not_useful: [1, 2]}
   min_owner_scores: 30             # owner 1 to 5 scores a model needs before it gets a correction offset
   # the judge models of the user routes (spec 4.4 and the owner's list): the report shows "not run" for a missing one

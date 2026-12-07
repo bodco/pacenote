@@ -272,7 +272,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   exact, within-1, band and timely agreement with a correction offset or a comparability note per model
   (`research/pacenote-judge-calibration-2026-12-04.md`). A rubric change now needs a version bump: the rubric's
   fingerprint is recorded per version in `rules/quality.yaml > calibration` and a test fails when it changes alone.
-  Nothing changes in the app.
+  Its `binary` command compares the owner's plus or minus and late labels with the judge's 1 to 5 scores; the first
+  numbers (tips of two calls scored by the old quick judge, rubric v1, all marked useful by the owner) are in the
+  research report. Nothing changes in
+  the app.
 - **Tip rating reasons in one click (PB-124).** After the wave or the cross on a tip, the reason chips are now Wrong
   fact, Too late, Too long, Not relevant and Not for this client, in the app's tips window and in the skill's window.
   One click on a chip records the rating, no Save needed; the comment stays optional. Usage analytics (`tip_rated`)

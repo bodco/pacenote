@@ -143,6 +143,75 @@ def test_correction_only_from_enough_owner_scores():
     assert rep["runs"][0]["correction"]["offset"] is None                # team labels never make a factor
 
 
+# --- the owner's binary labels (synthetic) -----------------------------------------------------------------------------
+
+def _binary_set():
+    labels = {"by": "owner", "labels": [
+        {"n": 1, "owner": "+", "late": False, "comment": ""}, {"n": 2, "owner": "+", "late": False, "comment": ""},
+        {"n": 3, "owner": "+", "late": True, "comment": ""}, {"n": 4, "owner": "-", "late": False, "comment": ""},
+        {"n": 5, "owner": "-", "late": False, "comment": ""}, {"n": 6, "owner": "+", "late": False, "comment": ""},
+        {"n": 7, "owner": "?", "late": False, "comment": ""}, {"n": 9, "owner": "+", "late": False, "comment": ""}]}
+    key = [{"n": 1, "day": "2026-01-05", "judge": 5, "timely": True}, {"n": 2, "day": "2026-01-05", "judge": 2, "timely": False},
+           {"n": 3, "day": "2026-01-06", "judge": 4, "timely": False}, {"n": 4, "day": "2026-01-06", "judge": 1, "timely": True},
+           {"n": 5, "day": "2026-01-06", "judge": 4, "timely": True}, {"n": 6, "day": "2026-01-07", "judge": None, "timely": None},
+           {"n": 7, "day": "2026-01-07", "judge": 3, "timely": True}, {"n": 8, "day": "2026-01-07", "judge": 3, "timely": True}]
+    return labels, key
+
+
+def test_useful_threshold_is_the_bottom_of_the_used_band():
+    assert jc.useful_threshold(RULES) == min(RULES["calibration"]["bands"]["used"]) == 4
+
+
+def test_binary_loader_joins_by_n_and_counts_what_it_skips():
+    labels, key = _binary_set()
+    rows, skipped = jc.binary_items(labels, key)
+    assert [r["n"] for r in rows] == [1, 2, 3, 4, 5, 6]
+    assert skipped == {"bad_mark": 1, "no_key": 1, "no_label": 1, "excluded": 0}   # n7 mark, n9 key, n8 label
+    assert rows[5]["judge"] is None and rows[2]["late"] is True
+    rows, skipped = jc.binary_items(labels, key, exclude={2})
+    assert 2 not in [r["n"] for r in rows] and skipped["excluded"] == 1
+
+
+def test_binary_agreement_with_plus_minus_and_late():
+    rows, _ = jc.binary_items(*_binary_set())
+    s = jc.binary_agreement(rows, 4)
+    assert (s["labels"], s["judged"], s["unjudged"]) == (6, 5, 1)
+    assert (s["n_plus"], s["n_minus"], s["n_late"]) == (3, 2, 1)
+    assert s["plus_useful_pct"] == 66.7 and s["plus_partly_pct"] == 66.7     # n1 (5) and n3 (4) of 3
+    assert s["plus_dist"] == {1: 0, 2: 1, 3: 0, 4: 1, 5: 1} and s["plus_mean"] == 3.67
+    assert s["minus_low_pct"] == 50.0                                         # n4 (1) yes, n5 (4) no
+    assert s["timely_pct"] == 80.0 and s["n_timely"] == 5                     # n2 judge late, owner in place
+    assert s["late_caught_pct"] == 100.0
+    assert s["limits"] == []
+
+
+def test_an_all_plus_set_says_what_it_cannot_measure():
+    rows = [{"n": k, "day": "d", "kind": "tip", "owner": "+", "late": False, "judge": j, "judge_timely": t}
+            for k, (j, t) in enumerate([(2, True), (4, False), (1, True)])]
+    s = jc.binary_agreement(rows, 4)
+    assert s["minus_low_pct"] is None and s["late_caught_pct"] is None
+    assert any("'-'" in x for x in s["limits"]) and any("'late'" in x for x in s["limits"])
+    assert s["plus_useful_pct"] == 33.3 and s["timely_pct"] == 66.7
+    md = jc.binary_markdown(jc.binary_report(rows, 4))
+    assert "| all | 3 | 3 | 0 | 0 | 33.3% (n=3) |" in md and "n/a (n=0)" in md and "Limit: no owner '-'" in md
+
+
+def test_binary_labels_never_make_a_correction():
+    rows, _ = jc.binary_items(*_binary_set())
+    s = jc.binary_agreement(rows, 4)
+    assert "n_useful" not in s and "bias" not in s                            # nothing correction() could read
+
+
+def test_cli_binary(tmp_path, capsys):
+    labels, key = _binary_set()
+    lp, kp = tmp_path / "labels.json", tmp_path / "key.json"
+    lp.write_text(json.dumps(labels))
+    kp.write_text(json.dumps(key))
+    assert jc.main(["binary", "--labels", str(lp), "--key", str(kp), "--exclude", "5"]) == 0
+    out = capsys.readouterr().out
+    assert "| 2026-01-05 | 2 | 2 | 0 | 0 | 50.0% (n=2) |" in out and "1 excluded" in out
+
+
 def test_bands_match_rules():
     b = RULES["calibration"]["bands"]
     for verdict, scores in b.items():

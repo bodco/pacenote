@@ -10,6 +10,7 @@ Golden set, two sources kept apart (the report never mixes them):
     python -m livetips_m0.judge_calibration run --golden golden.jsonl --model claude-haiku-5-5 --out runs/haiku.json
     python -m livetips_m0.judge_calibration report --golden golden.jsonl --runs runs/*.json --out report.md
     python -m livetips_m0.judge_calibration check          # the rubric fingerprint against rules/quality.yaml
+    python -m livetips_m0.judge_calibration binary --labels <labels.json> --key <key.json>   # owner +/- vs judge 1-5
 
 `run` builds the provider with routing.provider_from_env(job="after"): set LT_AI_ROUTE (api, code, openai, codex)
 and the route's own credentials the way the app does; the secret is read from the environment by its variable name.
@@ -315,6 +316,98 @@ def markdown(rep: dict, models: List[str]) -> str:
     return "\n".join(out) + "\n"
 
 
+# --- the owner's binary labels (+ / -, late) against the 1 to 5 judge score ---------------------------------------------
+#
+# A labels file {"labels": [{"n", "owner": "+"|"-", "late": bool, "comment"}], ...} and a key file [{"n", "day", "src",
+# "kind", "judge": 1-5 or null, "timely": bool or null}] that the owner keeps off the repository (they hold call data).
+# A binary label is not a 1 to 5 score: it never counts toward min_owner_scores and never makes a correction offset.
+
+def useful_threshold(rules: Optional[dict] = None) -> int:
+    """The lowest judge score that means useful: the bottom of calibration.bands.used (4 in rules/quality.yaml)."""
+    rules = rules or load_rules()
+    return min(((rules.get("calibration") or {}).get("bands") or {}).get("used") or [4])
+
+
+def binary_items(labels: dict, key: list, exclude=()) -> Tuple[List[dict], dict]:
+    """Owner labels joined to the key by n. Returns (rows, skipped): a mark other than + or -, a label without a key
+    row, a key row without a label and an excluded n are skipped and counted."""
+    keys = {k.get("n"): k for k in key if isinstance(k, dict)}
+    skipped = {"bad_mark": 0, "no_key": 0, "no_label": 0, "excluded": 0}
+    rows, seen = [], set()
+    for lb in labels.get("labels") or []:
+        n = lb.get("n")
+        if n in exclude:
+            skipped["excluded"] += 1
+            continue
+        seen.add(n)
+        if lb.get("owner") not in ("+", "-"):
+            skipped["bad_mark"] += 1
+            continue
+        k = keys.get(n)
+        if k is None:
+            skipped["no_key"] += 1
+            continue
+        j =k.get("judge")
+        rows.append({"n": n, "day": k.get("day"), "kind": k.get("kind"), "owner": lb["owner"], "late": lb.get("late") is True,
+                     "judge": j if isinstance(j, int) and not isinstance(j, bool) and 1 <= j <= 5 else None,
+                     "judge_timely": k.get("timely") if isinstance(k.get("timely"), bool) else None})
+    skipped["no_label"] = sum(1 for n in keys if n not in seen and n not in exclude)
+    return rows, skipped
+
+
+def binary_agreement(rows: List[dict], threshold: int) -> dict:
+    """Judge 1 to 5 against the owner's +/- and late, over the rows the judge scored. Every share has its n; a share
+    that the labels cannot measure is None with a limit note."""
+    judged = [r for r in rows if r["judge"] is not None]
+    plus = [r for r in judged if r["owner"] == "+"]
+    minus = [r for r in judged if r["owner"] == "-"]
+    tim = [r for r in judged if r["judge_timely"] is not None]
+    late = [r for r in tim if r["late"]]
+    dist = {s: sum(1 for r in plus if r["judge"] == s) for s in range(1, 6)}
+    limits = []
+    if not minus:
+        limits.append("no owner '-' label: how well the judge catches bad tips is not measured")
+    if not late:
+        limits.append("no owner 'late' mark: timely agreement only shows how often the judge says on time on tips "
+                      "the owner found in place; how well it catches late tips is not measured")
+    return {"labels": len(rows), "judged": len(judged), "unjudged": len(rows) - len(judged), "threshold": threshold,
+            "n_plus": len(plus), "n_minus": len(minus), "n_late": len(late),
+            "plus_useful_pct": _pct(sum(1 for r in plus if r["judge"] >= threshold), len(plus)),
+            "plus_partly_pct": _pct(sum(1 for r in plus if r["judge"] >= 3), len(plus)),
+            "plus_mean": round(sum(r["judge"] for r in plus) / len(plus), 2) if plus else None,
+            "plus_dist": dist,
+            "minus_low_pct": _pct(sum(1 for r in minus if r["judge"] < threshold), len(minus)),
+            "n_timely": len(tim),
+            "timely_pct": _pct(sum(1 for r in tim if r["judge_timely"] == (not r["late"])), len(tim)),
+            "late_caught_pct": _pct(sum(1 for r in late if r["judge_timely"] is False), len(late)),
+            "limits": limits}
+
+
+def binary_report(rows: List[dict], threshold: int) -> dict:
+    """binary_agreement over all rows and per call day."""
+    days = sorted({r["day"] for r in rows if r["judge"] is not None and r["day"]})
+    return {"all": binary_agreement(rows, threshold),
+            "days": {d: binary_agreement([r for r in rows if r["day"] == d], threshold) for d in days}}
+
+
+def binary_markdown(rep: dict) -> str:
+    a = rep["all"]
+    t = a["threshold"]
+    out = ["Owner binary labels: {} rows, {} scored by the judge, {} not scored.".format(a["labels"], a["judged"],
+                                                                                         a["unjudged"]), "",
+           "| Set | Judged | Owner + | Owner - | Owner late | + scored >= {} | + scored >= 3 | Mean on + | "
+           "Scores 1/2/3/4/5 on + | Timely agrees | - scored < {} |".format(t, t),
+           "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for name, s in [("all", a)] + list(rep["days"].items()):
+        out.append("| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
+            name, s["judged"], s["n_plus"], s["n_minus"], s["n_late"], _cell(s["plus_useful_pct"], s["n_plus"]),
+            _cell(s["plus_partly_pct"], s["n_plus"]), "n/a" if s["plus_mean"] is None else s["plus_mean"],
+            "/".join(str(s["plus_dist"][k]) for k in range(1, 6)), _cell(s["timely_pct"], s["n_timely"]),
+            _cell(s["minus_low_pct"], s["n_minus"])))
+    out += [""] + ["Limit: " + x + "." for x in a["limits"]]
+    return "\n".join(out) + "\n"
+
+
 # --- CLI -----------------------------------------------------------------------------------------------------------------
 
 def _write_jsonl(path: Path, rows: List[dict]) -> None:
@@ -342,8 +435,22 @@ def main(argv=None, provider=None) -> int:
     p.add_argument("--out", type=Path)
     p.add_argument("--json", type=Path)
     sub.add_parser("check", help="the rubric fingerprint against rules/quality.yaml > calibration")
+    b = sub.add_parser("binary", help="the owner's +/- and late labels against the judge scores of a key file")
+    b.add_argument("--labels", type=Path, required=True, help="owner labels JSON ({labels: [{n, owner, late}]})")
+    b.add_argument("--key", type=Path, required=True, help="key JSON ([{n, day, judge, timely}])")
+    b.add_argument("--exclude", type=int, nargs="*", default=[], help="label numbers left out (a sensitivity run)")
+    b.add_argument("--out", type=Path)
     a = ap.parse_args(argv)
     rules = load_rules()
+    if a.cmd == "binary":
+        rows, skipped = binary_items(json.loads(a.labels.read_text(encoding="utf-8")),
+                                     json.loads(a.key.read_text(encoding="utf-8")), set(a.exclude))
+        md = binary_markdown(binary_report(rows, useful_threshold(rules)))
+        md += "Skipped: {}.\n".format(", ".join("{} {}".format(v, k) for k, v in skipped.items()))
+        if a.out:
+            a.out.write_text(md, encoding="utf-8")
+        print(md)
+        return 0
     if a.cmd == "check":
         msg = check(rules)
         print(msg or "ok: rubric {} fingerprint {}".format(rules["rubric"]["version"], rubric_fingerprint(rules)))
