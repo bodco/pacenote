@@ -1,5 +1,5 @@
 {
-  "_about": "PB-178 Ask about Pacenote: 40 questions (20 EN, 20 UK) with the expected best help card; card null = off-topic (not confident, no model call). Cards: tests/fixtures/help_cards_snapshot.yaml (rules/help_cards.yaml of team/PB-178-ask-about-cards at 6c5ec5c3).",
+  "_about": "PB-178 Ask about Pacenote: 40 questions (20 EN, 20 UK) with the expected best help card; card null = off-topic (not confident, no model call). Cards: tests/fixtures/help_cards_snapshot.yaml (rules/help_cards.yaml of team/PB-178-ask-about-cards at 6c5ec5c3, with deny-listed names taken out of the notion-connect anchor and the projects-add card).",
   "questions": [
     {"lang": "en", "q": "How do I keep the tips window out of my screen share?", "card": "hide-tips-window"},
     {"lang": "en", "q": "Can I switch the app to a dark theme?", "card": "appearance"},
