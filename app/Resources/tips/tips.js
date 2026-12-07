@@ -45,7 +45,8 @@
       holdWait: 'Not the answer yet: the answer is coming',
       next: (t, m) => `${t} in ${m} min`, notPrepared: 'not prepared', ready: 'brief ready', preparing: 'preparing', prepare: 'Prepare', open: 'Open',
       ask: 'Ask about this project', help: 'Help',
-      card: { rec: 'Recording', help: 'Help now', expand: 'Expand to the tips window', prev: '‹ Previous tip', latest: 'Latest tip ›', of: (p) => `Tip ${p.i} of ${p.n}`, fresh: 'new', problem: 'Recording problem', open: 'Open the window' },
+      card: { rec: 'Recording', help: 'Help now', expand: 'Expand to the tips window', prev: '‹ Previous tip', latest: 'Latest tip ›', of: (p) => `Tip ${p.i} of ${p.n}`, fresh: 'new', problem: 'Recording problem', open: 'Open the window',
+        askPh: 'Ask about the project', askBtn: 'Ask', asked: 'Asked, answer in the Questions tab', askedOpen: 'Open Questions', askedAgain: 'Ask another' },
       tabs: { transcript: 'Transcript', onme: (n) => `On me · ${n}`, brief: 'Brief', questions: (n) => n ? `Questions · ${n}` : 'Questions' },
       th: { status: { searching: 'Searching', found: 'Found', not_found: 'Not found', clarify: 'Needs a detail', limit: 'Spend limit' },
         prelim: 'Preliminary', prelimTip: 'A quick answer from the tips model; the search checks it', searching: 'Searching the project…',
@@ -150,7 +151,8 @@
       holdWait: 'Це ще не відповідь: відповідь готується',
       next: (t, m) => `${t} за ${m} хв`, notPrepared: 'не підготовлено', ready: 'бриф готовий', preparing: 'готується', prepare: 'Підготувати', open: 'Відкрити',
       ask: 'Запитай про проєкт', help: 'Допоможи',
-      card: { rec: 'Запис', help: 'Допоможи', expand: 'Розгорнути у вікно підказок', prev: '‹ Попередня', latest: 'Остання ›', of: (p) => `Підказка ${p.i} з ${p.n}`, fresh: 'нова', problem: 'Проблема із записом', open: 'Відкрити вікно' },
+      card: { rec: 'Запис', help: 'Допоможи', expand: 'Розгорнути у вікно підказок', prev: '‹ Попередня', latest: 'Остання ›', of: (p) => `Підказка ${p.i} з ${p.n}`, fresh: 'нова', problem: 'Проблема із записом', open: 'Відкрити вікно',
+        askPh: 'Запитай про проєкт', askBtn: 'Спитати', asked: 'Запитано, відповідь у вкладці «Питання»', askedOpen: 'Відкрити питання', askedAgain: 'Ще одне' },
       tabs: { transcript: 'Транскрипт', onme: (n) => `На мені · ${n}`, brief: 'Бриф', questions: (n) => n ? `Питання · ${n}` : 'Питання' },
       th: { status: { searching: 'Шукаю', found: 'Знайшов', not_found: 'Не знайшов', clarify: 'Треба уточнити', limit: 'Ліміт витрат' },
         prelim: 'Попередньо', prelimTip: 'Швидка відповідь моделі підказок; пошук її перевіряє', searching: 'Шукаю в проєкті…',
@@ -771,8 +773,24 @@
       const off = S.call.tipsOff && !ended;
       body = `<div class="tc-empty"><b>${esc(ended ? t.ended : off ? t.tipsOffTitle : t.listeningTitle)}</b>${ended ? '' : `<span>${esc(off ? t.tipsOffSub : t.listeningSub(S.keys.help))}</span>`}</div>`;
     }
+    // ask threads (07.12): a one-line field under the tip makes a thread; the answer is read in the Questions tab
+    let askRow = '';
+    if (!ended) {
+      const asked = S.ui.cardAsked;
+      askRow = asked
+        ? `<div class="tc-asked" role="status"><span>${esc(c2.asked)}</span><button class="tc-link" type="button" data-act="card-open-thread" data-thread="${esc(asked.id)}">${esc(c2.askedOpen)}</button><button class="tc-link tc-cancel" type="button" data-act="card-ask-again">${esc(c2.askedAgain)}</button></div>`
+        : `<form id="cardAsk" class="tc-askform"><input id="cardAskInput" type="text" autocomplete="off" placeholder="${esc(c2.askPh)}" aria-label="${esc(c2.askPh)}"><button class="tc-b" type="submit">${esc(c2.askBtn)}</button></form>`;
+    }
     const was = el.dataset.id || '', shown = el.dataset.shown === '1';
-    el.innerHTML = '<div class="tc-grip" aria-hidden="true"></div>' + bar + note + body;
+    // a redraw must not eat a half-typed question: keep its text, focus and caret
+    const oldIn = el.querySelector('#cardAskInput');
+    const keep = oldIn ? { v: oldIn.value, focus: document.activeElement === oldIn, s: oldIn.selectionStart, e: oldIn.selectionEnd } : null;
+    el.innerHTML = '<div class="tc-grip" aria-hidden="true"></div>' + bar + note + body + askRow;
+    const newIn = el.querySelector('#cardAskInput');
+    if (keep && newIn) {
+      newIn.value = keep.v;
+      if (keep.focus) { newIn.focus(); try { newIn.setSelectionRange(keep.s, keep.e); } catch (x) {} }
+    }
     el.dataset.id = c ? c.id : ''; el.dataset.shown = '1';
     // the slide-in only for a tip that just arrived (not on the first draw, not when paging back)
     if (c && shown && was !== c.id && c.id === pg.latestId) { const tip = el.querySelector('.tc-tip'); if (tip) tip.classList.add('in'); }
@@ -1580,12 +1598,26 @@
     const id = newThreadId();
     post('thread', parent ? { id, text: v, parent } : { id, text: v });
     if (parent) S.ui.threadSel = parent;
+    return id;
+  }
+  // the small card: ask, then say where the answer will be; the state clears itself after 10 s
+  function cardAsk(text) {
+    const id = askThread(text); if (!id) return;
+    S.ui.cardAsked = { id, at: Date.now() };
+    clearTimeout(S.ui.cardAskedTimer);
+    S.ui.cardAskedTimer = setTimeout(() => { S.ui.cardAsked = null; render(); }, 10000);
+    render();
+  }
+  function cardOpenThread(id) {
+    S.ui.threadSel = id; S.ui.paneTab = 'questions'; S.ui.paneOff = false; S.ui.pendingQ = true; post('expand');
   }
   function paras(x) { return String(x || '').split(/\n\s*\n|\n/).map((p) => p.trim()).filter(Boolean).map((p) => `<p>${esc(p)}</p>`).join(''); }
   function renderThreads() {
     const t = T(), th = T().th, list = S.threads || [];
+    const pendingSel = S.ui.cardAsked && S.ui.cardAsked.id === S.ui.threadSel && !list.some((x) => x.id === S.ui.threadSel);   // asked on the card, the engine's first event is not here yet
+    if (pendingSel) return `<div class="th-wait" role="status">${SPIN}<span>${esc(th.searching)}</span></div>`;
     if (!list.length) return `<p class="meta th-empty">${esc(th.empty)}</p>`;
-    if (!S.ui.threadSel || !list.some((x) => x.id === S.ui.threadSel)) S.ui.threadSel = list[0].id;
+    if ( (!S.ui.threadSel || !list.some((x) => x.id === S.ui.threadSel))) S.ui.threadSel = list[0].id;
     const cur = list.find((x) => x.id === S.ui.threadSel);
     const seen = S.ui.threadSeen || {};
     const subs = `<div class="thtabs" role="tablist">${list.map((x) => `<button class="thtab st-${esc(x.status)}" role="tab" type="button" aria-selected="${x.id === cur.id}" data-act="thread-open" data-thread="${esc(x.id)}" data-status="${esc(x.status)}" title="${esc(x.q)}"><span class="thq">${esc(x.q)}</span><span class="thst">${esc(th.status[x.status] || x.status)}</span>${x.finalAt && x.finalAt > (seen[x.id] || 0) && x.id !== cur.id ? '<span class="newdot"></span>' : ''}</button>`).join('')}</div>`;
@@ -1966,6 +1998,8 @@
       case 'card-pause': togglePause(); return;
       case 'card-help': post('help'); return;
       case 'card-expand': post('expand'); return;
+      case 'card-open-thread': cardOpenThread(b.dataset.thread); return;
+      case 'card-ask-again': clearTimeout(S.ui.cardAskedTimer); S.ui.cardAsked = null; render(); return;
       case 'card-prev': case 'card-latest': {   // PB-120: feed.js cardNav; "Latest tip" goes past a hold
         const nav = window.PacenoteCardNav;
         if (nav) { const u = nav(act === 'card-prev' ? 'prev' : 'latest', S.ui.cardPage, { pin: S.ui.cardPin, seen: S.ui.cardSeen, shown: S.ui.cardShown }); S.ui.cardPin = u.pin; S.ui.cardSeen = u.seen; S.ui.cardShown = u.shown; }
@@ -2218,6 +2252,12 @@
     askThread(v); $('askInput').value = '';
   });
   document.addEventListener('submit', (e) => {
+    if (e.target && e.target.id === 'cardAsk') {
+      e.preventDefault();
+      const inp = $('cardAskInput'), v = inp ? inp.value.trim() : '';
+      if (v) cardAsk(v);
+      return;
+    }
     if (!e.target || e.target.id !== 'thForm') return;
     e.preventDefault();
     const inp = $('thInput'), v = inp ? inp.value.trim() : '';
@@ -2237,7 +2277,12 @@
   setInterval(() => { if (!S.ui.editing && !S.ui.briefEdit) render(); }, 30000);   // relative times, the 90 s hero rule
 
   /** Theme pass stage 4: 'card' | 'window'. The app sends 'window' after Expand moved this page into the tips window. */
-  function setView(v) { S.view = v === 'card' ? 'card' : 'window'; if (S.view === 'window' && S.ui.pendingTr) { S.ui.pendingTr = false; openTab('transcript'); return; } render(); }
+  function setView(v) {
+    S.view = v === 'card' ? 'card' : 'window';
+    if (S.view === 'window' && S.ui.pendingTr) { S.ui.pendingTr = false; openTab('transcript'); return; }
+    if (S.view === 'window' && S.ui.pendingQ) { S.ui.pendingQ = false; openTab('questions'); return; }   // the card's "Open Questions"
+    render();
+  }
   // The card's height follows its content: the app keeps the top edge under the camera and sets the panel's height.
   let cardH = 0;
   // PB-120: when the pointer leaves a card that held a newer tip back, the newer tip comes at once
