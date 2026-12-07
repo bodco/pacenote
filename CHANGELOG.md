@@ -5,6 +5,43 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Questions tab: a question you type gets a thread of its own (PB-179).** A question typed next to HELP NOW or in the
+  compact card no longer lands in the tip feed between fifteen other cards. It opens a thread in the new **Questions**
+  tab of the tips window, and you can type the next question at once. The feed keeps one thin line, "Answer in the
+  Questions tab", and the tab shows a mark when an answer arrives. Docs EN and UK (14.1z18).
+- **A quick answer first, then the checked one (PB-179).** A quick answer shows in the thread marked **preliminary**.
+  The search result replaces it, and when the search disagrees, the thread says what changed instead of leaving two
+  answers that contradict each other.
+- **Answers with sources you can open (PB-179).** An answer has a short version, what to say in the call's language,
+  details without the four-line limit, facts with dates and owners, and sources (a file, a Notion page or a web
+  address) with a short quote; one click opens a source.
+- **Follow-ups in a thread (PB-179).** Ask "more detail" or "and the price?" inside the thread and it remembers its
+  earlier steps. A vague question gets two or three options to pick from.
+- **Questions search the whole project, with the AI you chose for preparation (PB-179).** The search reads the project
+  folder, the folders you added, the local Notion copy and, if allowed, the web, on the way and model chosen for
+  preparation (with a ChatGPT account, Codex shows that its model is fixed). There is no limit on questions per call,
+  only the spending limit. Jira and Slack are not searched yet. Web search can be switched off in Settings > AI >
+  Questions during a call; PRIVACY EN and UK say what it sends.
+- **Question threads go into the call notes (PB-179).** The question, the final answer and the sources appear under
+  **Questions during the call** on the call page, in Copy and Export, and on the Notion page. A preliminary answer is
+  never written there. On me is unchanged.
+- **Ask about Pacenote in Settings > Help and About (PB-178).** Type how something works and get a short answer from
+  Pacenote's own help, in the language of the interface, with a button that opens the setting and a link to the
+  matching heading of the docs on GitHub. Follow-ups and Clear work in the same conversation. Only your question, the
+  earlier turns and the help text it needs go to the AI chosen for preparation, never anything from your calls; with no
+  AI you get the built-in help card. When the help has no answer, **Write to support** opens a draft email with your
+  question and the app version filled in, and you send it yourself. With Help improve Pacenote on, an unanswered
+  question sends only a topic and a short hash, never its words. Docs EN and UK (14.1z19), PRIVACY EN and UK updated.
+- **For developers: judge calibration (PB-95, CQ6).** `python -m livetips_m0.judge_calibration` builds a golden set
+  (17 invented hints on the G0 benchmark calls, labelled by the team, plus the owner's own tip ratings and 1 to 5
+  labels read on the owner's Mac, never committed), runs the tip judge of rubric v2 on it per judge model, and reports
+  exact, within-1, band and timely agreement with a correction offset or a comparability note per model
+  (`research/pacenote-judge-calibration-2026-12-04.md`). A rubric change now needs a version bump: the rubric's
+  fingerprint is recorded per version in `rules/quality.yaml > calibration` and a test fails when it changes alone.
+  Its `binary` command compares the owner's plus or minus and late labels with the judge's 1 to 5 scores; the first
+  numbers (tips of two calls scored by the old quick judge, rubric v1, all marked useful by the owner) are in the
+  research report. Nothing changes in
+  the app.
 - **The meeting page no longer freezes the app when a project has many open commitments (PB-183).** The page of an
   upcoming call (and Get ready from it) sorted every open commitment again on each redraw, reading two dates with new
   date readers on both sides of every comparison; with a register of 230+ items the app stopped answering until Force
@@ -281,16 +318,6 @@ Pacenote. Earlier versions are described in the commit messages and in
   About and Account privacy and terms links now open pacenote.bodco.pm directly (the same pages as before). The
   Meeting Sheet's web reader no longer names the website in its User-Agent.
 
-- **For developers: judge calibration (PB-95, CQ6).** `python -m livetips_m0.judge_calibration` builds a golden set
-  (17 invented hints on the G0 benchmark calls, labelled by the team, plus the owner's own tip ratings and 1 to 5
-  labels read on the owner's Mac, never committed), runs the tip judge of rubric v2 on it per judge model, and reports
-  exact, within-1, band and timely agreement with a correction offset or a comparability note per model
-  (`research/pacenote-judge-calibration-2026-12-04.md`). A rubric change now needs a version bump: the rubric's
-  fingerprint is recorded per version in `rules/quality.yaml > calibration` and a test fails when it changes alone.
-  Its `binary` command compares the owner's plus or minus and late labels with the judge's 1 to 5 scores; the first
-  numbers (tips of two calls scored by the old quick judge, rubric v1, all marked useful by the owner) are in the
-  research report. Nothing changes in
-  the app.
 - **Tip rating reasons in one click (PB-124).** After the wave or the cross on a tip, the reason chips are now Wrong
   fact, Too late, Too long, Not relevant and Not for this client, in the app's tips window and in the skill's window.
   One click on a chip records the rating, no Save needed; the comment stays optional. Usage analytics (`tip_rated`)

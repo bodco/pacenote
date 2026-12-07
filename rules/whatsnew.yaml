@@ -381,3 +381,15 @@ items:
     title_uk: "HELP NOW одразу дає, що сказати"
     body_en: "A short holding line that fits the question shows right away in the call language, and the full answer replaces it when it arrives."
     body_uk: "Коротка фраза, що пасує до питання, з'являється одразу мовою дзвінка, а повна відповідь замінює її, щойно надходить."
+  - id: ask_threads
+    version: 0.30.0
+    title_en: "Questions tab: answers that do not get buried"
+    title_uk: "Вкладка Питання: відповіді, які не губляться"
+    body_en: "A question you type during a call becomes a thread in the new Questions tab. A quick answer shows first, marked preliminary, and the search result replaces it with sources you can open. Ask follow-ups in the thread; it goes into the call notes."
+    body_uk: "Питання, яке ви пишете під час дзвінка, стає тредом у новій вкладці Питання. Спершу з'являється швидка відповідь із позначкою «попередньо», а результат пошуку замінює її, з джерелами, які можна відкрити. Уточнюйте в треді; він потрапляє в нотатки дзвінка."
+  - id: ask_about_pacenote
+    version: 0.30.0
+    title_en: "Ask about Pacenote"
+    title_uk: "Запитати про Pacenote"
+    body_en: "Type how something works and get a short answer from Pacenote's help, with a button to open the setting and a link to the docs. Settings > Help or About."
+    body_uk: "Напишіть, як щось працює, і отримайте коротку відповідь із довідки Pacenote, з кнопкою відкрити налаштування і посиланням на документацію. Налаштування > Довідка або Про застосунок."
