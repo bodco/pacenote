@@ -293,6 +293,18 @@ must take in:
   reads `ai.routes["ask"]`, which the app does not write, so the chosen route falls back to `api`. The engine entry (T7)
   passes the `prep` route and the `prep` models for `ask` (5.2).
 
+**The engine entry (task T7, 07.12).** `livetips_m0.apps_ask` parses and dumps the 5.1 plaintext, the outer envelope
+and the 5.5 result; `AppsAsk.swift` holds the same types, with null fields kept null on the way out (`routes` is under
+the proof and the 5.6 hash). Both sides read `Fixtures/pb162_ask_fixtures.json` and compare parsed objects, never bytes.
+`ask_provider(cfg, secret_loader, recorder)` builds the ask's `RoutedProvider`: job `ask`, the `prep` route and the
+`prep` OpenAI and Gemini models, `LT_AI_ROUTE` ignored, no background probe, no hedged leg. `run(...)` maps one
+completion and its recorder to the result; the caller gives `ask_id`, `limits` (T12), `executor` and `cost_usd` (T10).
+Swift `AIChain.jobs` stays the three Settings jobs; `AIChain.order` already gives `ask` the `prep` order. Notes for
+later tasks: nothing calls these functions yet (no CLI, no server link) until the gate (T9) stands in front of every
+call; T1 hashes `body_rest` as bytes but no canonical byte form of the ask fields is fixed yet (`ask_fields` gives the
+5.6 field set), the seal step must fix one; a result that did not answer has `status: "error"` and `answer: null`
+for now, the problems of 6.2 replace it in T9 to T11.
+
 ### 5.4 Context
 
 The ask carries its own messages only; the executor adds nothing from the person's data. The input limit is
@@ -867,7 +879,7 @@ repository; server tasks also get the Security role, per the team rules). No tas
 
 | # | Task | Repo | Depends on | Tests first | Done when |
 |---|---|---|---|---|---|
-| T7 | Engine entry for `ask`: request and result JSON of 5.1 and 5.5 as one fixtures file; Swift and Python round-trip; `AIChain.order` for `ask` equals `prep` | app | T2 | CoreChecks `aiRoutesPB162` and pytest on the fixtures | green |
+| T7 | Engine entry for `ask`: request and result JSON of 5.1 and 5.5 as one fixtures file; Swift and Python round-trip; `AIChain.order` for `ask` equals `prep` | app | T2 | CoreChecks `aiRoutesPB162` and pytest on the fixtures | green (done 07.12: `Fixtures/pb162_ask_fixtures.json`, `livetips_m0.apps_ask`, `AppsAsk.swift`, findings in 5.3) |
 | T8 | `rules/` block for the named parameters (decisions 8 and 14: 30 per minute, 500 per day, concurrency 1, queue 5, 60,000 characters, 800 output tokens, 24 h record, 10 min hold, 5 min skew, 30 s and 120 s relay times) and `apps_plan_accounts` per route from 11.2 (release value: on for `code` and `codex`, none for `gemini`; the person's switch defaults to off) | app | T0b, T7 | a test that reads the values and fails on a missing one; `input_too_large` over 60,000 characters | green |
 | T9 | Call gate (6.3) in front of every `leg.complete` of an ask, with the `apps_plan_accounts` check (both layers: the release value and the person's switch) | app | T2, T8 | pytest `test_ask_gate.py`: paths (a) to (d) with 0 calls on a refused leg; `RouteState` unchanged; `paid_fallback_not_allowed`; the provider terms rows of 13 (default off, the person's switch on for one route, the release value off overriding it, no `gemini` plan route, no credential in any payload); mode `chain` with the setting on and off | green |
 | T10 | Spend book (6.4): file lock, fresh ledger read, reservations in `state/ai-reservations.json`, `app_ceiling` (0 = no paid use), a ledger row for a paid probe | app | T9 | pytest `test_ask_spend.py`: two asks, one fits; same for `app_ceiling`; another process's row seen; a reservation from a killed process still counts | green |
