@@ -50,15 +50,22 @@ struct OnYouView: View {
         }
         rows = rows.filter { !hidden.contains($0.id) }
         let now = ShotDemo.now
-        func due(_ r: OnYouRow) -> Date? { CommitmentRegister.dueDate(r.due, from: r.created ?? now) }
-        return rows.sorted { a, b in
-            let da = due(a), db = due(b)
-            let oa = (da.map { $0 < Calendar.current.startOfDay(for: now) } ?? false), ob = (db.map { $0 < Calendar.current.startOfDay(for: now) } ?? false)
+        // PB-183: each row's dates are parsed once, not on both sides of every comparison; equal rows keep their order
+        let today = Calendar.current.startOfDay(for: now)
+        let keyed = rows.enumerated().map { i, r -> (Int, OnYouRow, Date?, Date?) in
+            let created = r.created
+            return (i, r, CommitmentRegister.dueDate(r.due, from: created ?? now), created)
+        }
+        return keyed.sorted { a, b in
+            let da = a.2, db = b.2
+            let oa = (da.map { $0 < today } ?? false), ob = (db.map { $0 < today } ?? false)
             if oa != ob { return oa }
             if (da != nil) != (db != nil) { return da != nil }
             if let x = da, let y = db, x != y { return x < y }
-            return (a.created ?? .distantPast) > (b.created ?? .distantPast)
-        }
+            let ca = a.3 ?? .distantPast, cb = b.3 ?? .distantPast
+            if ca != cb { return ca > cb }
+            return a.0 < b.0
+        }.map { $0.1 }
     }
 
     private func hideHere(_ id: String) { onYouHidden = (onYouHidden.isEmpty ? "" : onYouHidden + ",") + id }
@@ -134,7 +141,7 @@ struct OnYouView: View {
         case .crm(let t, let c):
             CRMTaskRow(task: t, commitment: c, onHide: { hideHere(r.id) })
         case .commit(let c):
-            let overdue = CommitmentRegister.isOverdue(c)
+            let overdue = register.isOverdue(c)        // PB-183: from the key made with the load
             let when = c.createdDate.map { df.string(from: $0) } ?? ""
             // 0.8.7 (J4): the project once (not when the text names it), only the due date red
             let pn = register.projectName(c)

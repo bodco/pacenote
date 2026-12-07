@@ -535,8 +535,10 @@ enum MainThreadCallGraph {
 
     /// `cut`: functions whose file access is not counted for the roots (PB-164 r8: the start's later steps, each checked
     /// on its own); the walk stops there.
+    /// `aliases` (PB-183): receiver names that stand for a shared object (`register` for `Register.shared`), so a call on
+    /// them resolves to that type; empty for the PB-164 rules.
     static func hits(sources src: [(String, String)], cut: Set<String> = [], roots named: Set<String>? = nil,
-                     primitives prims: [String] = primitives) -> [Hit] {
+                     primitives prims: [String] = primitives, aliases: [String: String] = [:]) -> [Hit] {
         let decls = index(sources: src)
         var byOwnerName: [String: [Int]] = [:]
         var byName: [String: [Int]] = [:]
@@ -546,7 +548,15 @@ enum MainThreadCallGraph {
         }
         /// (targets, all): `all` means the call reaches the file system only when every target does (unknown receiver).
         /// Overloads: the ones whose first argument label matches the call (all of them when none does).
-        func resolve(_ c: Call, from d: Decl) -> ([Int], Bool) {
+        func aliased(_ c: Call) -> Call {
+            guard !aliases.isEmpty else { return c }
+            var parts = c.receiver.split(separator: ".").map(String.init)
+            if parts.first == "self", parts.count > 1 { parts.removeFirst() }
+            guard let first = parts.first, let t = aliases[first] else { return c }
+            return Call(receiver: ([t] + parts.dropFirst()).joined(separator: "."), name: c.name, label: c.label, property: c.property)
+        }
+        func resolve(_ c0: Call, from d: Decl) -> ([Int], Bool) {
+            let c = aliased(c0)
             if c.property { return (resolveProperty(c, from: d), false) }
             let (all0, all) = resolveName(c, from: d)
             // review round 10: a call `f(` goes to a function; a computed property of the same name only when no function

@@ -473,7 +473,7 @@ struct UpcomingCallPage: View {
     private var series: [Commitment] {
         let key = EditLog.seriesKey(model.effectiveTitle)
         guard let slug = model.project?.slug ?? model.workspace?.name.lowercased(), !slug.isEmpty else { return [] }
-        let open = register.open(mine: nil).filter { $0.project == slug }
+        let open = register.open(mine: nil, project: slug)      // PB-183: kept by the register, no sort or date parse here
         // PB-109: a series the PM put together: the items of its calls; calls taken out or picked elsewhere leave
         guard !projectNames.isEmpty else { return open.filter { $0.series.split(separator: "|", maxSplits: 1).last.map(String.init) == key } }
         return CallSeriesStore.shared.items(open, title: model.effectiveTitle, projects: projectNames)
@@ -538,7 +538,7 @@ struct UpcomingCallPage: View {
     /// A task of the series (board UT): on you a check box, the text, where it came from, the due date (red when late);
     /// on someone else "Name: text" and the due date.
     private func taskRow(_ c: Commitment) -> some View {
-        let late = CommitmentRegister.isOverdue(c)
+        let late = register.isOverdue(c)       // PB-183: from the key made with the load
         let from: String = {
             if c.call.isEmpty { return L("page.tasks.byHand") }
             if let r = history.records.first(where: { CommitmentRegister.callKey($0.file) == CommitmentRegister.callKey(c.call) }) {
