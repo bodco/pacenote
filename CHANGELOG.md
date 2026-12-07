@@ -5,6 +5,9 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Volya: button shadows hug the button (PB-181).** White buttons and chips had a shadow 12 pt below them that read as
+  detached; it is now tight (2 pt radius, 1 pt down), and turquoise buttons and the selected chip get the same
+  shadow tinted in the accent. Volya Light only: Volya Dark and the other themes are unchanged.
 - **A second Prepare of an unchanged call no longer builds the sheet again (PB-174).** A tester's call was prepared
   twice within 3 minutes, 78 s of AI time each, for one calendar event with nothing changed. A plain Prepare now
   compares what the AI would read (every source's text, the context, preset, blocks, method, AI and model, the day)
