@@ -14,6 +14,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   The order itself is unchanged. Measured in CoreChecks (release build) on 1000 made-up items: 9.2 s before, 72 ms
   now, and the meeting page itself no longer reads any date to show the list. Checked with `swift build` and
   `swift run CoreChecks`, not yet in the running app.
+- **Volya: button shadows hug the button (PB-180).** White buttons and chips had a shadow 12 pt below them that read as
+  detached; it is now tight (2 pt radius, 1 pt down), and turquoise buttons and the selected chip get the same
+  shadow tinted in the accent. Volya Light only: Volya Dark and the other themes are unchanged.
 
 ## 0.29.0 (2026-12-07)
 

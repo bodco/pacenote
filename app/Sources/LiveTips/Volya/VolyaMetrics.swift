@@ -75,6 +75,12 @@ enum VM {
     static let pressed: Double = 0.16
     static let disabled: Double = 0.4
 
+    // Shadow of white and turquoise controls (owner, 2026-12-07): tight, under the control, never past it
+    static let shadowRadius: CGFloat = 2
+    static let shadowY: CGFloat = 1
+    static let shadowOpacity: Double = 0.14
+    static let shadowTintOpacity: Double = 0.35
+
     // Motion (6, seconds)
     static let toggleSeconds: Double = 0.12
     static let disclosureSeconds: Double = 0.15
