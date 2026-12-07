@@ -56,6 +56,14 @@ def test_result_round_trip(res):
     assert json.loads(json.dumps(A.dump_result(A.parse_result(res)))) == res
 
 
+def test_unanswered_result_keeps_its_nulls_and_answered_needs_an_answer():
+    res = FIX["results"][-1]
+    out = A.dump_result(A.parse_result(res))
+    assert out["status"] == "error" and out["answer"] is None and out["route"]["used"] is None
+    with pytest.raises(A.AskInvalid):
+        A.parse_result(dict(copy.deepcopy(res), status="answered"))
+
+
 def test_result_with_unknown_attempt_kind_is_refused():
     res = copy.deepcopy(FIX["results"][0])
     res["attempts"][0]["kind"] = "background"
@@ -131,6 +139,7 @@ def test_run_unanswered_and_multi_turn(tmp_path):
     out = A.run(req, rp, rec, model="claude-sonnet-5-5", ask_id="ask_03", limits=FIX["results"][1]["limits"],
                 executor=FIX["results"][0]["executor"], cost_usd=None)
     assert A.dump_result(A.parse_result(out)) == out and out["status"] == "error" and out["answer"] is None
+    assert out["route"] == FIX["results"][-1]["route"]   # the shape of the unanswered fixture: used and model null
     assert leg.calls[0]["user"] == "User: Who leads the pilot?\n\nAssistant: Mike.\n\nUser: And Emily?"
 
 

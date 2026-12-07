@@ -49,10 +49,16 @@ func aiRoutesPB162() {
         expect(!ok, "PB-162 T7: invalid request refused (\(case_["why"] ?? ""))")
     }
     let results = fix["results"] as? [[String: Any]] ?? []
-    expect(results.count == 2, "PB-162 T7: two results")
+    expect(results.count == 3, "PB-162 T7: three results")
     for (i, r) in results.enumerated() {
         let v = roundTrip(A.Result.self, r, "result \(i)")
         expect(v?.attempts.allSatisfy { $0.valid } == true, "PB-162 T7: result \(i) attempts use known words")
+        expect(v.map { ($0.status == "answered") == ($0.answer != nil) } == true,
+               "PB-162 T7: result \(i) has an answer exactly when answered")
+    }
+    // an ask that did not answer: answer and route.used stay null on the way out
+    if let r = results.last, let v = roundTrip(A.Result.self, r, "the unanswered result") {
+        expect(v.answer == nil && v.route.used == nil && v.route.model == nil, "PB-162 T7: unanswered result keeps nulls")
     }
     // the order of an ask equals prep (and the fixture, which pytest checks against chain_order too)
     expect(!AIChain.jobs.contains(A.job), "PB-162 T7: ask is not a Settings job")
