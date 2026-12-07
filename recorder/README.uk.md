@@ -41,9 +41,14 @@ bash ~/code/Tools/live-transcriber/install.sh
   `bin/read_delta.py FILE auto --wait 25 --settle 2 --status state/status.json --tips TIPS --emit-stdin --inbox INBOX`
   (числовий OFFSET теж працює). Свій стан скіл кладе в той самий heredoc, що й підказки, рядком
   `{"kind": "state", ...}`; він зливається в `<stem>.state.json` під блокуванням і не показується як підказка.
-  Крім транскрипту скрипт друкує рядки `@@`: `@@ASK`, `@@SOS`, `@@OFFTOPIC`, `@@SET`, `@@OFFSET`, `@@CARD`,
+  Крім транскрипту скрипт друкує рядки `@@`: `@@ASK`, `@@THREAD` (питання з вкладки Questions: `@@THREAD [t] id=<id> parent=<p або -> <текст>`), `@@SOS`, `@@OFFTOPIC`, `@@SET`, `@@OFFSET`, `@@CARD`,
   `@@LATE`, `@@STATUS` (або `@@STATUS stale ...`, коли записувач перестав оновлюватися), `@@MODE`, `@@SPEAKERS`
   і нагадування `@@DUE` (`prep`, `state`, `ack <ключ>`, `wrapup`). Повний перелік у docstring скрипта.
+  Треди запитань без рушія: скіл сам відповідає на `@@THREAD` і шле рядки `{"kind":"thread",...}` (`event`: status,
+  final або clarify) у тому самому heredoc. `read_delta` пише їх у `<stem>.threads.jsonl` поруч із файлом підказок
+  (це файл, який читає вікно; `<stem>.tips.jsonl` стає `<stem>.threads.jsonl`), сам додає завершальний рядок статусу
+  і пише один рядок `{"kind":"thread_ref",...}` на тред у файл підказок. Поля такі самі, як в рушія; схема в
+  `rules/tip_schema.json`. Рядок inbox невідомого виду без тексту не друкує нічого.
   Рядки з міткою `Співрозмовник [S2]` друкуються з ім'ям спікера (`Emily` або `Speaker 2`).
 
 Вручну, без скіла:
