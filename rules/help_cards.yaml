@@ -394,7 +394,7 @@
 # ---- Integrations ----
 - id: "notion-connect"
   setting_ids: ["int.notion.token", "int.notion.meetDB", "int.notion.pages"]
-  anchor: {en: "141z14-connect-with-notion-a-local-copy-without-control-tower-connect-your-tools-beta", uk: "141z14-connect-with-notion-локальна-копія-без-control-tower-connect-your-tools-бета"}
+  anchor: {en: "142-after-the-call-the-meeting-page-in-notion", uk: "142-після-дзвінка-сторінка-зустрічі-в-notion"}
   title: {en: "Connect Notion and choose where meeting pages go", uk: "Підключити Notion і обрати, куди йдуть сторінки зустрічей"}
   what: {en: "Once Notion is connected, Pacenote writes a page for each call into your Meetings database. The connection is kept in the macOS Keychain.", uk: "Коли Notion підключено, Pacenote пише сторінку кожного дзвінка у вашу базу Meetings. Звʼязок зберігається в зв'язці ключів macOS."}
   how: {en: "Press Connect with Notion and pick the pages Pacenote may see, or paste an integration key instead. Then choose the Meetings database, or let Pacenote create one.", uk: "Натисніть Connect with Notion і оберіть сторінки, які Pacenote може бачити, або вставте ключ інтеграції. Потім оберіть базу Meetings або дозвольте Pacenote створити її."}
@@ -457,11 +457,11 @@
   setting_ids: ["pr.scan", "pr.import"]
   anchor: {en: "141z6-new-project-and-the-sample-project-0170-beta", uk: "141z6-новий-проєкт-і-приклад-проєкту-0170-бета"}
   title: {en: "Add projects from the work folder", uk: "Додати проєкти з робочої папки"}
-  what: {en: "Scanning the work folder finds your project folders and lists them. Importing Control Tower configs brings in projects described there.", uk: "Сканування робочої папки знаходить ваші папки проєктів і додає їх у список. Імпорт конфігів Control Tower додає проєкти, описані там."}
+  what: {en: "Scanning the work folder finds your project folders and lists them. Importing configs brings in projects already described in project config files.", uk: "Сканування робочої папки знаходить ваші папки проєктів і додає їх у список. Імпорт конфігів додає проєкти, вже описані у файлах конфігів проєктів."}
   how: {en: "Press Scan work folder, then tick the projects you want in Start call. Click a project to open its settings.", uk: "Натисніть Сканувати робочу папку, потім відмітьте проєкти для Start call. Клацніть на проєкті, щоб відкрити його налаштування."}
   where: {en: "Settings > Projects", uk: "Налаштування > Проєкти"}
   limits: {en: "Only ticked projects show up in Start call.", uk: "У Start call зʼявляються лише відмічені проєкти."}
-  words: {en: ["scan", "add project", "work folder", "import", "control tower", "workspace"], uk: ["сканувати", "додати проєкт", "робоча папка", "імпорт", "control tower"]}
+  words: {en: ["scan", "add project", "work folder", "import", "configs", "workspace"], uk: ["сканувати", "додати проєкт", "робоча папка", "імпорт", "конфіги"]}
 
 - id: "project-notion-sales"
   setting_ids: ["pr.notion", "pr.sales"]
