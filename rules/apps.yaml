@@ -1,0 +1,30 @@
+# PB-162 (docs/specs/PB-162-ai-routes-v1.md): apps that ask through the person's AI routes over /v1 (/v1/ai/...).
+# Read by livetips_m0/apps_rules.py, strictly: a missing or malformed value is an error, never a default, so a release
+# that turns a plan route off can never fail open. Unknown keys are refused too.
+schema_version: 1
+
+# Named parameters, owner decisions 8 and 14 (04.12): accepted as defaults the person can lower.
+limits:
+  rate_per_minute: 30           # asks per token per minute, counted on the server from clear metadata (8.3)
+  rate_per_day: 500             # asks per token per day (8.3)
+  concurrency_per_route: 1      # asks running at once on one route of the executor (5.3)
+  queue: 5                      # asks waiting on the executor behind the running one (5.3)
+  max_input_chars: 60000        # characters (Unicode code points, never bytes) summed over the content of all
+                                # messages, counted by the executor after opening the seal; over it: 413 input_too_large (5.4)
+  default_output_tokens: 800    # max_output_tokens a client app is given by default (5.1)
+  ask_dedup_window_s: 86400     # ask_dedup_window: the ask record state/ai-asks.jsonl is kept 24 h (5.6)
+  ask_result_hold_s: 600        # ask_result_hold: the sealed answer is held in executor memory 10 min (5.6)
+  ask_clock_skew_s: 300         # ask_clock_skew: issued_at within 5 min of the executor's clock (8.3)
+  relay_queued_s: 30            # the server drops a request no executor took within 30 s (4.1)
+  relay_unread_s: 120           # the server drops a result the client app did not read within 120 s (4.1)
+
+# apps_plan_accounts (11.2, owner decision 05.12): may an app's ask use a plan account route? Two layers, both must be
+# on: `release` is set here per release (a release sets it false if a provider objects); `person_default` is the
+# default of the person's own switch per route on the executor, always false (the person turns it on). The rule:
+# the ask runs only on the person's own Mac, through the official, unmodified CLI the person signed in to, for the
+# person's own apps with a token they created; Pacenote never reads, copies, stores or forwards the CLI credentials
+# or session tokens. There is no entry for gemini: Google names this use a violation, so Gemini has no plan route
+# for apps. Plan routes for apps on a Windows executor stay off until the owner says otherwise (section 9).
+apps_plan_accounts:
+  code: {release: true, person_default: false}     # Claude account through the Claude Code CLI
+  codex: {release: true, person_default: false}    # ChatGPT account through the Codex CLI
