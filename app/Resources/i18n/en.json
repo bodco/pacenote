@@ -2128,6 +2128,7 @@
  "page.mn.topics": "Topics",
  "page.mn.actions": "Action items",
  "page.mn.open": "Open questions",
+ "page.mn.threads": "Questions during the call",
  "page.mn.unclear": "Unclear",
  "page.mn.none": "This call has no meeting notes yet: it was held before Pacenote 0.9.5.2. Pacenote can make them from the call's notes and transcript.",
  "page.mn.noneNoNotes": "This call has no notes yet. Pacenote can write its full notes and the meeting notes from the transcript.",

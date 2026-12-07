@@ -7490,6 +7490,32 @@ func meetingRecap0261() {
     expect(!MeetingNotes.markdown(m, lab).contains("What happened"), "0.26.1: no recap without its label")
 }
 
+/// Ask threads B4: "### Questions during the call" (callnotes.with_threads) is read, copied with its label, never without it.
+func meetingThreadsB4() {
+    let notes = """
+    # Notes
+
+    ## Meeting notes
+    ### TL;DR
+    Scope agreed.
+    ### Open questions
+    - [10:30:00] Who signs?
+    ### Questions during the call
+    - [10:41:02] Was Stripe in Phase 2? → Yes, Stripe subscriptions were in Phase 2 (sources: research/phase-2-scope.md)
+    - [10:50:00] Budget left? → not found in the sources
+    ### Unclear
+    - [10:31:00] a noise
+    """
+    guard let m = MeetingNotes.parse(notes) else { expect(false, "B4: threads section read"); return }
+    expect(m.threads.count == 2 && m.threads[0].t == "10:41:02" && m.threads[0].text.hasPrefix("Was Stripe in Phase 2?"), "B4: threads \(m.threads)")
+    expect(m.open.count == 1 && m.unclear.count == 1, "B4: open and unclear unchanged")
+    let lab = MeetingNotes.Labels(title: "", tldr: "Summary", decisions: "D", actions: "A", open: "Open", topics: "T", unclear: "U")
+    let md = MeetingNotes.markdown(m, lab.withThreads("Questions during the call"))
+    expect(md.contains("## Questions during the call\n\n- [10:41] Was Stripe"), "B4: threads in Markdown \(md)")
+    expect(md.range(of: "## Open")!.lowerBound < md.range(of: "## Questions during the call")!.lowerBound, "B4: after the open questions")
+    expect(!MeetingNotes.markdown(m, lab).contains("Questions during the call"), "B4: no threads without their label")
+}
+
 /// Call folders (rules/call_layout.yaml, 19.11): layout, sidecar paths, migration of the real pacenote-sync file set.
 /// Call folders, block B4: the core paths follow the layout, a call moves between projects folder by folder.
 func callFoldersB4() {
@@ -7720,6 +7746,7 @@ notionOAuthINT2()
 modelCatalog0262()
 notionINT3()
 meetingRecap0261()
+meetingThreadsB4()
 callFolders()
 callFoldersB4()
 callSpeakersB2()

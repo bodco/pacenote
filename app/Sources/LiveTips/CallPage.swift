@@ -853,7 +853,13 @@ struct CallPageView: View {
                 ForEach(Array(m.open.enumerated()), id: \.offset) { _, it in timedRow(it) }
             }
         }
-        if lists.isEmpty && items.isEmpty && m.open.isEmpty {
+        if !m.threads.isEmpty {     // ask threads B4: the questions asked in the tips window during the call
+            VStack(alignment: .leading, spacing: 0) {
+                PageSectionHead(title: L("page.mn.threads"), count: "\(m.threads.count)")
+                ForEach(Array(m.threads.enumerated()), id: \.offset) { _, it in timedRow(it) }
+            }
+        }
+        if lists.isEmpty && items.isEmpty && m.open.isEmpty && m.threads.isEmpty {
             Text(L("page.sum.nothingDecided")).font(t.homeText(15)).foregroundStyle(PN.C.text3)
         }
     }
