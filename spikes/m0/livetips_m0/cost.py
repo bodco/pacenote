@@ -5,6 +5,7 @@ Prices in USD per million tokens, from https://platform.claude.com/docs/en/about
 """
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -81,6 +82,7 @@ class BudgetGuard:
         self.monthly_hard = monthly_hard_usd
         self.call_spent = 0.0
         self.warned = False
+        self._lock = threading.Lock()          # ask threads (07.12): parallel searches add at once (one .tmp file)
 
     def _month(self):
         return time.strftime("%Y-%m")
@@ -95,6 +97,10 @@ class BudgetGuard:
         return float(self._ledger().get(self._month(), 0.0))
 
     def add(self, usd: float) -> None:
+        with self._lock:
+            self._add(usd)
+
+    def _add(self, usd: float) -> None:
         self.call_spent += usd or 0.0
         try:                                   # an unreadable ledger stops here rather than being overwritten
             data = json.loads(self.ledger.read_text()) if self.ledger.exists() else {}

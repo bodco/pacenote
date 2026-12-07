@@ -206,6 +206,14 @@ def decision_conflict_card(d: dict, c: dict, t: str, uk: bool) -> dict:
     return {"schema_version": 1, "engine": "app", "kind": "decision_conflict", "level": "info", "t": t, "at": t,
             "src": c.get("t") or t, "who": str(c.get("who") or ""), "gist": gist, "items": [remind] if remind else []}
 
+def threads_path(cfg: dict, out_dir: Path, stem: str) -> Path:
+    """Ask threads: <call>.app.threads.jsonl next to the tips file the window reads (live mode passes tips_out)."""
+    tips = str(cfg.get("tips_out") or "")
+    if tips.endswith(".tips.jsonl"):
+        return Path(tips[:-len(".tips.jsonl")] + ".threads.jsonl")
+    return call_layout.sidecar(out_dir / stem, ".app.threads.jsonl")
+
+
 class JsonlWriter:
     def __init__(self, path: Path):
         self.path = path
@@ -1019,6 +1027,12 @@ class Engine:
         self.futures = []
         self.tips: List[dict] = []
         self._hold_open: set = set()              # PB-176: uids of HELP NOW holding lines no answer has replaced yet
+        # ask threads (spec 07.12): typed questions as threads, their own file and their own pool (not the 2 slots
+        # and the 12 per call of the automatic searches); only the spend limit stops them
+        self.threads: Dict[str, dict] = {}
+        self.thread_futures: list = []
+        self._thread_pool: Optional[ThreadPoolExecutor] = None
+        self.out_threads = JsonlWriter(threads_path(cfg, out_dir, stem))
         self.last_nonred_emit: Optional[float] = None
         self.last_classify_at: Optional[float] = None
         self.classify_busy = False
@@ -3123,6 +3137,264 @@ class Engine:
 
     def _deep_model(self) -> str:
         return self.cfg.get("deep_model_id") or "claude-sonnet-5-5"
+
+    # ---------- ask threads (spec research/spec-pacenote-ask-threads.md, owner 07.12) ----------
+    CLAUDE_FAMILY_IDS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
+
+    def _thread_route(self) -> Tuple[object, str, str, bool]:
+        """(provider, model, route, model_fixed) of a thread's search: the way and model chosen for the preparation
+        (Settings > AI > Preparation) on every way, never the hardcoded deep model. cfg thread_route / thread_model
+        win; no preparation way known: the tips way and model (route "tips")."""
+        ai = self.cfg.get("ai") or {}
+        route = str(self.cfg.get("thread_route") or self._prep_route() or "")
+        prov = None
+        if route:
+            prov = self._prep_provider() if route == self._prep_route() else self._route_provider(route)
+        if not route or prov is None:
+            return self.provider, self.models["tip"], "tips", False
+        model = str(self.cfg.get("thread_model") or "")
+        if not model:
+            if route in ("api", "code"):
+                from .routing import cc_model
+                alias = str((ai.get("claude_models") or {}).get("prep") or "sonnet")
+                model = self.CLAUDE_FAMILY_IDS.get(cc_model(alias), alias)
+            elif route == "openai":
+                from .openai_provider import job_model
+                model = job_model("prep", (ai.get("openai_models") or {}).get("prep"))
+            elif route == "gemini":
+                from .gemini_provider import job_model as gemini_job_model
+                model = gemini_job_model("prep", (ai.get("gemini_models") or {}).get("prep"))
+            elif route == "codex":
+                from .codex_provider import MODEL as CODEX_MODEL
+                model = CODEX_MODEL
+            else:
+                model = self.models["tip"]
+        return prov, model, route, route == "codex"     # the ChatGPT account (Codex) takes no model choice
+
+    def _route_provider(self, route: str):
+        """The provider of a way other than the preparation's (cfg thread_route), built once; None on failure."""
+        cache = self.__dict__.setdefault("_thread_provs", {})
+        if route not in cache:
+            try:
+                from .routing import provider_from_cfg
+                from .secret_store import load_secret
+                ai = dict(self.cfg.get("ai") or {})
+                ai["routes"] = dict(ai.get("routes") or {}, prep=route)
+                cache[route] = provider_from_cfg(dict(self.cfg, ai=ai), lambda n: load_secret(n, self.cfg.get("secrets_file")),
+                                                 job="prep", env_route=False)
+            except Exception:  # noqa: BLE001
+                cache[route] = None
+        return cache[route]
+
+    def _thread_pool_get(self) -> ThreadPoolExecutor:
+        with self.lock:
+            if self._thread_pool is None:
+                self._thread_pool = ThreadPoolExecutor(max_workers=int(self.cfg.get("thread_workers", 12)),
+                                                       thread_name_prefix="thread")
+            return self._thread_pool
+
+    def threads_busy(self) -> bool:
+        return any(not f.done() for f in list(self.thread_futures))
+
+    def thread_state(self, tid: str) -> Optional[dict]:
+        """A thread's current state: status, the one current answer (the final one, else None), the preliminary
+        answer while no final one replaced it, and its steps."""
+        with self.lock:
+            st = self.threads.get(tid)
+            if st is None:
+                return None
+            return {"status": st["status"], "answer": st.get("answer"), "preliminary": st.get("preliminary"),
+                    "steps": [dict(s) for s in st["steps"]]}
+
+    def _thread_event(self, tid: str, sid: str, event: str, **fields) -> None:
+        row = {"schema_version": 1, "engine": "app", "kind": "thread", "thread": tid, "step": sid, "event": event,
+               "at": s_to_hms(self.clock())}
+        row.update({k: v for k, v in fields.items() if v not in ("", [], None)})
+        self.out_threads.write(row)
+
+    def _thread_status(self, tid: str, sid: str, status: str, **fields) -> None:
+        with self.lock:
+            if tid in self.threads:
+                self.threads[tid]["status"] = status
+        self._thread_event(tid, sid, "status", status=status, **fields)
+
+    def on_thread(self, sid: str, text: str, parent: Optional[str] = None) -> None:
+        """A question typed in the Questions tab (inbox kind "thread"). sid: this step's id; parent: the thread it
+        follows up, else it starts its own thread (thread id = sid). The tips feed gets one thin thread_ref row per
+        thread, never an answer card. The tips model's quick answer comes marked preliminary; the search always runs
+        and its final answer replaces it."""
+        usage.log("ask_typed")
+        tid = parent if parent else sid
+        now = self.clock()
+        with self.lock:
+            new = tid not in self.threads
+            st = self.threads.setdefault(tid, {"status": "searching", "steps": [], "answer": None, "preliminary": None})
+            step = {"id": sid, "q": text, "done": threading.Event(), "pre_done": threading.Event()}
+            st["steps"].append(step)
+            st["status"] = "searching"
+        self._thread_event(tid, sid, "status", status="searching", q=text, parent=parent)
+        if new:
+            self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "thread_ref", "thread": tid, "q": text,
+                                 "t": s_to_hms(now), "at": s_to_hms(now), "src": s_to_hms(now)})
+        if self._budget_stops():
+            step["pre_done"].set()
+            step["done"].set()
+            self._thread_status(tid, sid, "limit")
+            return
+        ctx = self._thread_context(tid, sid)
+        pool = self._thread_pool_get()
+        self.thread_futures.append(pool.submit(self._thread_quick, tid, step, text))
+        self.thread_futures.append(pool.submit(self._thread_deep, tid, step, text, ctx))
+
+    def _thread_quick(self, tid: str, step: dict, text: str) -> None:
+        """The tips model's quick answer, shown as preliminary until the search answers (never after it)."""
+        try:
+            with self.lock:
+                last = self.history[-1] if self.history else None
+            line = last or Line(-1, s_to_hms(self.clock()), "them", "", None, "en", "")
+            c = self._call("tip", line, self._ask_event(text))
+            obj = first_json(c.text) if not c.error else None
+            if not obj or obj.get("skip") or not str(obj.get("gist") or "").strip():
+                return
+            self._helper_lang(obj, True, q=text, items=True)
+            with self.lock:
+                if step["done"].is_set():
+                    return                    # the final answer is already there: a late quick answer is dropped
+                pre = {"gist": str(obj.get("gist") or ""), "phrase": str(obj.get("phrase") or ""),
+                       "items": list(obj.get("items") or [])[:4], "model": c.model}
+                step["preliminary"] = pre
+                self.threads[tid]["preliminary"] = pre
+                self._thread_event(tid, step["id"], "preliminary", preliminary=True, **pre)
+        except Exception as e:  # noqa: BLE001  the search still answers
+            self.out_llm.write({"at": s_to_hms(self.clock()), "role": "thread_quick_error", "error": type(e).__name__})
+        finally:
+            step["pre_done"].set()
+
+    def _thread_deep(self, tid: str, step: dict, text: str, ctx: dict) -> None:
+        from . import deep
+        t0 = self.clock()
+        res: dict = {}
+        prov, model, route, fixed = self.provider, self.models["tip"], "tips", False
+        try:
+            prov, model, route, fixed = self._thread_route()
+            # the quick answer usually comes first: the search waits a little for it, so it can say what changed
+            step["pre_done"].wait(float(self.cfg.get("thread_preliminary_wait_s", 8.0)))
+            pre = step.get("preliminary")
+            if pre:
+                ctx = dict(ctx, preliminary=pre["gist"])
+            res = None
+            if not self._thread_files().available():
+                # owner 07.12: the server is the source of truth and its files are not reachable: say so, never
+                # answer from this Mac's copies instead
+                res = {"answered": False, "error": "server_sources_unavailable"}
+            else:
+                # B3: the agentic search (tools over the folders, the registers, the web) on the preparation's way;
+                # a way with no tool loop, or a loop that failed (not the spend limit), falls back to the passages
+                from . import thread_agent
+                res = thread_agent.search(self, prov, model, route, text, ctx, self._lang_spec())
+                if res is not None and res.get("error") and res.get("error") != "limit":
+                    spent = float(res.get("cost_usd") or 0.0)
+                    self.out_llm.write({"at": s_to_hms(self.clock()), "role": "thread_agent_failed", "q": text[:200],
+                                        "route": route, "model": model, "error": res.get("error"), "cost_usd": spent})
+                    billed = float(res.get("billed_usd") or 0.0)
+                    res = dict(deep.thread_lookup(prov, model, text, ctx, self._lang_spec(), self._deep_snippets(text)) or {})
+                    res["cost_usd"] = float(res.get("cost_usd") or 0.0) + spent
+                    res["billed_usd"] = billed
+                elif res is None:
+                    res = deep.thread_lookup(prov, model, text, ctx, self._lang_spec(), self._deep_snippets(text)) or {}
+        except Exception as e:  # noqa: BLE001
+            res = {"error": type(e).__name__}
+        # the agent's loop bills each turn as it ends (thread_agent.run, billed_usd); only the rest is added here
+        rest = round(float(res.get("cost_usd") or 0.0) - float(res.get("billed_usd") or 0.0), 6)
+        if self.budget and rest > 0:
+            try:
+                self.budget.add(rest)
+            except OSError:               # an unwritable ledger never takes the PM's answer away
+                pass
+        done = self.clock()
+        self.out_llm.write({"at": s_to_hms(done), "role": "thread_lookup", "q": text[:200], "secs": round(done - t0, 1),
+                            "route": route, "model": model, "answered": res.get("answered"), "error": res.get("error"),
+                            "cost_usd": res.get("cost_usd"), "tool_calls": res.get("tool_calls"),
+                            "web_queries": res.get("web_queries")})
+        sid = step["id"]
+        clarify = [str(x) for x in (res.get("clarify") or []) if str(x).strip()][:3]
+        with self.lock:
+            step["done"].set()
+            st = self.threads[tid]
+            pre = step.get("preliminary")
+            if res.get("error") == "limit" and not res.get("answered"):
+                # the app's spend limit stopped the search midway: the PM sees the limit, not "not found"
+                st["status"] = "limit"
+                self._thread_event(tid, sid, "status", status="limit", route=route, model=model)
+                return
+            if clarify and not res.get("answered"):
+                st["status"] = "clarify"
+                self._thread_event(tid, sid, "clarify", options=clarify, route=route, model=model)
+                self._thread_event(tid, sid, "status", status="clarify")
+                return
+            ans = {k: res.get(k) for k in ("short", "say", "details", "facts", "sources") if res.get(k)}
+            ans["answered"] = res.get("answered") is True
+            fin = dict(ans, route=route, model=model, model_fixed=fixed or None, error=res.get("error"))
+            if ans["answered"]:
+                fin["replaces"] = "preliminary" if pre else None
+                if pre and res.get("contradicts_preliminary") is True and ans.get("short"):
+                    fin["changed"] = {"was": pre["gist"], "now": ans["short"]}
+                st["preliminary"] = None
+            step["answer"] = ans
+            st["answer"] = ans
+            st["status"] = "found" if ans["answered"] else "not_found"
+            self._thread_event(tid, sid, "final", **fin)
+            self._thread_event(tid, sid, "status", status=st["status"])
+
+    def _thread_files(self):
+        """B3: the files a thread may read: this Mac's project folder and added folders (client scope applied), or
+        the server's project files when Settings make the server the source of truth (cfg sources_of_truth)."""
+        from . import thread_files
+        return thread_files.files_for(self.cfg, self._search_roots(), self._client_scope())
+
+    def _thread_context(self, tid: str, sid: str) -> dict:
+        """The last minutes of the call (cfg thread_context_s, 5 min), the brief, the Meeting Sheet, the agenda and
+        the thread's earlier steps. Everything goes to the model as data inside tags (deep.thread_lookup)."""
+        from .transcript import hms_to_s
+        win = float(self.cfg.get("thread_context_s", 300))
+        now = self.clock() % 86400
+        with self.lock:
+            hist = list(self.history)
+            st = self.threads.get(tid) or {"steps": []}
+            earlier = [{"q": s["q"], "answer": (s.get("answer") or {}).get("short")
+                        or (s.get("preliminary") or {}).get("gist") or ""}
+                       for s in st["steps"] if s["id"] != sid]
+        lines = []
+        for h in hist:
+            try:
+                age = (now - hms_to_s(h.t)) % 86400
+            except (ValueError, AttributeError):
+                continue
+            if age <= win:
+                lines.append("{}: {}".format(h.speaker, h.text))
+        return {"transcript": lines[-80:], "brief": self._thread_brief(), "sheet": self._thread_sheet(),
+                "agenda": self._thread_agenda(), "thread": earlier}
+
+    def _thread_brief(self) -> str:
+        p = getattr(self.prompt, "_brief_path", None)
+        try:
+            return Path(str(p)).read_text(encoding="utf-8")[:20000] if p and Path(str(p)).is_file() else ""
+        except OSError:
+            return ""
+
+    def _thread_sheet(self) -> str:
+        sheet = self._sheet()
+        if not sheet:
+            return ""
+        try:
+            from .sheet.derive import render_md
+            return render_md(sheet)[:12000]
+        except Exception:  # noqa: BLE001
+            return json.dumps(sheet, ensure_ascii=False)[:12000]
+
+    def _thread_agenda(self) -> List[str]:
+        with self.lock:
+            return list(getattr(self, "agenda_full", None) or [t for t, _ in self.agenda_items])
 
     def _economy(self) -> bool:
         """0.9.6 Б1: economy mode (the state/economy file, switched by hand, read on every question)."""

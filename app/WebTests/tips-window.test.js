@@ -282,6 +282,93 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await b.evaluate(`document.querySelector('[data-act=card-transcript]').click(); true`); await sleep(100);
       assert.ok((await b.evaluate(`window.__posts.map((m) => m.action)`)).includes('expand'));
     });
+
+    // ---------- ask threads, B2 (spec 07.12): the Questions tab ----------
+    const TH = `(() => { const T = (o) => Object.assign({ schema_version: 1, engine: 'app', kind: 'thread', at: '10:40:00' }, o); return [
+      T({ thread: 'q1', step: 'q1', event: 'status', status: 'searching', q: 'Was Stripe in Phase 2?' }),
+      T({ thread: 'q1', step: 'q1', event: 'preliminary', preliminary: true, gist: 'No, Stripe was not in Phase 2' }),
+      T({ thread: 'q1', step: 'q1', event: 'final', answered: true, short: 'Yes, Stripe subscriptions were in Phase 2', say: 'Yes, Stripe subscriptions were part of Phase 2.',
+        details: 'Phase 2 covered subscriptions.\\n\\nThe price sync moved to Phase 3.', facts: [{ text: 'Stripe subscriptions in Phase 2', date: '2026-10-02', owner: 'Mike' }],
+        sources: [{ ref: 'research/phase-2-scope.md', quote: 'Stripe subscriptions: in scope' }], route: 'api', model: 'claude-opus-5-5',
+        replaces: 'preliminary', changed: { was: 'No, Stripe was not in Phase 2', now: 'Yes, Stripe subscriptions were in Phase 2' } }),
+      T({ thread: 'q1', step: 'q1', event: 'status', status: 'found' }),
+      T({ thread: 'q2', step: 'q2', event: 'status', status: 'searching', q: 'Budget left?' }),
+      T({ thread: 'q2', step: 'q2', event: 'preliminary', preliminary: true, gist: 'About 40 hours' }),
+      T({ thread: 'q2', step: 'q2', event: 'final', answered: false, short: 'Nothing on the budget in the folders', route: 'codex', model: 'codex/default', model_fixed: true }),
+      T({ thread: 'q2', step: 'q2', event: 'status', status: 'not_found' }),
+      T({ thread: 'q3', step: 'q3', event: 'status', status: 'searching', q: 'the price?' }),
+      T({ thread: 'q3', step: 'q3', event: 'clarify', options: ['Phase 2 price', 'Pilot price'] }),
+      T({ thread: 'q3', step: 'q3', event: 'status', status: 'clarify' })]; })()`;
+    const qTab = `document.querySelector('#pane .tab[data-tab="questions"]')`;
+    const openThread = async (id) => {
+      await b.evaluate(`${qTab}.click(); true`); await sleep(120);
+      await b.evaluate(`document.querySelector('#pane [data-act="thread-open"][data-thread="${id}"]').click(); true`); await sleep(120);
+    };
+    await open(b, 1100);
+    await test('threads: a typed question posts a thread with its own id, never the old ask, and the field is free again', async () => {
+      await b.evaluate(`document.getElementById('askInput').value = 'Was Stripe in Phase 2?'; document.getElementById('ask').requestSubmit(); true`); await sleep(120);
+      const posts = await b.evaluate(`window.__posts`);
+      assert.ok(!posts.some((m) => m.action === 'ask'), 'no old ask');
+      const th = posts.filter((m) => m.action === 'thread');
+      assert.strictEqual(th.length, 1); assert.strictEqual(th[0].text, 'Was Stripe in Phase 2?');
+      assert.ok(typeof th[0].id === 'string' && th[0].id.length >= 4, 'own id: ' + th[0].id); assert.ok(!th[0].parent);
+      assert.strictEqual(await b.evaluate(`document.getElementById('askInput').value`), '');
+    });
+    await test('threads: the Questions tab sits with Transcript, On me and Brief, with the count of threads at work', async () => {
+      await b.evaluate(`window.addThreadEvents(${TH}); true`); await sleep(150);
+      assert.ok(await b.evaluate(`!!${qTab}`), 'Questions tab');
+      assert.ok(/Questions · 1/.test(await b.evaluate(`${qTab}.textContent`)), 'one thread at work (clarify)');
+      assert.ok(await b.evaluate(`!!${qTab}.querySelector('.newdot')`), 'a new answer marks the closed tab');
+    });
+    await test('threads: one sub-tab per thread with its status; opening the tab clears the mark', async () => {
+      await b.evaluate(`${qTab}.click(); true`); await sleep(120);
+      const subs = await b.evaluate(`Array.from(document.querySelectorAll('#pane [data-act="thread-open"]')).map((x) => x.dataset.thread + ':' + x.dataset.status)`);
+      assert.deepStrictEqual(subs.sort(), ['q1:found', 'q2:not_found', 'q3:clarify']);
+      assert.ok(!(await b.evaluate(`!!${qTab}.querySelector('.newdot')`)), 'the mark is gone');
+    });
+    await test('threads: the final answer shows short, say, details, facts and sources, and what changed', async () => {
+      await openThread('q1');
+      const body = await b.evaluate(`document.querySelector('#pane .thread').innerText`);
+      for (const x of ['Yes, Stripe subscriptions were in Phase 2', 'Yes, Stripe subscriptions were part of Phase 2.', 'The price sync moved to Phase 3.',
+        'Stripe subscriptions in Phase 2', 'Mike', 'research/phase-2-scope.md', 'Stripe subscriptions: in scope']) assert.ok(body.includes(x), 'shows: ' + x);
+      assert.strictEqual(await b.evaluate(`document.querySelectorAll('#pane .thread .details p').length`), 2, 'details as paragraphs');
+      const ch = await b.evaluate(`(document.querySelector('#pane .thread .changed') || {}).innerText || ''`);
+      assert.ok(ch.includes('No, Stripe was not in Phase 2') && ch.includes('Yes, Stripe subscriptions were in Phase 2'), 'changed: ' + ch);
+      assert.ok(!(await b.evaluate(`!!document.querySelector('#pane .thread .prelim')`)), 'no preliminary next to the final answer');
+    });
+    await test('threads: a click on a source asks the app to open it', async () => {
+      await b.evaluate(`window.__posts = []; document.querySelector('#pane .thread [data-act="open-source"]').click(); true`); await sleep(80);
+      assert.deepStrictEqual((await b.evaluate(`window.__posts`)).map((m) => [m.action, m.ref]), [['open-source', 'research/phase-2-scope.md']]);
+    });
+    await test('threads: a follow-up in the thread posts a step with the thread as parent', async () => {
+      await b.evaluate(`window.__posts = []; document.getElementById('thInput').value = 'and the price sync?'; document.getElementById('thForm').requestSubmit(); true`); await sleep(80);
+      const th = (await b.evaluate(`window.__posts`)).filter((m) => m.action === 'thread');
+      assert.strictEqual(th.length, 1); assert.strictEqual(th[0].parent, 'q1'); assert.strictEqual(th[0].text, 'and the price sync?');
+      assert.ok(th[0].id && th[0].id !== 'q1');
+    });
+    await test('threads: nothing found keeps the preliminary marked, and Codex says its model is fixed', async () => {
+      await openThread('q2');
+      assert.ok(/About 40 hours/.test(await b.evaluate(`(document.querySelector('#pane .thread .prelim') || {}).innerText || ''`)), 'preliminary shown, marked');
+      assert.ok(await b.evaluate(`!!document.querySelector('#pane .thread .modelfixed')`), 'model fixed note');
+    });
+    await test('threads: a question too vague to search offers its readings as buttons that ask again in the thread', async () => {
+      await openThread('q3');
+      await b.evaluate(`window.__posts = []; document.querySelector('#pane .thread [data-act="thread-clarify"]').click(); true`); await sleep(80);
+      const th = (await b.evaluate(`window.__posts`)).filter((m) => m.action === 'thread');
+      assert.strictEqual(th.length, 1); assert.strictEqual(th[0].parent, 'q3'); assert.strictEqual(th[0].text, 'Phase 2 price');
+    });
+    await test('threads: the thin row in the feed opens its thread', async () => {
+      await b.evaluate(`window.addItems([{ kind: 'thread_ref', thread: 'q2', q: 'Budget left?', t: '10:40:00', at: '10:40:00' }]); document.querySelector('#pane .tab[data-tab="transcript"]').click(); true`); await sleep(150);
+      await b.evaluate(`document.querySelector('[data-act="open-thread"][data-thread="q2"]').click(); true`); await sleep(150);
+      assert.strictEqual(await b.evaluate(`document.querySelector('#pane .tab[aria-selected="true"]').dataset.tab`), 'questions');
+      assert.strictEqual(await b.evaluate(`document.querySelector('#pane .thread').dataset.thread`), 'q2');
+    });
+    await test('threads: Ukrainian labels and no script errors', async () => {
+      await b.evaluate(`LiveTips.setLang('uk'); true`); await sleep(120);
+      assert.ok(/Питання/.test(await b.evaluate(`${qTab}.textContent`)));
+      await b.evaluate(`LiveTips.setLang('en'); true`);
+      assert.deepStrictEqual(jsErrors(b, await b.evaluate(SNAPSHOT)), []);
+    });
   } finally {
     try { b.ws.close(); } catch (e) {}
     br.proc.kill('SIGKILL');

@@ -266,6 +266,21 @@
         });
         return true;
       }
+      case 'thread_ref': {
+        // ask threads (spec 07.12): the answer to a typed question lives in the Questions tab; the feed gets one thin,
+        // quiet row that opens it (never the hero, never an answer card)
+        const q = clean(it.q || '');
+        if (!it.thread || !q) return false;
+        const id = 'thr:' + it.thread;
+        if (this.byId[id]) return false;
+        this.put({
+          id, kind: 'threadref', thread: String(it.thread), who: '', question: q, say: '', key: q, line: '', qline: '', sayIsKey: false,
+          why: '', detail: '', source: '', meta: '', unverified: false, items: [], fulls: [], at: hmsToMs(it.at || it.t, this.now()),
+          state: 'active', pinned: false, partial: false, late: false, updated: false, card: '', t: it.t || '', trigger: '', topic: '',
+          level: '', quiet: true, raw: { kind: 'thread_ref', gist: '', why: '', phrase: '', items: [] }
+        });
+        return true;
+      }
       case 'question': return false;                      // heard-question lines are not shown (2026-10-26 review)
       case 'ask': return false;                           // echoes of what the PM typed: the field already shows it
       case 'consent': return false;                       // 0.13.0: the consent record of the call, for the call page only
@@ -792,8 +807,47 @@
       verbatim: (this.verbatim || []).map((v) => Object.assign({}, v)),
       steps,
       deckMeta: { talkMin: this.slides && +this.slides.talk_min || 0, qaMin: this.slides && +this.slides.qa_min || 0 },
-      toast: this.toast || null
+      toast: this.toast || null,
+      threads: this.threadList(), threadsOpen: this.threadList().filter((th) => THREAD_WORK.includes(th.status)).length
     };
+  };
+
+  // ---------- ask threads (spec 07.12): the engine's <call>.app.threads.jsonl events, one thread per typed question ----------
+  const THREAD_WORK = ['searching', 'clarify'];
+  Feed.prototype.addThreadEvents = function (events) {
+    this.threadMap = this.threadMap || {};
+    this.threadSeq = this.threadSeq || 0;
+    for (const ev of events || []) {
+      if (!ev || ev.kind !== 'thread' || !ev.thread) continue;
+      const tid = String(ev.thread), sid = String(ev.step || ev.thread);
+      let th = this.threadMap[tid];
+      if (!th) th = this.threadMap[tid] = { id: tid, q: '', status: 'searching', steps: [], seq: ++this.threadSeq, finalAt: 0 };
+      let st = th.steps.find((x) => x.id === sid);
+      if (!st) { st = { id: sid, q: '', parent: ev.parent || null, preliminary: null, answer: null, clarify: null, changed: null }; th.steps.push(st); }
+      if (ev.q) { st.q = String(ev.q); if (!th.q) th.q = st.q; }
+      if (ev.event === 'status' && ev.status) th.status = String(ev.status);
+      else if (ev.event === 'preliminary') {
+        if (st.answer && st.answer.answered) continue;          // a late quick answer never goes back over the final one
+        st.preliminary = { gist: String(ev.gist || ''), phrase: String(ev.phrase || ''), items: Array.isArray(ev.items) ? ev.items.map(String) : [], model: ev.model || '' };
+      } else if (ev.event === 'final') {
+        st.answer = { answered: ev.answered === true, short: String(ev.short || ''), say: String(ev.say || ''), details: String(ev.details || ''),
+          facts: Array.isArray(ev.facts) ? ev.facts.map((f) => (f && typeof f === 'object') ? { text: String(f.text || ''), date: String(f.date || ''), owner: String(f.owner || '') } : { text: String(f), date: '', owner: '' }) : [],
+          sources: Array.isArray(ev.sources) ? ev.sources.filter((x) => x && x.ref).map((x) => ({ ref: String(x.ref), quote: String(x.quote || '') })) : [],
+          route: ev.route || '', model: ev.model || '', modelFixed: ev.model_fixed === true, error: ev.error || '' };
+        if (st.answer.answered) st.preliminary = null;
+        st.changed = ev.changed && ev.changed.was ? { was: String(ev.changed.was), now: String(ev.changed.now || '') } : null;
+        st.clarify = null;
+        th.finalAt = this.now();
+      } else if (ev.event === 'clarify') {
+        st.clarify = Array.isArray(ev.options) ? ev.options.map(String).filter(Boolean) : [];
+        th.finalAt = this.now();
+      }
+    }
+    this.emit();
+  };
+  Feed.prototype.threadList = function () {
+    return Object.values(this.threadMap || {}).sort((a, b) => b.seq - a.seq)
+      .map((th) => Object.assign({}, th, { steps: th.steps.map((x) => Object.assign({}, x)) }));
   };
 
   Feed.prototype.emit = function () { if (this.setState) this.setState(this.state()); };

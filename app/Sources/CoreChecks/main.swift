@@ -6854,6 +6854,42 @@ func updatePromptR() {
     expect(!show("0.23.1", other: true), "up: not over another first-run window")
 }
 
+// MARK: 2026-12-07 ask threads B2: the window's thread line for the engine inbox, and a source the PM clicked
+func threadWindowChecks() {
+    let a = ThreadInbox.line(id: "q1", text: "Was Stripe in Phase 2?", parent: nil, t: "10:00:01")
+    let d = (try? JSONSerialization.jsonObject(with: Data(a.utf8))) as? [String: Any] ?? [:]
+    expect(d["kind"] as? String == "thread" && d["id"] as? String == "q1" && d["text"] as? String == "Was Stripe in Phase 2?"
+           && d["t"] as? String == "10:00:01" && d["parent"] == nil, "threads b2: a new thread line")
+    let f = ThreadInbox.line(id: "q2", text: "and the price?", parent: "q1", t: "10:00:05")
+    expect(((try? JSONSerialization.jsonObject(with: Data(f.utf8))) as? [String: Any])?["parent"] as? String == "q1", "threads b2: a follow-up names its thread")
+    expect(!a.contains("\n"), "threads b2: one line")
+    expect(ThreadInbox.threadsFile(forTips: "/w/c/.work/x.app.tips.jsonl") == "/w/c/.work/x.app.threads.jsonl"
+           && ThreadInbox.threadsFile(forTips: "/w/x.json") == "", "threads b2: the threads file next to the tips file")
+    expect(ThreadInbox.line(id: "", text: "x", parent: nil, t: "10:00:00").isEmpty && ThreadInbox.line(id: "q", text: "  ", parent: nil, t: "10:00:00").isEmpty,
+           "threads b2: no id or no text, no line")
+
+    let roots = ["/w/Northpoint", "/w/Extra"]
+    let have: Set<String> = ["/w/Northpoint/research/phase-2.md", "/w/Extra/notes.md", "/w/Northpoint/live/a b.md"]
+    let ex: (String) -> Bool = { have.contains($0) }
+    expect(ThreadSource.resolve("research/phase-2.md", roots: roots, exists: ex) == .file("/w/Northpoint/research/phase-2.md"), "threads b2: a relative file in the project")
+    expect(ThreadSource.resolve("notes.md", roots: roots, exists: ex) == .file("/w/Extra/notes.md"), "threads b2: a file in an added folder")
+    expect(ThreadSource.resolve("/w/Northpoint/live/a b.md", roots: roots, exists: ex) == .file("/w/Northpoint/live/a b.md"), "threads b2: an absolute path inside the project")
+    expect(ThreadSource.resolve("../../etc/passwd", roots: roots, exists: { _ in true }) == nil, "threads b2: never outside the project folders")
+    expect(ThreadSource.resolve("/etc/passwd", roots: roots, exists: { _ in true }) == nil, "threads b2: no absolute path outside")
+    expect(ThreadSource.resolve("/w/Northpoint2/x.md", roots: roots, exists: { _ in true }) == nil, "threads b2: a sibling folder with the same prefix is outside")
+    expect(ThreadSource.resolve("missing.md", roots: roots, exists: ex) == nil, "threads b2: a file that is not there")
+    expect(ThreadSource.resolve("https://www.notion.so/Phase-2-abc", roots: roots, exists: ex) == .web("https://www.notion.so/Phase-2-abc"), "threads b2: a web page")
+    expect(ThreadSource.resolve("javascript:alert(1)", roots: roots, exists: { _ in true }) == nil
+           && ThreadSource.resolve("file:///etc/passwd", roots: roots, exists: { _ in true }) == nil, "threads b2: no other schemes")
+}
+
+// MARK: 2026-12-07 ask threads: the Claude model of the preparation reaches the engine
+func threadModelChecks() {
+    expect(ThreadModel.claudeModels(prepModel: "opus") == ["prep": "opus"], "threads: the saved prep model goes to the engine")
+    expect(ThreadModel.claudePrep("haiku") == "haiku" && ThreadModel.claudePrep("claude-opus-5-5") == "opus", "threads: a family or a model id")
+    expect(ThreadModel.claudePrep(nil) == "sonnet" && ThreadModel.claudePrep("gemma4:26b") == "sonnet", "threads: no Claude choice reads as sonnet, the prep default")
+}
+
 // MARK: 2026-11-18 (0.24.1, F3): the AI of every job follows what is connected
 func aiDefaultsF3() {
     var r = AppConfig.AIRoutes()          // prep code, tips api, after code (the old defaults)
@@ -7043,6 +7079,8 @@ func hotfixF1() {
 }
 
 aiDefaultsF3()
+threadModelChecks()
+threadWindowChecks()
 
 /// PB-96: the Claude account stays usable after signing in again; the out line ends at its next check; a launch does
 /// not move the jobs away from an account and back before its sign-in check answers.

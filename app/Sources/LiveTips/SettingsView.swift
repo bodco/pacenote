@@ -1226,6 +1226,15 @@ struct SettingsView: View {
                     }
                 }
             } header: { Text(L("ai.salesWeb.header")).settingsAnchor("ai.salesWeb") }
+            // ask threads B3 (07.12): the search of a typed question may look on the web, on by default
+            Section {
+                Toggle(isOn: $model.config.threadWeb) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("ai.threadWeb"))
+                        Text(L("ai.threadWeb.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } header: { Text(L("ai.threadWeb.header")).settingsAnchor("ai.threadWeb") }
             CallAgentSection(model: model)
             PrepAgentSection(model: model)   // 0.9.6 Б3: the research preparation (beta)
             }
