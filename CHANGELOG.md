@@ -3,7 +3,7 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
-## Unreleased
+## 0.30.0 (2026-12-07)
 
 - **Questions tab: a question you type gets a thread of its own (PB-179).** A question typed next to HELP NOW or in the
   compact card no longer lands in the tip feed between fifteen other cards. It opens a thread in the new **Questions**
