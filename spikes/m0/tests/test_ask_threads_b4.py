@@ -135,3 +135,95 @@ def test_swift_reads_and_shows_the_section():
     for lang in ("en", "uk"):
         d = json.loads((APP / f"app/Resources/i18n/{lang}.json").read_text(encoding="utf-8"))
         assert d.get("page.mn.threads"), lang
+
+
+# ---------------------------------------------------------------- PB-179 r5: B4 against the team fix rounds (r1-r4)
+
+def test_a_search_that_broke_is_not_written_as_not_found(tmp_path):
+    """r3/r4: the engine writes a final with answered=false and an error, then status failed; the notes must not
+    read it as "the project has no answer"."""
+    ev = [E(thread="q4", step="q4", event="status", status="searching", q="Who approved the budget?", at="11:00:00"),
+          E(thread="q4", step="q4", event="preliminary", preliminary=True, gist="Mike did", at="11:00:02"),
+          E(thread="q4", step="q4", event="final", answered=False, error="TimeoutError", at="11:00:30"),
+          E(thread="q4", step="q4", event="status", status="failed", at="11:00:30"),
+          E(thread="q5", step="q5", event="status", status="searching", q="Server copy?", at="11:01:00"),
+          E(thread="q5", step="q5", event="final", answered=False, error="server_sources_unavailable", at="11:01:01"),
+          E(thread="q5", step="q5", event="status", status="failed", at="11:01:01")]
+    en = callnotes.thread_items(call(tmp_path, ev), "en")
+    assert len(en) == 2
+    for x in en:
+        assert "search failed" in x and "not found" not in x, x
+    assert "Mike did" not in en[0], "the unchecked preliminary answer never goes into the notes"
+    uk = callnotes.thread_items(call(tmp_path / "u", ev), "uk")
+    assert all("пошук не вдався" in x and "не знайдено" not in x for x in uk), uk
+
+
+def test_the_spend_limit_is_written_as_the_limit_not_as_not_found(tmp_path):
+    """r1: the limit before the search (on_thread) and in the middle of it (_thread_deep) is status limit, no final."""
+    ev = [E(thread="q6", step="q6", event="status", status="searching", q="Pilot dates?", at="11:02:00"),
+          E(thread="q6", step="q6", event="status", status="limit", at="11:02:00"),
+          E(thread="q7", step="q7", event="status", status="searching", q="Contract owner?", at="11:03:00"),
+          E(thread="q7", step="q7", event="status", status="limit", route="prep", model="m", at="11:03:20")]
+    en = callnotes.thread_items(call(tmp_path, ev), "en")
+    assert len(en) == 2 and all("spend limit" in x and "not found" not in x for x in en), en
+    uk = callnotes.thread_items(call(tmp_path / "u", ev), "uk")
+    assert all("ліміт витрат" in x for x in uk), uk
+
+
+def _scoped_call(tmp_path, sources):
+    """A project with two clients' folders (Acme is this call's client, Globex the other one) and a Meeting Sheet
+    that keeps the scope, as the preparation writes it."""
+    root = tmp_path / "proj"
+    for d in ("clients/acme", "clients/globex"):
+        (root / d).mkdir(parents=True)
+    ev = [E(thread="q8", step="q8", event="status", status="searching", q="Rollout date?", at="11:05:00"),
+          E(thread="q8", step="q8", event="final", answered=True, short="May 4", sources=sources, at="11:05:20")]
+    md = call(tmp_path, ev)
+    scope = {"client": "acme", "others": ["globex"], "root": str(root),
+             "folders": {"acme": ["clients/acme"], "globex": ["clients/globex"]}, "why": "test"}
+    # <project>/live/<base>.sheet.json, the preparation's sheet for the call (the window reads the .app.md copy)
+    (md.parent / "2026-12-07-1040-weekly.sheet.json").write_text(
+        json.dumps({"schema": "pacenote.sheet/1", "id": "s1", "client_scope": scope}), encoding="utf-8")
+    return md, root
+
+
+def test_sources_in_the_notes_hide_secrets_private_keys_and_hidden_files(tmp_path):
+    """r3/r4: what the search may never read never shows as a source in the notes, Copy/Export or Notion either."""
+    srcs = [{"ref": r} for r in ("research/key-decisions.md", "id_rsa", "deploy/server.pem", "certs/client.p12",
+                                 "Secrets/notes.md", "SECRETS/plan.md", ".env", "docs/api_token.txt",
+                                 "node_modules/x/readme.md", "https://example.com/rollout",
+                                 "deploy/prod.pem:12", "keys/id_ed25519:3", "certs/web.key#L4")]
+    md, _ = _scoped_call(tmp_path, srcs)
+    line = callnotes.thread_items(md, "en")[0]
+    assert "May 4" in line
+    assert "research/key-decisions.md" in line and "https://example.com/rollout" in line
+    for bad in ("id_rsa", "server.pem", "client.p12", "Secrets/", "SECRETS/", ".env", "api_token", "node_modules",
+                "prod.pem", "id_ed25519", "web.key"):
+        assert bad not in line, (bad, line)
+
+
+def test_sources_hidden_without_a_sheet_and_by_the_projects_ignore_file(tmp_path):
+    """No Meeting Sheet (no scope known): the name rules still hide a key; .livetipsignore hides what it names."""
+    ev = [E(thread="q9", step="q9", event="status", status="searching", q="Launch plan?", at="11:06:00"),
+          E(thread="q9", step="q9", event="final", answered=True, short="June 1",
+            sources=[{"ref": "id_rsa"}, {"ref": "research/plan.md"}, {"ref": "private/x.md"}], at="11:06:20")]
+    md = call(tmp_path, ev)
+    (tmp_path / "proj" / ".livetipsignore").write_text("private/\n", encoding="utf-8")
+    line = callnotes.thread_items(md, "en")[0]
+    assert "research/plan.md" in line and "id_rsa" not in line and "private/x.md" not in line, line
+
+
+def test_sources_in_the_notes_keep_the_client_boundary(tmp_path):
+    """PB-70: another client's file never shows as a source in this call's notes (relative or absolute ref)."""
+    other = tmp_path / "proj" / "clients" / "globex" / "x.md"
+    md, _ = _scoped_call(tmp_path, [{"ref": "clients/acme/plan.md"}, {"ref": "clients/globex/plan.md"},
+                                    {"ref": str(other)}])
+    line = callnotes.thread_items(md, "en")[0]
+    assert "clients/acme/plan.md" in line
+    assert "globex" not in line, line
+
+
+def test_an_answer_whose_sources_are_all_hidden_keeps_the_answer_without_a_sources_bracket(tmp_path):
+    md, _ = _scoped_call(tmp_path, [{"ref": "id_rsa"}, {"ref": "clients/globex/plan.md"}])
+    line = callnotes.thread_items(md, "en")[0]
+    assert line.endswith("May 4") and "sources" not in line, line

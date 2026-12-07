@@ -253,6 +253,47 @@ class LocalFiles:
         return _clip("\n".join(out)) if out else "(no matches)"
 
 
+_URL = re.compile(r"^https?://", re.I)
+
+
+def ref_shown(ref: str, scope: Optional[dict] = None, root: Optional[str] = None) -> bool:
+    """A source a thread answer names (a path or a URL, as the model wrote it) may be shown in the call's notes, Copy,
+    Export and Notion page only when the search itself could read it (PB-179 r5): a web URL, or a path with no hidden or
+    skipped folder (Secrets/, node_modules/, ...), no hidden file, no secret, private key or certificate name, not in
+    the project's .livetipsignore and not another client's (PB-70). By name only: the file need not exist."""
+    r = str(ref or "").strip()
+    if not r or "\x00" in r:
+        return False
+    if _URL.match(r):
+        return True
+    base = (scope or {}).get("root") or root
+    p = r.replace("\\", "/")
+    absolute = p.startswith(("/", "~")) or re.match(r"^[A-Za-z]:/", p) is not None
+    full = os.path.expanduser(p) if absolute else (os.path.join(base, p) if base else p)
+    rel = p
+    if absolute and root:
+        try:
+            rr = os.path.relpath(os.path.realpath(full), os.path.realpath(os.path.expanduser(root)))
+            if not rr.startswith(".."):
+                rel = rr.replace("\\", "/")
+        except ValueError:
+            pass
+    parts = tuple(x for x in rel.split("/") if x not in ("", "."))
+    if not parts:
+        return False
+    # the name as written and without a line locator ("server.pem:12", "web.key#L4", "id_rsa (line 3)")
+    bare = re.split(r"[:#( ]", parts[-1], maxsplit=1)[0]
+    if any(n.startswith(".") or SECRET_NAME.search(n) for n in (parts[-1], bare)):
+        return False
+    if any(_skip_dir(d) for d in parts[:-1] if d != "~"):
+        return False
+    if root and (not absolute or rel != p):          # a path inside the project: its .livetipsignore too
+        ignore = _load_ignore(Path(os.path.expanduser(root)))
+        if any(_ignored(parts[:i], i < len(parts), ignore) for i in range(1, len(parts) + 1)):
+            return False
+    return client_scope.side(scope, full) != "other"
+
+
 class ServerFiles:
     """The server's files of the project (owner 07.12: when the server is the source of truth). Same contract as
     LocalFiles; not built yet, so every call says so and the thread reports it instead of reading stale local files."""

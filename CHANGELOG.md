@@ -3,6 +3,16 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **The questions you asked during the call are in its notes (PB-179).** The meeting notes get a section "Questions
+  during the call": every question you typed in the Questions tab, with its time, the final answer of the search and
+  its sources. A question the search could not answer says why: not found in the sources, needs a detail (with the
+  options), the search failed, the spend limit stopped it, or no answer before the call ended. The quick preliminary
+  answer never goes in. Sources the search may not read (secrets, private keys, hidden folders, another client's
+  files) are never listed. The section is on the call page, in Copy and Export and on the Notion page; it is written
+  from the call's own question log with no AI call. "On me" does not change.
+
 ## 0.29.0 (2026-12-07)
 
 - **A second Prepare of an unchanged call no longer builds the sheet again (PB-174).** A tester's call was prepared

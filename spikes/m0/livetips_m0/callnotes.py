@@ -24,7 +24,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import call_language, call_layout, prompt_additions as PA
+from . import call_language, call_layout, prompt_additions as PA, thread_files
 from .transcript import hms_to_s, muted_spans
 from typing import Dict, List, Optional
 
@@ -558,10 +558,31 @@ def with_muted(section: str, items: List[str]) -> str:
 THREADS_HEAD = "### Questions during the call"
 THREAD_WORDS = {
     "en": {"not_found": "not found in the sources", "clarify": "needs a detail", "open": "no answer before the call ended",
-           "sources": "sources"},
+           "failed": "search failed, no checked answer", "limit": "the spend limit stopped the search", "sources": "sources"},
     "uk": {"not_found": "не знайдено в джерелах", "clarify": "треба уточнити", "open": "немає відповіді до кінця дзвінка",
+           "failed": "пошук не вдався, перевіреної відповіді немає", "limit": "пошук зупинив ліміт витрат",
            "sources": "джерела"},
 }
+
+
+def _threads_scope(md):
+    """PB-179 r5: the call's client scope, as the search during the call had it (engine._client_scope): the
+    preparation's sheet (<base>.sheet.json), else decided from the project folder and the call's file name."""
+    from . import client_scope as CS
+    from .sheet import aftercheck
+    base = Path(str(md))
+    for tail in (".named.md", ".app.md"):
+        if base.name.endswith(tail):
+            base = base.with_name(base.name[:-len(tail)] + ".md")
+            break
+    try:
+        for cand in (base, Path(str(md))):
+            sheet = aftercheck.load(aftercheck.sheet_for(cand))
+            if sheet is not None:
+                return CS.from_sheet(sheet)
+        return CS.decide(str(call_layout.live_folder(md).parent), "", [], base.name)
+    except Exception:  # noqa: BLE001  no scope known: the name rules still hide secrets
+        return None
 
 
 def threads_file(md) -> Optional[Path]:
@@ -610,19 +631,30 @@ def thread_items(md, lang: str) -> List[str]:
             st["options"] = [str(o) for o in e.get("options") or [] if o]
             st["status"] = "clarify"
     out = []
+    scope, root = None, None
     for st in steps.values():
         if not st["q"]:
             continue
         f = st["final"] or {}
         head = (f"[{st['at']}] " if st["at"] else "") + st["q"]
         if f.get("answered") and str(f.get("short") or "").strip():
-            refs = [str(x.get("ref")) for x in f.get("sources") or [] if isinstance(x, dict) and x.get("ref")]
+            if root is None:
+                scope, root = _threads_scope(md), str(call_layout.live_folder(md).parent)
+            # PB-179 r5: only sources the search itself may read (no secrets, keys, hidden or other-client files)
+            refs = [str(x.get("ref")) for x in f.get("sources") or [] if isinstance(x, dict) and x.get("ref")
+                    and thread_files.ref_shown(str(x.get("ref")), scope, root)]
             line = f"{head} → {str(f['short']).strip()}"
             if refs:
                 line += f" ({W['sources']}: {', '.join(dict.fromkeys(refs))})"
         elif st["status"] == "clarify":
             line = f"{head} → {W['clarify']}" + (f": {' / '.join(st['options'])}" if st["options"] else "")
-        elif st["final"] is not None or st["status"] == "not_found" or st["status"] == "limit":
+        elif st["status"] == "limit":
+            # r1: the spend limit stopped the search (before it or midway): the limit, not "not found"
+            line = f"{head} → {W['limit']}"
+        elif st["status"] == "failed" or f.get("error"):
+            # r3/r4: a search that broke (an error, the server's files not reachable) is not "nothing found"
+            line = f"{head} → {W['failed']}"
+        elif st["final"] is not None or st["status"] == "not_found":
             line = f"{head} → {W['not_found']}"
         else:
             line = f"{head} → {W['open']}"
