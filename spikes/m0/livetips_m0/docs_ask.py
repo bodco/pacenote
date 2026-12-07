@@ -8,7 +8,10 @@ gap, topic, qhash}. The way and the model are the preparation's (AIRoute.env: LT
 model from sidecar claude_models.prep via --config or --model). Only the question, the previous turns and the chosen
 doc pieces and help cards go to the model, as tagged data; never call data. Without a working AI way (none, no credit,
 offline, an error, an empty or broken answer) the answer is built from the best matching help cards, never from raw
-docs text. A question nothing matches is a docs gap: it is written to <support>/help/docs-gaps.jsonl (the question
+docs text. The model is called only when retrieval is confident (the best card or doc piece covers most of the
+question's words), with at most MATERIAL_CHARS of material and the last HISTORY_TURNS exchanges; an off-topic question
+makes no model call. A question nothing confidently matches, or one the model says the material does not answer, is
+not answered and is a docs gap: it is written to <support>/help/docs-gaps.jsonl (the question
 text stays in that local file). What may leave the Mac, under the usage-sharing consent, is only `topic` and `qhash`
 (a hash of the normalized question); the app does the sending.
 
@@ -33,11 +36,20 @@ CARDS_FILE = "rules/help_cards.yaml"
 DOCS_FILE = "docs/{lang}/live-tips.md"
 DEFAULT_MODEL = "claude-sonnet-5-5"
 FAMILY_IDS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
-MIN_SCORE = 3.0            # cards: a title or word hit
-MIN_PIECE = 4.0            # pieces: weighted words, rarer words count more (idf)
+# Confidence (review round 1): a question is "about Pacenote" when the best card or doc piece covers most of the
+# question's content words, rare words counting more (idf over cards and pieces; a word the help never uses counts the
+# most). One common word ("calls", "price") is not enough. Tuned on tests/fixtures/help_questions.json.
+CARD_COVER = 0.5           # the best card: share of the question's word weight it covers, with a title or words hit
+PIECE_COVER = 0.7         # the best doc piece: share covered by its heading plus its best paragraph
+NEAREST_COVER = 0.3        # an unanswered question names its nearest card (topic) only above this
+MIN_PIECE_COVER = 0.34     # a piece weaker than this is not material at all
 MAX_CARDS, MAX_PIECES = 3, 4
-PIECE_CHARS = 3000
+PIECE_CHARS = 1800         # one piece of the guide sent to the model (spec 4: parts of up to 1800 characters)
+MATERIAL_CHARS = 6000      # all material for the model: cards first, then pieces; a piece that does not fit is dropped
+HISTORY_TURNS = 2          # previous exchanges sent to the model
+FOLLOW_UP_WORDS = 4        # a question with fewer content words than this is read together with the previous one
 FIELDS = ("what", "how", "where", "limits")
+GAPS_MAX_BYTES, GAPS_KEEP = 256 * 1024, 300       # the local docs-gaps file stays small
 
 SYSTEM = """You answer questions about how to use the Pacenote app (a call co-driver for the PM: a brief before a call, \
 quiet tips during it, notes after it). You are given tagged material: the user's question (question_data), the \
@@ -62,9 +74,10 @@ Return only one JSON object: {"answered": true, "what": "", "how": "", "where": 
 STOP = {
     "en": set("a an and are as at be but by can do does for from how i if in is it its me my of on or so that the this "
               "to was what when where which who why will with you your about there they them then than into out not "
-              "no yes please".split()),
+              "no yes please could would should want need get let just also".split()),
     "uk": set("а але в у на не що як це чи і й та до з із за по про від для мені мій моя моє мої як де коли чому який "
-              "яка яке які ця цей це ці він вона воно вони там тут так ні щоб бо хоч то ж би".split()),
+              "яка яке які ця цей це ці він вона воно вони там тут так ні щоб бо хоч то ж би куди можна треба мене "
+              "хочу ще вже його її їх буде бути є таке такий така".split()),
 }
 
 
@@ -141,20 +154,25 @@ def load_pieces(repo_root, lang: str) -> List[dict]:
         return []
 
 
+_EN_ENDINGS = ("ing", "ed", "es", "s", "e")
+_UK_ENDINGS = ("ами", "ями", "ити", "ати", "ого", "ому", "ими", "ові", "ою", "ею", "ам", "ям", "ах", "ях", "ів", "ий",
+               "ій", "ії", "ої", "ом", "ем", "ти", "ї", "у", "ю", "а", "я", "і", "и", "о", "е", "ь")
+
+
 def _stem(t: str) -> str:
-    if len(t) > 4 and t.endswith("s") and not t.endswith("ss"):
-        t = t[:-1]
-    return t[:5]
+    """A light stem: English endings cut (sharing, shared, share -> shar), Ukrainian case endings cut (темна, темну ->
+    темн), then the first 6 letters, so transcript, transfer and translate stay apart."""
+    for e in (_EN_ENDINGS if t.isascii() else _UK_ENDINGS):
+        if t.endswith(e) and len(t) - len(e) >= 3 and not t.endswith("ss"):
+            t = t[:-len(e)]
+            break
+    return t[:6]
 
 
 def stems(text: str, lang: str) -> set:
     stop = STOP.get(lang, STOP["en"])
     toks = re.findall(r"[^\W_]+(?:['’][^\W_]+)*", (text or "").lower())
     return {_stem(t) for t in toks if len(t) > 1 and t not in stop}
-
-
-def _count(q: dict, text_stems: set) -> float:
-    return sum(w for s, w in q.items() if s in text_stems)
 
 
 def _excerpt(scored: list) -> str:
@@ -179,41 +197,87 @@ def _excerpt(scored: list) -> str:
     return "\n\n[...]\n\n".join(scored[i][1][:PIECE_CHARS] for i in sorted(keep))
 
 
+def _card_json(c: dict) -> str:
+    return json.dumps({k: c[k] for k in ("id", "setting_ids", "anchor", "title") + FIELDS}, ensure_ascii=False)
+
+
+def _cap(cards: List[dict], pieces: List[dict]) -> List[dict]:
+    """The pieces that still fit in MATERIAL_CHARS after the cards, best first; one that does not fit is dropped whole."""
+    used = sum(len(_card_json(c)) for c in cards)
+    out = []
+    for p in pieces:
+        size = len(p["anchor"]) + len(p["title"]) + len(p["text"]) + 8
+        if used + size <= MATERIAL_CHARS:
+            out.append(p)
+            used += size
+    return out
+
+
 def retrieve(question: str, lang: str, repo_root=REPO_ROOT, history: Optional[list] = None) -> dict:
-    """{cards: [...], pieces: [...]}: the best cards and doc pieces of the interface language, lexical. A follow-up
-    adds the previous question of the conversation at a lower weight."""
-    q = {s: 1.0 for s in stems(question, lang)}
+    """The best cards and doc pieces of the interface language, lexical, and whether the question is confidently about
+    Pacenote: {cards, pieces, card_confident, confident, nearest}. `cards` and `pieces` together fit MATERIAL_CHARS.
+    A short follow-up ("and how do I turn it on?") is read together with the previous question at a lower weight."""
+    own = stems(question, lang)
+    q = {s: 1.0 for s in own}
     prev = [t for t in (history or []) if isinstance(t, dict) and str(t.get("q") or "").strip()]
-    if prev:
+    if prev and len(own) < FOLLOW_UP_WORDS:
         for s in stems(str(prev[-1]["q"]), lang):
             q.setdefault(s, 0.6)
-    cards = []
-    for c in load_cards(repo_root, lang):
-        words = set().union(*[stems(w, lang) for w in c["words"]]) if c["words"] else set()
-        score = (4 * _count(q, words) + 3 * _count(q, stems(c["title"], lang))
-                 + _count(q, stems(" ".join(c[f] for f in FIELDS) + " " + " ".join(c["setting_ids"]), lang)))
-        if score >= MIN_SCORE:
-            cards.append((score, c))
-    pieces = []
+    all_cards = load_cards(repo_root, lang)
     all_pieces = load_pieces(repo_root, lang)
-    para_stems = [[(para, stems(para, lang)) for para in re.split(r"\n\s*\n", p["text"]) if para.strip()]
+    # per unit: (strong stems, all stems); cards: words and title are strong
+    card_units = []
+    for c in all_cards:
+        strong = stems(" ".join(c["words"]) + " " + c["title"], lang)
+        card_units.append((strong, strong | stems(" ".join(c[f] for f in FIELDS), lang)))
+    para_stems = [(stems(p["title"], lang),
+                   [(para, stems(para, lang)) for para in re.split(r"\n\s*\n", p["text"]) if para.strip()])
                   for p in all_pieces]
-    df: dict = {}
-    for paras in para_stems:
-        for st in set().union(*[x[1] for x in paras]) if paras else ():
-            df[st] = df.get(st, 0) + 1
-    n = max(1, len(all_pieces))
-    idf = {st: 1.0 + math.log(n / max(1, df.get(st, 1))) for st in q}     # a word in every section tells little
-    for p, paras in zip(all_pieces, para_stems):
-        title_hits = sum(q[st] * idf[st] for st in stems(p["title"], lang) if st in q)
-        scored = [(sum(q[st] * idf[st] for st in ps if st in q), para) for para, ps in paras]
-        best = max([sc for sc, _ in scored] or [0.0])
-        score = 3 * title_hits + best + 0.2 * min(6.0, sum(sc for sc, _ in scored) - best)
-        if score >= MIN_PIECE and scored:
-            pieces.append((score, dict(p, text=_excerpt(scored))))
+    piece_all = [t | set().union(*[ps for _, ps in paras]) if paras else t for t, paras in para_stems]
+    units = [u[1] for u in card_units] + piece_all
+    n = len(units)
+    df = {st: sum(1 for u in units if st in u) for st in q}
+    idf = {st: math.log((n + 1) / (df[st] + 0.5)) for st in q}            # a word the help never uses weighs the most
+    total = sum(q[st] * idf[st] for st in q) or 1.0
+    own_total = sum(idf[st] for st in own) or 1.0
+
+    def rank(st_set: set) -> float:
+        """The share of the question (with the previous one for a short follow-up) covered: orders the candidates."""
+        return sum(q[st] * idf[st] for st in q if st in st_set) / total
+
+    def cover(st_set: set) -> float:
+        """The confidence of one candidate. It must match at least one word of the new question itself, so the
+        previous question alone never carries an off-topic follow-up ("and the weather?"); then the better of the
+        share with the previous question and of the new question alone (the previous words never water it down)."""
+        if own and not (own & st_set):
+            return 0.0
+        # one word alone is weak evidence (a stem may collide), so the new question alone counts from 2 words
+        alone = sum(idf[st] for st in own if st in st_set) / own_total if len(own) >= 2 else 0.0
+        return max(rank(st_set), alone)
+
+    cards = []
+    for c, (strong, everything) in zip(all_cards, card_units):
+        if not (strong & set(q)):
+            continue
+        cards.append((rank(everything) + 0.5 * rank(strong), cover(everything), c, rank(everything)))
+    pieces = []
+    for p, (title, paras) in zip(all_pieces, para_stems):
+        if not paras:
+            continue
+        scored = [(rank(ps | title), para) for para, ps in paras]
+        best = max(cover(ps | title) for _, ps in paras)
+        if best >= MIN_PIECE_COVER:
+            pieces.append((max(sc for sc, _ in scored) + 0.2 * rank(title), best, dict(p, text=_excerpt(scored))))
     cards.sort(key=lambda x: -x[0])      # sorted() is stable: ties keep the file order
     pieces.sort(key=lambda x: -x[0])
-    return {"cards": [c for _, c in cards[:MAX_CARDS]], "pieces": [p for _, p in pieces[:MAX_PIECES]]}
+    best_card = cards[0][1] if cards else 0.0
+    best_piece = max([b for _, b, _ in pieces[:MAX_PIECES]] or [0.0])
+    # material: the best cards by rank (a follow-up keeps the previous topic's card); the answer still needs confidence
+    top_cards = [c for _, _, c, r in cards[:MAX_CARDS] if r >= NEAREST_COVER]
+    return {"cards": top_cards, "pieces": _cap(top_cards, [p for _, _, p in pieces[:MAX_PIECES]]),
+            "card_confident": best_card >= CARD_COVER, "confident": best_card >= CARD_COVER or best_piece >= PIECE_COVER,
+            "nearest": cards[0][2]["id"] if cards and best_card >= NEAREST_COVER else None,
+            "scores": {"card": round(best_card, 3), "piece": round(best_piece, 3)}}
 
 
 # ---------------------------------------------------------------- the answer
@@ -244,13 +308,12 @@ def _history_turns(history) -> List[dict]:
         a = str(t.get("what") or t.get("answer") or "").strip()
         if q:
             out.append({"q": q[:400], "what": a[:800]})
-    return out[-6:]
+    return out[-HISTORY_TURNS:]
 
 
 def build_prompt(question: str, history: List[dict], mat: dict) -> str:
     hist = "\n".join("Q: {q}\nA: {what}".format(**t) for t in history)
-    cards = "\n".join(json.dumps({k: c[k] for k in ("id", "setting_ids", "anchor", "title") + FIELDS},
-                                 ensure_ascii=False) for c in mat["cards"])
+    cards = "\n".join(_card_json(c) for c in mat["cards"])
     docs = "\n\n".join("[{}] {}\n{}".format(p["anchor"], p["title"], p["text"][:PIECE_CHARS]) for p in mat["pieces"])
     return "\n\n".join([_tagged("question_data", question.strip()[:600]), _tagged("history_data", hist),
                         _tagged("cards_data", cards), _tagged("docs_data", docs)])
@@ -265,11 +328,17 @@ def _card_docs(cards: List[dict]) -> List[dict]:
     return out[:3]
 
 
+def unanswered(gap: bool, topic: Optional[str] = None) -> dict:
+    """Not answered (the app shows the support mail). `topic` is the nearest card, if any, for the gap event."""
+    return {"answered": False, "source": "card", "what": "", "how": "", "where": "", "limits": "",
+            "setting_ids": [], "docs": [], "gap": gap, "topic": topic}
+
+
 def card_answer(mat: dict) -> dict:
-    """The no-AI answer: the best card's words, never docs text. Nothing matches: not answered, a gap."""
-    if not mat["cards"]:
-        return {"answered": False, "source": "card", "what": "", "how": "", "where": "", "limits": "",
-                "setting_ids": [], "docs": [], "gap": True, "topic": None}
+    """The no-AI answer: the best card's words, never docs text. Only when a card confidently matches; the guide
+    alone matching is not answered (raw docs text is never shown), a question nothing confidently matches is a gap."""
+    if not mat["cards"] or not mat.get("card_confident", True):
+        return unanswered(gap=not mat.get("confident", bool(mat["cards"])), topic=mat.get("nearest"))
     top = mat["cards"][0]
     return {"answered": True, "source": "card", **{f: _clean(top[f]) for f in FIELDS},
             "setting_ids": list(top["setting_ids"]), "docs": _card_docs(mat["cards"][:2]), "gap": False,
@@ -346,8 +415,14 @@ def record_gap(support_dir, question: str, lang: str, qhash: str, topic: Optiona
         d.mkdir(parents=True, exist_ok=True)
         row = {"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "lang": lang, "topic": topic,
                "qhash": qhash, "question": question.strip()[:400]}
-        with open(d / "docs-gaps.jsonl", "a", encoding="utf-8") as f:
+        path = d / "docs-gaps.jsonl"
+        with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        if path.stat().st_size > GAPS_MAX_BYTES:        # bounded: only the latest questions stay
+            lines = path.read_text(encoding="utf-8").splitlines()[-GAPS_KEEP:]
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            os.replace(tmp, path)
     except (OSError, ValueError):
         pass
 
@@ -381,12 +456,12 @@ def ask(question: str, lang: str = "en", history=None, repo_root=REPO_ROOT, prov
     turns = _history_turns(history)
     qhash = question_hash(_norm_question(question))
     if not question:
-        return {"answered": False, "source": "card", "what": "", "how": "", "where": "", "limits": "",
-                "setting_ids": [], "docs": [], "gap": False, "topic": None, "qhash": qhash}
+        return dict(unanswered(gap=False), qhash=qhash)
     mat = retrieve(question, lang, repo_root, turns)
     res = None
     declined = False
-    if provider is not None and (mat["cards"] or mat["pieces"]):
+    # no confident match: no model call at all (saves the money and the data), a docs gap
+    if provider is not None and mat["confident"] and (mat["cards"] or mat["pieces"]):
         try:
             c = provider.complete(model=model, system=[{"text": SYSTEM.replace("{lang}", lang)}],
                                   user=build_prompt(question, turns, mat), max_tokens=900, cache_ttl=None)
@@ -398,10 +473,10 @@ def ask(question: str, lang: str = "en", history=None, repo_root=REPO_ROOT, prov
                 declined = res is None and isinstance(obj, dict) and obj.get("answered") is False
         except Exception:  # noqa: BLE001
             res = None
-    if res is None:
+    if declined:        # the model read the material and says it does not answer this: not answered, a docs gap
+        res = unanswered(gap=True, topic=mat["nearest"])
+    elif res is None:
         res = card_answer(mat)
-        if declined:    # the model read the material and says it does not answer this: a docs gap, nearest card kept
-            res["gap"] = True
     res["qhash"] = qhash
     if res["gap"]:
         record_gap(support_dir if support_dir is not None else support_dir_default(), question, lang, qhash,
