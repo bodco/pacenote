@@ -4,6 +4,7 @@ tools/check_help_cards.py and tools/gen_help_cards.py are tested on a small tree
 fixtures/help_cards_sample.yaml (each negative case of spec 9 must fail), then on the real repository: the real cards are
 green and app/Sources/LiveTipsCore/HelpCatalog.swift is current.
 """
+import hashlib
 import json
 import pathlib
 import re
@@ -174,9 +175,10 @@ def test_a_heading_rename_alone_makes_the_catalog_old(tree):
 
 def catalog_parts(text):
     blocks = re.findall(r'#"""\n(.*?)\n"""#', text, flags=re.S)
-    assert len(blocks) == 2
+    assert len(blocks) == 1
     sha = re.search(r'cardsSHA256 = "([0-9a-f]{64})"', text).group(1)
-    return json.loads(blocks[0]), json.loads(blocks[1]), sha
+    docs = dict(re.findall(r'"([a-z0-9-]+:(?:en|uk))": "([0-9a-f]{64})"', text))
+    return json.loads(blocks[0]), docs, sha
 
 
 def test_catalog_ships_reviewed_cards_with_both_docs_anchors(tree):
@@ -185,10 +187,41 @@ def test_catalog_ships_reviewed_cards_with_both_docs_anchors(tree):
     assert cards["chips"] == ["your_name"]
     link = cards["cards"][1]["docs"][0]
     assert link["slugs"] == {"en": "the-tips-window", "uk": "вікно-підказок"}
-    assert "heading" not in link and set(docs["files"]["live-tips"]["en"][0]) == {"level", "slug"}   # PB-23: no heading text
+    assert "heading" not in link                                                       # PB-23: no heading text
     assert set(cards["cards"][0]) == set(gen.CARD_KEYS)
-    assert [h["slug"] for h in docs["files"]["live-tips"]["uk"]][-1] == "вікно-підказок-1"
+    hs = chk.docs_headings(tree, "live-tips")
+    assert docs == {f"live-tips:{lang}": gen.headings_sha([h["slug"] for h in hs[lang]]) for lang in chk.LANGS}
     assert sha == gen.cards_sha(tree)
+
+
+def assert_no_unlinked_heading(root):
+    text = (root / chk.CATALOG_REL).read_text(encoding="utf-8")
+    cards, _, _ = catalog_parts(text)
+    linked = {s for c in cards["cards"] for d in c["docs"] for s in [d["slug"], *d["slugs"].values()]}
+    body = re.findall(r'#"""\n(.*?)\n"""#', text, flags=re.S)[0]
+    unlinked = [(lang, h["slug"]) for lang, hs in chk.docs_headings(root, "live-tips").items() for h in hs
+                if h["slug"] not in linked and len(h["slug"]) > 12 and f'"{json.dumps(h["slug"])[1:-1]}"' in body]
+    assert unlinked == []
+    assert '"level"' not in text
+
+
+def test_catalog_holds_no_heading_a_card_does_not_link(tree):
+    """Gate deny-list (PB-143): a docs heading may name another product. The catalog carries the headings only as a
+    hash, so the only slugs in it are the ones a shipped card links to."""
+    assert any(h["slug"] == "вікно-підказок-1" for h in chk.docs_headings(tree, "live-tips")["uk"])
+    assert_no_unlinked_heading(tree)
+
+
+def test_real_catalog_holds_no_heading_a_card_does_not_link():
+    assert_no_unlinked_heading(ROOT)
+
+
+def test_headings_hash_is_nfc_and_order_sensitive():
+    a = gen.headings_sha(["a", "зобовʼязання"])
+    assert a == gen.headings_sha(["a", "зобовʼязання"])
+    assert gen.headings_sha(["é"]) == gen.headings_sha(["é"])
+    assert a != gen.headings_sha(["зобовʼязання", "a"])
+    assert gen.headings_sha(["a", "b"]) == hashlib.sha256("a\nb".encode()).hexdigest()
 
 
 def test_cards_hash_ignores_crlf(tree):
