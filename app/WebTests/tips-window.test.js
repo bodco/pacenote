@@ -283,6 +283,59 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       assert.ok((await b.evaluate(`window.__posts.map((m) => m.action)`)).includes('expand'));
     });
 
+    // ---------- ask threads, B2 rest (spec 07.12): the small card creates a thread too ----------
+    await openQ(600, '?mode=card');
+    await test('card threads: a one-line field asks a thread (own id, no parent); an empty line posts nothing', async () => {
+      assert.ok(await b.evaluate(`!!document.querySelector('#tcard form#cardAsk input#cardAskInput')`), 'field on the card');
+      await b.evaluate(`window.__posts = []; document.getElementById('cardAskInput').value = '   '; document.getElementById('cardAsk').requestSubmit(); true`); await sleep(80);
+      assert.strictEqual((await b.evaluate(`window.__posts`)).filter((m) => m.action === 'thread').length, 0, 'blank is ignored');
+      await b.evaluate(`document.getElementById('cardAskInput').value = 'Was Stripe in Phase 2?'; document.getElementById('cardAsk').requestSubmit(); true`); await sleep(120);
+      const posts = await b.evaluate(`window.__posts`);
+      assert.ok(!posts.some((m) => m.action === 'ask'), 'no old ask');
+      const th = posts.filter((m) => m.action === 'thread');
+      assert.strictEqual(th.length, 1); assert.strictEqual(th[0].text, 'Was Stripe in Phase 2?');
+      assert.ok(typeof th[0].id === 'string' && th[0].id.length >= 4 && !th[0].parent, 'own id, no parent');
+    });
+    await test('card threads: after asking the card says "Asked, answer in the Questions tab" with a link, and the field is gone', async () => {
+      const txt = await b.evaluate(`(document.querySelector('#tcard .tc-asked') || {}).innerText || ''`);
+      assert.ok(/Asked, answer in the Questions tab/.test(txt), 'state text: ' + txt);
+      assert.ok(await b.evaluate(`!!document.querySelector('#tcard [data-act="card-open-thread"]')`), 'link');
+      assert.ok(!(await b.evaluate(`!!document.getElementById('cardAskInput')`)), 'field replaced by the state');
+    });
+    await test('card threads: the link expands the window and the Questions tab opens on that thread', async () => {
+      const id = (await b.evaluate(`window.__posts`)).filter((m) => m.action === 'thread')[0].id;
+      await b.evaluate(`window.__posts = []; document.querySelector('#tcard [data-act="card-open-thread"]').click(); true`); await sleep(80);
+      assert.ok((await b.evaluate(`window.__posts.map((m) => m.action)`)).includes('expand'), 'expand posted');
+      await b.evaluate(`window.addThreadEvents([{ schema_version: 1, engine: 'app', kind: 'thread', at: '10:40:00', thread: '${id}', step: '${id}', event: 'status', status: 'searching', q: 'Was Stripe in Phase 2?' }]); window.LiveTips.setView('window'); true`); await sleep(200);
+      assert.strictEqual(await b.evaluate(`document.querySelector('#pane .tab[aria-selected="true"]').dataset.tab`), 'questions');
+      assert.strictEqual(await b.evaluate(`document.querySelector('#pane .thread').dataset.thread`), id);
+    });
+    await openQ(600, '?mode=card');
+    await test('card threads: with other threads present, the link waits for the new thread instead of jumping to the first one', async () => {
+      await b.evaluate(`window.addThreadEvents([{ schema_version: 1, engine: 'app', kind: 'thread', at: '10:40:00', thread: 'q1', step: 'q1', event: 'status', status: 'searching', q: 'Was Stripe in Phase 2?' }]); document.getElementById('cardAskInput').value = 'and the price sync?'; document.getElementById('cardAsk').requestSubmit(); true`); await sleep(120);
+      const id = (await b.evaluate(`window.__posts`)).filter((m) => m.action === 'thread').pop().id;
+      await b.evaluate(`document.querySelector('#tcard [data-act="card-open-thread"]').click(); window.LiveTips.setView('window'); true`); await sleep(200);
+      assert.ok(await b.evaluate(`!!document.querySelector('#pane .th-wait')`), 'waiting for the new thread');
+      assert.ok(!(await b.evaluate(`!!document.querySelector('#pane .thread[data-thread="q1"]')`)), 'not the first thread');
+      await b.evaluate(`window.addThreadEvents([{ schema_version: 1, engine: 'app', kind: 'thread', at: '10:41:00', thread: '${id}', step: '${id}', event: 'status', status: 'searching', q: 'and the price sync?' }]); true`); await sleep(150);
+      assert.strictEqual(await b.evaluate(`document.querySelector('#pane .thread').dataset.thread`), id);
+    });
+    await openQ(600, '?mode=card');
+    await test('card threads: a half-typed question survives a redraw of the card', async () => {
+      await b.evaluate(`document.getElementById('cardAskInput').dataset.old = '1'; document.getElementById('cardAskInput').focus(); document.getElementById('cardAskInput').value = 'and the pri'; window.LiveTips.setLang('en'); window.setStatus({ state: 'recording' }); true`); await sleep(150);
+      assert.ok(!(await b.evaluate(`document.getElementById('cardAskInput').dataset.old`)), 'the field was really redrawn');
+      assert.strictEqual(await b.evaluate(`document.getElementById('cardAskInput').value`), 'and the pri');
+      assert.strictEqual(await b.evaluate(`document.activeElement && document.activeElement.id`), 'cardAskInput', 'focus kept');
+    });
+    await test('card threads: Ukrainian strings, and the card still has no script errors', async () => {
+      await b.evaluate(`LiveTips.setLang('uk'); true`); await sleep(120);
+      assert.ok(/Спитати|Запитай/.test(await b.evaluate(`document.getElementById('cardAskInput').placeholder + document.querySelector('#cardAsk button').textContent`)), 'uk field');
+      await b.evaluate(`document.getElementById('cardAskInput').value = 'Чи був Stripe?'; document.getElementById('cardAsk').requestSubmit(); true`); await sleep(120);
+      assert.ok(/відповідь у вкладці «Питання»/.test(await b.evaluate(`(document.querySelector('#tcard .tc-asked') || {}).innerText || ''`)), 'uk asked state');
+      await b.evaluate(`LiveTips.setLang('en'); true`);
+      assert.deepStrictEqual(jsErrors(b, await b.evaluate(SNAPSHOT)), []);
+    });
+
     // ---------- ask threads, B2 (spec 07.12): the Questions tab ----------
     const TH = `(() => { const T = (o) => Object.assign({ schema_version: 1, engine: 'app', kind: 'thread', at: '10:40:00' }, o); return [
       T({ thread: 'q1', step: 'q1', event: 'status', status: 'searching', q: 'Was Stripe in Phase 2?' }),

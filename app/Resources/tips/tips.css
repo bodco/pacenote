@@ -912,6 +912,12 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 .tc-of{font-size:13px;color:var(--pn-ink3,var(--text-3))}
 .tc-of b{color:var(--pn-ink,var(--text))}
 .tc-at{font:500 12px/1 var(--pn-font-mono,ui-monospace,monospace);color:var(--pn-ink3,var(--text-3))}
+/* ask threads (07.12): one line under the tip; nothing smaller than 12 px */
+.tc-askform{margin-top:10px;display:flex;gap:6px;align-items:center}
+.tc-askform input{flex:1;min-width:0;height:28px;padding:0 8px;font:inherit;font-size:13px;color:var(--pn-ink,var(--text));background:transparent;border:1px solid var(--pn-rule,var(--separator));border-radius:var(--pn-radius-button,6px)}
+.tc-askform input::placeholder{color:var(--pn-ink3,var(--text-3))}
+.tc-askform input:focus-visible{outline:2px solid var(--pn-link,var(--accent));outline-offset:1px}
+.tc-asked{margin-top:10px;display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;font-size:13px;color:var(--pn-ink2,var(--text-2))}
 .tc-empty{margin-top:8px;display:flex;flex-direction:column;align-items:flex-start;gap:6px;font-size:14px;color:var(--pn-ink2,var(--text-2))}
 .tc-empty b{font-size:18px;font-weight:800;color:var(--pn-ink,var(--text))}
 /* the tip mark from stage 3: a 4 px mark on the left (Roadbook), a 3 px rule on top (Broadsheet) */
@@ -982,6 +988,7 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="volya"] .tc-end:hover,[data-style="volya"] .tc-link.tc-danger{color:var(--pn-ink)}
 /* the confirmation under the header (End call and every other ask with the danger role): a button in the text colour, not red */
 [data-style="volya"] .sys.ask .sbtn.danger,[data-style="volya"] .sys.ask .sbtn.danger:hover{background:var(--pn-ink);color:var(--pn-surface);border-color:var(--pn-ink)}
+[data-style="volya"] .tc-askform input{background:var(--pn-surface);border:var(--v-frame);border-radius:var(--pn-radius-button);font-family:var(--pn-font-text);color:var(--pn-ink)}
 [data-style="volya"] .tc-b.on,[data-style="volya"] .dk-b[aria-pressed="true"],[data-style="volya"] .dk-b.pri{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent)}
 /* header tools: states are a chip with a frame, never a filled plate */
 [data-style="volya"] .icon-btn{border-radius:var(--pn-radius-button)}
