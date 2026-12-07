@@ -113,6 +113,7 @@ public enum SettingsSearch {
         .init("ai.local", "ai", adv("ai"), title: "local.section", words: "ollama gemma local offline локальна модель"),
         .init("ai.localLayer", "ai", adv("ai"), title: "set.localAi", words: "embedding bge search index пошук індекс"),
         .init("ai.salesWeb", "ai", adv("ai"), title: "ai.salesWeb.header", words: "web search company research пошук компанія"),
+        .init("ai.threadWeb", "ai", adv("ai"), title: "ai.threadWeb.header", words: "web search questions threads internet питання інтернет пошук"),
         .init("ai.agent", "ai", adv("ai"), title: "agent.header", words: "agent call agent агент"),
         // Integrations
         .init("int.notion.token", "integrations", integration: "notion", title: "keys.notion.title", words: "notion token key connect ключ токен"),

@@ -139,6 +139,7 @@ func prompterArgs(_ args: [String]) -> PrompterArgs {
         let tmp = NSTemporaryDirectory()
         a.tips = tmp + "livetips-app-demo.tips.jsonl"
         a.inbox = tmp + "livetips-app-demo.inbox.jsonl"
+        try? FileManager.default.removeItem(atPath: ThreadInbox.threadsFile(forTips: a.tips))   // ask threads: a fresh demo
         a.title = a.demoPresentation ? L("tips.demo.presentation") : L("tips.demo.title")
         // 2026-10-26: every element of the current window, so a change can be checked without a call.
         var demo = [

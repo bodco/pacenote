@@ -400,6 +400,9 @@ public struct AppConfig: Codable, Equatable {
     public var crm = CRMSettings()
     /// 0.8.7 (H, rules/sales.yaml > prep.sections.company): company web search during sales preparation.
     public var salesWebSearch = true
+    /// Ask threads B3 (owner 07.12): a thread's search may look on the web (Settings > AI). Only a short query of
+    /// the question goes out, never the call lines or the files.
+    public var threadWeb = true
     /// 0.8.7 (M, rules/usage.yaml): the local log of which features are used (Settings > General > Privacy).
     public var usageLog = true
     /// 0.9.4 (owner, rules/usage.yaml > telemetry): send the usage log to the author once a week: only event names and
@@ -511,6 +514,7 @@ public struct AppConfig: Codable, Equatable {
         notionDecisionsAutoAdd = (try? c.decode(Bool.self, forKey: .notionDecisionsAutoAdd)) ?? d.notionDecisionsAutoAdd
         crm = (try? c.decode(CRMSettings.self, forKey: .crm)) ?? d.crm
         salesWebSearch = (try? c.decode(Bool.self, forKey: .salesWebSearch)) ?? d.salesWebSearch
+        threadWeb = (try? c.decode(Bool.self, forKey: .threadWeb)) ?? d.threadWeb
         usageLog = (try? c.decode(Bool.self, forKey: .usageLog)) ?? d.usageLog
         shareUsage = (try? c.decode(Bool.self, forKey: .shareUsage)) ?? d.shareUsage
         shareUsageNote = (try? c.decode(Bool.self, forKey: .shareUsageNote)) ?? false

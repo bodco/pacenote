@@ -1038,3 +1038,38 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="volya"] .tc-help{font-family:var(--pn-font-text);font-weight:600;font-size:13px}
 [data-style="volya"] .tc-rec.paused .dot{box-shadow:0 0 0 2px var(--pn-notready) inset}
 @media (prefers-reduced-motion:reduce){[data-style="volya"] .hero{animation:none}}
+
+/* ask threads (07.12): the Questions tab, one sub-tab per typed question; nothing smaller than 12 px */
+.tab .newdot,.thtab .newdot{display:inline-block;width:7px;height:7px;margin-left:6px;border-radius:50%;background:var(--accent);vertical-align:middle}
+.thtabs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;border-bottom:1px solid var(--separator);margin-bottom:10px}
+.thtab{flex:none;max-width:220px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-s);background:var(--surface);color:var(--text);text-align:left;cursor:pointer}
+.thtab[aria-selected="true"]{border-color:var(--accent);background:var(--accent-fill)}
+.thtab .thq{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600}
+.thtab .thst{font-size:12px;color:var(--text-3)}
+.thtab.st-found .thst{color:var(--text-2)}
+.thtab.st-clarify .thst,.thtab.st-limit .thst{color:var(--danger-text)}
+.thread{display:flex;flex-direction:column;gap:12px}
+.th-step{display:flex;flex-direction:column;gap:6px;padding-bottom:10px;border-bottom:1px solid var(--separator)}
+.th-q{font-size:13px;color:var(--text-2)}
+.thread .short{font-size:15px;font-weight:600;color:var(--text)}
+.thread .say{font-size:14px;color:var(--text)}
+.thread .lbl{font-size:12px;font-weight:600;color:var(--text-3);margin-right:4px}
+.thread .details p{margin:4px 0;font-size:13px;line-height:1.45;color:var(--text)}
+.thread .facts ul{margin:4px 0;padding-left:18px;font-size:13px}
+.thread .sources{display:flex;flex-direction:column;gap:4px}
+.thread .src{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:6px 8px;border:1px solid var(--border);border-radius:var(--radius-s);background:var(--surface-2);color:var(--text);text-align:left;cursor:pointer}
+.thread .src .ref{font-size:12px;font-weight:600;color:var(--accent);word-break:break-all}
+.thread .src .quote{font-size:12px;color:var(--text-2)}
+.thread .prelim{font-size:13px;color:var(--text-2);padding:6px 8px;border:1px dashed var(--border);border-radius:var(--radius-s)}
+.thread .prelim .badge{font-size:12px;font-weight:600;padding:0 6px;border-radius:4px;background:var(--surface-2);color:var(--text-2)}
+.thread .changed{font-size:13px;color:var(--text);padding:6px 8px;border-radius:var(--radius-s);background:var(--accent-fill)}
+.thread .changed s{color:var(--text-3)}
+.th-wait{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-3)}
+.th-clarify{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.th-clarify .lbl{width:100%}
+.th-form{display:flex;gap:6px;position:sticky;bottom:0;padding-top:6px;background:var(--bg)}
+.th-form input{flex:1;min-width:0;font-size:13px;padding:6px 8px;border:1px solid var(--border);border-radius:var(--radius-s);background:var(--surface);color:var(--text)}
+.th-empty{padding:8px 0}
+.row.threadref{opacity:.85}
+.row.threadref .t{font-size:13px;color:var(--text-2)}
+.thread .modelfixed{font-size:12px}

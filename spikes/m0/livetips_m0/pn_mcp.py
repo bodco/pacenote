@@ -26,8 +26,35 @@ def tool_list() -> list:
             for n, _live, d, sc in pn_tools.tools(live=False)]
 
 
+class Server:
+    """The served tools. threads=True (ask threads B3): also list_files, read_file and grep over the folders, through
+    thread_files (the same files, skips and client scope as the API ways' loop)."""
+
+    def __init__(self, root: str, extra=(), lt=None, threads: bool = False, scope: Optional[dict] = None):
+        self.ctx = pn_tools.FolderContext(root, extra, lt)
+        self.files = None
+        if threads:
+            from . import thread_files
+            self.files = thread_files.LocalFiles([root] + list(extra or []), scope=scope)
+
+    def tools(self) -> list:
+        out = tool_list()
+        if self.files is not None:
+            from . import thread_agent
+            out = [{"name": n, "description": d, "inputSchema": sc, "annotations": {"readOnlyHint": True}}
+                   for n, d, sc in thread_agent.FILE_TOOLS] + out
+        return out
+
+    def call(self, name: str, args: dict) -> str:
+        if self.files is not None and name in ("list_files", "read_file", "grep"):
+            from . import thread_agent
+            return thread_agent.file_tool(self.files, name, args or {})
+        return pn_tools.call(self.ctx, name, args or {})
+
+
 def handle(ctx, msg: dict) -> Optional[dict]:
-    """One request -> its response (None for a notification)."""
+    """One request -> its response (None for a notification). ctx: a Server, or a bare pn_tools context."""
+    srv = ctx if isinstance(ctx, Server) else None
     mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
     if mid is None:
         return None                                   # notifications/initialized and the like
@@ -38,13 +65,14 @@ def handle(ctx, msg: dict) -> Optional[dict]:
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": tool_list()})
+        return ok({"tools": srv.tools() if srv else tool_list()})
     if method == "tools/call":
         name = str(params.get("name") or "")
-        if name not in [t["name"] for t in tool_list()]:
+        if name not in [t["name"] for t in (srv.tools() if srv else tool_list())]:
             return ok({"content": [{"type": "text", "text": "unknown tool: " + name[:60]}], "isError": True})
         try:
-            text = pn_tools.call(ctx, name, params.get("arguments") or {}) or "(nothing found)"
+            args = params.get("arguments") or {}
+            text = (srv.call(name, args) if srv else pn_tools.call(ctx, name, args)) or "(nothing found)"
         except Exception as e:  # noqa: BLE001  (a tool error is a result the model can read)
             return ok({"content": [{"type": "text", "text": "the tool failed: " + type(e).__name__}], "isError": True})
         if len(text) > TEXT_MAX:
@@ -70,7 +98,8 @@ def serve(ctx, inp=None, out=None) -> None:
             out.flush()
 
 
-def mcp_config(python: str, root: str, extra=(), lt=None, cwd: Optional[str] = None) -> dict:
+def mcp_config(python: str, root: str, extra=(), lt=None, cwd: Optional[str] = None, threads: bool = False,
+               scope: Optional[dict] = None) -> dict:
     """The --mcp-config JSON for `claude -p` (the preparation, Б3): this server under the name "pacenote", so its
     tools are mcp__pacenote__past_calls and so on. cwd = the spikes/m0 folder (the package's parent)."""
     args = ["-m", "livetips_m0.pn_mcp", "--root", root]
@@ -78,6 +107,10 @@ def mcp_config(python: str, root: str, extra=(), lt=None, cwd: Optional[str] = N
         args += ["--extra", d]
     if lt:
         args += ["--lt"] + list(lt)
+    if threads:
+        args += ["--threads"]
+        if scope:
+            args += ["--scope-json", json.dumps(scope, ensure_ascii=False)]
     srv = {"type": "stdio", "command": python, "args": args}
     if cwd:
         srv["env"] = {"PYTHONPATH": cwd}
@@ -89,8 +122,11 @@ def main(argv=None) -> int:
     ap.add_argument("--root", default="")
     ap.add_argument("--extra", action="append", default=[])
     ap.add_argument("--lt", nargs=2)
+    ap.add_argument("--threads", action="store_true")
+    ap.add_argument("--scope-json", default="")
     a = ap.parse_args(argv)
-    serve(pn_tools.FolderContext(a.root, a.extra, list(a.lt) if a.lt else None))
+    scope = json.loads(a.scope_json) if a.scope_json else None
+    serve(Server(a.root, a.extra, list(a.lt) if a.lt else None, threads=a.threads, scope=scope))
     return 0
 
 

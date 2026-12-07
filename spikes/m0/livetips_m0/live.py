@@ -217,6 +217,13 @@ def handle_inbox(eng, raw: str) -> None:
     if d.get("kind") == "setting":
         handle_setting(eng, d.get("key"), d.get("value"))
         return
+    if d.get("kind") == "thread":
+        # ask threads (spec 07.12): {"t","kind":"thread","id","text","parent"}; parent = the thread a follow-up
+        # belongs to. The old {"t","text"} line below stays for the skill (read_delta, @@ASK).
+        tid, text = str(d.get("id") or "").strip(), str(d.get("text") or "").strip()
+        if tid and text:
+            eng.on_thread(tid, text, str(d.get("parent") or "").strip() or None)
+        return
     text = (d.get("text") or "").strip()
     if text:
         handle_request(eng, text)

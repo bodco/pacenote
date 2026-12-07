@@ -1112,5 +1112,81 @@ test('PB-107: each goal card has its own name and passes', () => {
   assert.strictEqual(f.cardPasses(goal('100610')), false);
 });
 
+// ---------- ask threads, B2 (spec 07.12): the engine's .threads.jsonl events become the window's threads ----------
+const TEV = (o) => Object.assign({ schema_version: 1, engine: 'app', kind: 'thread', at: '10:40:00' }, o);
+const STRIPE = [
+  TEV({ thread: 'q1', step: 'q1', event: 'status', status: 'searching', q: 'Was Stripe in Phase 2?' }),
+  TEV({ thread: 'q1', step: 'q1', event: 'preliminary', preliminary: true, gist: 'No, Stripe was not in Phase 2', phrase: 'Stripe was not part of Phase 2.', model: 'claude-haiku-5-5' }),
+  TEV({ thread: 'q1', step: 'q1', event: 'final', answered: true, short: 'Yes, Stripe subscriptions were in Phase 2', say: 'Yes, Stripe subscriptions were part of Phase 2.',
+    details: 'Phase 2 covered subscriptions.\n\nThe price sync moved to Phase 3.', facts: [{ text: 'Stripe subscriptions in Phase 2', date: '2026-10-02', owner: 'Mike' }],
+    sources: [{ ref: 'research/phase-2-scope.md', quote: 'Stripe subscriptions: in scope' }], route: 'api', model: 'claude-opus-5-5',
+    replaces: 'preliminary', changed: { was: 'No, Stripe was not in Phase 2', now: 'Yes, Stripe subscriptions were in Phase 2' } }),
+  TEV({ thread: 'q1', step: 'q1', event: 'status', status: 'found' })
+];
+
+test('threads: events build one thread with one current answer that replaced the preliminary', () => {
+  const { f, get } = make();
+  f.addThreadEvents(STRIPE.slice(0, 2));
+  let th = get().threads;
+  assert.strictEqual(th.length, 1);
+  assert.strictEqual(th[0].id, 'q1'); assert.strictEqual(th[0].q, 'Was Stripe in Phase 2?'); assert.strictEqual(th[0].status, 'searching');
+  assert.strictEqual(th[0].steps[0].preliminary.gist, 'No, Stripe was not in Phase 2');
+  assert.strictEqual(th[0].steps[0].answer, null);
+  f.addThreadEvents(STRIPE.slice(2));
+  th = get().threads;
+  const st = th[0].steps[0];
+  assert.strictEqual(th[0].status, 'found');
+  assert.strictEqual(st.answer.short, 'Yes, Stripe subscriptions were in Phase 2');
+  assert.strictEqual(st.preliminary, null, 'the final answer replaced the preliminary one');
+  assert.deepStrictEqual(st.changed, { was: 'No, Stripe was not in Phase 2', now: 'Yes, Stripe subscriptions were in Phase 2' });
+  assert.strictEqual(st.answer.sources[0].ref, 'research/phase-2-scope.md');
+  assert.strictEqual(th[0].finalAt > 0, true);
+});
+
+test('threads: a preliminary after the final never comes back', () => {
+  const { f, get } = make();
+  f.addThreadEvents([STRIPE[0], STRIPE[2], STRIPE[1]]);
+  const st = get().threads[0].steps[0];
+  assert.strictEqual(st.preliminary, null);
+  assert.strictEqual(st.answer.short, 'Yes, Stripe subscriptions were in Phase 2');
+});
+
+test('threads: a follow-up is a step of its thread; clarify options; the newest thread first', () => {
+  const { f, get } = make();
+  f.addThreadEvents(STRIPE);
+  f.addThreadEvents([TEV({ thread: 'q1', step: 'q2', event: 'status', status: 'searching', q: 'and the price sync?', parent: 'q1' }),
+    TEV({ thread: 'q1', step: 'q2', event: 'clarify', options: ['Phase 2 price', 'Pilot price'] }),
+    TEV({ thread: 'q1', step: 'q2', event: 'status', status: 'clarify' }),
+    TEV({ thread: 'q3', step: 'q3', event: 'status', status: 'searching', q: 'Who signed the NDA?', at: '10:41:00' })]);
+  const th = get().threads;
+  assert.deepStrictEqual(th.map((x) => x.id), ['q3', 'q1']);
+  const q1 = th[1];
+  assert.strictEqual(q1.steps.length, 2); assert.strictEqual(q1.steps[1].q, 'and the price sync?');
+  assert.deepStrictEqual(q1.steps[1].clarify, ['Phase 2 price', 'Pilot price']);
+  assert.strictEqual(q1.status, 'clarify');
+  assert.strictEqual(get().threadsOpen, 2, 'threads at work: searching or clarify');
+});
+
+test('threads: Codex says its model is fixed; a not found answer keeps the preliminary visible', () => {
+  const { f, get } = make();
+  f.addThreadEvents([TEV({ thread: 'q4', step: 'q4', event: 'status', status: 'searching', q: 'Budget left?' }),
+    TEV({ thread: 'q4', step: 'q4', event: 'preliminary', preliminary: true, gist: 'About 40 hours' }),
+    TEV({ thread: 'q4', step: 'q4', event: 'final', answered: false, short: 'Nothing on the budget in the folders', route: 'codex', model: 'codex/default', model_fixed: true }),
+    TEV({ thread: 'q4', step: 'q4', event: 'status', status: 'not_found' })]);
+  const th = get().threads[0], st = th.steps[0];
+  assert.strictEqual(th.status, 'not_found');
+  assert.strictEqual(st.answer.modelFixed, true);
+  assert.strictEqual(st.preliminary.gist, 'About 40 hours', 'nothing found does not take the quick answer away');
+});
+
+test('threads: thread_ref is a thin quiet row in the feed, never an answer card or the hero', () => {
+  const { f, get } = make();
+  f.addItems([{ schema_version: 1, engine: 'app', kind: 'thread_ref', thread: 'q1', q: 'Was Stripe in Phase 2?', t: '10:40:00', at: '10:40:00' }]);
+  const cards = get().cards;
+  assert.strictEqual(cards.length, 1);
+  assert.strictEqual(cards[0].kind, 'threadref'); assert.strictEqual(cards[0].thread, 'q1');
+  assert.strictEqual(cards[0].question, 'Was Stripe in Phase 2?'); assert.strictEqual(cards[0].quiet, true);
+});
+
 console.log(`feed tests: ${passed} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

@@ -28,7 +28,7 @@
       questionsCap: (a, b) => `Questions: ${a} of ${b} asked`, questionsHead: 'Questions for the call', qState: { todo: 'not asked yet', asked: 'asked' },
       agendaOpen: 'Show the whole agenda', agendaClose: 'Hide the agenda', agendaHint: 'A click moves an item on:', agendaLegend: ['not raised', 'now', 'done', 'skipped, not relevant'],
       agState: { todo: 'not raised', now: 'now', raised: 'raised, not decided', done: 'done', skip: 'skipped' },
-      kinds: { answer: 'Answer', turn: 'Your turn', onme: 'On me', docs: 'From docs', finish: 'min left', neutral: 'Note', answered: 'Answered', risk: 'Risk', decision_conflict: 'Decided earlier', agreement_mismatch: 'Agreed earlier', hold: 'Say while waiting',
+      kinds: { answer: 'Answer', turn: 'Your turn', onme: 'On me', docs: 'From docs', finish: 'min left', neutral: 'Note', answered: 'Answered', risk: 'Risk', decision_conflict: 'Decided earlier', agreement_mismatch: 'Agreed earlier', hold: 'Say while waiting', threadref: 'Question',
         objection: 'Objection', qualify: 'Qualify', pain: 'Pain', next_step: 'Next step', competitor: 'Competitor', signal: 'Buying signal', price_limit: 'Price limit', stakeholder: 'Stakeholder' },
       firstHint: (k) => `Press ${k.h} when you need help · ${k.l} proactive tips`,
       deal: { tab: 'Deal', unknown: 'Unknown', partial: 'Partly', known: 'Known', objections: 'Objections', next: 'Next step', signals: 'Signals', noNext: 'No next step with a date yet', cycle: 'Click to change the state',
@@ -46,7 +46,15 @@
       next: (t, m) => `${t} in ${m} min`, notPrepared: 'not prepared', ready: 'brief ready', preparing: 'preparing', prepare: 'Prepare', open: 'Open',
       ask: 'Ask about this project', help: 'Help',
       card: { rec: 'Recording', help: 'Help now', expand: 'Expand to the tips window', prev: '‹ Previous tip', latest: 'Latest tip ›', of: (p) => `Tip ${p.i} of ${p.n}`, fresh: 'new', problem: 'Recording problem', open: 'Open the window' },
-      tabs: { transcript: 'Transcript', onme: (n) => `On me · ${n}`, brief: 'Brief' },
+      tabs: { transcript: 'Transcript', onme: (n) => `On me · ${n}`, brief: 'Brief', questions: (n) => n ? `Questions · ${n}` : 'Questions' },
+      th: { status: { searching: 'Searching', found: 'Found', not_found: 'Not found', clarify: 'Needs a detail', limit: 'Spend limit' },
+        prelim: 'Preliminary', prelimTip: 'A quick answer from the tips model; the search checks it', searching: 'Searching the project…',
+        say: 'Say', details: 'Details', facts: 'Facts', sources: 'Sources', changed: 'Updated',
+        changedTip: 'The search changed the quick answer', was: 'was', now: 'now',
+        clarify: 'Which one do you mean?', followUp: 'Ask more in this thread', send: 'Ask', limit: 'The spend limit for AI is reached: the search did not run.',
+        modelFixed: 'The ChatGPT account searches on its own model: the model chosen for the preparation does not apply.',
+        empty: 'Type a question below. The answer comes here, with its sources, and the transcript keeps going.',
+        ref: 'Answer in the Questions tab', newMark: 'new answer' },
       vb: { show: 'Show text', hide: 'Hide text', failed: (w) => `Not copied: ${w}`, aria: (t) => `${t}, verbatim text`,   // PB-102
             empty: (w) => `Nothing found: ${w}`, ariaCustom: (t) => `${t}, custom block` },   // PB-101
       newVoice: 'New voice:', name: 'Name', client: 'Client', team: 'Team', speakersH: 'Speakers', spkCount: (o) => o.u ? `${o.n}, ${o.u} to name` : `${o.n}`, spkShow: 'Show the speakers', spkHide: 'Hide the speakers', namedOf: (o) => `${o.n} of ${o.m} named`, notNamed: 'not named yet',
@@ -126,7 +134,7 @@
       questionsCap: (a, b) => `Питання: поставлено ${a} з ${b}`, questionsHead: 'Питання на дзвінок', qState: { todo: 'ще не спитав', asked: 'спитав' },
       agendaOpen: 'Показати всю агенду', agendaClose: 'Сховати агенду', agendaHint: 'Клік по пункту змінює його стан:', agendaLegend: ['не піднято', 'зараз', 'зроблено', 'пропущено, неактуально'],
       agState: { todo: 'не піднято', now: 'зараз', raised: 'піднято, не вирішено', done: 'зроблено', skip: 'пропущено' },
-      kinds: { answer: 'Відповідь', turn: 'Твоя черга', onme: 'На мені', docs: 'З документів', finish: 'хв лишилось', neutral: 'Нотатка', answered: 'Відповіли', risk: 'Ризик', decision_conflict: 'Вже вирішено', agreement_mismatch: 'Домовлялись раніше', hold: 'Скажи, поки чекаєш',
+      kinds: { answer: 'Відповідь', turn: 'Твоя черга', onme: 'На мені', docs: 'З документів', finish: 'хв лишилось', neutral: 'Нотатка', answered: 'Відповіли', risk: 'Ризик', decision_conflict: 'Вже вирішено', agreement_mismatch: 'Домовлялись раніше', hold: 'Скажи, поки чекаєш', threadref: 'Питання',
         objection: 'Заперечення', qualify: 'Кваліфікація', pain: 'Біль', next_step: 'Наступний крок', competitor: 'Конкурент', signal: 'Сигнал купівлі', price_limit: 'Межа ціни', stakeholder: 'Стейкхолдер' },
       firstHint: (k) => `Натисніть ${k.h}, коли потрібна допомога · ${k.l} проактивні підказки`,
       deal: { tab: 'Угода', unknown: 'Невідомо', partial: 'Частково', known: 'Відомо', objections: 'Заперечення', next: 'Наступний крок', signals: 'Сигнали', noNext: 'Ще немає наступного кроку з датою', cycle: 'Клік змінює стан',
@@ -143,7 +151,15 @@
       next: (t, m) => `${t} за ${m} хв`, notPrepared: 'не підготовлено', ready: 'бриф готовий', preparing: 'готується', prepare: 'Підготувати', open: 'Відкрити',
       ask: 'Запитай про проєкт', help: 'Допоможи',
       card: { rec: 'Запис', help: 'Допоможи', expand: 'Розгорнути у вікно підказок', prev: '‹ Попередня', latest: 'Остання ›', of: (p) => `Підказка ${p.i} з ${p.n}`, fresh: 'нова', problem: 'Проблема із записом', open: 'Відкрити вікно' },
-      tabs: { transcript: 'Транскрипт', onme: (n) => `На мені · ${n}`, brief: 'Бриф' },
+      tabs: { transcript: 'Транскрипт', onme: (n) => `На мені · ${n}`, brief: 'Бриф', questions: (n) => n ? `Питання · ${n}` : 'Питання' },
+      th: { status: { searching: 'Шукаю', found: 'Знайшов', not_found: 'Не знайшов', clarify: 'Треба уточнити', limit: 'Ліміт витрат' },
+        prelim: 'Попередньо', prelimTip: 'Швидка відповідь моделі підказок; пошук її перевіряє', searching: 'Шукаю в проєкті…',
+        say: 'Що сказати', details: 'Деталі', facts: 'Факти', sources: 'Джерела', changed: 'Уточнено',
+        changedTip: 'Пошук змінив швидку відповідь', was: 'було', now: 'стало',
+        clarify: 'Що саме маєш на увазі?', followUp: 'Уточни в цьому треді', send: 'Спитати', limit: 'Ліміт витрат на AI вичерпано: пошук не запускався.',
+        modelFixed: 'Акаунт ChatGPT шукає на власній моделі: модель, обрана для підготовки, тут не діє.',
+        empty: 'Напиши питання внизу. Відповідь з джерелами прийде сюди, а транскрипт іде далі.',
+        ref: 'Відповідь у вкладці Питання', newMark: 'нова відповідь' },
       vb: { show: 'Показати текст', hide: 'Сховати текст', failed: (w) => `Не скопійовано: ${w}`, aria: (t) => `${t}, дослівний текст`,   // PB-102
             empty: (w) => `Нічого не знайдено: ${w}`, ariaCustom: (t) => `${t}, власний блок` },   // PB-101
       newVoice: 'Новий голос:', name: 'Назвати', client: 'Клієнт', team: 'Команда', speakersH: 'Спікери', spkCount: (o) => o.u ? `${o.n}, ${o.u} без імені` : `${o.n}`, spkShow: 'Показати спікерів', spkHide: 'Сховати спікерів', namedOf: (o) => `названо ${o.n} з ${o.m}`, notNamed: 'ще без імені',
@@ -856,6 +872,7 @@
     if (!list.length) { el.innerHTML = ''; return; }
     const off = heroHidden();
     el.innerHTML = `<div class="h"><b>${esc(off ? t.allTips : t.earlier)}</b>${off ? `<button class="ghost showhero" type="button" data-act="hero-show">${esc(t.showHero)}</button>` : ''}<span>${list.length}</span></div>` + list.map((c) => {
+      if (c.kind === 'threadref') return `<div class="row threadref" role="button" tabindex="0" data-act="open-thread" data-thread="${esc(c.thread)}"><span class="kind k-threadref">${esc(kindLabel(c))}</span><span class="t"><span class="rq">${esc(c.question)}</span> · ${esc(t.th.ref)}</span><span class="m">${esc(rel(c.at))}</span></div>`;
       const text = c.commit ? `${t.doneQ} ${c.say}` : c.kind === 'decision_conflict' && (c.items || []).length ? `${c.say} · ${c.items[0]}` : c.kind === 'agreement_mismatch' ? [c.question].concat((c.items || []).slice(0, 2)).join(' · ') : c.state === 'done' && c.question ? `${c.question}${c.say ? ' · ' + c.say : ''}` : (c.say || c.question || '');
       return `<div class="row ${c.state === 'done' ? 'done' : ''}" role="button" tabindex="0" data-act="promote" data-id="${esc(c.id)}">
         <span class="kind k-${c.kind === 'finish' ? 'onme' : c.kind}">${esc(kindLabel(c))}</span>${c.updated ? `<span class="upd" title="${esc(t.cardUpdatedTip)}">${esc(t.cardUpdated)}</span>` : ''}
@@ -1451,12 +1468,15 @@
   function renderPane(root, tab, isSheet) {
     const t = T();
     const openN = openOnMeCount();
-    const tabs = S.deal ? ['transcript', 'onme', 'deal', 'brief'] : ['transcript', 'onme', 'brief'];   // 0.8.7 (H4): Deal only in Sales mode
+    // ask threads (07.12): Questions next to Transcript, On me and Brief
+    const tabs = S.deal ? ['transcript', 'questions', 'onme', 'deal', 'brief'] : ['transcript', 'questions', 'onme', 'brief'];   // 0.8.7 (H4): Deal only in Sales mode
     if (tab === 'deal' && !S.deal) tab = 'transcript';
     if (tab === 'brief' && S.ui.briefEdit && root.querySelector('#briefEdit')) return;   // the PM is typing
     if (tab === 'onme' && S.ui.onmeEdit && root.querySelector('#onmeEditInput')) return;   // 0.8.5: an On me line being reworded
     const typing = document.activeElement && (document.activeElement.id === 'spkCardName' || document.activeElement.id === 'onmeAdd') && root.contains(document.activeElement);
     if (typing) return;                                                                         // 0.8.6: the PM is typing a name or a task
+    if (tab === 'questions' && document.activeElement && document.activeElement.id === 'thInput' && root.contains(document.activeElement)
+        && document.activeElement.value) return;                                                // a follow-up being typed
     const old = root.querySelector('.panebody');
     S.ui.paneScroll = S.ui.paneScroll || {};
     if (old && root.dataset.tab) S.ui.paneScroll[root.dataset.tab] = old.scrollTop;
@@ -1518,6 +1538,8 @@
       }
       if (!body) body = `<p class="meta">${esc(t.noItems)}</p>`;
       body += `<div class="onme-add"><input id="onmeAdd" type="text" placeholder="${esc(t.addOnMe)}" aria-label="${esc(t.addOnMe)}"></div>`;
+    } else if (tab === 'questions') {
+      body = renderThreads();
     } else if (tab === 'deal') {
       body = renderDeal();
     } else if (tab === 'brief') {
@@ -1526,7 +1548,7 @@
     const paneHTML = `
       <button class="icon-btn close" type="button" data-act="${isSheet ? 'close-sheet' : 'pane-close'}" aria-label="${esc(t.close)}" title="${esc(t.close)}">${ICON.x}</button>
       ${speakersBlock()}
-      <div class="tabs" role="tablist" style="margin-right:48px">${tabs.map((k) => `<button class="tab" role="tab" type="button" aria-selected="${k === tab}" data-act="${isSheet ? 'sheet-tab' : 'pane-tab'}" data-tab="${k}">${esc(k === 'onme' ? t.tabs.onme(openN) : k === 'deal' ? t.deal.tab : t.tabs[k])}</button>`).join('')}</div>
+      <div class="tabs" role="tablist" style="margin-right:48px">${tabs.map((k) => `<button class="tab" role="tab" type="button" aria-selected="${k === tab}" data-act="${isSheet ? 'sheet-tab' : 'pane-tab'}" data-tab="${k}">${esc(k === 'onme' ? t.tabs.onme(openN) : k === 'questions' ? t.tabs.questions(S.threadsOpen || 0) : k === 'deal' ? t.deal.tab : t.tabs[k])}${k === 'questions' && threadsUnseen() && !(tab === 'questions') ? `<span class="newdot" title="${esc(t.th.newMark)}" aria-label="${esc(t.th.newMark)}"></span>` : ''}</button>`).join('')}</div>
       <div class="panebody">${body}</div>
       ${tab === 'transcript' ? `<div class="panefoot"><span>${esc(t.legend)}</span>${S.ui.follow ? `<span>${esc(t.following)}</span>` : `<button class="link" type="button" data-act="follow">${esc(t.jump)}</button>`}</div>` : ''}`;
     if (root.dataset.html !== paneHTML) {
@@ -1537,6 +1559,56 @@
     }
     const pb = root.querySelector('.panebody');
     if (tab === 'transcript' && S.ui.follow) pb.scrollTop = pb.scrollHeight; else pb.scrollTop = top;
+    if (tab === 'questions' && paneVisible(root)) markThreadsSeen();
+  }
+
+  // ---------- ask threads (spec 07.12): the Questions tab, one sub-tab per typed question ----------
+  function threadsUnseen() {
+    const seen = S.ui.threadSeen || {};
+    return (S.threads || []).some((th) => th.finalAt && th.finalAt > (seen[th.id] || 0));
+  }
+  function markThreadsSeen() {
+    S.ui.threadSeen = S.ui.threadSeen || {};
+    let changed = false;
+    for (const th of S.threads || []) if (th.finalAt && th.finalAt > (S.ui.threadSeen[th.id] || 0)) { S.ui.threadSeen[th.id] = th.finalAt; changed = true; }
+    if (changed) setTimeout(render, 0);           // the tab's mark goes with the next draw
+  }
+  function paneVisible(root) { return !!root && !root.hidden && !$('app').classList.contains('pane-off') && root.offsetParent !== null; }
+  function newThreadId() { return 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function askThread(text, parent) {
+    const v = String(text || '').trim(); if (!v) return;
+    const id = newThreadId();
+    post('thread', parent ? { id, text: v, parent } : { id, text: v });
+    if (parent) S.ui.threadSel = parent;
+  }
+  function paras(x) { return String(x || '').split(/\n\s*\n|\n/).map((p) => p.trim()).filter(Boolean).map((p) => `<p>${esc(p)}</p>`).join(''); }
+  function renderThreads() {
+    const t = T(), th = T().th, list = S.threads || [];
+    if (!list.length) return `<p class="meta th-empty">${esc(th.empty)}</p>`;
+    if (!S.ui.threadSel || !list.some((x) => x.id === S.ui.threadSel)) S.ui.threadSel = list[0].id;
+    const cur = list.find((x) => x.id === S.ui.threadSel);
+    const seen = S.ui.threadSeen || {};
+    const subs = `<div class="thtabs" role="tablist">${list.map((x) => `<button class="thtab st-${esc(x.status)}" role="tab" type="button" aria-selected="${x.id === cur.id}" data-act="thread-open" data-thread="${esc(x.id)}" data-status="${esc(x.status)}" title="${esc(x.q)}"><span class="thq">${esc(x.q)}</span><span class="thst">${esc(th.status[x.status] || x.status)}</span>${x.finalAt && x.finalAt > (seen[x.id] || 0) && x.id !== cur.id ? '<span class="newdot"></span>' : ''}</button>`).join('')}</div>`;
+    const steps = cur.steps.map((st, i) => {
+      const a = st.answer, p = st.preliminary;
+      let h = `<div class="th-q">${esc(st.q || cur.q)}</div>`;
+      if (p && !(a && a.answered)) h += `<div class="prelim" title="${esc(th.prelimTip)}"><span class="badge">${esc(th.prelim)}</span> ${esc(p.gist)}${p.phrase ? `<div class="say">${esc(p.phrase)}</div>` : ''}</div>`;
+      if (!a && !st.clarify && (cur.status === 'searching' || i < cur.steps.length - 1)) h += `<div class="th-wait" role="status">${SPIN}<span>${esc(th.searching)}</span></div>`;
+      if (cur.status === 'limit' && i === cur.steps.length - 1 && !a) h += `<p class="meta">${esc(th.limit)}</p>`;
+      if (st.clarify && st.clarify.length) h += `<div class="th-clarify"><div class="lbl">${esc(th.clarify)}</div>${st.clarify.map((o) => `<button class="btn2" type="button" data-act="thread-clarify" data-thread="${esc(cur.id)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+      if (a) {
+        if (st.changed) h += `<div class="changed" title="${esc(th.changedTip)}"><b>${esc(th.changed)}:</b> ${esc(th.was)} <s>${esc(st.changed.was)}</s>, ${esc(th.now)} ${esc(st.changed.now)}</div>`;
+        if (a.short) h += `<div class="short">${esc(a.short)}</div>`;
+        if (a.say) h += `<div class="say"><span class="lbl">${esc(th.say)}</span> ${esc(a.say)}</div>`;
+        if (a.details) h += `<div class="details"><div class="lbl">${esc(th.details)}</div>${paras(a.details)}</div>`;
+        if (a.facts.length) h += `<div class="facts"><div class="lbl">${esc(th.facts)}</div><ul>${a.facts.map((f) => `<li>${esc(f.text)}${f.date || f.owner ? ` <span class="meta">${esc([f.date, f.owner].filter(Boolean).join(' · '))}</span>` : ''}</li>`).join('')}</ul></div>`;
+        if (a.sources.length) h += `<div class="sources"><div class="lbl">${esc(th.sources)}</div>${a.sources.map((x) => `<button class="src" type="button" data-act="open-source" data-ref="${esc(x.ref)}"><span class="ref">${esc(x.ref)}</span>${x.quote ? `<span class="quote">${esc(x.quote)}</span>` : ''}</button>`).join('')}</div>`;
+        if (a.modelFixed) h += `<p class="meta modelfixed">${esc(th.modelFixed)}</p>`;
+      }
+      return `<div class="th-step">${h}</div>`;
+    }).join('');
+    const form = `<form id="thForm" class="th-form" data-thread="${esc(cur.id)}"><input id="thInput" type="text" autocomplete="off" placeholder="${esc(th.followUp)}" aria-label="${esc(th.followUp)}"><button class="btn2" type="submit">${esc(th.send)}</button></form>`;
+    return subs + `<div class="thread" data-thread="${esc(cur.id)}">${steps}${form}</div>`;
   }
 
   // 0.8.7 (H4): the Deal tab, a row per criterion like the agenda; a click cycles the state (the PM's fix goes to
@@ -1909,6 +1981,10 @@
         break;
       }
       case 'pane-tab': S.ui.paneTab = b.dataset.tab; S.ui.briefEdit = false; break;
+      case 'thread-open': S.ui.threadSel = b.dataset.thread; break;
+      case 'open-thread': S.ui.threadSel = b.dataset.thread; openTab('questions'); return;
+      case 'thread-clarify': askThread(b.dataset.text, b.dataset.thread); break;
+      case 'open-source': post('open-source', { ref: b.dataset.ref }); return;
       case 'pane-close': closePane(); return;
       case 'crit-map': openTab('deal'); return;     // PB-114: the criteria map opens the Deal tab
       case 'deal-cycle': {
@@ -2138,9 +2214,15 @@
       if (text) { post('correct-context', { text }); $('askInput').value = ''; }
       return;
     }
-    // Prepared facts answer at once; Claude's answer follows as its own card.
-    if (feed) feed.searchFacts(v).forEach((f, i) => feed.addItems([{ kind: 'fact', q: v, gist: f.text, note: f.source, uid: 'local-' + Date.now() + '-' + i, t: new Date().toTimeString().slice(0, 8) }]));
-    post('ask', { text: v }); $('askInput').value = '';
+    // ask threads (07.12): the question becomes a thread in the Questions tab; the field is free again at once
+    askThread(v); $('askInput').value = '';
+  });
+  document.addEventListener('submit', (e) => {
+    if (!e.target || e.target.id !== 'thForm') return;
+    e.preventDefault();
+    const inp = $('thInput'), v = inp ? inp.value.trim() : '';
+    if (!v) return;
+    askThread(v, e.target.dataset.thread); inp.value = ''; render();
   });
   document.addEventListener('scroll', (e) => {
     const pb = e.target;
@@ -2239,6 +2321,7 @@
   // The calls the app has always made (the item format is shared with the skill's window).
   if (feed) {
     window.addItems = (items) => feed.addItems(items);
+    window.addThreadEvents = (events) => feed.addThreadEvents(events);     // ask threads (07.12): <call>.app.threads.jsonl
     window.setStatus = (s) => feed.setStatus(s);
     window.addTranscript = (lines) => feed.addTranscript(lines);
     window.setTranscript = (lines) => feed.setTranscript(lines);      // PB-30: the transcript file was replaced

@@ -56,6 +56,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     var window: NSWindow!
     var web: WKWebView!
     var tips: TailReader?
+    var threads: TailReader?          // ask threads (07.12): the engine's <call>.app.threads.jsonl, pushed to the Questions tab
     var pageReady = false
     var pending: [String] = []
     var lastStatus = ""
@@ -175,6 +176,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         }
 
         if !args.tips.isEmpty { tips = TailReader(path: args.tips) }
+        let thf = ThreadInbox.threadsFile(forTips: args.tips)
+        if !thf.isEmpty { threads = TailReader(path: thf) }
         ticker = Timer.scheduledTimer(timeInterval: 0.5, target: self, selector: #selector(tick),
                              userInfo: nil, repeats: true)
         // 0.25 (review 5): the feed keeps moving in the common modes (menus, scroll tracking, a file panel)
@@ -211,6 +214,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             if let t = self.tips {
                 newTipLines = t.newLines().filter(isJSONObject)
             }
+            let newThreadLines = self.threads?.newLines().filter(isJSONObject) ?? []
 
             var statusRawJSON: String?
             var statusDict: [String: Any]?
@@ -287,6 +291,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                 self.tickInFlight = false
 
                 self.pushTipLines(newTipLines, isDemo: isDemo)
+                self.pushThreadLines(newThreadLines)
 
                 if let st = statusState {
                     self.hasSeenStatus = true
@@ -374,6 +379,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         }
     }
 
+    /// Ask threads (07.12): the engine's thread events, in order, to the window's Questions tab.
+    func pushThreadLines(_ lines: [String]) {
+        guard !lines.isEmpty else { return }
+        push("window.addThreadEvents && window.addThreadEvents([" + lines.joined(separator: ",") + "])")
+    }
+
     /// PB-30: a replaced file (the end-of-call rewrite with the translations) is shown anew, never appended; the
     /// translation events after the rows, so each finds its row by seq.
     func pushTranscript(_ lines: [String], replaced: Bool, translations: [String]) {
@@ -424,6 +435,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                 status = (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? raw
             }
             let tipLines = self.tips?.newLines().filter(isJSONObject) ?? []
+            let threadLines = self.threads?.newLines().filter(isJSONObject) ?? []
             var lines: [String] = [], replaced = false, events: [String] = []
             if let tr = self.transcript {
                 lines = tr.newLines()
@@ -443,6 +455,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                 self.afterDrainInFlight = false
                 if let s = status, s != self.lastStatus { self.lastStatus = s; self.push("window.setStatus(" + s + ")") }
                 self.pushTipLines(tipLines, isDemo: isDemo)
+                self.pushThreadLines(threadLines)
                 self.pushTranscript(lines, replaced: replaced, translations: events)
                 if let sp = speakers {
                     self.speakersMtime = sp.mtime
@@ -1130,6 +1143,16 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
 
 extension PrompterController {
     /// One handler for the page: {"action": ..., ...} (REDESIGN-SPEC 3.10). Old behaviour is reused through handle(_:_:).
+    /// The demo window (--prompter-demo): a typed thread gets a found answer, so the Questions tab can be tried.
+    static func demoThread(_ d: [String: Any]) -> [String] {
+        let id = d["id"] as? String ?? "", tid = (d["parent"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
+        let t = nowHMS(), q = d["text"] as? String ?? ""
+        return [jsonLine(["kind": "thread", "thread": tid, "step": id, "event": "status", "status": "searching", "q": q, "at": t]),
+                jsonLine(["kind": "thread", "thread": tid, "step": id, "event": "final", "answered": true, "at": t,
+                          "short": L("tw.demoQ"), "say": L("tw.demoA"), "route": "tips", "model": "demo"]),
+                jsonLine(["kind": "thread", "thread": tid, "step": id, "event": "status", "status": "found", "at": t])]
+    }
+
     func handleAction(_ d: [String: Any]) {
         let act = d["action"] as? String ?? ""
         switch act {
@@ -1142,6 +1165,26 @@ extension PrompterController {
             else { try? Data(line.utf8).write(to: url) }
         case "ask":
             if let t = d["text"] as? String { handle("ask", t); if !args.demo { AnalyticsTracker.shared.tipsWindow("ask") } }
+        case "thread":
+            // ask threads (07.12): a question typed in the window (or a follow-up in a thread) becomes a thread line
+            let line = ThreadInbox.line(id: d["id"] as? String ?? "", text: d["text"] as? String ?? "", parent: d["parent"] as? String, t: nowHMS())
+            guard !line.isEmpty, !args.inbox.isEmpty else { return }
+            let inbox = args.inbox, thf = args.demo ? ThreadInbox.threadsFile(forTips: args.tips) : ""
+            let demo = args.demo ? Self.demoThread(d) : []
+            ioQueue.async {
+                appendLine(line, to: inbox)
+                if !thf.isEmpty { for l in demo { appendLine(l, to: thf) } }
+            }
+            if !args.demo { AnalyticsTracker.shared.tipsWindow("ask") }
+        case "open-source":
+            // ask threads: a file inside the call's project folders, or a web page; nothing else opens
+            let ref = d["ref"] as? String ?? ""
+            let roots = MainActor.assumeIsolated { CallEngine.shared.threadRoots }
+            switch ThreadSource.resolve(ref, roots: roots, exists: { FileManager.default.fileExists(atPath: $0) }) {
+            case .file(let p): NSWorkspace.shared.open(URL(fileURLWithPath: p))
+            case .web(let u): if let url = URL(string: u) { NSWorkspace.shared.open(url) }
+            case nil: push("window.toastMsg && window.toastMsg(" + jsString(L("tw.sourceMissing")) + ")")
+            }
         case "help":
             handle("ask", "sos")                                   // HELP NOW, as before
             if !args.demo { AnalyticsTracker.shared.tipsWindow("help") }

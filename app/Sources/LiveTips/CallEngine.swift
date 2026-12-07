@@ -53,6 +53,9 @@ final class CallEngine {
     private var judgeFactsFile: String?
     var sidecarRestarts = 0
     var projectRoot = ""
+    /// Ask threads (07.12): the call's project folder and the folders added to it; a source the PM clicks in a thread
+    /// opens only inside them (ThreadSource.resolve).
+    var threadRoots: [String] = []
     /// 2026-10-23: a visible confirmation that the call ended and the transcript is saved (menu, tips window).
     var lastCallSummary = ""
     var lastLines = 0
@@ -767,6 +770,7 @@ final class CallEngine {
         // the playbook folder (or a folder inside it) added to the call is never searched as a project folder
         for d in ws + dirs where !extra.contains(d) && !CompanyPlaybook.inside(d, pbDir) { extra.append(d) }
         if !extra.isEmpty { sc["extra_dirs"] = extra }
+        threadRoots = ([projectRoot] + extra).filter { !$0.isEmpty }     // ask threads: where a clicked source may open
         if let pb { sc["company_playbook"] = pb }
         if let d = try? JSONSerialization.data(withJSONObject: sc, options: [.prettyPrinted]) {
             try? d.write(to: URL(fileURLWithPath: cfgPath), options: .atomic)
