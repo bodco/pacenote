@@ -4183,6 +4183,14 @@ Settings > Components is checked again: what is missing installs by itself, as w
 launch, after Repair and after a "No module named" error that its Python has the engine's modules, and switches to the
 one it installed when that one works.
 
+**A finished install stays installed after a restart (PB-187).** Choosing a work folder after the parts were installed (or a
+move that did not run because the work folder has no `Tools` folder yet) used to leave Python and the packages in the old
+app folder while the app looked in the new one, so the next launch installed everything again. The move now runs
+whenever the work folder exists, and at launch Pacenote moves parts it finds in the old folder to the one it uses. When the
+app quits in the middle of an install, the next launch says so in the Setup window and Install continues with what is
+still missing; parts already in place are not downloaded again. `logs/setup.log` has one line per part saying what was
+looked at (the path, the version or the packages that differ) and why it counts as missing.
+
 **The engine of the app you started (PB-156).** Tips, preparation, meeting notes and project memory always run the
 engine of the app that is open now. When the settings point at an engine or a Python inside another copy of the app
 (for example an older Pacenote.app in another folder), Pacenote replaces them with its own at launch; an engine outside

@@ -3,6 +3,10 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **A finished install stays installed after a restart (PB-187).** Components no longer start installing again when the work folder was chosen after the install: the move to the new app folder runs even when the work folder has no `Tools` folder yet, and a launch moves parts left in the old folder. An install cut short says so in the Setup window and continues with what is missing, and `logs/setup.log` gets one line per component with why it counts as missing.
+
 ## 0.30.2 (2026-12-08)
 
 - **Volya: one shadow under buttons, no ring around them.** In the light Volya theme buttons, chips and tabs drew three

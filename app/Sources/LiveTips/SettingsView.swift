@@ -114,7 +114,9 @@ final class SettingsModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, let from = self.moveFrom else { return }
                 let to = self.config.effectiveAppRoot(appSupport: AppPaths.support.path)
-                guard FileManager.default.fileExists(atPath: (to as NSString).deletingLastPathComponent) else { return }
+                // PB-187: with a work folder it is the work folder that must exist ("Tools" in it is made by the move)
+                guard AppFolderRecovery.moveReady(to: to, workRoot: self.config.workRoot, appRoot: self.config.appRoot,
+                                                  exists: { FileManager.default.fileExists(atPath: $0) }) else { return }
                 self.moveFrom = nil
                 AppFolderMover.relocate(from: from, to: to)
             }

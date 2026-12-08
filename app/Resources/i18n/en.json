@@ -750,6 +750,7 @@
  "setup.log.notFinished": "Not finished: see the step above.",
  "setup.log.stopped": "Stopped: fix this step, then press Install again.",
  "setup.log.allSet": "All set. Start a call from the menu bar icon.",
+ "setup.interrupted": "The last install was interrupted. Install continues with what is still missing: {steps}. Parts already in place are not downloaded again.",
  "setup.title": "Speech recognition and local AI",
  "setup.allInstalled": "Everything is installed",
  "setup.installing": "Installing…",
