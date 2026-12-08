@@ -1982,7 +1982,7 @@ struct TranscriptView: View {
     private func chip(_ label: String, on: Bool, _ tap: @escaping () -> Void) -> some View {
         let fill: Color = on ? (t.hlBg.map { Color(pnHex: $0) } ?? PN.C.text) : .clear
         let ink: Color = on ? (t.hlBg != nil ? Color(pnHex: t.hlFg) : PN.C.bg) : PN.C.text2
-        let shape = RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0)
+        let shape = PNRoundRect(radius: t.corner(6, .chip))
         return Button(action: tap) {
             Text(t.caps ? label.uppercased() : label).font(t.homeMono(12, .semibold)).lineLimit(1)
                 .foregroundStyle(ink)
@@ -2078,7 +2078,7 @@ struct FollowUpView: View {
                     .padding(.horizontal, 12).padding(.vertical, 10)
                     .frame(minHeight: 280)
                     .background(PN.C.surface)
-                    .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+                    .overlay(PNRoundRect(radius: t.corner(6, .field)).strokeBorder(PN.C.field, lineWidth: 1.5))
                 HStack(spacing: 8) {
                     TextField("", text: $instruction, prompt: Text(L("after.instruct"))).pageField(32)
                         .onSubmit { model.revise(instruction); instruction = "" }

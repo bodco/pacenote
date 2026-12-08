@@ -84,12 +84,12 @@ private struct PrepFieldFrame: ViewModifier {
     let border: Color?
     @Environment(\.pnTheme) private var t
     func body(content: Content) -> some View {
-        let r: CGFloat = t.style == .classic ? PN.Radius.s : 0
+        let r: CGFloat = t.corner(PN.Radius.s, .field)
         content
             .padding(.horizontal, 10)
             .frame(minHeight: height, alignment: .leading)
-            .background(PN.C.surface, in: RoundedRectangle(cornerRadius: r))
-            .overlay(RoundedRectangle(cornerRadius: r).strokeBorder(border ?? PN.C.field, lineWidth: 1.5))
+            .background(PN.C.surface, in: PNRoundRect(radius: r))
+            .overlay(PNRoundRect(radius: r).strokeBorder(border ?? PN.C.field, lineWidth: 1.5))
     }
 }
 
@@ -132,7 +132,7 @@ struct PrepMenuField<Items: View>: View {
             Text(value + " ▾").font(t.homeText(15, .medium)).foregroundStyle(PN.C.text).lineLimit(1)
                 .padding(.horizontal, 10).frame(height: 34)
                 .background(PN.C.surface)
-                .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+                .overlay(PNRoundRect(radius: t.corner(6, .field)).strokeBorder(PN.C.field, lineWidth: 1.5))
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }
@@ -158,7 +158,7 @@ struct PrepChip<Content: View>: View {
     @ViewBuilder var content: () -> Content
     @Environment(\.pnTheme) private var t
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0)
+        let shape = PNRoundRect(radius: t.corner(6, .chip))
         Button(action: action) {
             content()
                 .foregroundStyle(on ? PNSelect.ink : PN.C.text)
@@ -179,7 +179,7 @@ struct PrepChoice<T: Hashable>: View {
     @Environment(\.pnTheme) private var t
     @Environment(\.isEnabled) private var enabled
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0)
+        let shape = PNRoundRect(radius: t.corner(6, .segment))
         HStack(spacing: 0) {
             ForEach(options.indices, id: \.self) { i in
                 let on = options[i].0 == selection
@@ -208,7 +208,7 @@ struct PrepTick: View {
     @Environment(\.pnTheme) private var t
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: t.style == .classic ? 3 : 0).fill(PNSelect.fill)
+            PNRoundRect(radius: t.corner(3, .check)).fill(PNSelect.fill)
             Image(systemName: "checkmark").font(PN.sys(9, .bold)).foregroundStyle(PNSelect.ink)
         }
         .frame(width: 14, height: 14)

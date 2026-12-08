@@ -333,7 +333,7 @@ struct EditableRow<Leading: View, Trailing: View>: View {
             }
         }
         .padding(.vertical, flat ? 9 : 3).padding(.horizontal, flat ? 8 : 6)
-        .background(RoundedRectangle(cornerRadius: flat && t.style != .classic ? 0 : PN.Radius.s)
+        .background(PNRoundRect(radius: t.corner(PN.Radius.s, .field))
             .fill(rowFocus && !editing ? PN.C.accent.opacity(0.10) : (hover ? PN.C.surface2.opacity(flat ? 1 : 0.6) : Color.clear)))
         .overlay(alignment: .top) { if flat { Rectangle().fill(PN.C.rule).frame(height: 1) } }
         .padding(.horizontal, flat ? -8 : 0)

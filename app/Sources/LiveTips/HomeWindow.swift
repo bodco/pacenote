@@ -748,7 +748,7 @@ struct HomeView: View {
                     }
                 }
                 .overlay(Rectangle().strokeBorder(t.framedAccent ? PN.C.actEdge : Color.clear, lineWidth: 2))
-                .clipShape(RoundedRectangle(cornerRadius: t.style == .classic ? (height >= 44 ? 12 : 9) : 0))
+                .clipShape(PNRoundRect(radius: t.corner((height >= 44 ? 12 : 9), .button)))
                 .fixedSize()
                 .accessibilityElement(children: .combine).accessibilityAddTraits(.updatesFrequently)
         } else if height >= 44 {

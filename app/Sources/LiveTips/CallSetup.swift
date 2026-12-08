@@ -389,7 +389,7 @@ struct CallSetupView: View {
         .font(t.homeText(13))
         .foregroundStyle(on ? PN.C.text : PN.C.text3)
         .padding(.leading, 10).padding(.trailing, 4).frame(height: 28)
-        .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? PN.Radius.s : 0).strokeBorder(on ? PN.C.field : PN.C.rule, lineWidth: 1.5))
+        .overlay(PNRoundRect(radius: t.corner(PN.Radius.s, .chip)).strokeBorder(on ? PN.C.field : PN.C.rule, lineWidth: 1.5))
         .help(help)
     }
 
@@ -794,7 +794,7 @@ struct CallSetupView: View {
                                 .foregroundStyle(r == nil ? PN.C.notreadyText : PN.C.text)
                                 .padding(.horizontal, 10).frame(height: 32)
                                 .background(PN.C.surface)
-                                .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+                                .overlay(PNRoundRect(radius: t.corner(6, .field)).strokeBorder(PN.C.field, lineWidth: 1.5))
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -843,7 +843,7 @@ struct CallSetupView: View {
                         Text(p).font(t.homeText(15, .medium)).foregroundStyle(PN.C.text).lineLimit(1)
                             .padding(.horizontal, 10).frame(height: 32)
                             .background(PN.C.surface)
-                            .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+                            .overlay(PNRoundRect(radius: t.corner(6, .field)).strokeBorder(PN.C.field, lineWidth: 1.5))
                     }
                 }
             }
@@ -874,7 +874,7 @@ struct CallSetupView: View {
             Text(value + " ▾").font(t.homeText(15, .medium)).foregroundStyle(PN.C.text)
                 .padding(.horizontal, 10).frame(height: 32)
                 .background(PN.C.surface)
-                .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+                .overlay(PNRoundRect(radius: t.corner(6, .field)).strokeBorder(PN.C.field, lineWidth: 1.5))
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }

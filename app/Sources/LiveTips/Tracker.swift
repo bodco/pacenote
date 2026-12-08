@@ -288,7 +288,7 @@ struct TrackerScreen: View {
             .lineLimit(1)
             .padding(.horizontal, 10).frame(height: 30)
             .background(fill)
-            .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+            .overlay(PNRoundRect(radius: t.corner(6, .field)).strokeBorder(PN.C.field, lineWidth: 1.5))
             }
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()

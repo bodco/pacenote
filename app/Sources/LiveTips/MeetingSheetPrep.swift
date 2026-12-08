@@ -641,7 +641,7 @@ struct SheetStepBar: View {
         HStack(spacing: 2) {
             ForEach(1...5, id: \.self) { n in
                 let on = draft.step == n, done = n < draft.step
-                let shape = RoundedRectangle(cornerRadius: th.style == .classic ? 4 : 0)
+                let shape = PNRoundRect(radius: th.corner(4, .tile))
                 Button {
                     draft.step = n
                     if n == 4 { draft.checkSize() }
@@ -1247,7 +1247,7 @@ struct SheetBlocksStep: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: th.style == .classic ? PN.Radius.s : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+        .overlay(PNRoundRect(radius: th.corner(PN.Radius.s, .card)).strokeBorder(PN.C.field, lineWidth: 1.5))
     }
 
     private func savePreset() {
@@ -1551,7 +1551,7 @@ struct SheetSourcesStep: View {
         }
         .padding(14)
         .background(dropping ? PNSelect.fill.opacity(0.35) : Color.clear)
-        .overlay(RoundedRectangle(cornerRadius: th.style == .classic ? PN.Radius.s : 0)
+        .overlay(PNRoundRect(radius: th.corner(PN.Radius.s, .card))
             .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])).foregroundStyle(dropping ? PN.C.text : PN.C.field))
         .onDrop(of: [UTType.fileURL], isTargeted: $dropping) { items in
             for it in items {
@@ -1577,7 +1577,7 @@ struct SheetSourcesStep: View {
                 .popover(isPresented: $canAdd, arrowEdge: .bottom) { whatYouCanAdd }
         }
         .padding(14)
-        .overlay(RoundedRectangle(cornerRadius: th.style == .classic ? PN.Radius.s : 0).strokeBorder(PN.C.ruleStrong, lineWidth: 1.5))
+        .overlay(PNRoundRect(radius: th.corner(PN.Radius.s, .card)).strokeBorder(PN.C.ruleStrong, lineWidth: 1.5))
     }
 
     private var inSheet: some View {
@@ -1828,7 +1828,7 @@ struct SheetLinkedInCard: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: th.style == .classic ? PN.Radius.s : 0)
+        let shape = PNRoundRect(radius: th.corner(PN.Radius.s, .card))
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(L("sheet.ui.li.title", ["name": source.title])).font(th.homeText(16, .semibold)).foregroundStyle(PN.C.text)

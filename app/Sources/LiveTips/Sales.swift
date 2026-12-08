@@ -290,7 +290,7 @@ struct SalesStateChip: View {
         let fg: Color = known ? PN.C.readyText : partly ? PN.C.notreadyText : PN.C.text3
         let bd: Color = known ? PN.C.ready : partly ? PN.C.notready : PN.C.field
         let bg: Color = partly ? (t.nrBg.map { Color(pnHex: $0) } ?? .clear) : .clear
-        let shape = RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0)
+        let shape = PNRoundRect(radius: t.corner(6, .chip))
         Button(action: next) {
             Text(t.cased(L("sales.state." + (["known", "partial"].contains(state) ? state : "unknown"))))
                 .font(t.homeMono(11, .semibold)).foregroundStyle(fg)

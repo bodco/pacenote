@@ -5,7 +5,41 @@ import LiveTipsCore
 // Pacenote 0.24 (R1, boards HM-Home, HS-HomeStates, HB-HomeBanners): the pieces of Home's layout, set from the
 // style's tokens. One layout for every style (Classic too); only the tokens change.
 
+/// PB-184: the role of a rounded shape, for `PNTheme.corner`.
+enum PNCorner { case button, field, chip, segment, card, tile, check }
+
+/// PB-184: a rounded rectangle whose radius never passes half its side, so Volya's 16 pt button and chip radius gives
+/// a clean pill on a 28 or 32 pt control. Insetting (strokeBorder) takes the inset off the radius, as RoundedRectangle
+/// does.
+struct PNRoundRect: InsettableShape {
+    var radius: CGFloat
+    var inset: CGFloat = 0
+    init(radius: CGFloat) { self.radius = radius }
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: inset, dy: inset)
+        let corner = max(0, min(radius - inset, r.height / 2, r.width / 2))
+        return RoundedRectangle(cornerRadius: corner).path(in: r)
+    }
+    func inset(by amount: CGFloat) -> PNRoundRect { var s = self; s.inset += amount; return s }
+}
+
 extension PNTheme {
+    /// PB-184: the corner radius of a shared control or panel. Classic keeps the radius the call site gives; the other
+    /// styles take the theme's token for the role, so Volya rounds and Roadbook and Broadsheet (tokens 0) stay square.
+    /// Before, these sites wrote `style == .classic ? r : 0`, which left Volya square too.
+    func corner(_ classic: CGFloat, _ role: PNCorner) -> CGFloat {
+        if style == .classic { return classic }
+        switch role {
+        case .button: return radiusButton
+        case .field: return radiusField
+        case .chip: return radiusChip
+        case .segment: return radiusSegment
+        case .card: return radiusCard
+        case .tile: return radiusTile
+        case .check: return radiusCheckbox
+        }
+    }
+
     /// The text face (Classic: the system font).
     func homeText(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         style == .classic ? .system(size: size, weight: weight) : font(.text, size, weight)
@@ -117,7 +151,7 @@ struct PNQuietButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.pnTheme) private var t
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: t.style == .classic ? 7 : 0)
+        let shape = PNRoundRect(radius: t.corner(7, .button))
         configuration.label
             .font(t.buttonFont)
             .tracking(t.buttonTracking)
@@ -126,7 +160,7 @@ struct PNQuietButtonStyle: ButtonStyle {
             .padding(.horizontal, 12).frame(height: height)
             .background(PN.C.text.opacity(configuration.isPressed ? 0.08 : 0), in: shape)
             .overlay(shape.strokeBorder(t.style == .classic ? Color.primary.opacity(0.15) : PN.C.rule, lineWidth: 1.5))
-            .contentShape(shape)
+            .clipShape(shape).contentShape(shape)   // PB-184: without the clip a pill showed square ears at its sides in Volya
             .opacity(enabled ? 1 : 0.45)
     }
 }
@@ -211,7 +245,7 @@ struct PNOutlineButtonStyle: ButtonStyle {
     @Environment(\.pnTheme) private var t
     func makeBody(configuration: Configuration) -> some View {
         let big = height >= 44
-        let shape = RoundedRectangle(cornerRadius: t.style == .classic ? (big ? 12 : 7) : 0)
+        let shape = PNRoundRect(radius: t.corner((big ? 12 : 7), .button))
         configuration.label
             .font(big ? t.heroFont : t.buttonFont)
             .tracking(t.style == .classic ? 0 : t.bTrack * (big ? t.bigBtn : t.bSize))
@@ -220,7 +254,7 @@ struct PNOutlineButtonStyle: ButtonStyle {
             .padding(.horizontal, big ? 20 : 12).frame(height: height)
             .background(PN.C.text.opacity(configuration.isPressed ? 0.08 : 0), in: shape)
             .overlay(shape.strokeBorder(t.style == .classic ? Color.primary.opacity(0.22) : PN.C.ruleStrong, lineWidth: t.style == .classic ? 1 : 1.5))
-            .contentShape(shape)
+            .clipShape(shape).contentShape(shape)   // PB-184: without the clip a pill showed square ears at its sides in Volya
             .opacity(enabled ? 1 : 0.45)
     }
 }
@@ -231,7 +265,7 @@ struct PNSolidButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.pnTheme) private var t
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: t.style == .classic ? 9 : 0)
+        let shape = PNRoundRect(radius: t.corner(9, .button))
         configuration.label
             .font(t.buttonFont).tracking(t.buttonTracking).textCase(t.caps ? .uppercase : nil)
             .foregroundStyle(PN.C.onAccent)
@@ -253,7 +287,7 @@ struct HomeField: View {
             .foregroundStyle(PN.C.text)
             .lineLimit(1)
             .padding(.horizontal, 10).frame(height: height)
-            .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(t.style == .classic ? Color.primary.opacity(0.22) : PN.C.field, lineWidth: 1.5))
+            .overlay(PNRoundRect(radius: t.corner(6, .field)).strokeBorder(t.style == .classic ? Color.primary.opacity(0.22) : PN.C.field, lineWidth: 1.5))
             .contentShape(Rectangle())
     }
 }
@@ -382,7 +416,7 @@ struct HomeBanner: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(PN.C.surface2)
         .overlay(alignment: .leading) { Rectangle().fill(edge).frame(width: 4) }
-        .clipShape(RoundedRectangle(cornerRadius: t.style == .classic ? 8 : 0))
+        .clipShape(PNRoundRect(radius: t.corner(8, .card)))
         .accessibilityElement(children: .contain)
     }
 }
