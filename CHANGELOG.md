@@ -3,6 +3,14 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## 0.30.2 (2026-12-08)
+
+- **Volya: one shadow under buttons, no ring around them.** In the light Volya theme buttons, chips and tabs drew three
+  different ways: a tight shadow that read as an outline in Home, a gray 2 px frame with no shadow in the tips window,
+  and no shadow at all on the turquoise buttons. All of them now carry the same soft shadow under the control (the
+  design's drop, lifted by two thirds), turquoise ones in the accent tint, and the gray frame around them is gone. The
+  dark Volya theme keeps its frame and no shadow, as in the design; the orange On me frame stays as a status mark.
+
 ## 0.30.1 (2026-12-08)
 
 - **The side tabs scroll sideways (PB-185).** In a narrow tips window Transcript, Questions, On me and Brief no longer

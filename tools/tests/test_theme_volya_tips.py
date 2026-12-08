@@ -94,7 +94,7 @@ def test_end_call_is_not_red_in_volya():
 def test_end_call_button_is_a_white_secondary_button():
     css = volya_block()
     group = [b for s, b in rules(css) if '[data-style="volya"] .endcall' in [x.strip() for x in s.split(",")] and "background:var(--pn-surface)" in b]
-    assert group and "border:var(--v-frame)" in group[0] and "color:var(--pn-ink)" in group[0]
+    assert group and "border:var(--v-ctl)" in group[0] and "color:var(--pn-ink)" in group[0]
 
 
 # --- acceptance: tips window shapes (tip card, buttons, tabs, menus), colleague slides ---

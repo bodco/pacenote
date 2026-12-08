@@ -399,3 +399,9 @@ items:
     title_uk: "Питання: чіп на кожне питання"
     body_en: "The Questions tab has its own field. Each question is a numbered chip, and + starts a new one. In a narrow window the side tabs scroll sideways with the mouse wheel."
     body_uk: "У вкладці Питання є своє поле. Кожне питання - чіп з номером, а + починає нове. У вузькому вікні бічні вкладки прокручуються вбік коліщатком миші."
+  - id: volya_shadows
+    version: 0.30.2
+    title_en: "Volya: even button shadows"
+    title_uk: "Volya: однакові тіні кнопок"
+    body_en: "In the light Volya theme buttons, chips and tabs now have one soft shadow underneath, with no gray ring around them, in Home and in the tips window."
+    body_uk: "У світлій темі Volya кнопки, чіпи і вкладки тепер мають одну м'яку тінь знизу, без сірої обводки, і в Home, і у вікні підказок."
