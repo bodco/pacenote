@@ -393,3 +393,9 @@ items:
     title_uk: "Запитати про Pacenote"
     body_en: "Type how something works and get a short answer from Pacenote's help, with a button to open the setting and a link to the docs. Settings > Help and About."
     body_uk: "Напишіть, як щось працює, і отримайте коротку відповідь із довідки Pacenote, з кнопкою відкрити налаштування і посиланням на документацію. Налаштування > Довідка і Про застосунок."
+  - id: questions_chips
+    version: 0.30.1
+    title_en: "Questions: one chip per question"
+    title_uk: "Питання: чіп на кожне питання"
+    body_en: "The Questions tab has its own field. Each question is a numbered chip, and + starts a new one. In a narrow window the side tabs scroll sideways with the mouse wheel."
+    body_uk: "У вкладці Питання є своє поле. Кожне питання - чіп з номером, а + починає нове. У вузькому вікні бічні вкладки прокручуються вбік коліщатком миші."

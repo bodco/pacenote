@@ -3,6 +3,19 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## 0.30.1 (2026-12-08)
+
+- **The side tabs scroll sideways (PB-185).** In a narrow tips window Transcript, Questions, On me and Brief no longer
+  hide behind the edge: the row scrolls with the mouse wheel or trackpad, with no scrollbar, and the picked tab comes
+  into view.
+- **Questions: its own field and numbered chips (PB-185).** The Questions tab has a field for a question, so it is
+  clear where to type. Each question is a chip, **1**, **2**, **3**, with the question in the tooltip, and **+** opens
+  a new question next to them. A follow-up stays in its own question's chip.
+- **Volya: buttons, fields and chips outside Home are rounded (PB-184).** Get ready, the call pages, call setup,
+  Tracker, Statistics and Sales still drew their bordered buttons, fields, pickers, preset chips and panels with square
+  corners in Volya. They now take the theme's radii (buttons and chips 16 pt, pickers 12 pt, fields 8 pt). Classic
+  keeps its own corners; Roadbook and Broadsheet stay square.
+
 ## 0.30.0 (2026-12-07)
 
 - **Questions tab: a question you type gets a thread of its own (PB-179).** A question typed next to HELP NOW or in the

@@ -364,6 +364,36 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await b.evaluate(`document.querySelector('#pane [data-act="thread-open"][data-thread="${id}"]').click(); true`); await sleep(120);
     };
     await open(b, 1100);
+    // ---------- 08.12 (owner): the side tabs scroll sideways; Questions has its own field and numbered chips ----------
+    const tabsEl = `document.querySelector('#pane .tabs')`;
+    await test('tabs: a narrow pane keeps every tab in one row that scrolls sideways with the wheel, without a scrollbar', async () => {
+      await b.evaluate(`document.querySelector('#pane .tab[data-tab="transcript"]').click(); document.getElementById('pane').style.setProperty('width', '200px'); document.getElementById('pane').style.setProperty('min-width', '200px'); true`); await sleep(150);
+      const st = await b.evaluate(`(() => { const e = ${tabsEl}, cs = getComputedStyle(e); return { ox: cs.overflowX, sw: cs.scrollbarWidth, wrap: e.scrollWidth > e.clientWidth, rows: new Set(Array.from(e.querySelectorAll('.tab')).map((t) => t.offsetTop)).size }; })()`);
+      assert.ok(st.ox === 'auto' || st.ox === 'scroll', 'overflow-x: ' + st.ox);
+      assert.strictEqual(st.sw, 'none', 'no scrollbar');
+      assert.ok(st.wrap, 'the tabs are wider than the pane here');
+      assert.strictEqual(st.rows, 1, 'one row');
+      await b.evaluate(`${tabsEl}.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true })); true`); await sleep(60);
+      const left = await b.evaluate(`${tabsEl}.scrollLeft`);
+      assert.ok(left > 0, 'the wheel moved the tabs: ' + left);
+      await b.evaluate(`LiveTips.setLang('uk'); LiveTips.setLang('en'); true`); await sleep(150);
+      assert.ok(await b.evaluate(`${tabsEl}.scrollLeft`) > 0, 'a redraw keeps where the tabs were scrolled');
+      await b.evaluate(`document.querySelector('#pane .tab[data-tab="brief"]').click(); true`); await sleep(150);
+      const vis = await b.evaluate(`(() => { const e = ${tabsEl}, t = e.querySelector('.tab[aria-selected="true"]'), a = e.getBoundingClientRect(), r = t.getBoundingClientRect(); return r.left >= a.left - 1 && r.right <= a.right + 1; })()`);
+      assert.ok(vis, 'the picked tab is scrolled into view');
+      await b.evaluate(`document.getElementById('pane').style.removeProperty('width'); document.getElementById('pane').style.removeProperty('min-width'); true`); await sleep(100);
+    });
+    await test('questions: with no threads the tab has its own field and the chips "1" and "+"', async () => {
+      await b.evaluate(`window.__posts = []; document.querySelector('#pane .tab[data-tab="questions"]').click(); true`); await sleep(150);
+      assert.ok(await b.evaluate(`!!document.querySelector('#pane #thInput')`), 'a field in the tab');
+      const chips = await b.evaluate(`Array.from(document.querySelectorAll('#pane .thtabs .thtab')).map((x) => x.textContent.trim())`);
+      assert.deepStrictEqual(chips, ['1', '+']);
+      await b.evaluate(`document.getElementById('thInput').value = 'Who signs the pilot?'; document.getElementById('thForm').requestSubmit(); true`); await sleep(120);
+      const th = (await b.evaluate(`window.__posts`)).filter((m) => m.action === 'thread');
+      assert.strictEqual(th.length, 1); assert.strictEqual(th[0].text, 'Who signs the pilot?'); assert.ok(!th[0].parent, 'a new question, no parent');
+      assert.ok(await b.evaluate(`!!document.querySelector('#pane .th-wait')`), 'waits for the answer');
+      await b.evaluate(`window.__posts = []; document.querySelector('#pane .tab[data-tab="transcript"]').click(); true`); await sleep(120);
+    });
     await test('threads: a typed question posts a thread with its own id, never the old ask, and the field is free again', async () => {
       await b.evaluate(`document.getElementById('askInput').value = 'Was Stripe in Phase 2?'; document.getElementById('ask').requestSubmit(); true`); await sleep(120);
       const posts = await b.evaluate(`window.__posts`);
@@ -384,6 +414,25 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       const subs = await b.evaluate(`Array.from(document.querySelectorAll('#pane [data-act="thread-open"]')).map((x) => x.dataset.thread + ':' + x.dataset.status)`);
       assert.deepStrictEqual(subs.sort(), ['q1:found', 'q2:not_found', 'q3:clarify', 'q4:failed', 'q5:failed']);
       assert.ok(!(await b.evaluate(`!!${qTab}.querySelector('.newdot')`)), 'the mark is gone');
+    });
+    await test('questions: the chips are numbered from the first question, "+" last; the question is in the tooltip', async () => {
+      await b.evaluate(`document.querySelector('#pane [data-act="thread-open"][data-thread="q1"]').click(); true`); await sleep(120);
+      const chips = await b.evaluate(`Array.from(document.querySelectorAll('#pane .thtabs .thtab')).map((x) => [x.textContent.trim(), x.dataset.thread || ''])`);
+      assert.deepStrictEqual(chips.map((c) => c[0]), ['1', '2', '3', '4', '5', '+']);
+      assert.deepStrictEqual(chips.slice(0, 5).map((c) => c[1]), ['q1', 'q2', 'q3', 'q4', 'q5']);
+      assert.ok(/Was Stripe in Phase 2\?/.test(await b.evaluate(`document.querySelector('#pane [data-thread="q1"].thtab').title`)), 'tooltip');
+      const ov = await b.evaluate(`getComputedStyle(document.querySelector('#pane .thtabs')).overflowX`);
+      assert.ok(ov === 'auto' || ov === 'scroll', 'the chips scroll: ' + ov);
+    });
+    await test('questions: "+" opens a new chat; a question asked there starts a new thread', async () => {
+      await b.evaluate(`window.__posts = []; document.querySelector('#pane [data-act="thread-new"]').click(); true`); await sleep(120);
+      assert.ok(!(await b.evaluate(`!!document.querySelector('#pane .thread[data-thread]:not([data-thread=""])')`)), 'no old thread shown');
+      assert.strictEqual(await b.evaluate(`document.getElementById('thInput').value`), '');
+      assert.ok(await b.evaluate(`document.activeElement && document.activeElement.id === 'thInput'`), 'the field has focus');
+      assert.strictEqual(await b.evaluate(`document.querySelector('#pane .thtab[aria-selected="true"]').textContent.trim()`), '6', 'the new chat is number 6');
+      await b.evaluate(`document.getElementById('thInput').value = 'Who owns QA?'; document.getElementById('thForm').requestSubmit(); true`); await sleep(100);
+      const th = (await b.evaluate(`window.__posts`)).filter((m) => m.action === 'thread');
+      assert.strictEqual(th.length, 1); assert.ok(!th[0].parent, 'no parent'); assert.strictEqual(th[0].text, 'Who owns QA?');
     });
     await test('threads: the final answer shows short, say, details, facts and sources, and what changed', async () => {
       await openThread('q1');
@@ -417,7 +466,7 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await openThread('q5');
       const err = await b.evaluate(`(document.querySelector('#pane .thread .th-error') || {}).innerText || ''`);
       assert.ok(/did not finish/.test(err), 'failed: ' + err);
-      assert.ok(/Search failed/.test(await b.evaluate(`document.querySelector('#pane [data-act="thread-open"][data-thread="q5"]').innerText`)), 'status label');
+      assert.ok(/Search failed/.test(await b.evaluate(`document.querySelector('#pane [data-act="thread-open"][data-thread="q5"]').getAttribute('aria-label')`)), 'status label');
       await openThread('q2');
       assert.ok(!(await b.evaluate(`!!document.querySelector('#pane .thread .th-error')`)), 'a plain not found has no error line');
     });

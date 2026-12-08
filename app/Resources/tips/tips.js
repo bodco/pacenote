@@ -56,6 +56,7 @@
         failed: 'The search did not finish, so this is not a "not found" and the preliminary answer is unchecked. Ask again in a moment.', serverNA: 'The project files on the server are not available yet, so the search did not run and the preliminary answer is unchecked.',
         modelFixed: 'The ChatGPT account searches on its own model: the model chosen for the preparation does not apply.',
         empty: 'Type a question below. The answer comes here, with its sources, and the transcript keeps going.',
+        newQ: 'Ask about this project', newChat: 'New question', newHint: 'Ask about this project. The answer comes here, with its sources, and the transcript keeps going.',
         ref: 'Answer in the Questions tab', newMark: 'new answer' },
       vb: { show: 'Show text', hide: 'Hide text', failed: (w) => `Not copied: ${w}`, aria: (t) => `${t}, verbatim text`,   // PB-102
             empty: (w) => `Nothing found: ${w}`, ariaCustom: (t) => `${t}, custom block` },   // PB-101
@@ -163,6 +164,7 @@
         failed: 'Пошук не завершився, тож це не «не знайшов», а попередня відповідь не перевірена. Спитай ще раз за хвилину.', serverNA: 'Файли проєкту на сервері поки недоступні, тому пошук не запускався, а попередня відповідь не перевірена.',
         modelFixed: 'Акаунт ChatGPT шукає на власній моделі: модель, обрана для підготовки, тут не діє.',
         empty: 'Напиши питання внизу. Відповідь з джерелами прийде сюди, а транскрипт іде далі.',
+        newQ: 'Спитай про цей проєкт', newChat: 'Нове питання', newHint: 'Спитай про цей проєкт. Відповідь з джерелами прийде сюди, а транскрипт іде далі.',
         ref: 'Відповідь у вкладці Питання', newMark: 'нова відповідь' },
       vb: { show: 'Показати текст', hide: 'Сховати текст', failed: (w) => `Не скопійовано: ${w}`, aria: (t) => `${t}, дослівний текст`,   // PB-102
             empty: (w) => `Нічого не знайдено: ${w}`, ariaCustom: (t) => `${t}, власний блок` },   // PB-101
@@ -1574,12 +1576,35 @@
     if (root.dataset.html !== paneHTML) {
       // PB-102: an open Verbatim text keeps where the PM was reading when the pane is drawn again
       root.querySelectorAll('.vb-text[data-vb]').forEach((el) => { S.ui.vbScroll[el.dataset.vb] = el.scrollTop; });
+      const keepX = keepScrollX(root);
       root.innerHTML = paneHTML; root.dataset.html = paneHTML;
+      keepX();
       root.querySelectorAll('.vb-text[data-vb]').forEach((el) => { el.scrollTop = S.ui.vbScroll[el.dataset.vb] || 0; });
     }
     const pb = root.querySelector('.panebody');
     if (tab === 'transcript' && S.ui.follow) pb.scrollTop = pb.scrollHeight; else pb.scrollTop = top;
+    showPicked(root.querySelector('.tabs'), 'tab:' + tab);
+    showPicked(root.querySelector('.thtabs'), 'th:' + (tab === 'questions' ? S.ui.threadSel : ''));
     if (tab === 'questions' && paneVisible(root)) markThreadsSeen();
+  }
+
+  // 08.12 (owner): the tab rows scroll sideways (wheel or trackpad, no scrollbar); a redraw keeps where they were, and a
+  // newly picked tab or question is brought into view
+  function keepScrollX(root) {
+    const x = {};
+    root.querySelectorAll('.tabs, .thtabs').forEach((el) => { x[el.classList.contains('tabs') ? 'tabs' : 'thtabs'] = el.scrollLeft; });
+    return () => root.querySelectorAll('.tabs, .thtabs').forEach((el) => { el.scrollLeft = x[el.classList.contains('tabs') ? 'tabs' : 'thtabs'] || 0; });
+  }
+  function showPicked(row, key) {
+    if (!row) return;
+    S.ui.pickedShown = S.ui.pickedShown || {};
+    const kind = row.classList.contains('tabs') ? 'tabs' : 'thtabs';
+    if (S.ui.pickedShown[kind] === key) return;
+    S.ui.pickedShown[kind] = key;
+    const t = row.querySelector('[aria-selected="true"]'); if (!t) return;
+    const a = row.getBoundingClientRect(), r = t.getBoundingClientRect();
+    if (r.left < a.left) row.scrollLeft -= a.left - r.left + 8;
+    else if (r.right > a.right) row.scrollLeft += r.right - a.right + 8;
   }
 
   // ---------- ask threads (spec 07.12): the Questions tab, one sub-tab per typed question ----------
@@ -1615,14 +1640,22 @@
   }
   function paras(x) { return String(x || '').split(/\n\s*\n|\n/).map((p) => p.trim()).filter(Boolean).map((p) => `<p>${esc(p)}</p>`).join(''); }
   function renderThreads() {
-    const t = T(), th = T().th, list = S.threads || [];
-    const pendingSel = S.ui.cardAsked && S.ui.cardAsked.id === S.ui.threadSel && !list.some((x) => x.id === S.ui.threadSel);   // asked on the card, the engine's first event is not here yet
-    if (pendingSel) return `<div class="th-wait" role="status">${SPIN}<span>${esc(th.searching)}</span></div>`;
-    if (!list.length) return `<p class="meta th-empty">${esc(th.empty)}</p>`;
-    if ( (!S.ui.threadSel || !list.some((x) => x.id === S.ui.threadSel))) S.ui.threadSel = list[0].id;
-    const cur = list.find((x) => x.id === S.ui.threadSel);
+    const th = T().th, list = S.threads || [];
+    const asc = list.slice().reverse();          // the feed lists the newest first; the chips count from the first question
+    const has = (id) => list.some((x) => x.id === id);
+    // asked here or on the card, the engine's first event is not here yet
+    const pendingSel = !!S.ui.threadSel && !has(S.ui.threadSel)
+      && ((S.ui.cardAsked && S.ui.cardAsked.id === S.ui.threadSel) || S.ui.tabAsked === S.ui.threadSel);
+    if (!pendingSel && S.ui.threadSel !== 'new' && !has(S.ui.threadSel)) S.ui.threadSel = list.length ? list[0].id : 'new';
+    const isNew = S.ui.threadSel === 'new';
+    const cur = isNew || pendingSel ? null : list.find((x) => x.id === S.ui.threadSel);
     const seen = S.ui.threadSeen || {};
-    const subs = `<div class="thtabs" role="tablist">${list.map((x) => `<button class="thtab st-${esc(x.status)}" role="tab" type="button" aria-selected="${x.id === cur.id}" data-act="thread-open" data-thread="${esc(x.id)}" data-status="${esc(x.status)}" title="${esc(x.q)}"><span class="thq">${esc(x.q)}</span><span class="thst">${esc(th.status[x.status] || x.status)}</span>${x.finalAt && x.finalAt > (seen[x.id] || 0) && x.id !== cur.id ? '<span class="newdot"></span>' : ''}</button>`).join('')}</div>`;
+    // 08.12 (owner): one chip per question, numbered, and "+" for a new one; the question and its state are in the tooltip
+    const chip = (x, i) => `<button class="thtab st-${esc(x.status)}" role="tab" type="button" aria-selected="${!!cur && x.id === cur.id}" data-act="thread-open" data-thread="${esc(x.id)}" data-status="${esc(x.status)}" title="${esc(x.q)}" aria-label="${esc((i + 1) + '. ' + x.q + ' · ' + (th.status[x.status] || x.status))}">${i + 1}${x.finalAt && x.finalAt > (seen[x.id] || 0) && !(cur && x.id === cur.id) ? '<span class="newdot"></span>' : ''}</button>`;
+    const draft = isNew || pendingSel ? `<button class="thtab draft" role="tab" type="button" aria-selected="true" data-act="thread-draft" aria-label="${esc((list.length + 1) + '. ' + th.newChat)}">${list.length + 1}</button>` : '';
+    const subs = `<div class="thtabs" role="tablist">${asc.map(chip).join('')}${draft}<button class="thtab plus" type="button" data-act="thread-new" title="${esc(th.newChat)}" aria-label="${esc(th.newChat)}">+</button></div>`;
+    if (pendingSel) return subs + `<div class="th-wait" role="status">${SPIN}<span>${esc(th.searching)}</span></div>`;
+    if (isNew) return subs + `<div class="thread" data-thread=""><p class="meta th-empty">${esc(th.newHint)}</p><form id="thForm" class="th-form" data-thread=""><input id="thInput" type="text" autocomplete="off" placeholder="${esc(th.newQ)}" aria-label="${esc(th.newQ)}"><button class="btn2" type="submit">${esc(th.send)}</button></form></div>`;
     const steps = cur.steps.map((st, i) => {
       const a = st.answer, p = st.preliminary;
       let h = `<div class="th-q">${esc(st.q || cur.q)}</div>`;
@@ -2020,6 +2053,12 @@
       }
       case 'pane-tab': S.ui.paneTab = b.dataset.tab; S.ui.briefEdit = false; break;
       case 'thread-open': S.ui.threadSel = b.dataset.thread; break;
+      case 'thread-draft': return;
+      case 'thread-new': {           // 08.12 (owner): "+" is a new chat for another question
+        S.ui.threadSel = 'new'; render();
+        const inp = $('thInput'); if (inp) { inp.value = ''; inp.focus(); }
+        return;
+      }
       case 'open-thread': S.ui.threadSel = b.dataset.thread; openTab('questions'); return;
       case 'thread-clarify': askThread(b.dataset.text, b.dataset.thread); break;
       case 'open-source': post('open-source', { ref: b.dataset.ref }); return;
@@ -2266,8 +2305,15 @@
     e.preventDefault();
     const inp = $('thInput'), v = inp ? inp.value.trim() : '';
     if (!v) return;
-    askThread(v, e.target.dataset.thread); inp.value = ''; render();
+    if (e.target.dataset.thread) askThread(v, e.target.dataset.thread);
+    else { const id = askThread(v); S.ui.threadSel = id; S.ui.tabAsked = id; }   // a new question from the tab's own field
+    inp.value = ''; render();
   });
+  document.addEventListener('wheel', (e) => {
+    const row = e.target && e.target.closest && e.target.closest('.tabs, .thtabs');
+    if (!row || row.scrollWidth <= row.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    row.scrollLeft += e.deltaY; e.preventDefault();
+  }, { passive: false });
   document.addEventListener('scroll', (e) => {
     const pb = e.target;
     if (!pb || !pb.classList || !pb.classList.contains('panebody')) return;

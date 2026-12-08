@@ -4573,8 +4573,10 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
 ### 14.1z18 The Questions tab: threads (0.30.0, beta)
 
 - **Where.** The tips window has a **Questions** tab next to Transcript, On me and Brief, with a count of the questions
-  still being searched. Inside it, every question is its own thread, shown as a small tab with a short title and a
-  status: Preliminary, Searching, Found, Not found, Needs a detail, Search failed or Spend limit.
+  still being searched. Inside it, every question is its own thread, shown as a numbered chip (**1**, **2**, **3**) with
+  the question and its status in the tooltip: Preliminary, Searching, Found, Not found, Needs a detail, Search failed or
+  Spend limit. **+** after the chips opens a new question with an empty field; the tab always has a field, so a first
+  question can be typed right there. In a narrow window the tabs and the chips scroll sideways with the mouse wheel.
 - **Ask without waiting.** The field next to HELP NOW and the field in the compact card under the camera both start a
   new thread and do not block: type the next question at once. The answer does not go into the tip feed any more. The
   feed shows one thin line, "Answer in the Questions tab", and the tab carries a mark when a thread got an answer while

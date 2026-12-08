@@ -180,7 +180,10 @@ button{font:inherit;color:inherit;cursor:pointer}
 .help .k{font-size:12px;font-weight:500;opacity:.85}
 
 /* ---------- Side pane (wide) and sheet (narrow) ---------- */
-.tabs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;padding:2px;border-radius:8px;background:var(--surface-2);margin:12px 16px}
+.tabs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr);gap:2px;padding:2px;border-radius:8px;background:var(--surface-2);margin:12px 16px}
+/* 08.12 (owner): a narrow pane keeps the tabs in one row that scrolls sideways, with no scrollbar */
+.tabs,.thtabs{overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+.tabs::-webkit-scrollbar,.thtabs::-webkit-scrollbar{display:none}
 .tab{border:0;border-radius:6px;padding:5px 4px;font-size:13px;background:transparent;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 0.8.7.1: the tabs are one row however many there are (with Deal the 4th went to a second row) */
 .tab[aria-selected="true"]{background:var(--surface);color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
@@ -959,12 +962,16 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 /* ask threads (07.12): the Questions tab, one sub-tab per typed question; nothing smaller than 12 px */
 .tab .newdot,.thtab .newdot{display:inline-block;width:7px;height:7px;margin-left:6px;border-radius:50%;background:var(--accent);vertical-align:middle}
 .thtabs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;border-bottom:1px solid var(--separator);margin-bottom:10px}
-.thtab{flex:none;max-width:220px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-s);background:var(--surface);color:var(--text);text-align:left;cursor:pointer}
+.thtab{flex:none;min-width:32px;height:28px;display:inline-flex;align-items:center;justify-content:center;gap:2px;padding:0 10px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;border:1px solid var(--border);border-radius:var(--radius-s);background:var(--surface);color:var(--text);text-align:left;cursor:pointer}
 .thtab[aria-selected="true"]{border-color:var(--accent);background:var(--accent-fill)}
 .thtab .thq{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600}
 .thtab .thst{font-size:12px;color:var(--text-3)}
 .thtab.st-found .thst{color:var(--text-2)}
 .thtab.st-clarify .thst,.thtab.st-limit .thst,.thtab.st-failed .thst{color:var(--danger-text)}
+.thtab.st-clarify,.thtab.st-limit,.thtab.st-failed{color:var(--danger-text)}
+.thtab.plus{color:var(--text-2);font-size:16px;font-weight:500}
+[data-style="volya"] .thtab{border:var(--v-frame);border-radius:var(--pn-radius-chip);background:var(--pn-surface);color:var(--pn-ink2)}
+[data-style="volya"] .thtab[aria-selected="true"]{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent)}
 .thread{display:flex;flex-direction:column;gap:12px}
 .th-step{display:flex;flex-direction:column;gap:6px;padding-bottom:10px;border-bottom:1px solid var(--separator)}
 .th-q{font-size:13px;color:var(--text-2)}
