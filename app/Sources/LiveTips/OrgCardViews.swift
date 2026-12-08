@@ -99,7 +99,7 @@ struct OrgCardSection: View {
     @State private var note = ""
     @State private var noteIsError = false
 
-    private var p: Project { model.registry.projects[index] }
+    private var p: Project { model.registry.project(at: index) ?? Project(name: "", slug: "", root: "") }  // PB-196: no trap when removed
 
     private var draft: OrgCard.Card {
         var c = OrgCard.Card()

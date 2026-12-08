@@ -366,7 +366,16 @@ struct ProjectCardSection: View {
     @State private var links = ""
 
     var body: some View {
-        let p = model.registry.projects[index]
+        // PB-196: the project can be removed while this body is still alive; never index the array blindly
+        if let p = model.registry.project(at: index) { card(p) }
+    }
+
+    private func field(_ k: WritableKeyPath<Project, String>) -> Binding<String> {
+        Binding(get: { model.registry.project(at: index)?[keyPath: k] ?? "" },
+                set: { if model.registry.projects.indices.contains(index) { model.registry.projects[index][keyPath: k] = $0 } })
+    }
+
+    private func card(_ p: Project) -> some View {
         Section {
             if p.sample {
                 HStack(alignment: .top, spacing: 8) {
@@ -375,10 +384,10 @@ struct ProjectCardSection: View {
                     Text(L("proj.sample.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            TextField(L("proj.card.name"), text: $model.registry.projects[index].name)
-            TextField(L("wiz.card.about"), text: $model.registry.projects[index].about, axis: .vertical).lineLimit(1...5)
-            TextField(L("wiz.card.client"), text: $model.registry.projects[index].client)
-            TextField(L("wiz.card.goal"), text: $model.registry.projects[index].goal)
+            TextField(L("proj.card.name"), text: field(\.name))
+            TextField(L("wiz.card.about"), text: field(\.about), axis: .vertical).lineLimit(1...5)
+            TextField(L("wiz.card.client"), text: field(\.client))
+            TextField(L("wiz.card.goal"), text: field(\.goal))
             TextField(L("wiz.card.glossary"), text: $glossary, prompt: Text(L("wiz.card.glossaryPrompt")))
             TextField(L("proj.card.links"), text: $links, prompt: Text(L("proj.card.linksPrompt")), axis: .vertical).lineLimit(1...5)
             if !p.people.isEmpty {
@@ -389,7 +398,7 @@ struct ProjectCardSection: View {
             }
         } header: { Text(L("proj.card.head")).settingsAnchor("pr.card") }
         .onAppear { glossary = p.glossary.joined(separator: ", "); links = p.links.joined(separator: "\n") }
-        .onChange(of: glossary) { model.registry.projects[index].glossary = ProjectWizardCore.glossary(glossary) }
-        .onChange(of: links) { model.registry.projects[index].links = ProjectWizardCore.links(links) }
+        .onChange(of: glossary) { if model.registry.projects.indices.contains(index) { model.registry.projects[index].glossary = ProjectWizardCore.glossary(glossary) } }
+        .onChange(of: links) { if model.registry.projects.indices.contains(index) { model.registry.projects[index].links = ProjectWizardCore.links(links) } }
     }
 }

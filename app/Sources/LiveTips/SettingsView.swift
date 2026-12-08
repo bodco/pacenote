@@ -537,10 +537,7 @@ final class SettingsModel: ObservableObject {
     }
 
     func excludeProject(_ slug: String) {
-        if let p = registry.projects.first(where: { $0.slug == slug }), !p.root.isEmpty, !registry.excluded.contains(p.root) {
-            registry.excluded.append(p.root)
-        }
-        removeProject(slug)
+        registry.exclude(slug: slug)     // PB-196: same path whether or not the folder still exists
         rescanWorkspaces()
     }
 

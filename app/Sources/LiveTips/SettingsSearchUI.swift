@@ -228,6 +228,9 @@ struct ProjectSettingsPage: View {
                     Text(p.name).font(PN.sys(20, .semibold))
                     Text(p.root.isEmpty ? L("set.noFolder") : p.root).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                         .lineLimit(1).truncationMode(.middle)
+                    if ProjectRegistry.folderMissing(p) {         // PB-196: the folder was removed in Finder
+                        Text(L("proj.folderMissing")).font(PN.Font.caption).foregroundStyle(PN.C.onMe)
+                    }
                 }
                 .padding(.horizontal, 28).padding(.top, 4)
                 Form {

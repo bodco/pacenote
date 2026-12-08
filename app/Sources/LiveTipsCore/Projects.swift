@@ -147,6 +147,27 @@ public struct ProjectRegistry: Codable, Equatable {
         projects.sort { $0.name.lowercased() < $1.name.lowercased() }
     }
 
+    /// PB-196: a view that holds an index must never trap when the project is removed under it (the list shrinks
+    /// before SwiftUI re-reads the old body). nil when the index is out of range.
+    public func project(at index: Int) -> Project? {
+        projects.indices.contains(index) ? projects[index] : nil
+    }
+
+    /// PB-196: remove a project and remember its folder as excluded, whether or not the folder still exists
+    /// (the PM may already have deleted it in Finder). Returns false when the slug is unknown.
+    @discardableResult
+    public mutating func exclude(slug: String) -> Bool {
+        guard let p = projects.first(where: { $0.slug == slug }) else { return false }
+        if !p.root.isEmpty, !excluded.contains(p.root) { excluded.append(p.root) }
+        projects.removeAll { $0.slug == slug }
+        return true
+    }
+
+    /// PB-196: a project whose folder is gone (removed in Finder while the app runs) is shown as missing, not crashed on.
+    public static func folderMissing(_ p: Project, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Bool {
+        !p.root.isEmpty && !exists(norm(p.root))
+    }
+
     public static func norm(_ path: String) -> String {
         var p = (path as NSString).expandingTildeInPath
         while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
