@@ -147,10 +147,18 @@ public struct ProjectRegistry: Codable, Equatable {
         projects.sort { $0.name.lowercased() < $1.name.lowercased() }
     }
 
-    /// PB-196: a view that holds an index must never trap when the project is removed under it (the list shrinks
-    /// before SwiftUI re-reads the old body). nil when the index is out of range.
-    public func project(at index: Int) -> Project? {
-        projects.indices.contains(index) ? projects[index] : nil
+    /// PB-196: views find their project by slug, never by a stored index. After a removal the list shrinks and the
+    /// indices shift before SwiftUI drops the old body: an index then traps or points at the neighbouring project.
+    public func project(slug: String) -> Project? {
+        projects.first { $0.slug == slug }
+    }
+
+    /// PB-196: change one project by slug; false (and nothing changes) when it is no longer in the list.
+    @discardableResult
+    public mutating func update(slug: String, _ change: (inout Project) -> Void) -> Bool {
+        guard let i = projects.firstIndex(where: { $0.slug == slug }) else { return false }
+        change(&projects[i])
+        return true
     }
 
     /// PB-196: remove a project and remember its folder as excluded, whether or not the folder still exists

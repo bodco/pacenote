@@ -361,19 +361,16 @@ enum SampleProjectMaker {
 /// 0.17.0 (5.2, 5.1): a project's card on its page in Settings > Projects. The sample project says what it is here.
 struct ProjectCardSection: View {
     @ObservedObject var model: SettingsModel
-    let index: Int
+    let slug: String
     @State private var glossary = ""
     @State private var links = ""
 
     var body: some View {
-        // PB-196: the project can be removed while this body is still alive; never index the array blindly
-        if let p = model.registry.project(at: index) { card(p) }
+        // PB-196: found by slug; when the project is removed while this body is still alive, nothing is drawn
+        if let p = model.registry.project(slug: slug) { card(p) }
     }
 
-    private func field(_ k: WritableKeyPath<Project, String>) -> Binding<String> {
-        Binding(get: { model.registry.project(at: index)?[keyPath: k] ?? "" },
-                set: { if model.registry.projects.indices.contains(index) { model.registry.projects[index][keyPath: k] = $0 } })
-    }
+    private func field(_ k: WritableKeyPath<Project, String>) -> Binding<String> { model.projectBinding(slug, k, "") }
 
     private func card(_ p: Project) -> some View {
         Section {
@@ -398,7 +395,7 @@ struct ProjectCardSection: View {
             }
         } header: { Text(L("proj.card.head")).settingsAnchor("pr.card") }
         .onAppear { glossary = p.glossary.joined(separator: ", "); links = p.links.joined(separator: "\n") }
-        .onChange(of: glossary) { if model.registry.projects.indices.contains(index) { model.registry.projects[index].glossary = ProjectWizardCore.glossary(glossary) } }
-        .onChange(of: links) { if model.registry.projects.indices.contains(index) { model.registry.projects[index].links = ProjectWizardCore.links(links) } }
+        .onChange(of: glossary) { _ = model.registry.update(slug: slug) { $0.glossary = ProjectWizardCore.glossary(glossary) } }
+        .onChange(of: links) { _ = model.registry.update(slug: slug) { $0.links = ProjectWizardCore.links(links) } }
     }
 }

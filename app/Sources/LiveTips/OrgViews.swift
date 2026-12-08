@@ -251,14 +251,14 @@ struct CallOrgRow: View {
 /// project it is linked to (D38; linking turns the sync on, D40.6) and "private by default" (D36).
 struct ProjectOrgSection: View {
     @ObservedObject var model: SettingsModel
-    let index: Int
+    let slug: String
     @ObservedObject private var acct = PacenoteAccount.shared
-    @State private var moveTo: PacenoteServer.Org?        // 0.17.0 (Bohdan 16.11): Move project, after the warning
+    @State private var moveTo: PacenoteServer.Org?       // 0.17.0 (Bohdan 16.11): Move project, after the warning
     @State private var moving = false
     @State private var moveNote = ""
 
     var body: some View {
-        if acct.signedIn, let me = acct.me, me.orgs.contains(where: { !$0.isPersonal }), let p = model.registry.project(at: index) {   // PB-196
+        if acct.signedIn, let me = acct.me, me.orgs.contains(where: { !$0.isPersonal }), let p = model.registry.project(slug: slug) {   // PB-196: by slug, nothing once removed
             let target = me.org(p.homeOrg) ?? me.defaultOrg
             let linkable = me.orgs.filter { $0.orgProjects }
             Section {
@@ -300,8 +300,7 @@ struct ProjectOrgSection: View {
                     }
                 }
                 let allowed = target.map { $0.isPersonal || $0.allowPrivateCalls } ?? true
-                Toggle(isOn: Binding(get: { p.privateByDefault },
-                                     set: { if model.registry.projects.indices.contains(index) { model.registry.projects[index].privateByDefault = $0 } })) {
+                Toggle(isOn: model.projectBinding(slug, \.privateByDefault, false)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("proj.org.private"))
                         Text(allowed ? L("proj.org.privateSub") : L("org.privateOff", ["org": target?.name ?? ""]))
@@ -320,7 +319,7 @@ struct ProjectOrgSection: View {
     }
 
     private func move(_ o: PacenoteServer.Org) {
-        guard let p = model.registry.project(at: index) else { return }
+        guard let p = model.registry.project(slug: slug) else { return }
         moving = true; moveNote = ""; moveTo = nil
         Task {
             let (q, err) = await CallSyncService.shared.move(p, to: o.id)
@@ -336,7 +335,7 @@ struct ProjectOrgSection: View {
     private func loaded(_ org: String) -> Bool { acct.orgProjects[org] != nil }
 
     private func link(_ id: String, in orgs: [PacenoteServer.Org]) {
-        guard var p = model.registry.project(at: index) else { return }
+        guard var p = model.registry.project(slug: slug) else { return }
         if id.isEmpty {
             p.orgProjectID = ""; p.orgProjectOrg = ""; p.orgProjectName = ""      // the sync stays as it is (D40.6)
         } else if let o = orgs.first(where: { (acct.orgProjects[$0.id] ?? []).contains { $0.id == id } }),
@@ -344,6 +343,6 @@ struct ProjectOrgSection: View {
             p.orgProjectID = op.id; p.orgProjectOrg = o.id; p.orgProjectName = op.name
             p.serverSync = true                                                    // D40.6: linking turns the sync on
         }
-        model.registry.projects[index] = p
+        model.registry.update(slug: slug) { $0 = p }
     }
 }

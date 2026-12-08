@@ -3990,6 +3990,8 @@ teams, organization projects and invites are managed in the Pacenote console, no
   the server, even with sync on, until you rename it or change its card; then it is an ordinary project. **Remove
   project from Pacenote** takes it out after asking: the folder stays unless you tick "Also move the project folder to
   the Trash" (this works for every project). Add > **Sample project** makes it again.
+  If you already deleted a project's folder in Finder, the project says "Folder missing" in the list and you can still
+  remove it; the Trash option is not offered then.
 
 ### 14.1z7 Colleagues' changes, the shared project card, setting up an organization (0.17.0, server 0.7.0)
 

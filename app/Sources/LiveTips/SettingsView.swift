@@ -327,6 +327,13 @@ final class SettingsModel: ObservableObject {
 
     func removeProject(_ slug: String) { registry.projects.removeAll { $0.slug == slug } }
 
+    /// PB-196: a binding to one field of a project, found by slug. When the project is removed while a view still
+    /// holds the binding, it reads the fallback and writes nothing (an index binding trapped here).
+    func projectBinding<T>(_ slug: String, _ key: WritableKeyPath<Project, T>, _ fallback: T) -> Binding<T> {
+        Binding(get: { self.registry.project(slug: slug)?[keyPath: key] ?? fallback },
+                set: { v in _ = self.registry.update(slug: slug) { $0[keyPath: key] = v } })
+    }
+
     /// PB-97: the status of KeyTester's "HTTP 401" message; 0 for anything else (offline, a timeout).
     static func httpStatus(_ msg: String) -> Int { msg.hasPrefix("HTTP ") ? Int(msg.dropFirst(5)) ?? 0 : 0 }
 
@@ -1393,11 +1400,10 @@ struct SettingsView: View {
     }
 
     @ViewBuilder func projectRow(_ slug: String) -> some View {
-        if let i = model.registry.projects.firstIndex(where: { $0.slug == slug }) {
-            let p = model.registry.projects[i]
+        if let p = model.registry.project(slug: slug) {      // PB-196: by slug; the context menu removes this row
             HStack(alignment: .center, spacing: 10) {
-                Toggle("", isOn: Binding(get: { model.registry.projects[i].status != "archived" },
-                                         set: { model.registry.projects[i].status = $0 ? "active" : "archived" }))
+                Toggle("", isOn: Binding(get: { model.registry.project(slug: slug)?.status != "archived" },
+                                         set: { v in _ = model.registry.update(slug: slug) { $0.status = v ? "active" : "archived" } }))
                     .toggleStyle(.pnCheckbox).labelsHidden()
                     .help(L("set.activeOfferedInStart"))
                 Button { model.projectDetail = p.slug } label: {

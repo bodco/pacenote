@@ -82,7 +82,7 @@ final class OrgCardStore: ObservableObject {
 /// Settings > Projects > a linked project: the organization project's card, the same for everyone on it.
 struct OrgCardSection: View {
     @ObservedObject var model: SettingsModel
-    let index: Int
+    let slug: String
     @ObservedObject private var store = OrgCardStore.shared
     @ObservedObject private var acct = PacenoteAccount.shared
     @State private var base: OrgCard.Shared?
@@ -99,7 +99,7 @@ struct OrgCardSection: View {
     @State private var note = ""
     @State private var noteIsError = false
 
-    private var p: Project { model.registry.project(at: index) ?? Project(name: "", slug: "", root: "") }  // PB-196: no trap when removed
+    private var project: Project? { model.registry.project(slug: slug) }   // PB-196: by slug, nil once removed
 
     private var draft: OrgCard.Card {
         var c = OrgCard.Card()
@@ -114,6 +114,10 @@ struct OrgCardSection: View {
     private var dirty: Bool { base.map { !OrgCard.edited(base: $0.card, draft: draft).isEmpty } ?? false }
 
     var body: some View {
+        if let p = project { section(p) }
+    }
+
+    private func section(_ p: Project) -> some View {
         Section {
             if let b = base {
                 Text(L("orgcard.sub", ["project": b.name.isEmpty ? p.orgProjectName : b.name]))
@@ -141,7 +145,7 @@ struct OrgCardSection: View {
                     }
                     Spacer()
                     if busy { PNSpinner(size: 16) }
-                    if b.card.isEmpty && !dirty && hasLocal {
+                    if b.card.isEmpty && !dirty && hasLocal(p) {
                         Button(L("orgcard.copyLocal")) { copyLocal() }.buttonStyle(.pnTertiary).help(L("orgcard.copyLocal.help"))
                     }
                     Button(L("orgcard.reload")) { Task { await reload(keepDraft: false) } }.buttonStyle(.pnTertiary).disabled(busy)
@@ -164,7 +168,7 @@ struct OrgCardSection: View {
         .task(id: p.orgProjectID) { await reload(keepDraft: false) }
     }
 
-    private var hasLocal: Bool { !p.about.isEmpty || !p.client.isEmpty || !p.goal.isEmpty || !p.glossary.isEmpty }
+    private func hasLocal(_ p: Project) -> Bool { !p.about.isEmpty || !p.client.isEmpty || !p.goal.isEmpty || !p.glossary.isEmpty }
 
     private func fill(_ c: OrgCard.Card) {
         description = c.description; goal = c.goal; clientName = c.clientName; clientSite = c.clientSite
@@ -173,12 +177,14 @@ struct OrgCardSection: View {
     }
 
     private func copyLocal() {
+        guard let p = project else { return }
         fill(OrgCard.fromLocal(about: p.about, client: p.client, goal: p.goal, glossary: p.glossary,
                                languages: [p.defaultLanguage, p.clientLanguage]))
         note = L("orgcard.copied"); noteIsError = false
     }
 
     private func reload(keepDraft: Bool) async {
+        guard let p = project else { return }
         busy = true; defer { busy = false }
         if let v = await OrgCardStore.shared.load(p) {
             base = v
@@ -187,7 +193,7 @@ struct OrgCardSection: View {
     }
 
     private func save() async {
-        guard let b = base else { return }
+        guard let b = base, let p = project else { return }
         busy = true; defer { busy = false }
         let mine = draft
         switch await OrgCardStore.shared.save(p, base: b, draft: mine) {

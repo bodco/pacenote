@@ -7,7 +7,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **Removing a project whose folder is already gone no longer crashes (PB-196).** If you deleted a project's folder in
   Finder and then removed the project in Settings > Projects, the app crashed. It now removes the project, and a project
-  whose folder disappears while the app runs says "The folder is missing" on its page.
+  whose folder disappears while the app runs says "Folder missing" in the list and "The folder is missing" on its page.
+  The remove dialog no longer offers to move a missing folder to the Trash.
 
 ## 0.30.2 (2026-12-08)
 

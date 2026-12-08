@@ -194,6 +194,7 @@ enum ProjectMeta {
         if p.sample { parts.append(L("proj.meta.sample")) }            // 0.17.0 (5.1)
         if p.status == "archived" { parts.append(L("proj.meta.off")) }
         if p.root.isEmpty { parts.append(L("set.noFolder")) }
+        else if ProjectRegistry.folderMissing(p) { parts.append(L("proj.meta.folderMissing")) }   // PB-196: removed in Finder
         if model.notionConnected { parts.append(L("proj.meta.notion", ["name": p.notionValue.isEmpty ? p.name : p.notionValue])) }
         if p.salesEnabled {
             let m = SalesMethods.shared.methods.first { $0.key == p.salesMethod }?.name ?? p.salesMethod
@@ -215,8 +216,7 @@ struct ProjectSettingsPage: View {
     @ObservedObject private var account = PacenoteAccount.shared
     @State private var removing = false          // 0.17.0 (Bohdan 16.11): Remove asks first; the folder stays by default
     var body: some View {
-        if let i = model.registry.projects.firstIndex(where: { $0.slug == slug }) {
-            let p = model.registry.projects[i]
+        if let p = model.registry.project(slug: slug) {      // PB-196: every binding below goes by slug, never by index
             VStack(alignment: .leading, spacing: 0) {
                 Button { model.projectDetail = nil } label: {
                     HStack(spacing: 4) { Image(systemName: "chevron.left"); Text(L("proj.back")).lineLimit(1) }
@@ -234,36 +234,36 @@ struct ProjectSettingsPage: View {
                 }
                 .padding(.horizontal, 28).padding(.top, 4)
                 Form {
-                    ProjectCardSection(model: model, index: i)       // 0.17.0 (5.2, 5.1): name, card, links; the sample note
+                    ProjectCardSection(model: model, slug: slug)       // 0.17.0 (5.2, 5.1): name, card, links; the sample note
                     if p.linkedToOrgProject {
-                        OrgCardSection(model: model, index: i)       // 0.17.0 (contract 9 block 3): the organization project's card
+                        OrgCardSection(model: model, slug: slug)       // 0.17.0 (contract 9 block 3): the organization project's card
                         OrgStateSection(project: p)                  // 0.17.0 (contract 9 blocks 5-6): state, sources, index, history
                         OrgSourcesSection(project: p)
                         OrgIndexSection(project: p)
                         OrgHistorySection(project: p)
                     }
                     Section {
-                        Toggle(L("proj.offer"), isOn: Binding(get: { model.registry.projects[i].status != "archived" },
-                                                              set: { model.registry.projects[i].status = $0 ? "active" : "archived" }))
+                        Toggle(L("proj.offer"), isOn: Binding(get: { model.registry.project(slug: slug)?.status != "archived" },
+                                                              set: { v in _ = model.registry.update(slug: slug) { $0.status = v ? "active" : "archived" } }))
                             .help(L("set.activeOfferedInStart"))
                         LabeledContent(L("proj.inNotion")) {
-                            NotionValuePicker(value: $model.registry.projects[i].notionValue, fallback: p.name, model: model)
+                            NotionValuePicker(value: model.projectBinding(slug, \.notionValue, ""), fallback: p.name, model: model)
                                 .disabled(!model.notionConnected)
                         }
                         .help(L("proj.inNotion.help")).settingsAnchor("pr.notion")
-                        Toggle(L("proj.sales"), isOn: $model.registry.projects[i].salesEnabled)
+                        Toggle(L("proj.sales"), isOn: model.projectBinding(slug, \.salesEnabled, false))
                             .help(L("proj.sales.help")).settingsAnchor("pr.sales")
-                        if p.salesEnabled { SalesMethodPicker(selection: $model.registry.projects[i].salesMethod) }
+                        if p.salesEnabled { SalesMethodPicker(selection: model.projectBinding(slug, \.salesMethod, "")) }
                         LabeledContent(L("search.cards")) {
                             Button(L("proj.cards", ["n": "\(AnswerCards.count(root: p.root))"])) { AnswerCards.show(project: p) }
                                 .disabled(p.root.isEmpty)
                         }
                         .help(L("proj.cards.help")).settingsAnchor("pr.cards")
                     }
-                    ProjectOrgSection(model: model, index: i)      // 0.17.0 (B6b, D38): organization, link, private
+                    ProjectOrgSection(model: model, slug: slug)      // 0.17.0 (B6b, D38): organization, link, private
                     Section {
-                        Toggle(L("set.useClaudeForTips"), isOn: $model.registry.projects[i].apiAllowed).settingsAnchor("pr.ai")
-                        Toggle(isOn: $model.registry.projects[i].index.enabled) {
+                        Toggle(L("set.useClaudeForTips"), isOn: model.projectBinding(slug, \.apiAllowed, false)).settingsAnchor("pr.ai")
+                        Toggle(isOn: model.projectBinding(slug, \.index.enabled, false)) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(L("set.searchThisFolder"))
@@ -281,7 +281,7 @@ struct ProjectSettingsPage: View {
                         }
                         .settingsAnchor("pr.index")
                         // 0.12.0 (B8b): off by default; only with a Pacenote account (Settings > Account)
-                        Toggle(isOn: $model.registry.projects[i].serverSync) {
+                        Toggle(isOn: model.projectBinding(slug, \.serverSync, false)) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(L("set.syncToServer"))
                                 if !account.signedIn && !p.serverSync {
@@ -306,7 +306,7 @@ struct ProjectSettingsPage: View {
                                         guard let trash else { return }
                                         model.projectDetail = nil
                                         model.excludeProject(p.slug)
-                                        if trash, !p.root.isEmpty {
+                                        if trash, !p.root.isEmpty, !ProjectRegistry.folderMissing(p) {   // PB-196: nothing to trash
                                             NSWorkspace.shared.recycle([URL(fileURLWithPath: p.root)]) { _, err in
                                                 if let err { MainActor.assumeIsolated { model.note = L("proj.remove.trashErr", ["e": err.localizedDescription]) } }
                                             }
@@ -340,7 +340,7 @@ struct RemoveProjectSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L("proj.remove.title", ["name": project.name])).font(PN.sys(.headline, 13, .semibold))
             Text(L("proj.remove.sub")).font(PN.Font.body).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
-            if !project.root.isEmpty {
+            if !project.root.isEmpty, !ProjectRegistry.folderMissing(project) {     // PB-196: a gone folder has nothing to trash
                 Toggle(L("proj.remove.trash"), isOn: $trash).toggleStyle(.pnCheckbox)
                 Text(trash ? L("proj.remove.trashSub", ["path": project.root.replacingOccurrences(of: NSHomeDirectory(), with: "~")])
                            : L("proj.remove.keepSub", ["path": project.root.replacingOccurrences(of: NSHomeDirectory(), with: "~")]))
