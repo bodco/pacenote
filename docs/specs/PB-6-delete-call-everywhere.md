@@ -188,8 +188,8 @@ Below the places, a "Made from this call" group (D2), one block per system that 
   by mistake.";
 - when the box is off, a line "These stay in {system}." so the PM knows they are kept.
 
-A red Delete button with the call title, disabled while nothing is ticked (a place or an extras box counts). Cancel is
-the default.
+A Delete button in the square Pacenote primary style (not red, no destructive role; design B1, B2), disabled while
+nothing is ticked (a place or an extras box counts); the call title is in the subtitle. Cancel is the default.
 
 ### 4.3 Execution order, the retry journal and the deleted-call ledger
 

@@ -45,11 +45,23 @@ func callDeleteStringsDocsPB6() {
     expect(missing.isEmpty, "PB-6 T10b: every call.delete key the app uses is in en and uk: missing \(missing)")
 
     // MARK: the keys built from a prefix: each prefix is known and every key it can build exists
+    // The busy keys come from CallDeleteSheet.busy itself, one flag at a time, so a new kind there is checked here too.
+    let busyFlags: [(Bool, Bool, Bool, Bool, Bool)] = [
+        (true, false, false, false, false), (false, true, false, false, false), (false, false, true, false, false),
+        (false, false, false, true, false), (false, false, false, false, true),
+    ]
+    let busyKeys = busyFlags.compactMap { f in
+        CallDeleteSheet.busy(live: f.0, notes: f.1, notion: f.2, sync: f.3, crm: f.4)?.args["what"]
+    }
+    expect(busyKeys.count == busyFlags.count && Set(busyKeys).count == busyKeys.count && busyKeys.allSatisfy { $0.hasPrefix("call.delete.busy.") },
+           "PB-6 T10b: each busy flag gives its own call.delete.busy key: \(busyKeys)")
+    expect(Set(CallDeleteSheet.keys.filter { $0.hasPrefix("call.delete.busy.") }) == Set(busyKeys),
+           "PB-6 T10b: the sheet's key list has exactly the busy keys busy() builds")
     let built: [String: [String]] = [
         "call.delete.": DeletePlace.allCases.map(\.rawValue),   // the result's place rows
         "call.delete.extras.": ExtraSystem.allCases.map(\.rawValue),
         "call.delete.type.": ["decision", "risk", "task", "note", "meeting", "contact"],
-        "call.delete.busy.": ["live", "notes", "notion", "sync", "crm"],
+        "call.delete.busy.": busyKeys.map { String($0.dropFirst("call.delete.busy.".count)) },
     ]
     expect(prefixes.isSubset(of: Set(built.keys)), "PB-6 T10b: no unknown built key prefix: \(prefixes.subtracting(built.keys).sorted())")
     for (p, suffixes) in built {
@@ -79,6 +91,17 @@ func callDeleteStringsDocsPB6() {
         expect(docsUK.contains(uk[k] ?? "\u{0}"), "PB-6 T10b: docs/uk/live-tips.md names \(k) (\(uk[k] ?? ""))")
     }
     expect(docsEN.contains("### 14.1z17 ") && docsUK.contains("### 14.1z17 "), "PB-6 T10b: the docs have the Delete call section in EN and UK")
+
+    // MARK: the spec describes the confirm button the code has (design B1, B2: square primary style, never red)
+    let spec = text("docs/specs/PB-6-delete-call-everywhere.md")
+    expect(!spec.contains("A red Delete button") && spec.contains("square Pacenote primary style (not red, no destructive role"),
+           "PB-6 T10b: the spec's Delete button is the square Pacenote primary style, not red")
+
+    // MARK: PRIVACY says which places are ticked by default (the server copy on, Notion and HubSpot only when ticked)
+    expect(privacyEN.contains { $0.contains("Delete call") && $0.contains("ticked by default") && $0.contains("only when you tick them") },
+           "PB-6 T10b: PRIVACY.md says the server copy is ticked by default and Notion and HubSpot only when ticked")
+    expect(privacyUK.contains { $0.contains("Видалити дзвінок") && $0.contains("позначено типово") && $0.contains("лише коли ви їх позначите") },
+           "PB-6 T10b: PRIVACY.uk.md says the same")
 
     // MARK: CHANGELOG: the entry (written under Unreleased; the whole file is read so a release keeps this green)
     let log = text("CHANGELOG.md")
