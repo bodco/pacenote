@@ -748,6 +748,7 @@ class RoutedProvider(Provider):
                 self._refused.add(r)
                 if self.recorder is not None:
                     self.recorder.refuse(r, "answer", why)
+
     def _try_now(self, route: str) -> bool:
         """An AI of the chain worth a request now: usable, and not out (or out with its check due)."""
         return self.usable(route) and (not self.state.is_down(route) or self.state.due(route, self.probe_every))
@@ -772,9 +773,11 @@ class RoutedProvider(Provider):
         """0.10.0 (AI chain): the job's AI, and on an outage (a limit, no credit, a bad key, signed out; never a plain
         rate limit or a timeout) the next AI of the chain, until one answers. The out AI is marked until its reset
         time when the error names one (else checked again in 15 minutes); every switch is written down."""
+        self.would_use = None               # T9: a reused provider never returns a stale 409
+        self._refused = set()
         order = self.order()
         tried = []
-        if not order:                       # T9: the gate refused every route of the order: no call at all
+        if not order:                      # T9: the gate refused every route of the order: no call at all
             return self._gate_end(tried, kw)
         r = self._pick_chain()
         kind = "answer"

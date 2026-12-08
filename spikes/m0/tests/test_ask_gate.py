@@ -89,8 +89,19 @@ def test_b_outage_switch(tmp_path, mode):
     rp, rec = asker(tmp_path, "code", {"code": code, "api": api}, ["code", "api"], gate(mode, {"code": True}))
     out = ask(rp, rec)
     assert code.calls == 1 and api.calls == 0 and out["would_use"] == "api"
+    assert out["type"] == "paid_fallback_not_allowed" and out["status"] == 409
     assert rows(rec) == [("code", "answer", "out", "limit"), ("api", "answer", "refused", "paid_fallback_not_allowed")]
     assert "api" not in rp.state.read() and R.RouteState(str(tmp_path / "ai-routes.json")).is_down("code")
+
+
+def test_b_chosen_only_never_switches_to_a_free_route(tmp_path):
+    """6.3: under chosen_only even a free route that is not the chosen one is refused (free_only would take it)."""
+    code, local = Leg(error=LIMIT), Leg()
+    rp, rec = asker(tmp_path, "code", {"code": code, "local": local}, ["code", "local"],
+                    gate("chosen_only", {"code": True}))
+    out = ask(rp, rec)
+    assert code.calls == 1 and local.calls == 0 and out["status"] == "error" and "would_use" not in out
+    assert rows(rec) == [("code", "answer", "out", "limit"), ("local", "answer", "refused", "not_allowed")]
 
 
 def test_b_outage_switch_goes_on_to_a_free_route(tmp_path):
