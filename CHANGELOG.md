@@ -3,6 +3,12 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **Tips window: the buttons of the confirm strip work.** End call, End and start, Remove and Cancel shared a message
+  name with the typed question, so the app dropped the answer and only a second press of the first End call ended the
+  call. They now have their own name; the second press of End call still ends the call.
+
 ## 0.30.2 (2026-12-08)
 
 - **Volya: one shadow under buttons, no ring around them.** In the light Volya theme buttons, chips and tabs drew three

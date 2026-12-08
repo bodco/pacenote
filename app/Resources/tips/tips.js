@@ -1390,7 +1390,7 @@
   }
   function answerAsk(b) {
     if (!S.ask) return;
-    post('ask', { id: S.ask.id, b });
+    post('ask-answer', { id: S.ask.id, b });   // PB-194: not 'ask' (the typed question), the Swift switch ran that case first
     S.ask = null; render();
   }
 

@@ -1362,7 +1362,7 @@ extension PrompterController {
             push("window.LiveTips && LiveTips.setFollow(null)")
         case "attach-deck":
             attachDeckLive()
-        case "ask":           // 0.26.0 (block 2): a button of the open question (End call, End and start, Remove, Cancel)
+        case "ask-answer":    // 0.26.0 (block 2; PB-194: own name, "ask" is the typed question): a button of the open question (End call, End and start, Remove, Cancel)
             if let id = (d["id"] as? String).flatMap(UUID.init(uuidString:)), let b = d["b"] as? String {
                 MainActor.assumeIsolated { AskCenter.shared.answer(id, b) }
             }
