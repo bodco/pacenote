@@ -19,7 +19,8 @@ PUBLIC_HOSTS = {"fonts.googleapis.com", "fonts.gstatic.com", "github.com", "www.
 
 # what the generator reads and writes, relative to the repo (copied into a scratch repo for the drift and bump tests)
 GEN_FILES = ["scripts/gen-theme.py", "scripts/gen_web_theme.py", "design/themes/_themes.js",
-             "design/themes/themes.volya.js", "design/themes/_web.js", "design/themes/web/theme.css",
+             "design/themes/themes.volya.js", "design/themes/_web.js", "design/themes/_shared.js", "design/themes/_classic.js",
+             "design/themes/web/theme.css", "design/themes/web/pacenote-theme-tokens.v1.json",
              "design/themes/web/webtheme_tokens.py", "Packages/PacenoteDesign/VERSION",
              "Packages/PacenoteDesign/themes.lock", "Packages/PacenoteDesign/CHANGELOG.md",
              "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift", "app/Resources/tips/tokens.css"]
@@ -59,7 +60,7 @@ def test_generated_files_are_up_to_date():
 
 
 def _flip_last_hex_digit(s):
-    """the same text with the last hex digit of the last 64-digit hash changed (the lock's source hash)"""
+    """the same text with the last hex digit of the last 64-digit hash changed (the lock's JSON hash)"""
     m = list(re.finditer(r"[0-9a-f]{64}", s))[-1]
     last = s[m.end() - 1]
     return s[:m.end() - 1] + ("0" if last != "0" else "1") + s[m.end():]
@@ -76,6 +77,7 @@ DRIFTS = {
     "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift": lambda s: s.replace("0xFFD60A", "0xFFD60B", 1),
     "design/themes/web/theme.css": lambda s: s.replace("#FFD60A", "#FFD60B", 1),
     "design/themes/web/webtheme_tokens.py": lambda s: s.replace('"#1C1A17"', '"#1C1A18"', 1),
+    "design/themes/web/pacenote-theme-tokens.v1.json": lambda s: s.replace('"#1C1A17"', '"#1C1A18"', 1),
     "app/Resources/tips/tokens.css": _drift_tokens_css,
     "Packages/PacenoteDesign/themes.lock": _flip_last_hex_digit,
 }
@@ -196,6 +198,8 @@ def test_board_generator_embeds_the_repo_theme_source(tmp_path):
     out = (tmp_path / "out" / "XX-Probe.dc.html").read_text()
     assert (THEMES / "_themes.js").read_text() in out
     assert (THEMES / "_web.js").read_text() in out and "DECOY_WEB_THEME" not in out
+    # the web Classic reads its published values from _classic.js (PB-160 task 4): it comes in right before _web.js
+    assert (THEMES / "_classic.js").read_text() + (THEMES / "_web.js").read_text() in out
     assert "<i>probe part</i>" in out
 
 

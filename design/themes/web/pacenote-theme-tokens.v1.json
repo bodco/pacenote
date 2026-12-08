@@ -1,0 +1,351 @@
+{
+  "schema": 1,
+  "sourceSha256": "83ad46a62dfc87bebe7fd2bca1b44c5c6da5023326cd3e6b109f5ccf11e10846",
+  "spacing": {
+    "1": 4,
+    "2": 8,
+    "3": 12,
+    "4": 16,
+    "5": 20,
+    "6": 24
+  },
+  "themes": {
+    "broadsheet": {
+      "dark": {
+        "color": {
+          "accent": "#5552FF",
+          "accentEdge": "#5552FF",
+          "answer": "#8B88FF",
+          "background": "#18181B",
+          "docs": "#C2A3FF",
+          "edge": "#18181B",
+          "fieldBorder": "#9C9CA5",
+          "focus": "#24243A",
+          "frame": "#3A3A40",
+          "highlightBackground": "transparent",
+          "highlightForeground": "#EDEDEF",
+          "line": "#2F2F35",
+          "lineStrong": "#D9D9DE",
+          "link": "#ADABFF",
+          "markBackground": "transparent",
+          "markDot": "#4D9DFF",
+          "markForeground": "#EDEDEF",
+          "onAccent": "#FFFFFF",
+          "recording": "#FF5A52",
+          "recordingText": "#FF9089",
+          "success": "#22C55E",
+          "successText": "#4ADE80",
+          "surface": "#1E1E22",
+          "surfaceAlt": "#222226",
+          "text": "#EDEDEF",
+          "textSecondary": "#BDBDC4",
+          "textTertiary": "#9C9CA5",
+          "warning": "#FF8A3D",
+          "warningPlate": "transparent",
+          "warningText": "#FFAE6B"
+        },
+        "font": {
+          "display": {
+            "family": "Inter Tight",
+            "stack": "'Inter Tight', -apple-system, system-ui, 'Helvetica Neue', Arial, sans-serif"
+          },
+          "mono": {
+            "family": "IBM Plex Mono",
+            "stack": "'IBM Plex Mono', ui-monospace, Menlo, monospace"
+          },
+          "text": {
+            "family": "Inter Tight",
+            "stack": "'Inter Tight', -apple-system, system-ui, 'Helvetica Neue', Arial, sans-serif"
+          },
+          "uppercaseLabels": false
+        },
+        "radius": {
+          "button": 0,
+          "card": 0,
+          "chip": 0,
+          "field": 0
+        }
+      },
+      "light": {
+        "color": {
+          "accent": "#2B2BF0",
+          "accentEdge": "#2B2BF0",
+          "answer": "#2B2BF0",
+          "background": "#FFFFFF",
+          "docs": "#6B3FD1",
+          "edge": "#FFFFFF",
+          "fieldBorder": "#0B0B0C",
+          "focus": "#F5F5FF",
+          "frame": "#0B0B0C",
+          "highlightBackground": "transparent",
+          "highlightForeground": "#0B0B0C",
+          "line": "#E1E1E5",
+          "lineStrong": "#0B0B0C",
+          "link": "#2323D2",
+          "markBackground": "transparent",
+          "markDot": "#0A6CFF",
+          "markForeground": "#0B0B0C",
+          "onAccent": "#FFFFFF",
+          "recording": "#E5131D",
+          "recordingText": "#C40F18",
+          "success": "#12A150",
+          "successText": "#0A7A4A",
+          "surface": "#FFFFFF",
+          "surfaceAlt": "#F4F4F6",
+          "text": "#0B0B0C",
+          "textSecondary": "#46464C",
+          "textTertiary": "#5C5C63",
+          "warning": "#F06000",
+          "warningPlate": "transparent",
+          "warningText": "#9A4300"
+        },
+        "font": {
+          "display": {
+            "family": "Inter Tight",
+            "stack": "'Inter Tight', -apple-system, system-ui, 'Helvetica Neue', Arial, sans-serif"
+          },
+          "mono": {
+            "family": "IBM Plex Mono",
+            "stack": "'IBM Plex Mono', ui-monospace, Menlo, monospace"
+          },
+          "text": {
+            "family": "Inter Tight",
+            "stack": "'Inter Tight', -apple-system, system-ui, 'Helvetica Neue', Arial, sans-serif"
+          },
+          "uppercaseLabels": false
+        },
+        "radius": {
+          "button": 0,
+          "card": 0,
+          "chip": 0,
+          "field": 0
+        }
+      }
+    },
+    "classic": {
+      "dark": {
+        "color": {
+          "accent": "#0A6CFF",
+          "accentEdge": "#0A6CFF",
+          "answer": "#64B5FF",
+          "background": "#1E1E20",
+          "docs": "#D29BF5",
+          "edge": "#1E1E20",
+          "fieldBorder": "#636366",
+          "focus": "#2C2C2E",
+          "frame": "#48484A",
+          "highlightBackground": "transparent",
+          "highlightForeground": "#F5F5F7",
+          "line": "#3A3A3C",
+          "lineStrong": "#636366",
+          "link": "#4D9DFF",
+          "markBackground": "transparent",
+          "markDot": "#4D9DFF",
+          "markForeground": "#F5F5F7",
+          "onAccent": "#FFFFFF",
+          "recording": "#FF453A",
+          "recordingText": "#FF6961",
+          "success": "#4CD964",
+          "successText": "#4CD964",
+          "surface": "#2C2C2E",
+          "surfaceAlt": "#3A3A3C",
+          "text": "#F5F5F7",
+          "textSecondary": "#C7C7CC",
+          "textTertiary": "#98989D",
+          "warning": "#FFB340",
+          "warningPlate": "transparent",
+          "warningText": "#FFB340"
+        },
+        "font": {
+          "display": {
+            "family": "system-ui",
+            "stack": "-apple-system, system-ui, 'Helvetica Neue', Arial, sans-serif"
+          },
+          "mono": {
+            "family": "ui-monospace",
+            "stack": "ui-monospace, 'SF Mono', Menlo, monospace"
+          },
+          "text": {
+            "family": "system-ui",
+            "stack": "-apple-system, system-ui, 'Helvetica Neue', Arial, sans-serif"
+          },
+          "uppercaseLabels": false
+        },
+        "radius": {
+          "button": 7,
+          "card": 14,
+          "chip": 10,
+          "field": 6
+        }
+      },
+      "light": {
+        "color": {
+          "accent": "#0A6CFF",
+          "accentEdge": "#0A6CFF",
+          "answer": "#0058B0",
+          "background": "#F5F5F7",
+          "docs": "#7D3C9E",
+          "edge": "#FFFFFF",
+          "fieldBorder": "#86868B",
+          "focus": "#FFFFFF",
+          "frame": "#C7C7CC",
+          "highlightBackground": "transparent",
+          "highlightForeground": "#1D1D1F",
+          "line": "#E5E5EA",
+          "lineStrong": "#C7C7CC",
+          "link": "#0A6CFF",
+          "markBackground": "transparent",
+          "markDot": "#0A6CFF",
+          "markForeground": "#1D1D1F",
+          "onAccent": "#FFFFFF",
+          "recording": "#FF3B30",
+          "recordingText": "#D70015",
+          "success": "#15803D",
+          "successText": "#15803D",
+          "surface": "#FFFFFF",
+          "surfaceAlt": "#EEEEF1",
+          "text": "#1D1D1F",
+          "textSecondary": "#3A3A3C",
+          "textTertiary": "#6E6E73",
+          "warning": "#E8590C",
+          "warningPlate": "#E8590C",
+          "warningText": "#1D1D1F"
+        },
+        "font": {
+          "display": {
+            "family": "system-ui",
+            "stack": "-apple-system, system-ui, 'Helvetica Neue', Arial, sans-serif"
+          },
+          "mono": {
+            "family": "ui-monospace",
+            "stack": "ui-monospace, 'SF Mono', Menlo, monospace"
+          },
+          "text": {
+            "family": "system-ui",
+            "stack": "-apple-system, system-ui, 'Helvetica Neue', Arial, sans-serif"
+          },
+          "uppercaseLabels": false
+        },
+        "radius": {
+          "button": 7,
+          "card": 14,
+          "chip": 10,
+          "field": 6
+        }
+      }
+    },
+    "roadbook": {
+      "dark": {
+        "color": {
+          "accent": "#FFD60A",
+          "accentEdge": "#FFD60A",
+          "answer": "#9DB8FF",
+          "background": "#1C1A17",
+          "docs": "#C7A8FF",
+          "edge": "#1C1A17",
+          "fieldBorder": "#A39C8F",
+          "focus": "#302C26",
+          "frame": "#4A453C",
+          "highlightBackground": "#FFD60A",
+          "highlightForeground": "#14120E",
+          "line": "#3B372F",
+          "lineStrong": "#E9E4D8",
+          "link": "#FFE36B",
+          "markBackground": "#FFD60A",
+          "markDot": "#0A6CFF",
+          "markForeground": "#14120E",
+          "onAccent": "#14120E",
+          "recording": "#FF5A4F",
+          "recordingText": "#FF9087",
+          "success": "#3EE08F",
+          "successText": "#62D894",
+          "surface": "#24211D",
+          "surfaceAlt": "#2A2722",
+          "text": "#F1EDE3",
+          "textSecondary": "#C9C3B6",
+          "textTertiary": "#A39C8F",
+          "warning": "#FF9A3D",
+          "warningPlate": "transparent",
+          "warningText": "#FFB771"
+        },
+        "font": {
+          "display": {
+            "family": "Barlow Condensed",
+            "stack": "'Barlow Condensed', 'Arial Narrow', sans-serif"
+          },
+          "mono": {
+            "family": "JetBrains Mono",
+            "stack": "'JetBrains Mono', ui-monospace, Menlo, monospace"
+          },
+          "text": {
+            "family": "Barlow",
+            "stack": "'Barlow', -apple-system, system-ui, 'Helvetica Neue', Arial, sans-serif"
+          },
+          "uppercaseLabels": true
+        },
+        "radius": {
+          "button": 0,
+          "card": 0,
+          "chip": 0,
+          "field": 0
+        }
+      },
+      "light": {
+        "color": {
+          "accent": "#FFD60A",
+          "accentEdge": "#14120E",
+          "answer": "#2F54C8",
+          "background": "#F3EFE4",
+          "docs": "#6B3FD1",
+          "edge": "#14120E",
+          "fieldBorder": "#14120E",
+          "focus": "#FFFFFF",
+          "frame": "#14120E",
+          "highlightBackground": "#FFD60A",
+          "highlightForeground": "#14120E",
+          "line": "#D3CBB8",
+          "lineStrong": "#14120E",
+          "link": "#14120E",
+          "markBackground": "#FFD60A",
+          "markDot": "#0A6CFF",
+          "markForeground": "#14120E",
+          "onAccent": "#14120E",
+          "recording": "#D0291D",
+          "recordingText": "#A81C12",
+          "success": "#3EE08F",
+          "successText": "#16723C",
+          "surface": "#FBF8F0",
+          "surfaceAlt": "#E9E3D4",
+          "text": "#14120E",
+          "textSecondary": "#47423A",
+          "textTertiary": "#625C51",
+          "warning": "#E8740C",
+          "warningPlate": "transparent",
+          "warningText": "#7A4100"
+        },
+        "font": {
+          "display": {
+            "family": "Barlow Condensed",
+            "stack": "'Barlow Condensed', 'Arial Narrow', sans-serif"
+          },
+          "mono": {
+            "family": "JetBrains Mono",
+            "stack": "'JetBrains Mono', ui-monospace, Menlo, monospace"
+          },
+          "text": {
+            "family": "Barlow",
+            "stack": "'Barlow', -apple-system, system-ui, 'Helvetica Neue', Arial, sans-serif"
+          },
+          "uppercaseLabels": true
+        },
+        "radius": {
+          "button": 0,
+          "card": 0,
+          "chip": 0,
+          "field": 0
+        }
+      }
+    }
+  },
+  "version": "1.1.0"
+}
