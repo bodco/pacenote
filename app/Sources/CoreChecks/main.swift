@@ -7143,6 +7143,13 @@ func hotfixF2F6() {
     expect(R.check(missing: ["localai", "voices"], connected: ["api"], routes: ["api"]) == .ready, "f6: bge-m3 and voices do not block")
     expect(R.check(missing: [], connected: [], routes: ["api", "api", "api"]) == .transcriptOnly("no_ai"), "f6: no AI: transcript only")
     expect(R.check(missing: [], connected: [], routes: ["code", "api", "code"]) == .transcriptOnly("account_tool"), "f6: an account without its tool")
+    // PB-190: the tips modules alone missing (a venv without jsonschema) no longer blocks: the call is recorded and
+    // transcribed, the tips engine is not started. The speech model is never fetched at call start: whisper still blocks.
+    expect(R.check(missing: ["tips"], connected: ["api"], routes: ["api"]) == .transcriptOnly("tips_missing"), "PB-190: tips alone: record and transcript")
+    expect(R.check(missing: ["tips"], connected: [], routes: ["api"]) == .transcriptOnly("tips_missing"), "PB-190: tips alone, no AI: tips_missing wins")
+    expect(R.check(missing: ["whisper"], connected: ["api"], routes: ["api"]) == .blocked(["whisper"]), "PB-190: no speech model: blocked, never fetched at start")
+    expect(R.check(missing: ["recorder", "tips"], connected: ["api"], routes: ["api"]) == .blocked(["recorder", "tips"]), "PB-190: tips with another missing base step: blocked")
+    expect(R.reason(.transcriptOnly("tips_missing")) == "tips_missing", "PB-190: telemetry reason")
     expect(R.degraded(missing: ["voices", "tips"]) == ["voices"] && R.reason(.blocked(["tips"])) == "base_missing" && R.reason(.ready) == nil, "f6: degraded and reasons")
     // the base by its files
     let root = "/A", home = "/H", site = "/A/.venv/lib/python3.13/site-packages"
@@ -7151,10 +7158,19 @@ func hotfixF2F6() {
                               site + "/onnxruntime", site + "/tokenizers", site + "/sherpa_onnx",
                               "/A/models/bge-m3-int8/model_quantized.onnx", "/A/models/wespeaker_en_voxceleb_resnet34_LM.onnx"]
     let hub = "/H/.cache/huggingface/hub/models--mlx-community--whisper-large-v3-turbo/snapshots"
-    var dirs: [String: [String]] = ["/A/.venv/lib": ["python3.13"], hub: ["abc"]]
+    var dirs: [String: [String]] = ["/A/.venv/lib": ["python3.13"], hub: ["abc"], hub + "/abc": ["config.json", "weights.safetensors"]]
     func miss() -> [String] { BaseFiles.missing(appRoot: root, home: home, exists: { files.contains($0) }, list: { dirs[$0] ?? [] }) }
     expect(miss().isEmpty, "f6: everything in place \(miss())")
-    files.remove(site + "/jsonschema"); dirs[hub] = []
+    // PB-190 (AC5): a venv with only jsonschema missing is the tips part alone, and that call is record and transcript
+    files.remove(site + "/jsonschema")
+    expect(miss() == ["tips"], "PB-190: only jsonschema missing gives tips alone \(miss())")
+    expect(R.check(missing: miss(), connected: ["api"], routes: ["api"]) == .transcriptOnly("tips_missing"), "PB-190: that venv starts a record-only call")
+    // PB-190 (AC3): a snapshot folder with no weights (a stopped download) is a missing speech model
+    dirs[hub + "/abc"] = ["config.json"]
+    expect(miss() == ["tips", "whisper"], "PB-190: a snapshot without weights is missing \(miss())")
+    dirs[hub + "/abc"] = ["config.json", "weights.npz"]
+    expect(miss() == ["tips"], "PB-190: npz weights count \(miss())")
+    dirs[hub] = []
     expect(miss() == ["tips", "whisper"], "f6: the first user's case \(miss())")
     dirs["/A/.venv/lib"] = []
     expect(miss().contains("recorder") && miss().contains("voices"), "f6: no venv packages without site-packages")

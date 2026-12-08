@@ -351,7 +351,7 @@ values:
   project_wizard.folder: [new, existing]
   practice_call.from: [onboarding]
   install_component.step: [python, core, venv, recorder, tips, whisper, localai, voices, claude, codex]
-  call_blocked.reason: [base_missing, no_ai, account_tool]
+  call_blocked.reason: [base_missing, no_ai, account_tool, tips_missing]
   call_resumed.end_reason: [end_call, meeting_end, up_next, orphan]     # PB-130: who ended the part before the continue
   org_register_changed.kind: [decision, task, risk]
   org_register_deleted.kind: [decision, task, risk]

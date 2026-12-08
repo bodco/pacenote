@@ -161,6 +161,7 @@ These are small, but slice 1 hits the first three.
 | D14 | Move a call to another project | `LiveTipsCore/CallReassign.swift`, `LiveTips/CallReassignService.swift`, `CallReassignUI.swift` | Swift logic + Swift UI | web UI | 3 |
 | D15 | Links: `pacenote://call/<id>`, `invite/<id>`, `start?...` | `LiveTipsCore/CallLink.swift`, `StartLink.swift`; `LiveTips/MenuBar.swift:24-27` | macOS API (URL scheme) + Swift logic | registry protocol handler + single instance | 3 |
 | D16 | Ask center and notices instead of system alerts | `LiveTips/NoticeCenter.swift`, `AskCenter.swift`, `LiveTipsCore/Notices.swift`, `Asks.swift` | Swift UI + Swift logic | in-app notices; Windows toast for background ones | 2 |
+| D17 | Call preflight: tips modules missing gives a record-and-transcript call with Fix; engine stop and failed notes notices (PB-190) | `LiveTipsCore/SetupPlan.swift` (CallReadiness), `LiveTips/CallEngine.swift`, `CallReadyBanner.swift`, `MenuBar.swift` | Swift logic + Swift UI | same verdict from the core probe on Windows; web UI | 3 |
 
 ### E. Home, history, insights
 

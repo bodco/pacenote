@@ -43,10 +43,15 @@ struct CallReadyBanner: View {
                      title: L("ready.blocked.title"),
                      text: L("ready.blocked", ["parts": names(missing)])) {
                     SetupLoader(model: setup, compact: true)
+                    Button(L("preflight.fix")) { SettingsWindow.show(tab: "components") }.buttonStyle(.pnTertiary)     // PB-190
                 }
             case .transcriptOnly(let why):
                 card(icon: "waveform", tint: PN.C.text3, title: L("ready.transcript.title"), text: L("ready.transcript.\(why)")) {
-                    Button(L("ready.connectAI")) { SettingsWindow.show(tab: "ai") }.buttonStyle(.pnSecondary)
+                    if why == "tips_missing" {     // PB-190: the Fix button
+                        Button(L("preflight.fix")) { SettingsWindow.show(tab: "components") }.buttonStyle(.pnSecondary)
+                    } else {
+                        Button(L("ready.connectAI")) { SettingsWindow.show(tab: "ai") }.buttonStyle(.pnSecondary)
+                    }
                 }
             case .ready:
                 if !state.degraded.isEmpty {

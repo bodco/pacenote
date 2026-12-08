@@ -4228,10 +4228,14 @@ was checked.
 
 | Missing | The call |
 |---|---|
-| Python, recorder core, environment, MLX Whisper, the Whisper model, tips engine modules | Does not start; the reason and Install with the loader in place |
+| Python, recorder core, environment, MLX Whisper, the Whisper model | Does not start; the reason and Install with the loader in place. A speech model folder without weights counts as missing |
+| Only the tips engine modules (for example the `jsonschema` package) | Recording and transcript only, with a Fix button that opens Settings > Components |
 | Any connected AI | Recording and transcript only, with Connect AI |
 | The chosen account's program or its sign-in | As above, with Connect or an API key |
 | bge-m3 or speaker identification | Starts; Pacenote offers to install it |
+
+If the tips engine stops during a call, a notice says that tips are off for this call and the recording continues;
+if the notes could not be written, a notice says so and the transcript stays.
 
 End call while the speech model is loading stops at once. A call with no transcript line says "Nothing was
 recorded" with why: the model was still loading, the recorder did not start, or no speech was heard.

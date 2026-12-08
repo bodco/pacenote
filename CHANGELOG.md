@@ -3,6 +3,13 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **A call no longer starts blind when the tips engine is broken.** When only the tips engine modules are missing (a
+  Python environment without `jsonschema`), the call is recorded and transcribed, the engine is not started, and a Fix
+  button opens Settings > Components. If the engine keeps stopping during a call, or the notes could not be written, a
+  notice says so instead of silence. A speech model folder without its weights now counts as missing, so the start is blocked instead of downloading it.
+
 ## 0.30.2 (2026-12-08)
 
 - **Volya: one shadow under buttons, no ring around them.** In the light Volya theme buttons, chips and tabs drew three

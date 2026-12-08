@@ -1360,6 +1360,7 @@ extension AppDelegate {
     /// off the main thread.
     @MainActor
     private func launchReadiness(_ model: StartCallModel, missing: [String]) -> String? {
+        CallEngine.shared.tipsEngineBlocked = false
         switch CallEngine.shared.readiness(missing: missing) {
         case .blocked(let missing):
             AppLog.app("call: not started, missing " + missing.joined(separator: ","))
@@ -1371,6 +1372,7 @@ extension AppDelegate {
             AnalyticsTracker.shared.track("call_blocked", ["reason": why])
             if model.callType != "transcript" { model.callType = "transcript" }
             CallEngine.shared.startReady = false
+            if why == "tips_missing" { CallEngine.shared.tipsEngineBlocked = true }      // PB-190: no tips engine to crash
         case .ready:
             CallEngine.shared.startReady = true
         }

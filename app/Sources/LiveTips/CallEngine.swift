@@ -9,6 +9,16 @@ final class CallEngine {
     static let shared = CallEngine()
     var recorder: Process?
     var sidecar: Process?
+    /// PB-190: the error code (Analytics.errorCode) of the last 2 KB of one of the app's logs; never the text.
+    func logTailCode(_ name: String) -> String {
+        guard let h = FileHandle(forReadingAtPath: (appRoot as NSString).appendingPathComponent("logs/" + name)) else { return "other" }
+        defer { try? h.close() }
+        let size = (try? h.seekToEnd()) ?? 0
+        try? h.seek(toOffset: size > 2048 ? size - 2048 : 0)
+        return Analytics.errorCode(message: String(decoding: (try? h.readToEnd()) ?? Data(), as: UTF8.self))
+    }
+    /// PB-190: the start found the tips modules missing: the call is recorded and transcribed, the tips engine is not started.
+    var tipsEngineBlocked = false
     var poll: Timer?
     var onReady: ((EngineStatus) -> Void)?
 
@@ -502,6 +512,13 @@ final class CallEngine {
                let sc = self.sidecar, !sc.isRunning, self.sidecarRestarts < 5 {
                 self.sidecarRestarts += 1
                 self.startSidecar(file: file, status: st, fromStart: false)
+                // PB-190: the engine keeps dying (a missing module, a broken install): say so once instead of silence
+                if self.sidecarRestarts == 5 {
+                    AppLog.app("tips engine: stopped 5 times, tips are off for this call (see tips-engine.log)")
+                    let missing = self.logTailCode("tips-engine.log") == "module_missing"
+                    self.notify(L(missing ? "preflight.tipsDown" : "preflight.tipsDown.other"), level: .error,
+                                settingsTab: missing ? "components" : nil)
+                }
             }
     }
 
@@ -776,6 +793,11 @@ final class CallEngine {
             try? d.write(to: URL(fileURLWithPath: cfgPath), options: .atomic)
         }
         let stem = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
+        if tipsEngineBlocked {
+            sidecar = nil       // no finished process of an earlier call to be "restarted" as a crash
+            AppLog.app("tips engine not started: its modules are missing (Settings > Components)")
+            return
+        }
         let tipsOut = status.tipsFile ?? CallLayout.sidecar(file, ".tips.jsonl")
         appTipsFile = tipsOut
         let p = Process()
@@ -890,6 +912,15 @@ final class CallEngine {
             let actual = switched.map { Analytics.provider(route: $0) }
             // PB-145 stage 2: which route wrote the notes, as the calls package's route report (route names only)
             AppLog.app("AI route: " + AIRouteAdapter.report(job: "after_notes", chosen: ran, switchedTo: switched, ok: ok).line)
+            // PB-190: notes that did not come say so (the log has the reason), instead of writing nothing
+            if !ok {
+                AppLog.app("notes: failed call=\(AppLog.stem(file)) exit=\(proc.terminationStatus) (see notes.log)")
+                DispatchQueue.main.async {
+                    let missing = CallEngine.shared.logTailCode("notes.log") == "module_missing"
+                    CallEngine.shared.notify(L(missing ? "preflight.notesFailed" : "preflight.notesFailed.other"), level: .error,
+                                             settingsTab: missing ? "components" : nil)
+                }
+            }
             AnalyticsTracker.onMain {
                 AnalyticsTracker.shared.perf("notes_after", ms: ms, provider: actual ?? prov, ok: ok)
                 if !ok { AnalyticsTracker.shared.error("ai", code, provider: prov, fallbackTo: actual) }

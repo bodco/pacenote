@@ -245,6 +245,9 @@ public enum CallReadiness {
     /// `missing`: the base steps not in place; `connected`: the AIs that can run now; `routes`: the AI of each job.
     public static func check(missing: [String], connected: Set<String>, routes: [String]) -> Verdict {
         let block = SetupPlan.callBlocking.filter { missing.contains($0) }
+        // PB-190: only the tips modules missing (a venv without jsonschema): record and transcribe, no tips engine.
+        // The speech model is never part of this: it is not fetched at call start, so its absence blocks.
+        if block == ["tips"] { return .transcriptOnly("tips_missing") }
         if !block.isEmpty { return .blocked(block) }
         if connected.isEmpty {
             return .transcriptOnly(routes.contains { accountRoutes.contains($0) } ? "account_tool" : "no_ai")
@@ -282,7 +285,10 @@ public enum BaseFiles {
         if !exists(p(".venv/bin/python")) { out.append("venv") }
         if !pkg("mlx_whisper", "numpy") { out.append("recorder") }
         if !pkg("anthropic", "yaml", "jsonschema", "onnxruntime", "tokenizers") { out.append("tips") }
-        if list(hub).isEmpty { out.append("whisper") }
+        // PB-190: a snapshot folder without weights (a download that stopped) is not a model: setup.sh check:whisper asks
+        // for *.safetensors or *.npz too. Without it the recorder would fetch the model at call start.
+        let hasWeights = list(hub).contains { snap in list(hub + "/" + snap).contains { $0.hasSuffix(".safetensors") || $0.hasSuffix(".npz") } }
+        if !hasWeights { out.append("whisper") }
         if !exists(p("models/bge-m3-int8/model_quantized.onnx")) { out.append("localai") }
         if !(pkg("sherpa_onnx") && exists(p("models/wespeaker_en_voxceleb_resnet34_LM.onnx"))) { out.append("voices") }
         return out
