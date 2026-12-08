@@ -6,8 +6,8 @@ import LiveTipsCore
 /// memory. A clean user has no "Tools" folder, so the install stayed in the old folder and the next launch found an
 /// empty one and installed everything again.
 func setupRelaunchPB187() {
-    let support = "/Users/mike/Library/Application Support/Pacenote"
-    let work = "/Users/mike/Documents/Pacenote/Tools/LiveTips"
+    let support = "/Users/you/Library/Application Support/Pacenote"
+    let work = "/Users/you/Documents/Pacenote/Tools/LiveTips"
     func fs(_ present: Set<String>) -> (String) -> Bool { { present.contains($0) } }
     let installed: Set<String> = [support + "/python/bin/python3", support + "/.venv/bin/python", support + "/.venv/pyvenv.cfg"]
 
@@ -31,16 +31,16 @@ func setupRelaunchPB187() {
     expect(AppFolderRecovery.stranded(effective: work + "/", candidates: [support], exists: fs(home)) == nil, "PB-187: a trailing slash is the same folder")
 
     // the dropped move: a clean user's work folder exists, its "Tools" does not
-    let existing: Set<String> = ["/Users/mike/Documents/Pacenote"]
-    expect(AppFolderRecovery.moveReady(to: work, workRoot: "/Users/mike/Documents/Pacenote", appRoot: "", exists: fs(existing)),
+    let existing: Set<String> = ["/Users/you/Documents/Pacenote"]
+    expect(AppFolderRecovery.moveReady(to: work, workRoot: "/Users/you/Documents/Pacenote", appRoot: "", exists: fs(existing)),
            "PB-187: the move runs when the work folder exists, without a Tools folder in it")
-    expect(!AppFolderRecovery.moveReady(to: work, workRoot: "/Users/mike/Documents/Pace", appRoot: "", exists: fs(existing)),
+    expect(!AppFolderRecovery.moveReady(to: work, workRoot: "/Users/you/Documents/Pace", appRoot: "", exists: fs(existing)),
            "PB-187: a half-typed work folder moves nothing")
-    expect(!AppFolderRecovery.moveReady(to: "/Users/mike/Elsewhere/App", workRoot: "", appRoot: "/Users/mike/Elsewhere/App", exists: fs(existing)),
+    expect(!AppFolderRecovery.moveReady(to: "/Users/you/Elsewhere/App", workRoot: "", appRoot: "/Users/you/Elsewhere/App", exists: fs(existing)),
            "PB-187: an app folder override waits for its parent folder")
-    expect(AppFolderRecovery.moveReady(to: "/Users/mike/Documents/App", workRoot: "", appRoot: "/Users/mike/Documents/App", exists: fs(existing.union(["/Users/mike/Documents"]))),
+    expect(AppFolderRecovery.moveReady(to: "/Users/you/Documents/App", workRoot: "", appRoot: "/Users/you/Documents/App", exists: fs(existing.union(["/Users/you/Documents"]))),
            "PB-187: an app folder override in an existing folder moves")
-    expect(AppFolderRecovery.moveReady(to: support, workRoot: "", appRoot: "", exists: fs(["/Users/mike/Library/Application Support"])),
+    expect(AppFolderRecovery.moveReady(to: support, workRoot: "", appRoot: "", exists: fs(["/Users/you/Library/Application Support"])),
            "PB-187: back to the default folder")
 
     // an install cut short: the marker names the steps, the finished ones are not continued
