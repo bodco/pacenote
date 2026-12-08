@@ -14,6 +14,14 @@ func upNextWindowPB163() {
     // a stored end that is not after the start (call moved later by hand) falls back
     expect(UpNextWindow.end(start: start, calendarEnd: start.addingTimeInterval(-60)) == start.addingTimeInterval(3600), "PB-163: a stale end falls back")
     expect(!UpNextWindow.isStale(start: start, calendarEnd: end, now: day.addingTimeInterval(86400)), "PB-163: a missed call stays a day")
+    // PB-197: the waiting list rule
+    let stays = { (rec: Bool, after: TimeInterval) in
+        UpNextWindow.staysInWaitingList(start: start, calendarEnd: end, hasRecording: rec, now: end.addingTimeInterval(after)) }
+    expect(!stays(false, 3 * 3600), "PB-197: a past call without a recording is gone after the grace window")
+    expect(!stays(false, 36 * 86400), "PB-197: an old unrecorded call (25.10 seen on 30.11) is gone")
+    expect(stays(true, 3 * 3600) && stays(true, 86400), "PB-197: a past call with a recording waiting for processing stays")
+    expect(stays(false, 3600), "PB-197: inside the grace window it still shows")
+    expect(UpNextWindow.staysInWaitingList(start: start, calendarEnd: end, hasRecording: false, now: day.addingTimeInterval(10 * 60)), "PB-197: a call in progress stays")
     expect(UpNextWindow.isStale(start: start, calendarEnd: end, now: day.addingTimeInterval(15 * 86400)), "PB-163: and goes after 14 days")
     // the shown prep failure reason: no key values, one line, capped
     let fakeKey = "sk-" + String(repeating: "aB3", count: 12)

@@ -3,6 +3,10 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **A past scheduled call without a recording no longer waits on Home forever.** It leaves the list 2 hours after its end; a call with a recording stays until it is processed (PB-197).
+
 ## 0.30.2 (2026-12-08)
 
 - **Volya: one shadow under buttons, no ring around them.** In the light Volya theme buttons, chips and tabs drew three

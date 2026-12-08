@@ -201,7 +201,9 @@ final class UpNext: ObservableObject {
             if UpNextWindow.isStale(start: m.callDate, calendarEnd: endOf(m), now: ShotDemo.now) { return true }      // PB-163
             guard m.callDate < ShotDemo.now.addingTimeInterval(-30 * 60) else { return false }
             let key = EditLog.seriesKey(m.effectiveTitle)
-            return held.contains { EditLog.seriesKey($0.title) == key && abs($0.start.timeIntervalSince(m.callDate)) < 3 * 3600 }
+            let recorded = held.contains { EditLog.seriesKey($0.title) == key && abs($0.start.timeIntervalSince(m.callDate)) < 3 * 3600 }
+            if recorded { return true }      // held: its recording lives in Recent calls
+            return !UpNextWindow.staysInWaitingList(start: m.callDate, calendarEnd: endOf(m), hasRecording: false, now: ShotDemo.now)      // PB-197
         }
         if items.count != before { persist() }
     }

@@ -24,6 +24,18 @@ public enum UpNextWindow {
         end(start: start, calendarEnd: calendarEnd).addingTimeInterval(TimeInterval(missedKeepDays * 86400)) <= now
     }
 
+    /// PB-197: after the end, a call that has no recording waits in the list only this long (a late start still counts).
+    public static let graceHours = 2
+
+    /// PB-197: the one rule for a scheduled call in the waiting list (Up next and Missed on Home). A call inside its
+    /// window stays; a call with a recording stays (it waits for processing, until the stale limit); a call without a
+    /// recording leaves the list `graceHours` after its end.
+    public static func staysInWaitingList(start: Date, calendarEnd: Date?, hasRecording: Bool, now: Date) -> Bool {
+        if !isMissed(start: start, calendarEnd: calendarEnd, now: now) { return true }
+        if hasRecording { return !isStale(start: start, calendarEnd: calendarEnd, now: now) }
+        return now < end(start: start, calendarEnd: calendarEnd).addingTimeInterval(TimeInterval(graceHours * 3600))
+    }
+
     /// The "Preparation failed" reason as shown on a call's card: one line, at most 160 characters, long token-like
     /// runs (a key or a fragment of one) replaced by "...". Nil when nothing is left.
     public static func safeReason(_ s: String?) -> String? {
