@@ -3,6 +3,15 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **Search calls finds a finished call and its summary (PB-195).** A word search in a project folder found nothing from
+  a call filed there, and in a workspace the call came back as an empty card. The search read only the transcript
+  lines of the project's own `live/` folder: words that only the summary has were never looked at, a workspace (which
+  has no calls of its own) was never read, a summary hit opened the notes file instead of the call, and a finished call
+  did not queue a reindex until another file of the project changed. Now the summary is searched with the transcript,
+  a workspace reads the projects inside it, a summary hit opens its call, and a finished call is indexed soon after it.
+
 ## 0.30.2 (2026-12-08)
 
 - **Volya: one shadow under buttons, no ring around them.** In the light Volya theme buttons, chips and tabs drew three

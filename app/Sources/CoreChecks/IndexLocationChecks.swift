@@ -44,3 +44,16 @@ func indexLocationPB168() {
     fm.createFile(atPath: (dir as NSString).appendingPathComponent("manifest.json"), contents: Data("{}".utf8))
     expect(IndexLocation.exists(support: support, root: root), "PB-168: a manifest in the new folder counts")
 }
+
+/// PB-195: a finished call's transcript and summary queue a reindex; tips, state and other service files do not.
+func indexWatchPB195() {
+    let call = "/w/My workspace/Outstaff clients/live/2026-12-08-outstaff-sync/"
+    expect(IndexWatch.liveIndexed(call + "2026-12-08-1000-outstaff-sync.app.md"), "PB-195: a call transcript in a call folder is indexed")
+    expect(IndexWatch.liveIndexed(call + "2026-12-08-1000-outstaff-sync.app.notes.md"), "PB-195: the summary of a call is indexed")
+    expect(IndexWatch.liveIndexed("/w/P/live/2026-12-08-1000-x.md"), "PB-195: a flat transcript in live/ is indexed")
+    expect(!IndexWatch.liveIndexed(call + "2026-12-08-1000-outstaff-sync.app.tips.jsonl"), "PB-195: tips of a call do not queue a reindex")
+    expect(!IndexWatch.liveIndexed(call + "2026-12-08-1000-outstaff-sync.app.named.md"), "PB-195: a named copy is not indexed")
+    expect(!IndexWatch.liveIndexed(call + "2026-12-08-1000-outstaff-sync.app.clean.md"), "PB-195: a clean copy is not indexed")
+    expect(!IndexWatch.liveIndexed("/w/P/docs/plan.md"), "PB-195: a file outside live/ is not a live file")
+    expect(IndexWatch.isLive("/w/P/live/x.json") && !IndexWatch.isLive("/w/P/docs/x.json"), "PB-195: live/ is told from other folders")
+}

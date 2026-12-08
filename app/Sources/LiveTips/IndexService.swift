@@ -243,9 +243,11 @@ final class IndexService: @unchecked Sendable {
         stream = s
     }
 
-    /// Changes inside the index itself, git internals and live transcripts do not count.
+    /// Changes inside the index itself and git internals do not count. PB-195: a file in live/ counts only when the
+    /// indexer reads it (IndexWatch.liveIndexed: a finished call's transcript and summary), so a call becomes searchable.
     static func ignored(_ path: String) -> Bool {
-        ["/.livetips-index", "/.git/", "/node_modules/", "/live/", "/.DS_Store"].contains { path.contains($0) }
+        if IndexWatch.isLive(path) && !IndexWatch.liveIndexed(path) { return true }
+        return ["/.livetips-index", "/.git/", "/node_modules/", "/.DS_Store"].contains { path.contains($0) }
     }
 
     /// Same folder rules as recorder/src/semantic.py (rules/index.yaml > skip_dirs, skip_dir_globs, skip_hidden).
@@ -306,6 +308,7 @@ final class IndexService: @unchecked Sendable {
                 }
                 if Self.skippedFolder(rel) || (ignores[w]?.matches(rel) ?? false) { continue }
                 changedAt[root] = Date()
+                if IndexWatch.isLive(path) { continue }          // PB-195: a call reindexes, but starts no project memory pass
                 MainActor.assumeIsolated { EvidenceService.shared.folderChanged(root: root) }   // PB-52 S5: debounced 10 minutes
             }
         }
