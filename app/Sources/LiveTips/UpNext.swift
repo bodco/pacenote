@@ -52,10 +52,13 @@ final class UpNext: ObservableObject {
         if let id = m.calEventID, let e = CalendarService.shared.events.first(where: { $0.id == id }) { return e.end }
         return m.callEnd
     }
-    /// Missed calls, newest first (not the one being recorded; a held one is taken off by pruneHeld).
+    /// Missed calls, newest first (not the one being recorded). PB-197: the same rule as pruneHeld, so a held call or
+    /// one past the grace window leaves Home while Home stays open, before the next prune.
     var missed: [StartCallModel] {
         let callLive = LiveStatusStore.shared.isLive
-        return items.filter { !isLive($0, callLive: callLive) && isMissed($0) }.sorted { $0.callDate > $1.callDate }
+        let held = CallHistory.shared.records, now = ShotDemo.now
+        return items.filter { isMissed($0, now: now) && !isLive($0, callLive: callLive) && place($0, held: held, now: now) == .missed }
+            .sorted { $0.callDate > $1.callDate }
     }
 
     /// The same call as the live one: its own setup, the same calendar event, or the same title within 2 hours.
@@ -197,13 +200,19 @@ final class UpNext: ObservableObject {
     func pruneHeld() {
         let held = CallHistory.shared.records
         let before = items.count
-        items.removeAll { m in
-            if UpNextWindow.isStale(start: m.callDate, calendarEnd: endOf(m), now: ShotDemo.now) { return true }      // PB-163
-            guard m.callDate < ShotDemo.now.addingTimeInterval(-30 * 60) else { return false }
-            let key = EditLog.seriesKey(m.effectiveTitle)
-            return held.contains { EditLog.seriesKey($0.title) == key && abs($0.start.timeIntervalSince(m.callDate)) < 3 * 3600 }
+        items.removeAll { m in      // PB-197: held (its recording lives in Recent calls) or missed past the grace window
+            let p = place(m, held: held, now: ShotDemo.now)
+            return p == .recentCalls || p == .gone
         }
         if items.count != before { persist() }
+    }
+
+    /// PB-197: where the call shows on Home (UpNextWindow.place). A recording is a transcript of the same meeting
+    /// within 3 hours of the call time.
+    private func place(_ m: StartCallModel, held: [CallHistory.Record], now: Date) -> UpNextWindow.Place {
+        let key = EditLog.seriesKey(m.effectiveTitle)
+        let recorded = held.contains { EditLog.seriesKey($0.title) == key && abs($0.start.timeIntervalSince(m.callDate)) < 3 * 3600 }
+        return UpNextWindow.place(start: m.callDate, calendarEnd: endOf(m), hasRecording: recorded, now: now)
     }
 
     /// Adds or updates a call; the list is ordered by the call time. False: upnext.json could not be written (PB-134).

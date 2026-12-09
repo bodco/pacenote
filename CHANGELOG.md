@@ -9,6 +9,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   Finder and then removed the project in Settings > Projects, the app crashed. It now removes the project, and a project
   whose folder disappears while the app runs says "Folder missing" in the list and "The folder is missing" on its page.
   The remove dialog no longer offers to move a missing folder to the Trash.
+- **A past scheduled call without a recording no longer waits on Home forever.** It leaves the list 2 hours after its end; a call with a recording stays until it is processed (PB-197).
 
 ## 0.30.2 (2026-12-08)
 
