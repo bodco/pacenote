@@ -14,14 +14,20 @@ func upNextWindowPB163() {
     // a stored end that is not after the start (call moved later by hand) falls back
     expect(UpNextWindow.end(start: start, calendarEnd: start.addingTimeInterval(-60)) == start.addingTimeInterval(3600), "PB-163: a stale end falls back")
     expect(!UpNextWindow.isStale(start: start, calendarEnd: end, now: day.addingTimeInterval(86400)), "PB-163: a missed call stays a day")
-    // PB-197: the waiting list rule
-    let stays = { (rec: Bool, after: TimeInterval) in
-        UpNextWindow.staysInWaitingList(start: start, calendarEnd: end, hasRecording: rec, now: end.addingTimeInterval(after)) }
-    expect(!stays(false, 3 * 3600), "PB-197: a past call without a recording is gone after the grace window")
-    expect(!stays(false, 36 * 86400), "PB-197: an old unrecorded call (25.10 seen on 30.11) is gone")
-    expect(stays(true, 3 * 3600) && stays(true, 86400), "PB-197: a past call with a recording waiting for processing stays")
-    expect(stays(false, 3600), "PB-197: inside the grace window it still shows")
-    expect(UpNextWindow.staysInWaitingList(start: start, calendarEnd: end, hasRecording: false, now: day.addingTimeInterval(10 * 60)), "PB-197: a call in progress stays")
+    // PB-197: where a scheduled call shows on Home (the one rule UpNext.pruneHeld and UpNext.missed use)
+    let place = { (rec: Bool, now: Date) in UpNextWindow.place(start: start, calendarEnd: end, hasRecording: rec, now: now) }
+    expect(place(false, end.addingTimeInterval(3 * 3600)) == .gone, "PB-197: a past call without a recording is gone after the grace window")
+    expect(place(false, end.addingTimeInterval(36 * 86400)) == .gone, "PB-197: an old unrecorded call (25.10 seen on 30.11) is gone")
+    expect(place(true, end.addingTimeInterval(3 * 3600)) == .recentCalls && place(true, end.addingTimeInterval(86400)) == .recentCalls,
+           "PB-197: a past call with a recording stays on Home, in Recent calls, waiting for processing")
+    expect(place(false, end.addingTimeInterval(3600)) == .missed, "PB-197: inside the grace window it still shows as missed")
+    expect(place(false, end.addingTimeInterval(2 * 3600)) == .gone, "PB-197: at the end of the grace window it is gone")
+    expect(place(false, day.addingTimeInterval(10 * 60)) == .upNext, "PB-197: a call in progress stays Up next")
+    expect(place(true, day.addingTimeInterval(10 * 60)) == .upNext, "PB-197: a recording started 10 min ago does not take the call off yet")
+    expect(place(true, day.addingTimeInterval(31 * 60)) == .recentCalls, "PB-197: 30 min after the start the recording takes over")
+    expect(UpNextWindow.place(start: start, calendarEnd: nil, hasRecording: false, now: day.addingTimeInterval(2 * 3600)) == .missed
+           && UpNextWindow.place(start: start, calendarEnd: nil, hasRecording: false, now: day.addingTimeInterval(3 * 3600)) == .gone,
+           "PB-197: no end known: the fallback hour, then the grace window")
     expect(UpNextWindow.isStale(start: start, calendarEnd: end, now: day.addingTimeInterval(15 * 86400)), "PB-163: and goes after 14 days")
     // the shown prep failure reason: no key values, one line, capped
     let fakeKey = "sk-" + String(repeating: "aB3", count: 12)
