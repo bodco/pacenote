@@ -140,6 +140,7 @@ extension CallEngine {
         if let hold = ComponentRefresher.shared.holdStart() { return hold }
         // the readiness check of a normal start; a transcript-only answer records the part without the tips engine
         var tips = s.apiAllowed
+        tipsEngineBlocked = false
         switch readiness() {
         case .blocked(let missing):
             AppLog.app("continue: not started, missing " + missing.joined(separator: ","))
@@ -150,6 +151,7 @@ extension CallEngine {
             AppLog.app("continue: transcript only (\(why))")
             AnalyticsTracker.shared.track("call_blocked", ["reason": why])
             startReady = false; tips = false
+            if why == "tips_missing" { tipsEngineBlocked = true }
         case .ready: startReady = true
         }
         // PB-145: one call per meeting on this Mac, as launchChecked; a refusal holds and changes nothing
