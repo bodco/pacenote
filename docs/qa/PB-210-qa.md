@@ -46,4 +46,11 @@ Scope judged: task text and `git diff main...HEAD` only.
 - A real consent screen, the "unverified app" page and the Testing token lifetime (needs the live Google client).
 - Visual layout of the card (appshots only through the harness gate).
 
+## Re-check after fix round 1 (commit 0ab5b4ae)
+- Finding 1 above (card shown as "connected" for a password sign-in with a Google account) is fixed: `GoogleCalendarOffer.state` returns `.hidden` first when `signedInWithGoogle` is false (code read, plus a CoreChecks case with a full account and a password sign-in).
+- "Sign in again" (Settings) and the Drive picker consent now pass `GoogleAccount.renewScopes`: the account's own scopes plus identity, plus drive.file only for the picker. A calendar-only account stays read only after renewal; no account or no recorded scopes falls back to the all-in-one set (CoreChecks cases read, code read). The remaining callers of `addAccount()` with the default (Settings "Connect/Add another", onboarding Google row) are explicit full connects (grep).
+- `python -m pytest tools/tests/test_pb210_google_calendar_offer.py`: 7 passed (includes the renewal test). No em dash on added lines (0 found).
+- Swift: not verified by QA in this step (no Mac run here); the developer's CoreChecks cases for the fix were read, not executed.
+- Still open, non-blocking follow-ups: the card and the generic Google row share `g.signIn` (a failure can show twice); after a calendar-only consent the generic Google row shows done; criterion 3 (Cloud Console steps) is not in the diff and QA cannot check it.
+
 Verdict: PASS
