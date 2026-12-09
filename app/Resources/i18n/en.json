@@ -690,6 +690,8 @@
  "set.sideUnknown": "Side?",
  "set.otherProjects": "Other projects",
  "set.noFolder": "No folder",
+ "proj.folderMissing": "The folder is missing. You can still remove this project from Pacenote.",
+ "proj.meta.folderMissing": "Folder missing",
  "set.workFolder": "Work folder",
  "set.workFolderHint": "The folder you connected to Cowork, where your project folders live. Pacenote keeps its files in <work folder>/Tools/LiveTips (the skill sees them) and reads the Notion mirror from <work folder>/_notion.",
  "set.chooseWork": "Choose your work folder",

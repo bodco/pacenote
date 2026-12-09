@@ -361,12 +361,18 @@ enum SampleProjectMaker {
 /// 0.17.0 (5.2, 5.1): a project's card on its page in Settings > Projects. The sample project says what it is here.
 struct ProjectCardSection: View {
     @ObservedObject var model: SettingsModel
-    let index: Int
+    let slug: String
     @State private var glossary = ""
     @State private var links = ""
 
     var body: some View {
-        let p = model.registry.projects[index]
+        // PB-196: found by slug; when the project is removed while this body is still alive, nothing is drawn
+        if let p = model.registry.project(slug: slug) { card(p) }
+    }
+
+    private func field(_ k: WritableKeyPath<Project, String>) -> Binding<String> { model.projectBinding(slug, k, "") }
+
+    private func card(_ p: Project) -> some View {
         Section {
             if p.sample {
                 HStack(alignment: .top, spacing: 8) {
@@ -375,10 +381,10 @@ struct ProjectCardSection: View {
                     Text(L("proj.sample.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            TextField(L("proj.card.name"), text: $model.registry.projects[index].name)
-            TextField(L("wiz.card.about"), text: $model.registry.projects[index].about, axis: .vertical).lineLimit(1...5)
-            TextField(L("wiz.card.client"), text: $model.registry.projects[index].client)
-            TextField(L("wiz.card.goal"), text: $model.registry.projects[index].goal)
+            TextField(L("proj.card.name"), text: field(\.name))
+            TextField(L("wiz.card.about"), text: field(\.about), axis: .vertical).lineLimit(1...5)
+            TextField(L("wiz.card.client"), text: field(\.client))
+            TextField(L("wiz.card.goal"), text: field(\.goal))
             TextField(L("wiz.card.glossary"), text: $glossary, prompt: Text(L("wiz.card.glossaryPrompt")))
             TextField(L("proj.card.links"), text: $links, prompt: Text(L("proj.card.linksPrompt")), axis: .vertical).lineLimit(1...5)
             if !p.people.isEmpty {
@@ -389,7 +395,7 @@ struct ProjectCardSection: View {
             }
         } header: { Text(L("proj.card.head")).settingsAnchor("pr.card") }
         .onAppear { glossary = p.glossary.joined(separator: ", "); links = p.links.joined(separator: "\n") }
-        .onChange(of: glossary) { model.registry.projects[index].glossary = ProjectWizardCore.glossary(glossary) }
-        .onChange(of: links) { model.registry.projects[index].links = ProjectWizardCore.links(links) }
+        .onChange(of: glossary) { _ = model.registry.update(slug: slug) { $0.glossary = ProjectWizardCore.glossary(glossary) } }
+        .onChange(of: links) { _ = model.registry.update(slug: slug) { $0.links = ProjectWizardCore.links(links) } }
     }
 }

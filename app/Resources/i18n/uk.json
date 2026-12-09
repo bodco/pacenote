@@ -690,6 +690,8 @@
  "set.sideUnknown": "Сторона?",
  "set.otherProjects": "Інші проєкти",
  "set.noFolder": "Без папки",
+ "proj.folderMissing": "Папки немає. Проєкт усе одно можна прибрати з Pacenote.",
+ "proj.meta.folderMissing": "Папки немає",
  "set.workFolder": "Робоча папка",
  "set.workFolderHint": "Папка, яку ви підключили до Cowork, де живуть папки проєктів. Pacenote тримає свої файли в <work folder>/Tools/LiveTips (скіл їх бачить) і читає дзеркало Notion з <work folder>/_notion.",
  "set.chooseWork": "Оберіть робочу папку",
