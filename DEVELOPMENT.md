@@ -607,7 +607,13 @@ python3 tools/release/artifact_gate.py ~/Library/Caches/livetips-build/LiveTips.
 ```
 
 Notarization decides how `helpers-quarantine` runs. On the Mac, the quarantined helpers of an ad-hoc signed test app
-did not answer `--help` within 20 s (likely Gatekeeper holding code that is not notarized, possibly with a dialog). So the gate
+did not answer `--help` within 20 s. PB-214 (`docs/qa/PB-214-qa.md`) showed why with the unified log: Gatekeeper presents
+its "not from an identified developer" prompt (`show prompt: 1`, `type=NotDeveloperID`, `CoreServicesUIAgent: present
+code-evaluation prompt`) and the helper waits in `_dyld_start` for the answer, which Open Anyway gives; from a copy in
+Applications and from the mounted DMG alike. With no quarantine, or with the approved flag, it starts at once, and an
+unapproved run can put a prompt on that Mac's screen. The app never runs such a helper (the recorder uses
+`APPROOT/bin/audiocap`; `setup.sh install core` and `CallEngine.verifyCore` both strip the quarantine from what they
+copy there; `tools/tests/test_pb214_quarantine_first_open.py` guards both). So the gate
 first asks `spctl -a -t exec -vv` (read only, no dialog). Only `source=Notarized Developer ID` with rc 0 counts as
 notarized. Anything else, including a missing `spctl` or a timeout, counts as not notarized: the helpers then run from
 the temp copy with any quarantine removed, and the line says `quarantine part skipped, build not notarized (...)`.
@@ -630,9 +636,9 @@ a missing tool or a timeout is a FAIL line. The app is never written to or launc
 | `helpers-quarantine` | both `audiocap` helpers run `--help` (exit 0, `usage`, within 20 s): from a copy that carries `com.apple.quarantine` when the build is notarized, otherwise without quarantine and the line says the quarantine part was skipped |
 | `fresh-approot` | in an empty temp APPROOT `setup.sh install core` works, `setup.sh check core` says `OK` and the installed `bin/audiocap --help` runs (the network steps of setup, Python and packages, are not part of it) |
 
-`probe` means `setup.sh check core` plus the installed helper; the engine's Python module probe is left out because it needs the network installs. The quarantine value (notarized builds only) is `0083`, the value a browser download carries; it is not yet confirmed
-against a real download, so the first notarized release compares it with `xattr -p com.apple.quarantine` of a
-downloaded copy.
+`probe` means `setup.sh check core` plus the installed helper; the engine's Python module probe is left out because it needs the network installs. The quarantine value (notarized builds only) is `0083` in the `flags;hex time;agent;uuid` shape (PB-214 compared the shape with real downloads on the Mac: Chrome writes
+`0081`; a Safari download was not available, so the Safari value itself is not observed); a DMG tagged with it passes the
+attribute on to the app copied out of it.
 
 Not checked on purpose: files `bundle.sh` writes only when something is set (`google_oauth.json`, the icon, Sparkle's
 optional XPC parts). Tests: `tools/tests/test_artifact_gate_pb202.py` (parsers, version compare and the file list run
