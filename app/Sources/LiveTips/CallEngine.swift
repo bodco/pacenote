@@ -203,17 +203,27 @@ final class CallEngine {
     func ensureAudioHelper() -> String? {
         let bin = (appRoot as NSString).appendingPathComponent("bin/audiocap")
         guard FileManager.default.isExecutableFile(atPath: bin) else { return nil }
+        // PB-200: a failed probe writes why to logs/recorder.log (signal, exit code, the helper's stderr tail),
+        // so "blocked by macOS" can be explained without Console.app (dyld: "built for a newer macOS", AMFI, etc.).
+        func note(_ s: String) {
+            let logs = (appRoot as NSString).appendingPathComponent("logs/recorder.log")
+            FileHandle.forAppending(path: logs)?.write("\n\(Date()) audio helper probe failed: \(s)\n".data(using: .utf8)!)
+        }
         func probe() -> Bool {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: bin)
             p.arguments = ["--help"]
             p.standardOutput = FileHandle.nullDevice
-            p.standardError = FileHandle.nullDevice
-            do { try p.run() } catch { return false }
+            let err = Pipe()
+            p.standardError = err
+            do { try p.run() } catch { note("could not start: \(error.localizedDescription)"); return false }
             let deadline = Date().addingTimeInterval(4)
             while p.isRunning && Date() < deadline { usleep(50_000) }
             if p.isRunning { p.terminate(); return true }
-            return !(p.terminationReason == .uncaughtSignal)
+            guard p.terminationReason == .uncaughtSignal else { return true }
+            let tail = String(decoding: err.fileHandleForReading.availableData.suffix(600), as: UTF8.self)
+            note("killed by signal \(p.terminationStatus)" + (tail.isEmpty ? "" : ", stderr: " + tail.trimmingCharacters(in: .whitespacesAndNewlines)))
+            return false
         }
         if probe() { return nil }
         if let res = Bundle.main.resourcePath {

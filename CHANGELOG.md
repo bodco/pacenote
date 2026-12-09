@@ -3,6 +3,15 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **Recording works on every supported macOS, from 14.4.** The audio helper was built for the
+  macOS of the Mac that built the release, so on any older Mac macOS stopped it at launch and Get ready showed "The
+  audio helper is blocked by macOS". Every binary in the app is now built for macOS 14.4, the oldest supported
+  version, and the build stops if one of them needs a newer macOS.
+- **The reason a blocked audio helper failed goes to the log.** The recorder log (logs/recorder.log) now says how the
+  helper stopped and what it printed, so the cause can be read without Console.
+
 ## 0.31.1 (2026-12-09)
 
 - **Tips window: the buttons of the confirm strip work.** End call, End and start, Remove and Cancel shared a message

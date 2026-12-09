@@ -12,6 +12,9 @@ eval "$VARIANT_ENV"
 BUNDLE_ID="${LIVETIPS_BUNDLE_ID:-$VARIANT_BUNDLE_ID}"
 APP_NAME="${LIVETIPS_APP_NAME:-$VARIANT_NAME}"
 SCRATCH="${LIVETIPS_SCRATCH:-$HOME/Library/Caches/livetips-build}"
+# PB-200: the oldest macOS Pacenote supports. Every binary in the app is built for it: a bare swiftc targets the build
+# Mac's own macOS, and on an older Mac dyld killed the helper at launch ("built for macOS 28.0 which is newer").
+MIN_OS="14.4"; SWIFT_TARGET="arm64-apple-macos$MIN_OS"
 # PB-152 (0.28.0): the style a fresh install opens in (Settings > General > Appearance), from the variant file;
 # PACENOTE_DEFAULT_STYLE (roadbook | broadsheet | volya) still overrides it. The app reads PNDefaultStyle.
 DEFAULT_STYLE="${PACENOTE_DEFAULT_STYLE:-$VARIANT_STYLE}"
@@ -60,7 +63,7 @@ CORE="$APP/Contents/Resources/core"; mkdir -p "$CORE/src" "$CORE/bin"
 cp "$LT/src/transcriber.py" "$LT/src/semantic.py" "$LT/src/fromfile.py" "$LT/src/fetchlink.py" "$LT/src/call_layout.py" "$LT/src/translate.py" "$CORE/src/"
 cp "$LT/bin/lt" "$LT/bin/read_delta.py" "$CORE/bin/"
 cp "$LT/config.json" "$CORE/config.json"
-xcrun swiftc -O -o "$CORE/bin/audiocap" "$LT/src/audiocap.swift" \
+xcrun swiftc -O -target "$SWIFT_TARGET" -o "$CORE/bin/audiocap" "$LT/src/audiocap.swift" \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$LT/src/Info.plist"
 codesign --force --sign "$IDENT" --identifier "$BUNDLE_ID.recorder-audiocap" "$CORE/bin/audiocap"
 echo "$VER-$BUILD" > "$CORE/VERSION"
@@ -98,7 +101,7 @@ cp "$HERE/../skill/references/"*.md "$APP/Contents/Resources/skill/references/"
 mkdir -p "$APP/Contents/Resources/notion-mirror"
 cp "$HERE/../notion-mirror/"{mirror.py,run.sh,install.sh,README.md,README.uk.md,mirror.config.example.json} "$APP/Contents/Resources/notion-mirror/"
 mkdir -p "$APP/Contents/Helpers"
-xcrun swiftc -O -o "$APP/Contents/Helpers/audiocap" "$HERE/Helpers/audiocap.swift"
+xcrun swiftc -O -target "$SWIFT_TARGET" -o "$APP/Contents/Helpers/audiocap" "$HERE/Helpers/audiocap.swift"
 codesign --force --sign "$IDENT" --identifier "$BUNDLE_ID.audiocap" "$APP/Contents/Helpers/audiocap"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -115,7 +118,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VER</string>
 <key>CFBundleVersion</key><string>$BUILD</string>
-<key>LSMinimumSystemVersion</key><string>14.4</string>
+<key>LSMinimumSystemVersion</key><string>$MIN_OS</string>
 <key>PNDefaultStyle</key><string>$DEFAULT_STYLE</string>
 $(python3 -I "$HERE/buildtools/variant.py" plist "$VARIANT_ID")
 $SPARKLE_KEYS
@@ -142,6 +145,16 @@ find "$APP/Contents/Info.plist" "$APP/Contents/MacOS" "$APP/Contents/Resources" 
   \( -name Info.plist -o -name LiveTips -o -name '*.py' -o -name '*.yaml' -o -name '*.json' -o -name '*.md' -o -name '*.js' \
      -o -name '*.html' -o -name '*.sh' -o -name '*.strings' -o -name lt \) -print0 \
   | xargs -0 python3 -I "$HERE/buildtools/variant.py" check "$VARIANT_ID" || { echo "variant $VARIANT_ID: another variant's values in the app, stop"; exit 1; }
+# PB-200: stop when any Mach-O in the app needs a newer macOS than MIN_OS (LC_BUILD_VERSION minos)
+too_new=""
+while IFS= read -r -d '' f; do
+  file -b "$f" | grep -q Mach-O || continue
+  # every slice of a universal binary; minos (LC_BUILD_VERSION) or version (older LC_VERSION_MIN_MACOSX)
+  for m in $(otool -arch all -l "$f" 2>/dev/null | awk '$1=="cmd"{c=$2} $1=="minos"{print $2} c=="LC_VERSION_MIN_MACOSX" && $1=="version"{print $2}'); do
+    [ "$(printf '%s\n%s\n' "$m" "$MIN_OS" | sort -V | tail -1)" = "$MIN_OS" ] || too_new="$too_new\n  $f (minos $m)"
+  done
+done < <(find "$APP" -type f -perm -u+x -print0)
+[ -z "$too_new" ] || { printf "binaries need a newer macOS than %s:%b\n" "$MIN_OS" "$too_new"; exit 1; }
 # Sparkle's helpers first (inside out), then the framework, then the app
 SF="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
 for x in "$SF/XPCServices/Installer.xpc" "$SF/XPCServices/Downloader.xpc" "$SF/Autoupdate" "$SF/Updater.app"; do
