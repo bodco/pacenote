@@ -58,7 +58,7 @@ struct GooglePage: View {
                 Spacer()
                 if let e = g.lastError[a.email] {
                     Text(e).font(PN.Font.caption).foregroundStyle(PN.C.pending).lineLimit(1)
-                    Button(L("google.signInAgain")) { g.addAccount(hint: a.email) }.buttonStyle(.pnTertiary)
+                    Button(L("google.signInAgain")) { g.addAccount(hint: a.email, scopes: GoogleAccount.renewScopes(a)) }.buttonStyle(.pnTertiary)
                 }
                 Button(L("google.remove")) { g.remove(a.email) }.buttonStyle(.pnTertiary)
                     .help(L("google.removeHelp"))

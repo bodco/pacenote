@@ -24,10 +24,26 @@ public enum GoogleCalendarOffer {
     }
 
     public static func state(signedInWithGoogle: Bool, sessionEmail: String?, accounts: [GoogleAccount]) -> State {
+        // a password sign-in never sees the card, even with a Google account connected from Settings (its token may
+        // hold drive.file, so "read only, Connected" would be wrong there)
+        guard signedInWithGoogle else { return .hidden }
         if let a = accounts.first(where: { $0.has(GoogleScopes.calendar) }) { return .connected(email: a.email) }
         let mail = (sessionEmail ?? "").trimmingCharacters(in: .whitespaces)
-        guard signedInWithGoogle, !mail.isEmpty else { return .hidden }
+        guard !mail.isEmpty else { return .hidden }
         if accounts.contains(where: { $0.email.lowercased() == mail.lowercased() }) { return .noCalendarScope(email: mail) }
         return .offer(email: mail)
+    }
+}
+
+extension GoogleAccount {
+    /// PB-210 fix round 1: what "Sign in again" (and any other renewal of a known account) asks Google for. The
+    /// account's own scopes plus identity (the exchange needs the email), plus `adding` when the renewal is there to
+    /// gain one scope (the Drive picker adds drive.file). A calendar-only account from the onboarding offer therefore
+    /// stays read only after a renewal. No account, or one with no scopes recorded: the all-in-one set, as before.
+    public static func renewScopes(_ a: GoogleAccount?, adding: [String] = []) -> [String] {
+        guard let a, !a.scopes.isEmpty else { return GoogleScopes.all }
+        var out: [String] = []
+        for s in GoogleScopes.identity + a.scopes + adding where !out.contains(s) { out.append(s) }
+        return out
     }
 }

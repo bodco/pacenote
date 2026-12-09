@@ -2362,7 +2362,7 @@
  "google.waiting": "Finish signing in in your browser…",
  "google.unverified": "Beta: Google may show \"Google hasn't verified this app\". Choose Advanced, then Go to Pacenote. The app is in Google's review.",
  "google.what": "Other Drive files (PDF, Word) are not read: that would need full access to your Drive. Outlook and other calendars still come through macOS (Settings > Integrations > Mac Calendar).",
- "google.scopeOff": "This permission was not given for this account. Sign in again and tick it to use it.",
+ "google.scopeOff": "This permission was not given for this account. Click Add another Google account, choose the same address and tick it.",
  "google.signInAgain": "Sign in again",
  "google.remove": "Remove",
  "google.removeHelp": "Forget this account here and revoke Pacenote's access at Google",

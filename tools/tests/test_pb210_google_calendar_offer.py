@@ -51,6 +51,19 @@ def test_card_passes_the_offer_scopes_not_the_all_in_one_set():
     assert "scopes: [String] = GoogleScopes.all" in svc
 
 
+def test_renewals_pass_the_accounts_own_scopes_not_the_default():
+    # fix round 1: "Sign in again" and the Drive picker consent used addAccount(hint:) with the default (all scopes),
+    # which asked a calendar-only account for drive.file, Docs and Meet
+    for name in ("GooglePage.swift", "GooglePicker.swift"):
+        src = (SRC / "LiveTips" / name).read_text(encoding="utf-8")
+        calls = re.findall(r"addAccount\(hint:[^\n]*", src)
+        assert calls, name
+        for c in calls:
+            assert "scopes: GoogleAccount.renewScopes(" in c, (name, c)
+    core = (SRC / "LiveTipsCore" / "GoogleCalendar.swift").read_text(encoding="utf-8")
+    assert "func renewScopes(" in core
+
+
 def test_card_is_placed_in_the_tools_step_and_only_offer_states_show_it():
     tools = (SRC / "LiveTips" / "OnboardingTools.swift").read_text(encoding="utf-8")
     assert "GoogleCalendarOfferCard()" in tools

@@ -9,7 +9,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   offers the calendar first, asks Google for the calendar only (the list of calendars and their events, nothing for
   Docs, Drive or Meet, nothing that can change an event) and explains Google's "hasn't verified this app" screen
   and "Access blocked" before the click. Home lists those meetings without macOS calendar access. A calendar box
-  unticked on Google's screen is reported instead of shown as connected.
+  unticked on Google's screen is reported instead of shown as connected. "Sign in again" on a Google account now
+  asks only for what that account already allowed (and the Drive picker adds only Drive file access), so a
+  calendar-only account stays read only.
 - **Recording works on every supported macOS, from 14.4.** The audio helper was built for the
   macOS of the Mac that built the release, so on any older Mac macOS stopped it at launch and Get ready showed "The
   audio helper is blocked by macOS". Every binary in the app is now built for macOS 14.4, the oldest supported

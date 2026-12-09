@@ -34,4 +34,22 @@ func googleCalendarOfferPB210() {
            == .noCalendarScope(email: "MIKE@example.com"), "PB-210: the calendar box unticked on Google's screen is not 'connected'")
     expect(GoogleCalendarOffer.state(signedInWithGoogle: true, sessionEmail: mike, accounts: [other]) == .offer(email: mike),
            "PB-210: another Google account does not hide the offer")
+    let full = GoogleAccount(email: "emily@example.com", refreshToken: "t", scopes: GoogleScopes.all)
+    expect(GoogleCalendarOffer.state(signedInWithGoogle: false, sessionEmail: "emily@example.com", accounts: [full]) == .hidden,
+           "PB-210: a password sign-in with a full Google account connected does not see 'read only, Connected'")
+
+    // fix round 1: renewing an account asks for its own scopes, never the all-in-one set
+    let renew = GoogleAccount.renewScopes(cal)
+    expect(Set(renew) == Set(GoogleCalendarOffer.scopes) && GoogleCalendarOffer.isReadOnly(renew),
+           "PB-210: 'Sign in again' on a calendar-only account stays read only: \(renew)")
+    expect(!renew.contains { $0.contains("drive") }, "PB-210: no drive.file on renewal of a calendar-only account")
+    expect(Set(GoogleAccount.renewScopes(full)) == Set(GoogleScopes.all), "PB-210: a full account renews with everything it had")
+    expect(GoogleAccount.renewScopes(nil) == GoogleScopes.all, "PB-210: no known account: the all-in-one set as before")
+    let noRecord = GoogleAccount(email: mike, refreshToken: "t", scopes: [])
+    expect(GoogleAccount.renewScopes(noRecord) == GoogleScopes.all, "PB-210: no scopes recorded: the all-in-one set")
+    let pick = GoogleAccount.renewScopes(cal, adding: GoogleScopes.export)
+    expect(Set(pick) == Set(GoogleCalendarOffer.scopes + GoogleScopes.export) && pick.count == Set(pick).count,
+           "PB-210: the Drive picker adds drive.file only, not Docs or Meet: \(pick)")
+    let calNoId = GoogleAccount(email: mike, refreshToken: "t", scopes: GoogleScopes.calendar)
+    expect(GoogleAccount.renewScopes(calNoId).starts(with: GoogleScopes.identity), "PB-210: renewal always asks for identity (the email)")
 }

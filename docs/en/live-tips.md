@@ -4448,6 +4448,7 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   not on the beta list yet. If you untick the Calendar box on Google's screen the card says so and you can add it
   again. While the app is in Google's Testing status, Google ends the access after 7 days: the account then shows
   "Google access expired: sign in again" with a **Sign in again** button (Settings > Integrations > Google) that renews it.
+  Renewing asks Google only for what that account already allowed, so a calendar-only account stays read only.
 
 ### 14.1z15 Integration problems on Home, the Platform health badge (PB-13, beta)
 
