@@ -805,11 +805,13 @@ STEP1_RETRY = ("Your previous reply held no id that exists in map_data. Reply wi
                "least one id exactly as written in map_data (for example s12 or c7), unless the question is offtopic.")
 
 
-def _step1(provider, model: str, question: str, turns: List[dict], dmap, retry: bool = False) -> Optional[dict]:
+def _step1(provider, model: str, question: str, turns: List[dict], dmap, retry: bool = False,
+           hint: str = "") -> Optional[dict]:
     """Step 1: the model reads the map and picks. The validated pick (possibly with no id), or None when the call
-    failed (an error, a timeout, an exception). `retry` adds the stricter line (spec 4.4)."""
+    failed (an error, a timeout, an exception). `retry` adds the stricter line (spec 4.4); `hint` is the optional
+    bge-m3 ranking (spec 8), data the model may ignore."""
     system = STEP1_SYSTEM + ("\n\n" + STEP1_RETRY if retry else "")
-    obj = _call(provider, model, system, build_step1_prompt(question, turns, dmap.text), 700)
+    obj = _call(provider, model, system, build_step1_prompt(question, turns, dmap.text, hint), 700)
     return None if obj is None else validate_step1(obj, dmap, bool(turns))
 
 
@@ -831,9 +833,11 @@ def default_material(dmap, repo_root=REPO_ROOT) -> dict:
 
 
 def ask(question: str, lang: str = "en", history=None, repo_root=REPO_ROOT, provider=None, model: str = DEFAULT_MODEL,
-        support_dir=None, debug: Optional[dict] = None) -> dict:
+        support_dir=None, debug: Optional[dict] = None, semantic=None) -> dict:
     """One answer. `debug`, when given, receives the local-only trace: `material` (step1 | retry | fallback | recheck |
-    default: who chose the material) and `expanded`; it never reaches the output."""
+    default: who chose the material), `expanded` and `semantic` (hint | absent | off); it never reaches the output.
+    `semantic`: None (off, the default), True (the local bge-m3 server, spec 8) or a ready-made `docs_semantic.Semantic`;
+    it only ever ranks and never gates (hint, fallback picker, parts of a heading, off-topic recheck, no-AI card)."""
     lang = "uk" if str(lang).lower().startswith("uk") else "en"
     question = (question or "").strip()
     turns = _history_turns(history)
@@ -850,25 +854,70 @@ def ask(question: str, lang: str = "en", history=None, repo_root=REPO_ROOT, prov
     if dmap is None or not dmap.entries:                  # no map, no docs and no cards: no model read happened
         return dict(unavailable("no_docs"), qhash=qhash)
     s1: Optional[dict] = None
+    sem, sem_tried = None, False
+    if semantic is not None:
+        try:
+            from . import docs_semantic
+            sem = docs_semantic.default(dmap, support_dir if support_dir is not None else support_dir_default()) \
+                if semantic is True else semantic
+        except Exception:  # noqa: BLE001
+            sem = None
+    dbg["semantic"] = "off" if sem is None else "absent"
+
+    def sem_ready() -> bool:
+        """The question vector and a complete index, prepared at most once per question inside the embed deadline."""
+        nonlocal sem_tried
+        if sem is None:
+            return False
+        if not sem_tried:
+            sem_tried = True
+            try:
+                sem.prepare(question, turns)
+            except Exception:  # noqa: BLE001
+                sem.ready = False
+        return bool(sem.ready)
 
     def query() -> str:
         extra = (s1 or {}).get("question_standalone") or ""
         return question + (" " + extra if extra and _norm_question(extra) != _norm_question(question) else "")
 
     def ranker(ids):
-        return [r["id"] for r in lexical_pick(query(), dmap, turns, repo_root, among=ids, max_cards=None,
-                                              max_sections=None)]
+        by_meaning = [r["id"] for r in sem.rank(among=set(ids))] if sem_ready() else []
+        by_words = [r["id"] for r in lexical_pick(query(), dmap, turns, repo_root, among=ids, max_cards=None,
+                                                  max_sections=None)]
+        return by_meaning + [i for i in by_words if i not in by_meaning]
+
+    def picker_rows() -> list:
+        """The fallback picker (spec 4.4): bge-m3's top hits when the server answered, else the lexical ranking."""
+        if sem_ready():
+            rows = sem.picks(PICK_CARDS, PICK_SECTIONS)
+            if rows:
+                return rows
+        return lexical_pick(query(), dmap, turns, repo_root)
+
+    def card_fallback(reason: str) -> dict:
+        """No model answer: the card the words confidently match, else the card whose meaning is close (spec 10), else
+        `unavailable`. The server is asked only when the words did not decide."""
+        res = card_or_unavailable(lexical_pick(question, dmap, turns, repo_root), dmap, lang, repo_root, reason)
+        if res.get("verdict") != "unavailable" or not sem_ready():
+            return res
+        close = [r for r in sem.rank() if r["kind"] == "card" and r["score"] >= docs_semantic.OFFTOPIC_COSINE][:2]
+        by_id = {c["id"]: c for c in load_cards(repo_root, lang)}
+        chosen = [by_id[dmap.get(r["id"])["card_id"]] for r in close if dmap.get(r["id"])["card_id"] in by_id]
+        return card_answer(chosen, lang) if chosen else res
 
     def from_rows(rows) -> dict:
         return assemble_material(dmap, [r["id"] for r in rows if r["kind"] != "card"],
                                  [r["id"] for r in rows if r["kind"] == "card"], repo_root, ranker=ranker)
 
     if provider is None:                                    # no working AI way: a card, or unavailable, never a gap
-        res = card_or_unavailable(lexical_pick(question, dmap, turns, repo_root), dmap, lang, repo_root, "no_ai")
-        return dict(res, qhash=qhash)
+        return dict(card_fallback("no_ai"), qhash=qhash)
+    hint = sem.hint() if sem_ready() else ""
+    if hint:
+        dbg["semantic"] = "hint"
     mat, origin, off = None, "", None
     for attempt in (0, 1):                                  # step 1, and one retry when it answered with no valid id
-        got = _step1(provider, model, question, turns, dmap, retry=bool(attempt))
+        got = _step1(provider, model, question, turns, dmap, retry=bool(attempt), hint=hint)
         if got is None:                                     # an error or a timeout: straight to the picker
             break
         s1 = got
@@ -882,11 +931,14 @@ def ask(question: str, lang: str = "en", history=None, repo_root=REPO_ROOT, prov
             break
     if off is not None:                                     # the model says off-topic: a strong card match reopens it once
         rows = lexical_pick(query(), dmap, turns, repo_root)
-        if _best_card_cover(rows) < OFFTOPIC_COVER:
-            return dict(offtopic_answer(off["offtopic_reply"], off.get("language") or lang), qhash=qhash)
+        if _best_card_cover(rows) < OFFTOPIC_COVER:         # the words are no candidate: the meaning may be
+            if sem_ready() and sem.top_score() >= docs_semantic.OFFTOPIC_COSINE:
+                rows = sem.picks(PICK_CARDS, PICK_SECTIONS)
+            else:
+                return dict(offtopic_answer(off["offtopic_reply"], off.get("language") or lang), qhash=qhash)
         mat, origin = from_rows(rows), "recheck"
     elif mat is None:                                       # the fallback picker, then the default material
-        rows = lexical_pick(query(), dmap, turns, repo_root)
+        rows = picker_rows()
         m = from_rows(rows) if rows else None
         if m is not None and (m["cards"] or m["pieces"]):
             mat, origin = m, "fallback"
@@ -928,7 +980,7 @@ def ask(question: str, lang: str = "en", history=None, repo_root=REPO_ROOT, prov
                 res["gap"] = False
             kind, missing = v["verdict"], v["missing"]
     else:                                   # step 2 failed: the card the question matches, else unavailable, no gap
-        res = card_or_unavailable(lexical_pick(question, dmap, turns, repo_root), dmap, lang, repo_root, "error")
+        res = card_fallback("error")
     res["qhash"] = qhash
     if res["gap"]:
         record_gap(support_dir if support_dir is not None else support_dir_default(), question, lang, qhash,
@@ -967,7 +1019,7 @@ def main(argv=None) -> int:
         provider = None
     model = pick_model(os.environ.get("LT_AI_ROUTE", ""), cfg, a.model)
     try:
-        out = ask(a.question, a.lang, history, a.repo_root, provider, model)
+        out = ask(a.question, a.lang, history, a.repo_root, provider, model, semantic=True)
     except Exception:  # noqa: BLE001
         out = {"answered": False, "source": "card", "what": "", "how": "", "where": "", "limits": "",
                "setting_ids": [], "docs": [], "gap": False, "topic": None,
