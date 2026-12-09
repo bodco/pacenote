@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from livetips_m0 import docs_ask
+from livetips_m0 import docs_ask, docs_map
 from livetips_m0.providers import FakeProvider
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -81,13 +81,11 @@ def _norm(s):
 # ---------------------------------------------------------------- the responder
 
 def _resolve_ref(anchor, phrase):
-    """Placeholder (T1): no map ids yet, which today's code never reaches because it has no step 1. T2 replaces the
-    body with `docs_map.resolve_ref(anchor, phrase)` (a top-level import, no lazy one) in this same file.
-
-    For T2: `anchor` is a heading anchor of docs/en/live-tips.md or a help card id (a card ref goes to `sections` too,
-    the fake sends `cards: []`); `phrase` is matched after collapsing whitespace, and for a heading over 6,000 characters
-    it occurs exactly once and inside one line (a test below pins it), so it names one part unambiguously."""
-    return None
+    """The map id of a fixture ref (T2): `anchor` is a heading anchor of docs/en/live-tips.md or a help card id (a card
+    ref goes to `sections` too, the fake sends `cards: []`); `phrase` is matched after collapsing whitespace, and for a
+    heading over 6,000 characters it occurs exactly once and inside one line (a test below pins it), so it names one
+    part unambiguously. The map is built from the same ROOT that `ask` reads."""
+    return docs_map.resolve_ref(anchor, phrase, ROOT)
 
 
 def _question_of(user):
