@@ -1027,7 +1027,7 @@
  "memory.help": "Ask about the past calls of one project (Command-F).",
  "memory.jump": "Jump to {t}",
  "memory.notFound": "Nothing about this in the calls of this project.",
- "memory.note": "Only the transcripts of the chosen project are searched. The question and the passages found go to Claude.",
+ "memory.note": "Only the transcripts and summaries of the calls in the chosen folder are searched. The question and the passages found go to Claude.",
  "memory.project": "Project",
  "memory.prompt": "What did we agree about the export?",
  "memory.searching": "Searching the calls…",

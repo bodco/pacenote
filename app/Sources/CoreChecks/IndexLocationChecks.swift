@@ -44,3 +44,42 @@ func indexLocationPB168() {
     fm.createFile(atPath: (dir as NSString).appendingPathComponent("manifest.json"), contents: Data("{}".utf8))
     expect(IndexLocation.exists(support: support, root: root), "PB-168: a manifest in the new folder counts")
 }
+
+/// PB-195: a finished call's transcript and summary queue a reindex; tips, state and other service files do not.
+func indexWatchPB195() {
+    let call = "/w/My workspace/Outstaff clients/live/2026-12-08-outstaff-sync/"
+    expect(IndexWatch.liveIndexed(call + "2026-12-08-1000-outstaff-sync.app.md"), "PB-195: a call transcript in a call folder is indexed")
+    expect(IndexWatch.liveIndexed(call + "2026-12-08-1000-outstaff-sync.app.notes.md"), "PB-195: the summary of a call is indexed")
+    expect(IndexWatch.liveIndexed("/w/P/live/2026-12-08-1000-x.md"), "PB-195: a flat transcript in live/ is indexed")
+    expect(!IndexWatch.liveIndexed(call + "2026-12-08-1000-outstaff-sync.app.tips.jsonl"), "PB-195: tips of a call do not queue a reindex")
+    expect(!IndexWatch.liveIndexed(call + "2026-12-08-1000-outstaff-sync.app.named.md"), "PB-195: a named copy is not indexed")
+    expect(!IndexWatch.liveIndexed(call + "2026-12-08-1000-outstaff-sync.app.clean.md"), "PB-195: a clean copy is not indexed")
+    expect(!IndexWatch.liveIndexed("/w/P/docs/plan.md"), "PB-195: a file outside live/ is not a live file")
+    expect(IndexWatch.isLive("/w/P/live/x.json") && !IndexWatch.isLive("/w/P/docs/x.json"), "PB-195: live/ is told from other folders")
+}
+
+/// PB-195 (review round 1): Search calls in a workspace reads its projects in every folder layout, never in a project.
+func searchAlsoPB195() {
+    var reg = ProjectRegistry()
+    let ws = "/w/My workspace"
+    var old = Project(name: "Old client", slug: "old-client", root: ws + "/Old client")
+    old.status = "archived"
+    reg.projects = [Project(name: "Outstaff clients", slug: "outstaff-clients", root: ws + "/Outstaff clients/"),
+                    Project(name: "Listed", slug: "listed", root: "/elsewhere/Listed"),
+                    Project(name: "Other", slug: "other", root: "/w/Other workspace/Other"), old]
+    for root in [ws, ws + "/My workspace General"] {
+        reg.workspaces = [Workspace(name: "My workspace", root: root, projects: ["listed"])]
+        let also = reg.searchAlso(target: root)
+        expect(also.contains(ws + "/Outstaff clients"), "PB-195: a workspace at " + root + " reads the project inside its folder")
+        expect(also.contains("/elsewhere/Listed"), "PB-195: a workspace reads the projects of its list")
+        expect(!also.contains("/w/Other workspace/Other"), "PB-195: a workspace never reads another workspace's project")
+        expect(!also.contains(ws + "/Old client"), "PB-195: an archived project is not read")
+    }
+    reg.workspaces = [Workspace(name: "My workspace", root: "/links/My workspace calls", projects: ["listed"])]
+    expect(reg.searchAlso(target: "/links/My workspace calls") == ["/elsewhere/Listed"], "PB-195: a live/ link target reads the listed projects")
+    expect(reg.searchAlso(target: ws + "/Outstaff clients").isEmpty, "PB-195: a project search reads no other project")
+    reg.workspaces = [Workspace(name: "Acme General", root: "/w/Acme General", projects: [])]
+    expect(reg.searchAlso(target: "/w/Acme General").isEmpty, "PB-195: a workspace named * General at its own folder never reads the work folder")
+    reg.workspaces = [Workspace(name: "Solo", root: ws + "/Outstaff clients", projects: [])]
+    expect(reg.searchAlso(target: ws + "/Outstaff clients").isEmpty, "PB-195: a folder that is a project and a workspace reads only itself")
+}

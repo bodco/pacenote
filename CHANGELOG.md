@@ -11,6 +11,14 @@ Pacenote. Earlier versions are described in the commit messages and in
   The remove dialog no longer offers to move a missing folder to the Trash.
 - **A past scheduled call without a recording no longer waits on Home forever.** It leaves the list 2 hours after its end; a call with a recording stays until it is processed (PB-197).
 - **A finished install stays installed after a restart (PB-187).** Components no longer start installing again when the work folder was chosen after the install: the move to the new app folder runs even when the work folder has no `Tools` folder yet, and a launch moves parts left in the old folder. An install cut short says so in the Setup window and continues with what is missing, and `logs/setup.log` gets one line per component with why it counts as missing.
+- **Search calls finds a finished call and its summary (PB-195).** A word search in a project folder found nothing from
+  a call filed there, and in a workspace the call came back as an empty card. The search read only the transcript
+  lines of one `live/` folder and let an index older than the call fill every result slot: words that only the summary
+  has were never looked at, a new call was pushed out by older indexed calls, a workspace read only its own calls (or
+  its "General" folder) and never its projects, a summary hit opened the notes file instead of the call, and a finished
+  call did not queue a reindex until another file of the project changed. Now the summary is searched with the
+  transcript, the index leaves room for the new call, a workspace reads its own calls and its projects' calls in every
+  folder layout, a summary hit opens its call, and a finished call is indexed soon after it.
 
 ## 0.30.2 (2026-12-08)
 

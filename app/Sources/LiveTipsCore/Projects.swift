@@ -176,6 +176,29 @@ public struct ProjectRegistry: Codable, Equatable {
         !p.root.isEmpty && !exists(norm(p.root))
     }
 
+    /// PB-195: the project folders Search calls also reads when the target is a workspace. Workspace.root is its call
+    /// folder (WorkspaceScanner.callFolder): the workspace folder, its "* General" folder or the target of a live/ link,
+    /// so the projects may sit beside it. A member is a project of the workspace's list or one inside its folder;
+    /// archived projects are left out. A project target gets none, so a project search never reads another project.
+    public func searchAlso(target: String) -> [String] {
+        let t = Self.norm(target)
+        guard !t.isEmpty, !projects.contains(where: { Self.norm($0.root) == t }),
+              let ws = workspaces.first(where: { Self.norm($0.root) == t }) else { return [] }
+        var dirs = [t]
+        let parent = (t as NSString).deletingLastPathComponent
+        // the "<Workspace> General" folder: its parent is the workspace folder (never the work folder of every workspace)
+        if (t as NSString).lastPathComponent.lowercased().hasSuffix(" general"), (parent as NSString).lastPathComponent == ws.name {
+            dirs.append(parent)
+        }
+        var out: [String] = []
+        for p in projects where p.status != "archived" {
+            let r = Self.norm(p.root)
+            guard !r.isEmpty, r != t, !out.contains(r) else { continue }
+            if ws.projects.contains(p.slug) || dirs.contains(where: { (r + "/").hasPrefix($0 + "/") }) { out.append(r) }
+        }
+        return out
+    }
+
     public static func norm(_ path: String) -> String {
         var p = (path as NSString).expandingTildeInPath
         while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
