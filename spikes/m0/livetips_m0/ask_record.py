@@ -5,7 +5,7 @@ of the ask fields), written and flushed to disk before the first provider call; 
 right before each leg.complete, so a crash still tells the last route and whether a paid call began; and a `finished`
 line (status, route, attempts, usage, billed). Lines are kept for ask_dedup_window (rules/apps.yaml) and survive a
 restart; older ones are dropped from the file. The result itself is held only in this process's memory for
-ask_result_hold, so a retry can be answered (T13 seals it to the retry's reply_key). A retry never makes a provider call.
+ask_result_hold (a timer per answer drops it, with or without a later ask), so a retry can be answered (T13 seals it to the retry's reply_key). A retry never makes a provider call.
 
 The caller hands over a request that passed the seal, the proof and the clock skew (8.3, T13); this module comes after
 those checks, never before them."""
@@ -63,14 +63,24 @@ def _seconds(lim: dict, name: str) -> int:
     return v
 
 
+def _daemon_timer(delay: float, fn: Callable[[], None]) -> None:
+    """Run fn once after delay seconds on a daemon thread, so a held answer never keeps the process alive."""
+    t = threading.Timer(delay, fn)
+    t.daemon = True
+    t.start()
+
+
 def _billed(attempts: list) -> bool:
     return any(a.get("paid") and a.get("result") != "refused" for a in attempts or [])
 
 
 class AskRecord:
-    """One per executor process. `rules` is apps_rules.load(); `clock` gives epoch seconds (a fake one in tests)."""
+    """One per executor process. `rules` is apps_rules.load(); `clock` gives epoch seconds (a fake one in tests).
+    `timer(delay, fn)` runs fn once after delay seconds; each held answer gets one, so it leaves memory after
+    ask_result_hold even when no other ask comes (8.4). An ask also drops every held answer past the hold on `clock`."""
 
-    def __init__(self, state_dir: str, rules: dict, clock: Callable[[], float] = time.time):
+    def __init__(self, state_dir: str, rules: dict, clock: Callable[[], float] = time.time,
+                 timer: Callable[[float, Callable[[], None]], None] = _daemon_timer):
         lim = rules["limits"]
         self.window_s = _seconds(lim, "ask_dedup_window_s")
         self.hold_s = _seconds(lim, "ask_result_hold_s")
@@ -78,6 +88,7 @@ class AskRecord:
         self.path = d / "ai-asks.jsonl"
         self.lock_path = d / "ai-asks.lock"
         self.clock = clock
+        self.timer = timer
         self._mem = threading.Lock()
         self._running: dict = {}      # key -> (ask_id, _Slot), asks this process is running now
         self._held: dict = {}         # key -> (expires, ask_id, result), memory only (AC3)
@@ -144,6 +155,13 @@ class AskRecord:
         now = self.clock()
         for k in [k for k, v in self._held.items() if v[0] <= now]:
             del self._held[k]
+
+    def _expire(self, key: tuple, ask_id: str) -> None:
+        """The hold timer of one answer: drop it whatever the clock says, unless the key now holds a newer ask."""
+        with self._mem:
+            held = self._held.get(key)
+            if held is not None and held[1] == ask_id:
+                del self._held[key]
 
     def _retry(self, key: tuple, h: str, started: dict, lines: list):
         if started.get("hash") != h:
@@ -219,4 +237,8 @@ class AskRecord:
             self._running.pop(key, None)
         slot.result = copy.deepcopy(result)
         slot.done.set()
+        try:
+            self.timer(self.hold_s, lambda: self._expire(key, ask_id))     # key and ask_id only, never the answer
+        except Exception:  # noqa: BLE001  no timer, no hold: a retry gets ask_result_gone, the text never lingers
+            self._expire(key, ask_id)
         return result

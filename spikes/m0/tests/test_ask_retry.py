@@ -66,7 +66,8 @@ def request(crid="b3a0c1d2", content=CANARY_Q, n=1, **over):
 
 
 def record(tmp_path, clock=None):
-    return AskRecord(str(tmp_path), rules(), clock=clock or Clock())
+    """A record on a fake clock; its hold timers never fire (the hold is checked on the clock, the timers separately)."""
+    return AskRecord(str(tmp_path), rules(), clock=clock or Clock(), timer=lambda delay, fn: None)
 
 
 def runner(tmp_path, leg, req):
@@ -386,14 +387,67 @@ def test_a_run_that_returns_no_result_releases_its_waiters(tmp_path):
     assert not isinstance(out, Pending) and out["type"] == "ask_outcome_unknown"
 
 
-def test_the_answer_leaves_memory_after_the_hold_without_a_retry(tmp_path):
-    """8.4: the answer is in executor memory for ask_result_hold only, even when nobody asks for it again."""
+def test_the_next_ask_also_drops_answers_past_the_hold(tmp_path):
+    """8.4: an ask drops every held answer older than ask_result_hold, not only its own."""
     leg, clock = Leg(), Clock()
     rec = record(tmp_path, clock)
     ask(tmp_path, rec, leg, request(crid="a1", n=1))
     clock.t += 11 * 60
     ask(tmp_path, rec, leg, request(crid="b2", n=2))
     assert list(rec._held) == [("tok_01", "b2")]
+
+
+def test_the_answer_leaves_memory_after_the_hold_without_any_new_ask(tmp_path):
+    """8.4: the answer is in executor memory for ask_result_hold only, even when nobody asks anything again. The real
+    timer and the real clock, a 2 s hold, no ask() after the first one."""
+    r = rules()
+    r["limits"]["ask_result_hold_s"] = 2
+    rec = AskRecord(str(tmp_path), r, clock=time.time)
+    req = request(crid="a1", n=1)
+    rec.ask(req, runner(tmp_path, Leg(), req))
+    assert list(rec._held) == [("tok_01", "a1")]
+    deadline = time.monotonic() + 8
+    while rec._held and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert rec._held == {}
+
+
+class Timers:
+    def __init__(self):
+        self.set = []
+
+    def __call__(self, delay, fn):
+        self.set.append((delay, fn))
+
+
+def test_each_held_answer_gets_its_own_timer_for_the_hold(tmp_path):
+    timers, clock = Timers(), Clock()
+    rec = AskRecord(str(tmp_path), rules(), clock=clock, timer=timers)
+    leg = Leg()
+    ask(tmp_path, rec, leg, request(crid="a1", n=1))
+    assert [d for d, _ in timers.set] == [HOLD_S]
+    timers.set[0][1]()                      # fires by itself; the fake clock did not move
+    assert rec._held == {}
+    assert ask(tmp_path, rec, leg, request(crid="a1", n=2))["type"] == "ask_result_gone" and leg.calls == 1
+
+
+def test_a_stale_timer_leaves_a_newer_answer_alone(tmp_path):
+    timers = Timers()
+    rec = AskRecord(str(tmp_path), rules(), clock=Clock(), timer=timers)
+    ask(tmp_path, rec, Leg(), request(crid="a1", n=1))
+    rec._held[("tok_01", "a1")] = (rec._held[("tok_01", "a1")][0], "ask_other", {"x": 1})
+    timers.set[0][1]()
+    assert ("tok_01", "a1") in rec._held
+
+
+def test_an_answer_is_not_held_when_its_timer_cannot_be_set(tmp_path):
+    def broken(delay, fn):
+        raise RuntimeError("can't start new thread")
+    leg = Leg()
+    rec = AskRecord(str(tmp_path), rules(), clock=Clock(), timer=broken)
+    out = ask(tmp_path, rec, leg, request(crid="a1", n=1))
+    assert out["status"] == "answered" and rec._held == {} and rec._running == {}
+    assert ask(tmp_path, rec, leg, request(crid="a1", n=2))["type"] == "ask_result_gone" and leg.calls == 1
 
 
 def test_the_window_and_hold_come_from_rules(tmp_path):
