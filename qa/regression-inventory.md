@@ -314,7 +314,7 @@ CHANGELOG entries in range that no row above covers, with their title (features,
 - 0.26.0-L2088: Too short for Notion (2026-11-19):
 - 0.26.0-L2092: Questions where you clicked (2026-11-19):
 - 0.26.0-L2111: End call in Ready (2026-11-19):
-- 0.26.0-L2114: A local copy of Notion without Control Tower (2026-11-19, INT S3):
+- 0.26.0-L2114: A local copy of Notion without an external dashboard (title paraphrased) (2026-11-19, INT S3):
 - 0.26.0-L2119: The Notion token is checked before a tool (2026-11-19, INT S3):
 - 0.26.0-L2122: Connect your tools (2026-11-19, INT S3):
 - 0.26.0-L2124: Docs (2026-11-19, INT S3):
