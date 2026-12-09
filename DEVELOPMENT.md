@@ -751,14 +751,15 @@ Get ready. How to check it on a real Mac: use those screens, then `grep "stall:"
 One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/README.uk.md](Packages/PacenoteDesign/README.uk.md).
 
 - **Source.** `design/themes/` holds the themes, the only copy in git: `_themes.js` (Roadbook, Broadsheet),
-  `themes.volya.js` (Volya) and `_web.js` (Classic on the web, the web-only radii and type). Each style has Light and
-  Dark. Classic in the app is hand-written in `PNTheme.swift` (the look before the redesign) and is not generated.
+  `themes.volya.js` (Volya), `_web.js` (the web-only tokens: borders, hero type, the web-only Classic values) and `_shared.js` (the spacing
+  scale `SPACE` and the CSS stack of each font family `FONT_STACK`, written into `PN.Space`, `--space-1..6` of the
+  tips `tokens.css` and the web font stacks; the lock covers it) and `_classic.js` (Classic, the app's values: `PNTheme.classicLight` and `classicDark` in `PNTheme+Tokens.swift` and the shared-role variables of the tips `:root`, in the GENERATED CLASSIC block of `tokens.css`; the lock covers it; the web Classic takes its published colours, fonts, caps and radii from it too, PB-160 task 4). Each style has Light and Dark.
 - **Generator.** `python3 scripts/gen-theme.py` writes `Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift`,
   the generated block of `app/Resources/tips/tokens.css`, the web console theme `design/themes/web/theme.css` and
   `design/themes/web/webtheme_tokens.py`, and `Packages/PacenoteDesign/themes.lock`. `--check` exits 1 when any of
   them is out of date; `tools/tests/test_design_package.py` and `test_theme_volya.py` run it.
 - **Version.** The package version is `Packages/PacenoteDesign/VERSION` with a section per version in its
-  `CHANGELOG.md`. A changed source under an unchanged version stops the generator (exit 2): bump the version, add the
+  `CHANGELOG.md`. A changed source, or a changed generated JSON (a rule of the generator such as `NEW_DEFAULTS`; `themes.lock` records both hashes), under an unchanged version stops the generator (exit 2): bump the version, add the
   section, run it again. A bumped version without its `## VERSION` section in the package `CHANGELOG.md`, or a missing
   or unreadable `themes.lock`, stops it too. So a new theme reaches a client app only with a new version.
 - **Package.** `Packages/PacenoteDesign` has `PNTheme`, `PNStyle`, `PNThemeModel`, `PN` (colours, radii, spacing,
@@ -778,8 +779,8 @@ One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/R
   (`REPO.parent / "app" / "design" / "themes"` in the workspace layout, or `PACENOTE_REDESIGN_SRC`). Its output then
   equals `design/themes/web/` except the header comment; the alternative is to copy the two generated files.
 - **Boards.** The canvas board generator is `design/boards/build.py`. It embeds `design/themes/_themes.js` in every
-  board, and an `%%INCLUDE(name)%%` of a file that exists in `design/themes/` (the web boards include `_web.js`) is
-  read from the repo, not from the board sources:
+  board, and an `%%INCLUDE(name)%%` of a file that exists in `design/themes/` (the web boards include `_web.js`, and
+  `_classic.js` comes in right before it) is read from the repo, not from the board sources:
   `python3 design/boards/build.py --src <folder with NAME.src.html> --out <folder> NAME...`. The board sources stay
   with the boards.
 
