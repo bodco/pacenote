@@ -1,0 +1,244 @@
+"""PB-202: tools/release/artifact_gate.py, the gate for a built LiveTips.app.
+
+The parts that run anywhere (parsers, the minos comparison, the required-file list, MIN_OS from bundle.sh, the CLI on a
+bad path) run on Windows too. The real run needs a Mac and a built app: set ARTIFACT_GATE_APP to the .app and the tests
+at the bottom check a healthy build and three deliberately broken copies (newer minos, a missing file, a bad signature).
+"""
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOL = ROOT / "tools" / "release" / "artifact_gate.py"
+_spec = importlib.util.spec_from_file_location("artifact_gate", TOOL)
+g = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(g)
+
+# Shaped like `otool -arch all -l` output: two slices of a universal binary, with the decoy `version` lines other load
+# commands carry. Real output is compared on the Mac run (see the note of PB-202).
+BUILD_VERSION = """\
+Load command 9
+      cmd LC_BUILD_VERSION
+  cmdsize 32
+ platform 1
+    minos %s
+      sdk 15.2
+   ntools 1
+     tool 3
+  version 1115.7.3
+Load command 10
+      cmd LC_SOURCE_VERSION
+  cmdsize 16
+  version 0.0
+Load command 11
+          cmd LC_LOAD_DYLIB
+      cmdsize 56
+         name /usr/lib/libSystem.B.dylib (offset 24)
+   time stamp 2 Thu Jan  1 01:00:02 1970
+      current version 1351.0.0
+compatibility version 1.0.0
+"""
+FAT = "Mach header\n" + BUILD_VERSION % "14.4" + "Mach header\n" + BUILD_VERSION % "14.4"
+OLD_STYLE = """\
+Load command 8
+      cmd LC_VERSION_MIN_MACOSX
+  cmdsize 16
+  version 10.13
+      sdk 10.15
+"""
+
+
+def test_min_os_comes_from_bundle_sh():
+    text = (ROOT / "app" / "buildtools" / "bundle.sh").read_text(encoding="utf-8")
+    assert g.read_min_os(text) == "14.4"
+    assert g.read_min_os("echo no value here") is None
+    assert g.read_min_os('# MIN_OS="9.9" in a comment\nMIN_OS="15.0"; X=1') == "15.0"
+
+
+def test_the_gate_holds_no_second_copy_of_min_os():
+    src = TOOL.read_text(encoding="utf-8")
+    assert not re.search(r'MIN_OS\s*=\s*["\']\d', src), "MIN_OS must be read from bundle.sh only"
+
+
+def test_version_compare_is_numeric_not_text():
+    assert g.newer_than("14.10", "14.4")
+    assert not g.newer_than("14.4.0", "14.4")
+    assert not g.newer_than("13.0", "14.4")
+    assert g.newer_than("14.4.1", "14.4")
+    assert g.newer_than("15.0", "14.4")
+    with pytest.raises(ValueError):
+        g.ver_tuple("n/a")
+
+
+def test_parse_minos_reads_every_slice_and_skips_decoys():
+    assert g.parse_minos(FAT) == ["14.4", "14.4"]
+    assert g.parse_minos(OLD_STYLE) == ["10.13"]
+    assert g.parse_minos("      cmd LC_SOURCE_VERSION\n  version 0.0\n") == []
+
+
+def test_one_new_slice_fails_the_binary():
+    mixed = BUILD_VERSION % "14.4" + BUILD_VERSION % "26.0"
+    ok, why = g.minos_verdict(g.parse_minos(mixed), "14.4")
+    assert not ok and "26.0" in why
+    ok, why = g.minos_verdict(g.parse_minos(FAT), "14.4")
+    assert ok and "14.4" in why
+
+
+def test_no_minos_found_is_a_failure_not_a_pass():
+    ok, why = g.minos_verdict([], "14.4")
+    assert not ok and "no minos" in why
+
+
+def test_parse_identifier_from_codesign_stderr():
+    out = "Executable=/x/audiocap\nIdentifier=com.example.livetips.audiocap\nFormat=Mach-O thin (arm64)\n"
+    assert g.parse_identifier(out) == "com.example.livetips.audiocap"
+    assert g.parse_identifier("code object is not signed at all") is None
+
+
+def test_required_files_and_missing_files(tmp_path):
+    for rel in g.REQUIRED_FILES:
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("x")
+    assert g.missing_files(str(tmp_path)) == []
+    (tmp_path / "Contents/Resources/setup.sh").unlink()
+    assert g.missing_files(str(tmp_path)) == ["Contents/Resources/setup.sh"]
+    ok, why = g.check_files(str(tmp_path))
+    assert not ok and "setup.sh" in why
+
+
+def test_required_files_are_what_bundle_sh_copies():
+    """A rename in bundle.sh must not leave a stale entry in the gate: every required source name appears in bundle.sh
+    or in the repo tree it copies from."""
+    sh = (ROOT / "app" / "buildtools" / "bundle.sh").read_text(encoding="utf-8")
+    sources = {
+        "Contents/Resources/setup.sh": ROOT / "app/Resources/setup.sh",
+        "Contents/Resources/tips/index.html": ROOT / "app/Resources/tips/index.html",
+        "Contents/Resources/tips/tips.js": ROOT / "app/Resources/tips/tips.js",
+        "Contents/Resources/python/recorder.lock": ROOT / "app/Resources/python/recorder.lock",
+        "Contents/Resources/python/tips.lock": ROOT / "app/Resources/python/tips.lock",
+        "Contents/Resources/google/picker.html": ROOT / "app/Resources/google/picker.html",
+        "Contents/Resources/core/bin/lt": ROOT / "recorder/bin/lt",
+        "Contents/Resources/core/src/transcriber.py": ROOT / "recorder/src/transcriber.py",
+        "Contents/Resources/core/config.json": ROOT / "recorder/config.json",
+        "Contents/Resources/skill/SKILL.md": ROOT / "skill/SKILL.md",
+        "Contents/Resources/notion-mirror/mirror.py": ROOT / "notion-mirror/mirror.py",
+        "Contents/Resources/engine/spikes/m0/livetips_m0": ROOT / "spikes/m0/livetips_m0",
+    }
+    for rel, src in sources.items():
+        assert rel in g.REQUIRED_FILES
+        assert src.exists(), "bundle.sh copies %s but the source is gone" % src
+    assert "$CORE/bin/audiocap" in sh and "Helpers/audiocap" in sh
+    assert {r for r, _ in ((h[0], 0) for h in g.HELPERS)} <= set(g.REQUIRED_FILES)
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not shutil.which("otool") or not shutil.which("codesign"),
+                    reason="real otool and codesign output needs a Mac")
+def test_parsers_read_real_tool_output():
+    out = subprocess.run(["otool", "-arch", "all", "-l", "/bin/ls"], capture_output=True, text=True).stdout
+    versions = g.parse_minos(out)
+    assert versions and all(g.ver_tuple(v) for v in versions)
+    sig = subprocess.run(["codesign", "-dv", "/bin/ls"], capture_output=True, text=True)
+    assert g.parse_identifier(sig.stdout + sig.stderr)
+
+
+def test_macho_detection_by_magic(tmp_path):
+    thin, fat, text, empty = tmp_path / "thin", tmp_path / "fat.dylib", tmp_path / "a.py", tmp_path / "e"
+    thin.write_bytes(b"\xcf\xfa\xed\xfe" + b"\0" * 20)
+    fat.write_bytes(b"\xca\xfe\xba\xbe" + b"\0" * 20)     # no exec bit needed
+    text.write_text("print(1)")
+    empty.write_bytes(b"")
+    found = [os.path.basename(p) for p in g.macho_files(str(tmp_path))]
+    assert found == ["fat.dylib", "thin"]
+
+
+def test_bundle_id_from_variant_and_override():
+    assert g.variant_bundle_id("pacenote", env={}) == "io.github.example.livetips"
+    assert g.variant_bundle_id("pacenote", env={"LIVETIPS_BUNDLE_ID": "com.example.other"}) == "com.example.other"
+    with pytest.raises(OSError):
+        g.variant_bundle_id("no-such-variant", env={})
+
+
+def test_a_crashing_check_is_a_fail_line(capsys):
+    def boom():
+        raise RuntimeError("tool exploded")
+    assert g.guarded("x", boom) is False
+    assert capsys.readouterr().out.startswith("FAIL x: RuntimeError: tool exploded")
+
+
+def test_missing_tool_and_timeout_do_not_raise():
+    rc, out = g.sh(["definitely-not-a-tool-pb202"])
+    assert rc == 127 and "not found" in out
+    rc, out = g.sh([sys.executable, "-c", "import time; time.sleep(5)"], timeout=1)
+    assert rc == 124 and "timed out" in out
+
+
+def test_cli_fails_on_a_bad_path_and_prints_no_traceback(tmp_path):
+    r = subprocess.run([sys.executable, str(TOOL), str(tmp_path / "nope.app")], capture_output=True, text=True)
+    assert r.returncode == 2
+    assert r.stdout.startswith("FAIL") and "Traceback" not in r.stdout + r.stderr
+
+
+def test_dev_doc_names_the_command():
+    doc = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")
+    assert "tools/release/artifact_gate.py" in doc
+
+
+# ---- the real run: a Mac and a built app (ARTIFACT_GATE_APP=/path/to/LiveTips.app) -----------------------------------
+
+APP = os.environ.get("ARTIFACT_GATE_APP", "")
+mac = pytest.mark.skipif(sys.platform != "darwin" or not APP or not os.path.isdir(APP),
+                         reason="needs a Mac and ARTIFACT_GATE_APP=<built LiveTips.app>")
+
+
+def gate(app):
+    r = subprocess.run([sys.executable, str(TOOL), str(app)], capture_output=True, text=True)
+    return r.returncode, r.stdout
+
+
+def lines(out):
+    return {l.split(":")[0].split(" ", 1)[1]: l.split(" ", 1)[0] for l in out.splitlines() if l[:5] in ("PASS ", "FAIL ")}
+
+
+@pytest.fixture
+def broken(tmp_path):
+    dest = tmp_path / "LiveTips.app"
+    subprocess.run(["ditto", APP, str(dest)], check=True)
+    return dest
+
+
+@mac
+def test_a_healthy_build_passes_every_check():
+    rc, out = gate(APP)
+    assert rc == 0, out
+    assert set(lines(out).values()) == {"PASS"}
+    assert {"files", "minos", "codesign", "identifiers", "helpers-quarantine", "fresh-approot"} <= set(lines(out))
+
+
+@mac
+def test_newer_minos_fails(broken):
+    helper = broken / "Contents/MacOS/LiveTips"          # a binary the gate reads but never runs
+    subprocess.run(["vtool", "-set-build-version", "macos", "99.0", "99.0", "-replace", "-output", str(helper), str(helper)],
+                   check=True)
+    rc, out = gate(broken)
+    assert rc == 1 and lines(out)["minos"] == "FAIL" and "99.0" in out
+
+
+@mac
+def test_missing_file_fails(broken):
+    (broken / "Contents/Resources/setup.sh").unlink()
+    rc, out = gate(broken)
+    assert rc == 1 and lines(out)["files"] == "FAIL" and "setup.sh" in out
+
+
+@mac
+def test_bad_signature_fails(broken):
+    (broken / "Contents/Resources/i18n/en.json").write_text("{}")     # a sealed resource changed after signing
+    rc, out = gate(broken)
+    assert rc == 1 and lines(out)["codesign"] == "FAIL"

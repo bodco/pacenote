@@ -597,6 +597,36 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
   (`SupportFolder`): `LiveTips` for an id ending in `.livetips` (Pacenote's existing folder), `LiveTips-<last part>` for
   any other. `variant.py validate` stops when two variants with different ids would share a folder.
 
+## Artifact gate (PB-202)
+
+`tools/release/artifact_gate.py` checks a built app without AI tokens and without the network. Run it on the Mac, after
+`bundle.sh`, on the integration build once per release:
+
+```bash
+python3 tools/release/artifact_gate.py ~/Library/Caches/livetips-build/LiveTips.app [variant]   # pacenote by default
+```
+
+One line per check, `PASS <check>: <detail>` or `FAIL <check>: <detail>`, then a summary. Every check runs even after a
+failure; exit 0 only when all pass, 1 when a check failed, 2 for a bad argument or a machine that is not a Mac. A crash,
+a missing tool or a timeout is a FAIL line. The app is never written to or launched: copies go to a temp folder.
+
+| Check | What it proves |
+|---|---|
+| `files` | the files `bundle.sh` always copies are in the app (`REQUIRED_FILES`, the paths it names) |
+| `minos` | every Mach-O slice (found by magic bytes, dylibs and frameworks too) has a minimum macOS <= `MIN_OS`, read from `app/buildtools/bundle.sh` (the only copy); a Mach-O with no minimum OS fails |
+| `codesign` | `codesign --verify --deep --strict` |
+| `identifiers` | the app is `<bundleID>`, `Helpers/audiocap` is `<bundleID>.audiocap`, `core/bin/audiocap` is `<bundleID>.recorder-audiocap` (`bundleID` from the variant file, or `LIVETIPS_BUNDLE_ID` as in `bundle.sh`) |
+| `info-plist` | `CFBundleIdentifier` and `LSMinimumSystemVersion` match the variant and `MIN_OS` |
+| `helpers-quarantine` | both `audiocap` helpers run `--help` (exit 0, `usage`) from a copy that carries `com.apple.quarantine` |
+| `fresh-approot` | in an empty temp APPROOT `setup.sh install core` works, `setup.sh check core` says `OK` and the installed `bin/audiocap --help` runs (the network steps of setup, Python and packages, are not part of it) |
+
+`probe` means `setup.sh check core` plus the installed helper; the engine's Python module probe is left out because it needs the network installs. The quarantine value is `0083` (approved, as after Open Anyway).
+
+Not checked on purpose: files `bundle.sh` writes only when something is set (`google_oauth.json`, the icon, Sparkle's
+optional XPC parts). Tests: `tools/tests/test_artifact_gate_pb202.py` (parsers, version compare and the file list run
+anywhere); with `ARTIFACT_GATE_APP=<built app>` on a Mac it also runs the real gate and three broken copies (newer
+minos, a missing file, a changed sealed resource). The release gate runs the command above once on the integration build.
+
 ## Updates (0.16.0, Sparkle 2)
 
 - Sparkle comes from SwiftPM (`app/Package.swift`, pinned in `Package.resolved`); `buildtools/bundle.sh` copies

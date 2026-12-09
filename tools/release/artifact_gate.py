@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""PB-202: the artifact gate for a built LiveTips.app. No AI tokens, no network.
+
+    python3 tools/release/artifact_gate.py <path to LiveTips.app> [variant]      (variant: pacenote by default)
+
+One line per check, "PASS <check>: <detail>" or "FAIL <check>: <detail>", then a summary; exit 0 only when every
+check passes (1 = a check failed, 2 = bad arguments or not a Mac). Every check runs even after a failure, and an
+exception, a missing tool or a timeout is a FAIL line, never a traceback and never a silent pass.
+
+Checks: minos of every Mach-O slice <= MIN_OS (read from app/buildtools/bundle.sh, the one source); codesign
+--verify --deep --strict; code signature identifiers of the app and both audiocap helpers; the files bundle.sh always
+copies into the app; both audiocap helpers start with --help from a copy that carries the quarantine attribute; a
+fresh APPROOT in a temp folder (setup.sh install core, then setup.sh check core and the installed helper).
+
+The checked .app is never written to and never launched: copies go to a temp folder, and only the two audiocap
+helpers (which exit after --help) run. Python 3.9 compatible and stdlib only (the Mac's system python3 runs it).
+"""
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BUNDLE_SH = os.path.join(ROOT, "app", "buildtools", "bundle.sh")
+VARIANTS = os.path.join(ROOT, "app", "variants")
+SETUP_SH_REL = "Contents/Resources/setup.sh"
+TIMEOUT = 60
+# 0083: downloaded and approved (what a beta app has after "Open Anyway", when its helpers really run)
+QUARANTINE = "0083;5fc0ffee;Safari;00000000-0000-0000-0000-000000000000"
+
+# Paths inside the app. From the copy lines of bundle.sh; the files it writes only when something is set
+# (google_oauth.json, the icon, Sparkle's optional XPC parts) are left out on purpose.
+REQUIRED_FILES = [
+    "Contents/Info.plist",
+    "Contents/MacOS/LiveTips",
+    "Contents/Helpers/audiocap",
+    "Contents/Frameworks/Sparkle.framework",
+    "Contents/Resources/setup.sh",
+    "Contents/Resources/tips/index.html",
+    "Contents/Resources/tips/tokens.css",
+    "Contents/Resources/tips/tips.css",
+    "Contents/Resources/tips/feed.js",
+    "Contents/Resources/tips/speakers.js",
+    "Contents/Resources/tips/tips.js",
+    "Contents/Resources/i18n/en.json",
+    "Contents/Resources/i18n/uk.json",
+    "Contents/Resources/core/VERSION",
+    "Contents/Resources/core/config.json",
+    "Contents/Resources/core/bin/lt",
+    "Contents/Resources/core/bin/audiocap",
+    "Contents/Resources/core/src/transcriber.py",
+    "Contents/Resources/core/src/semantic.py",
+    "Contents/Resources/core/src/fromfile.py",
+    "Contents/Resources/core/src/fetchlink.py",
+    "Contents/Resources/core/src/call_layout.py",
+    "Contents/Resources/core/src/translate.py",
+    "Contents/Resources/core/bin/read_delta.py",
+    "Contents/Resources/engine/VERSION",
+    "Contents/Resources/engine/rules",
+    "Contents/Resources/engine/spikes/m0/livetips_m0",
+    "Contents/Resources/python/recorder.lock",
+    "Contents/Resources/python/tips.lock",
+    "Contents/Resources/python/voices.lock",
+    "Contents/Resources/google/picker.html",
+    "Contents/Resources/skill/SKILL.md",
+    "Contents/Resources/notion-mirror/mirror.py",
+]
+# Helpers that must start with --help and the code signature identifier each one gets from bundle.sh.
+HELPERS = [
+    ("Contents/Helpers/audiocap", ".audiocap"),
+    ("Contents/Resources/core/bin/audiocap", ".recorder-audiocap"),
+]
+
+MACHO_MAGICS = {
+    b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",   # thin, both byte orders
+    b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",   # universal (fat)
+}
+
+
+# ---- pure logic (runs anywhere, tested over captured output) --------------------------------------------------------
+
+def read_min_os(text):
+    """MIN_OS from bundle.sh text: the first MIN_OS="x.y" assignment. None when absent."""
+    m = re.search(r'^\s*MIN_OS="([0-9]+(?:\.[0-9]+)*)"', text, re.M)
+    return m.group(1) if m else None
+
+
+def ver_tuple(v):
+    """'14.4' -> (14, 4); '14.4.0' equals '14.4' and '14.10' is above '14.4'. ValueError on anything else."""
+    parts = [int(p) for p in str(v).strip().split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def newer_than(have, limit):
+    return ver_tuple(have) > ver_tuple(limit)
+
+
+def parse_minos(otool_text):
+    """The minimum macOS of every slice in `otool -arch all -l` output: `minos` of LC_BUILD_VERSION (and of the newer
+    version-min commands) and `version` of LC_VERSION_MIN_MACOSX only; the `version` lines of other commands
+    (LC_SOURCE_VERSION, LC_ID_DYLIB, LC_LOAD_DYLIB) are not a minimum OS. Returns a list of version strings."""
+    out, cmd = [], ""
+    for line in otool_text.splitlines():
+        w = line.split()
+        if len(w) >= 2 and w[0] == "cmd":
+            cmd = w[1]
+        elif len(w) >= 2 and w[0] == "minos":
+            out.append(w[1])
+        elif len(w) >= 2 and w[0] == "version" and cmd == "LC_VERSION_MIN_MACOSX":
+            out.append(w[1])
+    return out
+
+
+def minos_verdict(versions, min_os):
+    """(ok, detail). No version found is a FAIL: a Mach-O whose minimum OS is unknown is not proven old enough."""
+    if not versions:
+        return False, "no minos found"
+    bad = sorted({v for v in versions if newer_than(v, min_os)}, key=ver_tuple)
+    if bad:
+        return False, "minos %s is newer than %s" % (", ".join(bad), min_os)
+    return True, "minos %s" % max(versions, key=ver_tuple)
+
+
+def parse_identifier(codesign_text):
+    """`Identifier=...` of `codesign -dv` output (it goes to stderr). None when absent."""
+    m = re.search(r"^Identifier=(.+)$", codesign_text, re.M)
+    return m.group(1).strip() if m else None
+
+
+def missing_files(app, required=REQUIRED_FILES):
+    return [p for p in required if not os.path.exists(os.path.join(app, p))]
+
+
+def is_macho(path):
+    try:
+        if os.path.islink(path) or not os.path.isfile(path):
+            return False
+        with open(path, "rb") as f:
+            return f.read(4) in MACHO_MAGICS
+    except OSError:
+        return False
+
+
+def macho_files(app):
+    """Every Mach-O file under the app (by magic bytes: dylibs and frameworks without an exec bit count too)."""
+    found = []
+    for base, _dirs, files in os.walk(app):
+        for n in files:
+            p = os.path.join(base, n)
+            if is_macho(p):
+                found.append(p)
+    return sorted(found)
+
+
+def variant_bundle_id(variant, env=None):
+    env = os.environ if env is None else env
+    if env.get("LIVETIPS_BUNDLE_ID"):                 # bundle.sh honors it, so does the gate
+        return env["LIVETIPS_BUNDLE_ID"]
+    with open(os.path.join(VARIANTS, variant + ".json"), encoding="utf-8") as f:
+        return json.load(f)["bundleID"]
+
+
+# ---- checks (need a Mac and a built app) ----------------------------------------------------------------------------
+
+def sh(args, timeout=TIMEOUT, env=None):
+    """(rc, stdout + stderr). A missing tool or a timeout is rc 127 / 124 with a text, never an exception."""
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env)
+        return r.returncode, (r.stdout or "") + (r.stderr or "")
+    except FileNotFoundError:
+        return 127, "%s not found" % args[0]
+    except subprocess.TimeoutExpired:
+        return 124, "%s timed out after %ss" % (args[0], timeout)
+
+
+def check_minos(app, min_os):
+    files = macho_files(app)
+    if not files:
+        return False, "no Mach-O file in the app"
+    bad = []
+    for f in files:
+        rc, out = sh(["otool", "-arch", "all", "-l", f])
+        rel = os.path.relpath(f, app)
+        if rc != 0:
+            bad.append("%s (otool rc %s: %s)" % (rel, rc, out.strip()[:80]))
+            continue
+        ok, why = minos_verdict(parse_minos(out), min_os)
+        if not ok:
+            bad.append("%s (%s)" % (rel, why))
+    if bad:
+        return False, "%d of %d Mach-O files: %s" % (len(bad), len(files), "; ".join(bad))
+    return True, "%d Mach-O files, every slice <= %s" % (len(files), min_os)
+
+
+def check_codesign(app):
+    rc, out = sh(["codesign", "--verify", "--deep", "--strict", app])
+    return rc == 0, "codesign --verify --deep --strict rc %s%s" % (rc, "" if rc == 0 else ": " + out.strip()[:200])
+
+
+def check_identifiers(app, bundle_id):
+    bad = []
+    for rel, ident in [(".", bundle_id)] + [(r, bundle_id + s) for r, s in HELPERS]:
+        target = app if rel == "." else os.path.join(app, rel)
+        rc, out = sh(["codesign", "-dv", target])
+        got = parse_identifier(out) if rc == 0 else None
+        if got != ident:
+            bad.append("%s is %s, want %s" % (rel if rel != "." else "app", got or "unsigned", ident))
+    if bad:
+        return False, "; ".join(bad)
+    return True, "app and %d helpers carry %s identifiers" % (len(HELPERS), bundle_id)
+
+
+def check_files(app):
+    miss = missing_files(app)
+    if miss:
+        return False, "missing: " + ", ".join(miss)
+    return True, "%d required files present" % len(REQUIRED_FILES)
+
+
+def check_info_plist(app, bundle_id, min_os):
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+            info = plistlib.load(f)
+    except Exception as e:  # noqa: BLE001 - any unreadable plist is one FAIL line
+        return False, "Info.plist unreadable: %s" % e
+    bad = []
+    if info.get("CFBundleIdentifier") != bundle_id:
+        bad.append("CFBundleIdentifier %s, want %s" % (info.get("CFBundleIdentifier"), bundle_id))
+    lsmin = info.get("LSMinimumSystemVersion")
+    try:
+        if lsmin is None or ver_tuple(lsmin) != ver_tuple(min_os):
+            bad.append("LSMinimumSystemVersion %s, want %s" % (lsmin, min_os))
+    except ValueError:
+        bad.append("LSMinimumSystemVersion %r is not a version" % lsmin)
+    return (False, "; ".join(bad)) if bad else (True, "bundle id and LSMinimumSystemVersion %s" % min_os)
+
+
+def copy_app(app, dest):
+    rc, out = sh(["ditto", app, dest], timeout=300)
+    if rc != 0:
+        raise RuntimeError("ditto failed rc %s: %s" % (rc, out.strip()[:120]))
+
+
+def check_quarantined_helpers(copy):
+    """Both helpers start with --help from a copy that carries the quarantine attribute (what a downloaded app has)."""
+    rc, out = sh(["xattr", "-wr", "com.apple.quarantine", QUARANTINE, copy])
+    if rc != 0:
+        # -r is not in every xattr; set it on the helpers themselves
+        for rel, _s in HELPERS:
+            rc, out = sh(["xattr", "-w", "com.apple.quarantine", QUARANTINE, os.path.join(copy, rel)])
+            if rc != 0:
+                return False, "could not set the quarantine attribute: %s" % out.strip()[:100]
+    bad = []
+    for rel, _s in HELPERS:
+        rc, out = sh([os.path.join(copy, rel), "--help"], timeout=20)
+        if rc != 0 or "usage" not in out.lower():
+            bad.append("%s rc %s: %s" % (rel, rc, out.strip().replace("\n", " ")[:120]))
+    if bad:
+        return False, "; ".join(bad)
+    return True, "%d helpers answer --help with the quarantine attribute" % len(HELPERS)
+
+
+def check_fresh_approot(copy, tmp):
+    """setup.sh install core into an empty APPROOT (no network step), then setup.sh check core and the installed helper."""
+    approot = os.path.join(tmp, "approot")
+    os.makedirs(approot)
+    res = os.path.join(copy, "Contents", "Resources")
+    env = dict(os.environ, APPROOT=approot, BUNDLE=res, PACENOTE_INSTALL_STAGE=os.path.join(tmp, "stage"))
+    os.makedirs(env["PACENOTE_INSTALL_STAGE"])
+    rc, out = sh(["/bin/bash", os.path.join(res, "setup.sh"), "install", "core"], env=env)
+    if rc != 0:
+        return False, "install core rc %s: %s" % (rc, out.strip()[-160:])
+    rc, out = sh(["/bin/bash", os.path.join(res, "setup.sh"), "check", "core"], env=env)
+    verdict = [l for l in out.splitlines() if l.startswith(("OK", "MISSING"))]
+    if rc != 0 or not verdict or not verdict[-1].startswith("OK"):
+        return False, "check core after install: %s" % (verdict[-1] if verdict else out.strip()[-120:])
+    rc, out = sh([os.path.join(approot, "bin", "audiocap"), "--help"], timeout=20)
+    if rc != 0 or "usage" not in out.lower():
+        return False, "installed bin/audiocap --help rc %s: %s" % (rc, out.strip()[:100])
+    return True, "install core, check core (%s) and the installed audiocap in a fresh APPROOT" % verdict[-1]
+
+
+# ---- driver -------------------------------------------------------------------------------------------------------
+
+def guarded(name, fn, *a):
+    try:
+        ok, detail = fn(*a)
+    except Exception as e:  # noqa: BLE001 - a crashing check must be a FAIL line
+        ok, detail = False, "%s: %s" % (type(e).__name__, e)
+    print("%s %s: %s" % ("PASS" if ok else "FAIL", name, detail))
+    sys.stdout.flush()
+    return ok
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help"):
+        print(__doc__.split("\n\n")[0])
+        return 2
+    app = os.path.abspath(argv[1])
+    variant = argv[2] if len(argv) > 2 else os.environ.get("LIVETIPS_VARIANT", "pacenote")
+    if sys.platform != "darwin":
+        print("FAIL platform: the gate needs a Mac (otool, codesign, ditto, xattr)")
+        return 2
+    if not os.path.isdir(os.path.join(app, "Contents")):
+        print("FAIL app: %s is not an .app folder" % app)
+        return 2
+    try:
+        bundle_id = variant_bundle_id(variant)
+    except (OSError, KeyError, ValueError) as e:
+        print("FAIL variant: %s (%s)" % (variant, e))
+        return 2
+    try:
+        with open(BUNDLE_SH, encoding="utf-8") as f:
+            min_os = read_min_os(f.read())
+    except OSError:
+        min_os = None
+    if not min_os:
+        print("FAIL min-os: MIN_OS not found in %s" % BUNDLE_SH)
+        return 2
+    print("artifact gate: %s, variant %s, bundle id %s, MIN_OS %s" % (app, variant, bundle_id, min_os))
+    results = [
+        guarded("files", check_files, app),
+        guarded("minos", check_minos, app, min_os),
+        guarded("codesign", check_codesign, app),
+        guarded("identifiers", check_identifiers, app, bundle_id),
+        guarded("info-plist", check_info_plist, app, bundle_id, min_os),
+    ]
+    tmp = tempfile.mkdtemp(prefix="artifact-gate-")
+    try:
+        copy = os.path.join(tmp, os.path.basename(app))
+        try:
+            copy_app(app, copy)
+            results.append(guarded("helpers-quarantine", check_quarantined_helpers, copy))
+            results.append(guarded("fresh-approot", check_fresh_approot, copy, tmp))
+        except Exception as e:  # noqa: BLE001
+            print("FAIL copy: %s" % e)
+            results.append(False)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    failed = results.count(False)
+    print("artifact gate: %s (%d checks, %d failed)" % ("FAIL" if failed else "PASS", len(results), failed))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
