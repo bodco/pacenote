@@ -188,6 +188,73 @@ public enum ComponentRefresh {
     }
 }
 
+/// PB-187: the app folder holds the installed parts (Python, venv, packages). When the work folder (or the app folder
+/// override) changes, the effective app folder changes with it and the parts must follow; a move that was dropped
+/// (its parent folder did not exist yet, or the app quit before it ran) left them behind and the next launch started
+/// the whole install again. Pure, so CoreChecks can test it; the app moves the files (AppFolderMover).
+public enum AppFolderRecovery {
+    /// How much of the Python environment a folder holds: Pacenote's own Python and the venv (the large part).
+    public static func parts(_ root: String, exists: (String) -> Bool) -> Int {
+        (exists(root + "/python/bin/python3") ? 1 : 0) + (exists(root + "/.venv/bin/python") || exists(root + "/.venv/pyvenv.cfg") ? 1 : 0)
+    }
+
+    /// The folder whose installed parts the effective app folder lost: the first candidate (the default folder, the
+    /// folder of an earlier setting) that holds more of them. Nil when the effective folder is as complete as any.
+    public static func stranded(effective: String, candidates: [String], exists: (String) -> Bool) -> String? {
+        let eff = (effective as NSString).standardizingPath
+        let have = parts(eff, exists: exists)
+        for c in candidates {
+            let s = (c as NSString).standardizingPath
+            if s != eff && parts(s, exists: exists) > have { return s }
+        }
+        return nil
+    }
+
+    /// A move waits until its target can be made: with a work folder the work folder must exist (the app folder
+    /// inside it, "Tools/LiveTips", is created by the move); with an app folder override its parent must exist, so
+    /// typing a path never creates folders. A clean user has no "Tools" folder, which dropped the move for good.
+    public static func moveReady(to: String, workRoot: String, appRoot: String, exists: (String) -> Bool) -> Bool {
+        if appRoot.isEmpty && !workRoot.isEmpty { return exists((workRoot as NSString).expandingTildeInPath) }
+        return exists((to as NSString).deletingLastPathComponent)
+    }
+}
+
+/// PB-187: an install that was cut short (the app quit during a download) is noticed at the next launch. The marker
+/// file `install.pending` lists the steps a run set out to install; it is written when the run starts and removed
+/// when it ends. A marker found at launch means the run did not end; the steps that are still missing are the ones
+/// the next Install continues with (the finished ones are never installed again). Pure, so CoreChecks can test it.
+public enum InstallResume {
+    public static let markerName = "install.pending"
+
+    public static func marker(for steps: [String]) -> String { steps.filter { SetupPlan.base.contains($0) }.joined(separator: ",") }
+
+    /// The steps to continue with: named by the marker and still missing, in install order. Empty without a marker.
+    public static func remaining(marker: String?, missing: [String]) -> [String] {
+        guard let marker else { return [] }
+        let named = Set(marker.split(whereSeparator: { $0 == "," || $0 == "\n" }).map { String($0).trimmingCharacters(in: .whitespaces) })
+        return SetupPlan.base.filter { named.contains($0) && missing.contains($0) }
+    }
+
+    /// Scratch folders of an install (`.install-<id>`) that a killed app left behind.
+    public static func isScratch(_ name: String) -> Bool { name.hasPrefix(".install-") && name.count > ".install-".count }
+}
+
+/// PB-187: what one `setup.sh check` printed: "WHY <step>: <what was looked at>" lines and the verdict (the last other
+/// line, "OK ..." or "MISSING ..."). The verdict is what the row shows; the reason goes to logs/setup.log.
+public struct CheckReading: Equatable {
+    public var verdict = ""
+    public var why: String?
+    public init() {}
+    public mutating func feed(_ line: String) {
+        if line.hasPrefix("WHY ") { why = String(line.dropFirst(4)) } else { verdict = line }
+    }
+    /// One line for setup.log: "check python: <reason> -> <verdict>".
+    public func logLine(step: String) -> String {
+        let reason = why.map { $0.hasPrefix(step + ": ") ? String($0.dropFirst(step.count + 2)) : $0 } ?? "no reason given"
+        return "check \(step): \(reason) -> \(verdict.isEmpty ? "no answer" : verdict)"
+    }
+}
+
 /// 0.24.1 (F1): signing in to an account's command line tool from the app, without Terminal. The tool runs as a child
 /// process; the browser opens for the sign-in; if the tool asks for a code, the app shows a field and writes it to
 /// the tool's input.

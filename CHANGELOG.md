@@ -10,6 +10,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   whose folder disappears while the app runs says "Folder missing" in the list and "The folder is missing" on its page.
   The remove dialog no longer offers to move a missing folder to the Trash.
 - **A past scheduled call without a recording no longer waits on Home forever.** It leaves the list 2 hours after its end; a call with a recording stays until it is processed (PB-197).
+- **A finished install stays installed after a restart (PB-187).** Components no longer start installing again when the work folder was chosen after the install: the move to the new app folder runs even when the work folder has no `Tools` folder yet, and a launch moves parts left in the old folder. An install cut short says so in the Setup window and continues with what is missing, and `logs/setup.log` gets one line per component with why it counts as missing.
 
 ## 0.30.2 (2026-12-08)
 

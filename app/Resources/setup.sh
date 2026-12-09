@@ -17,7 +17,9 @@ APPROOT="${APPROOT:?}"; BUNDLE="${BUNDLE:?}"
 VENV="$APPROOT/.venv"; VPY="$VENV/bin/python"
 WHISPER_MODEL="mlx-community/whisper-large-v3-turbo"
 export PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1
-mkdir -p "$APPROOT/logs" "$APPROOT/models"
+# PB-187: a check changes nothing on disk (it used to create logs/ and models/ in an app folder the install was not in,
+# and the folder mover then skipped them as "already there").
+[ "$MODE" = check ] || mkdir -p "$APPROOT/logs" "$APPROOT/models"
 HUB="${PACENOTE_WHISPER_HUB:-${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}/hub}}}"
 if [ "$MODE" = install ]; then
   STAGE="${PACENOTE_INSTALL_STAGE:-}"
@@ -104,6 +106,11 @@ for name, ver in re.findall(r"^([A-Za-z0-9._-]+)==([^ \\]+)", open(sys.argv[1]).
 print(", ".join(bad[:6]) + (" and %d more" % (len(bad) - 6) if len(bad) > 6 else ""))
 PY
 }
+# PB-187: one "WHY <step>: <what was looked at>" line before the verdict of every check; the app writes it to setup.log
+# and keeps the last line (the verdict, which ComponentRefresh classifies by its text) for the row.
+why() { echo "WHY $STEP: $*"; }
+# The last line Python says when an import fails ("ModuleNotFoundError: ..."), for the reason of a MISSING.
+import_err() { [ -x "$VPY" ] || { echo "$VPY not found"; return; }; "$VPY" -c "$1" 2>&1 >/dev/null | tail -1 | cut -c1-200; }
 vimport() { [ -x "$VPY" ] && "$VPY" -c "$1" >/dev/null 2>&1; }
 # Security (audit 2026-10-27): packages are capped at the versions Live Tips was tested with (a new, possibly
 # hijacked release is never picked up), and every downloaded model file is checked against its SHA-256.
@@ -117,12 +124,12 @@ case "$MODE:$STEP" in
   check:python)
     # PB-131 (owner 26.11): Pacenote's own Python is OK only at the pinned version, so a new PY_VERSION reaches every
     # Mac (the app installs it by itself after an update). The fallback Python of the Mac keeps the 3.10-3.14 rule.
-    if [ -x "$OWNPY" ] && [ "$(py_version "$OWNPY")" = "$PY_VERSION" ]; then echo "OK $("$OWNPY" --version 2>&1) (Pacenote's own)"
-    elif [ -x "$OWNPY" ]; then echo "MISSING an older Python ($(py_version "$OWNPY")) is installed: will be updated to $PY_VERSION"
+    if [ -x "$OWNPY" ] && [ "$(py_version "$OWNPY")" = "$PY_VERSION" ]; then why "$OWNPY is $PY_VERSION"; echo "OK $("$OWNPY" --version 2>&1) (Pacenote's own)"
+    elif [ -x "$OWNPY" ]; then why "$OWNPY is $(py_version "$OWNPY"), pinned $PY_VERSION"; echo "MISSING an older Python ($(py_version "$OWNPY")) is installed: will be updated to $PY_VERSION"
     # Fix round 1: a swap cut short (python moved away, python.old kept): install:python puts it back and updates it.
-    elif [ ! -e "$APPROOT/python" ] && [ -d "$APPROOT/python.old" ]; then echo "MISSING an update of Python was cut short: will be repaired"
-    elif p=$(find_python); then echo "OK $("$p" --version 2>&1) ($p, fallback)"
-    else echo "MISSING Python $PY_VERSION, about $((PY_SIZE / 1000000)) MB"; fi ;;
+    elif [ ! -e "$APPROOT/python" ] && [ -d "$APPROOT/python.old" ]; then why "$APPROOT/python is gone, $APPROOT/python.old is kept"; echo "MISSING an update of Python was cut short: will be repaired"
+    elif p=$(find_python); then why "$OWNPY not found, fallback $p"; echo "OK $("$p" --version 2>&1) ($p, fallback)"
+    else why "$OWNPY not found or unsupported, python.fallback $([ -s "$APPROOT/python.fallback" ] && echo "points to $(cat "$APPROOT/python.fallback")" || echo "absent")"; echo "MISSING Python $PY_VERSION, about $((PY_SIZE / 1000000)) MB"; fi ;;
   install:python)
     # Pacenote's own Python: no browser, no Terminal, no admin rights (0.24.1, Bohdan 18.11).
     # PB-131: the new one is unpacked and checked next to the old one, then swapped in; on any failure the old one stays.
@@ -152,6 +159,7 @@ case "$MODE:$STEP" in
     fi ;;
 
   check:core)
+    why "$APPROOT/src/transcriber.py $([ -f "$APPROOT/src/transcriber.py" ] && echo present || echo absent), core.version $(cat "$APPROOT/core.version" 2>/dev/null || echo absent), app has $(cat "$BUNDLE/core/VERSION" 2>/dev/null || echo unknown)"
     if [ -f "$APPROOT/src/transcriber.py" ] && cmp -s "$BUNDLE/core/VERSION" "$APPROOT/core.version" 2>/dev/null; then
       echo "OK $(cat "$APPROOT/core.version")"
     elif [ -f "$APPROOT/src/transcriber.py" ]; then echo "MISSING an older version is installed: will be updated"
@@ -175,8 +183,12 @@ case "$MODE:$STEP" in
     # 0.24.1: a venv made with an unsupported Python (3.15) or with another Python than the one chosen is rebuilt.
     if [ -x "$VPY" ] && "$VPY" -c 'import sys' 2>/dev/null && py_supported "$VPY" && p=$(find_python) \
        && [ "$("$VPY" -c 'import sys;print(sys.version_info[:2])')" = "$("$p" -c 'import sys;print(sys.version_info[:2])')" ]; then
+      why "$VPY runs, same Python version as $p"
       echo "OK $("$VPY" --version 2>&1)"
-    elif [ -x "$VPY" ]; then echo "MISSING made with another Python: will be rebuilt"; else echo "MISSING"; fi ;;
+    elif [ -x "$VPY" ]; then
+      why "$VPY is $("$VPY" -c 'import sys;print(sys.version_info[:2])' 2>&1 | tail -1), the chosen Python is $(p=$(find_python) && "$p" -c 'import sys;print(sys.version_info[:2])' || echo "not found (checked $OWNPY)")"
+      echo "MISSING made with another Python: will be rebuilt"
+    else why "$VPY not found"; echo "MISSING"; fi ;;
   install:venv)
     p=$(find_python) || { echo "ERROR Python is needed first"; exit 1; }
     echo "Creating $VENV with $("$p" --version 2>&1)"; "$p" -m venv --clear "$VENV" && echo "Done" ;;
@@ -192,17 +204,25 @@ case "$MODE:$STEP" in
 
   check:recorder)
     d=$(lock_diff recorder)
-    if [ -z "$d" ] && vimport "import mlx_whisper, numpy"; then echo "OK mlx-whisper $("$VPY" -c 'import importlib.metadata as m;print(m.version("mlx-whisper"))' 2>/dev/null)"
-    else echo "MISSING ${d:-not installed}"; fi ;;
+    if [ -z "$d" ] && vimport "import mlx_whisper, numpy"; then why "locked versions match in $VPY, import ok"; echo "OK mlx-whisper $("$VPY" -c 'import importlib.metadata as m;print(m.version("mlx-whisper"))' 2>/dev/null)"
+    else
+      if [ -n "$d" ]; then why "recorder.lock against $VPY: $d"; else why "locked versions match in $VPY but import failed: $(import_err "import mlx_whisper, numpy")"; fi
+      echo "MISSING ${d:-not installed}"
+    fi ;;
   install:recorder) pip_lock recorder ;;
 
   check:tips)
     d=$(lock_diff tips)
-    if [ -z "$d" ] && vimport "import anthropic, yaml, jsonschema, onnxruntime, tokenizers"; then echo "OK"; else echo "MISSING ${d:-not installed}"; fi ;;
+    if [ -z "$d" ] && vimport "import anthropic, yaml, jsonschema, onnxruntime, tokenizers"; then why "locked versions match in $VPY, import ok"; echo "OK"
+    else
+      if [ -n "$d" ]; then why "tips.lock against $VPY: $d"; else why "locked versions match in $VPY but import failed: $(import_err "import anthropic, yaml, jsonschema, onnxruntime, tokenizers")"; fi
+      echo "MISSING ${d:-not installed}"
+    fi ;;
   install:tips) pip_lock tips ;;
 
   check:whisper)
     d="$HUB/models--${WHISPER_MODEL//\//--}"
+    why "$d $([ -d "$d" ] && echo "exists, model files: $(find "$d" -name '*.safetensors' -o -name '*.npz' 2>/dev/null | wc -l | tr -d ' ')" || echo "absent")"
     if [ -d "$d" ] && [ -n "$(find "$d" -name '*.safetensors' -o -name '*.npz' 2>/dev/null | head -1)" ]; then echo "OK $WHISPER_MODEL"; else echo "MISSING about 1.6 GB"; fi ;;
   install:whisper)
     echo "Downloading $WHISPER_MODEL (about 1.6 GB) and loading it once..."
@@ -235,6 +255,7 @@ PYCODE
 
   check:localai)
     m="$APPROOT/models/bge-m3-int8"
+    why "$m: model_quantized.onnx $([ -s "$m/model_quantized.onnx" ] && echo present || echo absent), tokenizer.json $([ -s "$m/tokenizer.json" ] && echo present || echo absent)"
     if [ -s "$m/model_quantized.onnx" ] && [ -s "$m/tokenizer.json" ]; then echo "OK bge-m3 int8"; else echo "MISSING about 590 MB"; fi ;;
   install:localai)
     m="$APPROOT/models/bge-m3-int8"; mkdir -p "$m"; base="https://huggingface.co/Xenova/bge-m3/resolve/main"
@@ -254,8 +275,12 @@ PYCODE
     echo "Local AI model ready" ;;
 
   check:voices)
-    d=$(lock_diff voices)
-    if [ -z "$d" ] && vimport "import sherpa_onnx" && [ -s "$APPROOT/models/wespeaker_en_voxceleb_resnet34_LM.onnx" ]; then echo "OK"; else echo "MISSING ${d:-not installed}"; fi ;;
+    d=$(lock_diff voices); vm="$APPROOT/models/wespeaker_en_voxceleb_resnet34_LM.onnx"
+    if [ -z "$d" ] && vimport "import sherpa_onnx" && [ -s "$vm" ]; then why "locked versions match in $VPY, import ok, $vm present"; echo "OK"
+    else
+      why "voices.lock against $VPY: ${d:-ok}$([ -z "$d" ] && ! vimport "import sherpa_onnx" && echo "; import failed: $(import_err "import sherpa_onnx")"); $vm $([ -s "$vm" ] && echo present || echo absent)"
+      echo "MISSING ${d:-not installed}"
+    fi ;;
   install:voices)
     pip_lock voices || exit 1
     n=wespeaker_en_voxceleb_resnet34_LM.onnx; out="$APPROOT/models/$n"; part="$STAGE/$n"; h=ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b
