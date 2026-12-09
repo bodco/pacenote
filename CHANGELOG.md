@@ -8,6 +8,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Tips window: the buttons of the confirm strip work.** End call, End and start, Remove and Cancel shared a message
   name with the typed question, so the app dropped the answer and only a second press of the first End call ended the
   call. They now have their own name; the second press of End call still ends the call.
+- **Tips window: its settings are remembered between calls.** The speakers panel open or collapsed, the first-call
+  hint and the deck options never reached the code that saves them, so they reset every call. The usage events of the
+  window (a tip used, hidden, pinned or rated) were dropped the same way and are now written to the usage log, under
+  the same usage and analytics settings as the rest of the app; the demo window writes none.
 
 ## 0.30.2 (2026-12-08)
 

@@ -34,9 +34,9 @@ func tipsActionNamesPB194() {
     let dups = Set(labels.filter { l in labels.filter { $0 == l }.count > 1 }).sorted()
     expect(dups.isEmpty, "PB-194: handleAction has a duplicate case label (Swift runs only the first): \(dups)")
 
-    // every message tips.js posts has a case. 'ready' is ignored on purpose (the default branch says so);
-    // 'pref' and 'usage' have no case today: proposed follow-up task, listed so the check stays green until they get one
-    let knownUnhandled: Set<String> = ["ready", "pref", "usage"]
+    // every message tips.js posts has a case. Only 'ready' is ignored on purpose (the default branch says so);
+    // 'pref' and 'usage' fell into the default branch too, so window settings and the usage log were never saved
+    let knownUnhandled: Set<String> = ["ready"]
     let post = try! NSRegularExpression(pattern: "\\bpost\\('([^']+)'")
     let jsNS = js as NSString
     var posted = Set<String>()
@@ -52,5 +52,6 @@ func tipsActionNamesPB194() {
         let code = rest[..<(rest.range(of: "\n        case \"")?.lowerBound ?? rest.endIndex)]
         expect(code.contains("AskCenter.shared.answer(id, b)"), "PB-194: 'ask-answer' calls AskCenter.answer")
     } else { expect(false, "PB-194: no case \"ask-answer\" in handleAction") }
-    expect(labels.contains("ask") && body.contains("handle(\"ask\", t)"), "PB-194: the typed question path stays")
+    expect(labels.contains("ask") && body.contains("handle(\"ask\", t)"), "PB-194: the legacy typed question path stays (the page now types questions through 'thread')")
+    expect(body.contains("case \"pref\", \"usage\":") && body.contains("handle(act, d)"), "PB-194: 'pref' and 'usage' reach the old handler")
 }

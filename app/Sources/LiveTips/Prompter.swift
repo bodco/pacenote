@@ -1422,6 +1422,11 @@ extension PrompterController {
             var row: [String: Any] = ["t": nowHMS(), "action": act, "id": TipActionID.stored(id)]
             if act == "pin" { row["on"] = (d["pinned"] as? Bool) ?? true }
             appendLine(jsonLine(row), to: CallLayout.sidecar(stem, ".actions.jsonl"))
+        case "pref", "usage":
+            // PB-194: window settings and the local usage log; the old handler reads {k, v} and {e, p}. Only these two
+            // names go there ("pin" has another payload in handle()). The demo window writes no usage lines.
+            if act == "usage" && args.demo { return }
+            handle(act, d)
         default:
             break                                                  // present, ready: the window keeps them itself
         }
