@@ -48,7 +48,13 @@ final class SetupModel: ObservableObject {
     @Published var stepBytes: (done: Int64, total: Int64)?
     @Published var runSteps: [String] = []
     @Published var runDone: Set<String> = []
-    @Published var runStarted: Date?
+    @Published var runStarted: Date? { didSet { etaHold = EtaHold() } }
+    /// PB-207: the time left only goes down (fed by progress events, read by every loader on screen).
+    private var etaHold = EtaHold()
+    private func feedEta() {
+        guard let s = runStarted else { return }
+        etaHold.feed(raw: SetupPlan.eta(fraction: overall, elapsed: Date().timeIntervalSince(s)))
+    }
 
     var config: AppConfig { AppConfig.load(from: AppPaths.config) }
     var appRoot: String { pinnedRoot ?? config.effectiveAppRoot(appSupport: AppPaths.support.path) }
@@ -61,7 +67,7 @@ final class SetupModel: ObservableObject {
     var overall: Double {
         SetupPlan.overall(steps: runSteps, done: runDone, running: running, fraction: stepFraction)
     }
-    var etaSeconds: TimeInterval? { runStarted.flatMap { SetupPlan.eta(fraction: overall, elapsed: Date().timeIntervalSince($0)) } }
+    var etaSeconds: TimeInterval? { runStarted == nil ? nil : etaHold.value }
 
     func step(_ id: String) -> Step? { steps.first { $0.id == id } ?? tools.first { $0.id == id } }
     func update(_ id: String, _ f: (inout Step) -> Void) {
@@ -217,7 +223,13 @@ final class SetupModel: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self, !self.busy else { return }
                     if !remaining.isEmpty {
-                        let note = L("setup.interrupted", ["steps": remaining.map { self.step($0)?.title ?? $0 }.joined(separator: ", ")])
+                        // PB-207: plain names (the group of each part), once each
+                        var names: [String] = []
+                        for r in remaining {
+                            let n = RequiredGroup.all.first { $0.steps.contains(r) }?.title ?? self.step(r)?.title ?? r
+                            if !names.contains(n) { names.append(n) }
+                        }
+                        let note = L("setup.interrupted", ["steps": names.joined(separator: ", ")])
                         self.resumeNote = note
                         self.log.append(note)
                         AppLog.setup("interrupted install found, continues with: " + remaining.joined(separator: ","))
@@ -242,7 +254,8 @@ final class SetupModel: ObservableObject {
             if let p = SetupPlan.parse(l) {
                 self.stepFraction = p.fraction
                 if let b = p.bytes, let t = p.total { self.stepBytes = (b, t) }
-                return                                  // progress lines stay out of the log
+                self.feedEta()
+                return                                 // progress lines stay out of the log
             }
             self.log.append(l); lines.append(l)
             if self.log.count > 400 { self.log.removeFirst(100) }
@@ -265,6 +278,7 @@ final class SetupModel: ObservableObject {
         if !ok { props["code"] = code }
         AnalyticsTracker.shared.track("install_component", props)
         runDone.insert(id); running = nil; stepFraction = 0; stepBytes = nil
+        feedEta()
         return ok
     }
 
@@ -313,7 +327,7 @@ final class SetupModel: ObservableObject {
         var failed = Set<String>()
         for id in todo {
             if let b = SetupPlan.blockedBy(id, failed: failed) {
-                let need = step(b)?.title ?? b
+                let need = RequiredGroup.all.first { $0.steps.contains(b) }?.title ?? step(b)?.title ?? b
                 update(id) { $0.state = .failed; $0.detail = L("setup.blocked", ["step": need]) }
                 failed.insert(id); runDone.insert(id)
                 log.append(L("setup.blocked", ["step": need]) + ": " + (step(id)?.title ?? id))
@@ -594,10 +608,13 @@ struct SetupLoader: View {
                 Text(L("download.cancelled")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                 Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
             } else if !model.busy && !failed.isEmpty {
-                ForEach(failed) { s in
+                ForEach(failed.filter { f in    // PB-207: one row per plain-named group (the first failed step is the cause)
+                    guard let g = RequiredGroup.all.first(where: { $0.steps.contains(f.id) }) else { return true }
+                    return failed.first { g.steps.contains($0.id) }?.id == f.id
+                }) { s in
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(PN.C.danger).accessibilityHidden(true)
-                        Text(s.title + (s.detail.isEmpty ? "" : ": " + s.detail)).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                        Text((RequiredGroup.all.first { $0.steps.contains(s.id) }?.title ?? s.title) + (s.detail.isEmpty ? "" : ": " + s.detail)).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                             .lineLimit(compact ? 1 : 3).fixedSize(horizontal: false, vertical: !compact)
                     }
                 }
@@ -613,7 +630,9 @@ struct SetupLoader: View {
     var nowLine: String {
         guard let id = model.running, let s = model.step(id) else { return L("setup.installing") }
         let n = model.runSteps.firstIndex(of: id).map { $0 + 1 } ?? 1
-        return L("setup.loader.now", ["step": s.title, "n": "\(n)", "total": "\(model.runSteps.count)"])
+        // PB-207: the loader names the part in plain words (the group it belongs to); the Setup window keeps the technical title
+        let name = RequiredGroup.all.first { $0.steps.contains(id) }?.title ?? s.title
+        return L("setup.loader.now", ["step": name, "n": "\(n)", "total": "\(model.runSteps.count)"])
     }
 
     var rightLine: String {
