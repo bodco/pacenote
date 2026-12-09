@@ -3,6 +3,15 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **Ask about Pacenote reasons over the guide (PB-193).** Help > Ask about Pacenote now takes a question in any
+  language and answers in the language you wrote in, from the English guide. The AI first picks the sections that bear
+  on the question, also from different releases, then answers only from them: a task comes as steps (**Set up once**,
+  **Before each call**), a choice as options with a recommendation, a problem as likely causes and what to check. When
+  the guide covers only part, the answer says what is missing. A question that was not answered because no AI worked
+  no longer counts as a gap in the guide. The user guide section 14.1z19 and the Ask help card describe it.
+
 ## 0.31.1 (2026-12-09)
 
 - **Tips window: the buttons of the confirm strip work.** End call, End and start, Remove and Cancel shared a message
