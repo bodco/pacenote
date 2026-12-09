@@ -1,0 +1,31 @@
+    // MARK: Classic (the look before the redesign; the values are the old PN.C ones)
+    private static func classic(dark d: Bool) -> PNTheme {
+        func p(_ l: UInt32, _ dk: UInt32) -> UInt32 { d ? dk : l }
+        return PNTheme(
+            style: .classic, dark: d,
+            bg: p(0xF5F5F7, 0x1E1E20), surface: p(0xFFFFFF, 0x2C2C2E), surface2: p(0xEEEEF1, 0x3A3A3C), frame: p(0xC7C7CC, 0x48484A),
+            ink: p(0x1D1D1F, 0xF5F5F7), ink2: p(0x3A3A3C, 0xC7C7CC), ink3: p(0x6E6E73, 0x98989D),
+            rule: p(0xE5E5EA, 0x3A3A3C), ruleStrong: p(0xC7C7CC, 0x636366), field: p(0x86868B, 0x636366), focus: p(0xFFFFFF, 0x2C2C2E),
+            accent: 0x0A6CFF, onAccent: 0xFFFFFF, actEdge: 0x0A6CFF, link: p(0x0A6CFF, 0x4D9DFF),
+            hlBg: nil, hlFg: p(0x1D1D1F, 0xF5F5F7),
+            markBg: nil, markFg: p(0x1D1D1F, 0xF5F5F7), markDot: p(0x0A6CFF, 0x4D9DFF), spDot: p(0x0A6CFF, 0x4D9DFF),
+            ready: p(0x15803D, 0x4CD964), readyText: p(0x15803D, 0x4CD964),
+            // "not ready": light = text in ink on an orange plate, dark = orange text without a plate (Tokens r3, notready-plate)
+            notready: p(0xE8590C, 0xFFB340), notreadyText: p(0x1D1D1F, 0xFFB340), nrBg: d ? nil : 0xE8590C,
+            rec: p(0xFF3B30, 0xFF453A), recText: p(0xD70015, 0xFF6961),
+            answer: p(0x0058B0, 0x64B5FF), docs: p(0x7D3C9E, 0xD29BF5), edge: p(0xFFFFFF, 0x1E1E20),
+            turn: p(0x1A7431, 0x4CD964), onMe: p(0x9A4600, 0xFFB340), danger: p(0xC4000F, 0xFF6961),
+            pending: p(0xE8590C, 0xFFA940), pendingFill: p(0xFF8A00, 0xFFA826),
+            caps: false, radiusButton: 7, radiusCard: 14, ruleHeavy: 1, statusSquare: false,
+            display: .system, text: .system, mono: .system,
+            bSize: 14, bigBtn: 16, tabSize: 15, secSize: 13, titleSize: 26, bigNum: 72,
+            bTrack: 0, secTrack: 0, lblTrack: 0, dTrack: 0,
+            ringSteps: nil, drawSteps: nil, barSteps: nil, barRound: true,
+            panelBg: p(0xEEEEF1, 0x3A3A3C), panelInk: p(0x1D1D1F, 0xF5F5F7), panelInk2: p(0x3A3A3C, 0xC7C7CC),
+            panelRule: PNRGBA(p(0xE5E5EA, 0x3A3A3C), 1), panelDecor: p(0xE5E5EA, 0x3A3A3C),
+            glassBorder: PNRGBA(p(0xC7C7CC, 0x48484A), 1), glassTop: PNRGBA(p(0xFFFFFF, 0x2C2C2E), 1), glassBottom: PNRGBA(p(0xFFFFFF, 0x2C2C2E), 1),
+            tileBg: PNRGBA(p(0xEEEEF1, 0x3A3A3C), 1), tileInk: p(0x0A6CFF, 0x4D9DFF), darkFieldBg: p(0xEEEEF1, 0x3A3A3C), placeholder: p(0x6E6E73, 0x98989D),
+            chipShadow: nil, popShadow: nil,
+            radiusGlass: 14, radiusChip: 10, radiusSegment: 6, radiusField: 6, radiusTile: 6, radiusCheckbox: 4, radiusWindow: 10,
+            border: 1, hairline: 1)
+    }

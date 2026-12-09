@@ -15,17 +15,17 @@ Pacenote у кожній темі. [English](README.md).
 ## Звідки значення
 
 Значення токенів генеруються, руками їх не правлять: джерело `design/themes/` у корені цього репозиторію
-(`_themes.js`, `themes.volya.js`, `_web.js`), а `python3 scripts/gen-theme.py` пише
-`Sources/PacenoteDesign/PNTheme+Tokens.swift`. Той самий запуск пише CSS вікна підказок застосунку і тему вебконсолі,
+(`_themes.js`, `themes.volya.js`, `_web.js`, `_shared.js`, `_classic.js`), а `python3 scripts/gen-theme.py` пише
+`Sources/PacenoteDesign/PNTheme+Tokens.swift` (теми, Classic з `_classic.js` і `PN.Space`, шкалу відступів з `_shared.js`). Той самий запуск пише CSS вікна підказок застосунку і тему вебконсолі,
 тож усі місця читають одне джерело.
 
 Тема вебконсолі лежить у `design/themes/web/` (`theme.css`, `webtheme_tokens.py`). Сервер будує ті самі два файли з
 тих самих двох джерел; спрямувати теку джерел його генератора на `design/themes` цього репозиторію означає змінити там
 один рядок, або сервер бере два згенеровані файли як є. Генератор канвас-бордів це `design/boards/build.py`; він
 вбудовує `design/themes/_themes.js` у кожен борд і теж бере з репозиторію `_web.js` (будь-який підключений файл, що є в
-`design/themes/`).
+`design/themes/`); безпосередньо перед `_web.js` іде `_classic.js`, з якого `_web.js` бере значення Classic.
 
-Змінене джерело потребує нової версії: скрипт зупиняється, коли хеш джерела відрізняється від `themes.lock`, а
+Змінене джерело або змінений згенерований JSON потребує нової версії: скрипт зупиняється, коли хеш джерела або хеш JSON відрізняється від `themes.lock`, а
 `VERSION` той самий. Підніміть `VERSION`, додайте розділ у `CHANGELOG.md`, запустіть скрипт знову. Скрипт також
 зупиняється, коли для нової `VERSION` немає розділу `## VERSION` у `CHANGELOG.md`, і коли `themes.lock` немає або його
 не прочитати (відновіть його з git).
