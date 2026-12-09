@@ -405,3 +405,15 @@ items:
     title_uk: "Volya: однакові тіні кнопок"
     body_en: "In the light Volya theme buttons, chips and tabs now have one soft shadow underneath, with no gray ring around them, in Home and in the tips window."
     body_uk: "У світлій темі Volya кнопки, чіпи і вкладки тепер мають одну м'яку тінь знизу, без сірої обводки, і в Home, і у вікні підказок."
+  - id: delete_call_everywhere
+    version: 0.31.0
+    title_en: "Delete a call everywhere"
+    title_uk: "Видалити дзвінок звідусіль"
+    body_en: "Delete call… in a call's menu removes the call from Pacenote, this Mac and the server, and from Notion and HubSpot when you tick them. A delete cut short can be retried."
+    body_uk: "Видалити дзвінок… у меню дзвінка прибирає його з Pacenote, цього Мака і сервера, а також з Notion і HubSpot, якщо їх позначити. Перерване видалення можна повторити."
+  - id: fixes_0310
+    version: 0.31.0
+    title_en: "Search and setup fixes"
+    title_uk: "Виправлення пошуку і встановлення"
+    body_en: "Search calls finds a finished call by words from its summary. Components no longer reinstall after a restart, and removing a project whose folder is gone no longer crashes."
+    body_uk: "Пошук дзвінків знаходить завершений дзвінок за словами з підсумку. Компоненти більше не встановлюються знову після перезапуску, а видалення проєкту без папки не призводить до збою."
