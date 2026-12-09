@@ -12,6 +12,12 @@ Pacenote. Earlier versions are described in the commit messages and in
   hint and the deck options never reached the code that saves them, so they reset every call. The usage events of the
   window (a tip used, hidden, pinned or rated) were dropped the same way and are now written to the usage log, under
   the same usage and analytics settings as the rest of the app; the demo window writes none.
+- **A call no longer starts blind when the tips engine is broken.** When only the tips engine modules are missing (a
+  Python environment without `jsonschema`), the call is recorded and transcribed, the engine is not started, and a Fix
+  button opens Settings > Components. If the engine keeps stopping during a call, or the notes could not be written, a
+  notice says so instead of silence. A speech model folder without its weights now counts as missing, so the start is
+  blocked instead of downloading it. The server's copy of `analytics_events.yaml` must get `tips_missing` in
+  `call_blocked.reason` before it accepts that reason.
 
 ## 0.31.0 (2026-12-09)
 
@@ -48,12 +54,6 @@ Pacenote. Earlier versions are described in the commit messages and in
   call did not queue a reindex until another file of the project changed. Now the summary is searched with the
   transcript, the index leaves room for the new call, a workspace reads its own calls and its projects' calls in every
   folder layout, a summary hit opens its call, and a finished call is indexed soon after it.
-- **A call no longer starts blind when the tips engine is broken.** When only the tips engine modules are missing (a
-  Python environment without `jsonschema`), the call is recorded and transcribed, the engine is not started, and a Fix
-  button opens Settings > Components. If the engine keeps stopping during a call, or the notes could not be written, a
-  notice says so instead of silence. A speech model folder without its weights now counts as missing, so the start is
-  blocked instead of downloading it. The server's copy of `analytics_events.yaml` must get `tips_missing` in
-  `call_blocked.reason` before it accepts that reason.
 
 
 ## 0.30.2 (2026-12-08)

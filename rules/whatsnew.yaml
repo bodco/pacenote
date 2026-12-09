@@ -417,3 +417,9 @@ items:
     title_uk: "Виправлення пошуку і встановлення"
     body_en: "Search calls finds a finished call by words from its summary. Components no longer reinstall after a restart, and removing a project whose folder is gone no longer crashes."
     body_uk: "Пошук дзвінків знаходить завершений дзвінок за словами з підсумку. Компоненти більше не встановлюються знову після перезапуску, а видалення проєкту без папки не призводить до збою."
+  - id: end_call_strip
+    version: 0.31.1
+    title_en: "End call works from the confirm strip"
+    title_uk: "Завершення дзвінка зі смужки підтвердження"
+    body_en: "End call in the tips window's confirm strip now ends the call at once. A call no longer starts without tips when the tips engine is missing: Fix opens Settings > Components."
+    body_uk: "Кнопка End call у смужці підтвердження вікна підказок тепер одразу завершує дзвінок. Дзвінок більше не стартує без підказок, коли немає рушія підказок: Fix відкриває Налаштування > Компоненти."
