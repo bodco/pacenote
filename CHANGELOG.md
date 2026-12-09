@@ -5,6 +5,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Pacenote offers to move itself to Applications.** Started from the disk image, from Downloads or from a
+  temporary location macOS made, it offers to copy itself to the Applications folder and open the copy, because from
+  those places it cannot update itself. The copy is checked before it is used, the original stays where it is, and
+  nothing is deleted (an older copy in Applications goes to the Trash, after a question).
+- **The Screen Recording permission no longer loses your place.** The onboarding says before the button that macOS
+  may quit and reopen Pacenote, opens on the same step afterwards, and opens Pacenote itself when macOS quits it
+  without reopening.
+
 - **Recording works on every supported macOS, from 14.4.** The audio helper was built for the
   macOS of the Mac that built the release, so on any older Mac macOS stopped it at launch and Get ready showed "The
   audio helper is blocked by macOS". Every binary in the app is now built for macOS 14.4, the oldest supported
