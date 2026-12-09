@@ -1,6 +1,6 @@
 # PB-6: design review after code (Delete call everywhere)
 
-Role: Design, step "after code". Branch `team/PB-6-t10b-strings-docs`, HEAD `d29f8194` (fix round 6).
+Role: Design, step "after code". Branch `team/PB-6-t10b-strings-docs`, HEAD `d4308d45` (fix round 7).
 
 ## Evidence
 
@@ -19,6 +19,12 @@ Role: Design, step "after code". Branch `team/PB-6-t10b-strings-docs`, HEAD `d29
 | No red for actions | OK: confirm has no `.destructive` role and no danger tint. Danger color stays only on the status word of a failed row (lines 246, 276). That is a status, not an action. |
 | US example names only | OK in the delete-call scenes (Mike, Emily, `example.com`). |
 | No em dash | OK in the Delete call UI file (searched). |
+
+## Round 7 delta
+
+Spec 4.2 now says the Delete button is the square Pacenote primary style, not red, title in the subtitle: matches the
+code and closes B1/B2 in the spec. PRIVACY EN/UK say the server copy is ticked by default and Notion and HubSpot only
+when ticked: matches the sheet. No em dash in the changed files. No Swift UI change in this round.
 
 ## Previous blockers
 
