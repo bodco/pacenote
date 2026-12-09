@@ -1362,7 +1362,7 @@ extension PrompterController {
             push("window.LiveTips && LiveTips.setFollow(null)")
         case "attach-deck":
             attachDeckLive()
-        case "ask":           // 0.26.0 (block 2): a button of the open question (End call, End and start, Remove, Cancel)
+        case "ask-answer":    // 0.26.0 (block 2; PB-194: own name, "ask" is the typed question): a button of the open question (End call, End and start, Remove, Cancel)
             if let id = (d["id"] as? String).flatMap(UUID.init(uuidString:)), let b = d["b"] as? String {
                 MainActor.assumeIsolated { AskCenter.shared.answer(id, b) }
             }
@@ -1422,6 +1422,11 @@ extension PrompterController {
             var row: [String: Any] = ["t": nowHMS(), "action": act, "id": TipActionID.stored(id)]
             if act == "pin" { row["on"] = (d["pinned"] as? Bool) ?? true }
             appendLine(jsonLine(row), to: CallLayout.sidecar(stem, ".actions.jsonl"))
+        case "pref", "usage":
+            // PB-194: window settings and the local usage log; the old handler reads {k, v} and {e, p}. Only these two
+            // names go there ("pin" has another payload in handle()). The demo window writes no usage lines.
+            if act == "usage" && args.demo { return }
+            handle(act, d)
         default:
             break                                                  // present, ready: the window keeps them itself
         }
