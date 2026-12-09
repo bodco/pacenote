@@ -606,7 +606,14 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
 python3 tools/release/artifact_gate.py ~/Library/Caches/livetips-build/LiveTips.app [variant]   # pacenote by default
 ```
 
-One line per check, `PASS <check>: <detail>` or `FAIL <check>: <detail>`, then a summary. Every check runs even after a
+Open point before it is wired into the release (PB-202): on the Mac an ad-hoc signed test app's quarantined helpers did
+not answer `--help` within 20 s, likely Gatekeeper holding code that is not notarized, and macOS may show a dialog
+then. The beta is not notarized (see Install above), so on today's builds `helpers-quarantine` is expected to fail the
+same way; a pass on a notarized build is expected but not verified. Do not run the gate unattended until that is
+decided.
+
+One line per check, `PASS <check>: <detail>` or `FAIL <check>: <detail>`, then a summary line that names the failed
+checks (a runner that keeps only the tail of the output still shows them). Every check runs even after a
 failure; exit 0 only when all pass, 1 when a check failed, 2 for a bad argument or a machine that is not a Mac. A crash,
 a missing tool or a timeout is a FAIL line. The app is never written to or launched: copies go to a temp folder.
 
@@ -626,7 +633,10 @@ so the first run is supervised and compares it with `xattr -p com.apple.quaranti
 Not checked on purpose: files `bundle.sh` writes only when something is set (`google_oauth.json`, the icon, Sparkle's
 optional XPC parts). Tests: `tools/tests/test_artifact_gate_pb202.py` (parsers, version compare and the file list run
 anywhere); with `ARTIFACT_GATE_APP=<built app>` on a Mac it also runs the real gate and three broken copies (newer
-minos, a missing file, a changed sealed resource). `test_no_required_entry_is_stale_against_bundle_sh` fails when
+minos, a missing file, a changed sealed resource). On any Mac with clang (so in `mac_build.py --steps tools`) the
+`test_fixture_app_*` tests build a tiny ad-hoc signed app for `MIN_OS` and prove that `minos`, `codesign` and
+`identifiers` pass on it and fail on a raised minos (`vtool`), a changed sealed resource and a wrong helper identifier;
+they never run a binary. `test_no_required_entry_is_stale_against_bundle_sh` fails when
 `bundle.sh` stops copying a required name. The release gate will run the command above once on the integration build,
 once the owner session wires it into `private/team/gate.py`.
 

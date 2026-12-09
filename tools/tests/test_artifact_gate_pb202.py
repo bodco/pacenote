@@ -244,6 +244,12 @@ def test_cli_fails_on_a_bad_path_and_prints_no_traceback(tmp_path):
     assert r.stdout.startswith("FAIL") and "Traceback" not in r.stdout + r.stderr
 
 
+def test_summary_names_the_failed_checks():
+    assert g.summary([("files", True), ("minos", False), ("codesign", False)]) == \
+        "artifact gate: FAIL (3 checks, 2 failed: minos, codesign)"
+    assert g.summary([("files", True)]) == "artifact gate: PASS (1 checks, 0 failed)"
+
+
 def test_dev_doc_names_the_command():
     doc = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")
     assert "tools/release/artifact_gate.py" in doc
@@ -301,3 +307,81 @@ def test_bad_signature_fails(broken):
     (broken / "Contents/Resources/i18n/en.json").write_text("{}")     # a sealed resource changed after signing
     rc, out = gate(broken)
     assert rc == 1 and lines(out)["codesign"] == "FAIL"
+
+
+# ---- a fixture app on any Mac with clang (runs in `mac_build.py --steps tools`, no built LiveTips.app needed) --------
+# A tiny C program built for MIN_OS stands in for the app binary and both audiocap helpers (it prints a usage line on
+# --help and exits). The bundle is ad-hoc signed with the identifiers bundle.sh gives, then broken. Nothing runs: only
+# the read-only checks are called (never the CLI, whose helpers-quarantine check would run a quarantined ad-hoc binary).
+
+HELPER_C = r'''
+#include <stdio.h>
+#include <string.h>
+int main(int argc, char **argv) { if (argc > 1 && !strcmp(argv[1], "--help")) puts("usage: audiocap [--help]"); return 0; }
+'''
+fixture_mac = pytest.mark.skipif(
+    sys.platform != "darwin" or not all(shutil.which(t) for t in ("clang", "codesign", "otool", "vtool", "ditto", "xattr")),
+    reason="needs a Mac with clang, codesign, otool, vtool")
+
+
+def _run(args):
+    r = subprocess.run([str(a) for a in args], capture_output=True, text=True)
+    assert r.returncode == 0, "%s: %s" % (args[0], r.stdout + r.stderr)
+
+
+@pytest.fixture
+def fixture_app(tmp_path):
+    import plistlib
+    min_os = g.read_min_os((ROOT / "app" / "buildtools" / "bundle.sh").read_text(encoding="utf-8"))
+    bid = g.variant_bundle_id("pacenote", env={})
+    src, exe = tmp_path / "helper.c", tmp_path / "helper"
+    src.write_text(HELPER_C)
+    _run(["clang", "-O1", "-mmacosx-version-min=" + min_os, "-o", exe, src])
+    app = tmp_path / "LiveTips.app"
+    for rel in ("Contents/MacOS/LiveTips",) + tuple(h for h, _ in g.HELPERS):
+        (app / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(exe, app / rel)
+    (app / "Contents/Resources/i18n").mkdir(parents=True)
+    (app / "Contents/Resources/i18n/en.json").write_text('{"a": "b"}')
+    with open(app / "Contents/Info.plist", "wb") as f:
+        plistlib.dump({"CFBundleIdentifier": bid, "CFBundleExecutable": "LiveTips", "CFBundlePackageType": "APPL",
+                       "CFBundleName": "LiveTips", "LSMinimumSystemVersion": min_os}, f)
+    for rel, suffix in g.HELPERS:
+        _run(["codesign", "--force", "-s", "-", "-i", bid + suffix, app / rel])
+    _run(["codesign", "--force", "-s", "-", "-i", bid, app])
+    return app, min_os, bid
+
+
+@fixture_mac
+def test_fixture_app_passes_minos_codesign_and_identifiers(fixture_app):
+    # helpers-quarantine is not run here: the fixture is ad-hoc signed, and on the first Mac run its quarantined helpers
+    # timed out (likely Gatekeeper holding code that is not notarized, which may show a dialog). See DEVELOPMENT.md.
+    app, min_os, bid = fixture_app
+    assert g.check_minos(str(app), min_os)[0], g.check_minos(str(app), min_os)
+    assert g.check_codesign(str(app))[0], g.check_codesign(str(app))
+    assert g.check_identifiers(str(app), bid)[0], g.check_identifiers(str(app), bid)
+
+
+@fixture_mac
+def test_fixture_app_with_newer_minos_fails(fixture_app):
+    app, min_os, _ = fixture_app
+    exe = app / "Contents/MacOS/LiveTips"
+    _run(["vtool", "-set-build-version", "macos", "99.0", "99.0", "-replace", "-output", exe, exe])
+    ok, why = g.check_minos(str(app), min_os)
+    assert not ok and "99.0" in why and "Contents/MacOS/LiveTips" in why
+
+
+@fixture_mac
+def test_fixture_app_with_a_changed_resource_fails_codesign(fixture_app):
+    app, _, _ = fixture_app
+    (app / "Contents/Resources/i18n/en.json").write_text("{}")
+    ok, why = g.check_codesign(str(app))
+    assert not ok and "rc 0" not in why
+
+
+@fixture_mac
+def test_fixture_app_with_a_wrong_helper_identifier_fails(fixture_app):
+    app, _, bid = fixture_app
+    _run(["codesign", "--force", "-s", "-", "-i", "com.example.wrong", app / g.HELPERS[0][0]])
+    ok, why = g.check_identifiers(str(app), bid)
+    assert not ok and "com.example.wrong" in why

@@ -288,7 +288,10 @@ def check_quarantined_helpers(copy):
     bad = []
     for rel, _s in HELPERS:
         rc, out = sh([os.path.join(copy, rel), "--help"], timeout=20)
-        if rc != 0 or "usage" not in out.lower():
+        if rc == 124:
+            # seen on the Mac (PB-202) with an ad-hoc signed helper: likely Gatekeeper holding code that is not notarized
+            bad.append("%s timed out, likely Gatekeeper holding a quarantined helper that is not notarized" % rel)
+        elif rc != 0 or "usage" not in out.lower():
             bad.append("%s rc %s: %s" % (rel, rc, out.strip().replace("\n", " ")[:120]))
     if bad:
         return False, "; ".join(bad)
@@ -354,27 +357,34 @@ def main(argv):
         return 2
     print("artifact gate: %s, variant %s, bundle id %s, MIN_OS %s" % (app, variant, bundle_id, min_os))
     results = [
-        guarded("files", check_files, app),
-        guarded("minos", check_minos, app, min_os),
-        guarded("codesign", check_codesign, app),
-        guarded("identifiers", check_identifiers, app, bundle_id),
-        guarded("info-plist", check_info_plist, app, bundle_id, min_os),
+        ("files", guarded("files", check_files, app)),
+        ("minos", guarded("minos", check_minos, app, min_os)),
+        ("codesign", guarded("codesign", check_codesign, app)),
+        ("identifiers", guarded("identifiers", check_identifiers, app, bundle_id)),
+        ("info-plist", guarded("info-plist", check_info_plist, app, bundle_id, min_os)),
     ]
     tmp = tempfile.mkdtemp(prefix="artifact-gate-")
     try:
         copy = os.path.join(tmp, os.path.basename(app))
         try:
             copy_app(app, copy)
-            results.append(guarded("helpers-quarantine", check_quarantined_helpers, copy))
-            results.append(guarded("fresh-approot", check_fresh_approot, copy, tmp))
+            results.append(("helpers-quarantine", guarded("helpers-quarantine", check_quarantined_helpers, copy)))
+            results.append(("fresh-approot", guarded("fresh-approot", check_fresh_approot, copy, tmp)))
         except Exception as e:  # noqa: BLE001
             print("FAIL copy: %s" % e)
-            results.append(False)
+            results.append(("copy", False))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    failed = results.count(False)
-    print("artifact gate: %s (%d checks, %d failed)" % ("FAIL" if failed else "PASS", len(results), failed))
-    return 1 if failed else 0
+    print(summary(results))
+    return 1 if any(not ok for _n, ok in results) else 0
+
+
+def summary(results):
+    """The last line. It names the failed checks, so a runner that keeps only the tail of the output still shows them."""
+    failed = [n for n, ok in results if not ok]
+    if failed:
+        return "artifact gate: FAIL (%d checks, %d failed: %s)" % (len(results), len(failed), ", ".join(failed))
+    return "artifact gate: PASS (%d checks, 0 failed)" % len(results)
 
 
 if __name__ == "__main__":
