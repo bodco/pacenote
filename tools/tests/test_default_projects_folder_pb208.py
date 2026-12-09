@@ -26,7 +26,7 @@ def test_keys_in_both_languages_with_same_placeholders():
     for k in KEYS:
         assert k in en and k in uk, k
         assert re.findall(r"\{(\w+)\}", en[k]) == re.findall(r"\{(\w+)\}", uk[k]), k
-        assert "—" not in en[k] + uk[k], k
+        assert "\u2014" not in en[k] + uk[k], k
     assert "{e}" in en["onboarding.folder.error"]
 
 
