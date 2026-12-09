@@ -226,6 +226,17 @@ def test_switch_on_for_code_only(tmp_path):
     assert ("codex", "answer", "refused", "provider_terms") in rows(rec)
 
 
+def test_switch_on_plan_route_answers(tmp_path):
+    """13: with the person's switch on (and the release value on, on the Mac), the code route itself answers."""
+    code, codex, local = Leg(), Leg(), Leg()
+    rp, rec = asker(tmp_path, "code", {"code": code, "codex": codex, "local": local}, ["code", "codex", "local"],
+                    gate("free_only", {"code": True}))
+    out = ask(rp, rec)
+    assert out["status"] == "answered" and out["route"]["used"] == "code"
+    assert (code.calls, codex.calls, local.calls) == (1, 0, 0)
+    assert rows(rec) == [("code", "answer", "answered", None)]
+
+
 def test_release_value_off_overrides_the_person_switch(tmp_path):
     code = Leg()
     rp, rec = asker(tmp_path, "code", {"code": code, "local": Leg()}, ["code", "local"],

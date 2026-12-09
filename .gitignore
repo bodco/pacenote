@@ -59,3 +59,6 @@ spikes/m0/bench/g0/results/C-2026-11-28.json
 # PB-116: merge scratch folders (.pb<n>main/); main tracks the PB-116 check script, keep it visible
 **/.pb*/*
 !.pb116main/run_head.py
+# PB-162 T9: a dev step's edit script and a reviewer's scratch file (agents cannot delete; the harness untracks ignored files, L55)
+private_t9_edit.py
+spikes/m0/tests/test_zz_review_scratch.py
