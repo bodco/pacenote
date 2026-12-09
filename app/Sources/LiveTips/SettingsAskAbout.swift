@@ -32,7 +32,7 @@ final class AskAboutStore: ObservableObject {
         let lang = L10n.lang
         let history = turns.compactMap { t -> (question: String, answer: String)? in
             guard let a = t.answer else { return nil }
-            return (t.question, [a.what, a.how, a.whereIs, a.limits].filter { !$0.isEmpty }.joined(separator: " "))
+            return (t.question, a.plainText)       // PB-193: the blocks as plain text, not what+how+where+limits
         }
         let turn = Turn(question: q, answer: nil, lang: lang)
         turns.append(turn)
@@ -76,18 +76,15 @@ final class AskAboutStore: ObservableObject {
         env["LT_AI_STAGE"] = "ask_about"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         p.environment = env
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
         // the workQueue is concurrent: a long request does not hold up other work
         BackgroundIO.workQueue.async {
             var result = AskAbout.unavailable
             do {
                 if let hist { try hist.write(to: URL(fileURLWithPath: histPath)) }
-                try p.run()
-                let data = out.fileHandleForReading.readDataToEndOfFile()
-                p.waitUntilExit()
-                if p.terminationStatus == 0 { result = AskAbout.parse(output: String(data: data, encoding: .utf8) ?? "") }
+                // PB-193: stopped at AskAbout.runnerTimeout (150 s); a timeout, a non-zero exit or no output is unavailable
+                if let data = AskAbout.runEngine(p, timeout: AskAbout.runnerTimeout) {
+                    result = AskAbout.parse(output: String(data: data, encoding: .utf8) ?? "")
+                }
             } catch { result = AskAbout.unavailable }
             if hist != nil { try? FileManager.default.removeItem(atPath: histPath) }
             DispatchQueue.main.async { MainActor.assumeIsolated { done(result) } }
@@ -124,7 +121,7 @@ struct AskAboutSection: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(t.question).font(PN.sys(13)).fontWeight(.semibold).textSelection(.enabled)
             if let a = t.answer {
-                if a.hasText { answerView(a, turn: t) } else { noAnswerView(t) }
+                if a.hasText { answerView(a, turn: t) } else { noAnswerView(a, t) }
             } else {
                 HStack(spacing: 6) { ProgressView().controlSize(.small); Text(L("ask.working")).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
             }
@@ -139,12 +136,18 @@ struct AskAboutSection: View {
             if a.isCard {
                 Text(L("ask.card")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
-            part(nil, a.what)
-            part(L("ask.how"), a.how)
-            part(L("ask.where"), a.whereIs)
-            part(L("ask.limits"), a.limits)
+            ForEach(Array(a.blocks.enumerated()), id: \.offset) { _, b in blockView(b) }
+            // PB-193: a partial answer says what the docs do not
+            if a.verdict == .partial && !a.missing.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L("ask.missing")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                    ForEach(Array(a.missing.enumerated()), id: \.offset) { _, m in bulletRow(m) }
+                }
+            }
             let entries = a.settingIDs.compactMap { id in SettingsSearch.entries.first { $0.id == id } }
-            let links = a.docs.compactMap { d in AskAbout.docsURL(source: BuildVariant.current.source, lang: t.lang, anchor: d.anchor).map { (d, $0) } }
+            // the docs page follows the language of the answer, not the interface language
+            let docsLang = AskAbout.linkLang(answer: a, interface: t.lang)
+            let links = a.docs.compactMap { d in AskAbout.docsURL(source: BuildVariant.current.source, lang: docsLang, anchor: d.anchor).map { (d, $0) } }
             if !entries.isEmpty || !links.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(entries, id: \.id) { e in
@@ -155,14 +158,16 @@ struct AskAboutSection: View {
                     }
                 }
             }
-            // not answered (a card only came close): support is one click away
-            if !a.answered { supportButton(t) }
+            // partial, not covered, unavailable (a card only came close): support is one click away; off-topic: none
+            if a.showsSupport { supportButton(t) }
         }
     }
 
-    @ViewBuilder private func noAnswerView(_ t: AskAboutStore.Turn) -> some View {
+    @ViewBuilder private func noAnswerView(_ a: AskAbout.Answer, _ t: AskAboutStore.Turn) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if hasSupport { Text(L("ask.none")).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
+            if a.verdict == .unavailable {
+                Text(L("ask.unavailable")).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+            } else if hasSupport { Text(L("ask.none")).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
             else { Text(L("ask.noneNoMail")).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
             supportButton(t)
         }
@@ -176,12 +181,44 @@ struct AskAboutSection: View {
         }
     }
 
-    @ViewBuilder private func part(_ label: String?, _ text: String) -> some View {
-        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            VStack(alignment: .leading, spacing: 1) {
-                if let label { Text(label).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
-                Text(text).font(PN.sys(13)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+    /// PB-193: one block. A paragraph; steps as numbered rows; a list as bullet rows. Selectable, PN tokens only.
+    @ViewBuilder private func blockView(_ b: AskAbout.Block) -> some View {
+        switch b {
+        case .paragraph(let text):
+            bodyText(text)
+        case .steps(let title, let items):
+            VStack(alignment: .leading, spacing: 3) {
+                blockTitle(title)
+                ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        // a fixed-width column, so wrapped lines align and "10." does not push the text
+                        Text("\(i + 1).").font(PN.sys(13)).foregroundStyle(PN.C.text3)
+                            .frame(width: 24, alignment: .trailing)
+                            .accessibilityLabel(L("ask.step", ["n": String(i + 1)]))
+                        bodyText(item)
+                    }
+                }
+            }
+        case .list(let title, let items):
+            VStack(alignment: .leading, spacing: 3) {
+                blockTitle(title)
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in bulletRow(item) }
             }
         }
+    }
+
+    @ViewBuilder private func blockTitle(_ title: String?) -> some View {
+        if let title { Text(title).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+    }
+
+    private func bulletRow(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("\u{2022}").font(PN.sys(13)).foregroundStyle(PN.C.text3).frame(width: 24, alignment: .trailing).accessibilityHidden(true)
+            bodyText(text)
+        }
+    }
+
+    private func bodyText(_ text: String) -> some View {
+        Text(text).font(PN.sys(13)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
     }
 }

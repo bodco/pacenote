@@ -5244,5 +5244,8 @@
  "ask.none": "I could not find an answer to that. You can write to support and we will help.",
  "ask.noneNoMail": "I could not find an answer to that.",
  "ask.write": "Write to support",
- "ask.mail.subject": "Question about Pacenote"
+ "ask.mail.subject": "Question about Pacenote",
+ "ask.missing": "What I could not find",
+ "ask.unavailable": "The answer is not available right now. Try again in a moment.",
+ "ask.step": "Step {n}"
 }
