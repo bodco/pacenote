@@ -12,6 +12,13 @@ Pacenote. Earlier versions are described in the commit messages and in
   one sentence what the folder is.
 - **Prepare brief with no project offers to make one.** Instead of a quiet "Choose a project first", the Get ready
   sheet shows a "New project" button; the brief starts as soon as the project is created.
+- **Setup says what it installs in plain words.** The What to install step names the parts as speech recognition, the
+  local search model and the recorder and tips engine, shows their total size (about 2.5 GB) and the usual time (5-10
+  min), and keeps Python, MLX Whisper and bge-m3 under Details. The loader uses the same names. The time left no longer
+  grows when a part stalls or a download's size is corrected.
+- **Permissions show a live status and open the exact Settings pane.** Microphone, system audio, screen recording and
+  calendars each show Allowed, Not allowed yet or Turned off, which updates when you come back from System Settings, and
+  a button opens the matching Privacy & Security pane.
 - **Recording works on every supported macOS, from 14.4.** The audio helper was built for the
   macOS of the Mac that built the release, so on any older Mac macOS stopped it at launch and Get ready showed "The
   audio helper is blocked by macOS". Every binary in the app is now built for macOS 14.4, the oldest supported
