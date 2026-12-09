@@ -4547,6 +4547,7 @@
  "home.empty.until": "until tomorrow",
  "home.empty.body": "No calls in your calendars for the next 36 hours, and nothing planned by hand. A call can start any time without a calendar event: tips, notes and the transcript work the same.",
  "home.empty.transcribe": "Transcribe a recording",
+ "home.nocal.meta": "no calendar connected",
  "cal.empty.notAsked": "Pacenote has not asked macOS for your calendars yet, so it cannot see your meetings.",
  "cal.empty.notAsked.button": "Allow calendar access",
  "cal.empty.denied": "macOS has Calendar access off for Pacenote, so it cannot see your meetings. Turn it on in System Settings > Privacy & Security > Calendars.",

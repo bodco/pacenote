@@ -125,6 +125,9 @@ final class CalendarService: ObservableObject {
                                    googleConnected: GoogleService.shared.connected, demo: demo != nil)
     }
 
+    /// PB-209: the access cause alone (Settings pane): write-only stays write-only even when Google is connected in Pacenote.
+    var accessCause: CalendarEmpty.Cause { auth == .writeOnly ? .writeOnly : .denied }
+
     /// PB-209: the button of a cause goes to the right place.
     func fix(_ cause: CalendarEmpty.Cause) {
         switch CalendarEmpty.action(cause) {
@@ -372,7 +375,7 @@ struct CalendarsPane: View {
             Section {
                 HStack {
                     Image(systemName: cal.access == .granted ? "checkmark.circle.fill" : "circle").foregroundStyle(cal.access == .granted ? PN.C.turn : PN.C.text3)
-                    Text(cal.access == .granted ? L("settings.calendars.granted") : cal.access == .denied ? L(CalendarEmpty.textKey(cal.emptyCause ?? .denied)) : "Not connected yet")
+                    Text(cal.access == .granted ? L("settings.calendars.granted") : cal.access == .denied ? L(CalendarEmpty.textKey(cal.emptyCause ?? cal.accessCause)) : "Not connected yet")
                     Spacer()
                     if cal.access != .granted { Button(cal.access == .denied ? L("cal.openPrivacy") : L("cal.connect")) { cal.connect() } }
                     else { Button(L("cal.refresh")) { cal.refresh() } }
