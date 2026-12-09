@@ -3,9 +3,12 @@
 The project's own local index (lt search: bge-m3 with Local AI on, text search otherwise) finds the passages; a plain
 word match over the transcripts and the summaries (notes) in <project>/live/ fills in when the index has none or is
 older than the call. Claude answers in 1-2 sentences with one quote and the moment it was said. Only the chosen folder
-is read: a project's own calls, or for a workspace the calls of the projects directly inside it (PB-195).
+is read: a project's own calls, or for a workspace its own calls plus the calls of its projects (PB-195). The app gives a
+workspace's projects as --also <project folder>, because the workspace's call folder (WorkspaceScanner.callFolder) may be
+its "* General" folder or the target of a live/ link, with the projects beside it; without --also the projects directly
+inside the folder are read. The index is asked for the chosen folder only; the projects' calls come by word match.
 
-  python -m livetips_m0.memory --root <project folder> --q "<question>" [--lt <python> <lt>] [--model ...]
+  python -m livetips_m0.memory --root <folder> --q "<question>" [--also <project folder>]... [--lt <python> <lt>] [--model ...]
 Prints JSON {"ok", "answer", "quote", "file", "t", "title", "date", "found"}.
 """
 import argparse
@@ -31,17 +34,27 @@ Return JSON only: {{"answer": "...", "quote": "<the most relevant words exactly 
 answer says what is missing."""
 
 
-def live_folders(root: Path) -> List[Path]:
-    """The live/ folders to read: the project's own; a workspace (no live/ of its own) reads the projects inside it."""
+def live_folders(root: Path, also: Optional[List[Path]] = None) -> List[Path]:
+    """The live/ folders to read: the folder's own, plus the given projects' (a workspace's, from the app's registry).
+    Without projects given, a folder with no live/ of its own reads the projects directly inside it."""
     own = root / "live"
-    if own.is_dir():
-        return [own]
-    try:
-        kids = sorted(root.iterdir())
-    except OSError:
-        return []
-    ignore = _ignored_names(root)
-    return [d / "live" for d in kids if not skipped_project(d.name, ignore) and (d / "live").is_dir()]
+    out = [own] if own.is_dir() else []
+    if also:
+        out += [Path(a) / "live" for a in also if (Path(a) / "live").is_dir()]
+    elif not out:
+        try:
+            kids = sorted(root.iterdir())
+        except OSError:
+            kids = []
+        ignore = _ignored_names(root)
+        out = [d / "live" for d in kids if not skipped_project(d.name, ignore) and (d / "live").is_dir()]
+    seen, uniq = set(), []
+    for d in out:                                                # one folder once (a project root given twice, a link)
+        key = str(d.resolve())
+        if key not in seen:
+            seen.add(key)
+            uniq.append(d)
+    return uniq
 
 
 # The folders the project index never enters (recorder/src/semantic.py SKIP_DIRS, SKIP_DIR_GLOBS, .livetipsignore): a
@@ -67,8 +80,8 @@ def is_transcript(name: str) -> bool:
     return bool(CALL_MD.match(name)) and not name.endswith(SUMMARY_SUFFIXES)
 
 
-def transcripts(root: Path) -> List[Path]:
-    files = [p for live in live_folders(root) for p in call_layout.files(live) if is_transcript(p.name)]
+def transcripts(root: Path, also: Optional[List[Path]] = None) -> List[Path]:
+    files = [p for live in live_folders(root, also) for p in call_layout.files(live) if is_transcript(p.name)]
     seen, out = set(), []
     for p in sorted(files, key=lambda x: x.name, reverse=True):          # newest first; the app's and the skill's once
         key = (str(p.parent), p.name.replace(".app.md", ".md"))
@@ -107,12 +120,12 @@ def _score(text: str, terms) -> int:
     return sum(low.count(t) for t in terms) + 2 * sum(1 for t in terms if t in low)
 
 
-def word_passages(root: Path, q: str, k: int = 8, window: int = 6) -> List[dict]:
+def word_passages(root: Path, q: str, k: int = 8, window: int = 6, also: Optional[List[Path]] = None) -> List[dict]:
     terms = {w.lower() for w in WORD.findall(q)}
     if not terms:
         return []
     scored = []
-    for md in transcripts(root)[:80]:
+    for md in transcripts(root, also)[:80]:
         ls = callinfo.lines(md, 200000)
         for i in range(0, len(ls), window // 2 or 1):
             chunk = ls[i:i + window]
@@ -161,20 +174,21 @@ def moment(md: Path, match, default: str = "") -> str:
     return next((l["t"] for l in callinfo.lines(md, 400000) if match(l["text"])), default)
 
 
-def gather(root: Path, q: str, lt=None) -> List[dict]:
+def _key(p: dict):
+    """One passage once: a transcript passage by its call and moment, a summary passage (no moment) by its text."""
+    return str(p["file"]), p["t"] or p["text"][:200]
+
+
+def gather(root: Path, q: str, lt=None, also: Optional[List[Path]] = None) -> List[dict]:
     """Index passages first (at most INDEX_SLOTS), word matches fill in up to 8, spare room goes back to the index.
     PB-195: the index may be older than the last call and has no score floor, so it must not fill every slot."""
     idx = index_passages(root, q, lt or []) if lt else []
     ps = idx[:INDEX_SLOTS]
-    seen = {(str(p["file"]), p["t"]) for p in ps}
-    for p in word_passages(root, q):
-        if (str(p["file"]), p["t"]) not in seen and len(ps) < 8:
+    seen = {_key(p) for p in ps}
+    for p in word_passages(root, q, also=also) + idx[INDEX_SLOTS:]:
+        if _key(p) not in seen and len(ps) < 8:
             ps.append(p)
-            seen.add((str(p["file"]), p["t"]))
-    for p in idx[INDEX_SLOTS:]:
-        if (str(p["file"]), p["t"]) not in seen and len(ps) < 8:
-            ps.append(p)
-            seen.add((str(p["file"]), p["t"]))
+            seen.add(_key(p))
     return ps
 
 
@@ -194,8 +208,9 @@ def best_passage(ps: List[dict], obj: dict) -> dict:
 NOT_FOUND = {"ok": True, "found": False, "answer": "", "quote": "", "file": "", "t": "", "title": "", "date": ""}
 
 
-def ask(root: Path, q: str, lt=None, model: str = "claude-haiku-5-5", lang: str = "uk", provider=None) -> dict:
-    ps = gather(root, q, lt)
+def ask(root: Path, q: str, lt=None, model: str = "claude-haiku-5-5", lang: str = "uk", provider=None,
+        also: Optional[List[Path]] = None) -> dict:
+    ps = gather(root, q, lt, also)
     if not ps:
         return dict(NOT_FOUND)
     obj, usd = ask_json(SYSTEM.format(LANG="Ukrainian" if lang == "uk" else "English"), passages_prompt(q, ps), model, 600, provider)
@@ -214,12 +229,13 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True, type=Path)
     ap.add_argument("--q", required=True)
+    ap.add_argument("--also", action="append", type=Path, default=[])   # PB-195: a workspace's project folders
     ap.add_argument("--lt", nargs=2)
     ap.add_argument("--model", default="claude-haiku-5-5")
     ap.add_argument("--lang", default="uk")
     a = ap.parse_args(argv)
     try:
-        emit(ask(a.root, a.q, list(a.lt) if a.lt else None, a.model, a.lang))
+        emit(ask(a.root, a.q, list(a.lt) if a.lt else None, a.model, a.lang, also=a.also))
     except Exception as e:  # noqa: BLE001
         emit({"ok": False, "error": str(e)[:300]})
         return 1

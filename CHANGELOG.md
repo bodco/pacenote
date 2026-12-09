@@ -7,10 +7,12 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **Search calls finds a finished call and its summary (PB-195).** A word search in a project folder found nothing from
   a call filed there, and in a workspace the call came back as an empty card. The search read only the transcript
-  lines of the project's own `live/` folder: words that only the summary has were never looked at, a workspace (which
-  has no calls of its own) was never read, a summary hit opened the notes file instead of the call, and a finished call
-  did not queue a reindex until another file of the project changed. Now the summary is searched with the transcript,
-  a workspace reads the projects inside it, a summary hit opens its call, and a finished call is indexed soon after it.
+  lines of one `live/` folder and let an index older than the call fill every result slot: words that only the summary
+  has were never looked at, a new call was pushed out by older indexed calls, a workspace read only its own calls (or
+  its "General" folder) and never its projects, a summary hit opened the notes file instead of the call, and a finished
+  call did not queue a reindex until another file of the project changed. Now the summary is searched with the
+  transcript, the index leaves room for the new call, a workspace reads its own calls and its projects' calls in every
+  folder layout, a summary hit opens its call, and a finished call is indexed soon after it.
 
 ## 0.30.2 (2026-12-08)
 

@@ -107,7 +107,9 @@ struct MemoryView: View {
         let appRoot = c.effectiveAppRoot(appSupport: AppPaths.support.path)
         let lt = (appRoot as NSString).appendingPathComponent("bin/lt")
         let t0 = Date()      // S5: perf search, the question to its answer
-        PyTool.run("memory", ["--root", target, "--q", q, "--lt", c.engine.python, lt, "--model", c.models.classify, "--lang", L10n.lang]) { r in
+        // PB-195: a workspace reads its own calls and its projects' calls (its root may be the "* General" folder)
+        let also = ProjectRegistry.load(from: AppPaths.projects).searchAlso(target: target).flatMap { ["--also", $0] }
+        PyTool.run("memory", ["--root", target, "--q", q] + also + ["--lt", c.engine.python, lt, "--model", c.models.classify, "--lang", L10n.lang]) { r in
             busy = false
             let ok = (r["ok"] as? Bool) == true
             let ms = Int(Date().timeIntervalSince(t0) * 1000), code = Analytics.errorCode(message: r["error"] as? String ?? "")

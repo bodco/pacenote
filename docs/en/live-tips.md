@@ -1700,7 +1700,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
 - **Call memory.** Home > Search calls (Command-F): choose the project, ask in plain words ("what did we agree about
   the export?"). The answer is 1-2 sentences, a quote and "Jump to 12:34", which opens the transcript at that moment.
   Only the chosen folder is read: the transcripts and summaries of a project's calls (its local index, or a word search
-  when the index has none or is older than the call), or, for a workspace, those of the projects directly inside it.
+  when the index has none or is older than the call), or, for a workspace, its own calls (including its "General"
+  folder) and those of its projects.
 - **Series.** A regular meeting (same project and title) as one page: what changed since last time, the open
   commitments of the series, the questions that stay open call after call ("open for 3 calls, since ..."), and the
   decisions call by call. It opens from the call page, Recent and Up next.
