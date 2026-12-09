@@ -5,6 +5,13 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The projects folder is made by itself.** The onboarding folder step only used `~/work` when it already existed,
+  so a Mac without it had no work folder at all (and onboarding that reopened on this step never ran the default), and the sample project quietly was not made. Now an
+  empty setting becomes `~/work` when that exists, otherwise a new `~/Pacenote Projects` in the home folder; a folder
+  you already chose is never replaced, and if the folder cannot be made the step says why. The step also explains in
+  one sentence what the folder is.
+- **Prepare brief with no project offers to make one.** Instead of a quiet "Choose a project first", the Get ready
+  sheet shows a "New project" button; the brief starts as soon as the project is created.
 - **Recording works on every supported macOS, from 14.4.** The audio helper was built for the
   macOS of the Mac that built the release, so on any older Mac macOS stopped it at launch and Get ready showed "The
   audio helper is blocked by macOS". Every binary in the app is now built for macOS 14.4, the oldest supported
