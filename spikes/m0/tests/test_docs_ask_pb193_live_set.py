@@ -31,14 +31,6 @@ IN_SCOPE = [q for q in QUESTIONS if q["in_scope"]]
 FOLLOWUPS = [q for q in QUESTIONS if q["type"] == "followup"]
 SPEC_MATERIAL_CHARS = 26000          # spec 3.2: the material budget of the new flow (MATERIAL_CHARS from T3a on)
 
-# The answer has no `blocks`, no `verdict`, so the canned steps answer cannot survive validation (T4).
-XFAIL_SCHEMA = {
-    "q01", "q02", "q03", "q04", "q05", "q06", "q07", "q08", "q09", "q10", "q11", "q12", "q13", "q14", "q15", "q16",
-    "q17", "q18", "q19", "q20", "q21", "q22", "q23", "q24", "q25", "q26", "q27", "q28", "q29", "q30", "q31", "q32",
-    "q33",
-}
-
-
 def _xf(ids, reason):
     def mark(q):
         if q["id"] in ids:
@@ -95,11 +87,30 @@ def respond(model, user):
     if not q["in_scope"]:                                      # step 2 of an out-of-scope question (a recheck)
         return json.dumps({"answered": False, "verdict": "offtopic", "type": "offtopic", "language": q["lang"],
                            "blocks": [{"kind": "p", "text": "This field is about Pacenote only."}], "missing": []})
-    return json.dumps({"verdict": "full", "type": q["type"], "language": q["lang"],
-                       "blocks": [{"kind": "steps", "title": "Set up once", "items": ["Open Settings.", "Turn it on."]},
-                                  {"kind": "p", "text": "That is all."}],
+    return json.dumps({"verdict": "full", "type": q["type"], "language": q["lang"], "blocks": canned_blocks(q),
                        "missing": [], "setting_ids": ["invented.setting.id"],
                        "docs": [{"anchor": "no-such-anchor", "title": "Nothing"}]})
+
+
+def canned_blocks(q):
+    """A valid answer in the shape of the question type (spec 6), in the language of the question: the script check of
+    spec 5.2 would retry a Ukrainian question answered in Latin letters."""
+    uk = q["lang"] == "uk"
+    t = (lambda en, ukr: ukr if uk else en)
+    steps = lambda title, items: {"kind": "steps", "title": title, "items": items}
+    lead = {"kind": "p", "text": t("Open Settings first.", "Спершу відкрийте Налаштування.")}
+    once = steps(t("Set up once", "Налаштувати раз"), [t("Open Settings.", "Відкрийте Налаштування."),
+                                                         t("Turn it on.", "Увімкніть.")])
+    return {
+        "howto": [lead, once, steps(t("Before each call", "Перед кожним дзвінком"), [t("Check it.", "Перевірте.")])],
+        "troubleshooting": [{"kind": "list", "title": t("Likely causes", "Імовірні причини"),
+                             "items": [t("It is off.", "Вимкнено.")]},
+                            steps(t("What to check", "Що перевірити"), [t("Open Settings.", "Відкрийте Налаштування.")]),
+                            {"kind": "p", "text": t("Turn it on.", "Увімкніть.")}],
+        "choice": [{"kind": "list", "items": [t("Option A: fits a short call.", "Варіант А: для короткого дзвінка.")]},
+                   {"kind": "p", "text": t("Choose A.", "Оберіть А.")}],
+    }.get(q["type"], [lead, steps(t("Steps", "Кроки"), [t("Open Settings.", "Відкрийте Налаштування."),
+                                                          t("Turn it on.", "Увімкніть.")])])
 
 
 def play(q, tmp_path):
@@ -274,11 +285,12 @@ def test_the_answer_step_reads_every_picked_section_within_the_budget(q, tmp_pat
     assert not missing, missing
 
 
-@pytest.mark.parametrize("q", [_xf(XFAIL_SCHEMA, "PB-193 T4")(q) for q in IN_SCOPE])
+@pytest.mark.parametrize("q", [pytest.param(q, id=q["id"]) for q in IN_SCOPE])
 def test_a_canned_steps_answer_survives_validation_and_invented_ids_do_not(q, tmp_path):
     res, _ = play(q, tmp_path)
     kinds = [b.get("kind") for b in res.get("blocks") or []]
-    assert "steps" in kinds and res.get("verdict") == "full"
+    assert kinds and res.get("verdict") == "full" and res["language"] == q["lang"]
+    assert res["blocks"] == canned_blocks(q), "blocks are kept as sent (kinds, titles, items)"
     assert res.get("what"), "what mirrors the first paragraph"
     assert "invented.setting.id" not in res["setting_ids"]
     assert "no-such-anchor" not in [d["anchor"] for d in res["docs"]]
@@ -304,3 +316,17 @@ def test_a_follow_up_sends_the_thread_first_and_the_standalone_question_to_the_a
     first = prov.calls[0]["user"]
     assert _norm(q["history"][-1]["q"]) in _norm(_tag_body(first, "history_data"))
     assert _norm(standalone_of(q)) in _norm(_tag_body(prov.calls[-1]["user"], "standalone_data"))
+
+
+@pytest.mark.parametrize("q", [pytest.param(q, id=q["id"]) for q in IN_SCOPE])
+def test_the_answer_keeps_the_shape_of_its_question_type_and_costs_no_language_retry(q, tmp_path):
+    res, prov = play(q, tmp_path)
+    assert len(prov.calls) == 2, "the canned answer is in the language of the question: no retry"
+    titles = [b.get("title") for b in res["blocks"] if b["kind"] == "steps"]
+    if q["type"] == "howto":
+        assert len(titles) == 2 and all(titles) and res["blocks"][0]["kind"] == "p"
+    if q["type"] == "troubleshooting":
+        assert [b["kind"] for b in res["blocks"]] == ["list", "steps", "p"]
+    if q["type"] == "choice":
+        assert [b["kind"] for b in res["blocks"]] == ["list", "p"]
+    assert res["docs_lang"] == ("uk" if q["lang"] == "uk" else "en")
