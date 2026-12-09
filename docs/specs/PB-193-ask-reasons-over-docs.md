@@ -145,10 +145,12 @@ only for the semantic vectors (section 8). The cache key is `sha256(guide text +
 Step 1 may name up to `MAX_SECTIONS = 10` ids (guide, part, card), in priority order. Assembly (`assemble_material`, code,
 deterministic):
 
-1. Unknown ids are dropped. **A pick of a heading marked `pickable: false` (one that has parts) is dropped, never
-   expanded**: a whole 35k to 50k heading would eat the budget. The model is told in the step-1 prompt to pick parts of large
-   headings; a drop is logged in the call's local debug field `dropped` and, when it leaves no valid id, step 1 counts as
-   failed (4.4).
+1. Unknown ids are dropped. **A pick of a heading marked `pickable: false` (one that has parts) is expanded into its parts,
+   never taken whole and never dropped**: its parts are ranked by the fallback picker of 4.4 (bge-m3 when up, else
+   `lexical_pick` over the question and `question_standalone`), unranked parts keep document order, and they enter the
+   material at the heading's place in the pick order until the budget of step 3 is reached. The model is still told to pick
+   parts of large headings; the expansion is logged in the local debug field `expanded`. Such a pick always yields material,
+   so it never makes step 1 count as failed.
 2. Cards first, as JSON lines (at most `MAX_CARDS = 6`), then sections in the model's order, each whole.
 3. Budget `MATERIAL_CHARS = 26000`, hard floor 20000 when the map itself is near its cap (it keeps the call under the cost
    bar). A section that would cross the budget is dropped whole, then the next shorter one is tried; the last
@@ -203,8 +205,10 @@ and cut to 600 characters, empty means the original question.
 | Valid JSON with at least one valid id | normal assembly, step 2 | per step 2 |
 | `offtopic` and no strong candidate | end with the one-line reply | no |
 | Error, timeout, empty, unparsable, or zero valid ids | the **fallback picker**: bge-m3 top hits when the embed server answers (section 8), else `lexical_pick` (the PB-178 stems and idf ranking, moved to rank **map entries**: cards by title and words of both languages, parts and small headings by their full text; no thresholds; top 3 cards and 4 sections as ranked), then step 2 anyway | per step 2, only if material was non-empty |
-| Fallback picker also empty (no map, no docs, no cards) | no model read happened: card answer or unanswered | **no** (nothing was read) |
-| Step 2 errors, times out or is unparsable | the card answer (section 10) | **no** |
+| Step 1 unparsable or zero valid ids, but the provider answered | one retry of step 1 with a stricter line, before the fallback picker | per the retry |
+| Fallback picker empty but the provider works (for example a German question, no bge-m3, `lexical_pick` finds nothing) | step 2 anyway with the **default material**: the `MAX_CARDS` cards ranked by `lexical_pick` (or document order) plus the guide's first pickable entries up to the budget, so the model still reads and decides | per step 2 |
+| No map, no docs and no cards | no model read happened: `verdict: "unavailable"` | **no** (nothing was read) |
+| Step 2 errors, times out or is unparsable, or the provider is absent | the card answer (section 10) when a card matches, else `verdict: "unavailable"` | **no** |
 
 A **gap is recorded only on a step 2 verdict of `not_covered` or `partial`**, with at least one non-empty section or card in
 the material. A step 1 failure, a provider error, a missing docs folder or an off-topic verdict never writes one.
@@ -227,7 +231,7 @@ Additive to PB-178: the old fields stay so an older app keeps working.
 ```json
 {"answered": true,
  "source": "ai",
- "verdict": "full|partial|not_covered|offtopic",
+ "verdict": "full|partial|not_covered|offtopic|unavailable",
  "type": "setting|howto|meaning|choice|troubleshooting|capability|followup|offtopic",
  "language": "uk",
  "docs_lang": "uk",
@@ -253,7 +257,11 @@ Additive to PB-178: the old fields stay so an older app keeps working.
   `how`, `where`, `limits` stay empty for AI answers from T4 on; card answers keep filling them.
 - `verdict`: `full` (answered, `gap` false), `partial` (`answered: true`, `missing` non-empty required, `gap` true, support
   button shown), `not_covered` (`answered: false`, `gap` true, the "could not find" text and the support button),
-  `offtopic` (`answered: false`, `gap` false, the one line as a `p` block, no support button).
+  `offtopic` (`answered: false`, `gap` false, the one line as a `p` block, no support button), `unavailable` (set by the
+  engine, never by the model: no model read happened or it failed and no card matched; `answered: false`, `gap` false, no
+  blocks, `reason: "no_ai"|"error"|"timeout"|"no_docs"` for the local log; the card shows `ask.unavailable` "The answer is
+  not available right now. Try again in a moment." in EN and UK, and the support button). It is never shown as off-topic
+  and never as "could not find": those two claim a model judged the question.
 - `docs_lang`: `uk` when the answer language is Ukrainian, else `en` (criterion 6).
 - `setting_ids`: only ids of the chosen cards (`MAX_CARDS` raised from 3 to 6 for cross-feature how-tos). `docs`: anchors only
   from the assembled material (a part id maps to its parent heading anchor), at most 4, titles from the material.
@@ -287,7 +295,7 @@ answer may need several sections.
 
 ### 7.1 `LiveTipsCore/AskAbout.swift`
 
-`Answer` gets, additively: `verdict` (enum `full|partial|notCovered|offtopic`, default derived from `answered`/`gap` for old
+`Answer` gets, additively: `verdict` (enum `full|partial|notCovered|offtopic|unavailable`, an unknown value parses as `unavailable`, default derived from `answered`/`gap` for old
 lines), `type` (string), `blocks: [Block]` (`enum Block { case paragraph(String), steps(title: String?, items: [String]),
 list(title: String?, items: [String]) }`), `missing: [String]`, `docsLang: String`, `plainText` (blocks flattened, for the thread
 history). `parse(object:)` reads `blocks`; **when `blocks` is absent** (card answers, older engine) it builds them from
@@ -300,10 +308,12 @@ history). `parse(object:)` reads `blocks`; **when `blocks` is absent** (card ans
   rows, optional caption-style title; selectable text; follows `PN` tokens, no new colors.
 - `partial`: after the blocks a caption **What I could not find** with the `missing` items, then the support button.
   `not_covered`: the existing "could not find" text and support button. `offtopic`: the line only, no support button.
+  `unavailable` (engine result, the runner timeout of 9.3, a non-zero exit or unparsable output): the `ask.unavailable`
+  text and the support button, no gap event.
 - Docs links use `answer.docsLang`, not the interface language (`:147`).
 - History for the next question is `plainText` (`:35`), not `what+how+where+limits`.
 - The runner gets a hard timeout (section 9.3). Today it has none (`:87-90`).
-- Strings (en and uk together): `ask.missing`, `ask.step` (accessibility label "Step %d"); `ask.none` stays for `not_covered`. No long dashes, American example names.
+- Strings (en and uk together): `ask.missing`, `ask.unavailable`, `ask.step` (accessibility label "Step %d"); `ask.none` stays for `not_covered`. No long dashes, American example names.
 
 ### 7.3 Docs links by language
 
@@ -367,7 +377,7 @@ on step 2, `cache_ttl` on the map prefix (repeat questions in one session read i
 Two calls run in sequence; each provider call keeps `timeout=60` (`main`, `docs_ask.py:513`). Expected: API routes about 4 s
 plus 8 s; account routes (Claude Code, Codex) 15 to 40 s per call. The engine keeps a total deadline of 110 seconds: step 2
 gets `min(60, 110 - elapsed)` seconds and below 15 seconds left it falls to the card answer. The Swift runner terminates the
-process at 150 seconds (new) and treats it as unavailable (no gap). The view keeps the existing spinner; no streaming in this
+process at 150 seconds (new) and shows `verdict` `unavailable` (no gap). The view keeps the existing spinner; no streaming in this
 task.
 
 ## 10. No-AI fallback and gaps
@@ -378,9 +388,10 @@ task.
 - Matching without a model: lexical over card `words` and titles of **both** languages with both stop lists chosen by script
   (Cyrillic uses the UK stems, anything else the EN stems), plus the bge-m3 cosine over card entries when the server is up
   (section 8 d). A German or Italian question therefore matches on product words and proper names (Notion, HubSpot) and on
-  cosine when bge-m3 is present; otherwise it is unanswered. The card is shown in the interface language.
+  cosine when bge-m3 is present; otherwise the result is `verdict: "unavailable"` with `reason: "no_ai"` (not "could not
+  find", not off-topic). The card is shown in the interface language.
 - **No-AI never records a gap**: nothing was read by a model, so nothing says the docs lack it. (PB-178 recorded one; that
-  rule is inverted in T3.) The support button shows for an unanswered result.
+  rule is inverted in T3b.) The support button shows for an `unavailable` result.
 - Gap recording, exactly: `not_covered` and `partial` from step 2 write `<support>/help/docs-gaps.jsonl` as today
   (`record_gap`, `:411`; text local only), plus `kind: "partial"|"not_covered"` and `missing` (the short phrases, no
   question text beyond the existing 400-character field). What may leave is unchanged: `topic` and `qhash`
@@ -430,7 +441,7 @@ task.
 - **Facts and sections**: `facts` are statements a judge checks, not strings to match. Every `sections` entry is a heading
   anchor (or card id) **plus a phrase** that must occur in that heading's text; a test checks both against the real guide and
   cards (T1, with `split_docs` only), so the fixture cannot rot when the docs change and does not depend on the map ids
-  (the map arrives in T2 and its ids are positional). A how-to question lists at least 3 sections from
+  (the map arrives in T2 and its ids are positional). T2 may also touch `test_docs_ask_pb193_live_set.py`, only to wire `resolve_ref` into the step-1 fake, so no task depends on a later one's file. A how-to question lists at least 3 sections from
   at least 2 different headings of different releases (that is the property that fails on today's code).
 - **Names**: American only (Mike, Emily); no long dashes; a lint test in `tools/tests` checks both and the schema (types,
   counts, languages, non-empty facts for in-scope, hold-out share).
@@ -443,7 +454,7 @@ task.
 `spikes/m0/tests/test_docs_ask_pb193_live_set.py` plays each question through `docs_ask.ask` with a `FakeProvider` whose
 responder is deterministic and honest: for step 1 it returns the map ids of the fixture's `sections` (resolved by
 `docs_map.resolve_ref(anchor, phrase)`, the one function T2 adds for this; imported lazily, so T1 runs without it) or `offtopic`
-for out-of-scope questions, for step 2 it returns a canned valid `blocks` answer. Asserts per question:
+for out-of-scope questions, for step 2 it returns a canned valid `blocks` answer. Asserts per question, **one test function per group** (reach, material, schema, follow-up) so each task removes only its own markers:
 
 1. **Every question reaches the model**: step 1 is called with the question text in its prompt, for all 36 (also uk, de, it,
    es, pl, fr). Out-of-scope ones end after step 1 with no gap.
@@ -459,7 +470,7 @@ for out-of-scope questions, for step 2 it returns a canned valid `blocks` answer
 today, so a blanket strict marker would turn the gate red when they pass. T1 runs the harness once on today's code and lists
 the ids that fail in two constants, `XFAIL_STEP1` (cases that do not reach the model, expected: every uk, de, it, es, pl, fr
 question and every off-topic one) and `XFAIL_MATERIAL` (how-to cases whose material is under 3 sections or over the old cap);
-only those parameters carry `pytest.mark.xfail(strict=True, reason="PB-193 T3")` or `("PB-193 T4")` for the schema asserts.
+only those parameters carry `pytest.mark.xfail(strict=True, reason="PB-193 T3a")` or `("PB-193 T4")` for the schema asserts.
 The gate stays green; strict xfail turns an unexpected pass into a failure, which forces each engine task to delete its
 markers. `xfail(strict=True)` is already used in this repo (`tools/tests/test_theme_volya.py:348`). The red evidence for the
 process rule "a test that fails on old code" is T1's recorded run (the list of ids and reasons in the task note: zero model
@@ -482,7 +493,9 @@ secrets file; never printed). Not part of the gate or CI.
    80 percent of facts found overall and 100 percent of the questions with at least one fact; the three off-topic questions
    answered with the one line and no gap; median answer cost below 0.05 USD. Failures are listed with the judge's note for
    a human to read, not auto-fixed.
-5. The run is the proof for criteria 1, 2 (reasoned decisions), 3, 4, 8 and 9. It is run by the harness owner with a key; the
+5. The QA note also checks the borderline questions by hand ("can Pacenote help with my sales pitch"): step 1 must not call them off-topic.
+6. **Owner and gate**: the orchestrator (harness owner) runs it after T7, before QA of the parent PB-193. **QA of PB-193 does not pass without an attached `report.md`** that meets the bar of item 4 and shows the pass rates for dev and hold-out separately and the median and p90 cost. A dev step may say "live run not executed"; the parent may not.
+7. The run is the proof for criteria 1, 2 (reasoned decisions), 3, 4, 8 and 9. It is run by the harness owner with a key; the
    dev step reports "live run not executed" when no key is available, and never claims it.
 
 ## 13. Tests that change from PB-178
@@ -494,16 +507,16 @@ Built from the test **bodies** (grep for `confident`, `PIECE_CHARS`, `MATERIAL_C
 
 | Test (`test_docs_ask_pb178.py` unless noted) | What it asserts today | Change | Task |
 |---|---|---|---|
-| `test_retrieval_nothing_matches` (`:132`, `mat["confident"] is False`) | gate output | the `confident` key goes away; kept as a `lexical_pick` ranking test (nothing ranks, nothing picked) | T3 |
-| `test_one_common_word_is_not_a_confident_match` (`:144-150`: `calls == []`, `gap is True`) | one common word makes no call and a gap | replaced: the question reaches step 1 and no gap without a step 2 read | T3 |
-| `test_a_full_off_topic_question_after_a_good_turn_stays_off_topic` (`:159-163`) | no call, gap | replaced by a step-1 `offtopic` test with a thread | T3 |
-| `test_question_set_on_the_cards_snapshot` (`:189-194`) and `test_question_set_on_the_real_cards` (`:221-223`) | `card: null` questions: not confident, no call, `gap` | the null-card questions call step 1 and a fake `offtopic` ends with no gap; the card-expected half stays as the no-AI card matching test | T3 |
-| `test_short_follow_ups_on_the_snapshot` | `retrieve` merges the previous question | the thread goes to step 1 instead; the lexical merge stays only inside `lexical_pick` | T3 |
-| `test_material_is_capped_and_a_dropped_piece_cannot_be_cited` (`:241-251`, `MATERIAL_CHARS`, `< 4` pieces, prompt under cap + 1500) | cap 6000, whole piece dropped | cap 26,000 with whole-part drop and the same cite rule | T3 |
-| `test_long_section_is_cut_around_the_match_not_at_the_top` (`:468-475`, `PIECE_CHARS`) | `_excerpt` cuts around the match | **deleted**: `_excerpt` and `PIECE_CHARS` are removed (parts replace them); a part-boundary test replaces it | T3 |
-| `test_only_the_last_two_turns_go_to_the_model` (`:254`), `test_prompt_is_tagged_material_only_and_never_call_data` (`:289-294`, `len(calls) == 1`), `test_material_cannot_close_its_own_tag` | one call, tags | two calls (step 1 then step 2); new tags in the strip list; same properties | T3 |
-| `test_injection_question_is_not_a_confident_match_and_makes_no_call` (`:312-315`) | no call | the call happens and the output schema is unchanged | T3 |
-| `test_no_match_without_ai_is_a_gap` (`:362-364`) and the gap asserts at `:393` | no AI with no match records a gap | no AI never records a gap; `:393` re-checked | T3 |
+| `test_retrieval_nothing_matches` (`:132`, `mat["confident"] is False`) | gate output | the `confident` key goes away; kept as a `lexical_pick` ranking test (nothing ranks, nothing picked) | T3a/T3b |
+| `test_one_common_word_is_not_a_confident_match` (`:144-150`: `calls == []`, `gap is True`) | one common word makes no call and a gap | replaced: the question reaches step 1 and no gap without a step 2 read | T3a/T3b |
+| `test_a_full_off_topic_question_after_a_good_turn_stays_off_topic` (`:159-163`) | no call, gap | replaced by a step-1 `offtopic` test with a thread | T3a/T3b |
+| `test_question_set_on_the_cards_snapshot` (`:189-194`) and `test_question_set_on_the_real_cards` (`:221-223`) | `card: null` questions: not confident, no call, `gap` | the null-card questions call step 1 and a fake `offtopic` ends with no gap; the card-expected half stays as the no-AI card matching test | T3a/T3b |
+| `test_short_follow_ups_on_the_snapshot` | `retrieve` merges the previous question | the thread goes to step 1 instead; the lexical merge stays only inside `lexical_pick` | T3a/T3b |
+| `test_material_is_capped_and_a_dropped_piece_cannot_be_cited` (`:241-251`, `MATERIAL_CHARS`, `< 4` pieces, prompt under cap + 1500) | cap 6000, whole piece dropped | cap 26,000 with whole-part drop and the same cite rule | T3a/T3b |
+| `test_long_section_is_cut_around_the_match_not_at_the_top` (`:468-475`, `PIECE_CHARS`) | `_excerpt` cuts around the match | **deleted**: `_excerpt` and `PIECE_CHARS` are removed (parts replace them); a part-boundary test replaces it | T3a/T3b |
+| `test_only_the_last_two_turns_go_to_the_model` (`:254`), `test_prompt_is_tagged_material_only_and_never_call_data` (`:289-294`, `len(calls) == 1`), `test_material_cannot_close_its_own_tag` | one call, tags | two calls (step 1 then step 2); new tags in the strip list; same properties | T3a/T3b |
+| `test_injection_question_is_not_a_confident_match_and_makes_no_call` (`:312-315`) | no call | the call happens and the output schema is unchanged | T3a/T3b |
+| `test_no_match_without_ai_is_a_gap` (`:362-364`) and the gap asserts at `:393` | no AI with no match records a gap | no AI never records a gap; `:393` re-checked | T3a/T3b |
 | `test_model_says_not_answered_is_not_answered_and_a_gap` (`:318-326`) | `{"answered": false}` is a gap | `verdict: not_covered` after reading is a gap; `partial` too | T4 |
 | `test_ai_answer_keeps_only_ids_and_anchors_from_the_material` (`:279-286`, the key set), `test_system_prompt_rules` (`:300`) | four fields, rules text | key set gains `blocks`, `verdict`, `type`, `language`, `docs_lang`, `missing`; rules text gains the shape rules | T4 |
 | `test_real_provider_cost_goes_into_the_ledger` (`:483`), `test_question_text_is_not_in_the_cli_output_beyond_the_contract` (`:384`) | one billed call; no question text in output | two billed calls; `cost_usd` added to the contract | T7 |
@@ -522,8 +535,8 @@ passed). Engine code stays portable (W2). No task merges to main or releases.
 |---|---|---|---|---|---|
 | **T1** | The live regression fixture and the FakeProvider harness, red on today's code case by case | new `tools/tests/fixtures/help_questions_live.json`, new `tools/tests/test_help_questions_live_fixture.py` (schema, counts, languages, names, no long dash, hold-out share), new `spikes/m0/tests/test_docs_ask_pb193_live_set.py` (harness of 12.2 with `XFAIL_STEP1` and `XFAIL_MATERIAL` lists, a test that every `sections` anchor and phrase exists in the real guide or cards through `split_docs`, and the anchor-free 5-word anti-tuning lint) | the harness itself: only the parameters that fail on today's code carry strict xfail (the cross-language and off-topic questions, the how-to material cases) | the fixture lint passes; the run on today's code is recorded in the note (ids that fail and why); existing PB-178 tests unchanged and green; no unexpected pass | M |
 | **T2** | The docs map: short ids, headings, line-level parts, labels, cards, size cap, anchors, UK link mapping, `resolve_ref` | new `spikes/m0/livetips_m0/docs_map.py` (imports `docs_ask` helpers at the top), new `spikes/m0/tests/test_docs_map_pb193.py`; no edit to `docs_ask.py` | 88 EN and 88 UK headings aligned and `uk_anchor` total; parts of a heading concatenate to its exact text, none cut inside a code fence, largest part reported; a large heading is `pickable: false` and its parts are pickable; every large heading's parts have a non-empty label; map at most 24,000 characters on the real guide; ids rebuilt deterministically; `resolve_ref(anchor, phrase)` returns the part that holds the phrase; a missing guide gives a cards-only map with `missing: ["guide"]`; cache key changes when the guide changes | `wsltest.py pytest -k docs_map`; the real map size, part count and largest part printed in the task note (replacing the prototype numbers 16,113 / 72 / 5,845) | M |
-| **T3** | Step 1 and material assembly in the engine; the lexical gate removed; `lexical_pick` over map entries replaces `retrieve`'s piece path, `_excerpt` and `PIECE_CHARS` deleted; off-topic by the model; fail-open picker; follow-up rewrite; budget 26k | `spikes/m0/livetips_m0/docs_ask.py` (imports `docs_map` lazily inside `ask()`), `spikes/m0/tests/test_docs_ask_pb178.py` (the flips of section 13 for T3), new `spikes/m0/tests/test_docs_ask_pb193.py` (step 1 prompt and tags, id validation, assembly order and budget, fail-open table of 4.4, off-topic recheck, no gap on step 1 failure, injection and poisoned section), `test_docs_ask_pb193_live_set.py` (remove the T3 xfail markers) | each row of the 4.4 table; assembly never exceeds budget and drops whole sections; a thread reaches step 1 and `question_standalone` reaches step 2; the old step-2 prompt still yields the four fields (compat) | harness: all 36 reach the model, how-to material spans several releases; PB-178 tests green after the named flips; windows portability test green | L (Opus) |
-| **T4** | Step 2 answer schema and shapes: blocks, verdicts, partial and missing, language, docs links by language, gap rules | `docs_ask.py`, `docs_map.py` (only `uk_anchor` use), `test_docs_ask_pb193.py`, `test_docs_ask_pb178.py` (the T4 rows of section 13), `test_docs_ask_pb193_live_set.py` (remove the T4 markers) | blocks validation (kinds, limits, cleaning); `partial` without `missing` becomes `full` and the reverse; `not_covered` only after non-empty material and writes a gap (kind recorded); offtopic and no-AI and provider errors write none; `what` mirrors the first paragraph; `docs_lang` uk only for uk answers and falls back to en on a heading-count mismatch; script-share language check and one retry | harness: a canned `steps` answer survives validation, shape asserts per type (how-to has `Set up once` and `Before each call` steps in the canned answer path); PB-178 and T3 tests green | L (Opus) |
+| **T3a** | Step 1, id validation, `assemble_material` with heading expansion and the 26k budget, the lexical gate removed, follow-up rewrite | `docs_ask.py` (imports `docs_map` lazily inside `ask()`), `test_docs_ask_pb178.py` (the gate, follow-up, material-cap and two-call flips of section 13), new `test_docs_ask_pb193.py` (step 1 prompt and tags, id validation, assembly order, budget, heading expansion, injection and poisoned section), `test_docs_ask_pb193_live_set.py` (remove the reachability and material markers) | assembly never exceeds budget and drops whole parts; a non-pickable heading expands to parts; a thread reaches step 1 and `question_standalone` reaches step 2; the old step-2 prompt still yields the four fields | harness: all 36 reach the model, how-to material spans several releases; PB-178 tests green after the named flips | M (Opus) |
+| **T3b** | The fail-open table of 4.4 with the `unavailable` verdict, `lexical_pick` over map entries, the off-topic recheck, "no AI, no gap"; `retrieve`, `_excerpt` and `PIECE_CHARS` **deleted** (the only caller is `ask`, `docs_ask.py:460`; the direct test callers at `test_docs_ask_pb178.py:125-473` are rewritten to `lexical_pick`) | `docs_ask.py`, `test_docs_ask_pb178.py` (the remaining T3 rows of section 13), `test_docs_ask_pb193.py` | each row of the 4.4 table, including a German question with no bge-m3 and an empty pick reaching step 2 with default material; `unavailable` never written as a gap or as off-topic; no-AI writes no gap | PB-178, T3a and harness tests green; windows portability test green | M (Opus) || **T4** | Step 2 answer schema and shapes: blocks, verdicts, partial and missing, language, docs links by language, gap rules | `docs_ask.py`, `docs_map.py` (only `uk_anchor` use), `test_docs_ask_pb193.py`, `test_docs_ask_pb178.py` (the T4 rows of section 13), `test_docs_ask_pb193_live_set.py` (remove the T4 markers) | blocks validation (kinds, limits, cleaning); `partial` without `missing` becomes `full` and the reverse; `not_covered` only after non-empty material and writes a gap (kind recorded); offtopic and no-AI and provider errors write none; `what` mirrors the first paragraph; `docs_lang` uk only for uk answers and falls back to en on a heading-count mismatch; script-share language check and one retry | harness: a canned `steps` answer survives validation, shape asserts per type (how-to has `Set up once` and `Before each call` steps in the canned answer path); PB-178 and T3 tests green | L (Opus) |
 | **T5** | bge-m3 semantic hint, picker fallback, off-topic recheck, no-AI card choice; all optional and never a gate | new `spikes/m0/livetips_m0/docs_semantic.py`, `docs_ask.py` (hooks only), new `spikes/m0/tests/test_docs_semantic_pb193.py`, the constants `EMBED_DEADLINE` and `OFFTOPIC_COSINE` live in `docs_semantic.py` (no new rules file) | server absent gives no hint and no delay over 0.4 s; the server never started; cache keyed by map key, incremental, atomic, survives a corrupt file; deadline respected with a fake slow server; with a fake server a Ukrainian question ranks the English section above an unrelated one; fallback picker uses it when step 1 fails; no-AI picks the card by cosine | pytest with a local fake HTTP server (no model, no network); a measured cold-start spread in the note; with the server mocked off every earlier test is unchanged | M |
 | **T6** | Swift: render blocks, partial and off-topic states, links by `docsLang`, history as plain text, runner timeout, strings | `app/Sources/LiveTipsCore/AskAbout.swift`, `app/Sources/LiveTips/SettingsAskAbout.swift`, `app/Sources/CoreChecks/AskAboutChecks.swift`, `app/Resources/i18n/en.json` and `uk.json` (the new `ask.*` keys only, both languages), `app/buildtools/bundle.sh` (copy `docs/en/live-tips.md` and `docs/uk/live-tips.md` into `$ENG/docs/<lang>/` next to the `rules/` line 68), new `tools/tests/test_bundle_docs_pb193.py` (reads the script text: both guides are copied, and `rules/help_cards.yaml` stays copied) | CoreChecks: parse of `blocks`, of an old four-field line (blocks synthesized), `partial` keeps `gap` and shows missing, `offtopic` has no gap and no support, `plainText`, `docsLang` link for uk and en, a line with unknown block kind is dropped, the old PB-178 cases still pass; the bundle test fails when the docs rsync line is missing | `mac_build.py app . --steps swift,core` RC of both steps in the note; screenshots only through the harness gate (L33), Design reviews the card (UI); Swift not verified (Mac off) if RC 75 | M |
 | **T7** | Cost logging and the judged live-run script | `docs_ask.py` (`_bill` returns USD, `cost_usd`, `ask-cost.jsonl`, deadline), new `tools/ask_docs_live_eval.py`, `spikes/m0/tests/test_docs_ask_pb193_cost.py`, new `tools/tests/test_ask_docs_live_eval.py` (judge prompt build, report writer, pass-bar logic, with a FakeProvider; a test that the script refuses to run without `PB193_LIVE=1`), `test_docs_ask_pb178.py` (the T7 rows) | both steps billed once each; `cost_usd` equals the ledger delta; the cost file holds no question text and stays bounded; total-deadline falls to the card; report is written outside the repo; exit code follows the bar | pytest on the two files; the live run is executed by the harness owner with a key and its report (path, hold-out and dev pass rates, median and p90 cost) is attached to the task; "live run not executed" otherwise | M |
@@ -531,13 +544,13 @@ passed). Engine code stays portable (W2). No task merges to main or releases.
 
 Notes on the chain:
 
-- **Order matters for the gate**: T1 is green through strict xfail; T3 and T4 remove the markers; no task leaves a red test.
-- **File ownership**: `docs_ask.py` is edited by T3, T4, T5 (hooks), T7 in sequence (one task at a time, never in parallel);
+- **Order matters for the gate**: T1 is green through strict xfail; T3a and T4 remove the markers; no task leaves a red test.
+- **File ownership**: `docs_ask.py` is edited by T3a, T3b, T4, T5 (hooks), T7 in sequence (one task at a time, never in parallel);
   `docs_map.py` by T2 only; Swift and i18n only by T6; docs only by T8. `docs/help/cards.yaml`, `tools/gen_help_cards.py`,
   `tools/check_help_cards.py` and `HelpCatalog.swift` (the PB-178 spec 3.5 pipeline, checked by `HelpCardsChecks.swift`, not
   read by `AskAbout`) are **not touched**: the map's card source is `rules/help_cards.yaml`, the file `docs_ask.py:35` reads.
   The two card files differ today (63 and 65 cards); reconciling them is a separate chore, not part of this feature.
-- **Models**: T3, T4 Opus (engine), the rest Sonnet; every fix round Opus (L40). Reviewer: Codex on Claude's code.
+- **Models**: T3a, T3b, T4 Opus (engine), the rest Sonnet; every fix round Opus (L40). Reviewer: Codex on Claude's code.
 - **Mac**: only T6 needs it; T1 to T5, T7, T8 are Windows and WSL. If the Mac is off, T6 reports "Swift: not verified (Mac off)".
 - **Acceptance mapping**: 1 and 2: T3, T4, proven by 12.3; 3 and 4: T4, T6; 5: T2, T3, T5; 6: T2 (`uk_anchor`), T4, T6; 7: T3, T5
   (card path kept); 8: T1 and 12.3; 9: T7; 10: section 11, T3 tests; 11: T8.
