@@ -118,7 +118,8 @@ enum MainThreadIOBaseline {
 
     /// Main-thread functions of the six surfaces that still reach one of `remainingSinks` (or `foundRound10`, or
     /// `fromMain70e60c6`). Round 11: 272 after the merge of main 70e60c6 (one more launch root through its new code).
-    static let maxRoots = 272
+    /// 273 with PB-208: the Prepare brief "Create a project" button makes the default projects folder once, behind a click.
+    static let maxRoots = 273
 
     /// Round 11: main-thread file access that came with the merge of main 70e60c6 (PB-165 store size, PB-167 built-in
     /// mirror, the engine version check). Reached at launch, behind a click (End call, Check for updates, Export
