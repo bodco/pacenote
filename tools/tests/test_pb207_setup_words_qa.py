@@ -26,7 +26,7 @@ def test_new_keys_have_no_long_dash():
     for lang in ("en", "uk"):
         c = cat(lang)
         bad = [k for k, v in c.items()
-               if "—" in v and (k.startswith(("perm.", "cl.tech.", "cl.time.")) or k == "cl.req.head2")]
+               if "\u2014" in v and (k.startswith(("perm.", "cl.tech.", "cl.time.")) or k == "cl.req.head2")]
         assert bad == []
 
 
