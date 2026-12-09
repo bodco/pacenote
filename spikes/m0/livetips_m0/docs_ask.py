@@ -7,21 +7,24 @@ Prints one JSON line {answered, source: "ai"|"card", what, how, where, limits, s
 gap, topic, qhash}. The way and the model are the preparation's (AIRoute.env: LT_AI_ROUTE and friends; the Claude
 model from sidecar claude_models.prep via --config or --model).
 
-The flow (PB-193 T3a, spec docs/specs/PB-193-ask-reasons-over-docs.md): STEP 1, the model reads the docs map
+The flow (PB-193, spec docs/specs/PB-193-ask-reasons-over-docs.md): STEP 1, the model reads the docs map
 (docs_map.py: short ids of the English guide's headings and parts, and of the help cards) with the question and the last
 exchanges, and returns the question type, its language, the question rewritten to stand alone, and the ids to read, or
 "offtopic" with a one-line reply (the answer ends there: no step 2, no gap). The ids are validated against the map; code
 assembles the chosen sections whole, in the model's order, within MATERIAL_CHARS (assemble_material). STEP 2, the model
-answers from that material only, as tagged data. There is no lexical gate: nothing below a score ends a question. Until
-T3b, when step 1 fails (error, unparsable, no valid id) the old lexical `retrieve` serves as a temporary picker, and with
-no working AI way the answer is built from the best matching help card, never from raw docs text. A question the model
-says the material does not answer is a docs gap: written to <support>/help/docs-gaps.jsonl (the question text stays in
-that local file). What may leave the Mac, under the usage-sharing consent, is only `topic` and `qhash` (a hash of the
-normalized question); the app does the sending.
+answers from that material only, as tagged data. There is no lexical gate: nothing below a score ends a question.
+Fail-open (spec 4.4, T3b): a step 1 that answers with no valid id is retried once; after an error or a second miss the
+fallback picker `lexical_pick` (PB-178 stems and idf, ranking map entries, no thresholds) chooses; when it finds nothing
+the model still reads the default material (the cards and the first sections of the guide) and a decline on it is no gap.
+A step 1 "offtopic" that a strong lexical card match contradicts is read once by step 2, which keeps the last word. With no
+working AI way the answer is the best matching help card, never raw docs text, else `verdict: "unavailable"`; no model
+read never records a gap. A question the model read chosen material for and says it does not answer is a docs gap:
+written to <support>/help/docs-gaps.jsonl (the question text stays in that local file). What may leave the Mac, under the
+usage-sharing consent, is only `topic` and `qhash` (a hash of the normalized question); the app does the sending.
 
 Material: rules/help_cards.yaml (cards: id, setting_ids, anchor, title, what, how, where, limits, words; en and uk)
 and docs/<lang>/live-tips.md split by headings into pieces with GitHub-style anchors. The map and the material of the
-two steps are always the English guide and cards; the interim `retrieve` still reads the interface language.
+two steps are always the English guide and cards; only the no-AI card answer reads the interface language.
 """
 from __future__ import annotations
 
@@ -41,16 +44,15 @@ CARDS_FILE = "rules/help_cards.yaml"
 DOCS_FILE = "docs/{lang}/live-tips.md"
 DEFAULT_MODEL = "claude-sonnet-5-5"
 FAMILY_IDS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
-# Confidence (review round 1): a question is "about Pacenote" when the best card or doc piece covers most of the
-# question's content words, rare words counting more (idf over cards and pieces; a word the help never uses counts the
-# most). One common word ("calls", "price") is not enough. Tuned on tests/fixtures/help_questions.json.
-CARD_COVER = 0.5           # the best card: share of the question's word weight it covers, with a title or words hit
-PIECE_COVER = 0.7         # the best doc piece: share covered by its heading plus its best paragraph
-NEAREST_COVER = 0.3        # an unanswered question names its nearest card (topic) only above this
-MIN_PIECE_COVER = 0.34     # a piece weaker than this is not material at all
-_RETRIEVE_CARDS, MAX_PIECES = 3, 4     # the interim `retrieve` keeps its PB-178 limits until T3b deletes it
-PIECE_CHARS = 1800         # one piece of the guide sent to the model by `retrieve` (removed in T3b)
-_RETRIEVE_CHARS = 6000     # the PB-178 material cap of `retrieve` (removed in T3b)
+# `lexical_pick` (PB-178 scoring, now over map entries) only ranks. CARD_COVER: the best card covers this share of the
+# question's word weight, with a title or words hit; it decides the no-AI card answer. OFFTOPIC_COVER: the same measure,
+# the strength at which a step 1 "offtopic" is read once more by step 2 (spec 4.2). NEAREST_COVER: an unanswered
+# question names its nearest card (the gap's topic) only above this. None of them ever stops a model call.
+CARD_COVER = 0.5
+OFFTOPIC_COVER = 0.5
+NEAREST_COVER = 0.3
+PICK_CARDS, PICK_SECTIONS = 3, 4       # what the fallback picker takes, as ranked
+DEFAULT_SECTIONS = 40                  # the guide's first pickable entries offered to the default material (budget cuts)
 MAX_CARDS = 6              # PB-193: help cards in the material of step 2
 MATERIAL_CHARS = 26000     # PB-193: cards (JSON lines) plus the chosen sections, whole; a section that does not fit is dropped
 MATERIAL_FLOOR = 20000     # the budget never goes below this when the map itself is near its cap
@@ -218,109 +220,104 @@ def stems(text: str, lang: str) -> set:
     return {_stem(t) for t in toks if len(t) > 1 and t not in stop}
 
 
-def _excerpt(scored: list) -> str:
-    """The text of a piece for the model: all of it when short, else the best paragraphs (in document order) up to
-    PIECE_CHARS, so a long section is cut around the match and not at the top."""
-    total = sum(len(p) for _, p in scored)
-    if total <= PIECE_CHARS:
-        return "\n\n".join(p for _, p in scored)
-    keep, used = set(), 0
-    for i in sorted(range(len(scored)), key=lambda i: -scored[i][0]):
-        if scored[i][0] <= 0 and keep:
-            break
-        if used + len(scored[i][1]) > PIECE_CHARS and keep:
-            continue
-        keep.add(i)
-        used += min(len(scored[i][1]), PIECE_CHARS)
-    for i in sorted(keep):                  # a matching lead-in keeps the steps under it: fill the budget with neighbors
-        for j in (i + 1, i - 1):
-            if 0 <= j < len(scored) and j not in keep and used + len(scored[j][1]) <= PIECE_CHARS:
-                keep.add(j)
-                used += len(scored[j][1])
-    return "\n\n[...]\n\n".join(scored[i][1][:PIECE_CHARS] for i in sorted(keep))
-
-
 def _card_json(c: dict) -> str:
     return json.dumps({k: c[k] for k in ("id", "setting_ids", "anchor", "title") + FIELDS}, ensure_ascii=False)
 
 
-def _cap(cards: List[dict], pieces: List[dict]) -> List[dict]:
-    """The pieces that still fit in MATERIAL_CHARS after the cards, best first; one that does not fit is dropped whole."""
-    used = sum(len(_card_json(c)) for c in cards)
-    out = []
-    for p in pieces:
-        size = len(p["anchor"]) + len(p["title"]) + len(p["text"]) + 8
-        if used + size <= _RETRIEVE_CHARS:
-            out.append(p)
-            used += size
-    return out
+_ALL_STOP = STOP["en"] | STOP["uk"]
 
 
-def retrieve(question: str, lang: str, repo_root=REPO_ROOT, history: Optional[list] = None) -> dict:
-    """The best cards and doc pieces of the interface language, lexical, and whether the question is confidently about
-    Pacenote: {cards, pieces, card_confident, confident, nearest}. `cards` and `pieces` together fit _RETRIEVE_CHARS.
-    A short follow-up ("and how do I turn it on?") is read together with the previous question at a lower weight."""
-    own = stems(question, lang)
-    q = {s: 1.0 for s in own}
+def stems_any(text: str) -> set:
+    """Stems of a text in any script: Latin words with the English endings, Cyrillic words with the Ukrainian ones,
+    and both stop lists (a stop word of one language is never a word of the other script)."""
+    toks = re.findall(r"[^\W_]+(?:['\u2019][^\W_]+)*", (text or "").lower())
+    return {_stem(t) for t in toks if len(t) > 1 and t not in _ALL_STOP}
+
+
+def lexical_pick(question: str, dmap, history: Optional[list] = None, repo_root=REPO_ROOT, among=None,
+                 max_cards: Optional[int] = PICK_CARDS, max_sections: Optional[int] = PICK_SECTIONS) -> List[dict]:
+    """The PB-178 ranking (stems, idf, rank and cover) moved over the entries of the docs map, never a gate: it feeds
+    the fail-open paths only (the fallback picker, the parts of an expanded heading, the off-topic recheck, the no-AI card
+    and the gap's topic). Units: cards (title and words of both languages, plus their texts) and the pickable guide
+    entries and parts (title or label plus the full text); a heading that has parts is not a unit, its parts are.
+    No threshold: every unit that shares a word with the question ranks. `among` limits the result to those ids (the
+    parts of one heading). Returns [{id, kind, score, cover}], the top `max_cards` cards first, then the top
+    `max_sections` sections as ranked (None: all); `cover` is the share of the question's word weight the unit covers
+    and needs a word of the new question itself, so the previous question alone never carries a follow-up.
+    A short question (fewer than FOLLOW_UP_WORDS content words) is read together with the previous one at a lower
+    weight. Cards without words in the question, and the empty question, give []."""
+    own = stems_any(question)
+    q = {st: 1.0 for st in own}
     prev = [t for t in (history or []) if isinstance(t, dict) and str(t.get("q") or "").strip()]
     if prev and len(own) < FOLLOW_UP_WORDS:
-        for s in stems(str(prev[-1]["q"]), lang):
-            q.setdefault(s, 0.6)
-    all_cards = load_cards(repo_root, lang)
-    all_pieces = load_pieces(repo_root, lang)
-    # per unit: (strong stems, all stems); cards: words and title are strong
-    card_units = []
-    for c in all_cards:
-        strong = stems(" ".join(c["words"]) + " " + c["title"], lang)
-        card_units.append((strong, strong | stems(" ".join(c[f] for f in FIELDS), lang)))
-    para_stems = [(stems(p["title"], lang),
-                   [(para, stems(para, lang)) for para in re.split(r"\n\s*\n", p["text"]) if para.strip()])
-                  for p in all_pieces]
-    piece_all = [t | set().union(*[ps for _, ps in paras]) if paras else t for t, paras in para_stems]
-    units = [u[1] for u in card_units] + piece_all
+        for st in stems_any(str(prev[-1]["q"])):
+            q.setdefault(st, 0.6)
+    if not q:
+        return []
+    en = {c["id"]: c for c in load_cards(repo_root, "en")}
+    uk = {c["id"]: c for c in load_cards(repo_root, "uk")}
+    units = []      # (entry, strong stems, all stems)
+    for e in dmap.entries:
+        if e["kind"] == "card":
+            c, u = en.get(e.get("card_id")), uk.get(e.get("card_id"))
+            if c is None:
+                continue
+            both = [c] + ([u] if u else [])
+            strong = stems_any(" ".join(x["title"] + " " + " ".join(x["words"]) for x in both))
+            units.append((e, strong, strong | stems_any(" ".join(x[f] for x in both for f in FIELDS))))
+        elif e["kind"] == "part" or (e["kind"] == "guide" and e["pickable"]):
+            text = dmap.text_of(e["id"])
+            if text.strip():
+                strong = stems_any(e["title"] + " " + (e["label"] if e["kind"] == "part" else ""))
+                units.append((e, strong, strong | stems_any(text)))
     n = len(units)
-    df = {st: sum(1 for u in units if st in u) for st in q}
+    df = {st: sum(1 for _, _, ev in units if st in ev) for st in q}
     idf = {st: math.log((n + 1) / (df[st] + 0.5)) for st in q}            # a word the help never uses weighs the most
     total = sum(q[st] * idf[st] for st in q) or 1.0
     own_total = sum(idf[st] for st in own) or 1.0
 
     def rank(st_set: set) -> float:
-        """The share of the question (with the previous one for a short follow-up) covered: orders the candidates."""
         return sum(q[st] * idf[st] for st in q if st in st_set) / total
 
     def cover(st_set: set) -> float:
-        """The confidence of one candidate. It must match at least one word of the new question itself, so the
-        previous question alone never carries an off-topic follow-up ("and the weather?"); then the better of the
-        share with the previous question and of the new question alone (the previous words never water it down)."""
         if own and not (own & st_set):
             return 0.0
         # one word alone is weak evidence (a stem may collide), so the new question alone counts from 2 words
         alone = sum(idf[st] for st in own if st in st_set) / own_total if len(own) >= 2 else 0.0
         return max(rank(st_set), alone)
 
-    cards = []
-    for c, (strong, everything) in zip(all_cards, card_units):
-        if not (strong & set(q)):
+    scored = []
+    for order, (e, strong, ev) in enumerate(units):
+        if among is not None and e["id"] not in among:
             continue
-        cards.append((rank(everything) + 0.5 * rank(strong), cover(everything), c, rank(everything)))
-    pieces = []
-    for p, (title, paras) in zip(all_pieces, para_stems):
-        if not paras:
-            continue
-        scored = [(rank(ps | title), para) for para, ps in paras]
-        best = max(cover(ps | title) for _, ps in paras)
-        if best >= MIN_PIECE_COVER:
-            pieces.append((max(sc for sc, _ in scored) + 0.2 * rank(title), best, dict(p, text=_excerpt(scored))))
-    cards.sort(key=lambda x: -x[0])      # sorted() is stable: ties keep the file order
-    pieces.sort(key=lambda x: -x[0])
-    best_card = cards[0][1] if cards else 0.0
-    best_piece = max([b for _, b, _ in pieces[:MAX_PIECES]] or [0.0])
-    # material: the best cards by rank (a follow-up keeps the previous topic's card); the answer still needs confidence
-    top_cards = [c for _, _, c, r in cards[:_RETRIEVE_CARDS] if r >= NEAREST_COVER]
-    return {"cards": top_cards, "pieces": _cap(top_cards, [p for _, _, p in pieces[:MAX_PIECES]]),
-            "card_confident": best_card >= CARD_COVER, "confident": best_card >= CARD_COVER or best_piece >= PIECE_COVER,
-            "nearest": cards[0][2]["id"] if cards and best_card >= NEAREST_COVER else None,
-            "scores": {"card": round(best_card, 3), "piece": round(best_piece, 3)}}
+        if e["kind"] == "card":
+            if not (strong & set(q)):
+                continue
+            score = rank(ev) + 0.5 * rank(strong)
+        else:
+            score = rank(ev) + 0.2 * rank(strong)
+            if rank(ev) <= 0:
+                continue
+        scored.append((-score, order, e, cover(ev)))
+    scored.sort(key=lambda x: (x[0], x[1]))          # ties keep the document order
+    rows = [{"id": e["id"], "kind": e["kind"], "score": round(-neg, 4), "cover": round(cov, 4)}
+            for neg, _, e, cov in scored]
+    cards = [r for r in rows if r["kind"] == "card"]
+    sections = [r for r in rows if r["kind"] != "card"]
+    return (cards if max_cards is None else cards[:max_cards]) + (sections if max_sections is None
+                                                                  else sections[:max_sections])
+
+
+def _best_card_cover(rows) -> float:
+    return max([r["cover"] for r in rows if r["kind"] == "card"] or [0.0])
+
+
+def _nearest_topic(rows, dmap) -> Optional[str]:
+    """The card id a question without an answer is nearest to (the gap event's topic), only above NEAREST_COVER."""
+    for r in rows:
+        if r["kind"] == "card":
+            return dmap.get(r["id"])["card_id"] if r["cover"] >= NEAREST_COVER else None
+    return None
 
 
 # ---------------------------------------------------------------- the answer
@@ -440,10 +437,12 @@ def material_budget(map_chars: int) -> int:
     return max(MATERIAL_FLOOR, MATERIAL_CHARS - max(0, int(map_chars) - MAP_NEAR_CAP))
 
 
-def assemble_material(dmap, section_ids, card_ids=(), repo_root=REPO_ROOT, budget: Optional[int] = None) -> dict:
+def assemble_material(dmap, section_ids, card_ids=(), repo_root=REPO_ROOT, budget: Optional[int] = None,
+                      ranker=None) -> dict:
     """The material for step 2, deterministic (spec 3.2). Cards first (JSON lines, at most MAX_CARDS), then the
     sections in the model's order, each whole. Unknown ids are dropped. A heading that has parts is expanded into its
-    parts in document order at the heading's place (never taken whole, never dropped). A section that would cross the
+    parts at the heading's place (never taken whole, never dropped): the parts `ranker(part ids)` returns first, in
+    its order, the others after them in document order (without a ranker: document order). A section that would cross the
     budget is dropped whole and the next one is tried; nothing is cut inside a part. When nothing at all remains, the
     first pick is cut at a line end to the budget. Returns {cards, pieces: [{id, anchor, title, label, text}],
     expanded: {heading id: [part ids]}, dropped: [ids], budget}. A part's anchor and title are its heading's."""
@@ -465,6 +464,12 @@ def assemble_material(dmap, section_ids, card_ids=(), repo_root=REPO_ROOT, budge
             continue
         if e["kind"] == "guide" and not e["pickable"]:
             ids = [x["id"] for x in dmap.entries if x["kind"] == "part" and x["parent"] == ident]
+            if ranker is not None:
+                try:
+                    ranked = list(dict.fromkeys(i for i in ranker(ids) if i in ids))
+                except Exception:  # noqa: BLE001
+                    ranked = []
+                ids = ranked + [i for i in ids if i not in ranked]
             expanded[ident] = ids
         else:
             ids = [ident]
@@ -510,15 +515,28 @@ def unanswered(gap: bool, topic: Optional[str] = None) -> dict:
             "setting_ids": [], "docs": [], "gap": gap, "topic": topic}
 
 
-def card_answer(mat: dict) -> dict:
-    """The no-AI answer: the best card's words, never docs text. Only when a card confidently matches; the guide
-    alone matching is not answered (raw docs text is never shown), a question nothing confidently matches is a gap."""
-    if not mat["cards"] or not mat.get("card_confident", True):
-        return unanswered(gap=not mat.get("confident", bool(mat["cards"])), topic=mat.get("nearest"))
-    top = mat["cards"][0]
+def unavailable(reason: str, source: str = "card") -> dict:
+    """The engine's own verdict (spec 4.4, 5.2): no model read happened, or it failed and no card matched. Never a gap,
+    never off-topic, never "could not find"; `reason` is for the local log: no_ai, error, no_docs."""
+    return dict(unanswered(gap=False), source=source, verdict="unavailable", reason=reason)
+
+
+def card_answer(cards: List[dict]) -> dict:
+    """The no-AI answer: the best card's words in the interface language, never docs text."""
+    top = cards[0]
     return {"answered": True, "source": "card", **{f: _clean(top[f]) for f in FIELDS},
-            "setting_ids": list(top["setting_ids"]), "docs": _card_docs(mat["cards"][:2]), "gap": False,
-            "topic": top["id"]}
+            "setting_ids": list(top["setting_ids"]), "docs": _card_docs(cards[:2]), "gap": False, "topic": top["id"]}
+
+
+def card_or_unavailable(rows, dmap, lang: str, repo_root, reason: str) -> dict:
+    """The card the ranking confidently picks (CARD_COVER), in the interface language, else `unavailable`."""
+    cards = [r for r in rows if r["kind"] == "card"]
+    if cards and cards[0]["cover"] >= CARD_COVER:
+        by_id = {c["id"]: c for c in load_cards(repo_root, lang)}
+        chosen = [by_id[dmap.get(r["id"])["card_id"]] for r in cards[:2] if dmap.get(r["id"])["card_id"] in by_id]
+        if chosen:
+            return card_answer(chosen)
+    return unavailable(reason)
 
 
 def _ai_answer(obj: dict, mat: dict) -> Optional[dict]:
@@ -639,9 +657,15 @@ def _call(provider, model: str, system: str, user: str, max_tokens: int):
         return None
 
 
-def _step1(provider, model: str, question: str, turns: List[dict], dmap) -> Optional[dict]:
-    """Step 1: the model reads the map and picks. The validated pick, or None when the call failed."""
-    obj = _call(provider, model, STEP1_SYSTEM, build_step1_prompt(question, turns, dmap.text), 700)
+STEP1_RETRY = ("Your previous reply held no id that exists in map_data. Reply with one JSON object only and copy at "
+               "least one id exactly as written in map_data (for example s12 or c7), unless the question is offtopic.")
+
+
+def _step1(provider, model: str, question: str, turns: List[dict], dmap, retry: bool = False) -> Optional[dict]:
+    """Step 1: the model reads the map and picks. The validated pick (possibly with no id), or None when the call
+    failed (an error, a timeout, an exception). `retry` adds the stricter line (spec 4.4)."""
+    system = STEP1_SYSTEM + ("\n\n" + STEP1_RETRY if retry else "")
+    obj = _call(provider, model, system, build_step1_prompt(question, turns, dmap.text), 700)
     return None if obj is None else validate_step1(obj, dmap, bool(turns))
 
 
@@ -651,59 +675,97 @@ def offtopic_answer(reply: str) -> dict:
             "how": "", "where": "", "limits": "", "setting_ids": [], "docs": [], "gap": False, "topic": None}
 
 
+def default_material(dmap, repo_root=REPO_ROOT) -> dict:
+    """What step 2 reads when neither the model nor a ranking chose anything (spec 4.4): the first MAX_CARDS cards and
+    the guide's first pickable entries, in document order, up to the budget. It says nothing about the docs."""
+    cards = [e["id"] for e in dmap.entries if e["kind"] == "card"][:MAX_CARDS]
+    sections = [e["id"] for e in dmap.entries if e["kind"] in ("guide", "part") and e["pickable"]][:DEFAULT_SECTIONS]
+    return assemble_material(dmap, sections, cards, repo_root)
+
+
 def ask(question: str, lang: str = "en", history=None, repo_root=REPO_ROOT, provider=None, model: str = DEFAULT_MODEL,
-        support_dir=None) -> dict:
+        support_dir=None, debug: Optional[dict] = None) -> dict:
+    """One answer. `debug`, when given, receives the local-only trace: `material` (step1 | retry | fallback | recheck |
+    default: who chose the material) and `expanded`; it never reaches the output."""
     lang = "uk" if str(lang).lower().startswith("uk") else "en"
     question = (question or "").strip()
     turns = _history_turns(history)
     qhash = question_hash(_norm_question(question))
     if not question:
         return dict(unanswered(gap=False), qhash=qhash)
-    lex: dict = {}
-
-    def lexical() -> dict:
-        """The old PB-178 retrieval, only for the interim picker, the topic of a gap and the card fallback (T3b
-        replaces it). It never decides whether the model is asked."""
-        if not lex:
-            lex.update(retrieve(question, lang, repo_root, turns))
-        return lex
-    mat = None
-    s1 = None
-    if provider is not None:
+    dbg = debug if debug is not None else {}
+    dmap = None
+    try:
+        from . import docs_map
+        dmap = docs_map.build_map(repo_root)
+    except Exception:  # noqa: BLE001
         dmap = None
-        try:
-            from . import docs_map
-            dmap = docs_map.build_map(repo_root)
-        except Exception:  # noqa: BLE001
-            dmap = None
-        if dmap is not None and dmap.entries:
-            s1 = _step1(provider, model, question, turns, dmap)
-        if s1 is not None and s1["type"] == "offtopic":
-            return dict(offtopic_answer(s1["offtopic_reply"]), qhash=qhash)
-        if s1 is not None and (s1["sections"] or s1["cards"]):
-            mat = assemble_material(dmap, s1["sections"], s1["cards"], repo_root)
-            if not (mat["cards"] or mat["pieces"]):
-                mat = None
-        if mat is None:             # interim picker (until T3b): the old lexical material, its `confident` flag ignored
-            r = lexical()
-            if r["cards"] or r["pieces"]:
-                mat = {"cards": r["cards"], "pieces": r["pieces"]}
+    if dmap is None or not dmap.entries:                  # no map, no docs and no cards: no model read happened
+        return dict(unavailable("no_docs"), qhash=qhash)
+    s1: Optional[dict] = None
+
+    def query() -> str:
+        extra = (s1 or {}).get("question_standalone") or ""
+        return question + (" " + extra if extra and _norm_question(extra) != _norm_question(question) else "")
+
+    def ranker(ids):
+        return [r["id"] for r in lexical_pick(query(), dmap, turns, repo_root, among=ids, max_cards=None,
+                                              max_sections=None)]
+
+    def from_rows(rows) -> dict:
+        return assemble_material(dmap, [r["id"] for r in rows if r["kind"] != "card"],
+                                 [r["id"] for r in rows if r["kind"] == "card"], repo_root, ranker=ranker)
+
+    if provider is None:                                    # no working AI way: a card, or unavailable, never a gap
+        res = card_or_unavailable(lexical_pick(question, dmap, turns, repo_root), dmap, lang, repo_root, "no_ai")
+        return dict(res, qhash=qhash)
+    mat, origin, off = None, "", None
+    for attempt in (0, 1):                                  # step 1, and one retry when it answered with no valid id
+        got = _step1(provider, model, question, turns, dmap, retry=bool(attempt))
+        if got is None:                                     # an error or a timeout: straight to the picker
+            break
+        s1 = got
+        if got["type"] == "offtopic":
+            off = got
+            break
+        if got["sections"] or got["cards"]:
+            m = assemble_material(dmap, got["sections"], got["cards"], repo_root, ranker=ranker)
+            if m["cards"] or m["pieces"]:
+                mat, origin = m, ("step1" if attempt == 0 else "retry")
+            break
+    if off is not None:                                     # the model says off-topic: a strong card match reopens it once
+        rows = lexical_pick(query(), dmap, turns, repo_root)
+        if _best_card_cover(rows) < OFFTOPIC_COVER:
+            return dict(offtopic_answer(off["offtopic_reply"]), qhash=qhash)
+        mat, origin = from_rows(rows), "recheck"
+    elif mat is None:                                       # the fallback picker, then the default material
+        rows = lexical_pick(query(), dmap, turns, repo_root)
+        m = from_rows(rows) if rows else None
+        if m is not None and (m["cards"] or m["pieces"]):
+            mat, origin = m, "fallback"
+        else:
+            mat, origin = default_material(dmap, repo_root), "default"
+    if not (mat["cards"] or mat["pieces"]):
+        return dict(unavailable("no_docs"), qhash=qhash)
+    dbg["material"], dbg["expanded"] = origin, mat.get("expanded") or {}
+    standalone = (s1 or {}).get("question_standalone") or ""
+    if _norm_question(standalone) == _norm_question(question):
+        standalone = ""
+    language = (s1 or {}).get("language") or lang
+    obj = _call(provider, model, SYSTEM.replace("{lang}", language), build_prompt(question, turns, mat, standalone), 900)
     res = None
     declined = False
-    if mat is not None:
-        standalone = (s1 or {}).get("question_standalone") or ""
-        if _norm_question(standalone) == _norm_question(question):
-            standalone = ""
-        language = (s1 or {}).get("language") or lang
-        obj = _call(provider, model, SYSTEM.replace("{lang}", language),
-                    build_prompt(question, turns, mat, standalone), 900)
-        if obj is not None:
-            res = _ai_answer(obj, mat)
-            declined = res is None and obj.get("answered") is False
-    if declined:        # the model read the material and says it does not answer this: not answered, a docs gap
-        res = unanswered(gap=True, topic=lexical()["nearest"])
-    elif res is None:
-        res = card_answer(lexical())
+    if obj is not None:
+        if origin == "recheck" and (obj.get("verdict") == "offtopic" or obj.get("answered") is False):
+            return dict(offtopic_answer((off or {}).get("offtopic_reply", "")), qhash=qhash)     # step 2 keeps the last word
+        res = _ai_answer(obj, mat)
+        declined = res is None and obj.get("answered") is False
+    if declined and origin == "default":    # nobody chose this material, so it says nothing about the docs: no gap
+        res = dict(unanswered(gap=False), source="ai")
+    elif declined:                          # the model read material that was chosen and says it does not answer: a gap
+        res = unanswered(gap=True, topic=_nearest_topic(lexical_pick(question, dmap, turns, repo_root), dmap))
+    elif res is None:                       # step 2 failed: the card the question matches, else unavailable, no gap
+        res = card_or_unavailable(lexical_pick(question, dmap, turns, repo_root), dmap, lang, repo_root, "error")
     res["qhash"] = qhash
     if res["gap"]:
         record_gap(support_dir if support_dir is not None else support_dir_default(), question, lang, qhash,

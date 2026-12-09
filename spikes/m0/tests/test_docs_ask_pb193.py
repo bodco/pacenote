@@ -1,6 +1,7 @@
-"""PB-193 T3a: Help > Ask about Pacenote, step 1 (the model reads the docs map and picks), id validation, the material
-assembled from the picks within the budget, the lexical gate removed, the one-line off-topic end, the follow-up rewrite,
-and the interim picker (`retrieve`) that serves when step 1 fails until T3b replaces it.
+"""PB-193 T3a and T3b: Help > Ask about Pacenote, step 1 (the model reads the docs map and picks), id validation, the
+material assembled from the picks within the budget, the lexical gate removed, the one-line off-topic end, the follow-up
+rewrite, and (T3b) the fail-open table of spec 4.4: the step-1 retry, `lexical_pick` over map entries, the default
+material, the off-topic recheck, the `unavailable` verdict and "no AI, no gap".
 
 The fakes are step-aware: the prompt with `<map_data>` is step 1, anything else is step 2."""
 import json
@@ -295,7 +296,7 @@ def test_assembled_pieces_carry_the_parent_anchor_for_a_part(big_repo):
 # ---------------------------------------------------------------- the flow: no lexical gate
 
 def test_a_valid_pick_reaches_step_two_and_the_old_four_fields_come_back(repo, monkeypatch):
-    monkeypatch.setattr(docs_ask, "retrieve", lambda *a, **k: (_ for _ in ()).throw(AssertionError("lexical")))
+    monkeypatch.setattr(docs_ask, "lexical_pick", lambda *a, **k: (_ for _ in ()).throw(AssertionError("lexical")))
     prov = step_fake()
     r = ask(repo, "why is my transcript behind?", prov)
     assert len(prov.calls) == 2 and r["answered"] is True and r["source"] == "ai" and r["gap"] is False
@@ -362,18 +363,81 @@ def test_no_standalone_block_when_the_rewrite_equals_the_question(repo):
     assert tag(prov.calls[-1]["user"], "standalone_data") is None
 
 
-# ---------------------------------------------------------------- interim picker (until T3b)
+# ---------------------------------------------------------------- fail-open (spec 4.4)
 
-@pytest.mark.parametrize("bad", ["not json at all", "", {"sections": ["s999"], "cards": ["zz"]}, {"type": "meaning"}])
-def test_a_failed_step_one_still_reaches_step_two_through_the_old_retrieve(repo, bad):
-    prov = step_fake(step1=bad)
-    r = ask(repo, "why is my transcript behind, the delay?", prov)
-    assert len(prov.calls) == 2 and r["answered"] is True and r["source"] == "ai"
-    u = prov.calls[1]["user"]
-    assert "the computer is slow" in tag(u, "docs_data")
+OFF = {"type": "offtopic", "language": "en", "question_standalone": "", "sections": [], "cards": [],
+       "offtopic_reply": "This field is about Pacenote only."}
+GERMAN = "Wie bereite ich einen Anruf mit dem Kunden vor?"       # no word in common with the English docs
+BAD_STEP1 = ["not json at all", "", {"sections": ["s999"], "cards": ["zz"]}, {"type": "meaning"}]
 
 
-def test_a_step_one_that_raises_or_errors_falls_back_the_same_way(repo):
+def ask_dbg(root, q, prov, lang="en", history=None):
+    dbg = {}
+    r = docs_ask.ask(q, lang, history=history, repo_root=root, provider=prov, model="claude-sonnet-5-5",
+                     support_dir=root / "support", debug=dbg)
+    return r, dbg
+
+
+def seq_fake(step1_seq, answer=ANSWER):
+    """Step 1 answers come from the list, one per call; anything else is step 2. Records the system text too."""
+    it = iter(step1_seq)
+
+    def respond(model, user):
+        out = next(it) if "<map_data>" in user else answer
+        return out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
+    return _SysProvider(respond)
+
+
+class _Err(FakeProvider):
+    """A provider whose calls fail: every one, or only the step 1 ones."""
+
+    def __init__(self, responder, only_step1=False):
+        super().__init__(responder)
+        self.only_step1 = only_step1
+
+    def complete(self, **kw):
+        c = super().complete(**kw)
+        if not self.only_step1 or "<map_data>" in kw["user"]:
+            c.error = "no credit"
+        return c
+
+
+def test_retrieve_excerpt_and_piece_chars_are_gone():
+    for name in ("retrieve", "_excerpt", "PIECE_CHARS", "_RETRIEVE_CHARS", "_cap", "MAX_PIECES", "PIECE_COVER"):
+        assert not hasattr(docs_ask, name), name
+
+
+@pytest.mark.parametrize("bad", BAD_STEP1)
+def test_a_step_one_with_no_valid_id_is_retried_once_then_the_picker_serves(repo, bad):
+    prov = seq_fake([bad, bad])
+    r, dbg = ask_dbg(repo, "why is my transcript behind, the delay?", prov)
+    assert len(prov.calls) == 3 and r["answered"] is True and r["source"] == "ai"        # step 1, its retry, step 2
+    assert "<map_data>" in prov.calls[1]["user"] and prov.calls[1]["user"] == prov.calls[0]["user"]
+    assert docs_ask.STEP1_RETRY in prov.systems[1] and docs_ask.STEP1_RETRY not in prov.systems[0]
+    assert dbg["material"] == "fallback" and r["gap"] is False
+    assert "the computer is slow" in tag(prov.calls[-1]["user"], "docs_data")
+
+
+def test_a_retry_that_gives_a_valid_pick_is_used_as_the_models_pick(repo):
+    prov = seq_fake(["garbage", pick(sections=["s4"], cards=["c2"])])
+    r, dbg = ask_dbg(repo, "why is my transcript behind, the delay?", prov)
+    assert len(prov.calls) == 3 and dbg["material"] == "retry"
+    u = prov.calls[-1]["user"]
+    assert "short web query" in tag(u, "docs_data") and "Lets a typed question" in tag(u, "cards_data")
+    assert "the computer is slow" not in u            # the picker was not asked: the retry chose
+
+
+def test_a_retry_that_says_offtopic_ends_the_question(repo):
+    prov = seq_fake(["garbage", OFF])
+    r, dbg = ask_dbg(repo, "write me a poem", prov)
+    assert len(prov.calls) == 2 and r["verdict"] == "offtopic" and r["gap"] is False and gap_rows(repo) == []
+
+
+def test_a_step_one_error_goes_straight_to_the_picker_with_no_retry(repo):
+    prov = _Err(lambda m, u: json.dumps(ANSWER), only_step1=True)
+    r, dbg = ask_dbg(repo, "why is my transcript behind, the delay?", prov)
+    assert len(prov.calls) == 2 and dbg["material"] == "fallback" and r["source"] == "ai" and r["answered"] is True
+
     class Boom(FakeProvider):
         n = 0
 
@@ -383,36 +447,163 @@ def test_a_step_one_that_raises_or_errors_falls_back_the_same_way(repo):
                 raise RuntimeError("network")
             return super().complete(**kw)
     prov = Boom(lambda m, u: json.dumps(ANSWER))
-    r = ask(repo, "why is my transcript behind, the delay?", prov)
-    assert r["answered"] is True and r["source"] == "ai"
-
-    class Err(FakeProvider):
-        def complete(self, **kw):
-            c = super().complete(**kw)
-            c.error = "no credit" if "<map_data>" in kw["user"] else None
-            return c
-    prov = Err(lambda m, u: json.dumps(ANSWER))
-    assert ask(repo, "why is my transcript behind, the delay?", prov)["source"] == "ai"
+    r, dbg = ask_dbg(repo, "why is my transcript behind, the delay?", prov)
+    assert Boom.n == 2 and dbg["material"] == "fallback" and r["answered"] is True
 
 
-def test_the_confident_flag_of_the_old_retrieve_is_ignored_by_the_interim_picker(repo, monkeypatch):
-    lag = docs_ask.load_cards(repo, "en")[0]
-    monkeypatch.setattr(docs_ask, "retrieve", lambda *a, **k: {
-        "cards": [lag], "pieces": [], "confident": False, "card_confident": False, "nearest": None})
-    prov = step_fake(step1="garbage")
-    r = ask(repo, "something the old retrieve is unsure about", prov)
-    assert len(prov.calls) == 2 and r["source"] == "ai" and r["answered"] is True
-    assert "Shows how many seconds" in tag(prov.calls[1]["user"], "cards_data")
-
-
-def test_failed_step_one_and_nothing_found_runs_the_pb178_card_path_with_a_gap(repo):
-    prov = step_fake(step1="garbage")
-    r = ask(repo, "quantum banana recipe", prov)
-    assert len(prov.calls) == 1 and r["answered"] is False and r["gap"] is True and r["source"] == "card"
+def test_fallback_material_that_the_model_declines_is_a_gap(repo):
+    prov = seq_fake(["garbage", "garbage"], answer={"answered": False})
+    r, dbg = ask_dbg(repo, "why is the transcript behind", prov)
+    assert dbg["material"] == "fallback" and r["answered"] is False and r["gap"] is True and r["topic"] == "lag"
     assert len(gap_rows(repo)) == 1
 
 
-def test_a_failed_step_two_gives_the_card_of_the_old_retrieve_not_the_picked_card(repo):
+def test_a_question_nothing_ranks_reaches_step_two_with_the_default_material(repo):
+    prov = seq_fake(["garbage", "garbage"])
+    r, dbg = ask_dbg(repo, GERMAN, prov)
+    assert len(prov.calls) == 3 and dbg["material"] == "default" and r["answered"] is True and r["gap"] is False
+    u = prov.calls[-1]["user"]
+    cards = tag(u, "cards_data")
+    assert "Shows how many seconds" in cards and cards.index("Transcript lag") < cards.index("Web search")  # file order
+    assert "the computer is slow" in tag(u, "docs_data") and GERMAN in tag(u, "question_data")
+
+
+def test_the_default_material_is_read_but_a_decline_on_it_writes_no_gap(repo):
+    prov = seq_fake(["garbage", "garbage"], answer={"answered": False})
+    r, dbg = ask_dbg(repo, GERMAN, prov)
+    assert dbg["material"] == "default" and r["answered"] is False and r["gap"] is False
+    assert r["source"] == "ai" and r.get("verdict") != "offtopic" and gap_rows(repo) == []
+
+
+def test_the_default_material_stays_inside_the_budget(big_repo):
+    prov = seq_fake(["garbage", "garbage"])
+    r, dbg = ask_dbg(big_repo, GERMAN, prov)
+    assert dbg["material"] == "default" and r["answered"] is True
+    assert len(prov.calls[-1]["user"]) < docs_ask.MATERIAL_CHARS + 1500
+    assert "Shows how many seconds" in tag(prov.calls[-1]["user"], "cards_data")
+
+
+def test_a_valid_pick_with_an_unrankable_question_never_uses_the_default_material(repo):
+    prov = step_fake()
+    r, dbg = ask_dbg(repo, GERMAN, prov)
+    assert dbg["material"] == "step1" and len(prov.calls) == 2
+
+
+def test_no_map_no_docs_and_no_cards_means_no_model_read_and_unavailable(tmp_path):
+    prov = step_fake()
+    r, _ = ask_dbg(tmp_path, "why is my transcript behind?", prov)
+    assert prov.calls == [] and r["verdict"] == "unavailable" and r["reason"] == "no_docs"
+    assert r["answered"] is False and r["gap"] is False and r["qhash"] and gap_rows(tmp_path) == []
+
+
+def test_without_a_provider_the_answer_is_a_card_or_unavailable_and_never_a_gap(repo):
+    r = ask(repo, "quantum banana recipe", None)
+    assert r["verdict"] == "unavailable" and r["reason"] == "no_ai" and r["gap"] is False and gap_rows(repo) == []
+    r = ask(repo, "why is the transcript behind, the delay", None)
+    assert r["source"] == "card" and r["answered"] is True and r["topic"] == "lag" and "verdict" not in r
+    r = ask(repo, "чому транскрипт відстає, затримка", None, lang="uk")      # the card in the interface language
+    assert r["source"] == "card" and r["where"] == "Налаштування > Загальні"
+
+
+def test_a_failed_step_two_with_no_matching_card_is_unavailable_and_no_gap(repo):
+    for bad in ("not json", "", "{}"):
+        prov = step_fake(answer=bad, step1=pick(sections=["s4"], cards=["c2"]))
+        r = ask(repo, "quantum banana recipe", prov)
+        assert r["verdict"] == "unavailable" and r["reason"] == "error" and r["answered"] is False
+        assert r["gap"] is False and gap_rows(repo) == []
+    r = ask(repo, "quantum banana recipe", _Err(lambda m, u: json.dumps(ANSWER)))        # every call fails
+    assert r["verdict"] == "unavailable" and r["reason"] == "error" and r["gap"] is False and gap_rows(repo) == []
+
+
+def test_unavailable_is_never_offtopic_and_never_a_could_not_find_gap(repo):
+    for prov in (None, _Err(lambda m, u: "x")):
+        r = ask(repo, "quantum banana recipe", prov)
+        assert r["verdict"] == "unavailable" and r["verdict"] != "offtopic" and r["gap"] is False
+
+
+# ---------------------------------------------------------------- the off-topic recheck (lexical half)
+
+def test_an_offtopic_pick_with_a_strong_card_match_is_read_once_by_step_two(repo):
+    prov = step_fake(step1=OFF)
+    r, dbg = ask_dbg(repo, "lag behind delay slow", prov)
+    assert len(prov.calls) == 2 and dbg["material"] == "recheck" and r["answered"] is True and r["gap"] is False
+    assert "Shows how many seconds" in tag(prov.calls[-1]["user"], "cards_data")
+
+
+@pytest.mark.parametrize("answer", [{"answered": False}, {"answered": False, "verdict": "offtopic"}])
+def test_step_two_keeps_the_last_word_on_a_rechecked_question(repo, answer):
+    prov = step_fake(answer=answer, step1=OFF)
+    r, dbg = ask_dbg(repo, "lag behind delay slow", prov)
+    assert len(prov.calls) == 2 and dbg["material"] == "recheck"
+    assert r["verdict"] == "offtopic" and r["answered"] is False and r["gap"] is False and gap_rows(repo) == []
+    assert r["what"] == "This field is about Pacenote only."
+
+
+def test_a_weak_lexical_match_does_not_reopen_an_offtopic_pick(repo):
+    prov = step_fake(step1=OFF)
+    r, _ = ask_dbg(repo, "write me a poem about the delay", prov)
+    assert len(prov.calls) == 1 and r["verdict"] == "offtopic"
+
+
+# ---------------------------------------------------------------- lexical_pick
+
+def test_lexical_pick_caps_three_cards_and_four_sections(tmp_path):
+    root = _write(tmp_path, "# Pacenote\n\n" + "\n\n".join("## Topic {}\n\n{}".format(i, _topic(i, 600)) for i in range(8)),
+                  _eight_cards())
+    m = docs_map.build_map(root)
+    rows = docs_ask.lexical_pick("word0 word1 word2 word3 word4 zebra export", m, repo_root=root)
+    assert sum(1 for r in rows if r["kind"] == "card") == 3
+    assert 1 <= sum(1 for r in rows if r["kind"] != "card") <= 4
+    assert [r["kind"] for r in rows] == sorted((r["kind"] for r in rows), key=lambda k: k != "card")   # cards first
+
+
+def test_lexical_pick_ranks_the_full_text_of_a_section_and_parts_of_a_large_heading(tmp_path):
+    root = _write(tmp_path, _quokka_guide())
+    m = docs_map.build_map(root)
+    head = gid(m, "Release notes")
+    parts = [e["id"] for e in m.entries if e["kind"] == "part" and e["parent"] == head]
+    rows = docs_ask.lexical_pick("where is the quokka button", m, repo_root=root, among=parts)
+    assert [r["id"] for r in rows] == [next(p for p in parts if "quokka" in m.text_of(p))]
+    assert docs_ask.lexical_pick("where is the quokka button", m, repo_root=root, among=["s1"]) == []
+    ids = [r["id"] for r in docs_ask.lexical_pick("where is the quokka button", m, repo_root=root)]
+    assert head not in ids and ids and ids[0] in parts                # a heading with parts is never a unit itself
+
+
+# ---------------------------------------------------------------- the parts of an expanded heading are ranked
+
+def _quokka_guide():
+    bullets = []
+    for k in range(26):
+        extra = " The quokka button saves a quokka report." if k == 21 else ""
+        bullets.append("- **Feature {}.** ".format(k) + ("Emily turns feature {} on in Settings. ".format(k) * 24) + extra)
+    return "# Pacenote\n\n## Release notes\n\n" + "\n".join(bullets)
+
+
+def test_assemble_material_puts_ranked_parts_first_and_the_rest_in_document_order(tmp_path):
+    root = _write(tmp_path, _quokka_guide())
+    m = docs_map.build_map(root)
+    head = gid(m, "Release notes")
+    parts = [e["id"] for e in m.entries if e["kind"] == "part" and e["parent"] == head]
+    assert len(parts) >= 4
+    mat = docs_ask.assemble_material(m, [head], [], root, ranker=lambda ids: [ids[2], ids[-1], "zz", ids[2]])
+    got = [p["id"] for p in mat["pieces"]]
+    want = [parts[2], parts[-1]] + [p for p in parts if p not in (parts[2], parts[-1])]
+    assert got == want[:len(got)] and mat["expanded"] == {head: want}
+    plain = docs_ask.assemble_material(m, [head], [], root)                  # no ranking: document order (T3a)
+    assert [p["id"] for p in plain["pieces"]] == parts[:len(plain["pieces"])]
+
+
+def test_ask_ranks_the_parts_of_a_picked_heading_by_the_question(tmp_path):
+    root = _write(tmp_path, _quokka_guide())
+    m = docs_map.build_map(root)
+    prov = step_fake(step1=pick(sections=[gid(m, "Release notes")], cards=[]))
+    r, dbg = ask_dbg(root, "where is the quokka button", prov)
+    docs = tag(prov.calls[-1]["user"], "docs_data")
+    assert docs.index("quokka") < docs.index("Feature 0.")             # the part that holds it comes first
+    assert dbg["expanded"] and r["answered"] is True
+
+
+def test_a_failed_step_two_gives_the_card_the_question_matches_not_the_picked_card(repo):
     prov = step_fake(answer="not json", step1=pick(sections=["s4"], cards=["c2"]))        # picks web search
     r = ask(repo, "why is the transcript behind, the delay", prov)
     assert r["source"] == "card" and r["topic"] == "lag" and r["answered"] is True
