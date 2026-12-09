@@ -38,8 +38,11 @@ def test_routes_object_has_the_fixed_shape_and_known_words(case):
     for r in out["routes"]:
         assert set(r) == ROUTE_KEYS
         assert r["state"] in STATES and r["reason"] in REASONS
-        ceiling_spent = r["app_ceiling"] is not None and r["app_ceiling"]["left_usd"] <= 0
-        assert r["usable"] == (r["state"] in ("ok", "alert") and not ceiling_spent)
+        if r["route"] in AR.KEY:                      # a key route always carries the token's ceiling, never null
+            assert set(r["app_ceiling"]) == {"monthly_usd", "spent_usd", "reserved_usd", "left_usd"}
+            assert r["usable"] == (r["state"] in ("ok", "alert") and r["app_ceiling"]["left_usd"] > 0)
+        else:
+            assert r["app_ceiling"] is None and r["usable"] == (r["state"] in ("ok", "alert"))
         if r["state"] == "not_offered":
             assert r["reason"] == "provider_terms" and r["windows"] == [] and r["route"] in ("code", "codex")
 
@@ -197,7 +200,33 @@ def test_snapshot_with_missing_files_is_empty_not_an_error(tmp_path):
                       chosen_ask="api", connected=["api"], local_model="gemma4:26b", caps={}, token_id="tok_01",
                       app_ceiling=None, release={"code": True, "codex": True}, switches={})
     by = {r["route"]: r for r in out["routes"]}
-    assert by["api"]["state"] == "ok" and by["api"]["cap"] is None and by["api"]["app_ceiling"] is None
+    assert by["api"]["state"] == "ok" and by["api"]["cap"] is None
+    # no ceiling given is a ceiling of 0 (8.2): the key route is not usable, as the spend book refuses it
+    assert by["api"]["app_ceiling"] == {"monthly_usd": 0.0, "spent_usd": 0.0, "reserved_usd": 0.0, "left_usd": 0.0}
+    assert by["api"]["usable"] is False
+
+
+@pytest.mark.parametrize("ceiling", [None, 0, 5.0])
+def test_usable_on_a_key_route_is_what_the_spend_book_says(tmp_path, ceiling):
+    """6.1: the routes object never says usable where the spend book refuses, and says usable where it lets the ask go."""
+    from livetips_m0.ask_spend import SpendBook
+    kw = dict(now=time.time(), tz="Europe/Kyiv", executor={"id": "ex_01", "platform": "macos", "busy": None},
+              chain=list(R.CHAIN_DEFAULT), chosen_ask="api", connected=["api"], local_model=None, caps={},
+              token_id="tok_01", app_ceiling=ceiling, release={}, switches={})
+    api = {r["route"]: r for r in AR.snapshot(str(tmp_path), **kw)["routes"]}["api"]
+    assert api["state"] == "ok"
+    refused = SpendBook(str(tmp_path), caps={}, token_id="tok_01", app_ceiling=ceiling).check("api")
+    assert api["usable"] == (refused is None)
+    assert api["usable"] is (ceiling == 5.0)
+
+
+def test_chosen_ask_is_a_route_name_or_null():
+    """Built from allowed words only: anything but a route name in chosen_ask leaves as null."""
+    inp = copy.deepcopy(CASES["spec_example_6_1"]["input"])
+    inp["chosen_ask"] = "canary-sk-ant-never"
+    assert AR.build(inp)["chosen"] == {"ask": None}
+    inp["chosen_ask"] = "codex"
+    assert AR.build(inp)["chosen"] == {"ask": "codex"}
 
 
 # --- 6.2: retry_at of the free routes in paid_fallback_not_allowed ----------------------------------------------------

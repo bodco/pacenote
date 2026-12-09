@@ -114,9 +114,11 @@ def _route(route: str) -> dict:
             "retry_at": None, "windows": [], "cap": None, "app_ceiling": None, "model": None, "rejected_status": None}
 
 
-def _ceiling(c) -> Optional[dict]:
+def _ceiling(c) -> dict:
+    """The token's app_ceiling on a key route. None (no ceiling given) is a ceiling of 0, as the spend book and the call
+    gate read it (8.2: no paid use), so a key route is never usable where the book refuses."""
     if not isinstance(c, dict):
-        return None
+        c = {}
     m, s, r = (_num(c.get(k)) or 0.0 for k in ("monthly_usd", "spent_usd", "reserved_usd"))
     return {"monthly_usd": float(m), "spent_usd": _r6(s), "reserved_usd": _r6(r), "left_usd": _r6(max(0.0, m - s - r))}
 
@@ -138,7 +140,7 @@ def build(inp: dict) -> dict:
     """The routes object of 6.1. Input (all parsed, numbers in epoch seconds): now, tz, executor {id, platform, busy},
     chain, chosen_ask, connected, local_model, route_state (ai-routes.json), accounts (ai-accounts.json), caps
     {provider: {monthly_usd, alert_percent}}, spend {provider: {spent_usd, reserved_usd}} (the spend book, 6.4),
-    app_ceiling {monthly_usd, spent_usd, reserved_usd} of the token or None, release {code, codex} (rules/apps.yaml) and
+    app_ceiling {monthly_usd, spent_usd, reserved_usd} of the token (None: a ceiling of 0, no paid use), release {code, codex} (rules/apps.yaml) and
     switches {code, codex} (the person's, off when missing).
 
     State of a route, first match: not_connected (unsupported_platform: a plan route off the Mac that is not connected,
@@ -233,7 +235,7 @@ def build(inp: dict) -> dict:
             "executor": {"id": ex.get("id"), "platform": platform, "online": True, "busy": ex.get("busy"),
                          "last_seen_at": as_of},
             "chain": _known(inp.get("chain")),
-            "chosen": {"ask": inp.get("chosen_ask")},
+            "chosen": {"ask": inp.get("chosen_ask") if inp.get("chosen_ask") in ROUTES else None},
             "routes": routes}
 
 
@@ -251,22 +253,22 @@ def snapshot(state_dir: str, *, now: float, tz: Optional[str], executor: dict, c
              switches: Optional[dict]) -> dict:
     """build() from the executor's state folder: ai-routes.json, ai-accounts.json and the spend book (spend-ledger.jsonl
     and ai-reservations.json, read fresh under its lock). `caps` {provider: {monthly_usd, alert_percent}} are the
-    person's Settings > AI > Spending limits; `app_ceiling` is the token's (None: no ceiling figures). Raises when the
-    spend book cannot be read (an unreadable book is never shown as room to spend)."""
+    person's Settings > AI > Spending limits; `app_ceiling` is the token's (None or 0: no paid use, the key routes are
+    not usable, as SpendBook.check says). Raises when the spend book cannot be read (an unreadable book is never shown
+    as room to spend)."""
     import os
     from .ask_spend import SpendBook
     d = os.path.expanduser(str(state_dir))
     monthly = {p: (_num((c or {}).get("monthly_usd")) or 0.0) for p, c in (caps or {}).items()}
     book = SpendBook(d, caps=monthly, token_id=token_id, app_ceiling=app_ceiling)
-    spend, ceiling = {}, None
+    spend = {}
     for route in KEY:
         p = ROUTE_PROVIDER[route]
         if monthly.get(p, 0.0) > 0 and p not in spend:
             fig = book.figures(route)
             spend[p] = {"spent_usd": fig["cap"]["spent_usd"], "reserved_usd": fig["cap"]["reserved_usd"]}
-    if app_ceiling is not None:
-        a = book.figures("api")["app_ceiling"]
-        ceiling = {"monthly_usd": a["monthly_usd"], "spent_usd": a["spent_usd"], "reserved_usd": a["reserved_usd"]}
+    a = book.figures("api")["app_ceiling"]          # the token's ceiling (0 when None) and its spend on asks
+    ceiling = {"monthly_usd": a["monthly_usd"], "spent_usd": a["spent_usd"], "reserved_usd": a["reserved_usd"]}
     return build({"now": now, "tz": tz, "executor": executor, "chain": list(chain or []), "chosen_ask": chosen_ask,
                   "connected": list(connected or []), "local_model": local_model,
                   "route_state": _read_json(os.path.join(d, "ai-routes.json")),

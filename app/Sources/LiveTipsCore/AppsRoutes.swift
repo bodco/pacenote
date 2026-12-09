@@ -99,10 +99,12 @@ public enum AppsRoutes {
         return n.dropLast().allSatisfy { $0.isASCII && $0.isNumber }
     }
 
-    static func ceiling(_ v: Any?) -> Any {
-        guard let c = v as? [String: Any] else { return NSNull() }
+    /// The token's app_ceiling on a key route. None (no ceiling given) is a ceiling of 0, as the spend book and the call
+    /// gate read it (8.2: no paid use), so a key route is never usable where the book refuses.
+    static func ceiling(_ v: Any?) -> [String: Any] {
+        let c = v as? [String: Any] ?? [:]
         let m = num(c["monthly_usd"]) ?? 0, s = num(c["spent_usd"]) ?? 0, r = num(c["reserved_usd"]) ?? 0
-        return ["monthly_usd": m, "spent_usd": r6(s), "reserved_usd": r6(r), "left_usd": r6(max(0, m - s - r))] as [String: Any]
+        return ["monthly_usd": m, "spent_usd": r6(s), "reserved_usd": r6(r), "left_usd": r6(max(0, m - s - r))]
     }
 
     static func blank(_ route: String) -> [String: Any] {
@@ -117,7 +119,7 @@ public enum AppsRoutes {
     /// not_offered (provider_terms, also every connected plan route off the Mac, as the call gate says), not_connected
     /// (no_key or missing), key_rejected (401 or 403 on a key route), out (RouteState, until a named reset has passed),
     /// out (an account at its limit), capped, alert (the cap's alert share, or an account at 95%), ok. `usable`: ok or
-    /// alert, and for a key route also room left under the token's app_ceiling.
+    /// alert, and for a key route also room left under the token's app_ceiling (none given is a ceiling of 0).
     public static func build(_ inp: [String: Any]) -> [String: Any] {
         let now = num(inp["now"]) ?? 0
         let tz = inp["tz"] as? String
@@ -205,7 +207,7 @@ public enum AppsRoutes {
         return ["as_of": asOf,
                 "executor": ["id": ex["id"] ?? NSNull(), "platform": platform.map { $0 as Any } ?? NSNull(), "online": true,
                              "busy": ex["busy"] ?? NSNull(), "last_seen_at": asOf] as [String: Any],
-                "chain": known(chain), "chosen": ["ask": inp["chosen_ask"] ?? NSNull()] as [String: Any], "routes": routes]
+                "chain": known(chain), "chosen": ["ask": (inp["chosen_ask"] as? String).flatMap { AIChain.defaultOrder.contains($0) ? $0 : nil } ?? NSNull()] as [String: Any], "routes": routes]
     }
 
     // MARK: - the signature (6.1, 8.1)

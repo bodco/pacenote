@@ -38,6 +38,21 @@ func appsRoutesPB162() {
         expect(api["state"] as? String == "capped" && (api["cap"] as? [String: Any])?["alert_percent"] is NSNull,
                "PB-162 T12: a bare number cap is a limit")
     } else { expect(false, "PB-162 T12: the month end case reads") }
+    // no app_ceiling given is a ceiling of 0 (8.2): a key route is never usable where the spend book refuses
+    if var inp = byName["month_end_local_month_is_ahead_of_utc"]?["input"] as? [String: Any] {
+        inp["app_ceiling"] = NSNull()
+        let routes = AR.build(inp)["routes"] as? [[String: Any]] ?? []
+        let api = routes.first { $0["route"] as? String == "api" } ?? [:]
+        let zero: [String: Any] = ["monthly_usd": 0.0, "spent_usd": 0.0, "reserved_usd": 0.0, "left_usd": 0.0]
+        expect(api["state"] as? String == "ok" && api["usable"] as? Bool == false
+               && NSDictionary(dictionary: api["app_ceiling"] as? [String: Any] ?? [:]).isEqual(to: zero),
+               "PB-162 T12: no app_ceiling is 0, the key route is not usable")
+        inp["app_ceiling"] = ["monthly_usd": 5.0, "spent_usd": 1.0, "reserved_usd": 0.0]
+        let api2 = (AR.build(inp)["routes"] as? [[String: Any]] ?? []).first { $0["route"] as? String == "api" } ?? [:]
+        expect(api2["usable"] as? Bool == true, "PB-162 T12: room under the app_ceiling keeps the key route usable")
+        inp["chosen_ask"] = "canary-sk-ant-never"
+        expect((AR.build(inp)["chosen"] as? [String: Any])?["ask"] is NSNull, "PB-162 T12: chosen_ask is a route name or null")
+    } else { expect(false, "PB-162 T12: the month end case reads for app_ceiling") }
     // the month end in the executor's zone, the offset of the month end (not of now)
     expect(AR.iso(AR.monthEnd(1796292930, tz: "Europe/Kyiv")) == "2026-12-31T22:00:00Z", "PB-162 T12: month end Kyiv")
     expect(AR.iso(AR.monthEnd(1804680000, tz: "America/New_York")) == "2027-04-01T04:00:00Z", "PB-162 T12: month end after DST")
