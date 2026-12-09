@@ -75,5 +75,6 @@ def test_development_says_which_cards_file_the_model_reads():
 
 
 def test_no_em_dash_in_touched_text():
-    for p in ("docs/en/live-tips.md", "docs/uk/live-tips.md", "rules/help_cards.yaml", "CHANGELOG.md", "DEVELOPMENT.md"):
-        assert "—" not in (ROOT / p).read_text(encoding="utf-8"), p
+    for p in ("docs/en/live-tips.md", "docs/uk/live-tips.md", "rules/help_cards.yaml", "CHANGELOG.md", "DEVELOPMENT.md",
+              "PRIVACY.md", "PRIVACY.uk.md"):
+        assert "\u2014" not in (ROOT / p).read_text(encoding="utf-8"), p
