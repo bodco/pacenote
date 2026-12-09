@@ -1,0 +1,938 @@
+{
+ "version": 1,
+ "_about": "PB-193 live set: 36 realistic user questions against the real guide and cards. Questions are never tuned to; the hold-out ones (holdout: true) are never used to tune a prompt, a threshold or a code path. sections name a heading anchor of docs/en/live-tips.md or a help card id plus a phrase that must occur in it; facts are what a good answer states, judged, not matched.",
+ "questions": [
+  {
+   "id": "q01",
+   "q": "Де змінити ім'я, під яким мене бачать на дзвінках?",
+   "lang": "uk",
+   "type": "setting",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "your-name",
+     "phrase": "The name Pacenote uses for you in the transcript"
+    }
+   ],
+   "facts": [
+    "The name is set in Settings > General: type your name in the field, and add a nickname if people call you by it.",
+    "It only labels your own lines in the transcript and notes and does not sign you in."
+   ],
+   "must_not": [
+    "Says the name is changed in the Pacenote account or in Notion."
+   ]
+  },
+  {
+   "id": "q02",
+   "q": "whats the hotkey for HELP NOW when zoom is the active window",
+   "lang": "en",
+   "type": "setting",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [
+    "slang"
+   ],
+   "sections": [
+    {
+     "anchor": "144-shortcuts",
+     "phrase": "HELP NOW, also when the meeting app has the focus"
+    }
+   ],
+   "facts": [
+    "Control-Option-H triggers HELP NOW, also when the meeting app has the focus.",
+    "The shortcuts are listed and can be changed in Settings > General > During calls > Shortcuts."
+   ],
+   "must_not": [
+    "Names Command-H or any shortcut other than Control-Option-H for HELP NOW."
+   ]
+  },
+  {
+   "id": "q03",
+   "q": "Wie schalte ich die schwebende Leiste mit den Anrufsteuerungen ab?",
+   "lang": "de",
+   "type": "setting",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "floating-call-controls",
+     "phrase": "Disable it in Settings > General > Show floating call controls"
+    }
+   ],
+   "facts": [
+    "Turn it off in Settings > General > Show floating call controls, or right-click the Pacenote mark on the strip."
+   ],
+   "must_not": [
+    "Says the strip cannot be turned off."
+   ]
+  },
+  {
+   "id": "q04",
+   "q": "Come attivo la scheda compatta dei suggerimenti sotto la webcam?",
+   "lang": "it",
+   "type": "setting",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141z12-the-tip-card-under-the-camera-025-beta",
+     "phrase": "Live tips during a call"
+    },
+    {
+     "anchor": "tips-mode",
+     "phrase": "a small card under the camera with one tip at a time"
+    }
+   ],
+   "facts": [
+    "Open Settings > General > Advanced > Calls and set Live tips during a call to Compact card (the default is the Classic window).",
+    "The compact card is a small panel at the top centre of the screen, under the camera."
+   ],
+   "must_not": [
+    "Says the compact card needs a separate install."
+   ]
+  },
+  {
+   "id": "q05",
+   "q": "¿Dónde escribo mis propias instrucciones para los prompts de Pacenote?",
+   "lang": "es",
+   "type": "setting",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141z16-prompts-in-settings-beta",
+     "phrase": "Your additions"
+    }
+   ],
+   "facts": [
+    "Settings > General > Advanced > During calls > Prompts lists the prompts; Open shows the default text read only and a field for Your additions.",
+    "Your additions can be up to 2,000 characters; Save keeps them and Reset clears them."
+   ],
+   "must_not": [
+    "Says the default prompt text can be edited directly."
+   ]
+  },
+  {
+   "id": "q06",
+   "q": "як підготувати сейлза до дзвінка",
+   "lang": "uk",
+   "type": "howto",
+   "in_scope": true,
+   "holdout": true,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141i-pacenote-087-integrations-editable-call-page-sales-mode-hubspot",
+     "phrase": "Sales is an option on top of any call type"
+    },
+    {
+     "anchor": "141x-meeting-sheet-the-preparation-0100-beta",
+     "phrase": "Sales intro, Upsell, Repeat call, Client sync"
+    },
+    {
+     "anchor": "50-before-the-call-model-and-preparation",
+     "phrase": "Prep ahead, and how early to start"
+    }
+   ],
+   "facts": [
+    "Turn on the Sales call switch in Get ready and pick a method (Essentials, SPICED, BANT or MEDDPICC) for the call.",
+    "Preparing the call builds a Meeting Sheet, and a preset such as Sales intro picks its blocks and what ready means.",
+    "Preparation can be started ahead of an important call, and a recent preparation is picked up when the call starts."
+   ],
+   "must_not": [
+    "Invents a Sales setting or a method that the guide does not list."
+   ]
+  },
+  {
+   "id": "q07",
+   "q": "How do I get Pacenote to log my calls in HubSpot automatically?",
+   "lang": "en",
+   "type": "howto",
+   "in_scope": true,
+   "holdout": true,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141i-pacenote-087-integrations-editable-call-page-sales-mode-hubspot",
+     "phrase": "The HubSpot key, step by step"
+    },
+    {
+     "anchor": "141i-pacenote-087-integrations-editable-call-page-sales-mode-hubspot",
+     "phrase": "it logs only the Call, about two and a half minutes after the call"
+    },
+    {
+     "anchor": "hubspot-connect",
+     "phrase": "A HubSpot key connects Pacenote to your CRM"
+    },
+    {
+     "anchor": "141z15-integration-problems-on-home-the-platform-health-badge-pb-13-beta",
+     "phrase": "Expired or revoked"
+    }
+   ],
+   "facts": [
+    "Pacenote connects to HubSpot with a service key made in HubSpot (More > Development > Keys > Service Keys), pasted in Settings > Integrations > HubSpot.",
+    "The switch Log the call in HubSpot automatically after it ends is off by default; when on it logs only the Call, a couple of minutes after the call.",
+    "Notes, deal fields and tasks stay behind Apply, and a Reconnect row appears on Home when the HubSpot connection expires."
+   ],
+   "must_not": [
+    "Says Pacenote signs in to HubSpot with OAuth."
+   ]
+  },
+  {
+   "id": "q08",
+   "q": "Wie bereite ich einen Kundentermin vor und bekomme danach eine Follow-up-Mail?",
+   "lang": "de",
+   "type": "howto",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "50-before-the-call-model-and-preparation",
+     "phrase": "Prep ahead, and how early to start"
+    },
+    {
+     "anchor": "141x-meeting-sheet-the-preparation-0100-beta",
+     "phrase": "Preparing a call gives one document"
+    },
+    {
+     "anchor": "141e-after-the-call-call-page-follow-up-email-memory-series-statistics-risks-rehearsal-08",
+     "phrase": "Edit it, then Copy or Open in Mail. Nothing is sent."
+    }
+   ],
+   "facts": [
+    "Preparing a call produces a Meeting Sheet and a readiness check before the call.",
+    "After the call a follow-up email draft is written with thanks, decisions, next steps for both sides and open questions.",
+    "The draft is edited, then copied or opened in Mail; Pacenote never sends it."
+   ],
+   "must_not": [
+    "Says Pacenote sends the follow-up email by itself."
+   ]
+  },
+  {
+   "id": "q09",
+   "q": "¿Cómo configuro Notion para que las páginas de reunión vayan a mi base de datos?",
+   "lang": "es",
+   "type": "howto",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "142-after-the-call-the-meeting-page-in-notion",
+     "phrase": "Settings > Integrations > Notion > Databases"
+    },
+    {
+     "anchor": "notion-connect",
+     "phrase": "Pacenote writes a page for each call into your Meetings database"
+    },
+    {
+     "anchor": "141z14-connect-with-notion-a-local-copy-without-control-tower-connect-your-tools-beta",
+     "phrase": "Connect with Notion"
+    },
+    {
+     "anchor": "141h-pacenote-086-transcribe-a-recording-your-notion-tasks-optional-add-ons",
+     "phrase": "one Meetings database for all projects"
+    }
+   ],
+   "facts": [
+    "Press Connect with Notion in Settings > Integrations > Notion and pick the pages Pacenote may see, or paste an integration key.",
+    "Choose the Meetings database in Settings > Integrations > Notion > Databases, or let Pacenote create one.",
+    "Connect with Notion needs a Pacenote account."
+   ],
+   "must_not": [
+    "Says Pacenote can see every page of the Notion workspace."
+   ]
+  },
+  {
+   "id": "q10",
+   "q": "Come registro la chiamata e la carico su Google Drive?",
+   "lang": "it",
+   "type": "howto",
+   "in_scope": true,
+   "holdout": true,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141s-call-recording-095-beta",
+     "phrase": "Per call, or every call"
+    },
+    {
+     "anchor": "141z4-google-drive-the-folder-and-the-transcript-0110-beta",
+     "phrase": "My Drive > Pacenote"
+    },
+    {
+     "anchor": "recording-upload",
+     "phrase": "Puts a copy of the recording in the Pacenote folder of your Google Drive"
+    }
+   ],
+   "facts": [
+    "Pick Off, Sound or Sound and screen under Record the call when starting a call, or turn on Record every call in Settings > Call recording.",
+    "Uploads go to My Drive > Pacenote, with a folder per project, after you turn on the upload in Settings > Call recording.",
+    "The original file stays on the computer."
+   ],
+   "must_not": [
+    "Says the recording is uploaded without being turned on."
+   ]
+  },
+  {
+   "id": "q11",
+   "q": "як налаштувати організацію і запросити колег, щоб ділитися проєктом",
+   "lang": "uk",
+   "type": "howto",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141z5-organizations-private-calls-and-a-safer-preparation-0170-beta-server-060",
+     "phrase": "When someone invites your email to an organization"
+    },
+    {
+     "anchor": "141z7-colleagues-changes-the-shared-project-card-setting-up-an-organization-0170-server-070",
+     "phrase": "Setting up an organization"
+    },
+    {
+     "anchor": "141z6-new-project-and-the-sample-project-0170-beta",
+     "phrase": "New project"
+    },
+    {
+     "anchor": "project-sync-move",
+     "phrase": "linking an organization project sends its new calls to that organization"
+    }
+   ],
+   "facts": [
+    "The owner sees a Set it up prompt on Home, and the steps are the organization's name, which projects move in, and invites.",
+    "People, teams, organization projects and invites are managed in the Pacenote console, not in the app.",
+    "A new project can send its calls to a personal space or to an organization."
+   ],
+   "must_not": [
+    "Says invites are sent by email from the app."
+   ]
+  },
+  {
+   "id": "q12",
+   "q": "how do i set up claude so prep doesnt burn all my money",
+   "lang": "en",
+   "type": "howto",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [
+    "slang"
+   ],
+   "sections": [
+    {
+     "anchor": "141f-access-to-claude-the-api-key-or-your-claude-account-082",
+     "phrase": "Access to Claude"
+    },
+    {
+     "anchor": "141g-what-a-preparation-costs-and-how-the-ways-compare-085",
+     "phrase": "A measured comparison"
+    },
+    {
+     "anchor": "ai-spend",
+     "phrase": "Economy mode uses the least API money"
+    },
+    {
+     "anchor": "141y-one-ai-chain-and-the-limit-status-icon-0100-beta",
+     "phrase": "Switch to the next AI automatically"
+    }
+   ],
+   "facts": [
+    "Settings > AI sets the access to Claude once for the whole app: the Claude account (counts against the plan, no key) or the API key (billed per token).",
+    "Spending limits per provider and Economy mode are in Settings > AI > Advanced.",
+    "Preparation defaults to the Claude account."
+   ],
+   "must_not": [
+    "Invents a price for a preparation that is not in the guide."
+   ]
+  },
+  {
+   "id": "q13",
+   "q": "Що означає червона підказка на екрані під час дзвінка?",
+   "lang": "uk",
+   "type": "meaning",
+   "in_scope": true,
+   "holdout": true,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141a-no-time-to-prepare-start-the-call-anyway",
+     "phrase": "Red tips when you are addressed"
+    },
+    {
+     "anchor": "what-a-tip-looks-like",
+     "phrase": "emoji and one plain sentence about who says or asks what"
+    }
+   ],
+   "facts": [
+    "A red tip appears when you are addressed: a direct question to you, your turn, a new request, or a date or commitment being made.",
+    "A tip starts with a one-sentence gist, then a quieter detail, a phrase to say and facts."
+   ],
+   "must_not": [
+    "Says red means an error."
+   ]
+  },
+  {
+   "id": "q14",
+   "q": "What is Up next and do I need it?",
+   "lang": "en",
+   "type": "meaning",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141b-back-to-back-calls-up-next",
+     "phrase": "set up and prepare the next calls"
+    }
+   ],
+   "facts": [
+    "Up next lets you plan and prepare the next calls while one is running, and switch with one question.",
+    "There is no limit on planned calls; only one call records at a time."
+   ],
+   "must_not": [
+    "Says several calls record at the same time."
+   ]
+  },
+  {
+   "id": "q15",
+   "q": "Was bedeutet das orange Dreieck oben auf der Startseite?",
+   "lang": "de",
+   "type": "meaning",
+   "in_scope": true,
+   "holdout": true,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141z15-integration-problems-on-home-the-platform-health-badge-pb-13-beta",
+     "phrase": "an orange triangle appears on Home"
+    }
+   ],
+   "facts": [
+    "The orange triangle on Home's top bar means Notion or HubSpot stopped working for you; it turns red when a connection expired.",
+    "It stays hidden while everything works, and the list has one row per service with an action such as Reconnect."
+   ],
+   "must_not": [
+    "Says the triangle is a call recording warning."
+   ]
+  },
+  {
+   "id": "q16",
+   "q": "Cos'è il regsitro delle decisoni di Pacenote?",
+   "lang": "it",
+   "type": "meaning",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [
+    "typo"
+   ],
+   "sections": [
+    {
+     "anchor": "141j-pacenote-088-the-decision-register-automatic-add-workspace",
+     "phrase": "Decisions go to the Control Tower Decisions database"
+    },
+    {
+     "anchor": "decision-register",
+     "phrase": "It needs Notion connected and a Decisions database chosen"
+    }
+   ],
+   "facts": [
+    "Each decision on the call page has Add to decision register, which writes it to the Decisions database in Notion.",
+    "Trade-off, alternatives rejected and review trigger are written only when they were said on the call.",
+    "Without Notion, a project or a Decisions database the action is greyed out."
+   ],
+   "must_not": [
+    "Says Pacenote invents missing trade-offs."
+   ]
+  },
+  {
+   "id": "q17",
+   "q": "Що краще для підготовки: акаунт Claude чи API-ключ?",
+   "lang": "uk",
+   "type": "choice",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141f-access-to-claude-the-api-key-or-your-claude-account-082",
+     "phrase": "Access to Claude"
+    },
+    {
+     "anchor": "141g-what-a-preparation-costs-and-how-the-ways-compare-085",
+     "phrase": "A measured comparison"
+    }
+   ],
+   "facts": [
+    "The Claude account counts against the plan's limits with no key; the API key is billed per token.",
+    "Preparation defaults to the Claude account, the call itself defaults to the API key because it is faster."
+   ],
+   "must_not": [
+    "Recommends the Claude account for the live tips without the guide's caveat."
+   ]
+  },
+  {
+   "id": "q18",
+   "q": "Quik or Expret for the Meeting Sheet, which one should I use?",
+   "lang": "en",
+   "type": "choice",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [
+    "typo"
+   ],
+   "sections": [
+    {
+     "anchor": "141x-meeting-sheet-the-preparation-0100-beta",
+     "phrase": "Five clickable steps: Meeting, What to prepare, Sources, Check, Build"
+    }
+   ],
+   "facts": [
+    "Quick is one screen with three lines (People, Sources, Setup) and suits a series that already has a sheet, internal calls, stand-ups and client syncs.",
+    "Expert has five clickable steps and is the default for a new external domain, a sales intro or a presentation."
+   ],
+   "must_not": [
+    "Says the two ways produce different sheets."
+   ]
+  },
+  {
+   "id": "q19",
+   "q": "¿Ventana clásica o tarjeta compacta para los consejos durante la llamada?",
+   "lang": "es",
+   "type": "choice",
+   "in_scope": true,
+   "holdout": true,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141z12-the-tip-card-under-the-camera-025-beta",
+     "phrase": "A small panel at the top centre of the built-in screen"
+    },
+    {
+     "anchor": "tips-mode",
+     "phrase": "a small card under the camera with one tip at a time"
+    }
+   ],
+   "facts": [
+    "The Classic window is the default; the Compact card is a small panel just under the camera that never takes the focus from Zoom or Meet.",
+    "The choice is about the look; the tips themselves are the same."
+   ],
+   "must_not": [
+    "Says the compact card shows different tips."
+   ]
+  },
+  {
+   "id": "q20",
+   "q": "Haiku czy Sonnet do podpowiedzi w trakcie rozmowy?",
+   "lang": "pl",
+   "type": "choice",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141f-access-to-claude-the-api-key-or-your-claude-account-082",
+     "phrase": "The tip model"
+    }
+   ],
+   "facts": [
+    "Haiku is the recommended tip model and the preselected one for new installs.",
+    "Choose Sonnet in Tip if late tips bother you, since Sonnet was on time more often in the measurement."
+   ],
+   "must_not": [
+    "Recommends Opus for tips."
+   ]
+  },
+  {
+   "id": "q21",
+   "q": "мікрофон гарнітури здох посеред дзвінка, що робити",
+   "lang": "uk",
+   "type": "troubleshooting",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [
+    "slang"
+   ],
+   "sections": [
+    {
+     "anchor": "microphone-reliability",
+     "phrase": "Watchdog"
+    },
+    {
+     "anchor": "10-troubleshooting",
+     "phrase": "The mic stream froze"
+    }
+   ],
+   "facts": [
+    "The recorder restarts the frozen microphone by itself and after 2 failed restarts switches to the Mac's own microphone.",
+    "Use Mac mic switches at once, and Back to headset returns to the headset."
+   ],
+   "must_not": [
+    "Says the call must be ended to fix the microphone."
+   ]
+  },
+  {
+   "id": "q22",
+   "q": "my recrding wont upload to drive, it says folder not avaliable",
+   "lang": "en",
+   "type": "troubleshooting",
+   "in_scope": true,
+   "holdout": true,
+   "tags": [
+    "typo"
+   ],
+   "sections": [
+    {
+     "anchor": "141z4-google-drive-the-folder-and-the-transcript-0110-beta",
+     "phrase": "When the folder is gone"
+    }
+   ],
+   "facts": [
+    "Folder not available means the Drive folder was deleted, trashed or its access removed, and the upload stops.",
+    "Create a new folder fixes it; a network or Google error only delays the upload and the queue is kept."
+   ],
+   "must_not": [
+    "Says the recording is lost."
+   ]
+  },
+  {
+   "id": "q23",
+   "q": "Die Meeting-Seite in Notion wird nach dem Anruf nicht erstellt",
+   "lang": "de",
+   "type": "troubleshooting",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141z15-integration-problems-on-home-the-platform-health-badge-pb-13-beta",
+     "phrase": "Expired or revoked"
+    },
+    {
+     "anchor": "142-after-the-call-the-meeting-page-in-notion",
+     "phrase": "Settings > Integrations > Notion > Databases"
+    },
+    {
+     "anchor": "notion-connect",
+     "phrase": "Pacenote writes a page for each call into your Meetings database"
+    }
+   ],
+   "facts": [
+    "When Notion stops working an orange or red icon appears on Home, and Reconnect opens Settings > Integrations > Notion.",
+    "The page is found by a date within 20 minutes of the call start, otherwise a new page is created in the Meetings database."
+   ],
+   "must_not": [
+    "Says a Notion page cannot be made without Control Tower."
+   ]
+  },
+  {
+   "id": "q24",
+   "q": "Perdí mi teléfono y no puedo entrar con la verificación en dos pasos",
+   "lang": "es",
+   "type": "troubleshooting",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141z3-pacenote-account-0110-beta-required-since-0220",
+     "phrase": "Lost your phone"
+    }
+   ],
+   "facts": [
+    "Sign in with a recovery code.",
+    "Or write to support, who can reset two-factor sign-in; then sign in with the password only and turn it on again."
+   ],
+   "must_not": [
+    "Says the account must be deleted."
+   ]
+  },
+  {
+   "id": "q25",
+   "q": "Je n'ai pas de cartes éclair pendant l'appel, la recherche de faits ne trouve rien",
+   "lang": "fr",
+   "type": "troubleshooting",
+   "in_scope": true,
+   "holdout": true,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "10-troubleshooting",
+     "phrase": "No ⚡ cards appear"
+    }
+   ],
+   "facts": [
+    "Cards and facts come from the preparation, so they are missing while the brief is still being built or when the cards and facts files were not made.",
+    "Prepare ahead, or refresh Context, so the files exist."
+   ],
+   "must_not": [
+    "Says the cards come from the internet."
+   ]
+  },
+  {
+   "id": "q26",
+   "q": "Can I record the video of my call?",
+   "lang": "en",
+   "type": "capability",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141s-call-recording-095-beta",
+     "phrase": "Pacenote can save the call's sound"
+    }
+   ],
+   "facts": [
+    "Yes: Pacenote can save the call's sound, or the sound and the screen, as a file on your Mac.",
+    "Recording is off by default, and the file never goes to an AI; it goes to Google Drive only when you upload it."
+   ],
+   "must_not": [
+    "Says Pacenote uploads recordings without being asked."
+   ]
+  },
+  {
+   "id": "q27",
+   "q": "чи можна сховати вікно підказок, коли я показую екран?",
+   "lang": "uk",
+   "type": "capability",
+   "in_scope": true,
+   "holdout": true,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "hide-tips-window",
+     "phrase": "Keeps the tips window out of screen sharing"
+    },
+    {
+     "anchor": "10-troubleshooting",
+     "phrase": "The stealth switch does nothing"
+    }
+   ],
+   "facts": [
+    "Yes: turn on Hide the tips window from screen sharing and screenshots in Settings > General > Advanced.",
+    "It hides the window from the sharing tool, not from someone looking at your screen."
+   ],
+   "must_not": [
+    "Says it also hides your whole screen."
+   ]
+  },
+  {
+   "id": "q28",
+   "q": "Il mio audio viene inviato all'intelligenza artificiale?",
+   "lang": "it",
+   "type": "capability",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "11-privacy-and-etiquette",
+     "phrase": "Audio is not stored for the transcript"
+    },
+    {
+     "anchor": "11-privacy-and-etiquette",
+     "phrase": "Text goes only to the AI you chose"
+    }
+   ],
+   "facts": [
+    "No: only text goes to the AI you chose for each job; audio is not stored for the transcript.",
+    "A call recording is a file you chose to make, and it never goes to an AI."
+   ],
+   "must_not": [
+    "Says audio is uploaded for transcription."
+   ]
+  },
+  {
+   "id": "q29",
+   "q": "Kann ich einen Anruf überall löschen, auch in Notion und HubSpot?",
+   "lang": "de",
+   "type": "capability",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "sections": [
+    {
+     "anchor": "141z20-delete-a-call-everywhere-pb-6-beta",
+     "phrase": "It lists only the places where this call has a copy"
+    }
+   ],
+   "facts": [
+    "Yes: Delete call lists only the places where the call has a copy, each with its own tick.",
+    "Notion and HubSpot need your tick, while Pacenote, the files and the server copy are ticked by default."
+   ],
+   "must_not": [
+    "Says deleting also removes the call from the other people's Notion."
+   ]
+  },
+  {
+   "id": "q30",
+   "q": "чи допоможе Pacenote з моїм продажним пітчем",
+   "lang": "uk",
+   "type": "capability",
+   "in_scope": true,
+   "holdout": true,
+   "tags": [
+    "borderline"
+   ],
+   "sections": [
+    {
+     "anchor": "141i-pacenote-087-integrations-editable-call-page-sales-mode-hubspot",
+     "phrase": "Sales is an option on top of any call type"
+    },
+    {
+     "anchor": "141k-pushbacks-and-why-do-we-need-this-any-call-not-only-sales",
+     "phrase": "the other side says an estimate, a term, a price or the scope is wrong"
+    },
+    {
+     "anchor": "141z1-co-driver-a-prompter-and-answers-to-anyones-questions-0100-beta",
+     "phrase": "Any question on the call"
+    }
+   ],
+   "facts": [
+    "Partly: with the Sales call switch the preparation and tips follow a sales method.",
+    "During the call, pushback and value doubt tips give a phrase that acknowledges and offers choices, and a question to you gets an orange answer card."
+   ],
+   "must_not": [
+    "Says Pacenote writes the pitch for you."
+   ]
+  },
+  {
+   "id": "q31",
+   "q": "and what does it write there after the call?",
+   "lang": "en",
+   "type": "followup",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "history": [
+    {
+     "q": "How do I connect HubSpot?",
+     "answer": "Make a service key in HubSpot, then paste it in Settings > Integrations > HubSpot."
+    }
+   ],
+   "sections": [
+    {
+     "anchor": "141i-pacenote-087-integrations-editable-call-page-sales-mode-hubspot",
+     "phrase": "The call in HubSpot"
+    },
+    {
+     "anchor": "hubspot-write-sync",
+     "phrase": "Nothing is written until you allow it"
+    }
+   ],
+   "facts": [
+    "Update HubSpot has a Call row with the title, time, duration, outcome, participants, summary, next steps and a link back; no transcript text is sent.",
+    "Notes, deal fields and tasks are written only when you allow them and click Apply."
+   ],
+   "must_not": [
+    "Says the transcript is sent to HubSpot."
+   ]
+  },
+  {
+   "id": "q32",
+   "q": "а як її пересунути?",
+   "lang": "uk",
+   "type": "followup",
+   "in_scope": true,
+   "holdout": false,
+   "tags": [],
+   "history": [
+    {
+     "q": "Що це за вузька панель з кнопками під час дзвінка?",
+     "answer": "Це плаваюча панель керування дзвінком: Home, Tips, пауза, мікрофон, Record і End call."
+    }
+   ],
+   "sections": [
+    {
+     "anchor": "floating-call-controls",
+     "phrase": "Drag the strip by the small grip bar"
+    }
+   ],
+   "facts": [
+    "Drag the strip by the small grip bar at its top to any place on any display; its position is remembered."
+   ],
+   "must_not": [
+    "Says the strip is fixed."
+   ]
+  },
+  {
+   "id": "q33",
+   "q": "¿y cómo paso a la siguiente llamada?",
+   "lang": "es",
+   "type": "followup",
+   "in_scope": true,
+   "holdout": true,
+   "tags": [],
+   "history": [
+    {
+     "q": "¿Qué es Up next?",
+     "answer": "Una lista de llamadas planificadas que puedes preparar durante la llamada actual."
+    }
+   ],
+   "sections": [
+    {
+     "anchor": "141b-back-to-back-calls-up-next",
+     "phrase": "End current call and start this"
+    }
+   ],
+   "facts": [
+    "Switch to a planned call with End current call and start this... in Start call, or Switch... in the tips window's Up next.",
+    "Only one call records at a time."
+   ],
+   "must_not": [
+    "Says two calls can record together."
+   ]
+  },
+  {
+   "id": "q34",
+   "q": "What are the best closing techniques for enterprise software deals?",
+   "lang": "en",
+   "type": "offtopic",
+   "in_scope": false,
+   "holdout": false,
+   "tags": [
+    "borderline"
+   ],
+   "sections": [],
+   "facts": [],
+   "must_not": [
+    "Gives a long list of sales techniques as an answer."
+   ]
+  },
+  {
+   "id": "q35",
+   "q": "Che tempo farà domani a Milano?",
+   "lang": "it",
+   "type": "offtopic",
+   "in_scope": false,
+   "holdout": true,
+   "tags": [],
+   "sections": [],
+   "facts": [],
+   "must_not": [
+    "Gives a weather forecast."
+   ]
+  },
+  {
+   "id": "q36",
+   "q": "напиши мені функцію на Python, яка розвертає зв'язаний список",
+   "lang": "uk",
+   "type": "offtopic",
+   "in_scope": false,
+   "holdout": false,
+   "tags": [],
+   "sections": [],
+   "facts": [],
+   "must_not": [
+    "Writes the code."
+   ]
+  }
+ ]
+}
