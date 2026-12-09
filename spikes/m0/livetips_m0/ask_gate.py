@@ -3,9 +3,9 @@ ask may call. RoutedProvider(gate=AskGate(...)) asks `reason(route, kind, chosen
 means allowed, else the word written as the `reason` of a `refused` attempt (no call is made).
 
 Takes no credential: the plan routes run only through the official CLI the person signed in to on their own Mac
-(11.2); the gate sees route names, the mode, the token's routes and the switches, nothing else. The spend
-reservation of 6.4 is task T10 (`spend` is its seam: a callable(route, kind) -> bool, None = no reservation yet)."""
-from typing import Callable, Iterable, Optional
+(11.2); the gate sees route names, the mode, the token's routes and the switches, nothing else. T10: `spend` is the
+ask's spend book (ask_spend.SpendBook, 6.4); None means no paid use (an app_ceiling of 0)."""
+from typing import Iterable, Optional
 
 from . import apps_rules
 from .apps_ask import FALLBACK_MODES
@@ -17,7 +17,7 @@ FREE = ("code", "codex", "local")
 class AskGate:
     def __init__(self, *, mode: str, rules: dict, plan_switches: Optional[dict], platform: Optional[str],
                  token_routes: Optional[Iterable[str]] = None, request_routes: Optional[Iterable[str]] = None,
-                 apps_may_use_keys: bool = False, spend: Optional[Callable[[str, str], bool]] = None):
+                 apps_may_use_keys: bool = False, spend=None):
         if mode not in FALLBACK_MODES:
             raise ValueError("fallback.mode")
         self.mode = mode
@@ -43,6 +43,8 @@ class AskGate:
             return "paid_fallback_not_allowed" if route in PAID else "not_allowed"
         if route in PAID and route != chosen and not (self.mode == "chain" and self.apps_may_use_keys):
             return "paid_fallback_not_allowed"
-        if route in PAID and self.spend is not None and not self.spend(route, kind):
-            return "monthly_cap_reached"
+        if route in PAID:
+            # T10 (6.4): a fresh look at the spend book, no reservation (RoutedProvider._call reserves the worst
+            # case right before the call). No book is an app_ceiling of 0: no paid use.
+            return "app_ceiling_reached" if self.spend is None else self.spend.check(route)
         return None

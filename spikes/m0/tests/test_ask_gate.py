@@ -9,6 +9,7 @@ from livetips_m0 import apps_ask as A
 from livetips_m0 import apps_rules
 from livetips_m0 import routing as R
 from livetips_m0.ask_gate import AskGate
+from livetips_m0.ask_spend import SpendBook
 from livetips_m0.providers import Completion, Provider
 
 CANARY = "sk-canary-0000-not-a-key"
@@ -34,6 +35,11 @@ def rules(code=True, codex=True):
 
 def gate(mode="free_only", switches=None, platform="macos", **kw):
     return AskGate(mode=mode, rules=kw.pop("rules", None) or rules(), plan_switches=switches, platform=platform, **kw)
+
+
+def paid(tmp_path):
+    """T10: a paid call of an ask needs the spend book (6.4) with an app ceiling above 0."""
+    return SpendBook(str(tmp_path), caps={}, token_id="tok_01", app_ceiling=1.0)
 
 
 def asker(tmp_path, preferred, legs, chain, g):
@@ -131,7 +137,7 @@ def test_b_outage_switch_goes_on_to_a_free_route(tmp_path):
 @pytest.mark.parametrize("mode", ["free_only", "chosen_only"])
 def test_c_quota_error_pass(tmp_path, mode):
     openai, gemini = Leg(error="OpenAI: HTTP 429"), Leg()
-    rp, rec = asker(tmp_path, "openai", {"openai": openai, "gemini": gemini}, ["openai", "gemini"], gate(mode))
+    rp, rec = asker(tmp_path, "openai", {"openai": openai, "gemini": gemini}, ["openai", "gemini"], gate(mode, spend=paid(tmp_path)))
     out = ask(rp, rec)
     assert openai.calls == 1 and gemini.calls == 0 and out["would_use"] == "gemini"
     assert "gemini" not in rp.state.read()
@@ -140,7 +146,7 @@ def test_c_quota_error_pass(tmp_path, mode):
 def test_c_quota_error_pass_to_local(tmp_path):
     openai, gemini, local = Leg(error="OpenAI: HTTP 429"), Leg(), Leg()
     rp, rec = asker(tmp_path, "openai", {"openai": openai, "gemini": gemini, "local": local},
-                    ["openai", "gemini", "local"], gate())
+                    ["openai", "gemini", "local"], gate(spend=paid(tmp_path)))
     out = ask(rp, rec)
     assert out["route"]["used"] == "local" and gemini.calls == 0
     assert rows(rec)[-1] == ("local", "quota_pass", "answered", None)
@@ -191,7 +197,7 @@ def test_no_chain_takes_the_gated_chain_not_the_old_switch(tmp_path):
 
 def test_chosen_key_route_answers_under_free_only(tmp_path):
     api = Leg()
-    rp, rec = asker(tmp_path, "api", {"api": api, "local": Leg()}, ["api", "local"], gate())
+    rp, rec = asker(tmp_path, "api", {"api": api, "local": Leg()}, ["api", "local"], gate(spend=paid(tmp_path)))
     out = ask(rp, rec)
     assert out["route"]["used"] == "api" and api.calls == 1 and out["usage"]["billed"] is True
 
@@ -294,7 +300,7 @@ def test_app_prep_job_is_unchanged(tmp_path):
 def test_mode_chain_with_the_token_setting(tmp_path, setting, calls):
     code, api = Leg(error=LIMIT), Leg()
     rp, rec = asker(tmp_path, "code", {"code": code, "api": api}, ["code", "api"],
-                    gate("chain", {"code": True}, apps_may_use_keys=setting))
+                    gate("chain", {"code": True}, apps_may_use_keys=setting, spend=paid(tmp_path)))
     out = ask(rp, rec)
     assert api.calls == calls
     if setting:

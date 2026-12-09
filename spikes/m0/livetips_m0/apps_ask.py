@@ -20,6 +20,8 @@ ASK_FIELDS = ("job", "messages", "max_output_tokens", "fallback", "routes")
 ENVELOPE_FIELDS = ("token_id", "executor_id", "sealed", "stream")
 RESULT_FIELDS = ("ask_id", "status", "answer", "route", "attempts", "usage", "limits", "executor")
 ATTEMPT_FIELDS = ("route", "kind", "result", "reason", "at", "paid")
+# 6.2: the spend problems of 6.4 (T10), by the refused attempt's reason
+SPEND_PROBLEMS = {"monthly_cap_reached": "Monthly cap reached", "app_ceiling_reached": "App ceiling reached"}
 
 
 class AskInvalid(ValueError):
@@ -169,9 +171,28 @@ def run(req: dict, provider: "R.RoutedProvider", recorder: "R.CallRecorder", *, 
     c = provider.complete(model=model, system=system, user=user, max_tokens=req["max_output_tokens"], cache_ttl=None)
     ok = not c.error and bool(c.text)
     attempts = [dict(a) for a in recorder.attempts]
+    book = getattr(provider.gate, "spend", None)
+
+    def figures(route):
+        try:
+            return book.figures(route)
+        except Exception:  # noqa: BLE001  an unreadable book leaves the numbers out, the problem stands
+            return {"cap": None, "app_ceiling": None}
+
+    if not ok:
+        # T10 (6.2, 6.4): a key route refused for its cap or the app's ceiling is its own 429 problem
+        spend = next(((a["reason"], a["route"]) for a in attempts if a["result"] == "refused"
+                      and a["reason"] in SPEND_PROBLEMS), None)
+        if spend is not None:
+            why, route = spend
+            fig = figures(route) if book is not None else {"cap": None, "app_ceiling": None}
+            out = {"type": why, "title": SPEND_PROBLEMS[why], "status": 429, "attempts": attempts}
+            out.update({"cap": fig["cap"]} if why == "monthly_cap_reached" else {"app_ceiling": fig["app_ceiling"]})
+            return out
     if not ok and getattr(provider, "would_use", None):
+        cap = figures(provider.would_use)["cap"] if book is not None else None
         return {"type": "paid_fallback_not_allowed", "title": "Paid fallback not allowed", "status": 409,
-                "would_use": provider.would_use, "cap": None, "retry_at": None, "attempts": attempts}
+                "would_use": provider.would_use, "cap": cap, "retry_at": None, "attempts": attempts}
     cut = (c.stop_reason or "") in ("max_tokens", "length") or bool(c.incomplete)
     return {"ask_id": ask_id,
             "status": "answered" if ok else "error",

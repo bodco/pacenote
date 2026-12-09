@@ -91,12 +91,15 @@ class Leg(Provider):
         return c
 
 
-def _gate():
-    """T9: an ask always has its call gate; both plan routes switched on by the person, on a Mac."""
+def _gate(tmp_path=None):
+    """T9: an ask always has its call gate; both plan routes switched on by the person, on a Mac. T10: a paid call
+    needs the spend book with an app ceiling above 0 (6.4)."""
     from livetips_m0 import apps_rules
     from livetips_m0.ask_gate import AskGate
+    from livetips_m0.ask_spend import SpendBook
     return AskGate(mode="free_only", rules=apps_rules.load(), plan_switches={"code": True, "codex": True},
-                   platform="macos")
+                   platform="macos",
+                   spend=SpendBook(str(tmp_path), caps={}, token_id="tok_01", app_ceiling=1.0) if tmp_path else None)
 
 
 def _cfg(tmp_path):
@@ -154,7 +157,7 @@ def test_run_unanswered_and_multi_turn(tmp_path):
 def test_run_billed_when_a_paid_route_was_called(tmp_path):
     rec = R.CallRecorder()
     rp = R.RoutedProvider("ask", "api", {"api": Leg()}, state=R.RouteState(str(tmp_path / "ai-routes.json")),
-                          chain=["api"], recorder=rec, gate=_gate())
+                          chain=["api"], recorder=rec, gate=_gate(tmp_path))
     out = A.run(A.parse_request(FIX["requests"][0]), rp, rec, model="claude-sonnet-5-5", ask_id="ask_02",
                 limits={"as_of": "2026-12-03T10:15:03Z", "routes": []}, executor=FIX["results"][0]["executor"],
                 cost_usd=0.001)
