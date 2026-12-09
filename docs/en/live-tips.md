@@ -1894,6 +1894,15 @@ remove its partial files. You can retry from **Setup** or **Settings > Component
 If an Ollama download fails, choose **Retry** to resume using the files already downloaded.
 Cancelling a retry also removes partial files saved by earlier attempts for that download.
 
+**Install and permissions in plain words (0.32.0).** The What to install step names the required parts as speech
+recognition, the local search model and the recorder and tips engine, says how much they take together (about 2.5 GB)
+and that it usually takes 5-10 minutes (it depends on the connection), and keeps the technical names (Python, MLX
+Whisper, bge-m3) under Details. The loader names the part that installs in the same words. The time left only goes
+down: it no longer grows when a part stalls or a download's size is corrected. The Permissions step shows each
+permission (microphone, system audio, screen recording, calendars) with its live status, Allowed, Not allowed yet or
+Turned off, which follows System Settings as soon as you come back to Pacenote, and a button that opens the exact pane
+of System Settings > Privacy & Security.
+
 **Settings > Components (0.16.0).** How much Pacenote takes on this Mac (measured) and what is free. Optional parts
 show their size and Remove... or Install; Remove... says what changes and frees the space it measured. Removing the
 local model moves the jobs set to "On this Mac" to the next AI in the chain and turns that step off; the Ollama app

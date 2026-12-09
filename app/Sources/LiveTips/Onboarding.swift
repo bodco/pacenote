@@ -286,42 +286,7 @@ struct OnboardingView: View {
             }
             .onAppear { sig.check() }
         case .permissions:
-            VStack(spacing: 10) {
-                permissionRow("mic", L("onboarding.permissions.mic"), ok: m.micState == .authorized,
-                              button: m.micState == .denied ? L("common.openSettings") : L("onboarding.permissions.micButton")) {
-                    if m.micState == .denied {
-                        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(u) }
-                    } else { m.askMic() }
-                }
-                permissionRow("speaker.wave.2", L("onboarding.permissions.system"), ok: m.sysAudio == true,
-                              button: m.sysAudio == false ? L("common.openSettings") : L("onboarding.permissions.systemButton"),
-                              note: m.sysAudio == false ? L("onboarding.permissions.systemNote") : "") {
-                    m.askSystemAudio()
-                }
-                // 0.8.7 (L3.1): where macOS keeps the switch, and why it says "screen" when Pacenote takes only sound
-                if m.sysAudio != true {
-                    VStack(alignment: .leading, spacing: 6) {
-                        SystemAudioSettingsPicture()
-                        Text(L("onboarding.permissions.screenNote")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, 12)
-                }
-                // 0.9.5 (owner): in the same set, so a call recording never stops to ask
-                permissionRow("record.circle", L("onboarding.permissions.screen"), ok: m.screen,
-                              button: L("onboarding.permissions.screenButton"), note: L("onboarding.permissions.screenOptional")) {
-                    if !ScreenPermission.request() { ScreenPermission.openSettings() }
-                    m.refreshPermissions()
-                }
-                permissionRow("calendar", L("onboarding.permissions.calendars"), ok: cal.access == .granted,
-                              button: cal.access == .denied ? L("common.openSettings") : L("onboarding.permissions.calendarsButton"),
-                              note: L("onboarding.permissions.calendarsNote")) {
-                    cal.connect()
-                }
-                // PB-115 (SX1): said once here; in a team, the Home line then leads to the list of calendars
-                Text(L("onboarding.teamcal")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
-            }
+            PermissionsStep(m: m)      // PB-207: live status per permission and the exact Settings pane
         case .folder:
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
