@@ -306,6 +306,25 @@ Pacenote. Earlier versions are described in the commit messages and in
   personal space until turned on), about one request per call to your own AI. What's new has a note about the
   Analysis tab. Tests: `spikes/m0/tests/test_docs_call_analysis_pb15.py`.
 
+- **Delete a call everywhere (PB-6).** "Delete call…" in a call page's menu and in the call menus of Home, Past calls
+  and the Volya lists opens one sheet with the places where the call has a copy: Pacenote (lists, search, project
+  memory), the files on this Mac (moved to the Trash), the Notion page, the HubSpot call activity and the copy on the
+  Pacenote server. Your own data is ticked by default; Notion and HubSpot need your tick, and a place Pacenote cannot
+  reach now is shown with the reason. "Made from this call" lists the decision and risk pages, HubSpot tasks, notes,
+  the Meeting and contacts Pacenote created, kept unless you tick "Also delete…". Nothing is deleted before you
+  confirm; the result shows each place and item with Retry for what failed. A deleted call is never sent to Notion,
+  HubSpot, the server or Drive again by itself, also after Put Back from the Trash; a write you start by hand asks
+  "Send it again?" first. "Hide here" and "Delete from server…" stay. Docs: section 14.1z20 (EN and UK), PRIVACY.
+  Tests: CoreChecks `callDeleteSheetPB6`, `callDeleteStringsDocsPB6` and the PB-6 delete checks.
+- **Delete from server says when a sync is running (PB-6).** "Delete from server…" on a call that was syncing at that
+  moment quietly did nothing; it now says "A sync of this call is running" and deletes nothing, so you can try again.
+  For a call of an organization you are not signed in to, it now says "Signed in to a different account" and sends
+  nothing, and a call whose organization cannot be named in the request is never deleted from your personal space
+  instead. Test: CoreChecks `callDeleteServerPlacePB6`.
+- **Undo of the tasks added after a call now shows in the call's HubSpot sync log (PB-6).** When the toast's Undo
+  deletes the tasks Pacenote added to HubSpot after a call, their lines in the call's sync log now say undone (also
+  for a delete that waited offline and went through later), and an undo line is added. A task HubSpot refused to
+  delete stays as it was. Test: CoreChecks `hflow`.
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from

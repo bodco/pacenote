@@ -478,6 +478,7 @@ struct HomeRecentRow: View {
         Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }
         Divider()
         Button(L("home.recent.hide"), action: onHide)
+        Button(L("call.delete.menu")) { DeleteCallPanel.show(file: r.file) }      // PB-6 T10a
     }
 
     /// "Mon 16 Nov"

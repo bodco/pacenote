@@ -965,7 +965,7 @@ SNAP_LIMITS = {"rests_on": 5, "cards": 12, "aliases": 8, "card_claims": 5, "quot
 SNAP_MAX_BYTES = 64 * 1024
 SNAP_DAYS = 30
 SEALED = ("seeds", "sources", "items", "cards", "removed")
-WHY = {"excluded": "hidden call", "revoked": "no longer shared", "deleted": "file deleted",
+WHY = {"excluded": "hidden call", "revoked": "no longer shared", "deleted": "file deleted", "forgotten": "deleted call",
        "unknown": "source no longer available", "rejected": "you rejected it"}
 
 
@@ -1416,7 +1416,7 @@ def store_judge(store: S.Store) -> Tuple[Callable, Dict[int, dict]]:
         if not r or r["first_seen"] != s.get("first_seen"):
             return "unknown"
         st = r["state"]
-        return None if st == "active" else st if st in ("excluded", "revoked", "deleted") else "unknown"
+        return None if st == "active" else st if st in ("excluded", "revoked", "deleted", "forgotten") else "unknown"
     return judge, rows
 
 
@@ -1449,17 +1449,21 @@ def read_log(store_path) -> List[dict]:
 def log_judge(lines: List[dict]) -> Tuple[Callable, set]:
     """Every log line counts as pending (7.3): the union of the hidden call stems and revoked ids of any line, and
     every override line with field reject."""
-    stems, revoked, rej = set(), set(), set()
+    stems, revoked, rej, forgot = set(), set(), set(), set()
     for e in lines:
         p = e.get("payload") or {}
         if e["kind"] == "hidden_calls":
             stems |= set(IG._stems(p.get("hidden_calls") or []))
         elif e["kind"] == "revoked":
             revoked |= set(IG._revoked_ids(p.get("revoked") or []))
+        elif e["kind"] == "forgotten_calls":        # PB-6: a deleted call
+            forgot |= set(IG._stems(p.get("calls") or []))
         elif e["kind"] == "override" and p.get("field") == "reject" and p.get("key"):
             rej.add((str(p.get("target") or "entity"), str(p["key"])))
 
     def judge(s: dict) -> Optional[str]:
+        if s.get("call_key") and s["call_key"] in forgot:
+            return "forgotten"
         if s.get("call_key") and s["call_key"] in stems:
             return "excluded"
         ext = s.get("ext_id")

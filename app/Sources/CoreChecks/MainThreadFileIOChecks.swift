@@ -437,12 +437,19 @@ func mainThreadFileIOPB164() {
         // the sync service writes the end of a sync, a pull and a delete through CallSync.commit, never its own copy
         let svc = readSource("CallSyncService.swift")
         for (marker, label) in [("private func run(_ t: String, project p: Project) async -> Bool", "run"),
-                                ("private func merge(_ t: String, orgID: String", "merge"),
-                                ("func deleteFromServer(_ t: String) async -> String?", "deleteFromServer")] {
+                                ("private func merge(_ t: String, orgID: String", "merge")] {
             let code = extractMainThreadCode(in: svc, from: marker)
             expect(code.contains("CallSync.commit("), "PB-164 r3: CallSyncService.\(label) ends through CallSync.commit")
             expect(!code.contains(".save(path)"), "PB-164 r3: CallSyncService.\(label) does not write its own copy")
         }
+        // PB-6 T7c: the delete goes through the one server operation, which ends through CallSync.commit on the state queue
+        let delWrap = extractMainThreadCode(in: svc, from: "func deleteFromServer(_ t: String) async -> String?")
+        expect(delWrap.contains("await deleteServerCopy(") && !delWrap.contains(".save(path)"),
+               "PB-164 r3: CallSyncService.deleteFromServer ends through the server operation, never its own copy")
+        let delCore = extractMainThreadCode(in: readSource("../LiveTipsCore/CallDeleteServer.swift"),
+                                            from: "public static func writeRemoved(path: String, callID: String, status: Int)")
+        expect(delCore.contains("CallSync.commit(") && !delCore.contains(".save(path)"),
+               "PB-164 r3: the server delete writes the state through CallSync.commit")
         let syncCode = extractMainThreadCode(in: svc, from: "func sync(_ t: String) {")
         expect(syncCode.contains("syncAgain.insert(t)"), "PB-164 r3: a sync asked for during a sync is kept for later")
 

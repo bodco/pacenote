@@ -110,6 +110,16 @@ final class DriveRecordings: ObservableObject {
         // nothing
         guard checking.insert(t).inserted else { return }
         Task {
+            // PB-6 T4b: a call whose files were deleted is never uploaded again (also after a Put Back): it leaves the
+            // queue, so it is not tried at every launch, and the call page's button says why. An unreadable ledger
+            // keeps (or puts) the call in the queue: the next launch tries again (fix round 1, spec 4.3: block, not drop)
+            let d = await CallWriteGate.autoDecision(file: t, place: nil, what: "drive")
+            guard d.allows else {
+                checking.remove(t)
+                if CallDeleteGate.retriesLater(d) { enqueue(t) } else { dequeue(t) }
+                if !auto { CallEngine.shared.notify(L("call.delete.notSent", ["place": CallWriteGate.to(nil)]), level: .error) }
+                return
+            }
             let read = await Task.detached(priority: .utility, operation: { RecordingMeta.load(mp) }).value
             checking.remove(t)
             guard !running.contains(t) else { return }
@@ -286,6 +296,8 @@ final class DriveRecordings: ObservableObject {
                 transcriptRunning.remove(t)
                 if let again = transcriptAgain.removeValue(forKey: t) { syncTranscript(t, create: again) }
             }
+            // PB-6 T4b: a call whose files were deleted gets no transcript copy and no update of one
+            guard await CallWriteGate.auto(file: t, place: nil, what: "drive transcript") else { return }
             guard let job = await Task.detached(priority: .utility, operation: {
                 Self.transcriptJob(t, create: create, account: acct, record: rec)
             }).value else { return }
@@ -373,6 +385,8 @@ final class DriveRecordings: ObservableObject {
                 }
                 return (out, DriveTranscriptMeta.load(tp)?.fileID.isEmpty == false)
             }.value
+            // PB-6 T4b: the Drive copies of a call whose files were deleted are not renamed either
+            guard await CallWriteGate.auto(file: t, place: nil, what: "drive rename") else { return }
             if let m = saved { renameParts(m, title: title) }
             if hasCopy { syncTranscript(t, create: false) }
         }

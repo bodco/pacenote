@@ -68,7 +68,16 @@ enum NotionAutoAdd {
         add(file: file, kinds: ["decisions"])
     }
 
+    /// PB-6 T9: decision and risk pages deleted with the call (the ledger's `notionExtras`) are not made again by
+    /// themselves; a call whose files were deleted gets none.
     private static func add(file: String, kinds: Set<String>) {
+        Task { @MainActor in
+            guard await CallWriteGate.autoExtras(file: file, system: .notion, what: "notion decisions and risks") else { return }
+            addNow(file: file, kinds: kinds)
+        }
+    }
+
+    private static func addNow(file: String, kinds: Set<String>) {
         let c = AppConfig.load(from: AppPaths.config)
         guard hasToken, let p = PyTool.project(of: file).project else { return }
         let call = CallPageView.title(file)

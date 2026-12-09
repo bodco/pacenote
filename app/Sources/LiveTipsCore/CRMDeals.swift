@@ -424,11 +424,13 @@ public enum CRMCallDeal {
     public static func write(_ entry: CRMCallLog, connector c: CRMConnector, queue: CRMCallQueue = .shared,
                              fallback: (target: CRMCallTarget, managed: String),
                              allowed: @escaping () async -> Bool = { true }, checked: @escaping (String) -> Void = { _ in },
+                             gate: @escaping () async -> DeleteGateDecision = { .allow },
                              load: @escaping () -> (target: CRMCallTarget, managed: String)?,
                              save: @escaping (_ callId: String, _ managed: String) -> Void,
                              requireTarget: Bool = false) async throws -> Move {
         try await queue.run(entry.key) {
             guard await allowed() else { throw CRMError(code: CRMCallSync.notAllowedCode, message: "", scope: "auto") }
+            try await CRMCallSync.checkGate(gate)     // PB-6 T4b: the deleted-call ledger, asked when the turn comes
             let loaded = load()
             let stored = loaded ?? fallback
             let t = stored.target

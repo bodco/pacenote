@@ -8001,7 +8001,7 @@ func regenerateLaunchPB64() async {
     let resolved = py.range(of: "let launcher = RegenerateLaunch.resolve(launcher)"), token = py.range(of: "NotionAuth.ensureFresh")
     expect(resolved != nil && token != nil && resolved!.lowerBound < token!.lowerBound,
            "outlang launch: PyTool.run takes the task's launcher before the Notion token check")
-    expect(ol.contains("RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page) })"),
+    expect(ol.contains("RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page, pass: pass) })"),
            "outlang launch: Regenerate's Notion page write runs with its launcher")
 }
 await regenerateLaunchPB64()
@@ -9420,5 +9420,19 @@ transcribeLanguagesPB173()
 variantPB23()
 helpCardsPB178()
 askAboutPB178()
+callDeleteSelectionPB6()
+callDeleteRunPB6()
+callDeleteLocalPB6()
+callDeleteNotionKindPB6()
+callDeleteNotionPlacePB6()
+callDeleteGatePB6()
+callDeleteExtrasPB6()
+callDeletePacenotePB6()
+await callDeleteGateCRMPB6()
+await callDeleteHubSpotPlacePB6()
+await callDeleteServerPlacePB6()
+await callDeleteExtrasRunPB6()
+callDeleteSheetPB6()
+callDeleteStringsDocsPB6()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

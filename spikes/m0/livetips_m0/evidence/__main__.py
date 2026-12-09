@@ -10,6 +10,8 @@
               off by default), --no-extract (the switch "Use AI to read sources" off)
     estimate  the pending segments and the cost of extracting them on --route, typical to cap
     exclude   the state-only pass: --hidden-calls and/or --revoked (full current lists), --request-id
+    forget    PB-6: --calls (the app's deleted calls, the list only grows), --request-id: every source of those calls
+              goes `forgotten` and their text is purged at once (queued like exclude while a pass holds the lock)
     override  one pm_override row: --target --key --field --value --at --via, --request-id (any field is stored;
               in S1 search applies only reject and supersede)
     search    --query, --as-of, --exclude, --mode, --k, scope from --scope-json or --title/--companies (decide)
@@ -25,7 +27,8 @@
               in g3-measure/<uid>.jsonl; --answers u,n,c,f,o,s instead of asking)
     measure   PB-53 G3 S4: --report, the summary of the count-only measure log (spec 12.5 step 4)
     rebuild   derived tables again from the files; pm_override rows and source states are kept
-    vacuum    purge revoked sources and superseded snippets nobody cites, then facts left without evidence
+    vacuum    purge revoked and forgotten sources and superseded snippets nobody cites, then facts left without
+              evidence
     delete    the store file, its WAL, lock, log, snapshots and ledgers
 
 Refuses without --project-uid or --store (never derives a key from a path) and when the flag evidence_store is off.
@@ -99,7 +102,9 @@ def cmd_status(a) -> dict:
            "segments_truncated": c("SELECT count(DISTINCT seg_hash) FROM run_item WHERE error LIKE 'truncated%'"),
            "last_extract": dict(st.one("SELECT id, status, route, model, usd, pct_before, pct_after, seconds, error, ended_at FROM run"
                                        " WHERE kind='extract' ORDER BY id DESC LIMIT 1") or {}),
-           "applied_requests": sorted(st.applied_ids()), "pending_requests": [r["request_id"] for r in st.pending_requests()]}
+           "applied_requests": sorted(st.applied_ids()), "pending_requests": [r["request_id"] for r in st.pending_requests()],
+           # PB-6: the deleted calls this store forgot; the app sends the forget again for a ledger key not listed here
+           "forgotten_calls": sorted(st.meta_json("forgotten_calls", []) or [])}
     if a.request_id:
         out["request"] = {"id": a.request_id, "applied": a.request_id in st.applied_ids()}
     if not st.fts:
@@ -302,6 +307,13 @@ def cmd_exclude(a) -> dict:
     return out[0] if len(out) == 1 else {"ok": True, "requests": out}
 
 
+def cmd_forget(a) -> dict:
+    """PB-6: a call deleted with its files leaves project memory (spec 4.4 Pacenote)."""
+    if a.calls is None:
+        return {"ok": False, "error": "forget needs --calls"}
+    return _state_request(a, "forgotten_calls", {"calls": _list(a.calls)})
+
+
 def cmd_override(a) -> dict:
     if not (a.key and a.field):
         return {"ok": False, "error": "override needs --key and --field"}
@@ -378,7 +390,10 @@ def rebuild(st: S.Store, root: str, **kw) -> dict:
 def vacuum(st: S.Store) -> dict:
     """Purge revoked sources and superseded snippets nobody cites, then, in the same transaction, every claim and
     edge left with no evidence and every llm alias with no alias_seen row (spec sections 6 and 13.4). A claim or edge
-    a revoked source quotes goes first, with all its evidence, even when another file quotes it too (spec 13.4)."""
+    a revoked source quotes goes first, with all its evidence, even when another file quotes it too (spec 13.4).
+    PB-6: forgotten sources (deleted calls) are purged first (IG.purge_forgotten); the final VACUUM drops the freed
+    pages, so their text is not left in the file."""
+    forgot = IG.purge_forgotten(st)
     with st.conn:
         c = st.conn
         c.execute("DROP TABLE IF EXISTS _gone")
@@ -411,8 +426,9 @@ def vacuum(st: S.Store) -> dict:
     st.conn.execute("VACUUM")
     from .related import vacuum_snapshots
     snaps = vacuum_snapshots(st)        # PB-53 G3 (7.2, 7.5): snapshots after 30 days, ledgers of stems with no sheet
-    return {"revisions": n_rev, "snippets": n_sn, "claims": n_cl, "edges": n_ed, "snapshots": snaps["snapshots"],
-            "ledgers": snaps["ledgers"]}
+    return {"revisions": n_rev + forgot["revisions"], "snippets": n_sn + forgot["snippets"],
+            "claims": n_cl + forgot["claims"], "edges": n_ed + forgot["edges"], "snapshots": snaps["snapshots"],
+            "ledgers": snaps["ledgers"], "forgotten": forgot}
 
 
 def cmd_rebuild(a) -> dict:
@@ -520,7 +536,7 @@ def cmd_measure(a) -> dict:
 
 
 COMMANDS = {"status": cmd_status, "measure": cmd_measure, "related": cmd_related, "ingest": cmd_ingest, "pass": cmd_ingest, "exclude": cmd_exclude,
-            "override": cmd_override, "search": cmd_search, "card": cmd_card, "rebuild": cmd_rebuild,
+            "override": cmd_override, "forget": cmd_forget, "search": cmd_search, "card": cmd_card, "rebuild": cmd_rebuild,
             "vacuum": cmd_vacuum, "delete": cmd_delete, "estimate": cmd_estimate, "topics": cmd_topics,
             "global": cmd_global, "meeting": cmd_meeting}
 
@@ -535,6 +551,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--config", default="")
     ap.add_argument("--hidden-calls", action="append")
     ap.add_argument("--revoked", action="append")
+    ap.add_argument("--calls", action="append", help="forget: the deleted calls' stems or file names (PB-6)")
     ap.add_argument("--web-dirs", action="append")
     ap.add_argument("--tracker", default=None)
     ap.add_argument("--valid-from", default="")

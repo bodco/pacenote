@@ -180,11 +180,18 @@ public struct CRMSyncEntry: Codable, Equatable, Identifiable {
     public var undone = false
     public var revision = ""               // HubSpot's updatedAt from the answer to this write; Undo needs it unchanged
     public var portal = ""                 // the HubSpot portal written to; Undo needs the key's portal to be this one
+    /// PB-6 T8: what the object is called, so "Delete call…" can list it without network: a task's subject, a contact's
+    /// name. Never for a note (its text is the call's, the log holds no transcript text): a note is shown by type and date.
+    public var label = ""
     public init(at: Date = Date(), object: String, action: String, source: String, hubspotId: String = "", fields: [String] = [],
-                old: [String: String] = [:], ok: Bool = true, error: String = "", revision: String = "", portal: String = "") {
+                old: [String: String] = [:], ok: Bool = true, error: String = "", revision: String = "", portal: String = "",
+                label: String = "") {
         self.at = at; self.object = object; self.action = action; self.source = source; self.hubspotId = hubspotId
         self.fields = fields; self.old = old; self.ok = ok; self.error = error; self.revision = revision; self.portal = portal
+        self.label = Self.label(object, label)
     }
+    /// A note never keeps a label, whoever wrote it.
+    static func label(_ object: String, _ label: String) -> String { object == "notes" ? "" : label }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = (try? c.decode(String.self, forKey: .id)) ?? UUID().uuidString.lowercased()
@@ -200,6 +207,7 @@ public struct CRMSyncEntry: Codable, Equatable, Identifiable {
         undone = (try? c.decode(Bool.self, forKey: .undone)) ?? false
         revision = (try? c.decode(String.self, forKey: .revision)) ?? ""
         portal = (try? c.decode(String.self, forKey: .portal)) ?? ""
+        label = Self.label(object, (try? c.decode(String.self, forKey: .label)) ?? "")
     }
 }
 
@@ -353,7 +361,11 @@ public enum CRMSyncLog {
     /// The lines of one Apply in Update HubSpot: one per written object (done, in write order) and, on an error, one
     /// failed line for `failed`, the object whose request was being sent when it failed ("" or nil: none was).
     public static func applyEntries(plan p: CRMUpdatePlan, done: [CRMUndoItem], error: String?, failed: String?, portal: String,
-                                    source: String, sync: CRMSyncSettings, revisions: [String: String] = [:], now: Date = Date()) -> [CRMSyncEntry] {
+                                    source: String, sync: CRMSyncSettings, revisions: [String: String] = [:], labels: [String: String] = [:],
+                                    now: Date = Date()) -> [CRMSyncEntry] {
+        // PB-6 T8: each line's name, keyed "type/id" like `revisions` (a contact's name from the people step); a task
+        // falls back to the plan's subject; a note never gets one (CRMSyncEntry drops it)
+        func label(_ d: CRMUndoItem) -> String { labels[d.type + "/" + d.id] ?? (d.type == "tasks" ? p.task?.subject ?? "" : "") }
         func fields(_ type: String, _ old: [String: String]) -> [String] {
             switch type {
             case "notes": return ["hs_note_body"]
@@ -368,7 +380,8 @@ public enum CRMSyncLog {
         // Pacenote created keeps an Undo record (CRMTimeline.createdKey) and is a create
         var out = done.map { d in
             CRMSyncEntry(at: now, object: d.type, action: d.type == "deals" || d.type == "callDeal" || (!d.old.isEmpty && d.old[CRMTimeline.createdKey] == nil) ? "update" : "create", source: source,
-                         hubspotId: d.id, fields: fields(d.type, d.old), old: d.old, revision: revisions[d.type + "/" + d.id] ?? "", portal: portal)
+                         hubspotId: d.id, fields: fields(d.type, d.old), old: d.old, revision: revisions[d.type + "/" + d.id] ?? "", portal: portal,
+                         label: label(d))
         }
         // the row that was being sent, as Apply recorded it; never guessed from the plan (a skipped row is not a failure)
         if let e = error, let f = failed, !f.isEmpty {

@@ -456,8 +456,16 @@ final class CallHistory: ObservableObject {
         var end: Date?
         var lines: Int?
         var notionURL: String?
+        // PB-6 T3: the page id and whether Pacenote created the page, from the wrapup_notion line (CallDelete.notionKind);
+        // nil for a call written before (an older history.json decodes as before)
+        var notionPageID: String?
+        var notionCreated: Bool?
         var costUSD: Double?
         var hidden = false
+        // PB-6 T6: deleted with its files ("Delete call…" with local files). The record stays hidden for good (it is the
+        // ignore list of the disk scan, so a Put Back from the Trash does not bring the call back, owner decision D1);
+        // nil for every other record (an older history.json decodes as before)
+        var deleted: Bool?
         var minutes: Double?       // from the first to the last line of the transcript
         var prepared: Bool?        // a preparation (<stem>.brief.md) was there
         var source: String?        // 0.8.6 (B): "file" or "link" for a transcribed recording, nil for a call
@@ -495,6 +503,15 @@ final class CallHistory: ObservableObject {
     func hide(_ r: Record) {
         update(r.file) { $0.hidden = true }
         EvidenceService.shared.hiddenChanged(file: r.file)     // PB-52 G2 (S5): the state-only pass at once, also during a call
+    }
+
+    /// PB-6 T6: the record step of "Delete call…": hidden like "Hide here", and with `full` (the call's files are
+    /// deleted) marked `deleted`. Every record of the key (the app's `.app.md` and the skill's `.md` of one call).
+    /// Returns their transcript paths; the caller (CallDeletePacenote) sends the hide's state-only pass for each.
+    func markDeleted(key: String, full: Bool) -> [String] {
+        let files = records.map(\.file).filter { CallDeleteLocal.key($0) == key }
+        for f in files { update(f) { $0.hidden = true; if full { $0.deleted = true } } }
+        return files
     }
 
     /// A call that has just ended.
@@ -555,8 +572,32 @@ final class CallHistory: ObservableObject {
         if records.contains(where: { $0.file == file }) { update(file) { $0.recordedSeconds = seconds; $0.resumed = resumed } }
     }
 
-    func setNotion(file: String, url: String) {
-        if records.contains(where: { $0.file == file }) { update(file) { $0.notionURL = url } }
+    /// The call's Notion page. All three fields are written every time, so a new or cleared url never keeps an old
+    /// page id or `created` (a stale true could archive a page that is not Pacenote's, PB-6).
+    func setNotion(file: String, url: String, pageID: String? = nil, created: Bool? = nil) {
+        if records.contains(where: { $0.file == file }) {
+            update(file) {
+                let keep = CallDelete.keepCreated(oldPageID: $0.notionPageID, oldCreated: $0.notionCreated, pageID: pageID, created: created)
+                $0.notionURL = url; $0.notionPageID = pageID; $0.notionCreated = keep
+            }
+        }
+    }
+
+    /// PB-6 T7a: after the Notion place of "Delete call…" is deleted (or found in Notion's trash), every record of the
+    /// key that links that page loses the link: url, page id and created together, so the call page shows no Notion
+    /// line. The ids stay in the deleted-call ledger. A record that links another page keeps it.
+    func clearNotion(key: String, pageID: String) {
+        let page = CallDelete.notionID(pageID)
+        let files = records.filter {
+            CallDeleteLocal.key($0.file) == key && !page.isEmpty
+                && (CallDelete.notionID($0.notionURL ?? "") == page || CallDelete.notionID($0.notionPageID ?? "") == page)
+        }.map(\.file)
+        for f in files { update(f) { $0.notionURL = nil; $0.notionPageID = nil; $0.notionCreated = nil } }
+    }
+
+    /// PB-6 T3: the page a wrapup_notion write reported (CallDelete.notionCapture).
+    func setNotion(file: String, capture c: NotionPageCapture) {
+        setNotion(file: file, url: c.url, pageID: c.pageID, created: c.created)
     }
 
     func addCost(file: String, _ usd: Double) {

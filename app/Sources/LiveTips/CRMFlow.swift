@@ -106,6 +106,14 @@ extension CRMService {
 /// H2: the Call engagement of a finished call, from the call page as edited. Nothing from the transcript.
 @MainActor
 enum CRMCallLogger {
+    /// PB-6 T10a fix round 2 (spec 4.3 step 1): the calls (by base) whose Auto run, Apply, Meeting pick or Undo is going,
+    /// from the first request to the last sync log line (those lines are written after the `CRMCallQueue` turns).
+    /// "Delete call…" refuses while its call is here.
+    private(set) static var writing: [String: Int] = [:]
+    static func begin(_ base: String) { writing[base, default: 0] += 1 }
+    static func end(_ base: String) { let n = (writing[base] ?? 1) - 1; writing[base] = n > 0 ? n : nil }
+    static func isWriting(file: String) -> Bool { writing[file.hasSuffix(".md") ? String(file.dropLast(3)) : file] != nil }
+
     /// The call key, stored at once, so Auto, an open Update window and its Relink queue under the same one. H3: taken
     /// before any async step, as the people write and Relink use the queue too.
     static func keyed(base: String, _ link: CRMLink) -> CRMLink {
@@ -141,6 +149,7 @@ enum CRMCallLogger {
                       attempt: CRMSyncLog.Attempt = CRMSyncLog.Attempt()) async throws -> CRMCallResult {
         try await CRMCallSync.log(entry, connector: c, fallback: CRMSyncLog.retryTarget(bound: bound, target(link)),
                                   allowed: allowed, checked: attempt.record,
+                                  gate: { await CallWriteGate.decision(file: base, place: .hubspot) },     // PB-6 T4b
                                   load: { CRMLink.load(base: base).map { CRMSyncLog.retryTarget(bound: bound, target($0)) } },
                                   save: { id in var d = CRMLink.load(base: base) ?? link; d.callId = id; d.save(base: base) },
                                   requireTarget: true)     // PB-175: never a Call with no contact, company or deal
@@ -199,21 +208,30 @@ enum CRMCallLogger {
 
     @MainActor private static func send(_ file: String, source: String, bound: String?) async -> (line: String, saved: Bool) {
         let base = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
+        begin(base); defer { end(base) }      // PB-6 T10a: Delete call refuses until the last sync line is written
         guard var l = CRMLink.load(base: base), let c = CRMService.shared.connector() else { return (L("crm.update.noLink"), true) }
         l = keyed(base: base, l)     // H3: before the people write, so it queues with an open window's Apply and Relink
         var saved = true
         if source == "auto" {
+            // PB-6 T4b: a call whose files were deleted gets nothing in HubSpot by itself, people included (the Call
+            // itself is checked against its own HubSpot place inside its turn)
+            guard await CallWriteGate.auto(file: file, place: nil, what: "hubspot auto") else { return ("", saved) }
             let cfg = SettingsWindow.model.config.crm
-            if cfg.autoCreateContacts || cfg.autoCreateCompanies || (cfg.autoCreateLeads && cfg.proposeLeads) {
+            // PB-6 T9: contacts deleted with the call's HubSpot extras are not made again by Auto (the Call, companies and
+            // leads still go: they are not extras, spec D2)
+            var contacts = false
+            if cfg.autoCreateContacts { contacts = await CallWriteGate.autoExtras(file: file, system: .hubspot, what: "hubspot auto contacts") }
+            let people = contacts || cfg.autoCreateCompanies || (cfg.autoCreateLeads && cfg.proposeLeads)
+            if people {
                 // before the Call, so it gets them; nothing is created into another portal's link (the Call below checks
                 // the portal again and refuses the same way)
                 do {
                     try await CRMPortal.verify(link: l.portalId, connector: c)
-                    let a = await CRMPeopleFlow.auto(file: file, link: l, connector: c, name: "", callWritten: cfg.autoWrites(.calls))
+                    let a = await CRMPeopleFlow.auto(file: file, link: l, connector: c, name: "", callWritten: cfg.autoWrites(.calls), contacts: contacts)
                     l = a.link
                     // one line per person made; a create HubSpot refused gets a failed line (a relink meanwhile: Relink, no line)
                     let refused = a.failure.flatMap { $0.scope == "portal" ? nil : $0.message }
-                    saved = CRMSyncRecorder.people(a.made, failed: refused, stem: base, source: source, portal: l.portalId, connector: c)
+                    saved = CRMSyncRecorder.people(a.made, labels: a.labels, failed: refused, stem: base, source: source, portal: l.portalId, connector: c)
                     if let e = a.failure ?? a.problem { report(e) }     // the Call below is still logged with what was made
                 } catch { report(error) }
             }
@@ -236,6 +254,10 @@ enum CRMCallLogger {
         } catch let e as CRMError where CRMTargetGap.isGap(e) {
             // PB-175: nothing sent and no failed sync line (there is nothing to retry): the call page offers the picker
             return (L("crm.pick.noTarget"), saved)
+        } catch let e as CRMError where e.code == CRMCallSync.deletedCode && e.scope == CRMCallSync.deletedScope {
+            // PB-6 T4b: the call is deleted from HubSpot (or being deleted): nothing sent, no failed line to retry
+            AppLog.app("hubspot: Call not written (\(source): deleted) call=\(AppLog.stem(file))")
+            return (source == "auto" ? "" : L("call.delete.notSent", ["place": "HubSpot"]), saved)
         } catch let e as CRMError where bound != nil && e.code == CRMPortal.mismatchCode {
             return (L("crm.log.otherPortal"), saved)     // Retry for another portal: nothing sent, the line stays as it is
         } catch {
@@ -534,12 +556,29 @@ struct CRMUpdateView: View {
     }
 
     func apply() {
+        // PB-6 T4b: a Call deleted from HubSpot asks "Send it again?" first (only Yes lifts it); a call whose files were
+        // deleted gets nothing. The other rows are not stopped by the Call's own place.
+        let callOn = plan?.rows.first(where: { $0.id == "call" })?.on == true
+        // PB-6 T9: a row that makes an object (a note, the transcript note, a task, a Meeting, a ticked person) asks again
+        // when the call's HubSpot extras were deleted; the Call, the deal and the Email are not extras
+        let makes = plan?.rows.contains(where: { $0.on && !["call", "deal", "email"].contains($0.id) }) == true
+            || people.rows.contains(where: \.on)
+        CallWriteGate.manual(file: file, place: .hubspot, writesPlace: callOn, origin: .window) {
+            CallWriteGate.manualExtras(file: file, system: .hubspot, makes: makes, origin: .window) { applyNow() }
+        }
+    }
+
+    func applyNow() {
+        guard !busy else { return }      // PB-6 T4b: the gate answers later than the click; a second click waits for none
         guard var p = plan, var l = link, let c = crm.connector(), dm.ready(for: l.dealId) else { return }
         l = CRMCallLogger.keyed(base: base, l); link = l      // H3: one queue key with Auto and Relink, before any write
         let dealFields = dm.fields(for: l.dealId)      // H4: ticked suggestions and a stage of the deal's own pipeline; evidence is never part of it
         busy = true; status = L("crm.writing")
+        CRMCallLogger.begin(base)      // PB-6 T10a: Delete call refuses until the last sync line is written
         Task {
+            defer { CRMCallLogger.end(base) }
             var done: [CRMUndoItem] = []
+            var peopleLabels: [String: String] = [:]       // PB-6 T8: the created contacts' names for their sync log lines
             var fields = 0
             var extra = ""
             var sending = ""       // H6: the object whose request is out, so a failed sync line names it and no other
@@ -554,8 +593,9 @@ struct CRMUpdateView: View {
                 // H3: the ticked people first, so the Call (and the note and task) are associated with them
                 let callWritten = p.rows.first(where: { $0.id == "call" })?.on == true && p.callLog != nil
                 sending = "contacts"
-                let (nl, made, problem) = await people.apply(link: l, connector: c, base: base, callWritten: callWritten)
+                let (nl, made, names, problem) = await people.apply(link: l, connector: c, base: base, callWritten: callWritten)
                 done += made
+                peopleLabels.merge(names) { _, b in b }
                 sending = ""
                 if nl != l {
                     l = nl; link = nl
@@ -612,7 +652,8 @@ struct CRMUpdateView: View {
                 }
                 UsageLog.log("update_crm", ["fields": fields])
                 let revs = revisions()
-                let saved = CRMSyncRecorder.applied(plan: p, portal: l.portalId, done: done, error: nil, failed: nil, stem: base, source: source, revisions: revs)
+                let saved = CRMSyncRecorder.applied(plan: p, portal: l.portalId, done: done, error: nil, failed: nil, stem: base, source: source, revisions: revs,
+                                                    labels: peopleLabels)
                 undo = done; undoPortal = l.portalId; undoRevisions = revs
                 undoUntil = Date().addingTimeInterval(CRMSyncLog.applyUndoSeconds); applied = true
                 status = CRMSyncRecorder.status(L("crm.updated", ["crm": c.providerName]) + extra, saved: saved)
@@ -626,14 +667,16 @@ struct CRMUpdateView: View {
                 let mismatch = (cause as? CRMError)?.code == CRMPortal.mismatchCode
                 let gap = CRMTargetGap.isGap(cause)     // PB-175: no contact, company or deal: nothing sent, the picker is the way on
                 needsRelink = mismatch && retryPortal == nil
+                let deleted = CRMCallSync.isRefusal(cause)     // PB-6 T4b: refused in its turn
                 status = gap ? L("crm.pick.noTarget")
-                    : mismatch ? (retryPortal == nil ? L("crm.relink.needed") : L("crm.log.otherPortal")) : ((error as? CRMError)?.message ?? error.localizedDescription)
+                    : mismatch ? (retryPortal == nil ? L("crm.relink.needed") : L("crm.log.otherPortal"))
+                    : deleted ? L("call.delete.notSent", ["place": "HubSpot"]) : ((error as? CRMError)?.message ?? error.localizedDescription)
                 // a portal mismatch (or a call with no target) sent nothing for its row (Relink or the picker, not Retry,
                 // is the way on, so no failed line), but rows written before it (a note) still get their lines (fix round 9)
                 let quiet = mismatch || gap
                 if !quiet || !done.isEmpty {
                     let saved = CRMSyncRecorder.applied(plan: p, portal: l.portalId, done: done, error: quiet ? nil : status, failed: quiet ? nil : sending,
-                                                        stem: base, source: source, revisions: revs)
+                                                        stem: base, source: source, revisions: revs, labels: peopleLabels)
                     status = CRMSyncRecorder.status(status, saved: saved)
                 }
                 if !gap { AnalyticsTracker.shared.error("crm", Analytics.errorCode(message: status), provider: "hubspot") }   // S5: code only
@@ -649,7 +692,9 @@ struct CRMUpdateView: View {
         l = CRMCallLogger.keyed(base: base, l); link = l      // H3: one queue key with Auto, Apply and Relink
         m.target = target; m.targetPortal = pickPortal       // written only in the portal that offered it
         busy = true; status = L("crm.writing")
+        CRMCallLogger.begin(base)      // PB-6 T10a: Delete call refuses until the sync line is written
         Task {
+            defer { CRMCallLogger.end(base) }
             let t = await CRMTimelineLogger.apply(w, connector: c, meeting: m, email: nil, base: base, link: l, refs: CRMCallLogger.refs(l)) { $0 == "meeting" }
             // an open Undo of another portal is not joined: each record is undone only in the portal it was written in
             if (undoUntil ?? .distantPast) <= Date() || (!t.portal.isEmpty && undoPortal != t.portal) { undo = []; undoRevisions = [:] }
@@ -721,7 +766,9 @@ struct CRMUpdateView: View {
         let items = undo, portal = undoPortal, revs = undoRevisions; undo = []; undoUntil = nil
         let base = base, key = CRMCallLogger.keyed(base: base, link ?? CRMLink()).callKey
         let o = CRMUndoOutcomes()
+        CRMCallLogger.begin(base)      // PB-6 T10a: Delete call refuses until the undo lines are written
         Task {
+            defer { CRMCallLogger.end(base) }
             let r = await CRMCallLogger.undo(items, portal: portal, base: base, key: key, connector: c,
                                              check: CRMSyncLog.undoCheck(revision: { revs[$0.type + "/" + $0.id] ?? "" }, deadline: deadline, connector: c),
                                              result: { it, err in o.record(it, err, stem: base, source: "click") })

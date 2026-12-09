@@ -56,6 +56,15 @@ public struct CRMPeopleResult {
     public var reused = 0
     public var failure: CRMError?
     public var changed: Bool { !created.isEmpty || reused > 0 }
+    /// PB-6 T8: the sync log's label of each contact this run created, keyed "contacts/<id>" (a found one is not ours).
+    public var labels: [String: String] { Self.labels(created: created, contacts: contacts) }
+    public static func labels(created: [(type: String, id: String)], contacts: [CRMContact]) -> [String: String] {
+        var out: [String: String] = [:]
+        for c in created where c.type == "contacts" {
+            if let name = contacts.first(where: { $0.id == c.id })?.name, !name.isEmpty { out["contacts/" + c.id] = name }
+        }
+        return out
+    }
 }
 
 /// What the call's stored link (<stem>.crm.json) holds when the write's turn comes: the Call id, the portal and the refs.

@@ -1512,6 +1512,7 @@ struct RecentCard: View {
             Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }      // 0.10.1 (A3)
             Divider()
             Button(L("home.recent.hide"), action: onHide)
+            Button(L("call.delete.menu")) { DeleteCallPanel.show(file: r.file) }      // PB-6 T10a
         }
         .help(L("home.recent.help.page"))
         .accessibilityElement(children: .combine)
@@ -1669,6 +1670,7 @@ struct PastCallRow: View {
         Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }
         Divider()
         Button(L("home.recent.hide"), action: onHide)
+        Button(L("call.delete.menu")) { DeleteCallPanel.show(file: r.file) }      // PB-6 T10a
     }
 
     var body: some View {
@@ -1791,6 +1793,7 @@ struct RecentRow: View {
             Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }      // 0.10.1 (A3)
             Divider()
             Button(L("home.recent.hide"), action: onHide)
+            Button(L("call.delete.menu")) { DeleteCallPanel.show(file: r.file) }      // PB-6 T10a
         }
         .help(L("home.recent.help.page"))
     }

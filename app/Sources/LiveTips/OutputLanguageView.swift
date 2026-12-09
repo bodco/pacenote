@@ -126,11 +126,15 @@ final class OutputLanguageModel: ObservableObject {
             if let page = CallPageSync.of(self.file).notionURL {
                 if meetingFailed { problems.append(L("call.outlang.notionSkipped")) }     // the page would lose its meeting notes
                 else if self.stopped { self.finish(problems); return }
-                // PB-64: the page write goes through the launcher, so the gate is checked again after the token check
-                else if let err = await RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page) }) {
-                    if self.stopped { self.finish(problems); return }     // PB-64: ended or not started by a call start
-                    problems.append(err)
-                }
+                // PB-6 T4a: a call deleted from Notion (or being deleted there) keeps its page as it is, and says so
+                else if let pass = await NotionWriteGate.autoPass(file: self.file, what: "regenerate") {
+                    if self.stopped { self.finish(problems); return }
+                    // PB-64: the page write goes through the launcher, so the gate is checked again after the token check
+                    if let err = await RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page, pass: pass) }) {
+                        if self.stopped { self.finish(problems); return }     // PB-64: ended or not started by a call start
+                        problems.append(err)
+                    }
+                } else { problems.append(L("call.outlang.notionDeleted")) }
             }
             let fu = FollowUpModel.of(self.file)
             if fu.hasDraft, !CallLanguage.readSidecar(transcript: self.file).followUpUsesClientLanguage {
@@ -161,7 +165,9 @@ final class OutputLanguageModel: ObservableObject {
 
     /// The page's Summary, Recap and Meeting notes: the same wrapup_notion run as after a call, on the call's own page (--page: never a lookup by date, never a new page). wrapup_notion
     /// records the Notion language in the sidecar itself, after Notion took the write; a failure leaves "out of date" and shows here.
-    private func rewriteNotionPage(page: String) async -> String? {
+    /// PB-6 T4a: `pass` is NotionWriteGate's answer for this call; only the gate makes one.
+    private func rewriteNotionPage(page: String, pass: NotionGatePass) async -> String? {
+        guard pass.covers(file) else { return L("call.outlang.notionDeleted") }
         let c = AppConfig.load(from: AppPaths.config)
         let appRoot = c.effectiveAppRoot(appSupport: AppPaths.support.path)
         let (proj, ws) = PyTool.project(of: file)

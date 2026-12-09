@@ -66,8 +66,9 @@ def prepare(store: S.Store, scope: Optional[dict], as_of: Optional[str], exclude
     _src(id, cls) for sources, _ent(id) for visible entities."""
     c = store.conn
     for t in ("_others", "_ownf", "_othf", "_deny", "_excl", "_eside", "_snip", "_src", "_rev", "_ent", "_claim", "_edge",
-              "_tsent", "_ttop", "_toth"):
+              "_tsent", "_ttop", "_toth", "_dsn"):
         c.execute("DROP TABLE IF EXISTS temp.{}".format(t))
+    c.execute("CREATE TEMP TABLE _dsn(id INTEGER PRIMARY KEY)")     # PB-6: snippets denied one by one
     c.execute("CREATE TEMP TABLE _others(name TEXT PRIMARY KEY)")
     c.execute("CREATE TEMP TABLE _ownf(rel TEXT)")
     c.execute("CREATE TEMP TABLE _othf(rel TEXT)")
@@ -80,13 +81,21 @@ def prepare(store: S.Store, scope: Optional[dict], as_of: Optional[str], exclude
         c.executemany("INSERT INTO _ownf VALUES (?)", [(r,) for r in sp[2]])
         c.executemany("INSERT INTO _othf VALUES (?)", [(r,) for r in sp[3]])
     # pending hides and revokes of the state-request log are denied exactly as after they apply (section 13.1)
-    stems, rev = set(), set()
+    stems, rev, forgot = set(), set(), set()
     for req in store.pending_requests():
         p = req.get("payload") or {}
         if req["kind"] == "hidden_calls":
             stems |= set(IG._stems(p.get("hidden_calls") or []))
         elif req["kind"] == "revoked":
             rev |= set(IG._revoked_ids(p.get("revoked") or []))
+        elif req["kind"] == "forgotten_calls":      # PB-6: a deleted call, every source of it
+            forgot |= set(IG._stems(p.get("calls") or []))
+    if forgot:
+        c.executemany("INSERT OR IGNORE INTO _deny SELECT id FROM source WHERE call_key=?", [(s,) for s in forgot])
+        # and the register events of the items that call added (the register is one source of the whole project)
+        reg = IG.register_snippet_events(store)
+        ids = IG.forgotten_item_ids([e for _i, e in reg], forgot)
+        c.executemany("INSERT OR IGNORE INTO _dsn VALUES (?)", [(i,) for i, e in reg if str(e.get("id")) in ids])
     if stems:
         c.executemany("INSERT OR IGNORE INTO _deny SELECT id FROM source WHERE call_key=? AND kind IN ({})".format(
             ",".join("'{}'".format(k) for k in CALL_KINDS)), [(s,) for s in stems])
@@ -164,14 +173,15 @@ def prepare(store: S.Store, scope: Optional[dict], as_of: Optional[str], exclude
               "w1": (window or ("", "9999"))[1] or "9999"}
     store._side = (side, {"client": client})     # prepare_topics reuses the side rule on summary inputs only (S4)
     c.execute("CREATE TEMP TABLE _snip AS SELECT sn.id AS sid, s.id AS src, s.origin AS origin,"
-              " CASE WHEN s.state IN ('excluded','revoked') OR s.id IN (SELECT id FROM _deny) OR ({side})='other'"
+              " CASE WHEN s.state IN ('excluded','revoked','forgotten') OR s.id IN (SELECT id FROM _deny) OR ({side})='other'"
+              " OR sn.id IN (SELECT id FROM _dsn)"
               " THEN 'denied' WHEN s.state='deleted' OR s.id IN (SELECT id FROM _excl) THEN 'ignored' ELSE 'pass' END AS cls,"
               " CASE WHEN {tok} THEN 1 ELSE 0 END AS tok"
               " FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s ON s.id=rv.source_id".format(
                   side=side, tok=tok), params)
     c.execute("CREATE INDEX temp._snip_i ON _snip(sid)")
     # source classes for the rows with no evidence of their own (deterministic entities)
-    c.execute("CREATE TEMP TABLE _src AS SELECT s.id AS id, CASE WHEN s.state IN ('excluded','revoked')"
+    c.execute("CREATE TEMP TABLE _src AS SELECT s.id AS id, CASE WHEN s.state IN ('excluded','revoked','forgotten')"
               " OR s.id IN (SELECT id FROM _deny) THEN 'denied' WHEN s.state='deleted' OR s.id IN (SELECT id FROM _excl)"
               " THEN 'ignored' ELSE 'pass' END AS cls, EXISTS (SELECT 1 FROM revision rv WHERE rv.source_id=s.id AND ({})) AS tok"
               " FROM source s".format(

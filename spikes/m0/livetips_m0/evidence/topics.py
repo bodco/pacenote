@@ -45,7 +45,7 @@ OVERLAP = 0.5             # a re-detected community keeps the stored topic it sh
 def _denied_sources(store: S.Store) -> set:
     """Sources whose rows never enter a topic or a summary: excluded or revoked, or named by a pending hide or revoke
     in the state-request log (read as denied before it applies, section 13.1)."""
-    out = {r[0] for r in store.q("SELECT id FROM source WHERE state IN ('excluded', 'revoked')")}
+    out = {r[0] for r in store.q("SELECT id FROM source WHERE state IN ('excluded', 'revoked', 'forgotten')")}
     stems, rev = set(), set()
     for req in store.pending_requests():
         p = req.get("payload") or {}
@@ -53,6 +53,9 @@ def _denied_sources(store: S.Store) -> set:
             stems |= set(IG._stems(p.get("hidden_calls") or []))
         elif req["kind"] == "revoked":
             rev |= set(IG._revoked_ids(p.get("revoked") or []))
+        elif req["kind"] == "forgotten_calls":      # PB-6: a deleted call, every source of it
+            for k in IG._stems(p.get("calls") or []):
+                out |= {r[0] for r in store.q("SELECT id FROM source WHERE call_key=?", (k,))}
     for s in sorted(stems):
         out |= {r[0] for r in store.q("SELECT id FROM source WHERE call_key=? AND kind IN ({})".format(
             ",".join("'{}'".format(k) for k in IG.CALL_KINDS)), (s,))}
