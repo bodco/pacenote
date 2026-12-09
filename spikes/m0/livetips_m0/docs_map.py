@@ -2,7 +2,7 @@
 
 A short, deterministic table of contents of the English guide (docs/en/live-tips.md) and the help cards
 (rules/help_cards.yaml) that the model reads in step 1 to pick what to read in step 2. Pure code: no model, no network,
-built on every run from the two files in a few milliseconds.
+built from the two files and cached until one of them changes.
 
 - Ids are short and positional, resolved by code (the model never types an anchor): `s<N>` the Nth heading of the guide,
   `s<N>.<k>` the kth part of heading N, `c<N>` the Nth help card. Nothing outside one run stores an id.
@@ -25,7 +25,8 @@ from . import docs_ask
 
 PART_SPLIT = 6000          # a heading with more text than this is cut into parts
 PART_TARGET = 4500         # a part is collected up to this size, then ends at the next good boundary
-PART_CAP = int(PART_TARGET * 1.3)   # no boundary within this size: the part ends at the next line break
+PART_CAP = int(PART_TARGET * 1.3)   # no boundary within this size: back to the last boundary, else next line break
+PART_MIN = PART_TARGET // 3         # a part cut back to an earlier boundary keeps at least this much
 MAP_MAX_CHARS = 24000      # the map text for the model never exceeds this (a test fails first)
 MAX_SECTIONS = 10          # ids step 1 may name (used from T3a on)
 EMBED_MODEL = "bge-m3"     # the name that goes into the cache key of the semantic vectors (section 8)
@@ -33,7 +34,8 @@ LABEL_CHARS = 50
 
 _FENCE = re.compile(r"^\s*(```+|~~~+)")
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
-_LEAD_IN = re.compile(r"^\s*(?:[-*+]\s+)?\*\*")                 # a bold bullet or a bold paragraph lead-in
+# a bold bullet (`- **`), a bold numbered item (`12. **`, `3) **`) or a bold paragraph lead-in
+_LEAD_IN = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?\*\*")
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
 _SENTENCE = re.compile(r".*?[.!?…][\"')\]]*(?:\s+|$)", re.S)
 
@@ -106,19 +108,37 @@ def _sentence_chunks(line: str) -> List[str]:
 
 def split_parts(text: str) -> List[str]:
     """Cut the text of one heading into parts at line level. After PART_TARGET characters a part ends before the next
-    blank-line boundary or bold lead-in; with none within PART_CAP it ends at the next line break; never inside a
-    code fence. `"".join(parts) == text`."""
+    blank-line boundary or bold lead-in. With none before PART_CAP, it ends at the last such boundary already passed
+    (when that leaves at least PART_MIN characters), else at the next line break. Never inside a code fence.
+    `"".join(parts) == text`."""
     parts: List[str] = []
-    cur: List[str] = []
+    cur: List[tuple] = []           # (chunk, can_cut, boundary)
     size = 0
-    for chunk, can_cut, boundary in _units(text):
-        if cur and can_cut and ((size >= PART_TARGET and boundary) or size + len(chunk) > PART_CAP):
-            parts.append("".join(cur))
+    for unit in _units(text):
+        chunk, can_cut, boundary = unit
+        if cur and can_cut and size >= PART_TARGET and boundary:
+            parts.append("".join(c for c, _, _ in cur))
             cur, size = [], 0
-        cur.append(chunk)
+        elif cur and can_cut and size + len(chunk) > PART_CAP:
+            back, run = 0, 0
+            for i, (c, cc, b) in enumerate(cur):
+                if i and cc and b and run >= PART_MIN:
+                    back = i
+                run += len(c)
+            if back:
+                parts.append("".join(c for c, _, _ in cur[:back]))
+                cur = cur[back:]
+            else:
+                parts.append("".join(c for c, _, _ in cur))
+                cur = []
+            size = sum(len(c) for c, _, _ in cur)
+            if cur and size + len(chunk) > PART_CAP:      # the carried lines and this chunk still pass the cap
+                parts.append("".join(c for c, _, _ in cur))
+                cur, size = [], 0
+        cur.append(unit)
         size += len(chunk)
     if cur:
-        tail = "".join(cur)
+        tail = "".join(c for c, _, _ in cur)
         if parts and len(tail) < PART_TARGET // 5 and len(parts[-1]) + len(tail) <= PART_CAP:
             parts[-1] += tail
         else:
@@ -332,14 +352,29 @@ def resolve_ref(anchor: str, phrase: str = "", repo_root=None) -> Optional[str]:
     return None
 
 
+_UK_CACHE: Dict[str, tuple] = {}
+
+
 def uk_mapping(repo_root=None) -> Optional[Dict[str, str]]:
-    """EN anchor -> UK anchor by heading index, or None when the UK guide is missing or has another heading count."""
+    """EN anchor -> UK anchor by heading index, or None when the UK guide is missing or has another heading count.
+    Cached per repo root until either guide file changes. The dict is shared: callers must not change it."""
     root = Path(repo_root) if repo_root is not None else docs_ask.REPO_ROOT
+    sig = []
+    for lang in ("en", "uk"):
+        try:
+            st = (root / docs_ask.DOCS_FILE.format(lang=lang)).stat()
+            sig.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append(None)
+    k = str(root)
+    hit = _UK_CACHE.get(k)
+    if hit and hit[0] == sig:
+        return hit[1]
     en = docs_ask.load_pieces(root, "en")
     uk = docs_ask.load_pieces(root, "uk")
-    if not en or len(en) != len(uk):
-        return None
-    return {a["anchor"]: b["anchor"] for a, b in zip(en, uk)}
+    mapping = {a["anchor"]: b["anchor"] for a, b in zip(en, uk)} if en and len(en) == len(uk) else None
+    _UK_CACHE[k] = (sig, mapping)
+    return mapping
 
 
 def uk_aligned(repo_root=None) -> bool:

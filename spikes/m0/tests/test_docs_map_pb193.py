@@ -258,6 +258,59 @@ def test_a_cut_prefers_a_bold_lead_in_and_it_names_the_part(tmp_path):
         assert e["label"] == first
 
 
+_NUMBERED_LEAD = re.compile(r"^\d+[.)]\s+\*\*(.+?)\.?\*\*")
+
+
+def test_a_cut_prefers_a_numbered_bold_lead_in_and_it_names_the_part(tmp_path):
+    items = []
+    for k in range(8, 140):   # one, two and three digit numbers, continuation lines indented, no blank lines
+        items.append("{}. **Rule number {}.** {}\n   {}\n   {}\n".format(
+            k, k, "detail " * 8, "more words " * 6, "and the end of it."))
+    guide = "# Top\n\n## Big\n\n" + "".join(items)
+    m = docs_map.build_map(_repo(tmp_path, guide, guide))
+    parts = [e for e in m.entries if e["kind"] == "part"]
+    assert len(parts) >= 3
+    for e in parts:
+        first = _NUMBERED_LEAD.match(m.text_of(e["id"]))
+        assert first, e["id"]
+        assert e["label"] == first.group(1)
+
+
+def test_uk_anchor_follows_a_rewritten_uk_guide_on_the_same_root(tmp_path):
+    en = "# Top\n\n## Settings\n\ntext\n"
+    root = _repo(tmp_path, en, "# Верх\n\n## Налаштування\n\nтекст\n")
+    assert docs_map.uk_anchor("settings", root) == "налаштування"
+    _repo(tmp_path, uk="# Верх\n\n## Параметри застосунку\n\nінший текст\n")
+    assert docs_map.uk_anchor("settings", root) == "параметри-застосунку"
+
+
+def test_with_no_boundary_before_the_cap_the_part_goes_back_to_the_last_lead_in(tmp_path):
+    short = "- **Short item {}.** {}\n  {}\n"
+    long_item = "- **Long item.** " + "".join("  line {} of a long item.\n".format(i) for i in range(160))
+    body = "".join(short.format(k, "detail " * 30, "more " * 20) for k in range(12)) + long_item
+    body += "".join(short.format(k, "detail " * 30, "more " * 20) for k in range(12, 30))
+    guide = "# Top\n\n## Big\n\n" + body
+    m = docs_map.build_map(_repo(tmp_path, guide, guide))
+    parts = [e for e in m.entries if e["kind"] == "part"]
+    assert "".join(m.text_of(e["id"]) for e in parts) == docs_ask.split_docs(guide)[1]["text"]
+    starts = [m.text_of(e["id"]) for e in parts]
+    assert any(s.startswith("- **Long item.**") for s in starts)
+    for e in parts:
+        assert e["chars"] <= docs_map.PART_CAP
+        assert m.text_of(e["id"]).startswith("- **") or m.text_of(e["id"]).startswith("  line ")
+
+
+def test_every_part_of_the_tips_engine_heading_after_its_intro_starts_with_a_numbered_bold_item(real):
+    head = next(e for e in real.entries
+                if e["kind"] == "guide" and e["anchor"] == "145-how-the-tips-engine-decides-since-051")
+    parts = [e for e in real.entries if e["kind"] == "part" and e["parent"] == head["id"]]
+    assert len(parts) >= 2
+    for e in parts[1:]:     # the first part opens with the intro prose of the heading
+        first = _NUMBERED_LEAD.match(real.text_of(e["id"]))
+        assert first, (e["id"], real.text_of(e["id"])[:80])
+        assert e["label"] == first.group(1)
+
+
 def test_a_part_with_no_bold_uses_its_first_words_and_a_later_bold(tmp_path):
     lines = "".join("Plain sentence number {} with `code` and [a link](http://x.y). \n".format(i) for i in range(120))
     guide = "# Top\n\n## Big\n\n" + lines + "**Late lead-in.** more\n"

@@ -122,11 +122,13 @@ Built in a new module `spikes/m0/livetips_m0/docs_map.py` from `docs/en/live-tip
   edit cannot leave a stale id inside one run. **Nothing outside a run stores an id**: fixtures, tests and the cache refer to
   a heading **anchor plus a distinctive phrase** (12.1), never to an id.
 - `kind: guide`: one entry per heading (88).
-- `kind: part`: a heading whose text is over `PART_SPLIT = 6000` characters (18 today, 72 parts) gets **parts**. The cut is at
+- `kind: part`: a heading whose text is over `PART_SPLIT = 6000` characters (18 today) gets **parts**. The cut is at
   **line level**: lines are collected up to `PART_TARGET = 4500` characters and the part ends at the next blank line or bold
-  bullet or bold paragraph lead-in (`- **Where.** ...`); if no such line comes within 1.3 times the target the cut is at the next
-  line break; never inside a code fence; a single line over the cap is cut at a sentence end. Parts of one heading
-  concatenate back to the exact text of the heading (a test pins it). Measured: largest part 5,845 characters.
+  bullet, bold numbered item (`12. **The speech first.** ...`) or bold paragraph lead-in (`- **Where.** ...`); if no such line
+  comes within 1.3 times the target, the part ends at the last such line already passed (when that leaves at least
+  `PART_MIN = 1500` characters), else at the next line break; never inside a code fence; a single line over the cap is cut
+  at a sentence end. Parts of one heading concatenate back to the exact text of the heading (a test pins it). Measured
+  (T2 fix round 1): 18 headings, 79 parts, largest part 5,840 characters, map 19,327 characters, no trim.
 - **Part label** (what the model reads to choose): the first bold lead-in of the part (`Setup (0.16.0)`, `Roadbook and Broadsheet
   redrawn (0.25)`, `Build variants (PB-23)`, `What it is`, `Settings` are the real labels of the first parts of 14.1i, 14.1m
   and 14.1x); when a part has none, its first 50 characters with markup removed, plus the first bold lead-in it contains
@@ -136,7 +138,7 @@ Built in a new module `spikes/m0/livetips_m0/docs_map.py` from `docs/en/live-tip
   languages (the cards already carry English and Ukrainian words, a free multilingual hint, and they are the biggest
   part of the map: 8,553 characters).
 - Map text for the model: one line per entry, `id | chars | title or label`, English except the card words. Measured size
-  **16,113 characters** (4,974 headings + 2,586 parts + 8,553 cards); the cap is `MAP_MAX_CHARS = 24000` and a test fails when
+  **16,113 characters** in the prototype (4,974 headings + 2,586 parts + 8,553 cards), 19,327 with the T2 module; the cap is `MAP_MAX_CHARS = 24000` and a test fails when
   it is exceeded. If it grows, trimming order: card words of the second language, then part labels of the smallest
   headings.
 
