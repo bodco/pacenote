@@ -5244,5 +5244,9 @@
  "ask.none": "I could not find an answer to that. You can write to support and we will help.",
  "ask.noneNoMail": "I could not find an answer to that.",
  "ask.write": "Write to support",
- "ask.mail.subject": "Question about Pacenote"
+ "ask.mail.subject": "Question about Pacenote",
+ "onboarding.folder.why": "Pacenote keeps each project's calls, briefs and notes as plain files in this folder, and you can pick another folder any time.",
+ "onboarding.folder.error": "Pacenote could not make the default folder ({e}). Choose a folder with the button above.",
+ "sheet.noProject.offer": "This brief needs a project. Create one here and the brief starts right after.",
+ "sheet.noProject.create": "New project…"
 }

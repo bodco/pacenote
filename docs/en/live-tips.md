@@ -4964,6 +4964,11 @@ address", `references/sweep.md`, `references/presentation.md`).
    workspace by itself; other folders that look like workspaces are listed with Add or Ignore). "Add"
    takes any project or workspace folder, also outside the work folder. A Control Tower config and a
    Notion mirror are optional extras: people, Notion pages, the current state.
+   **The default projects folder (PB-208).** The onboarding folder step makes the folder for you: an existing
+   `~/work` is used, otherwise `~/Pacenote Projects` in the home folder is created and set as the work folder. A folder
+   you already chose is never replaced; if the folder cannot be made, the step says why and "Choose" picks another. New
+   project does the same when no work folder is set. Prepare brief with no project does not stop quietly: the Get
+   ready sheet offers "New project", and the brief starts once it is made.
 35. **Welcome tour.** A new install opens a short onboarding (seven steps since 0.16.0, eight with the optional
    Connect your tools, 14.1z14): welcome, permissions (microphone, system audio), the work folder and its workspaces,
    your AI, what to install, your calls, connect your tools (optional, Skip), ready. The menu bar panel and Help > Welcome tour run it again.

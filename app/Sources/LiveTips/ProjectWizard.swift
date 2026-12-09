@@ -40,6 +40,16 @@ final class ProjectWizardModel: ObservableObject {
         language = settings.config.uiLanguage.isEmpty ? "en" : settings.config.uiLanguage
     }
 
+    /// PB-208: no work folder yet: make the default one before the wizard opens (not in init: that runs inside a view update).
+    static func ensureDefaultFolder(_ settings: SettingsModel) {
+        guard settings.config.workRoot.isEmpty, !ShotDemo.active else { return }
+        let fm = FileManager.default
+        let o = DefaultProjectsFolder.resolve(current: "", home: NSHomeDirectory(), exists: { fm.fileExists(atPath: $0) },
+                                              create: { try fm.createDirectory(atPath: $0, withIntermediateDirectories: true) })
+        if !o.workRoot.isEmpty { settings.config.workRoot = o.workRoot }
+        else if let e = o.error { AppLog.app("wizard: default projects folder not created: \(e)") }
+    }
+
     var acct: PacenoteAccount { PacenoteAccount.shared }
     var teamOrgs: [PacenoteServer.Org] { acct.me?.orgs.filter { !$0.isPersonal } ?? [] }
     var org: PacenoteServer.Org? { acct.me?.org(orgID) }

@@ -124,6 +124,7 @@ final class SheetDraft: ObservableObject {
     private var googleTried = Set<String>()
     func retryGoogle() { googleTried.removeAll(); checkSources() }
     @Published var note = ""
+    @Published var needsProject = false    // PB-208: Prepare brief was pressed with no project: the footer offers "New project"
     @Published var keptLink: Set<String> = []
     @Published var job: SheetJob?
     /// PB-37 (G6): the research panel of each website source (by source id)
@@ -675,7 +676,9 @@ final class SheetDraft: ObservableObject {
     @discardableResult
     func build() async -> String? {
         if let p = SheetRoutes.problem(route) { return p }
-        guard model.root != nil else { return L("call.chooseProjectFirst") }
+        // PB-208: no project is not a silent stop: the sheet offers to create one in place (footer button)
+        guard model.root != nil else { needsProject = true; return L("sheet.noProject.offer") }
+        needsProject = false
         var o = request(out: nil)
         for k in ["project", "meeting", "app_root", "call_type", "audience", "earlier_sheet"] { o.removeValue(forKey: k) }
         SheetRunner.overrides[model.id] = o
