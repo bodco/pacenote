@@ -27,14 +27,14 @@ fi
 
 # 3. Build audiocap
 echo "--- build audiocap"
-xcrun swiftc -O -o "$ROOT/bin/audiocap" "$ROOT/src/audiocap.swift" \
+xcrun swiftc -O -target arm64-apple-macos14.4 -o "$ROOT/bin/audiocap" "$ROOT/src/audiocap.swift" \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$ROOT/src/Info.plist" \
   || fail "swiftc"
 codesign -s - -f --identifier com.pm-control-tower.live-transcriber.audiocap "$ROOT/bin/audiocap" || echo "WARN: codesign"
 
 # 3b. Build the tips window (optional: without it tips stay in the chat)
 echo "--- build prompter (tips window)"
-if xcrun swiftc -O -o "$ROOT/bin/prompter" "$ROOT/src/prompter.swift" -framework AppKit -framework WebKit -framework Carbon; then
+if xcrun swiftc -O -target arm64-apple-macos14.4 -o "$ROOT/bin/prompter" "$ROOT/src/prompter.swift" -framework AppKit -framework WebKit -framework Carbon; then
   codesign -s - -f --identifier com.pm-control-tower.live-transcriber.prompter "$ROOT/bin/prompter" || echo "WARN: codesign prompter"
   echo "prompter OK. Try it: $ROOT/bin/prompter --demo"
 else
