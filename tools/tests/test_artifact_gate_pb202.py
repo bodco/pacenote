@@ -132,9 +132,15 @@ WILDCARD_DIRS = {
 }
 
 
+# Names bundle.sh also uses outside the copy line: `lt` is in the chmod find line (`-name lt`), so only the copy's source
+# path proves the copy.
+QUALIFIED_NAMES = {"lt": "bin/lt"}
+
+
 def stale_entries(bundle_sh_text, root=ROOT):
     """Required entries that bundle.sh no longer copies: the file name (or the wildcard of GLOB_COPIES) is absent from the
-    code lines of bundle.sh, matched as a whole name (`lt` does not match `ltx`). Comments are stripped first, so a name
+    code lines of bundle.sh, matched as a whole name (`lt` does not match `ltx`). A name that bundle.sh also uses for
+    something else is matched with its source path (QUALIFIED_NAMES). Comments are stripped first, so a name
     left only in a comment does not hide a rename. It proves the name is still copied, not to which folder: `VERSION`
     and `audiocap` each appear twice in bundle.sh, and either occurrence counts."""
     code = "\n".join(re.sub(r"(^|\s)#.*$", "", line) for line in bundle_sh_text.splitlines())
@@ -145,7 +151,7 @@ def stale_entries(bundle_sh_text, root=ROOT):
             line, src = WILDCARD_DIRS[folder]
             if line not in code or not (Path(root) / src / name).exists():
                 stale.append(rel)
-        elif not re.search(r"(?<![\w.\-])%s(?![\w.\-])" % re.escape(name), code):
+        elif not re.search(r"(?<![\w.\-])%s(?![\w.\-])" % re.escape(QUALIFIED_NAMES.get(name, name)), code):
             stale.append(rel)
     stale += [app_dir + "/" + pattern for app_dir, _, pattern, _ in g.GLOB_COPIES if pattern not in code]
     return stale
@@ -162,6 +168,9 @@ def test_no_required_entry_is_stale_against_bundle_sh():
     assert stale_entries(sh.replace("read_delta.py", "read_delta.pyc")) == ["Contents/Resources/core/bin/read_delta.py"]
     assert stale_entries(sh.replace("*.ttf", "*.otf")) == ["Contents/Resources/Fonts/*.ttf"]
     assert "Contents/Resources/i18n/en.json" in stale_entries(sh.replace('/i18n/"*.json', '/i18n/"en-*.json'))
+    # a dropped copy of core/bin/lt is reported although `-name lt` (the chmod find line) still holds the bare name
+    assert '"$LT/bin/lt" ' in sh
+    assert stale_entries(sh.replace('"$LT/bin/lt" ', "")) == ["Contents/Resources/core/bin/lt"]
 
 
 def test_required_files_are_what_bundle_sh_copies():
