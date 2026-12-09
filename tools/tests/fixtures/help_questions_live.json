@@ -232,10 +232,6 @@
      "phrase": "Pacenote writes a page for each call into your Meetings database"
     },
     {
-     "anchor": "141z14-connect-with-notion-a-local-copy-without-control-tower-connect-your-tools-beta",
-     "phrase": "Connect with Notion"
-    },
-    {
      "anchor": "141h-pacenote-086-transcribe-a-recording-your-notion-tasks-optional-add-ons",
      "phrase": "one Meetings database for all projects"
     }
@@ -435,7 +431,7 @@
    "sections": [
     {
      "anchor": "141j-pacenote-088-the-decision-register-automatic-add-workspace",
-     "phrase": "Decisions go to the Control Tower Decisions database"
+     "phrase": "Review trigger and Door are written only when they were said on the call; Pacenote never invents them."
     },
     {
      "anchor": "decision-register",
@@ -628,7 +624,7 @@
     "The page is found by a date within 20 minutes of the call start, otherwise a new page is created in the Meetings database."
    ],
    "must_not": [
-    "Says a Notion page cannot be made without Control Tower."
+    "Says a Notion page needs a third product besides Pacenote and Notion."
    ]
   },
   {
