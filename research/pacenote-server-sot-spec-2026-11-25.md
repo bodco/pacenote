@@ -1,6 +1,6 @@
 # PB-122 (SX3): Server as the single source of truth
 
-Status: spec only (D58: no code before the owner's OK). Revision 2, 04.12.2026 (first version 25.11.2026). The owner
+Status: spec only (D58: no code before the owner's OK). Revision 2, 04.12.2026 (first version 25.11.2026); the open questions of 14.2 were answered on 09.12 (14.1.2). The owner
 approved the target on 04.12 with the answers listed in section 14; this revision describes exactly that target. Later
 the same day the owner added **three storage modes** (M1 local only, M2 server only, M3 server plus a read-only local
 copy) and **sync exclusions**; that addendum overrides the decisions where they differ and is described in section 1A.
@@ -1399,7 +1399,7 @@ still works locally (8.2, step 4).
 | A lead or a colleague assumes team search is complete while some members keep the project in M1 | the M1 notes in the team list, search and call page (1A.6) |
 | The switch back to M1 loses data | every file downloaded and verified before the server copy is deleted; refused while another Mac has `pending` files (1A.3) |
 
-## 14. Owner decisions 04.12, and open questions
+## 14. Owner decisions 04.12 and 09.12
 
 ### 14.1 Owner decisions 04.12
 
@@ -1475,7 +1475,42 @@ Also decided: **PB-29 (PWA) is postponed until after SX3**; it is named as a dep
   (2.3 `origin`, 4.6, 8.2, 8.3)
 - **A7. Exclusion UI and texts EN/UK.** (1A.6)
 
-### 14.2 Open questions for Bohdan
+#### 14.1.2 Owner decisions 09.12 (answers to the open questions of 14.2)
+
+Bohdan answered the eleven open questions of 14.2 on 09.12. Where the text above still says "open question N", read the
+answer N below; the sections named are where it applies. Ten answers follow the recommendation; answer 7 does not.
+
+1. **Readable index: yes.** The server reads the full-text index (words and positions); display text and the graph stay
+   encrypted. (3.3)
+2. **Reach of decision 10 and the lead's search.** (a) yes: colleagues in a project can reach the transcripts, notes and
+   project files of non-private calls (not briefs, sheets, the `.work` archive, researched pages, register files,
+   recordings); (b) yes: a lead searches transcripts within `share_transcripts`; (c) yes: the author sees "used in a
+   colleague's preparation" (`prep` views); (d) **no**: the Verbatim block does not go into the Postgres sheet copy that
+   leads see. (2.1, 3.2, 5.4)
+3. **Organization policy `project_member_search`: yes**, default on for org projects; an organization can switch the
+   project-member search off. (3.2, 5.4, section 10)
+4. **Retention of migrated recordings: yes**, the 90 days start at the migration date. (6 item 7, 4.5, 9.4)
+5. **Graph backfill: yes**, automatic in the background for calls of the last 90 days under the person's cost ceiling;
+   older calls on request, with the estimated cost shown first. (5.5)
+6. **Local delete waits for the backup copy too: yes.** A local original is removed only after its checksum is
+   confirmed **and** `backup_verified_at` is set (at most one night). (8.3)
+7. **No DPA or pilot agreement now.** The recommendation (sign a short DPA or pilot agreement before the pilot's real calls
+   are uploaded) is **declined**: the pilot is not blocked by a document. Consequence: the sales pilot's calls go to the
+   server without a written agreement, on the owner's own decision and responsibility. Decision 13 is unchanged: a DPA and
+   lawyer review still come before the first paying team. (8.1, section 10)
+8. **Today's summary sync in M1 stays as it is: yes.** D30 summary sync (per project, off by default, "Don't sync this
+   call") is kept unchanged in M1, so a lead still sees summaries of a rep in M1; the M1 notes say transcripts and
+   recordings are not shared. (1A.1, section 10, 12)
+9. **M3 copy in an org project: (a)**, only the person's own material. (1A.4)
+10. **First-start preselection: M3 for existing users, M2 for new accounts.** Nothing moves until the person confirms.
+    (8.0, 1A.2)
+11. **Mode of an org project: (a)**, each member chooses the mode for their own material; the organization can forbid M1.
+    (1A.2)
+
+### 14.2 Open questions for Bohdan (closed 09.12)
+
+**Closed.** Every question below was answered on 09.12; the answers are in 14.1.2. The questions are kept as asked, for
+the record.
 
 Only points the decisions above do not settle. Each has a recommendation.
 
