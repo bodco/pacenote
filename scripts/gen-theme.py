@@ -4,31 +4,41 @@
 Source (in git, the only copy): design/themes/
   _themes.js        Roadbook and Broadsheet palettes and style parameters (the canvas boards embed this file)
   themes.volya.js   Volya Light and Dark (PB-74, from the Volya handoff spec)
-  _web.js           Classic on the web and the web-only tokens (radii, borders, hero type)
+  _web.js           the web-only tokens (borders, hero type, the web-only Classic values); Classic's published values come from _classic.js
+  _shared.js        the spacing scale (SPACE) and the CSS stack of each font family (FONT_STACK), same for every style
+  _classic.js       Classic, the one definition (PB-160): the app's values (CLASSIC_L, CLASSIC_D)
 
 Writes:
   Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift   PNTheme.roadbookDark / roadbookLight /
-                                              broadsheetLight / broadsheetDark / volyaLight / volyaDark
-  app/Resources/tips/tokens.css               the block between the GENERATED markers (data-style x data-theme)
+                                              broadsheetLight / broadsheetDark / volyaLight / volyaDark, PN.Space, and
+                                              PNTheme.classicLight / classicDark (from _classic.js)
+  app/Resources/tips/tokens.css               the block between the GENERATED THEMES markers (--space-1..6, then data-style x
+                                              data-theme) and the block between the GENERATED CLASSIC markers (the
+                                              shared-role variables of :root, light and both dark forms, from _classic.js)
   design/themes/web/theme.css                 the web console theme (scripts/gen_web_theme.py)
   design/themes/web/webtheme_tokens.py        the same palettes as a dict, plus the email skin
-  Packages/PacenoteDesign/themes.lock         the package version and the hash of the source it was built from
+  design/themes/web/pacenote-theme-tokens.v1.json   the theme data for client apps that are not Swift (PB-160, schema 1: six
+                                              themes, readable key names, fonts, radii, spacing; it only ever grows)
+  Packages/PacenoteDesign/themes.lock         the package version, the hash of the source and the hash of the generated JSON
 
-A changed source needs a new package version: the generator stops when the source hash differs from themes.lock while
-Packages/PacenoteDesign/VERSION is still the version in the lock (bump VERSION and add a CHANGELOG section first). It
+A changed source or a changed generated JSON needs a new package version: the generator stops when the source hash or
+the JSON hash differs from themes.lock while Packages/PacenoteDesign/VERSION is still the version in the lock (bump VERSION and add a CHANGELOG section first). It
 also stops when a bumped VERSION has no "## VERSION" section in Packages/PacenoteDesign/CHANGELOG.md, and when
 themes.lock is missing or unreadable (restore it from git).
 
 The tokens added with Volya (panel, glass, tile, shadows, the radii of spec 3.4) exist for every style; Roadbook and
 Broadsheet take the defaults of tok() below, which keep them as they were (square, no shadow).
 
-Classic is not generated: it is the look the app had (PNTheme.classic in PNTheme.swift and the :root block of
-tokens.css), so "Classic without regressions" stays true by construction.
+Classic is generated from _classic.js, which holds the values of the look the app had (the old hand-written
+PNTheme.classic and the shared roles of the :root block of tokens.css), so "Classic without regressions" is a test:
+tools/tests/test_theme_classic_pb160.py compares the output with the frozen fixtures. The web Classic takes its published
+values from _classic.js too (PB-160 task 4); _web.js keeps the web-only ones.
 
 Usage:  python3 scripts/gen-theme.py [--check]
   --check  exit 1 when a generated file differs from what is on disk (CI, the ship checklist, tools/tests)
 """
 import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -41,11 +51,17 @@ THEMES_DIR = REPO / "design" / "themes"
 THEMES_SRC = THEMES_DIR / "_themes.js"
 VOLYA_SRC = THEMES_DIR / "themes.volya.js"
 WEB_SRC = THEMES_DIR / "_web.js"
+SHARED_SRC = THEMES_DIR / "_shared.js"
+CLASSIC_SRC = THEMES_DIR / "_classic.js"
 PACKAGE = REPO / "Packages" / "PacenoteDesign"
 SWIFT_OUT = PACKAGE / "Sources" / "PacenoteDesign" / "PNTheme+Tokens.swift"
 LOCK = PACKAGE / "themes.lock"
+JSON_OUT = THEMES_DIR / "web" / "pacenote-theme-tokens.v1.json"
 CSS_OUT = REPO / "app" / "Resources" / "tips" / "tokens.css"
 BEGIN, END = "/* BEGIN GENERATED THEMES (scripts/gen-theme.py, do not edit) */", "/* END GENERATED THEMES */"
+# Classic's shared-role variables (PB-160): written before the themes block, because :root[data-theme="dark"] and
+# [data-style][data-theme] have the same specificity and the later one wins
+BEGIN_CL, END_CL = "/* BEGIN GENERATED CLASSIC (scripts/gen-theme.py, do not edit) */", "/* END GENERATED CLASSIC */"
 
 
 def parse_js(src: str):
@@ -152,11 +168,28 @@ def swift_shadow(v):
     return f"PNShadow(y: {sh[0]}, blur: {sh[1]}, color: PNRGBA({h}, {num(a)}))"
 
 
+# The family a theme names -> its PNFace. The system faces (PB-160, Classic) are PNFace.system: PNTheme.font draws the
+# mono role in the monospaced design of the system font.
+SWIFT_FACE = {"Barlow Condensed": ".barlowCondensed", "Barlow": ".barlow", "Inter Tight": ".interTight",
+              "JetBrains Mono": ".jetBrainsMono", "IBM Plex Mono": ".plexMono", "Hanken Grotesk": ".hankenGrotesk",
+              "Inter": ".inter", "system-ui": ".system", "ui-monospace": ".system"}
+
+
+def swift_space(scale):
+    """PN.Space (x1...xN) from SPACE of _shared.js: same names and values the hand-written enum had."""
+    items = "\n".join(f"        public static let x{i}: CGFloat = {v}" for i, v in enumerate(scale, 1))
+    return f"extension PN {{\n    public enum Space {{\n{items}\n    }}\n}}\n"
+
+
+def css_space(scale):
+    """--space-1...N inside the GENERATED block of tokens.css (the scale is the same for every style)."""
+    items = "\n".join(f"  --space-{i}:{v}px;" for i, v in enumerate(scale, 1))
+    return f":root{{\n{items}\n}}"
+
+
 def swift_theme(name, style, dark, t):
     rb = style == "roadbook"
-    font = {"Barlow Condensed": ".barlowCondensed", "Barlow": ".barlow", "Inter Tight": ".interTight",
-            "JetBrains Mono": ".jetBrainsMono", "IBM Plex Mono": ".plexMono", "Hanken Grotesk": ".hankenGrotesk",
-            "Inter": ".inter"}
+    font = SWIFT_FACE
     panel = tok(t, "panelBg")
     face = lambda k: font[t[k].split(",")[0].strip()]
     nrbg = opt(t, "nrBg")
@@ -213,6 +246,54 @@ def px(v):
     return "0" if float(v) == 0 else num(v) + "px"
 
 
+def swift_classic(name, dark, t):
+    """PNTheme.classicLight / classicDark from _classic.js (PB-160). Not swift_theme(): Classic's legacy roles (turn,
+    onMe, danger, pending, pendingFill), its radii and its sizes are its own values, not the derived ones of the other
+    styles. The panel and glass roles take tok()'s defaults (they follow surface, ink, rule and frame), as they did."""
+    nrbg = opt(t, "nrBg")
+    lines = [
+        f"    public static let {name} = PNTheme(",
+        f"        style: .classic, dark: {'true' if dark else 'false'},",
+        f"        bg: {req(t,'bg')}, surface: {req(t,'surface')}, surface2: {req(t,'surface2')}, frame: {req(t,'frame')},",
+        f"        ink: {req(t,'ink')}, ink2: {req(t,'ink2')}, ink3: {req(t,'ink3')},",
+        f"        rule: {req(t,'rule')}, ruleStrong: {req(t,'ruleStrong')}, field: {req(t,'field')}, focus: {req(t,'focus')},",
+        f"        accent: {req(t,'accent')}, onAccent: {req(t,'onAccent')}, actEdge: {req(t,'actEdge')}, link: {req(t,'link')},",
+        f"        hlBg: {opt(t,'hlBg')}, hlFg: {req(t,'hlFg')},",
+        f"        markBg: {opt(t,'markBg')}, markFg: {req(t,'markFg')}, markDot: {req(t,'markDot')}, spDot: {req(t,'markDot')},",
+        f"        ready: {req(t,'ready')}, readyText: {req(t,'readyText')},",
+        "        // \"not ready\": light = text in ink on an orange plate, dark = orange text without a plate (Tokens r3, notready-plate)",
+        f"        notready: {req(t,'notready')}, notreadyText: {req(t,'notreadyText')}, nrBg: {nrbg},",
+        f"        rec: {req(t,'rec')}, recText: {req(t,'recText')},",
+        f"        answer: {req(t,'answer')}, docs: {req(t,'docs')}, edge: {req(t,'edge')},",
+        f"        turn: {req(t,'turn')}, onMe: {req(t,'onMe')}, danger: {req(t,'danger')}, pending: {req(t,'pending')}, pendingFill: {req(t,'pendingFill')},",
+        f"        caps: {'true' if t['caps']=='uppercase' else 'false'}, radiusButton: {num(t['rButton'])}, radiusCard: {num(t['rCard'])}, ruleHeavy: {num(t['ruleHeavy'])}, statusSquare: false,",
+        f"        display: {SWIFT_FACE[t['fD']]}, text: {SWIFT_FACE[t['fT']]}, mono: {SWIFT_FACE[t['fM']]},",
+        f"        bSize: {t['bSize']}, bigBtn: {t['bigBtn']}, tabSize: {t['tabSize']}, secSize: {t['secSize']}, titleSize: {t['titleSize']}, bigNum: {t['bigNum']},",
+        "        bTrack: 0, secTrack: 0, lblTrack: 0, dTrack: 0,",
+        "        ringSteps: nil, drawSteps: nil, barSteps: nil, barRound: true,",
+        f"        panelBg: {hexv(tok(t,'panelBg'))}, panelInk: {hexv(tok(t,'panelInk'))}, panelInk2: {hexv(tok(t,'panelInk2'))}, panelRule: {swift_rgba(tok(t,'panelRule'))}, panelDecor: {hexv(tok(t,'panelDecor'))},",
+        f"        glassBorder: {swift_rgba(tok(t,'glassBorder'))}, glassTop: {swift_rgba(tok(t,'glassTop'))}, glassBottom: {swift_rgba(tok(t,'glassBottom'))},",
+        f"        tileBg: {swift_rgba(tok(t,'tileBg'))}, tileInk: {hexv(tok(t,'tileInk'))}, darkFieldBg: {hexv(tok(t,'darkFieldBg'))}, placeholder: {hexv(tok(t,'placeholder'))},",
+        f"        chipShadow: {swift_shadow(tok(t,'chipShadow'))}, popShadow: {swift_shadow(tok(t,'popShadow'))},",
+        f"        radiusGlass: {num(t['rGlass'])}, radiusChip: {num(t['rChip'])}, radiusSegment: {num(t['rSegment'])}, radiusField: {num(t['rField'])}, radiusTile: {num(t['rTile'])}, radiusCheckbox: {num(t['rCheckbox'])}, radiusWindow: {num(t['rWindow'])},",
+        f"        border: {num(t['border'])}, hairline: {num(t['hairline'])})",
+    ]
+    return "\n".join(lines)
+
+
+# tips variable -> the source key it takes (the tips --accent is the link colour, as in css_block's `leg`)
+CLASSIC_TIPS = (("bg", "bg"), ("surface", "surface"), ("surface-2", "surface2"), ("text", "ink"), ("text-2", "ink2"),
+                ("text-3", "ink3"), ("accent", "link"), ("rec", "rec"), ("k-answer", "answer"), ("k-docs", "docs"))
+
+
+def css_classic(light, dark):
+    """The shared-role variables of the tips :root (light, and the two dark forms the file has), from _classic.js."""
+    v = lambda t, pad: "\n".join(f"{pad}--{n}:{t[k]};" for n, k in CLASSIC_TIPS)
+    return (f"{BEGIN_CL}\n:root{{\n{v(light, '  ')}\n}}\n"
+            f"@media (prefers-color-scheme: dark){{\n  :root:not([data-theme=\"light\"]){{\n{v(dark, '    ')}\n  }}\n}}\n"
+            f":root[data-theme=\"dark\"]{{\n{v(dark, '  ')}\n}}\n{END_CL}")
+
+
 def css_block(style, mode, t):
     rb = style == "roadbook"
     fam = lambda k: CSS_FONT[t[k].split(",")[0].strip()]
@@ -263,6 +344,52 @@ def css_block(style, mode, t):
     return f'[data-style="{style}"][data-theme="{mode}"]{{\n' + "\n".join(v) + "\n}"
 
 
+# The public names of the JSON (spec 3.3, approved by the owner 04.12, frozen by the additive-only rule): source key ->
+# public key. The source's short keys are never public. This is the one place the mapping lives.
+JSON_COLORS = (("bg", "background"), ("surface", "surface"), ("surface2", "surfaceAlt"), ("frame", "frame"), ("ink", "text"),
+               ("ink2", "textSecondary"), ("ink3", "textTertiary"), ("rule", "line"), ("edge", "edge"),
+               ("hlBg", "highlightBackground"), ("ruleStrong", "lineStrong"), ("field", "fieldBorder"), ("focus", "focus"),
+               ("accent", "accent"), ("onAccent", "onAccent"), ("actEdge", "accentEdge"), ("link", "link"),
+               ("markBg", "markBackground"), ("markFg", "markForeground"), ("markDot", "markDot"), ("ready", "success"),
+               ("readyText", "successText"), ("notready", "warning"), ("notreadyText", "warningText"),
+               ("nrBg", "warningPlate"), ("rec", "recording"), ("recText", "recordingText"), ("answer", "answer"),
+               ("docs", "docs"), ("hlFg", "highlightForeground"))
+JSON_RADII = (("rButton", "button"), ("rCard", "card"), ("rChip", "chip"), ("rField", "field"))
+JSON_THEMES = (("roadbook", "rbL", "rbD"), ("broadsheet", "bsL", "bsD"), ("classic", "CLASSIC_L", "CLASSIC_D"))
+JSON_SCHEMA = 1
+
+
+def json_color(t, k):
+    """'#RRGGBB' upper case, or 'transparent' for a colour the theme does not set (nil in the app); anything else (an
+    alpha colour) is not in schema 1 and stops the generator."""
+    v = t.get(k, "transparent")
+    if not v or v == "transparent":
+        return "transparent"
+    assert re.fullmatch(r"#[0-9A-Fa-f]{6}", v), f"{k}: {v} is not a colour schema 1 can publish"
+    return v.upper()
+
+
+def json_theme(t, stacks):
+    """One theme and mode of the JSON. Radii go through tok(), so a changed default of NEW_DEFAULTS moves the JSON."""
+    def face(k):
+        family = t[k].split(",")[0].strip()
+        return {"family": family, "stack": stacks[family]}
+
+    return {"color": {pub: json_color(t, src) for src, pub in JSON_COLORS},
+            "font": {"display": face("fD"), "text": face("fT"), "mono": face("fM"), "uppercaseLabels": t["caps"] == "uppercase"},
+            "radius": {pub: int(tok(t, src)) for src, pub in JSON_RADII}}
+
+
+def json_text(version, sha, c, classic, shared) -> str:
+    """pacenote-theme-tokens.v1.json (spec 3.3): sorted keys, two-space indent, LF, ASCII, trailing newline, no timestamp."""
+    pal = dict(c, CLASSIC_L=classic["CLASSIC_L"], CLASSIC_D=classic["CLASSIC_D"])
+    themes = {name: {"light": json_theme(pal[light], shared["FONT_STACK"]), "dark": json_theme(pal[dark], shared["FONT_STACK"])}
+              for name, light, dark in JSON_THEMES}
+    doc = {"schema": JSON_SCHEMA, "version": version, "sourceSha256": sha, "themes": themes,
+           "spacing": {str(i): v for i, v in enumerate(shared["SPACE"], 1)}}
+    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
+
+
 def source_hash(paths) -> str:
     """sha256 over the theme source files, in a fixed order (names included, so a renamed file counts)."""
     h = hashlib.sha256()
@@ -271,21 +398,29 @@ def source_hash(paths) -> str:
     return h.hexdigest()
 
 
-def lock_text(version: str, sha: str) -> str:
-    return f"version {version}\nsource-sha256 {sha}\n"
+def lock_text(version: str, sha: str, json_sha: str) -> str:
+    return f"version {version}\nsource-sha256 {sha}\njson-sha256 {json_sha}\n"
 
 
-def lock_problem(version: str, sha: str, lock: str, changelog: str = ""):
-    """None when the lock may be (re)written for this version and source hash, else the reason it may not.
+def lock_problem(version: str, sha: str, lock: str, changelog: str = "", json_sha: str = ""):
+    """None when the lock may be (re)written for this version, source hash and JSON hash, else the reason it may not.
     A missing or unreadable lock (for example with merge conflict markers) stops the generator too: the lock is in
-    git, and writing a new one over it would turn the version guard off."""
-    m = re.fullmatch(r"version (\S+)\nsource-sha256 ([0-9a-f]{64})\n", lock or "")
+    git, and writing a new one over it would turn the version guard off. The old lock form (no json-sha256 line, as on
+    main before 1.1.0) is read as a base only under an older version (the bump of 1.1.0); under the current version it is refused."""
+    m = re.fullmatch(r"version (\S+)\nsource-sha256 ([0-9a-f]{64})\n(?:json-sha256 ([0-9a-f]{64})\n)?", lock or "")
     if not m:
         return ("Packages/PacenoteDesign/themes.lock is missing or unreadable: restore it from git (git checkout -- "
                 "Packages/PacenoteDesign/themes.lock), then run the generator again")
     if m.group(1) == version and m.group(2) != sha:
         return (f"the theme source changed but Packages/PacenoteDesign/VERSION is still {version}: bump it and add a "
                 "CHANGELOG section, then run the generator again")
+    if m.group(1) == version and m.group(3) and json_sha and m.group(3) != json_sha:
+        return (f"the generated theme JSON changed (a generator rule such as NEW_DEFAULTS, or the source) but "
+                f"Packages/PacenoteDesign/VERSION is still {version}: bump it and add a CHANGELOG section, then run "
+                "the generator again")
+    if m.group(1) == version and not m.group(3):
+        return (f"Packages/PacenoteDesign/themes.lock has no json-sha256 line for version {version}, so the JSON guard would be off: "
+                "restore it from git (git checkout -- Packages/PacenoteDesign/themes.lock), then run the generator again")
     if m.group(1) != version and not re.search(r"^## " + re.escape(version) + r"$", changelog, re.M):
         return (f"Packages/PacenoteDesign/VERSION is {version} but Packages/PacenoteDesign/CHANGELOG.md has no "
                 f"'## {version}' section: add it, then run the generator again")
@@ -307,9 +442,16 @@ def main():
              "", "import SwiftUI", "", "extension PNTheme {"]
     swift += [swift_theme(n, s, d, c[k]) + "\n" for n, s, d, k in sets]
     swift.append("}\n")
+    shared = gen_web_theme.parse_shared(SHARED_SRC.read_text())
+    scale = shared["SPACE"]
+    swift.append(swift_space(scale))
+    classic = parse_js(CLASSIC_SRC.read_text())
+    swift.append("// Classic from design/themes/_classic.js (PB-160).\nextension PNTheme {")
+    swift.append(swift_classic("classicLight", False, classic["CLASSIC_L"]) + "\n")
+    swift.append(swift_classic("classicDark", True, classic["CLASSIC_D"]) + "\n}\n")
     swift_text = "\n".join(swift)
 
-    blocks = "\n".join(css_block(s, "dark" if d else "light", c[k]) for _, s, d, k in sets)
+    blocks = css_space(scale) + "\n" + "\n".join(css_block(s, "dark" if d else "light", c[k]) for _, s, d, k in sets)
     anim = ("@keyframes pn-draw{0%{stroke-dashoffset:1;opacity:1}60%,85%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:0;opacity:0}}\n"
             "@keyframes pn-ping{0%{transform:scale(1);opacity:.6}70%,100%{transform:scale(2.4);opacity:0}}\n"
             "@keyframes pn-bar{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}\n"
@@ -320,12 +462,20 @@ def main():
         css_new = re.sub(re.escape(BEGIN) + r".*?" + re.escape(END), lambda _: css_gen, css, flags=re.S)
     else:
         css_new = css.rstrip("\n") + "\n\n" + css_gen + "\n"
+    css_cl = css_classic(classic["CLASSIC_L"], classic["CLASSIC_D"])
+    if BEGIN_CL in css_new:
+        css_new = re.sub(re.escape(BEGIN_CL) + r".*?" + re.escape(END_CL), lambda _: css_cl, css_new, flags=re.S)
+    else:
+        css_new = css_new.replace(BEGIN, css_cl + "\n" + BEGIN, 1)
 
-    web = gen_web_theme.outputs(THEMES_SRC.read_text(), WEB_SRC.read_text())
+    web = gen_web_theme.outputs(THEMES_SRC.read_text(), WEB_SRC.read_text(), SHARED_SRC.read_text(),
+                                  CLASSIC_SRC.read_text())
     version = (PACKAGE / "VERSION").read_text().strip()
-    sha = source_hash([THEMES_SRC, VOLYA_SRC, WEB_SRC])
+    sha = source_hash([THEMES_SRC, VOLYA_SRC, WEB_SRC, SHARED_SRC, CLASSIC_SRC])
     lock_cur = LOCK.read_text() if LOCK.exists() else ""
-    files = [(SWIFT_OUT, swift_text), (CSS_OUT, css_new), (LOCK, lock_text(version, sha))] + list(web.items())
+    json_out = json_text(version, sha, c, classic, shared)
+    json_sha = hashlib.sha256(json_out.encode()).hexdigest()
+    files = [(SWIFT_OUT, swift_text), (CSS_OUT, css_new), (LOCK, lock_text(version, sha, json_sha)), (JSON_OUT, json_out)] + list(web.items())
 
     if check:
         stale = [str(p.relative_to(REPO)) for p, new in files if not p.exists() or p.read_text() != new]
@@ -335,13 +485,13 @@ def main():
         print("theme files are up to date")
         return
     changelog = (PACKAGE / "CHANGELOG.md").read_text() if (PACKAGE / "CHANGELOG.md").exists() else ""
-    problem = lock_problem(version, sha, lock_cur, changelog)
+    problem = lock_problem(version, sha, lock_cur, changelog, json_sha)
     if problem:
         print(problem)
         sys.exit(2)
     for p, new in files:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(new)
+        p.write_bytes(new.encode())  # LF on every platform (write_text gives CRLF on Windows)
     print("wrote " + ", ".join(str(p.relative_to(REPO)) for p, _ in files) + f" from {THEMES_DIR.relative_to(REPO)}")
 
 
