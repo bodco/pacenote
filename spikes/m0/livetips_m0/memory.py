@@ -235,7 +235,8 @@ def main(argv=None) -> int:
     ap.add_argument("--lang", default="uk")
     a = ap.parse_args(argv)
     try:
-        emit(ask(a.root, a.q, list(a.lt) if a.lt else None, a.model, a.lang, also=a.also))
+        extra = {"also": a.also} if a.also else {}               # without --also the call stays as before PB-195
+        emit(ask(a.root, a.q, list(a.lt) if a.lt else None, a.model, a.lang, **extra))
     except Exception as e:  # noqa: BLE001
         emit({"ok": False, "error": str(e)[:300]})
         return 1
