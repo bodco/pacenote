@@ -612,7 +612,7 @@ a missing tool or a timeout is a FAIL line. The app is never written to or launc
 
 | Check | What it proves |
 |---|---|
-| `files` | the files `bundle.sh` always copies are in the app (`REQUIRED_FILES`, the paths it names) |
+| `files` | the files `bundle.sh` always copies are in the app: `REQUIRED_FILES` (the paths it names) plus `GLOB_COPIES` (fonts, `<lang>.lproj/InfoPlist.strings`, `skill/references/*.md`, expanded from the repo; a wildcard that matches nothing fails) |
 | `minos` | every Mach-O slice (found by magic bytes, dylibs and frameworks too) has a minimum macOS <= `MIN_OS`, read from `app/buildtools/bundle.sh` (the only copy); a Mach-O with no minimum OS fails |
 | `codesign` | `codesign --verify --deep --strict` |
 | `identifiers` | the app is `<bundleID>`, `Helpers/audiocap` is `<bundleID>.audiocap`, `core/bin/audiocap` is `<bundleID>.recorder-audiocap` (`bundleID` from the variant file, or `LIVETIPS_BUNDLE_ID` as in `bundle.sh`) |
@@ -620,12 +620,15 @@ a missing tool or a timeout is a FAIL line. The app is never written to or launc
 | `helpers-quarantine` | both `audiocap` helpers run `--help` (exit 0, `usage`) from a copy that carries `com.apple.quarantine` |
 | `fresh-approot` | in an empty temp APPROOT `setup.sh install core` works, `setup.sh check core` says `OK` and the installed `bin/audiocap --help` runs (the network steps of setup, Python and packages, are not part of it) |
 
-`probe` means `setup.sh check core` plus the installed helper; the engine's Python module probe is left out because it needs the network installs. The quarantine value is `0083` (approved, as after Open Anyway).
+`probe` means `setup.sh check core` plus the installed helper; the engine's Python module probe is left out because it needs the network installs. The quarantine value is `0083`, the value a browser download carries; it is not yet confirmed against a real download,
+so the first run is supervised and compares it with `xattr -p com.apple.quarantine` of a downloaded copy.
 
 Not checked on purpose: files `bundle.sh` writes only when something is set (`google_oauth.json`, the icon, Sparkle's
 optional XPC parts). Tests: `tools/tests/test_artifact_gate_pb202.py` (parsers, version compare and the file list run
 anywhere); with `ARTIFACT_GATE_APP=<built app>` on a Mac it also runs the real gate and three broken copies (newer
-minos, a missing file, a changed sealed resource). The release gate runs the command above once on the integration build.
+minos, a missing file, a changed sealed resource). `test_no_required_entry_is_stale_against_bundle_sh` fails when
+`bundle.sh` stops copying a required name. The release gate will run the command above once on the integration build,
+once the owner session wires it into `private/team/gate.py`.
 
 ## Updates (0.16.0, Sparkle 2)
 

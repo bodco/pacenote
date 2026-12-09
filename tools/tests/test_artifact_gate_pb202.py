@@ -101,8 +101,20 @@ def test_parse_identifier_from_codesign_stderr():
     assert g.parse_identifier("code object is not signed at all") is None
 
 
+def test_glob_copies_expand_from_the_repo_and_fail_closed(tmp_path):
+    req = g.required_files()
+    assert "Contents/Resources/Fonts/Barlow-Regular.ttf" in req
+    assert "Contents/Resources/Fonts/OFL-barlow.txt" in req
+    assert {"Contents/Resources/en.lproj/InfoPlist.strings", "Contents/Resources/uk.lproj/InfoPlist.strings"} <= set(req)
+    assert "Contents/Resources/skill/references/checks.md" in req
+    assert not any("*" in r for r in req)
+    # a repo where a wildcard source matches nothing: the pattern itself stays required, so the check fails
+    empty = g.required_files(str(tmp_path))
+    assert "Contents/Resources/Fonts/*.ttf" in empty and "Contents/Resources/*.lproj/InfoPlist.strings" in empty
+
+
 def test_required_files_and_missing_files(tmp_path):
-    for rel in g.REQUIRED_FILES:
+    for rel in g.required_files():
         p = tmp_path / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("x")
@@ -113,9 +125,47 @@ def test_required_files_and_missing_files(tmp_path):
     assert not ok and "setup.sh" in why
 
 
+# Required files bundle.sh copies with a wildcard of their folder, not by name: the wildcard copy line and the source file.
+WILDCARD_DIRS = {
+    "Contents/Resources/i18n": ('"$HERE/Resources/i18n/"*.json', "app/Resources/i18n"),
+    "Contents/Resources/python": ('"$HERE/Resources/python/"*.lock', "app/Resources/python"),
+}
+
+
+def stale_entries(bundle_sh_text, root=ROOT):
+    """Required entries that bundle.sh no longer copies: the file name (or the wildcard of GLOB_COPIES) is absent from the
+    code lines of bundle.sh, matched as a whole name (`lt` does not match `ltx`). Comments are stripped first, so a name
+    left only in a comment does not hide a rename. It proves the name is still copied, not to which folder: `VERSION`
+    and `audiocap` each appear twice in bundle.sh, and either occurrence counts."""
+    code = "\n".join(re.sub(r"(^|\s)#.*$", "", line) for line in bundle_sh_text.splitlines())
+    stale = []
+    for rel in g.REQUIRED_FILES:
+        folder, name = rel.rsplit("/", 1)
+        if folder in WILDCARD_DIRS:
+            line, src = WILDCARD_DIRS[folder]
+            if line not in code or not (Path(root) / src / name).exists():
+                stale.append(rel)
+        elif not re.search(r"(?<![\w.\-])%s(?![\w.\-])" % re.escape(name), code):
+            stale.append(rel)
+    stale += [app_dir + "/" + pattern for app_dir, _, pattern, _ in g.GLOB_COPIES if pattern not in code]
+    return stale
+
+
+def test_no_required_entry_is_stale_against_bundle_sh():
+    sh = (ROOT / "app" / "buildtools" / "bundle.sh").read_text(encoding="utf-8")
+    assert stale_entries(sh) == []
+    # proof the check bites: a rename in bundle.sh (picker.html -> chooser.html, the old name kept in a comment) and a
+    # dropped wildcard copy are both reported
+    renamed = sh.replace("picker.html", "chooser.html") + "\n# was picker.html\n"
+    assert stale_entries(renamed) == ["Contents/Resources/google/picker.html"]
+    # whole names only: read_delta.pyc is not read_delta.py
+    assert stale_entries(sh.replace("read_delta.py", "read_delta.pyc")) == ["Contents/Resources/core/bin/read_delta.py"]
+    assert stale_entries(sh.replace("*.ttf", "*.otf")) == ["Contents/Resources/Fonts/*.ttf"]
+    assert "Contents/Resources/i18n/en.json" in stale_entries(sh.replace('/i18n/"*.json', '/i18n/"en-*.json'))
+
+
 def test_required_files_are_what_bundle_sh_copies():
-    """A rename in bundle.sh must not leave a stale entry in the gate: every required source name appears in bundle.sh
-    or in the repo tree it copies from."""
+    """Every required entry with a source in the repo still has that source (a file removed from the repo)."""
     sh = (ROOT / "app" / "buildtools" / "bundle.sh").read_text(encoding="utf-8")
     sources = {
         "Contents/Resources/setup.sh": ROOT / "app/Resources/setup.sh",

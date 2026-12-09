@@ -15,6 +15,7 @@ fresh APPROOT in a temp folder (setup.sh install core, then setup.sh check core 
 The checked .app is never written to and never launched: copies go to a temp folder, and only the two audiocap
 helpers (which exit after --help) run. Python 3.9 compatible and stdlib only (the Mac's system python3 runs it).
 """
+import fnmatch
 import json
 import os
 import plistlib
@@ -29,7 +30,8 @@ BUNDLE_SH = os.path.join(ROOT, "app", "buildtools", "bundle.sh")
 VARIANTS = os.path.join(ROOT, "app", "variants")
 SETUP_SH_REL = "Contents/Resources/setup.sh"
 TIMEOUT = 60
-# 0083: downloaded and approved (what a beta app has after "Open Anyway", when its helpers really run)
+# The value a browser download carries. Not yet confirmed against a real download on the Mac (PB-202 note): the first
+# supervised run compares it with `xattr -p com.apple.quarantine` of a downloaded copy.
 QUARANTINE = "0083;5fc0ffee;Safari;00000000-0000-0000-0000-000000000000"
 
 # Paths inside the app. From the copy lines of bundle.sh; the files it writes only when something is set
@@ -68,7 +70,33 @@ REQUIRED_FILES = [
     "Contents/Resources/google/picker.html",
     "Contents/Resources/skill/SKILL.md",
     "Contents/Resources/notion-mirror/mirror.py",
+    "Contents/Resources/notion-mirror/run.sh",
+    "Contents/Resources/notion-mirror/install.sh",
+    "Contents/Resources/notion-mirror/README.md",
+    "Contents/Resources/notion-mirror/README.uk.md",
+    "Contents/Resources/notion-mirror/mirror.config.example.json",
 ]
+# What bundle.sh copies with a wildcard: (folder in the app, repo folder it copies from, pattern, file inside a match).
+# Expanded from the repo at run time, so a new font or language needs no edit here. A pattern that matches nothing in
+# the repo stays in the list as is and fails, never passes silently.
+GLOB_COPIES = [
+    ("Contents/Resources/Fonts", "app/Resources/Fonts", "*.ttf", ""),
+    ("Contents/Resources/Fonts", "app/Resources/Fonts", "OFL-*.txt", ""),
+    ("Contents/Resources", "app/Resources/InfoPlist", "*.lproj", "InfoPlist.strings"),
+    ("Contents/Resources/skill/references", "skill/references", "*.md", ""),
+]
+
+
+def required_files(root=ROOT):
+    """REQUIRED_FILES plus every file a GLOB_COPIES entry expands to in the repo at `root`."""
+    out = list(REQUIRED_FILES)
+    for app_dir, src_dir, pattern, inner in GLOB_COPIES:
+        src = os.path.join(root, *src_dir.split("/"))
+        names = sorted(n for n in (os.listdir(src) if os.path.isdir(src) else []) if fnmatch.fnmatch(n, pattern))
+        for name in names or [pattern]:
+            out.append("/".join(p for p in (app_dir, name, inner) if p))
+    return out
+
 # Helpers that must start with --help and the code signature identifier each one gets from bundle.sh.
 HELPERS = [
     ("Contents/Helpers/audiocap", ".audiocap"),
@@ -133,8 +161,8 @@ def parse_identifier(codesign_text):
     return m.group(1).strip() if m else None
 
 
-def missing_files(app, required=REQUIRED_FILES):
-    return [p for p in required if not os.path.exists(os.path.join(app, p))]
+def missing_files(app, required=None):
+    return [p for p in (required_files() if required is None else required) if not os.path.exists(os.path.join(app, p))]
 
 
 def is_macho(path):
@@ -217,10 +245,11 @@ def check_identifiers(app, bundle_id):
 
 
 def check_files(app):
-    miss = missing_files(app)
+    required = required_files()
+    miss = missing_files(app, required)
     if miss:
         return False, "missing: " + ", ".join(miss)
-    return True, "%d required files present" % len(REQUIRED_FILES)
+    return True, "%d required files present" % len(required)
 
 
 def check_info_plist(app, bundle_id, min_os):
