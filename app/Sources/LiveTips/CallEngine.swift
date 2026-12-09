@@ -17,6 +17,15 @@ final class CallEngine {
         try? h.seek(toOffset: size > 2048 ? size - 2048 : 0)
         return Analytics.errorCode(message: String(decoding: (try? h.readToEnd()) ?? Data(), as: UTF8.self))
     }
+    /// PB-190: shows `key` (or `key.other`) as an error notice; the log is read off the main thread (PB-164).
+    func notifyFromLogTail(_ log: String, key: String) {
+        DispatchQueue.global(qos: .utility).async {
+            let missing = self.logTailCode(log) == "module_missing"
+            DispatchQueue.main.async {
+                self.notify(L(missing ? key : key + ".other"), level: .error, settingsTab: missing ? "components" : nil)
+            }
+        }
+    }
     /// PB-190: the start found the tips modules missing: the call is recorded and transcribed, the tips engine is not started.
     var tipsEngineBlocked = false
     var poll: Timer?
@@ -515,9 +524,7 @@ final class CallEngine {
                 // PB-190: the engine keeps dying (a missing module, a broken install): say so once instead of silence
                 if self.sidecarRestarts == 5 {
                     AppLog.app("tips engine: stopped 5 times, tips are off for this call (see tips-engine.log)")
-                    let missing = self.logTailCode("tips-engine.log") == "module_missing"
-                    self.notify(L(missing ? "preflight.tipsDown" : "preflight.tipsDown.other"), level: .error,
-                                settingsTab: missing ? "components" : nil)
+                    self.notifyFromLogTail("tips-engine.log", key: "preflight.tipsDown")
                 }
             }
     }
@@ -915,11 +922,7 @@ final class CallEngine {
             // PB-190: notes that did not come say so (the log has the reason), instead of writing nothing
             if !ok {
                 AppLog.app("notes: failed call=\(AppLog.stem(file)) exit=\(proc.terminationStatus) (see notes.log)")
-                DispatchQueue.main.async {
-                    let missing = CallEngine.shared.logTailCode("notes.log") == "module_missing"
-                    CallEngine.shared.notify(L(missing ? "preflight.notesFailed" : "preflight.notesFailed.other"), level: .error,
-                                             settingsTab: missing ? "components" : nil)
-                }
+                CallEngine.shared.notifyFromLogTail("notes.log", key: "preflight.notesFailed")
             }
             AnalyticsTracker.onMain {
                 AnalyticsTracker.shared.perf("notes_after", ms: ms, provider: actual ?? prov, ok: ok)
