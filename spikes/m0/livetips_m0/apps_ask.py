@@ -191,8 +191,10 @@ def run(req: dict, provider: "R.RoutedProvider", recorder: "R.CallRecorder", *, 
             return out
     if not ok and getattr(provider, "would_use", None):
         cap = figures(provider.would_use)["cap"] if book is not None else None
+        # T12 (6.2): retry_at of the free routes, the earliest, from the routes object the caller gave as `limits`
+        from .apps_routes import free_retry_at
         return {"type": "paid_fallback_not_allowed", "title": "Paid fallback not allowed", "status": 409,
-                "would_use": provider.would_use, "cap": cap, "retry_at": None, "attempts": attempts}
+                "would_use": provider.would_use, "cap": cap, "retry_at": free_retry_at(limits), "attempts": attempts}
     cut = (c.stop_reason or "") in ("max_tokens", "length") or bool(c.incomplete)
     return {"ask_id": ask_id,
             "status": "answered" if ok else "error",
