@@ -780,6 +780,11 @@ class RoutedProvider(Provider):
         if not order:                      # T9: the gate refused every route of the order: no call at all
             return self._gate_end(tried, kw)
         r = self._pick_chain()
+        if self.gate is not None and not self._try_now(r) and any(
+                x in KEY_ROUTES and self._refusal(x, "answer") and self._try_now(x) for x in self.full_order()):
+            # T9 (6.3, paths (a) and (d)): no allowed route is worth a request, and the app's own job would send this
+            # one to a refused paid route: the ask makes no call (not even a last-resort call to an out route)
+            return self._gate_end(tried, kw)
         kind = "answer"
         while True:
             self._note_refused(r)

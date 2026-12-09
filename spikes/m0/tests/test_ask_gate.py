@@ -71,7 +71,21 @@ def rows(rec):
 
 # --- paths (a) to (d): a non-chosen paid leg gets 0 calls ------------------------------------------------------------
 
-def test_a_pick_chain_starts_later(tmp_path):
+@pytest.mark.parametrize("mode", ["free_only", "chosen_only"])
+def test_a_pick_chain_starts_later(tmp_path, mode):
+    """(a): the chosen route is out (check not due), so the app's own job would start at api: the ask makes no call."""
+    mark(tmp_path, "code", "limit", due=False)
+    code, api = Leg(), Leg()
+    rp, rec = asker(tmp_path, "code", {"code": code, "api": api}, ["code", "api"], gate(mode, {"code": True}))
+    before = state_bytes(tmp_path)
+    out = ask(rp, rec)
+    assert code.calls == 0 and api.calls == 0
+    assert out["type"] == "paid_fallback_not_allowed" and out["status"] == 409 and out["would_use"] == "api"
+    assert rows(rec) == [("api", "answer", "refused", "paid_fallback_not_allowed")]
+    assert state_bytes(tmp_path) == before and "api" not in rp.state.read()
+
+
+def test_a_pick_chain_starts_later_goes_on_to_a_free_route(tmp_path):
     mark(tmp_path, "code", "limit", due=False)
     code, api, local = Leg(), Leg(), Leg()
     rp, rec = asker(tmp_path, "code", {"code": code, "api": api, "local": local}, ["code", "api", "local"],
@@ -132,7 +146,21 @@ def test_c_quota_error_pass_to_local(tmp_path):
     assert rows(rec)[-1] == ("local", "quota_pass", "answered", None)
 
 
-def test_d_paid_route_out_with_its_recheck_due(tmp_path):
+@pytest.mark.parametrize("mode", ["free_only", "chosen_only"])
+def test_d_paid_route_out_with_its_recheck_due(tmp_path, mode):
+    """(d): api is out with its check due, so the app's own job would send it the request: the ask makes no call."""
+    mark(tmp_path, "code", "limit", due=False)
+    mark(tmp_path, "api", "credit", due=True)
+    code, api = Leg(), Leg()
+    rp, rec = asker(tmp_path, "code", {"code": code, "api": api}, ["code", "api"], gate(mode, {"code": True}))
+    before, api_before = state_bytes(tmp_path), rp.state.read()["api"]
+    out = ask(rp, rec)
+    assert api.calls == 0 and code.calls == 0
+    assert out["type"] == "paid_fallback_not_allowed" and out["status"] == 409 and out["would_use"] == "api"
+    assert state_bytes(tmp_path) == before and rp.state.read()["api"] == api_before
+
+
+def test_d_paid_route_out_with_its_recheck_due_goes_on_to_a_free_route(tmp_path):
     mark(tmp_path, "code", "limit", due=False)
     mark(tmp_path, "api", "credit", due=True)
     code, api, local = Leg(), Leg(), Leg()
