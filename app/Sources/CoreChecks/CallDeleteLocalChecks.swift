@@ -213,7 +213,9 @@ func callDeleteLocalSidecarsPB6(tmp: String) {
     ]
     // callers whose suffix is a variable, by file and site count, with the suffixes they can pass
     let dynamicSites: [String: Int] = [
-        "CallEngine.swift": 6,          // the brief, cards, facts, outline, slides, deck, sheet and prompts copy
+        "CallEngine.swift": 8,          // the brief, cards, facts, outline, slides, deck, sheet and prompts copy; prep usage (2)
+        "CallAnalysisRuns.swift": 1,    // .analysis.json (PB-15, came with main at integration)
+        "Freshness.swift": 1,           // .prep-usage.json (CallUsageEvents.prepSuffix, came with main at integration)
         "CallPage.swift": 1,            // json(suffix) of the call page load: literal suffixes of the same list
         "PrepRunner.swift": 6,          // "." + runFiles
         "CallBriefSignal.swift": 1,     // .brief.md, .sheet.json
@@ -223,7 +225,7 @@ func callDeleteLocalSidecarsPB6(tmp: String) {
     ]
     let dynamicSuffixes = [".outlang.json", ".prompts.json", ".context.json", ".brief.md", ".cards.json", ".facts.json",
                            ".prep.json", ".brief.orig.md", ".brief.prev.md", ".digest.md", ".outline.json",
-                           ".slides.json", ".deck.json", ".sheet.json", ".quality.json"]
+                           ".slides.json", ".deck.json", ".sheet.json", ".quality.json", ".analysis.json", ".prep-usage.json"]
 
     var found: Set<String> = [], dynamic: [String: Int] = [:]
     let lit = try? NSRegularExpression(pattern: #""([^"]*)"\s*$"#)
