@@ -143,4 +143,12 @@ enum MainThreadIOBaseline {
         "LocalAIService.modelInstalled", "LocalLLM.appPath", "LocalLLM.install", "LocalLLM.onDisk", "LocalLLM.sizeOnDisk",
         "Queue.batches", "WhatsNewStore.items",
     ]
+
+    /// PB-206 (0.32.0 S3): one-off launch work, never on a timer, a tick, the menu bar fill or a call start.
+    /// `ScreenGrantFlow.consumeAtLaunch` reads and removes one small marker file once per launch, before the onboarding
+    /// opens (it decides the step, so it cannot wait for a background read). `MoveToApplications.move` runs only after
+    /// the person clicks Move in the first-start question; the copy itself runs off the main thread, and only fileExists on
+    /// the destination, the Trash of an old copy, the final rename and the removal of its own partial copy on failure
+    /// are on the main thread. Same rule as `remainingSinks`: only shrinks.
+    static let launchPB206: Set<String> = ["MoveToApplications.move", "ScreenGrantFlow.consumeAtLaunch"]
 }

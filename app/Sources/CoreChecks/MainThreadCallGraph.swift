@@ -713,7 +713,7 @@ func mainThreadCallGraphPB164() {
     }
     // 3. What is left (actions behind a click, AC 1 not closed yet): recorded by name. A new one, or more roots, fails;
     //    the list only shrinks.
-    for s in reached.subtracting(MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6)).sorted() {
+    for s in reached.subtracting(MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6).union(MainThreadIOBaseline.launchPB206)).sorted() {
         let via = hits.filter { $0.sinks.contains(s) }.map(\.root).prefix(3).joined(separator: "; ")
         expect(false, "PB-164 call graph: new main-thread file access \(s) (\(via))")
     }
@@ -765,7 +765,7 @@ func mainThreadCallGraphPB164() {
     }
     expect(hits.count <= MainThreadIOBaseline.maxRoots,
            "PB-164 call graph: \(hits.count) main-thread roots reach the file system, at most \(MainThreadIOBaseline.maxRoots)")
-    let stale = MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6).subtracting(reached)
+    let stale = MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6).union(MainThreadIOBaseline.launchPB206).subtracting(reached)
     expect(stale.isEmpty, "PB-164 call graph: fixed, take off the remaining list: \(stale.sorted().joined(separator: ", "))")
 
     mainThreadCallGraphFixturesPB164()

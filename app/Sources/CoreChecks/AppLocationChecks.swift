@@ -3,7 +3,7 @@ import LiveTipsCore
 
 /// PB-206 (0.32.0 S3): where the app runs, the move to /Applications, the Screen Recording relaunch.
 func appLocationPB206() {
-    let home = "/Users/mike"
+    let home = "/Users/me"
     func k(_ p: String, ro: Bool = false) -> AppLocation.Kind { AppLocation.classify(path: p, home: home, isReadOnlyVolume: ro) }
 
     // where the copy lives
@@ -16,7 +16,7 @@ func appLocationPB206() {
     expect(k(home + "/Desktop/Pacenote.app") == .other && k(home + "/code/app/.build/debug/LiveTips") == .notABundle, "PB-206: Desktop is other; a bare binary is not a bundle")
     expect(k("/Applications/Pacenote.app/") == .applications, "PB-206: a trailing slash is the same path")
     expect(k(home + "/Downloads/AppTranslocation/x/d/Pacenote.app") == .translocated, "PB-206: translocation wins over Downloads")
-    expect(k("/Users/emily/Downloads/Pacenote.app") == .other, "PB-206: another person's Downloads is not this home's")
+    expect(k("/Users/example/Downloads/Pacenote.app") == .other, "PB-206: another person's Downloads is not this home's")
 
     // when to ask
     func offer(_ kind: AppLocation.Kind, _ path: String, declined: String? = nil) -> Bool { AppLocation.shouldOffer(kind: kind, path: path, declinedPath: declined) }
@@ -53,8 +53,8 @@ func appLocationPB206() {
            "PB-206: no marker, the old rule")
     expect(ScreenGrantRelaunch.keepsArmed(stepRaw: 1, permissions: 1, calls: 5) && ScreenGrantRelaunch.keepsArmed(stepRaw: 5, permissions: 1, calls: 5)
            && !ScreenGrantRelaunch.keepsArmed(stepRaw: 2, permissions: 1, calls: 5), "PB-206: leaving the two steps disarms")
-    let script = ScreenGrantRelaunch.watcherScript(pid: 4242, marker: "/Users/mike/Library/Application Support/Pacenote/.screen-grant-pending", bundle: "/Applications/It's Pacenote.app")
-    expect(script.contains("kill -0 4242") && script.contains("'/Users/mike/Library/Application Support/Pacenote/.screen-grant-pending'")
+    let script = ScreenGrantRelaunch.watcherScript(pid: 4242, marker: "/Users/me/Library/Application Support/Pacenote/.screen-grant-pending", bundle: "/Applications/It's Pacenote.app")
+    expect(script.contains("kill -0 4242") && script.contains("'/Users/me/Library/Application Support/Pacenote/.screen-grant-pending'")
            && script.contains("/usr/bin/open '/Applications/It'\\''s Pacenote.app'") && !script.contains("open -n") && script.contains("[ -f "),
            "PB-206: the relauncher waits for the pid, quotes the paths, opens once and never with -n")
     expect(script.contains("exit 0") && script.contains("rm -f"), "PB-206: the relauncher gives up after the window and removes the marker before opening")
