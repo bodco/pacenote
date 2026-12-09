@@ -648,8 +648,15 @@ class CallRecorder:
     "out" (an out_reason) or "error" (a passing error). Words of the engine only: never the error text, the question or
     the answer. One recorder per ask (a RoutedProvider built for that ask, background off)."""
 
-    def __init__(self):
+    def __init__(self, on_call: Optional[Callable[[str, str], None]] = None):
         self.attempts: list = []
+        # PB-162 T11 (5.6): told (route, kind) right before each leg.complete, after the gate and the reservation;
+        # the ask record writes its `call` line there, so a crash leaves the last route and whether a paid call began
+        self.on_call = on_call
+
+    def before(self, route: str, kind: str) -> None:
+        if self.on_call is not None:
+            self.on_call(route, kind)
 
     def note(self, route: str, kind: str, c: Completion) -> None:
         reason = out_reason(route, c.error) if c.error else None
@@ -969,6 +976,8 @@ class RoutedProvider(Provider):
                                error="Refused: " + why)
                 c.refused = why
                 return c
+        if self.recorder is not None:
+            self.recorder.before(route, kind)   # T11: a failed record write raises here, before any call
         c = leg.complete(**kw)              # a raising leg keeps its reservation: it counts at its worst case
         if hold is not None:
             book.settle(hold, route, c)
