@@ -12,6 +12,16 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **The reason a blocked audio helper failed goes to the log.** The recorder log (logs/recorder.log) now says how the
   helper stopped and what it printed, so the cause can be read without Console.
 
+- **A blocked audio helper names its cause.** The message says whether the helper was built for a newer macOS than
+  this Mac runs, macOS refused its signature, a permission stopped it, or the cause is unknown, with the step for that
+  cause. It no longer says "Run Setup again" where that cannot help (a binary for a newer macOS stays the same after a
+  reinstall).
+- **Help > Copy diagnostics.** One short text for support on the clipboard: app version, macOS, Mac model, the minimum
+  macOS of the helpers, permissions, what the Mac calendars report (status and counts), and the last lines of
+  recorder.log and app.log. No keys, transcripts or call titles.
+- **The first onboarding screen checks this Mac.** macOS 14.4 or newer, Apple Silicon and a probe of the audio helper
+  run before any component installs, and a failure says what to do.
+
 ## 0.31.1 (2026-12-09)
 
 - **Tips window: the buttons of the confirm strip work.** End call, End and start, Remove and Cancel shared a message

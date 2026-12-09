@@ -269,6 +269,7 @@ struct OnboardingView: View {
                     beat("checklist", "after")
                 }
                 Text(L("onb.welcome.audio")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                SystemCheckView()      // PB-205: macOS, Apple Silicon and the helper probe before anything installs
                 // 2026-10-29 (owner): while the beta is not notarized, say why macOS asked for "Open Anyway" and that an
                 // update may ask again. Shown only when this copy is not notarized.
                 if sig.kind == .developer || sig.kind == .unsigned {
