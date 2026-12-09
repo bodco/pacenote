@@ -31,38 +31,11 @@ IN_SCOPE = [q for q in QUESTIONS if q["in_scope"]]
 FOLLOWUPS = [q for q in QUESTIONS if q["type"] == "followup"]
 SPEC_MATERIAL_CHARS = 26000          # spec 3.2: the material budget of the new flow (MATERIAL_CHARS from T3a on)
 
-# Ids that fail on the code of PB-178 (run recorded in the T1 note). Each engine task deletes its own ids.
-# No model call carries the question: the lexical gate (docs_ask.py, `mat["confident"]`) stops it before any call (every
-# de, it, es, pl, fr question and the uk and en ones with no confident lexical match), or an off-topic question
-# ends in a gap, not in a one-line off-topic answer. The 11 that pass today (q01, q06, q07, q11, q13, q14, q17, q26, q27,
-# q31, q32: uk and en questions whose words the cards or the guide carry) carry no marker.
-XFAIL_STEP1 = {
-    "q02", "q03", "q04", "q05", "q08", "q09", "q10", "q12", "q15", "q16", "q18", "q19", "q20", "q21", "q22", "q23",
-    "q24", "q25", "q28", "q29", "q30", "q33", "q34", "q35", "q36",
-}
-# The material the model reads misses a picked section. Reasons seen on this code: no model call at all; the uk
-# interface reads the Ukrainian guide and cards, never the English section (q01, q06, q11, q13, q17, q27, q32);
-# the top pieces are other ones, cut to 1800 characters (q07, q26). q14 and q31 pass today (their phrases are in
-# the top pieces), so they carry no marker.
-XFAIL_MATERIAL = {
-    "q01", "q02", "q03", "q04", "q05", "q06", "q07", "q08", "q09", "q10", "q11", "q12", "q13", "q15", "q16", "q17",
-    "q18", "q19", "q20", "q21", "q22", "q23", "q24", "q25", "q26", "q27", "q28", "q29", "q30", "q32", "q33",
-}
 # The answer has no `blocks`, no `verdict`, so the canned steps answer cannot survive validation (T4).
 XFAIL_SCHEMA = {
     "q01", "q02", "q03", "q04", "q05", "q06", "q07", "q08", "q09", "q10", "q11", "q12", "q13", "q14", "q15", "q16",
     "q17", "q18", "q19", "q20", "q21", "q22", "q23", "q24", "q25", "q26", "q27", "q28", "q29", "q30", "q31", "q32",
     "q33",
-}
-# The calls depend on the lexical ranking (T3a removes the gate).
-XFAIL_LEXICAL = {
-    "q01", "q02", "q03", "q04", "q05", "q06", "q07", "q08", "q09", "q10", "q11", "q12", "q13", "q14", "q15", "q16",
-    "q17", "q18", "q19", "q20", "q21", "q22", "q23", "q24", "q25", "q26", "q27", "q28", "q29", "q30", "q31", "q32",
-    "q33",
-}
-# No `standalone_data` in the prompt and the thread does not always reach the first call (T3a).
-XFAIL_FOLLOWUP = {
-    "q31", "q32", "q33",
 }
 
 
@@ -278,7 +251,7 @@ def test_the_lint_itself_catches_a_copied_question(tmp_path):
 
 # ---------------------------------------------------------------- the harness: one test per group
 
-@pytest.mark.parametrize("q", [_xf(XFAIL_STEP1, "PB-193 T3a")(q) for q in QUESTIONS])
+@pytest.mark.parametrize("q", [pytest.param(q, id=q["id"]) for q in QUESTIONS])
 def test_every_question_reaches_the_model_and_an_offtopic_one_ends_cleanly(q, tmp_path):
     res, prov = play(q, tmp_path)
     assert any(q["q"].strip()[:600] in c["user"] for c in prov.calls), "no model call carries the question"
@@ -286,7 +259,7 @@ def test_every_question_reaches_the_model_and_an_offtopic_one_ends_cleanly(q, tm
         assert res.get("verdict") == "offtopic" and res["gap"] is False
 
 
-@pytest.mark.parametrize("q", [_xf(XFAIL_MATERIAL, "PB-193 T3a")(q) for q in IN_SCOPE])
+@pytest.mark.parametrize("q", [pytest.param(q, id=q["id"]) for q in IN_SCOPE])
 def test_the_answer_step_reads_every_picked_section_within_the_budget(q, tmp_path):
     res, prov = play(q, tmp_path)
     assert prov.calls, "no model call"
@@ -311,7 +284,7 @@ def test_a_canned_steps_answer_survives_validation_and_invented_ids_do_not(q, tm
     assert "no-such-anchor" not in [d["anchor"] for d in res["docs"]]
 
 
-@pytest.mark.parametrize("q", [_xf(XFAIL_LEXICAL, "PB-193 T3a")(q) for q in IN_SCOPE])
+@pytest.mark.parametrize("q", [pytest.param(q, id=q["id"]) for q in IN_SCOPE])
 def test_no_lexical_score_decides_an_in_scope_question(q, tmp_path, monkeypatch):
     _, base = play(q, tmp_path)
     assert base.calls, "no model call"
@@ -324,7 +297,7 @@ def test_no_lexical_score_decides_an_in_scope_question(q, tmp_path, monkeypatch)
     assert [c["user"] for c in forced.calls] == [c["user"] for c in base.calls]
 
 
-@pytest.mark.parametrize("q", [_xf(XFAIL_FOLLOWUP, "PB-193 T3a")(q) for q in FOLLOWUPS])
+@pytest.mark.parametrize("q", [pytest.param(q, id=q["id"]) for q in FOLLOWUPS])
 def test_a_follow_up_sends_the_thread_first_and_the_standalone_question_to_the_answer_step(q, tmp_path):
     res, prov = play(q, tmp_path)
     assert prov.calls, "no model call"
