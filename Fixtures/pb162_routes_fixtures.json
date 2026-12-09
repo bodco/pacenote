@@ -1,7 +1,7 @@
 {
  "about": "PB-162 T12 (docs/specs/PB-162-ai-routes-v1.md 6.1, 9, 11.2): the routes object of GET /v1/ai/routes built from RouteState, ai-accounts.json and the spend book. Read by spikes/m0/tests/test_apps_routes_pb162.py and CoreChecks appsRoutesPB162; compare parsed objects, never bytes. `now` is epoch seconds; times out are UTC ISO 8601 with seconds and Z.",
  "canaries": [
-  "canary-sk-ant-should-never-appear",
+  "canary-sk-ant-never",
   "mike@example.com",
   "canary-window-name"
  ],
@@ -270,7 +270,7 @@
       "reason": "credit",
       "since": 1796284800,
       "checked": 1796292000,
-      "error": "canary-sk-ant-should-never-appear"
+      "error": "canary-sk-ant-never"
      },
      "openai": {
       "down": true,
