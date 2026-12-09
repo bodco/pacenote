@@ -91,17 +91,65 @@ final class CalendarService: ObservableObject {
     }
 
     func updateAccess() {
+        let was = access
         switch EKEventStore.authorizationStatus(for: .event) {
         case .fullAccess, .authorized: access = .granted
         case .notDetermined: access = .unknown
         default: access = .denied
         }
+        // PB-209: access switched on in System Settings reaches here without connect(); the store must be reset to see it
+        if access == .granted && was != .granted && was != .unknown { store.reset() }
     }
+
+    /// PB-209: what macOS says, kept apart from `access` (write-only is "denied" there, but needs its own words).
+    private var auth: CalendarEmpty.Auth {
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .fullAccess, .authorized: return .full
+        case .notDetermined: return .notAsked
+        case .writeOnly: return .writeOnly
+        default: return .denied
+        }
+    }
+
+    /// PB-209: why Home may be empty for a calendar reason (nil = nothing wrong with the connection). Never in screenshot demo.
+    var emptyCause: CalendarEmpty.Cause? {
+        let kinds: [CalendarEmpty.SourceKind] = calendars.map {
+            switch $0.source.sourceType {
+            case .local: return .local
+            case .subscribed: return .subscribed
+            case .birthdays: return .birthdays
+            default: return .account          // Exchange, CalDAV (Google, iCloud, others)
+            }
+        }
+        return CalendarEmpty.cause(auth: auth, calendars: kinds, enabled: calendars.filter { !excluded.contains($0.calendarIdentifier) }.count,
+                                   googleConnected: GoogleService.shared.connected, demo: demo != nil)
+    }
+
+    /// PB-209: the button of a cause goes to the right place.
+    func fix(_ cause: CalendarEmpty.Cause) {
+        switch CalendarEmpty.action(cause) {
+        case .requestAccess, .openPrivacy: connect()
+        case .openInternetAccounts: Self.openInternetAccounts()
+        case .openCalendarSettings: SettingsWindow.show(tab: "calendars")
+        }
+    }
+
+    private static let privacyURL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
 
     /// Asks macOS for read access to the calendars (once); afterwards System Settings decides.
     func connect() {
         if access == .denied {
-            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") { NSWorkspace.shared.open(u) }
+            // write-only: macOS may offer the upgrade to full access; the Privacy pane opens when it does not
+            if auth == .writeOnly {
+                store.requestFullAccessToEvents { [weak self] granted, _ in
+                    DispatchQueue.main.async { MainActor.assumeIsolated {
+                        self?.store.reset(); self?.updateAccess(); self?.refresh()
+                        if !granted, let u = URL(string: Self.privacyURL) { NSWorkspace.shared.open(u) }
+                    } }
+                }
+                return
+            }
+            if let u = URL(string: Self.privacyURL) { NSWorkspace.shared.open(u) }
             return
         }
         store.requestFullAccessToEvents { [weak self] granted, _ in
@@ -324,7 +372,7 @@ struct CalendarsPane: View {
             Section {
                 HStack {
                     Image(systemName: cal.access == .granted ? "checkmark.circle.fill" : "circle").foregroundStyle(cal.access == .granted ? PN.C.turn : PN.C.text3)
-                    Text(cal.access == .granted ? L("settings.calendars.granted") : cal.access == .denied ? "Access is off in System Settings" : "Not connected yet")
+                    Text(cal.access == .granted ? L("settings.calendars.granted") : cal.access == .denied ? L(CalendarEmpty.textKey(cal.emptyCause ?? .denied)) : "Not connected yet")
                     Spacer()
                     if cal.access != .granted { Button(cal.access == .denied ? L("cal.openPrivacy") : L("cal.connect")) { cal.connect() } }
                     else { Button(L("cal.refresh")) { cal.refresh() } }

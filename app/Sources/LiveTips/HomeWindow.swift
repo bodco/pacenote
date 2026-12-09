@@ -963,10 +963,34 @@ struct HomeView: View {
                     HomeLink(L("home.empty.transcribe"), size: 15) { TranscribeWindow.show() }.padding(.leading, 8)
                 }
                 .padding(.top, 4)
+                emptyWhy
             }
             .padding(.horizontal, 32).padding(.top, 32).padding(.bottom, 34)
             .frame(maxWidth: .infinity, alignment: .leading)
             heavyRule
+        }
+    }
+
+    /// PB-209: under "Clear until tomorrow": the concrete calendar cause with its button, or, when the connection is fine,
+    /// which accounts are read (a sync that has not arrived, a Google account without Calendars switched on).
+    @ViewBuilder var emptyWhy: some View {
+        if !demo {
+            if let c = cal.emptyCause {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(L(CalendarEmpty.textKey(c))).font(t.homeText(14)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                    Button(L(CalendarEmpty.buttonKey(c))) { cal.fix(c) }.buttonStyle(.pnSecondary).fixedSize()
+                }.padding(.top, 14)
+            } else if !cal.calendars.isEmpty {
+                let ticked = cal.calendars.filter { !cal.excluded.contains($0.calendarIdentifier) }
+                let accounts = Set(ticked.map { $0.source.title }).sorted().joined(separator: ", ")
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(L("cal.empty.reading", ["n": "\(ticked.count)", "total": "\(cal.calendars.count)", "accounts": accounts])).font(t.homeText(13)).foregroundStyle(PN.C.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    CalendarRefreshButton(place: "home-empty")      // the same button as Coming up (it logs the refresh itself)
+                    if ticked.count < cal.calendars.count { HomeLink(L(CalendarEmpty.buttonKey(.allOff)), size: 13) { cal.fix(.allOff) } }
+                    HomeLink(L("cal.openInternetAccounts"), size: 13) { CalendarService.openInternetAccounts() }
+                }.padding(.top, 14)
+            }
         }
     }
 
@@ -977,10 +1001,13 @@ struct HomeView: View {
             HomeMeta(text: todayLine + " · " + L("home.nocal.meta"))
             Text(t.cased(L("home.seeDay.title"))).font(t.homeDisplay(t.bigNum, t.heroWeight)).tracking(t.numTrack * t.bigNum)
                 .foregroundStyle(PN.C.text).lineLimit(2).minimumScaleFactor(0.5)
-            Text(L("home.seeDay.body")).font(t.homeText(17)).foregroundStyle(PN.C.text2).frame(maxWidth: 640, alignment: .leading)
+            // PB-209: the concrete cause and its button; the generic text when macOS gives no cause
+            // (not asked yet is the normal first state: it keeps the generic text and "Connect calendar")
+            let cause = demo ? nil : cal.emptyCause.flatMap { $0 == .notAsked ? nil : $0 }
+            Text(cause.map { L(CalendarEmpty.textKey($0)) } ?? L("home.seeDay.body")).font(t.homeText(17)).foregroundStyle(PN.C.text2).frame(maxWidth: 640, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
-                heroPrimary(L("home.connectCalendar"), glyph: "") { cal.connect() }
+                heroPrimary(cause.map { L(CalendarEmpty.buttonKey($0)) } ?? L("home.connectCalendar"), glyph: "") { if let c = cause { cal.fix(c) } else { cal.connect() } }
                 Button(L("home.planByHand")) { StartCallWindow.show(delegate: app, planOnly: true) }.buttonStyle(PNOutlineButtonStyle(height: 48)).fixedSize()
             }
             .padding(.top, 4)

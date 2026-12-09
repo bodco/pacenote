@@ -104,7 +104,6 @@ final class OnboardingModel: ObservableObject {
 struct OnboardingView: View {
     @ObservedObject var m: OnboardingModel
     @State private var tree: [String] = []      // 0.8.7 (L3): the tree made by "Create the structure for me"
-    @State private var keyOpen = false
     @State private var provider = "claude"       // 0.9.0 (owner): Claude or ChatGPT, as in Settings > AI
     @ObservedObject var settings: SettingsModel
     @ObservedObject var setup: SetupModel
@@ -416,7 +415,10 @@ struct OnboardingView: View {
             // from the app (no Terminal). With an API key nothing is installed: the app talks to the API itself.
             AccountConnectRow(kind: "claude")
             // 0.8.7 (L3): 1) the account (above), 2) an API key behind a disclosure, 3) continue without Claude, said honestly
-            DisclosureGroup(L("onb.claude.haveKey"), isExpanded: $keyOpen) {
+            // PB-209: the key field is always visible (it was folded away and testers did not find it), one sentence says what to choose
+            VStack(alignment: .leading, spacing: 6) {
+            Text(L("onb.claude.haveKey")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text2)
+            Text(L("onb.claude.keyChoose")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             HStack {
                 SecureField("", text: $m.apiKey, prompt: Text(settings.isSet(.claudeAPIKey) ? L("onboarding.claude.saved") : "sk-ant-…"))
                     .textFieldStyle(.roundedBorder)
@@ -425,6 +427,7 @@ struct OnboardingView: View {
             keyState(settings.keyState[.claudeAPIKey], fallback: m.keyNote)
             Link(L("onboarding.claude.getKey"), destination: URL(string: "https://console.anthropic.com/settings/keys")!).font(PN.Font.caption)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             } else {
             // 0.24.1 (F3): what is connected becomes the default of every job; no "Use ChatGPT for everything" buttons.
             AccountConnectRow(kind: "codex")
