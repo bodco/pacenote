@@ -250,6 +250,93 @@ def test_summary_names_the_failed_checks():
     assert g.summary([("files", True)]) == "artifact gate: PASS (1 checks, 0 failed)"
 
 
+SPCTL_NOTARIZED = "/x/LiveTips.app: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: Example\n"
+SPCTL_UNNOTARIZED = "/x/LiveTips.app: rejected\nsource=Unnotarized Developer ID\norigin=Developer ID Application: Example\n"
+SPCTL_ADHOC = "/x/LiveTips.app: rejected\nsource=no usable signature\n"
+
+
+def test_is_notarized_fails_safe():
+    assert g.is_notarized(0, SPCTL_NOTARIZED)
+    assert not g.is_notarized(3, SPCTL_UNNOTARIZED)
+    assert not g.is_notarized(0, SPCTL_UNNOTARIZED)          # "Unnotarized" holds "notarized": an exact source line only
+    assert not g.is_notarized(3, SPCTL_ADHOC)
+    assert not g.is_notarized(3, SPCTL_NOTARIZED)            # a non-zero rc never counts
+    assert not g.is_notarized(127, "spctl not found")
+    assert not g.is_notarized(124, "spctl timed out after 60s")
+    assert not g.is_notarized(0, "")
+
+
+class FakeSh:
+    """Stands in for g.sh: records every call; spctl answers `spctl`, a helper `--help` answers `helper`."""
+
+    def __init__(self, spctl, helper=(0, "usage: audiocap [--help]"), copies=None):
+        self.spctl, self.helper, self.calls, self.copies = spctl, helper, [], copies
+
+    def __call__(self, args, timeout=None, env=None):
+        args = [str(a) for a in args]
+        self.calls.append(args)
+        if args[0] == "spctl":
+            return self.spctl
+        if args[0] == "ditto":
+            return 0, ""
+        if args[-1] == "--help":
+            return self.helper
+        return 0, ""
+
+    def quarantine_writes(self):
+        return [c for c in self.calls if c[0] == "xattr" and c[1] in ("-w", "-wr")]
+
+    def helper_runs(self):
+        return [c for c in self.calls if c[-1] == "--help"]
+
+
+def test_unnotarized_build_never_gets_quarantine_and_passes(monkeypatch, tmp_path):
+    # the round-4 blocker: today's beta is not notarized, a quarantined helper hangs under Gatekeeper (rc 124 on the Mac)
+    fake = FakeSh((3, SPCTL_UNNOTARIZED))
+    monkeypatch.setattr(g, "sh", fake)
+    ok, why = g.check_quarantined_helpers(str(tmp_path / "LiveTips.app"), str(tmp_path))
+    assert ok, why
+    assert fake.quarantine_writes() == []
+    assert len(fake.helper_runs()) == len(g.HELPERS)
+    assert "quarantine part skipped" in why and "not notarized" in why and "Unnotarized Developer ID" in why
+    assert ["xattr", "-dr", "com.apple.quarantine", str(tmp_path / "LiveTips.app")] in fake.calls
+
+
+@pytest.mark.parametrize("spctl", [(127, "spctl not found"), (124, "spctl timed out after 60s"), (3, SPCTL_ADHOC)])
+def test_no_spctl_verdict_takes_the_safe_path(monkeypatch, tmp_path, spctl):
+    fake = FakeSh(spctl)
+    monkeypatch.setattr(g, "sh", fake)
+    ok, why = g.check_quarantined_helpers(str(tmp_path / "LiveTips.app"), str(tmp_path))
+    assert ok and "skipped" in why and fake.quarantine_writes() == []
+
+
+def test_notarized_build_runs_helpers_from_a_second_quarantined_copy(monkeypatch, tmp_path):
+    fake = FakeSh((0, SPCTL_NOTARIZED))
+    monkeypatch.setattr(g, "sh", fake)
+    copy = str(tmp_path / "LiveTips.app")
+    ok, why = g.check_quarantined_helpers(copy, str(tmp_path))
+    assert ok and "with the quarantine attribute" in why
+    qcopy = os.path.join(str(tmp_path), "quarantined", "LiveTips.app")
+    assert ["ditto", copy, qcopy] in fake.calls
+    writes = fake.quarantine_writes()
+    assert writes and all(w[-1].startswith(qcopy) for w in writes)       # never on the copy fresh-approot uses
+    runs = fake.helper_runs()
+    assert len(runs) == len(g.HELPERS) and all(r[0].startswith(qcopy) for r in runs)
+
+
+def test_a_helper_that_times_out_fails(monkeypatch, tmp_path):
+    for spctl in ((0, SPCTL_NOTARIZED), (3, SPCTL_UNNOTARIZED)):
+        monkeypatch.setattr(g, "sh", FakeSh(spctl, helper=(124, "audiocap timed out after 20s")))
+        ok, why = g.check_quarantined_helpers(str(tmp_path / "LiveTips.app"), str(tmp_path))
+        assert not ok and "timed out" in why
+
+
+def test_a_helper_without_usage_fails(monkeypatch, tmp_path):
+    monkeypatch.setattr(g, "sh", FakeSh((3, SPCTL_UNNOTARIZED), helper=(0, "")))
+    ok, why = g.check_quarantined_helpers(str(tmp_path / "LiveTips.app"), str(tmp_path))
+    assert not ok and "Contents/Helpers/audiocap rc 0" in why
+
+
 def test_dev_doc_names_the_command():
     doc = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")
     assert "tools/release/artifact_gate.py" in doc
@@ -311,18 +398,19 @@ def test_bad_signature_fails(broken):
 
 # ---- a fixture app on any Mac with clang (runs in `mac_build.py --steps tools`, no built LiveTips.app needed) --------
 # A tiny C program built for MIN_OS stands in for the app binary and both audiocap helpers (it prints a usage line on
-# --help and exits). The bundle is ad-hoc signed with the identifiers bundle.sh gives, then broken. Nothing runs: only
-# the read-only checks are called (never the CLI, whose helpers-quarantine check would run a quarantined ad-hoc binary).
+# --help and exits). The bundle is ad-hoc signed with the identifiers bundle.sh gives, then broken. The checks are called
+# directly (the CLI would fail `files` on this small bundle). The only binaries run are the fixture's own helpers, by
+# helpers-quarantine, which sees an ad-hoc (not notarized) build and so never writes the quarantine attribute.
 
 HELPER_C = r'''
 #include <stdio.h>
 #include <string.h>
 int main(int argc, char **argv) { if (argc > 1 && !strcmp(argv[1], "--help")) puts("usage: audiocap [--help]"); return 0; }
 '''
+SILENT_C = "int main(void) { return 0; }\n"
 fixture_mac = pytest.mark.skipif(
     sys.platform != "darwin" or not all(shutil.which(t) for t in ("clang", "codesign", "otool", "vtool", "ditto", "xattr")),
     reason="needs a Mac with clang, codesign, otool, vtool")
-
 
 def _run(args):
     r = subprocess.run([str(a) for a in args], capture_output=True, text=True)
@@ -354,8 +442,6 @@ def fixture_app(tmp_path):
 
 @fixture_mac
 def test_fixture_app_passes_minos_codesign_and_identifiers(fixture_app):
-    # helpers-quarantine is not run here: the fixture is ad-hoc signed, and on the first Mac run its quarantined helpers
-    # timed out (likely Gatekeeper holding code that is not notarized, which may show a dialog). See DEVELOPMENT.md.
     app, min_os, bid = fixture_app
     assert g.check_minos(str(app), min_os)[0], g.check_minos(str(app), min_os)
     assert g.check_codesign(str(app))[0], g.check_codesign(str(app))
@@ -385,3 +471,35 @@ def test_fixture_app_with_a_wrong_helper_identifier_fails(fixture_app):
     _run(["codesign", "--force", "-s", "-", "-i", "com.example.wrong", app / g.HELPERS[0][0]])
     ok, why = g.check_identifiers(str(app), bid)
     assert not ok and "com.example.wrong" in why
+
+
+@fixture_mac
+def test_fixture_app_not_notarized_helpers_pass_without_quarantine(fixture_app, tmp_path):
+    # the round-4 blocker on a real ad-hoc bundle: it must not hang (the old code timed out here) and must say why the
+    # quarantine part was skipped
+    app, _, _ = fixture_app
+    work = tmp_path / "work"
+    work.mkdir()
+    copy = work / "LiveTips.app"
+    _run(["ditto", app, copy])
+    assert not g.notarization(str(copy))[0]
+    ok, why = g.check_quarantined_helpers(str(copy), str(work))
+    assert ok and "quarantine part skipped" in why, why
+    for rel, _ in g.HELPERS:
+        r = subprocess.run(["xattr", "-p", "com.apple.quarantine", str(copy / rel)], capture_output=True, text=True)
+        assert r.returncode != 0, "the quarantine attribute was written on a build that is not notarized"
+
+
+@fixture_mac
+def test_fixture_app_with_a_helper_that_prints_no_usage_fails(fixture_app, tmp_path):
+    app, _, _ = fixture_app
+    src, exe = tmp_path / "silent.c", tmp_path / "silent"
+    src.write_text(SILENT_C)
+    _run(["clang", "-O1", "-o", exe, src])
+    work = tmp_path / "work"
+    work.mkdir()
+    copy = work / "LiveTips.app"
+    _run(["ditto", app, copy])
+    shutil.copy2(exe, copy / g.HELPERS[1][0])
+    ok, why = g.check_quarantined_helpers(str(copy), str(work))
+    assert not ok and g.HELPERS[1][0] in why and "timed out" not in why, why

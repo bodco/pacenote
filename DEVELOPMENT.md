@@ -606,11 +606,14 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
 python3 tools/release/artifact_gate.py ~/Library/Caches/livetips-build/LiveTips.app [variant]   # pacenote by default
 ```
 
-Open point before it is wired into the release (PB-202): on the Mac an ad-hoc signed test app's quarantined helpers did
-not answer `--help` within 20 s, likely Gatekeeper holding code that is not notarized, and macOS may show a dialog
-then. The beta is not notarized (see Install above), so on today's builds `helpers-quarantine` is expected to fail the
-same way; a pass on a notarized build is expected but not verified. Do not run the gate unattended until that is
-decided.
+Notarization decides how `helpers-quarantine` runs. On the Mac, the quarantined helpers of an ad-hoc signed test app
+did not answer `--help` within 20 s (likely Gatekeeper holding code that is not notarized, possibly with a dialog). So the gate
+first asks `spctl -a -t exec -vv` (read only, no dialog). Only `source=Notarized Developer ID` with rc 0 counts as
+notarized. Anything else, including a missing `spctl` or a timeout, counts as not notarized: the helpers then run from
+the temp copy with any quarantine removed, and the line says `quarantine part skipped, build not notarized (...)`.
+The beta is not notarized (see Install above), so today's builds take that path and the gate stays green on a healthy
+build without dialogs. A notarized build runs the helpers from a second temp copy that carries the quarantine
+attribute; that path is not yet verified on a real notarized build.
 
 One line per check, `PASS <check>: <detail>` or `FAIL <check>: <detail>`, then a summary line that names the failed
 checks (a runner that keeps only the tail of the output still shows them). Every check runs even after a
@@ -624,19 +627,22 @@ a missing tool or a timeout is a FAIL line. The app is never written to or launc
 | `codesign` | `codesign --verify --deep --strict` |
 | `identifiers` | the app is `<bundleID>`, `Helpers/audiocap` is `<bundleID>.audiocap`, `core/bin/audiocap` is `<bundleID>.recorder-audiocap` (`bundleID` from the variant file, or `LIVETIPS_BUNDLE_ID` as in `bundle.sh`) |
 | `info-plist` | `CFBundleIdentifier` and `LSMinimumSystemVersion` match the variant and `MIN_OS` |
-| `helpers-quarantine` | both `audiocap` helpers run `--help` (exit 0, `usage`) from a copy that carries `com.apple.quarantine` |
+| `helpers-quarantine` | both `audiocap` helpers run `--help` (exit 0, `usage`, within 20 s): from a copy that carries `com.apple.quarantine` when the build is notarized, otherwise without quarantine and the line says the quarantine part was skipped |
 | `fresh-approot` | in an empty temp APPROOT `setup.sh install core` works, `setup.sh check core` says `OK` and the installed `bin/audiocap --help` runs (the network steps of setup, Python and packages, are not part of it) |
 
-`probe` means `setup.sh check core` plus the installed helper; the engine's Python module probe is left out because it needs the network installs. The quarantine value is `0083`, the value a browser download carries; it is not yet confirmed against a real download,
-so the first run is supervised and compares it with `xattr -p com.apple.quarantine` of a downloaded copy.
+`probe` means `setup.sh check core` plus the installed helper; the engine's Python module probe is left out because it needs the network installs. The quarantine value (notarized builds only) is `0083`, the value a browser download carries; it is not yet confirmed
+against a real download, so the first notarized release compares it with `xattr -p com.apple.quarantine` of a
+downloaded copy.
 
 Not checked on purpose: files `bundle.sh` writes only when something is set (`google_oauth.json`, the icon, Sparkle's
 optional XPC parts). Tests: `tools/tests/test_artifact_gate_pb202.py` (parsers, version compare and the file list run
 anywhere); with `ARTIFACT_GATE_APP=<built app>` on a Mac it also runs the real gate and three broken copies (newer
 minos, a missing file, a changed sealed resource). On any Mac with clang (so in `mac_build.py --steps tools`) the
 `test_fixture_app_*` tests build a tiny ad-hoc signed app for `MIN_OS` and prove that `minos`, `codesign` and
-`identifiers` pass on it and fail on a raised minos (`vtool`), a changed sealed resource and a wrong helper identifier;
-they never run a binary. `test_no_required_entry_is_stale_against_bundle_sh` fails when
+`identifiers` pass on it and fail on a raised minos (`vtool`), a changed sealed resource and a wrong helper identifier,
+and that `helpers-quarantine` passes on it without writing the quarantine attribute (it is not notarized) and fails on
+a helper that prints no usage. Tests with a fake `sh` (they run anywhere) cover the notarized and the not notarized
+path, a missing or timed out `spctl` and a helper that times out. `test_no_required_entry_is_stale_against_bundle_sh` fails when
 `bundle.sh` stops copying a required name. The release gate will run the command above once on the integration build,
 once the owner session wires it into `private/team/gate.py`.
 

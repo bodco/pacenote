@@ -9,8 +9,10 @@ exception, a missing tool or a timeout is a FAIL line, never a traceback and nev
 
 Checks: minos of every Mach-O slice <= MIN_OS (read from app/buildtools/bundle.sh, the one source); codesign
 --verify --deep --strict; code signature identifiers of the app and both audiocap helpers; the files bundle.sh always
-copies into the app; both audiocap helpers start with --help from a copy that carries the quarantine attribute; a
-fresh APPROOT in a temp folder (setup.sh install core, then setup.sh check core and the installed helper).
+copies into the app; both audiocap helpers start with --help (from a copy that carries the quarantine attribute when
+spctl says the build is notarized; a build that is not notarized runs them without quarantine and says the quarantine
+part was skipped, so the gate never hangs on Gatekeeper or shows a dialog); a fresh APPROOT in a temp folder
+(setup.sh install core, then setup.sh check core and the installed helper).
 
 The checked .app is never written to and never launched: copies go to a temp folder, and only the two audiocap
 helpers (which exit after --help) run. Python 3.9 compatible and stdlib only (the Mac's system python3 runs it).
@@ -276,26 +278,58 @@ def copy_app(app, dest):
         raise RuntimeError("ditto failed rc %s: %s" % (rc, out.strip()[:120]))
 
 
-def check_quarantined_helpers(copy):
-    """Both helpers start with --help from a copy that carries the quarantine attribute (what a downloaded app has)."""
-    rc, out = sh(["xattr", "-wr", "com.apple.quarantine", QUARANTINE, copy])
-    if rc != 0:
-        # -r is not in every xattr; set it on the helpers themselves
-        for rel, _s in HELPERS:
-            rc, out = sh(["xattr", "-w", "com.apple.quarantine", QUARANTINE, os.path.join(copy, rel)])
-            if rc != 0:
-                return False, "could not set the quarantine attribute: %s" % out.strip()[:100]
+def is_notarized(rc, text):
+    """True only when `spctl -a -t exec -vv` accepted the app as notarized. Fail safe: rejected, `Unnotarized Developer
+    ID`, a missing spctl (127), a timeout (124), disabled assessments or empty output all mean not notarized."""
+    return rc == 0 and re.search(r"^source=Notarized Developer ID\s*$", text, re.M) is not None
+
+
+def notarization(app):
+    """(notarized, short reason) for the app, from spctl (read only, never shows a dialog)."""
+    rc, out = sh(["spctl", "-a", "-t", "exec", "-vv", app])
+    src = re.search(r"^source=(.+)$", out, re.M)
+    return is_notarized(rc, out), "spctl rc %s, %s" % (rc, src.group(1).strip() if src else out.strip()[:60] or "no output")
+
+
+def run_helpers(copy, rels):
+    """Problems of running every helper in `rels` with --help from `copy` (empty list when all answer with usage)."""
     bad = []
-    for rel, _s in HELPERS:
+    for rel in rels:
         rc, out = sh([os.path.join(copy, rel), "--help"], timeout=20)
         if rc == 124:
-            # seen on the Mac (PB-202) with an ad-hoc signed helper: likely Gatekeeper holding code that is not notarized
-            bad.append("%s timed out, likely Gatekeeper holding a quarantined helper that is not notarized" % rel)
+            bad.append("%s timed out after 20s" % rel)
         elif rc != 0 or "usage" not in out.lower():
             bad.append("%s rc %s: %s" % (rel, rc, out.strip().replace("\n", " ")[:120]))
+    return bad
+
+
+def check_quarantined_helpers(copy, tmp):
+    """Both helpers start with --help. A notarized build runs them from its own second copy that carries the quarantine
+    attribute (what a downloaded app has). A build that is not notarized (today's beta) timed out that way on the Mac,
+    likely Gatekeeper holding it, and may show a dialog, so the quarantine attribute is never written: the helpers run from the copy with any quarantine
+    removed (that still proves they start on this macOS), and the line says the quarantine part was skipped and why."""
+    rels = [rel for rel, _s in HELPERS]
+    notarized, why = notarization(copy)
+    if not notarized:
+        sh(["xattr", "-dr", "com.apple.quarantine", copy])   # ditto keeps a quarantine the source app may carry
+        bad = run_helpers(copy, rels)
+        if bad:
+            return False, "; ".join(bad) + " (run without quarantine, build not notarized: %s)" % why
+        return True, ("%d helpers answer --help; quarantine part skipped, build not notarized (%s)"
+                      % (len(rels), why))
+    qcopy = os.path.join(tmp, "quarantined", os.path.basename(copy))
+    copy_app(copy, qcopy)                                   # fresh-approot keeps a copy without quarantine
+    rc, out = sh(["xattr", "-wr", "com.apple.quarantine", QUARANTINE, qcopy])
+    if rc != 0:
+        # -r is not in every xattr; set it on the helpers themselves
+        for rel in rels:
+            rc, out = sh(["xattr", "-w", "com.apple.quarantine", QUARANTINE, os.path.join(qcopy, rel)])
+            if rc != 0:
+                return False, "could not set the quarantine attribute: %s" % out.strip()[:100]
+    bad = run_helpers(qcopy, rels)
     if bad:
-        return False, "; ".join(bad)
-    return True, "%d helpers answer --help with the quarantine attribute" % len(HELPERS)
+        return False, "; ".join(bad) + " (notarized build, quarantined copy)"
+    return True, "%d helpers answer --help with the quarantine attribute (notarized: %s)" % (len(rels), why)
 
 
 def check_fresh_approot(copy, tmp):
@@ -368,7 +402,7 @@ def main(argv):
         copy = os.path.join(tmp, os.path.basename(app))
         try:
             copy_app(app, copy)
-            results.append(("helpers-quarantine", guarded("helpers-quarantine", check_quarantined_helpers, copy)))
+            results.append(("helpers-quarantine", guarded("helpers-quarantine", check_quarantined_helpers, copy, tmp)))
             results.append(("fresh-approot", guarded("fresh-approot", check_fresh_approot, copy, tmp)))
         except Exception as e:  # noqa: BLE001
             print("FAIL copy: %s" % e)
