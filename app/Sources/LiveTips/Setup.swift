@@ -93,6 +93,9 @@ final class SetupModel: ObservableObject {
         kill(getpgid(pid) == pid ? -pid : pid, SIGKILL)
     }
 
+    /// PB-187: the install marker (install.pending) is read, written and removed only here, in order, off the main thread.
+    nonisolated static let markerIO = DispatchQueue(label: "pm.bodco.pacenote.setup.marker", qos: .utility)
+
     static var whisperHub: URL {
         let env = ProcessInfo.processInfo.environment
         let home = env["HF_HOME"] ?? ((env["XDG_CACHE_HOME"] ?? NSHomeDirectory() + "/.cache") + "/huggingface")
@@ -197,7 +200,7 @@ final class SetupModel: ObservableObject {
         guard !busy, processes.isEmpty, pinDepth <= 1 else { return }
         let root = appRoot, hub = Self.whisperHub
         let missing = steps.filter { $0.state != .ok }.map(\.id)
-        DispatchQueue.global(qos: .utility).async { [weak self] in      // file access stays off the main thread (PB-164)
+        Self.markerIO.async { [weak self] in      // file access stays off the main thread (PB-164), in order with the run's marker
             let marker = URL(fileURLWithPath: root).appendingPathComponent(InstallResume.markerName)
             let text = try? String(contentsOf: marker, encoding: .utf8)
             if text != nil { try? FileManager.default.removeItem(at: marker) }
@@ -295,10 +298,18 @@ final class SetupModel: ObservableObject {
         resumeNote = nil
         runSteps = todo; runDone = []; runStarted = Date()
         AppLog.header("setup.log", "install \(todo.joined(separator: ","))", extra: AppLog.runtimeExtra)
-        // PB-187: written now, removed when the run ends; a file found at the next launch means it was cut short
-        let marker = URL(fileURLWithPath: appRoot).appendingPathComponent(InstallResume.markerName)
-        try? InstallResume.marker(for: todo).write(to: marker, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: marker) }
+        // PB-187: written now, removed when the run ends; a file found at the next launch means it was cut short.
+        // Off the main thread (PB-164) on one serial queue, so the launch read, this write and the remove keep their order.
+        let markerRoot = appRoot, markerText = InstallResume.marker(for: todo)
+        Self.markerIO.async {
+            let marker = URL(fileURLWithPath: markerRoot).appendingPathComponent(InstallResume.markerName)
+            try? markerText.write(to: marker, atomically: true, encoding: .utf8)
+        }
+        defer {
+            Self.markerIO.async {
+                try? FileManager.default.removeItem(at: URL(fileURLWithPath: markerRoot).appendingPathComponent(InstallResume.markerName))
+            }
+        }
         var failed = Set<String>()
         for id in todo {
             if let b = SetupPlan.blockedBy(id, failed: failed) {
