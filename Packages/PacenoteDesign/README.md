@@ -15,17 +15,17 @@ Screens of the Pacenote app are not here; only the generic pieces are.
 ## Where the values come from
 
 The token values are generated, never edited by hand: the source is `design/themes/` at the root of this repository
-(`_themes.js`, `themes.volya.js`, `_web.js`) and `python3 scripts/gen-theme.py` writes
-`Sources/PacenoteDesign/PNTheme+Tokens.swift`. The same run writes the tips window CSS of the app and the web console
+(`_themes.js`, `themes.volya.js`, `_web.js`, `_shared.js`, `_classic.js`) and `python3 scripts/gen-theme.py` writes
+`Sources/PacenoteDesign/PNTheme+Tokens.swift` (the themes, Classic from `_classic.js`, and `PN.Space`, the spacing scale of `_shared.js`). The same run writes the tips window CSS of the app and the web console
 theme, so every place reads one source.
 
 The web console theme is `design/themes/web/` (`theme.css`, `webtheme_tokens.py`). The server builds the same two
 files from the same two sources; pointing its generator's source folder at this repo's `design/themes` is a one-line
 change there, or it takes the two generated files as they are. The canvas board generator is `design/boards/build.py`;
 it embeds `design/themes/_themes.js` in every board and reads `_web.js` (any included file that exists in
-`design/themes/`) from the repo too.
+`design/themes/`) from the repo too; `_classic.js` comes in right before `_web.js`, which takes the Classic values from it.
 
-A changed source needs a new version: the script stops when the source hash differs from `themes.lock` while
+A changed source or a changed generated JSON needs a new version: the script stops when the source hash or the JSON hash differs from `themes.lock` while
 `VERSION` is unchanged. Bump `VERSION`, add a section to `CHANGELOG.md`, run the script again. It also stops when the
 new `VERSION` has no `## VERSION` section in `CHANGELOG.md`, and when `themes.lock` is missing or unreadable (restore
 it from git).
