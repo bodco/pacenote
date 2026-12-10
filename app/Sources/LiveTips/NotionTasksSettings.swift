@@ -205,19 +205,54 @@ struct NotionTasksSection: View {
         }
     }
 
+    /// PB-218 / PB-219: the same pop-up as Settings > Notion > Databases (NotionDBSearchPopover): databases, then pages
+    /// that can hold a new Tasks table, a Refresh button and the "not shared" note. It reloads the list when it opens.
     private var databasePicker: some View {
-        Picker("", selection: Binding(get: { nt.database }, set: { id in
-            model.config.notionTasks.database = id
-            model.config.notionTasks.databaseName = dest.items.first { $0.id == id }?.title ?? ""
-            m.loadedFor = ""; m.load()
-        })) {
-            Text(L("ntset.choose")).tag("")
-            if !nt.database.isEmpty && !dest.items.contains(where: { $0.id == nt.database }) {
-                Text(nt.databaseName.isEmpty ? nt.database : nt.databaseName).tag(nt.database)
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 6) {
+                if dest.busy { PNSpinner(size: 16) }
+                Button { dest.reloadIfStale(); pickerOpen = true } label: {
+                    HStack(spacing: 4) {
+                        Text(databaseLabel).lineLimit(1).foregroundStyle(nt.database.isEmpty ? PN.C.text3 : PN.C.text)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                    }
+                    .frame(maxWidth: 220, alignment: .leading)
+                }
+                .buttonStyle(.pnSecondary)
+                .popover(isPresented: $pickerOpen, arrowEdge: .bottom) {
+                    NotionDBSearchPopover(dest: dest, kind: "tasks") { it in
+                        pickerOpen = false
+                        pickNote = ""
+                        guard let it else { setDatabase("", name: ""); return }
+                        if it.kind == "page" {
+                            Task {
+                                await dest.createTable(kind: "tasks", on: it)   // stores the new table as the Tasks database
+                                pickNote = dest.note
+                                m.loadedFor = ""; m.load()
+                            }
+                        } else { setDatabase(it.id, name: it.title) }
+                    }
+                }
             }
-            ForEach(dest.items.filter { $0.kind == "data_source" }) { it in Text(it.title).tag(it.id) }
+            if !pickNote.isEmpty {
+                Text(pickNote).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .labelsHidden().fixedSize()
+    }
+
+    @State private var pickerOpen = false
+    @State private var pickNote = ""
+
+    private var databaseLabel: String {
+        if nt.database.isEmpty { return L("ntset.choose") }
+        if let t = dest.items.first(where: { $0.id == nt.database })?.title, !t.isEmpty { return t }
+        return nt.databaseName.isEmpty ? nt.database : nt.databaseName
+    }
+
+    private func setDatabase(_ id: String, name: String) {
+        model.config.notionTasks.database = id
+        model.config.notionTasks.databaseName = name
+        m.loadedFor = ""; m.load()
     }
 
     @ViewBuilder private var globalRows: some View {

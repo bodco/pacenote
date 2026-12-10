@@ -4952,7 +4952,7 @@
  "ntauth.setup.kept": "Підключено до {ws}. Ваші бази лишаються як є.",
  "ntauth.choice.note": "Notion показує {n} баз і сторінок, якими ви поділились з {ws}.",
  "ntauth.choice.title": "Куди Pacenote писати?",
- "ntauth.choice.body": "Pacenote може створити власні бази на сторінці Pacenote або писати у бази, якими ви поділились (наприклад, з Control Tower).",
+ "ntauth.choice.body": "Pacenote може створити власні бази на сторінці Pacenote або писати у бази, якими ви поділились. Якщо ви поділились лише сторінками, натисніть «Обрати мої бази» і виберіть одну, а Pacenote створить у ній таблицю (базу).",
  "ntauth.choice.create": "Створити бази Pacenote",
  "ntauth.choice.pick": "Обрати мої бази",
  "nlc.title": "Тримати локальну копію Notion?",
