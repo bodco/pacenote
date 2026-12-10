@@ -465,6 +465,12 @@ items:
     title_uk: "Google Calendar, лише читання"
     body_en: "If you sign in with Google, setup's Connect your tools offers Google Calendar first. Pacenote only reads your calendars and events and cannot change them, and Home lists those meetings without macOS calendar access."
     body_uk: "Якщо ви входите через Google, крок «Підключіть свої інструменти» першим пропонує Google Calendar. Pacenote лише читає ваші календарі й події і не може їх змінювати, а Home показує ці зустрічі без доступу до календаря macOS."
+  - id: notion_pages_as_tables
+    version: 0.32.0
+    title_en: "Any Notion page can hold your notes"
+    title_uk: "Будь-яка сторінка Notion підійде для нотаток"
+    body_en: "Pick a plain or empty Notion page for meetings, tasks, risks or decisions and Pacenote makes the table in it. New pages show up without reconnecting; Choose pages in Notion adds the ones you have not shared yet."
+    body_uk: "Оберіть звичайну чи порожню сторінку Notion для зустрічей, задач, ризиків або рішень, і Pacenote створить у ній таблицю. Нові сторінки з'являються без перепідключення; Choose pages in Notion додає ті, якими ви ще не поділилися."
   - id: ask_pacenote_any_language
     version: 0.32.0
     title_en: "Ask about Pacenote in any language"
