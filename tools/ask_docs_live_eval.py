@@ -102,6 +102,8 @@ def answer_text(res: dict) -> str:
             out += ["{}. {}".format(i, t) for i, t in enumerate(b.get("items") or [], 1)]
         elif b.get("kind") == "list":
             out += ["- {}".format(t) for t in b.get("items") or []]
+    if not out:                                 # a card answer (no AI) has no blocks: its own fields
+        out = [str(res.get(f) or "") for f in ("what", "how", "where", "limits") if res.get(f)]
     return "\n".join(out)
 
 
@@ -138,6 +140,8 @@ def parse_judge(text: str, n_facts: int) -> Optional[dict]:
 
 def question_problems(r: dict) -> List[str]:
     """What fails one question (empty: it passes)."""
+    if r.get("ask_error"):
+        return ["the question could not be run: {}".format(r["ask_error"])]
     if not r.get("in_scope"):
         out = []
         if r.get("verdict") != "offtopic":
@@ -207,13 +211,19 @@ def run_eval(questions: List[dict], ask_fn: Callable, judge_fn: Callable, clock:
     out = []
     for row in questions:
         t0 = clock()
-        res, cost, gaps = ask_fn(row)
+        ask_error = ""
+        try:
+            res, cost, gaps = ask_fn(row)
+        except Exception as e:  # noqa: BLE001   one failure is a failed question, never a lost run
+            res, cost, gaps = {}, {"steps": 0, "usd": None}, 0
+            ask_error = "{}: {}".format(type(e).__name__, str(e)[:200])
         r = {"id": row["id"], "type": row["type"], "lang": row["lang"], "holdout": bool(row.get("holdout")),
              "in_scope": bool(row["in_scope"]), "verdict": res.get("verdict") or "", "answered": bool(res.get("answered")),
              "gap": bool(res.get("gap")), "gap_rows_added": gaps, "latency_s": round(clock() - t0, 2),
              "steps": cost.get("steps", 0), "usd": cost.get("usd"), "answer": answer_text(res),
-             "n_facts": len(row.get("facts") or []), "judge": None, "judge_error": "", "judge_usd": 0.0}
-        if row["in_scope"]:
+             "n_facts": len(row.get("facts") or []), "judge": None, "judge_error": "", "judge_usd": 0.0,
+             "ask_error": ask_error}
+        if row["in_scope"] and not ask_error:
             system, user = build_judge_prompt(row, res)
             try:
                 text, usd = judge_fn(system, user)
@@ -382,6 +392,7 @@ def main(argv=None, env=None, ask_fn=None, judge_fn=None) -> int:
         report_dir.mkdir(parents=True, exist_ok=True)
         os.environ["LT_LEDGER"] = str(report_dir / "spend.json")
         os.environ.pop("LT_AI_ROUTE", None)                  # the key route, as the preparation's API way
+        os.environ["LT_AI_STATE"] = str(report_dir / "state" / "ai-routes.json")   # never the app's route state
         ask_fn, judge_fn = _real_hooks(a, report_dir, answer_model)
     results = run_eval(questions, ask_fn, judge_fn)
     ok, summary = evaluate(results)

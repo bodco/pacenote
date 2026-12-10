@@ -36,6 +36,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import List, Optional
@@ -64,7 +65,8 @@ FIELDS = ("what", "how", "where", "limits")
 GAPS_MAX_BYTES, GAPS_KEEP = 256 * 1024, 300       # the local docs-gaps file stays small
 COST_MAX_BYTES, COST_KEEP = 256 * 1024, 1000      # so does the local cost file (<support>/help/ask-cost.jsonl, spec 9.2)
 TOTAL_DEADLINE_S = 110.0   # spec 9.3: the whole question; a call or a retry starts only when MIN_CALL_S are left
-MIN_CALL_S = 15.0          # only the start of a call is gated; its own length is the provider's timeout (not capped here)
+MIN_CALL_S = 15.0          # a call starts only with MIN_CALL_S left and is cut at min(CALL_CAP_S, time left)
+CALL_CAP_S = 60.0          # spec 9.3: one call waits at most min(60, 110 - elapsed) seconds (_complete_capped)
 _now = time.monotonic      # the clock of the deadline (tests replace it)
 
 SYSTEM = """You answer questions about how to use the Pacenote app (a call co-driver for the PM: a brief before a call, \
@@ -827,15 +829,51 @@ def default_config() -> dict:
         return {}
 
 
+class _Overrun(Exception):
+    """The call was still running at its cap (spec 9.3)."""
+
+
+def _complete_capped(provider, cap: float, **kw):
+    """provider.complete in a daemon thread, waited for at most `cap` seconds (spec 9.3: a call gets
+    min(60, 110 - elapsed)). The completion; raises _Overrun when the call is still running at the cap (it is
+    abandoned: no usage came back, so it is not billed or counted), or the call's own exception."""
+    box: dict = {}
+
+    def work():
+        try:
+            box["c"] = provider.complete(**kw)
+        except BaseException as e:  # noqa: BLE001
+            box["e"] = e
+
+    t = threading.Thread(target=work, name="docs-ask-call", daemon=True)
+    t.start()
+    t.join(cap)
+    if t.is_alive():
+        raise _Overrun("the call overran its cap")
+    if "e" in box:
+        raise box["e"]
+    return box["c"]
+
+
 def _call(provider, model: str, system: str, user: str, max_tokens: int, meter: Optional[dict] = None):
     """One model call, billed once and counted in `meter`; the parsed JSON object, or None on an error, an empty or
-    an unparsable answer, or when fewer than MIN_CALL_S of the total deadline are left (nothing is called then)."""
-    if time_left(meter) < MIN_CALL_S:
+    an unparsable answer, or when fewer than MIN_CALL_S of the total deadline are left (nothing is called then).
+    With a meter the call itself is cut at min(CALL_CAP_S, time left) (then `timed_out`, None)."""
+    left = time_left(meter)
+    if left < MIN_CALL_S:
         if meter is not None:
             meter["timed_out"] = True
         return None
+    kw = dict(model=model, system=[{"text": system}], user=user, max_tokens=max_tokens, cache_ttl=None)
     try:
-        c = provider.complete(model=model, system=[{"text": system}], user=user, max_tokens=max_tokens, cache_ttl=None)
+        if meter is None:
+            c = provider.complete(**kw)
+        else:
+            try:
+                c = _complete_capped(provider, min(CALL_CAP_S, left), **kw)
+            except _Overrun:
+                meter["timed_out"] = True
+                return None
         usd = _bill(c, model, provider)
         if meter is not None:
             meter["steps"] += 1

@@ -324,3 +324,27 @@ def test_the_secrets_file_is_read_by_name_only(tmp_path):
     f.write_text("# c\nOTHER=abc\nCLAUDE_API='placeholder-value'\nexport X=1\n", encoding="utf-8")
     assert ev.read_secret("CLAUDE_API", f) == "placeholder-value"
     assert ev.read_secret("NOPE", f) == "" and ev.read_secret("CLAUDE_API", tmp_path / "none") == ""
+
+
+def test_a_question_that_raises_is_a_failed_question_and_the_run_goes_on():
+    def ask_fn(row):
+        if row["id"] == "t02":
+            raise RuntimeError("engine broke")
+        return {"verdict": "full", "answered": True, "gap": False, "language": "en",
+                "blocks": [{"kind": "p", "text": "Open Export."}]}, {"steps": 2, "usd": 0.03}, 0
+
+    out = ev.run_eval([q(1), q(2), q(3)], ask_fn, lambda s, u: (json.dumps(GOOD_JUDGE), 0.01), clock=lambda: 0.0)
+    assert [r["id"] for r in out] == ["t01", "t02", "t03"]
+    assert "engine broke" in out[1]["ask_error"] and out[1]["judge"] is None and out[1]["usd"] is None
+    assert out[0]["judge"] is not None and out[2]["judge"] is not None
+    ok, summary = ev.evaluate(out)
+    assert not ok and [f["id"] for f in summary["failures"]] == ["t02"]
+    assert "could not be run" in summary["failures"][0]["problems"][0]
+
+
+def test_a_card_answer_reaches_the_judge_as_its_own_text():
+    card = {"answered": True, "source": "card", "what": "Shows how far behind the transcript is.",
+            "how": "Wait, nothing is lost.", "where": "", "limits": "", "gap": False}
+    text = ev.answer_text(card)
+    assert "how far behind" in text and "nothing is lost" in text
+    assert ev.answer_text({"blocks": [{"kind": "p", "text": "Open Export."}], "what": "old"}) == "Open Export."

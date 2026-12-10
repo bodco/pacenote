@@ -153,12 +153,14 @@ def test_the_cost_line_has_the_spec_fields_and_no_question_text(repo, ledger):
 
 
 def test_the_cost_file_stays_bounded(repo, ledger, monkeypatch):
-    monkeypatch.setattr(docs_ask, "COST_MAX_BYTES", 1500)
+    monkeypatch.setattr(docs_ask, "COST_MAX_BYTES", 10)          # every append trims
     monkeypatch.setattr(docs_ask, "COST_KEEP", 4)
+    hashes = []
     for i in range(30):
-        run(repo, Priced([pick()], [ANSWER]), q="why is my transcript behind, the delay? {}".format(i))
+        r, _ = run(repo, Priced([pick()], [ANSWER]), q="why is my transcript behind, the delay? {}".format(i))
+        hashes.append(r["qhash"])
     rows = cost_rows(repo)
-    assert 1 <= len(rows) <= 12 and rows[-1]["steps"] == 2
+    assert [x["qhash"] for x in rows] == hashes[-4:] and all(x["steps"] == 2 for x in rows)
 
 
 def test_an_unwritable_support_folder_does_not_break_the_answer(repo, tmp_path, ledger):
@@ -214,7 +216,7 @@ def clock(monkeypatch):
 
 
 def test_the_deadline_constants_are_the_spec_values():
-    assert docs_ask.TOTAL_DEADLINE_S == 110.0 and docs_ask.MIN_CALL_S == 15.0
+    assert docs_ask.TOTAL_DEADLINE_S == 110.0 and docs_ask.MIN_CALL_S == 15.0 and docs_ask.CALL_CAP_S == 60.0
 
 
 def test_under_fifteen_seconds_left_step_two_is_skipped_and_the_card_answers(repo, ledger, clock):
@@ -242,7 +244,7 @@ def test_a_step_one_retry_starts_only_when_it_fits(repo, ledger, clock):
     prov = Priced(["not json", pick()], [ANSWER], on_call=lambda n: clock.jump(100.0) if n == 1 else None)
     r, dbg = run(repo, prov)
     assert prov.calls == ["1"]                                  # no retry, and no step 2 either: 10 s left
-    assert r["source"] in ("card", "ai") and r["gap"] is False
+    assert r["source"] == "card" and r["gap"] is False
 
 
 def test_the_language_retry_starts_only_when_it_fits(repo, ledger, clock):
@@ -262,3 +264,83 @@ def test_a_timeout_costs_what_was_spent_and_the_cost_line_says_so(repo, ledger, 
 def gap_rows(repo):
     f = repo / "support" / "help" / "docs-gaps.jsonl"
     return f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+
+
+# ---------------------------------------------------------------- a call that overruns the deadline is cut
+
+class Hanging(Priced):
+    """Priced, but the call number `hang_on` blocks (in real time) until released or `block_s` pass."""
+
+    def __init__(self, *a, hang_on=2, block_s=8.0, **kw):
+        super().__init__(*a, **kw)
+        import threading
+        self.hang_on, self.block_s, self.release = hang_on, block_s, threading.Event()
+
+    def complete(self, **kw):
+        if len(self.calls) + 1 == self.hang_on:
+            self.calls.append("hang")
+            self.release.wait(self.block_s)
+            raise RuntimeError("released")
+        return super().complete(**kw)
+
+
+@pytest.fixture
+def short_deadline(monkeypatch):
+    monkeypatch.setattr(docs_ask, "TOTAL_DEADLINE_S", 2.0)
+    monkeypatch.setattr(docs_ask, "MIN_CALL_S", 0.05)
+
+
+@pytest.fixture
+def hanging():
+    made = []
+
+    def make(*a, **kw):
+        p = Hanging(*a, **kw)
+        made.append(p)
+        return p
+    yield make
+    for p in made:
+        p.release.set()
+
+
+def test_step_two_overrunning_the_deadline_is_cut_and_the_card_answers(repo, ledger, short_deadline, hanging):
+    import time
+    prov = hanging([pick()], [ANSWER], hang_on=2)
+    t0 = time.monotonic()
+    r, dbg = run(repo, prov, q="why is the transcript behind, the delay")
+    assert time.monotonic() - t0 < 5.0                          # not the 8 s the call would have taken
+    assert prov.calls == ["1", "hang"]
+    assert r["source"] == "card" and r["topic"] == "lag" and r["gap"] is False and gap_rows(repo) == []
+    assert spent(ledger) == pytest.approx(usd(STEP1), abs=1e-6)  # the abandoned call returned no usage
+    row = cost_rows(repo)[0]
+    assert row["steps"] == 1 and row["usd"] == pytest.approx(usd(STEP1), abs=1e-6)
+
+
+def test_step_two_overrunning_with_no_card_is_unavailable_timeout(repo, ledger, short_deadline, hanging):
+    prov = hanging([pick()], [ANSWER], hang_on=2)
+    r, dbg = run(repo, prov, q="quantum banana recipe")
+    assert r["verdict"] == "unavailable" and r["reason"] == "timeout" and r["gap"] is False and gap_rows(repo) == []
+    assert cost_rows(repo)[0]["steps"] == 1
+
+
+def test_step_one_overrunning_ends_without_a_retry_or_step_two(repo, ledger, short_deadline, hanging):
+    import time
+    prov = hanging([pick()], [ANSWER], hang_on=1)
+    t0 = time.monotonic()
+    r, dbg = run(repo, prov, q="quantum banana recipe")
+    assert time.monotonic() - t0 < 5.0
+    assert prov.calls == ["hang"]
+    assert r["verdict"] == "unavailable" and r["reason"] == "timeout" and r["gap"] is False
+    assert dbg["cost"]["steps"] == 0 and not ledger.exists()
+
+
+def test_one_call_is_cut_at_the_per_call_cap_and_the_next_step_still_runs(repo, ledger, monkeypatch, hanging):
+    import time
+    monkeypatch.setattr(docs_ask, "TOTAL_DEADLINE_S", 30.0)
+    monkeypatch.setattr(docs_ask, "MIN_CALL_S", 0.05)
+    monkeypatch.setattr(docs_ask, "CALL_CAP_S", 1.0)            # min(cap, time left): the cap is the smaller one
+    prov = hanging([pick()], [ANSWER], hang_on=1)
+    t0 = time.monotonic()
+    r, dbg = run(repo, prov)
+    assert time.monotonic() - t0 < 5.0
+    assert prov.calls == ["hang", "2"] and r["source"] == "ai" and dbg["cost"]["steps"] == 1
