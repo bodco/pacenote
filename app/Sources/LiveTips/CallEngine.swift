@@ -212,6 +212,9 @@ final class CallEngine {
             let logs = (appRoot as NSString).appendingPathComponent("logs/recorder.log")
             FileHandle.forAppending(path: logs)?.write("\n\(Date()) audio helper probe failed: \(s)\n".data(using: .utf8)!)
         }
+        // PB-216: only an exit with code 0 is healthy. A helper still running at the deadline waits for macOS approval
+        // (Gatekeeper, PB-214): it is killed and counted as a failure (HelperProbe.Failure.blockedBySecurity).
+        var lastFailure: HelperProbe.Failure?
         func probe() -> Bool {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: bin)
@@ -219,13 +222,22 @@ final class CallEngine {
             p.standardOutput = FileHandle.nullDevice
             let err = Pipe()
             p.standardError = err
-            do { try p.run() } catch { note("could not start: \(error.localizedDescription)"); return false }
-            let deadline = Date().addingTimeInterval(4)
+            do { try p.run() } catch {
+                lastFailure = .notStarted; note("could not start: \(error.localizedDescription)"); return false
+            }
+            let deadline = Date().addingTimeInterval(HelperProbe.probeSeconds)
             while p.isRunning && Date() < deadline { usleep(50_000) }
-            if p.isRunning { p.terminate(); return true }
-            guard p.terminationReason == .uncaughtSignal else { return true }
-            let tail = String(decoding: err.fileHandleForReading.availableData.suffix(600), as: UTF8.self)
-            note("killed by signal \(p.terminationStatus)" + (tail.isEmpty ? "" : ", stderr: " + tail.trimmingCharacters(in: .whitespacesAndNewlines)))
+            let running = p.isRunning
+            if running {
+                p.terminate(); usleep(200_000)
+                if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+            }
+            let o = HelperProbe.outcome(started: true, running: running, signaled: !running && p.terminationReason == .uncaughtSignal,
+                                        status: running ? 0 : p.terminationStatus)
+            lastFailure = HelperProbe.failure(of: o)
+            if HelperProbe.isHealthy(o) { return true }
+            let tail = running ? "" : String(decoding: err.fileHandleForReading.availableData.suffix(600), as: UTF8.self)
+            note(HelperProbe.logNote(o, stderrTail: tail))
             return false
         }
         if probe() { return nil }
@@ -240,7 +252,10 @@ final class CallEngine {
             try? s.run()
             s.waitUntilExit()
         }
-        return probe() ? nil : L("eng.helperBlocked")
+        if probe() { return nil }
+        // PB-216: a helper that did not answer is never taken as working (no silent empty recording); a hang gets its own text
+        if lastFailure == .blockedBySecurity { return L("eng.helperWaitingApproval") }
+        return L("eng.helperBlocked")
     }
 
     /// PB-30: translate_cmd and translate_dir in <app folder>/config.json; empty when this call may not use the AI route.

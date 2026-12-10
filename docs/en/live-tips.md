@@ -4916,7 +4916,10 @@ address", `references/sweep.md`, `references/presentation.md`).
 16. **No audio, said aloud.** Before each call the app checks that the recorder's audio helper
    starts and reinstalls it once if macOS blocks it (after an update a binary overwritten in place
    is killed at launch). If the helper still fails during a call, the window shows a red "not
-   recording" card within 30 s and the menu says so: end the call and start again.
+   recording" card within 30 s and the menu says so: end the call and start again. A helper that
+   does not answer within 4 s counts as failed too (macOS may hold a downloaded helper until you
+   approve it): the call does not start, and the message says to open System Settings > Privacy &
+   Security > Open Anyway.
 17. **Preparation by hand (0.5.4).** Start call shows "Preparation": the newest Cowork prep made
    for this call title (the file name or the title in the brief heading). "Use preparation" lists
    every prep of the project's live folder from the last 14 days, so a prep saved under another name

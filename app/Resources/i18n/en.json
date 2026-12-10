@@ -847,6 +847,7 @@
  "eng.helperBlocked": "The audio helper is blocked by macOS (killed at launch). Open Settings > About and run Setup again, or reinstall Pacenote.",
  "eng.badRequest": "Bad request",
  "eng.cantStart": "Could not start the recorder: {err}",
+ "eng.helperWaitingApproval": "The audio helper did not answer: macOS security is holding it until you approve it. Open System Settings > Privacy & Security > Open Anyway, approve the blocked item, then start the call again.",
  "eng.prepLoaded": "Preparation ready: loaded into the call",
  "eng.notionCreated": "Meeting page created in Notion",
  "eng.notionAdded": "Wrap-up added to the meeting page in Notion",
