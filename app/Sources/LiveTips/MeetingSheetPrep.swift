@@ -320,6 +320,7 @@ struct SheetQuickView: View {
                 Label(L("sheet.ui.quick.remember", ["title": m.effectiveTitle]), systemImage: "arrow.triangle.2.circlepath").font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
             if !draft.note.isEmpty { Text(draft.note).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
+            SheetNoProjectOffer(draft: draft)
             HStack(spacing: 12) {
                 HomeLink(L("common.cancel")) { SheetPrepWindow.close(m) }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -691,6 +692,7 @@ struct SheetExpertView: View {
                     default: SheetMeetingStep(draft: draft)
                     }
                     if !draft.note.isEmpty { Text(draft.note).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
+                    SheetNoProjectOffer(draft: draft)
                 }
                 .padding(24).frame(maxWidth: 860, alignment: .leading).frame(maxWidth: .infinity)
             }
@@ -2334,6 +2336,32 @@ struct WhatMattersField: View {
             .textFieldStyle(.plain).font(th.homeText(15)).lineLimit(3...6)
             .padding(.vertical, 8).prepField(height: 36)
             .accessibilityLabel(L("call.whatMatters"))
+        }
+    }
+}
+
+/// PB-208: Prepare brief with no project is not a quiet stop. Under the note, in Quick and in Expert, a button makes
+/// the project in place (the New project wizard) and the brief starts with it.
+struct SheetNoProjectOffer: View {
+    @ObservedObject var draft: SheetDraft
+    @State private var show = false
+
+    var body: some View {
+        if draft.needsProject {
+            Button(L("sheet.noProject.create")) {
+                ProjectWizardModel.ensureDefaultFolder(SettingsWindow.model)
+                show = true
+            }
+            .buttonStyle(.pnSecondary)
+            .sheet(isPresented: $show) {
+                ProjectWizardView(settings: SettingsWindow.model) { slug in
+                    show = false
+                    guard let s = slug else { return }
+                    draft.model.target = "project:" + s
+                    draft.needsProject = false; draft.note = ""
+                    Task { if let e = await draft.build() { draft.note = e } }
+                }
+            }
         }
     }
 }

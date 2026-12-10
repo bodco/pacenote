@@ -75,8 +75,16 @@ func appLocationPB206() {
     expect(move.contains("trashItem") && !move.contains("removeItem(at: dest") && !move.contains("removeItem(at: source"), "PB-206: an old copy goes to the Trash; the original and the destination are never deleted")
     expect(move.contains("com.apple.quarantine") && move.contains("createsNewApplicationInstance"), "PB-206: the copy loses the quarantine and opens as a new instance")
     let onb = src("Sources/LiveTips/Onboarding.swift")
-    expect(onb.components(separatedBy: "ScreenGrantFlow.request()").count == 3 && !onb.contains("if !ScreenPermission.request() { ScreenPermission.openSettings() }"),
+    // PB-207 moved the permissions step into PermissionsStep.swift; the calls step stays in Onboarding.swift
+    let perm = src("Sources/LiveTips/PermissionsStep.swift")
+    expect(onb.components(separatedBy: "ScreenGrantFlow.request()").count == 2 && perm.contains("ScreenGrantFlow.request()")
+           && !onb.contains("if !ScreenPermission.request() { ScreenPermission.openSettings() }")
+           && !perm.contains("if !ScreenPermission.request() { ScreenPermission.openSettings() }"),
            "PB-206: both onboarding buttons that ask for Screen Recording go through the warning")
+    expect(perm.contains("onboarding.permissions.screenRelaunch") && perm.contains("ScreenGrantFlow.reopened"),
+           "PB-206: the permissions step says that macOS may reopen the app, and that it reopened")
+    expect(perm.contains("if k == .screen, state(k) != .granted { ScreenGrantFlow.arm() }"),
+           "PB-206: \"Open in System Settings\" for Screen Recording arms the marker and the relauncher too")
     expect(onb.contains("ScreenGrantFlow.resumeStep(") && onb.contains("ScreenGrantFlow.disarm()"), "PB-206: the step resumes with the marker and the marker is cleared")
     expect(src("Sources/LiveTips/UpdateService.swift").contains("SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: self)"),
            "PB-206: the updater uses the running bundle (default host), so a moved copy updates itself")

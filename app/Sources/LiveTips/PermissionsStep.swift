@@ -1,0 +1,163 @@
+import AppKit
+import AVFoundation
+import LiveTipsCore
+import SwiftUI
+
+/// PB-207 (0.32.0 S3): the permissions step. One row per permission with its live status (read again every 2 s and when
+/// the app comes back from System Settings) and, when it is not granted, the macOS prompt or the exact pane of System
+/// Settings. The state lives in OnboardingModel, so the shot modes still draw everything as granted.
+struct PermissionsStep: View {
+    @ObservedObject var m: OnboardingModel
+    @ObservedObject var cal: CalendarService = .shared
+
+    func state(_ k: PermissionKind) -> PermissionState {
+        switch k {
+        case .microphone:
+            switch m.micState {
+            case .authorized: return .granted
+            case .notDetermined: return .notAsked
+            default: return .denied
+            }
+        case .systemAudio: return PermissionState.from(m.sysAudio)
+        case .screen: return m.screen ? .granted : .notAsked      // macOS does not tell "not asked" from "off" here
+        case .calendars:
+            switch cal.access {
+            case .granted: return .granted
+            case .denied: return .denied
+            case .unknown: return .notAsked
+            }
+        }
+    }
+
+    func open(_ k: PermissionKind) {
+        // PB-206: the switch flipped in System Settings makes macOS offer "Quit & Reopen" too, so the same marker and
+        // relauncher cover this path (the step already says so above the button, no second alert)
+        if k == .screen, state(k) != .granted { ScreenGrantFlow.arm() }
+        if let u = URL(string: PermissionPlan.settingsURL(k)) { NSWorkspace.shared.open(u) }
+    }
+
+    func ask(_ k: PermissionKind) {
+        switch k {
+        case .microphone: m.askMic()
+        case .systemAudio: m.askSystemAudio()
+        case .screen:
+            ScreenGrantFlow.request()      // PB-206: says that macOS may quit and reopen the app, saves the wait
+            m.refreshPermissions()
+        case .calendars: cal.connect()
+        }
+    }
+
+    func title(_ k: PermissionKind) -> String {
+        switch k {
+        case .microphone: return L("onboarding.permissions.mic")
+        case .systemAudio: return L("onboarding.permissions.system")
+        case .screen: return L("onboarding.permissions.screen")
+        case .calendars: return L("onboarding.permissions.calendars")
+        }
+    }
+
+    func icon(_ k: PermissionKind) -> String {
+        switch k {
+        case .microphone: return "mic"
+        case .systemAudio: return "speaker.wave.2"
+        case .screen: return "record.circle"
+        case .calendars: return "calendar"
+        }
+    }
+
+    func askLabel(_ k: PermissionKind) -> String {
+        switch k {
+        case .microphone: return L("onboarding.permissions.micButton")
+        case .systemAudio: return L("onboarding.permissions.systemButton")
+        case .screen: return L("onboarding.permissions.screenButton")
+        case .calendars: return L("onboarding.permissions.calendarsButton")
+        }
+    }
+
+    func note(_ k: PermissionKind, _ s: PermissionState) -> String {
+        switch k {
+        case .systemAudio: return s == .denied ? L("onboarding.permissions.systemNote") : ""
+        case .screen: return L("onboarding.permissions.screenOptional")
+        case .calendars: return L("onboarding.permissions.calendarsNote")
+        case .microphone: return ""
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ForEach(PermissionKind.allCases, id: \.self) { k in
+                row(k)
+                // 0.8.7 (L3.1): where macOS keeps the switch, and why it says "screen" when Pacenote takes only sound
+                if k == .systemAudio, state(k) != .granted {
+                    VStack(alignment: .leading, spacing: 6) {
+                        SystemAudioSettingsPicture()
+                        Text(L("onboarding.permissions.screenNote")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 12)
+                }
+                // PB-206 (A5): said on the step itself, before the person presses the button
+                if k == .screen, state(k) != .granted {
+                    Text(L("onboarding.permissions.screenRelaunch")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                        .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
+                }
+                if k == .screen, ScreenGrantFlow.reopened {
+                    Label(L("onboarding.permissions.reopened"), systemImage: "arrow.clockwise").font(PN.Font.caption).foregroundStyle(PN.C.turn)
+                        .padding(.horizontal, 12)
+                }
+            }
+            // PB-115 (SX1): said once here; in a team, the Home line then leads to the list of calendars
+            Text(L("onboarding.teamcal")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
+        }
+        .onAppear { m.refreshPermissions(); if !ShotDemo.active { cal.updateAccess() } }
+        // the switch is flipped in System Settings: the status follows as soon as the app is in front again
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            m.refreshPermissions(); if !ShotDemo.active { cal.updateAccess() }
+        }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in if !ShotDemo.active { cal.updateAccess() } }
+    }
+
+    func row(_ k: PermissionKind) -> some View {
+        let s = state(k)
+        let n = note(k, s)
+        return HStack(spacing: 12) {
+            Image(systemName: icon(k)).frame(width: 22).foregroundStyle(PN.C.accent).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title(k)).foregroundStyle(PN.C.text)
+                if !n.isEmpty { Text(n).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
+                if s != .granted {
+                    Text(L("perm.pane", ["pane": L("perm.pane.\(k.rawValue)")])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                }
+            }
+            Spacer()
+            statusPill(s)
+            if s != .granted {
+                VStack(alignment: .trailing, spacing: 4) {
+                    if PermissionPlan.action(s) == .ask {
+                        Button(askLabel(k)) { ask(k) }.buttonStyle(.pnSecondary)
+                    }
+                    if PermissionPlan.action(s) == .openSettings {
+                        Button(L("perm.openSettings")) { open(k) }.buttonStyle(.pnSecondary)
+                    } else {
+                        Button(L("perm.openSettings")) { open(k) }.buttonStyle(.pnTertiary)
+                    }
+                }
+            }
+        }
+        .padding(12).background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
+        .accessibilityElement(children: .contain)
+    }
+
+    func statusPill(_ s: PermissionState) -> some View {
+        let c: Color = s == .granted ? PN.C.turn : s == .denied ? PN.C.danger : PN.C.onMe
+        return HStack(spacing: 4) {
+            Image(systemName: s == .granted ? "checkmark.circle.fill" : s == .denied ? "xmark.circle.fill" : "circle.dotted")
+                .accessibilityHidden(true)
+            Text(L(PermissionPlan.statusKey(s))).font(PN.Font.caption.weight(.semibold))
+        }
+        .foregroundStyle(c)
+        .padding(.horizontal, 8).padding(.vertical, 2)
+        .background(c.opacity(0.13), in: RoundedRectangle(cornerRadius: PN.r(6)))
+    }
+}

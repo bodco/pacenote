@@ -67,6 +67,7 @@ struct OnboardingToolsStep: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            GoogleCalendarOfferCard()     // PB-210: only for a person who signed in with Google
             row("calendar", "Google", L("onb.tools.google.sub"), done: g.connected) {
                 switch g.signIn {
                 case .waiting:
