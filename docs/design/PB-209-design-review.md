@@ -5,11 +5,9 @@ pre-release pass (L37), so this is a code, i18n and rules review. A missing scre
 
 ## Blocking
 
-1. **Removed i18n key is still used.** The diff deletes `home.nocal.meta` from `en.json` and `uk.json`, but it is still read in
-   `app/Sources/LiveTips/HomeWindow.swift:1001` (`noCalendar` meta line) and
-   `app/Sources/LiveTips/Volya/VolyaHome.swift:332`. No other definition exists. The "no calendar" Home would show the raw
-   key `home.nocal.meta` in the meta line. Restore the key in both languages (or replace both call sites) and let the
-   i18n check pass.
+None. The earlier round flagged `home.nocal.meta` as removed. That was wrong: the key appears only as diff context and is
+still present once in `en.json` and `uk.json` (`cal.openInternetAccounts` and `cal.openPrivacy` also exist in both), so the
+no-calendar meta line shows real text.
 
 ## Checked, fine
 
@@ -18,6 +16,7 @@ pre-release pass (L37), so this is a code, i18n and rules review. A missing scre
 - No red: cause text is `text2`/`text3`, no error colour for actions.
 - Example names: none added. No em dash in the new EN/UK texts.
 - EN and UK have the same keys (5 causes x text and button, `cal.empty.reading`, `onb.claude.keyChoose`).
+- The only rounded element, the key `SecureField` (`.roundedBorder`), was already there and is not a button.
 - Onboarding: the API key field is always visible, with a one-line "choose one" hint. Matches the intent (testers did not
   find the folded field).
 - `notAsked` keeps the generic hero text and "Connect calendar" on the no-calendar Home, a sensible first state.
