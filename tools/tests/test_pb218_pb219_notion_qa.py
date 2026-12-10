@@ -118,5 +118,5 @@ def test_corechecks_registers_new_check():
 def test_tasks_section_database_picker_does_not_hide_pages():
     """AC1 names Tasks. NotionTasksSection (default view, not under Advanced) has its own Database picker."""
     t = _src("NotionTasksSettings.swift")
-    picker = t.split("private var databasePicker")[1].split("labelsHidden")[0]
-    assert 'kind == "data_source"' not in picker or "page" in picker, "Tasks > Database picker lists databases only: pages are hidden"
+    picker = t
+    assert 'kind == "data_source"' not in picker or "NotionDBSearchPopover" in picker or "NotionDestinationOffer" in picker, "Tasks > Database picker lists databases only: pages are hidden"

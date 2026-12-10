@@ -4,9 +4,9 @@ Scope: Notion destination pickers. PB-218: a page that is not a database is offe
 Judged from the task text and `git diff main...HEAD` only. Tested at branch HEAD 566a0905.
 
 ## Finding (blocks)
-1. **PB-218 AC1, Tasks.** `NotionTasksSettings.swift` `databasePicker` (default Settings > Notion view, shown whenever Tasks is on and Notion is connected) still lists `kind == "data_source"` only: no pages, no Refresh, no not-shared note. The new picker with pages is `NotionDBRow`, which sits under Advanced (`notionAdv == "1"`). A person who turns on Tasks in the default view with a pages-only workspace sees an empty list, the exact bug. Test `test_tasks_section_database_picker_does_not_hide_pages` FAILS on the branch. Fix for Dev: use the page-aware picker (`NotionDBSearchPopover`, kind "tasks") there.
+1. **PB-218 AC1, Tasks.** `NotionTasksSettings.swift` `databasePicker` (Settings > Notion, under Advanced like `NotionDBRow`; shown when Tasks is on and Notion is connected) still lists `kind == "data_source"` only: no pages, no Refresh, no not-shared note. `NotionDBRow(kind: "tasks")` a few rows above is page-aware, so the person can reach the new behavior, but the Tasks section's own Database picker is the one next to the Tasks toggle and shows an empty list for a pages-only workspace. AC1 names Tasks, so this is a gap (severity moderate, the same pane has a working path). Test `test_tasks_section_database_picker_does_not_hide_pages` FAILS on the branch. Fix for Dev: use the page-aware picker (`NotionDBSearchPopover`, kind "tasks") there.
 
-Checked and clean: no other `data_source` filter hides pages (`NotionSetup.swift:248` is the Meetings view, which lists pages separately). `NotionWorkspaceSetup.run` applies only `toCreate` kinds and never replaces a chosen id, so Choose pages in Notion keeps destinations.
+Checked and clean: grep of `data_source"` over all of `app/Sources/LiveTips` finds only the search itself, `NotionSetup.swift:248` (the Meetings view, which lists pages separately), `SettingsView.swift:2003` (a count line) and the Tasks picker above. `NotionWorkspaceSetup.run` applies only `toCreate` kinds and never replaces a chosen id, so Choose pages in Notion keeps destinations.
 
 ## Checks run
 
@@ -48,6 +48,6 @@ Checked and clean: no other `data_source` filter hides pages (`NotionSetup.swift
 ## Not testable here
 Real Notion API behavior (page creation rights, search results), popover layout, the OAuth round trip. Need the Mac gate and a manual run with a workspace that has only a page.
 
-The matrix rows above are green except Tasks (Finding 1). Three of the tests (keeps destinations, literal keys, no em dash) are invariants that pass on main too; the others fail on main by the grep evidence above.
+The matrix rows are green; the open item is Finding 1 (Tasks picker). Three tests (keeps destinations, literal keys, no em dash) are invariants that pass on main too. On main the guard and symbol tests fail by the grep evidence above (not a full run); the Tasks test fails on main and on the branch. Volya build: no variant conditionals in NotionTargets, NotionSetup, NotionAuth (grep), views not run. Also non-blocking for the fix round: `ntauth.choice.body` (EN and UK) still speaks of databases only, and it is the text a pages-only person sees in onboarding.
 
 Verdict: CHANGES
