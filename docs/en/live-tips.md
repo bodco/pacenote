@@ -4484,7 +4484,7 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   "Google access expired: sign in again" with a **Sign in again** button (Settings > Integrations > Google) that renews it.
   Renewing asks Google only for what that account already allowed, so a calendar-only account stays read only.
 - **Pages as destinations, a fresh list (PB-218, PB-219, 0.32.0).** The database pickers (Settings > Integrations >
-  Notion: Meetings, Tasks, Risks, Decisions) also list pages that are not databases: pick one and Pacenote makes the
+  Notion: Meetings, Tasks, Risks, Decisions, and Tasks database under My tasks in On you) also list pages that are not databases: pick one and Pacenote makes the
   table inside it (the same layout as Connect with Notion) and uses it. With no database shared, the list says that
   Pacenote writes into a Notion table and offers your pages for it. After Connect with Notion a shared page is offered
   too. The list reloads each time a picker or the Notion settings open, and has a Refresh button. Pacenote only sees
