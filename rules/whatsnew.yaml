@@ -435,14 +435,12 @@ items:
     title_uk: "Папка проєктів створюється сама"
     body_en: "If your Mac has no work folder, Pacenote makes Pacenote Projects in your home folder. Prepare brief offers to create a project when you have none."
     body_uk: "Якщо на Маку немає робочої папки, Pacenote створює Pacenote Projects у домашній папці. «Підготувати бриф» пропонує створити проєкт, якщо його ще немає."
-  # needs PB-205
   - id: blocked_helper_cause
     version: 0.32.0
     title_en: "A check of this Mac, and a clear cause"
     title_uk: "Перевірка цього Мака і зрозуміла причина"
     body_en: "Setup first checks macOS, the chip and the audio helper. If the helper is blocked, Pacenote says why and what to do. Help > Copy diagnostics puts a short text for support on the clipboard, with no keys or transcripts."
     body_uk: "Перше налаштування спершу перевіряє macOS, чип і аудіопомічник. Якщо помічника заблоковано, Pacenote каже чому і що робити. Довідка > Скопіювати діагностику кладе в буфер короткий текст для підтримки, без ключів і транскриптів."
-  # needs PB-206
   - id: move_to_applications
     version: 0.32.0
     title_en: "Move to Applications, and no lost place"
@@ -455,7 +453,6 @@ items:
     title_uk: "Налаштування простими словами"
     body_en: "The install step names what it installs, with the total size (about 2.5 GB) and the usual time. Each permission shows Allowed or Not allowed yet and opens the right pane in System Settings."
     body_uk: "Крок встановлення називає, що саме встановлюється, із загальним розміром (близько 2,5 ГБ) і звичним часом. Кожен дозвіл показує «Дозволено» або «Ще не дозволено» і відкриває потрібну панель у Системних налаштуваннях."
-  # needs PB-209
   - id: home_empty_reason
     version: 0.32.0
     title_en: "Home says why it is empty"
@@ -468,7 +465,6 @@ items:
     title_uk: "Google Calendar, лише читання"
     body_en: "If you sign in with Google, setup's Connect your tools offers Google Calendar first. Pacenote only reads your calendars and events and cannot change them, and Home lists those meetings without macOS calendar access."
     body_uk: "Якщо ви входите через Google, крок «Підключіть свої інструменти» першим пропонує Google Calendar. Pacenote лише читає ваші календарі й події і не може їх змінювати, а Home показує ці зустрічі без доступу до календаря macOS."
-  # needs PB-193
   - id: ask_pacenote_any_language
     version: 0.32.0
     title_en: "Ask about Pacenote in any language"

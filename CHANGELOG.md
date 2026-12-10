@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+## 0.32.0 (2026-12-10)
+
 - **A Notion page that is not a database can be a destination.** The database pickers in Settings > Integrations >
   Notion (Meetings, Tasks, Risks, Decisions) now list the pages Pacenote sees below the databases. Picking a page
   makes the table inside it, with the same layout Connect with Notion makes, uses it and says so. With no database
