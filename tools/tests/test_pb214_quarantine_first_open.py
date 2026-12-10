@@ -39,7 +39,11 @@ def test_only_the_dev_capture_test_runs_the_bundle_helper():
     # LaunchServices after the first open) may name the bundle's Contents/Helpers/audiocap.
     users = sorted(p.name for p in SWIFT_DIR.rglob("*.swift")
                    if "Contents/Helpers/audiocap" in p.read_text(encoding="utf-8"))
-    assert users == ["main.swift"], users
+    # PB-205 reads the bundled helper's Mach-O header (its minimum macOS) in CallEngine and SystemProbe; reading is
+    # fine, starting it is not: neither file may hand that path to a Process or to probeHelper.
+    assert users == ["CallEngine.swift", "SystemProbe.swift", "main.swift"], users
+    probe = (SWIFT_DIR / "SystemProbe.swift").read_text(encoding="utf-8").split("static func systemCheck()", 1)[1][:900]
+    assert "probeHelper" not in probe and "Process()" not in probe
     main = (SWIFT_DIR / "main.swift").read_text(encoding="utf-8")
     assert re.search(r"func captureTest\(seconds: Int\) \{\s*\n\s*let helper = Bundle\.main\.bundleURL", main)
 

@@ -72,12 +72,17 @@ enum SystemProbe {
         return (v.majorVersion, v.minorVersion, v.patchVersion)
     }
 
-    /// The first onboarding screen: this Mac against the supported range, plus a probe of the bundled helper.
+    /// The first onboarding screen: this Mac against the supported range, plus the minimum macOS of the bundled helper.
+    /// The helper is read, never started: in a downloaded app it waits for Gatekeeper's Open Anyway (PB-214) and a
+    /// run would put that prompt on screen in the middle of onboarding and hang past the probe time.
     nonisolated static func systemCheck() -> SystemCheck.Result {
         let v = osVersion()
         var state = SystemCheck.HelperState.notProbed
-        if let bin = bundledHelper {
-            if let f = probeHelper(at: bin).failure { state = .failed(SystemCheck.classify(f)) } else { state = .starts }
+        if let bin = bundledHelper, let d = try? Data(contentsOf: URL(fileURLWithPath: bin), options: .mappedIfSafe) {
+            let running = "\(v.major).\(v.minor).\(v.patch)"
+            if let needed = SystemCheck.minos(ofMachO: d).first(where: { SystemCheck.isNewer($0, than: running) }) {
+                state = .failed(.newerMacOS(needed: needed))
+            } else { state = .starts }
         }
         return SystemCheck.check(os: (v.major, v.minor), appleSilicon: appleSilicon, helper: state)
     }
