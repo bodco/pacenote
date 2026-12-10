@@ -186,6 +186,9 @@ final class CallEngine {
             try? fm.removeItem(atPath: tmp)
             do {
                 try fm.copyItem(atPath: src, toPath: tmp)
+                // PB-214: copyItem keeps com.apple.quarantine of a downloaded bundle, and a quarantined helper that
+                // the user has not approved waits for Gatekeeper (setup.sh strips it the same way).
+                removexattr(tmp, "com.apple.quarantine", 0)
                 _ = try fm.replaceItemAt(URL(fileURLWithPath: dst), withItemAt: URL(fileURLWithPath: tmp))
                 try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dst)
                 restored.append(rel)

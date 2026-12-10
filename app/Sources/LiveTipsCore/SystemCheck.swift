@@ -227,7 +227,13 @@ public enum SystemCheck {
             if low.contains("audio helper probe failed") { kept.append(raw); carry = 12; continue }
             if carry > 0 {
                 if line.isEmpty || line.hasPrefix("===") || line.range(of: timed, options: .regularExpression) != nil { carry = 0 }
-                else { kept.append(raw); carry -= 1; continue }
+                else {
+                    carry -= 1
+                    // stderr after a failed probe: drop speech-like lines, but keep words like "entitlement" or an audio device name
+                    let carrySpeech = ["live-transcriber:", "stop-phrase", "transcript", " said ", "text="]
+                    if !carrySpeech.contains(where: { low.contains($0) }) { kept.append(raw) }
+                    continue
+                }
             }
             if line.hasPrefix("===") || low.contains("core files changed outside the app") { kept.append(raw); continue }
             if speech.contains(where: { low.contains($0) }) { continue }

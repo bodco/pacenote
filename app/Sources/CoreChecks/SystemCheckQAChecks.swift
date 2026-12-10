@@ -36,12 +36,16 @@ func systemCheckQAPB205() {
     var d = S.Diagnostics()
     d.privateStrings = ["Sprint Planning With Mike"]
     d.appLog = "2026-12-10 10:00:00 +0000 open sprint planning with mike\n2026-12-10 10:00:01 +0000 key sk-ant-api03-" + "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
-    let t = S.diagnosticsText(d, home: "/Users/mike")
+    let t = S.diagnosticsText(d, home: "/Users/you")
     expect(!t.lowercased().contains("sprint planning") && !t.contains("ZZZZZZZZZZZZ"), "PB-205 QA: a title in other case and a key are removed from app.log")
     expect(t.contains("0 sources, 0 calendars"), "PB-205 QA: an empty calendar prints zero counts")
     expect(t.contains("helpers (minimum macOS): none found") && t.contains("system check: not run"), "PB-205 QA: no helper found and no check run are said plainly")
-    let empty = S.diagnosticsText(S.Diagnostics(), home: "/Users/mike")
+    let empty = S.diagnosticsText(S.Diagnostics(), home: "/Users/you")
     expect(!empty.isEmpty && !empty.contains("\u{2014}"), "PB-205 QA: empty input still gives a text, with no em dash")
     expect(!S.safeRecorderLines("10:00:00 live-transcriber: error exit Mike said hello").contains(where: { $0.contains("Mike") }),
            "PB-205 QA: a transcriber line with error and exit is dropped")
+    let afterProbe = S.safeRecorderLines("10:00:00 audio helper probe failed (rc 134)\n  dyld: Library not loaded\n  code signature invalid: missing entitlements\n  Speaker device: MacBook Pro Speakers\n  transcript: Mike said the budget is late")
+    expect(afterProbe.contains(where: { $0.contains("dyld") }) && afterProbe.contains(where: { $0.contains("entitlements") })
+           && afterProbe.contains(where: { $0.contains("Speaker device") }) && !afterProbe.contains(where: { $0.contains("Mike") }),
+           "PB-205 round 2: stderr lines after a probe failure stay, speech-like lines among them are dropped")
 }

@@ -26,6 +26,7 @@ final class OnboardingModel: ObservableObject {
     @Published var sysAudio: Bool? = ShotDemo.active ? true : SystemAudioPermission.granted()
     /// 0.9.5: Screen Recording, for call recordings with the screen (optional; asked here so a recording never asks mid-call)
     @Published var screen = ShotDemo.active ? true : ScreenPermission.granted()
+    @Published var folderError = ""      // PB-208: why the default projects folder could not be made
     @Published var apiKey = ""
     @Published var notionToken = ""
     @Published var keyNote = ""
@@ -65,10 +66,17 @@ final class OnboardingModel: ObservableObject {
         }
     }
 
+    /// PB-208: an empty work folder becomes ~/work (when it exists) or a new "~/Pacenote Projects". Runs when the step
+    /// is shown (also when onboarding reopens on it, where onChange(of: step) never fires) and again on Continue.
     func defaultWorkFolder() {
-        guard settings.config.workRoot.isEmpty else { return }
-        let w = (NSHomeDirectory() as NSString).appendingPathComponent("work")
-        if FileManager.default.fileExists(atPath: w) { settings.config.workRoot = "~/work" }
+        guard !ShotDemo.active else { return }
+        let fm = FileManager.default
+        let o = DefaultProjectsFolder.resolve(current: settings.config.workRoot, home: NSHomeDirectory(),
+                                              exists: { fm.fileExists(atPath: $0) },
+                                              create: { try fm.createDirectory(atPath: $0, withIntermediateDirectories: true) })
+        if !o.workRoot.isEmpty, o.workRoot != settings.config.workRoot { settings.config.workRoot = o.workRoot }
+        folderError = o.error ?? ""
+        if let e = o.error { AppLog.app("onboarding: default projects folder not created: \(e)") }
     }
 
     func chooseWorkFolder() {
@@ -287,42 +295,7 @@ struct OnboardingView: View {
             }
             .onAppear { sig.check() }
         case .permissions:
-            VStack(spacing: 10) {
-                permissionRow("mic", L("onboarding.permissions.mic"), ok: m.micState == .authorized,
-                              button: m.micState == .denied ? L("common.openSettings") : L("onboarding.permissions.micButton")) {
-                    if m.micState == .denied {
-                        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(u) }
-                    } else { m.askMic() }
-                }
-                permissionRow("speaker.wave.2", L("onboarding.permissions.system"), ok: m.sysAudio == true,
-                              button: m.sysAudio == false ? L("common.openSettings") : L("onboarding.permissions.systemButton"),
-                              note: m.sysAudio == false ? L("onboarding.permissions.systemNote") : "") {
-                    m.askSystemAudio()
-                }
-                // 0.8.7 (L3.1): where macOS keeps the switch, and why it says "screen" when Pacenote takes only sound
-                if m.sysAudio != true {
-                    VStack(alignment: .leading, spacing: 6) {
-                        SystemAudioSettingsPicture()
-                        Text(L("onboarding.permissions.screenNote")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, 12)
-                }
-                // 0.9.5 (owner): in the same set, so a call recording never stops to ask
-                permissionRow("record.circle", L("onboarding.permissions.screen"), ok: m.screen,
-                              button: L("onboarding.permissions.screenButton"), note: L("onboarding.permissions.screenOptional")) {
-                    if !ScreenPermission.request() { ScreenPermission.openSettings() }
-                    m.refreshPermissions()
-                }
-                permissionRow("calendar", L("onboarding.permissions.calendars"), ok: cal.access == .granted,
-                              button: cal.access == .denied ? L("common.openSettings") : L("onboarding.permissions.calendarsButton"),
-                              note: L("onboarding.permissions.calendarsNote")) {
-                    cal.connect()
-                }
-                // PB-115 (SX1): said once here; in a team, the Home line then leads to the list of calendars
-                Text(L("onboarding.teamcal")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
-            }
+            PermissionsStep(m: m)      // PB-207: live status per permission and the exact Settings pane
         case .folder:
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -333,6 +306,13 @@ struct OnboardingView: View {
                         .buttonStyle(.pnSecondary)
                 }
                 .padding(12).background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
+                // PB-208: one sentence on what this folder is; and the reason when it could not be made
+                Text(L("onboarding.folder.why")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !m.folderError.isEmpty {
+                    Text(L("onboarding.folder.error", ["e": m.folderError])).font(PN.Font.caption).foregroundStyle(PN.C.pending)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 let cands = settings.folderCandidates
                 if !cands.isEmpty {
                     Text(L("onboarding.folder.workspaces")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
@@ -367,7 +347,7 @@ struct OnboardingView: View {
                     Text(L("onb.tree.hint")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 }
             }
-            .onAppear { if !settings.config.workRoot.isEmpty { m.applyFolders() } }
+            .onAppear { m.defaultWorkFolder(); if !settings.config.workRoot.isEmpty { m.applyFolders() } }
             .onChange(of: settings.config.workRoot) { m.applyFolders() }
         case .ai:
             VStack(spacing: 10) {
@@ -473,7 +453,7 @@ struct OnboardingView: View {
 
     func primary() {
         switch m.step {
-        case .folder: m.applyFolders(); SampleProjectMaker.makeOnce(settings); m.next()   // 0.17.0 (5.1)
+        case .folder: m.defaultWorkFolder(); m.applyFolders(); SampleProjectMaker.makeOnce(settings); m.next()   // 0.17.0 (5.1)
         case .tools: OnboardingToolsStep.anyConnected ? m.next() : m.skip()               // INT S3: optional
         case .done:
             finish()
