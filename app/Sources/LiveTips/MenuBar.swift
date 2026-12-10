@@ -35,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var appRoot: String { config.effectiveAppRoot(appSupport: AppPaths.support.path) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // PB-206 (0.32.0 S3): first, before the engine paths and the updater look at this copy: offer to move it to
+        // /Applications (disk image, Downloads, translocated); read the marker a Screen Recording prompt left
+        MainActor.assumeIsolated { ScreenGrantFlow.consumeAtLaunch(); MoveToApplications.offerIfNeeded() }
         NSWindow.allowsAutomaticWindowTabbing = false      // 0.8.7 (A1): "Prefer tabs" never glues the windows together
         _ = PNFonts.once                                    // redesign block 1: Barlow, Inter Tight, JetBrains Mono, IBM Plex Mono (Resources/Fonts)
         MainThreadWatch.start()                             // PB-99: a main-thread stall over 250 ms is a line in logs/app.log
@@ -433,7 +436,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: L("menubar.home"), action: #selector(openHome), keyEquivalent: "0").target = self
         appMenu.addItem(withTitle: L("menubar.startCall"), action: #selector(startCall), keyEquivalent: "n").target = self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: L("menubar.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        // PB-206 QA F1: the person's own Quit clears the Screen Recording relaunch marker first
+        appMenu.addItem(withTitle: L("menubar.quit"), action: #selector(quitByPerson), keyEquivalent: "q").target = self
         appItem.submenu = appMenu
         let editItem = NSMenuItem()
         main.addItem(editItem)
@@ -771,6 +775,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateLater
     }
+    @objc func quitByPerson() { MainActor.assumeIsolated { ScreenGrantFlow.disarm(); NSApp.terminate(nil) } }
     @objc func requestMic() { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
 
     @objc func showTips() { showTips(status: nil) }

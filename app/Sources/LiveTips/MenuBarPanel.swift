@@ -368,7 +368,7 @@ struct MenuBarPanel: View {
                 Button(L("menubar.demoPresentation")) { model.run { $0.showDemoPresentation() } }
                 if !model.isLive {
                     Divider()
-                    Button(L("menubar.quit")) { NSApp.terminate(nil) }.keyboardShortcut("q")
+                    Button(L("menubar.quit")) { ScreenGrantFlow.quitByPerson() }.keyboardShortcut("q")
                 }
             }
             .menuStyle(.borderlessButton).fixedSize().font(PN.Font.caption)

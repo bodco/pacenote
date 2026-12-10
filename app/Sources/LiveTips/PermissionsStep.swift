@@ -30,6 +30,9 @@ struct PermissionsStep: View {
     }
 
     func open(_ k: PermissionKind) {
+        // PB-206: the switch flipped in System Settings makes macOS offer "Quit & Reopen" too, so the same marker and
+        // relauncher cover this path (the step already says so above the button, no second alert)
+        if k == .screen, state(k) != .granted { ScreenGrantFlow.arm() }
         if let u = URL(string: PermissionPlan.settingsURL(k)) { NSWorkspace.shared.open(u) }
     }
 
@@ -38,7 +41,7 @@ struct PermissionsStep: View {
         case .microphone: m.askMic()
         case .systemAudio: m.askSystemAudio()
         case .screen:
-            if !ScreenPermission.request() { ScreenPermission.openSettings() }
+            ScreenGrantFlow.request()      // PB-206: arms the relaunch safety net; the caption above the button is the warning
             m.refreshPermissions()
         case .calendars: cal.connect()
         }
@@ -92,6 +95,15 @@ struct PermissionsStep: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 12)
+                }
+                // PB-206 (A5): said on the step itself, before the person presses the button
+                if k == .screen, state(k) != .granted {
+                    Text(L("onboarding.permissions.screenRelaunch", ["app": L("app.name")])).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                        .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
+                }
+                if k == .screen, ScreenGrantFlow.reopened {
+                    Label(L("onboarding.permissions.reopened", ["app": L("app.name")]), systemImage: "arrow.clockwise").font(PN.Font.caption).foregroundStyle(PN.C.turn)
+                        .padding(.horizontal, 12)
                 }
             }
             // PB-115 (SX1): said once here; in a team, the Home line then leads to the list of calendars

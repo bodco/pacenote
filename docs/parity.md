@@ -221,6 +221,7 @@ These are small, but slice 1 hits the first three.
 | H13 | Three looks (themes) and Volya line components | `Packages/PacenoteDesign/`, `design/themes/`, `app/Resources/tips/tokens.css`, `LiveTips/AppearanceView.swift`, `Volya/*.swift` | Swift UI + web | `tokens.css` is shared; app screens use the same tokens | 1 (tips window), 6 (rest) |
 | H14 | Responsiveness rules (a click shows state at once) | `LiveTips/Responsiveness.swift`, `LiveTipsCore/Responsiveness.swift`, `BackgroundStores.swift` | Swift UI + Swift logic | a UX rule for the new shell, not code | 1 |
 | H15 | Screenshot and shot modes, CoreChecks | `LiveTips/ShotMode.swift`, `SheetShots*.swift`, `ShotDemoState.swift`, `app/Sources/CoreChecks/` | dev tools (Swift) | `-` for the Swift ones; Windows gets its own checks (core tests, `win/` build) | - |
+| H16 | Move to Applications from a disk image, Downloads or a translocated path; Screen Recording "Quit & Reopen" safety net | `LiveTipsCore/AppLocation.swift`, `LiveTips/MoveToApplications.swift`, `ScreenGrantFlow.swift` | macOS (App Translocation, TCC restart) | Windows has neither translocation nor a permission restart; the installer puts the app in place | 6 |
 
 ## Not clear from code alone (to confirm before the slice that needs it)
 

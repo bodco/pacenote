@@ -5,6 +5,13 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Pacenote offers to move itself to Applications.** Started from the disk image, from Downloads or from a
+  temporary location macOS made, it offers to copy itself to the Applications folder and open the copy, because from
+  those places it cannot update itself. The copy is checked before it is used, the original stays where it is, and
+  nothing is deleted (an older copy in Applications goes to the Trash, after a question).
+- **The Screen Recording permission no longer loses your place.** The onboarding says before the button that macOS
+  may quit and reopen Pacenote, opens on the same step afterwards, and opens Pacenote itself when macOS quits it
+  without reopening. A Quit you choose from the Pacenote menu or the menu bar panel is never undone.
 - **A restored recorder helper no longer waits for macOS approval.** When Pacenote puts a changed core file back from
   the downloaded app, the copy kept the download mark, and macOS can hold a marked helper that it has not approved, so a
   call could record nothing without an error. The mark is now removed from every restored file, as

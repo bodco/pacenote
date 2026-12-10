@@ -18,6 +18,8 @@ final class OnboardingModel: ObservableObject {
         didSet {
             UserDefaults.standard.set(step.rawValue, forKey: Self.stepKey)
             if step != oldValue { AppLog.app("onboarding: step \(step)") }
+            // PB-206: only the permissions and calls steps ask for Screen Recording; leaving them ends the wait for a prompt
+            if !ScreenGrantRelaunch.keepsArmed(stepRaw: step.rawValue, permissions: Step.permissions.rawValue, calls: Step.calls.rawValue) { ScreenGrantFlow.disarm() }
         }
     }
     // PB-2: the shot modes draw the permissions as granted, the same on every Mac and every run.
@@ -52,6 +54,7 @@ final class OnboardingModel: ObservableObject {
         micState = AVCaptureDevice.authorizationStatus(for: .audio)
         sysAudio = SystemAudioPermission.granted()
         screen = ScreenPermission.granted()
+        if screen { ScreenGrantFlow.disarm() }      // PB-206: granted while the app is alive, nothing to relaunch
     }
 
     /// Asks macOS now (the same prompt as on the first call); when it was refused, opens System Settings.
@@ -600,13 +603,18 @@ struct OnboardingCallsStep: View {
                     PNSegmented(selection: record, options: [("off", L("onb.calls.rec.off")), ("sound", L("onb.calls.rec.sound")), ("screen", L("onb.calls.rec.screen"))])
                 }
                 if record.wrappedValue == "screen" && !screenOK {
-                    HStack {
-                        Text(L("onb.calls.rec.needsScreen")).font(PN.Font.caption).foregroundStyle(PN.C.onMe)
-                        Spacer()
-                        Button(L("onboarding.permissions.screenButton")) {
-                            if !ScreenPermission.request() { ScreenPermission.openSettings() }
-                            screenOK = ScreenPermission.granted()
-                        }.buttonStyle(.pnTertiary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(L("onb.calls.rec.needsScreen")).font(PN.Font.caption).foregroundStyle(PN.C.onMe)
+                            Spacer()
+                            Button(L("onboarding.permissions.screenButton")) {
+                                ScreenGrantFlow.request()      // PB-206: the relaunch safety net; the warning is the caption below
+                                screenOK = ScreenPermission.granted()
+                            }.buttonStyle(.pnTertiary)
+                        }
+                        // PB-206 design r1: the same caption as on the permissions step, before the person presses the button
+                        Text(L("onboarding.permissions.screenRelaunch", ["app": L("app.name")])).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.bottom, 8)
                 }
@@ -668,7 +676,7 @@ final class OnboardingWindow {
         let d = UserDefaults.standard
         let saved = d.object(forKey: OnboardingModel.stepKey) as? Int
         model.step = resume && !d.bool(forKey: "onboardingDone")
-            ? OnboardingModel.Step(rawValue: OnboardingResume.step(saved: saved, count: OnboardingModel.Step.allCases.count)) ?? .welcome
+            ? OnboardingModel.Step(rawValue: ScreenGrantFlow.resumeStep(saved: saved, count: OnboardingModel.Step.allCases.count)) ?? .welcome
             : .welcome
         WhatsNewStore.markSeen()     // 0.16.0 (D3): the onboarding covers this version; What's new does not follow it
         window?.title = L("onboarding.window.title")
