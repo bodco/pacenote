@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import EventKit
 import LiveTipsCore
 
 /// 0.24.1 (F7): Help > Export diagnostics. One zip with logs/, state/, the versions and the list of components, in a
@@ -31,6 +33,44 @@ enum Diagnostics {
             } else {
                 NoticeCenter.shared.post(L("diag.failed"), level: .error)
             }
+        }
+    }
+
+    /// PB-205: Copy diagnostics. One short redacted text on the clipboard (versions, macOS, Mac, helpers' minimum macOS,
+    /// permissions, what EventKit sees, the tails of recorder.log and app.log); never keys, transcripts or call titles.
+    static func copyText() {
+        AppLog.app("diagnostics: copy")
+        let cal = CalendarService.shared
+        var d = SystemCheck.Diagnostics()
+        d.appVersion = AppLog.appVersion; d.build = AppLog.build; d.macOS = AppLog.macOS
+        d.model = SystemProbe.sysctlString("hw.model"); d.chip = SystemProbe.sysctlString("machdep.cpu.brand_string")
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        let sys = SystemAudioPermission.granted()
+        d.permissions = [("microphone", mic == .authorized ? "granted" : (mic == .notDetermined ? "not asked" : "denied")),
+                         ("system audio", sys == nil ? "not asked" : (sys == true ? "granted" : "denied")),
+                         ("screen recording", ScreenPermission.granted() ? "granted" : "not granted")]
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .fullAccess, .authorized: d.calendarAccess = "granted"
+        case .notDetermined: d.calendarAccess = "not asked"
+        case .writeOnly: d.calendarAccess = "write only"
+        default: d.calendarAccess = "denied"
+        }
+        if cal.access == .granted { d.calendarSources = cal.store.sources.count; d.calendarCount = cal.calendars.count }
+        d.privateStrings = cal.events.map { $0.title }
+        let root = AppLog.root
+        let base = d
+        Task {
+            let out = await Task.detached(priority: .utility) { () -> String in
+                var d = base
+                d.verdict = SystemCheck.verdict(of: SystemProbe.systemCheck())
+                d.helpers = SystemProbe.helperMinos(appRoot: root)
+                d.recorderLog = SystemProbe.tail(of: (root as NSString).appendingPathComponent("logs/recorder.log"))
+                d.appLog = SystemProbe.tail(of: (root as NSString).appendingPathComponent("logs/app.log"))
+                return SystemCheck.diagnosticsText(d)
+            }.value
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(out, forType: .string)
+            NoticeCenter.shared.post(L("diag.copied"), level: .info)
         }
     }
 

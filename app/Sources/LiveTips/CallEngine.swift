@@ -212,23 +212,26 @@ final class CallEngine {
             let logs = (appRoot as NSString).appendingPathComponent("logs/recorder.log")
             FileHandle.forAppending(path: logs)?.write("\n\(Date()) audio helper probe failed: \(s)\n".data(using: .utf8)!)
         }
+        // PB-205: one probe (SystemProbe) and the cause it names; the card says what to do for that cause.
+        var last: SystemCheck.Probe?
         func probe() -> Bool {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: bin)
-            p.arguments = ["--help"]
-            p.standardOutput = FileHandle.nullDevice
-            let err = Pipe()
-            p.standardError = err
-            do { try p.run() } catch { note("could not start: \(error.localizedDescription)"); return false }
-            let deadline = Date().addingTimeInterval(4)
-            while p.isRunning && Date() < deadline { usleep(50_000) }
-            if p.isRunning { p.terminate(); return true }
-            guard p.terminationReason == .uncaughtSignal else { return true }
-            let tail = String(decoding: err.fileHandleForReading.availableData.suffix(600), as: UTF8.self)
-            note("killed by signal \(p.terminationStatus)" + (tail.isEmpty ? "" : ", stderr: " + tail.trimmingCharacters(in: .whitespacesAndNewlines)))
-            return false
+            let r = SystemProbe.probeHelper(at: bin)
+            last = r.failure
+            if r.failure != nil { note(r.note) }
+            return r.failure == nil
         }
         if probe() { return nil }
+        // a bundled helper that needs a newer macOS is the same file after a reinstall: copying the core again cannot
+        // help. A stale copy left by an older version can (the bundle holds a build for this macOS), so it is tried.
+        var cause = last.map { SystemCheck.classify($0) } ?? .other
+        if case .newerMacOS = cause {
+            // read here, not in SystemProbe: this function is the known off-main file reader of the call start (PB-164 baseline)
+            let inApp = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/audiocap")
+            let os = ProcessInfo.processInfo.operatingSystemVersion
+            let running = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+            if let d = try? Data(contentsOf: inApp, options: .mappedIfSafe),
+               SystemCheck.minos(ofMachO: d).contains(where: { SystemCheck.isNewer($0, than: running) }) { return SystemProbe.helperMessage(cause) }
+        }
         if let res = Bundle.main.resourcePath {
             let s = Process()
             s.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -240,7 +243,9 @@ final class CallEngine {
             try? s.run()
             s.waitUntilExit()
         }
-        return probe() ? nil : L("eng.helperBlocked")
+        if probe() { return nil }
+        cause = last.map { SystemCheck.classify($0) } ?? cause
+        return SystemProbe.helperMessage(cause)
     }
 
     /// PB-30: translate_cmd and translate_dir in <app folder>/config.json; empty when this call may not use the AI route.

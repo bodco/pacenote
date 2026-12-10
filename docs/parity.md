@@ -188,6 +188,7 @@ These are small, but slice 1 hits the first three.
 | F7 | Integration health icon, key rejected, no credit alerts | `LiveTips/IntegrationHealthView.swift`, `KeyRejectedAlert.swift`, `NoCreditAlert.swift`, `LiveTipsCore/IntegrationHealth.swift` | Swift UI + Swift logic | web UI | 4 |
 | F8 | Spending limits and alerts per provider | `LiveTips/SpendWatch.swift`, `SpendingSettings.swift`, `LiveTipsCore/Spending.swift`, `UsageLog.swift`, `livetips_m0/usage.py` | Swift UI + Swift logic + core | web UI; core usage log needs the `support_dir()` fix | 4 |
 | F9 | Model catalog per provider | `LiveTips/ModelCatalogStore.swift`, `LiveTipsCore/ModelCatalog.swift` | Swift logic + Swift UI | web UI | 4 |
+| F10 | System check: helper cause, Copy diagnostics, first-screen check | `LiveTips/SystemProbe.swift`, `SystemCheckView.swift`, `Diagnostics.swift`, `LiveTipsCore/SystemCheck.swift` | Swift logic + Swift UI | the classifier and the redacted text are reusable; the probe and the permission list are rebuilt per platform | 6 |
 
 ### G. Account, server, organizations
 

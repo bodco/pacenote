@@ -4279,6 +4279,7 @@ every run of a log starts with a header (date and time zone, app, Python and pac
 the date, files are appended and rotated by size. Help > Export diagnostics saves a zip of logs/ and state/ with the
 versions and the components (not your prompt additions or their log); the home folder is written as ~ and anything
 that looks like a key is cut.
+Help > Copy diagnostics (also in the menu bar panel) puts a short redacted text on the clipboard instead: app version, macOS, Mac model, the minimum macOS of the audio helpers, the permissions, what the Mac calendars (EventKit) report as an access status with the number of sources and calendars (never their names), and the last lines of logs/recorder.log and logs/app.log. It holds no keys, no transcript lines and no call or meeting titles: recorder.log lines are kept only when they are a run header, a helper failure or an exit, and the call id in a header is replaced.
 Since PB-99 app.log also notes a moment the app could not answer a click for more than about 350 ms (often from 250 ms), as
 `stall: main thread busy 412 ms (screen home)` (the screen's name only, never a call title).
 Since PB-145 stage 2 the notes after a call add one line saying which AI wrote them, as
@@ -4941,6 +4942,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    starts and reinstalls it once if macOS blocks it (after an update a binary overwritten in place
    is killed at launch). If the helper still fails during a call, the window shows a red "not
    recording" card within 30 s and the menu says so: end the call and start again.
+   Since 0.32.0 the message names the cause and what to do for it: a helper built for a newer macOS (update macOS or install the build for your macOS; Setup again cannot help), a signature macOS refused (reinstall a fresh copy), a permission, or an unknown cause, each with Help > Copy diagnostics. The first onboarding screen runs the same check (macOS 14.4 or newer, Apple Silicon, a probe of the bundled helper) before any component installs.
 17. **Preparation by hand (0.5.4).** Start call shows "Preparation": the newest Cowork prep made
    for this call title (the file name or the title in the brief heading). "Use preparation" lists
    every prep of the project's live folder from the last 14 days, so a prep saved under another name

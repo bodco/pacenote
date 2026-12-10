@@ -461,6 +461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         help.addItem(withTitle: L("settings.how.title"), action: #selector(openHowItWorks), keyEquivalent: "").target = self
         help.addItem(withTitle: L("menubar.welcomeTour"), action: #selector(openOnboarding), keyEquivalent: "").target = self   // 0.8.7.1: also in Help
         help.addItem(withTitle: L("diag.menu"), action: #selector(exportDiagnostics), keyEquivalent: "").target = self   // 0.24.1 (F7)
+        help.addItem(withTitle: L("diag.copy"), action: #selector(copyDiagnostics), keyEquivalent: "").target = self   // PB-205
         help.addItem(NSMenuItem.separator())
         help.addItem(withTitle: L("menubar.demo"), action: #selector(showDemo), keyEquivalent: "").target = self
         help.addItem(withTitle: L("menubar.demoPresentation"), action: #selector(showDemoPresentation), keyEquivalent: "").target = self
@@ -593,6 +594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc func openSetup() { MainActor.assumeIsolated { SetupWindow.show() } }
     @objc func exportDiagnostics() { MainActor.assumeIsolated { Diagnostics.export() } }
+    @objc func copyDiagnostics() { MainActor.assumeIsolated { Diagnostics.copyText() } }
     @objc func openOnboarding() { MainActor.assumeIsolated { if gatedToSignIn() { return }; OnboardingWindow.show() } }
     @objc func openSettings() { MainActor.assumeIsolated { if gatedToSignIn() { return }; SettingsWindow.show() } }
     @objc func openHowItWorks() { MainActor.assumeIsolated { HowItWorksWindow.show() } }
