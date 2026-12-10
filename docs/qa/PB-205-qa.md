@@ -37,4 +37,21 @@ More follow-ups (non-blocking, code read):
 
 Product code was not changed.
 
+## Round 3 (independent QA, after fix round 2)
+
+Swift: not verified. A mac_build run could not be started from this sandbox (it needs approval here) and the earlier run gave no result in 10 minutes. No test of this task has been run on a Mac.
+
+Re-read after fix round 2: `SystemProbe.swift`, `SystemCheckView.swift`, the Onboarding, MenuBar and MenuBarPanel hunks, the i18n diff.
+- Helper card texts (EN): newer macOS says "Running Setup again will not help" (known-version and unknown-version texts); signature says install a fresh copy; permission points to Privacy & Security; other points to Copy diagnostics. No cause offers "Run Setup again". Code read.
+- Welcome step: `SystemCheckView` is added once in Onboarding and probes the bundled helper off the main thread (`Task.detached`) before any component installs. It warns and never blocks Continue. Code read.
+- Probe timeout: a helper still running after 4 s counts as starting and is terminated; a normal exit counts as starting. EPERM/EACCES at start is a permission cause. Code read.
+- Carry window in `safeRecorderLines`: the recorder writes straight into recorder.log, and the app's own failure line is the only date-first line. A grep of recorder code found no print that writes a call title without a time prefix, so no path was found where a title survives after a failed probe. The `privateStrings` layer still removes loaded calendar titles. Not proven by a test (no Mac).
+- Counts re-derived by command this round: 13 keys added and 1 removed in each of en.json and uk.json (the earlier "14 keys" meant 14 changed lines); 0 em dashes on added lines.
+
+More follow-ups (non-blocking):
+6. `diagnosticsText` starts with the fixed text "Pacenote diagnostics" and the i18n values name Pacenote, so the Volya build says Pacenote there. Cosmetic.
+7. The carry window drops speech by a short marker list (no "title", "speaker"); it is safe only while recorder lines keep their time prefix.
+
+No new test this round. Product code was not changed.
+
 Verdict: PASS
