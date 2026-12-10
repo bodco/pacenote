@@ -130,6 +130,7 @@ final class NotionDestinationModel: ObservableObject {
     @Published var busy = false
     @Published var note = ""
     @Published var searched = false
+    @Published var loadedAt: Date?
     let settings = SettingsWindow.model
 
     var token: String? { NotionAuth.token() }
@@ -141,9 +142,39 @@ final class NotionDestinationModel: ObservableObject {
             do {
                 items = try await NotionAPI.search(t)
                 note = items.isEmpty ? L("nset.seesNothing") : ""
+                loadedAt = Date()
             } catch { note = "Notion: " + error.localizedDescription }
             searched = true; busy = false
         }
+    }
+
+    /// PB-219: a picker or the Notion settings opened. The list is loaded again every time (it was loaded once and kept,
+    /// so a page shared in Notion later appeared only after a reconnect), unless a load runs or one just finished.
+    func reloadIfStale() {
+        if NotionDestinationOffer.shouldReload(connected: token != nil, busy: busy, loadedAt: loadedAt) { find() }
+    }
+
+    var offerItems: [NotionOfferItem] { items.map { NotionOfferItem(id: $0.id, kind: $0.kind, title: $0.title) } }
+
+    /// PB-218: a page that is not a database was picked as the place for a table of `kind`. Makes the table inside it with
+    /// the Connect schema (NotionBlueprint), reuses one of that name already there, stores it as the destination and says so.
+    func createTable(kind: String, on page: NotionAPI.Item) async {
+        guard let t = token, let title = NotionDestinationOffer.tableTitle(kind: kind),
+              let body = NotionDestinationOffer.createBody(kind: kind, parentPage: page.id) else { return }
+        busy = true; note = L("ntset.creating", ["table": title, "page": page.title])
+        defer { busy = false }
+        do {
+            // a failed read of the page stops here, so a passing network error never makes a second table of the same name
+            let under = NotionBlueprint.childDatabases(try await NotionAPI.call(t, "GET", "/blocks/\(page.id)/children?page_size=100"))
+            var reused = false
+            var ds: String?
+            if let existing = under[title], let d = NotionBlueprint.dataSourceID(try await NotionAPI.call(t, "GET", "/databases/\(existing)")) { ds = d; reused = true }
+            if ds == nil { ds = NotionBlueprint.dataSourceID(try await NotionAPI.call(t, "POST", "/databases", body)) }
+            guard let id = ds else { throw NSError(domain: "Notion", code: 0, userInfo: [NSLocalizedDescriptionKey: L("nset.noId")]) }
+            NotionWorkspaceSetup.apply(kind, id, name: title, settings)
+            if let found = try? await NotionAPI.search(t) { items = found; loadedAt = Date() }
+            note = L(reused ? "ntset.table.reused" : "ntset.table.made", ["table": title, "page": page.title])
+        } catch { note = "Notion: " + error.localizedDescription }
     }
 
     func use(_ it: NotionAPI.Item) {
@@ -220,6 +251,7 @@ struct NotionDestinationView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 4) {
                             if !dbs.isEmpty { Text(L("nset.databasesClickOneTo")).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+                            else if !pages.isEmpty { Text(L("ntset.noTable")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }   // PB-218
                             ForEach(dbs) { it in
                                 destRow(icon: "tablecells", title: it.title, action: "Use") { m.use(it) }
                             }

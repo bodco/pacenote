@@ -5,6 +5,15 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **A Notion page that is not a database can be a destination.** The database pickers in Settings > Integrations >
+  Notion (Meetings, Tasks, Risks, Decisions) now list the pages Pacenote sees below the databases. Picking a page
+  makes the table inside it, with the same layout Connect with Notion makes, uses it and says so. With no database
+  shared, the list says that Pacenote writes into a Notion table and offers your pages for it. After Connect with
+  Notion, a shared page (not only a shared database) is offered too.
+- **New Notion pages show up without reconnecting.** The list of what Pacenote sees was loaded once and kept, so a
+  page shared later appeared only after a reconnect. It now reloads each time a picker or the Notion settings open,
+  and there is a Refresh button. Notion shows Pacenote only the pages shared with it, so the picker says that plainly
+  and offers Choose pages in Notion, which reopens the Notion connect page and keeps your chosen databases.
 - **Pacenote offers to move itself to Applications.** Started from the disk image, from Downloads or from a
   temporary location macOS made, it offers to copy itself to the Applications folder and open the copy, because from
   those places it cannot update itself. The copy is checked before it is used, the original stays where it is, and
