@@ -1386,6 +1386,16 @@ and Microsoft accounts work at once and nothing has to be installed:
 Read only: Pacenote never changes an event. A company that blocks Mail and Calendar on Macs blocks this too.
 An optional reminder before calendar calls is off by default (your calendar already reminds you).
 
+**Home is empty although your meetings exist (0.32.0).** Home names the concrete cause with a button to the right place:
+- *Not asked yet / access off:* Allow calendar access, or Open Privacy settings.
+- *"Add events only" (write-only, macOS 14+):* Pacenote can add events but cannot read them. In System Settings >
+  Privacy & Security > Calendars choose Full Access for Pacenote.
+- *Full access, but no calendar account on the Mac (only local calendars):* the Google account is not in System
+  Settings > Internet Accounts, or Calendars is off for it. Button: Open Internet Accounts.
+- *Every calendar unticked in Pacenote:* button Choose calendars.
+- *Accounts and ticked calendars, still nothing:* Home says how many calendars from which accounts it reads (and how many are unticked), with the round refresh
+  arrow (the sync from the account may not have arrived yet) and a reminder to add the missing account. A Google account connected in Pacenote itself needs none of this.
+
 **Picking the call.** Start call shows the calls around now as chips (in progress, just ended, the next 3 h),
 overlapping ones included: you click the one you are actually going to. The click fills the title, the
 time, the participants ("Participants:" line) and, for a regular meeting, everything else from its last call.
@@ -1734,7 +1744,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
 
 **Settings > AI** holds everything about Claude. At the top, **Access to Claude**, set once for
 the whole app: the Claude account (Claude Code sign-in, the work counts against your plan's
-limits, no key) and the API key (billed per token). Then each job picks its way and its models:
+limits, no key) and the API key (billed per token). In the AI step of the first-run setup the Claude API key field is
+always visible, with one sentence: sign in with your Claude account, or paste an API key. Then each job picks its way and its models:
 
 | Job | Default | Why |
 |---|---|---|

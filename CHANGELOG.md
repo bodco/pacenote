@@ -34,6 +34,13 @@ Pacenote. Earlier versions are described in the commit messages and in
   macOS of the Mac that built the release, so on any older Mac macOS stopped it at launch and Get ready showed "The
   audio helper is blocked by macOS". Every binary in the app is now built for macOS 14.4, the oldest supported
   version, and the build stops if one of them needs a newer macOS.
+- **Home says why it is empty after the Mac calendar is connected.** It now names the concrete cause with a button to
+  the right place: calendar access not asked or off, "Add events only" (write-only) access, no calendar account on the
+  Mac (the Google account is not in Internet Accounts), or every calendar unticked. When the connection is fine it
+  shows which calendars and accounts it reads (and how many are unticked) and offers the refresh arrow. Access switched on in System Settings is picked up without a
+  restart.
+- **The Claude API key field is visible in the AI step of the first-run setup.** It was folded away; it is now always shown with one sentence
+  on what to choose (sign in with your Claude account, or paste an API key).
 - **The reason a blocked audio helper failed goes to the log.** The recorder log (logs/recorder.log) now says how the
   helper stopped and what it printed, so the cause can be read without Console.
 
