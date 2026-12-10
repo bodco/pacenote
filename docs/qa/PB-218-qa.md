@@ -50,4 +50,11 @@ Real Notion API behavior (page creation rights, search results), popover layout,
 
 The matrix rows are green; the open item is Finding 1 (Tasks picker). Three tests (keeps destinations, literal keys, no em dash) are invariants that pass on main too. On main the guard and symbol tests fail by the grep evidence above (not a full run); the Tasks test fails on main and on the branch. Volya build: no variant conditionals in NotionTargets, NotionSetup, NotionAuth (grep), views not run. Also non-blocking for the fix round: `ntauth.choice.body` (EN and UK) still speaks of databases only, and it is the text a pages-only person sees in onboarding.
 
-Verdict: CHANGES
+## Re-check at 758d415b (Finding 1 closed)
+- The Tasks section `databasePicker` now uses `NotionDBSearchPopover(kind: "tasks")` (pages, Refresh, not-shared note, `reloadIfStale` on open). The Tasks test failed on the earlier head and the old picker, and passes now.
+- `python -I -m pytest tools/tests/test_pb218_pb219_notion_qa.py`: 13 passed.
+- `mac_build.py app . --steps swift,core`: RC 0, `core checks: 33162 passed, 0 failed`.
+- `ntauth.choice.body` now mentions pages (the copy note above is closed).
+- The earlier "Verdict: CHANGES" is superseded by this re-check.
+
+Verdict: PASS
