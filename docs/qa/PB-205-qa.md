@@ -27,6 +27,14 @@ Swift: not verified (mac_build.py swift,core timed out after 10 minutes with no 
 2. `classify` treats any "symbol not found" as a newer macOS; a damaged binary could get the wrong cause.
 3. The onboarding probe and the DMG/translocation cases need a Mac GUI run.
 
-No test was added: every new case needs the Mac build, which did not finish. Product code was not changed.
+Round 2 (independent QA): added `app/Sources/CoreChecks/SystemCheckQAChecks.swift` (registered in main.swift). Cases: a dyld wording variant; ENOENT, an empty probe and a usage text are `other`; "operation not permitted" is permission; minos keeps a patch part; a Java class file, a 2-byte file and a header claiming 4000 commands do not crash; macOS 12.7 too old and 26.0 passes; the verdict line for old macOS plus Intel plus not probed; a title in other case and a key removed from app.log; an empty calendar and no helpers printed plainly; empty input has no em dash (checked by code point); a transcriber line with error and exit is dropped.
+
+Swift: not verified (Mac off: the mac_build run gave no result within 10 minutes), so these tests were written but not run. None targets a bug, so no base/branch pair applies.
+
+More follow-ups (non-blocking, code read):
+4. `neededVersion` returns the first "macOS N" in the text. If a stderr names the running macOS before the needed one, the card prints the wrong version. Real dyld wording puts the needed one first.
+5. `safeRecorderLines` keeps any line with both "error" and "exit" that has none of the speech markers. A raw transcript line with those words and no marker would pass. Unlikely, the recorder prefixes its own lines.
+
+Product code was not changed.
 
 Verdict: PASS
