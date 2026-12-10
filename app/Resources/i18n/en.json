@@ -4952,7 +4952,7 @@
  "ntauth.setup.kept": "Connected to {ws}. Your databases stay as they are.",
  "ntauth.choice.note": "Notion shows {n} databases and pages you shared from {ws}.",
  "ntauth.choice.title": "Where should Pacenote write?",
- "ntauth.choice.body": "Pacenote can make its own databases on a Pacenote page, or use the databases you shared (for example from Control Tower). If you shared only pages, pick one under Use my databases and Pacenote makes a table (database) inside it.",
+ "ntauth.choice.body": "Pacenote can make its own databases on a Pacenote page, or use the databases you shared. If you shared only pages, pick one under Use my databases and Pacenote makes a table (database) inside it.",
  "ntauth.choice.create": "Make Pacenote's databases",
  "ntauth.choice.pick": "Use my databases",
  "nlc.title": "Keep a local copy of Notion?",
