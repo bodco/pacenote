@@ -19,9 +19,12 @@ Task: first onboarding screen checks this Mac (macOS 14.4+, Apple Silicon, audio
 1. Passed lines are shown on every onboarding start, even when all is well: three grey lines add a little noise to the welcome screen. Acceptable (quiet, text3); if it looks busy in the shot, collapse to one line "This Mac is supported".
 2. The failed icon and text for the helper message are long (3 to 4 lines at 520 px); check the welcome screen does not push the CTA below the fold in the smallest onboarding window.
 
+3. The placeholder is one line and the result is two or three lines (more when failed), so the content below grows a little when the probe finishes. The probe is short, so it is acceptable; in the release pass check it does not look like a jump. Not a blocker.
+4. The ">" in "Help > Copy diagnostics" is the plain path style already used elsewhere in the app texts. OK.
+
 ## Release pass: look at
 Onboarding welcome screen, light and dark, EN and UK:
-- all checks passed (shot demo state): three quiet grey lines, no button, no jump of layout when the probe finishes;
+- all checks passed (shot demo state): three quiet grey lines, no button, layout grows only slightly when the probe finishes (see note 3);
 - a failed state (old macOS, Intel, helper `newer`, `signature`): amber warning icon (not red), text wraps fully, Copy diagnostics button is square and aligned left, Continue still enabled and visible without scrolling;
 - the "Checking this Mac..." placeholder;
 - Help menu and the menu bar panel entry "Copy diagnostics", and the notice after clicking it;
