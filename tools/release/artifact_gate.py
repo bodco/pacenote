@@ -32,9 +32,12 @@ BUNDLE_SH = os.path.join(ROOT, "app", "buildtools", "bundle.sh")
 VARIANTS = os.path.join(ROOT, "app", "variants")
 SETUP_SH_REL = "Contents/Resources/setup.sh"
 TIMEOUT = 60
-# The value a browser download carries. Not yet confirmed against a real download on the Mac (PB-202 note): the first
-# supervised run compares it with `xattr -p com.apple.quarantine` of a downloaded copy.
+# The value a browser download carries: `<flags>;<hex time>;<agent>;<uuid>`. PB-214 compared the shape with real
+# downloads on the Mac (Chrome writes 0081; a Safari download was not available) and a DMG tagged with this shape
+# propagated it to the copied app.
 QUARANTINE = "0083;5fc0ffee;Safari;00000000-0000-0000-0000-000000000000"
+NOT_NOTARIZED_REASON = ("PB-214: an unapproved quarantined helper of a not notarized build waits for the user's "
+                        "Open Anyway, not a defect of the helper")
 
 # Paths inside the app. From the copy lines of bundle.sh; the files it writes only when something is set
 # (google_oauth.json, the icon, Sparkle's optional XPC parts) are left out on purpose.
@@ -305,9 +308,11 @@ def run_helpers(copy, rels):
 
 def check_quarantined_helpers(copy, tmp):
     """Both helpers start with --help. A notarized build runs them from its own second copy that carries the quarantine
-    attribute (what a downloaded app has). A build that is not notarized (today's beta) timed out that way on the Mac,
-    likely Gatekeeper holding it, and may show a dialog, so the quarantine attribute is never written: the helpers run from the copy with any quarantine
-    removed (that still proves they start on this macOS), and the line says the quarantine part was skipped and why."""
+    attribute (what a downloaded app has). A build that is not notarized (today's beta) is never given the attribute:
+    PB-214 proved on the Mac (macOS 27.2.1, ad-hoc build) that such a helper is not broken, it waits in `_dyld_start` for
+    Gatekeeper's decision, which only the user's Open Anyway gives, so it cannot answer --help (rc 124) and a gate has
+    no one to click. The helpers run from the copy with any quarantine removed (that still proves they start on this
+    macOS), and the line says the quarantine part was skipped and why."""
     rels = [rel for rel, _s in HELPERS]
     notarized, why = notarization(copy)
     if not notarized:
@@ -315,8 +320,8 @@ def check_quarantined_helpers(copy, tmp):
         bad = run_helpers(copy, rels)
         if bad:
             return False, "; ".join(bad) + " (run without quarantine, build not notarized: %s)" % why
-        return True, ("%d helpers answer --help; quarantine part skipped, build not notarized (%s)"
-                      % (len(rels), why))
+        return True, ("%d helpers answer --help; quarantine part skipped, build not notarized (%s); %s"
+                      % (len(rels), why, NOT_NOTARIZED_REASON))
     qcopy = os.path.join(tmp, "quarantined", os.path.basename(copy))
     copy_app(copy, qcopy)                                   # fresh-approot keeps a copy without quarantine
     rc, out = sh(["xattr", "-wr", "com.apple.quarantine", QUARANTINE, qcopy])
