@@ -43,6 +43,12 @@ Pacenote. Earlier versions are described in the commit messages and in
   on what to choose (sign in with your Claude account, or paste an API key).
 - **The reason a blocked audio helper failed goes to the log.** The recorder log (logs/recorder.log) now says how the
   helper stopped and what it printed, so the cause can be read without Console.
+- **Ask about Pacenote reasons over the guide (PB-193).** Help > Ask about Pacenote now takes a question in any
+  language and answers in the language you wrote in, from the English guide. The AI first picks the sections that bear
+  on the question, also from different releases, then answers only from them: a task comes as steps (**Set up once**,
+  **Before each call**), a choice as options with a recommendation, a problem as likely causes and what to check. When
+  the guide covers only part, the answer says what is missing. A question that was not answered because no AI worked
+  no longer counts as a gap in the guide. The user guide section 14.1z19 and the Ask help card describe it.
 
 ## 0.31.1 (2026-12-09)
 

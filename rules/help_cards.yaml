@@ -653,3 +653,13 @@
   where: {en: "Home", uk: "Home"}
   limits: {en: "If it still does not work, write to support from Ask about Pacenote and the question is prefilled.", uk: "Якщо все одно не працює, напишіть у підтримку з Ask about Pacenote, і питання вже буде підставлене."}
   words: {en: ["not working", "problem", "error", "no sound", "no tips", "bug", "broken", "troubleshooting"], uk: ["не працює", "проблема", "помилка", "немає звуку", "немає підказок", "баг", "зламалося", "траблшутінг"]}
+
+- id: "ask-about-pacenote"
+  setting_ids: []
+  anchor: {en: "141z19-ask-about-pacenote-in-help-and-about-0300-beta", uk: "141z19-запитати-про-pacenote-у-довідці-і-про-застосунок-0300-бета"}
+  title: {en: "Ask about Pacenote", uk: "Запитати про Pacenote"}
+  what: {en: "A field in Help that explains how Pacenote works, in any language and in the language you wrote in. It reads the guide, and for a task it lists the steps to set up once and the steps before each call.", uk: "Поле в Довідці, що пояснює, як працює Pacenote, будь-якою мовою і тією мовою, якою ви написали. Воно читає посібник, а для завдання перелічує кроки, які роблять один раз, і кроки перед кожним дзвінком."}
+  how: {en: "Type how something works or what you want to achieve and press Enter. Follow-up questions stay in the same conversation, and Clear starts over.", uk: "Впишіть, як щось працює або чого ви хочете досягти, і натисніть Enter. Уточнювальні питання лишаються в тій самій розмові, а Очистити починає заново."}
+  where: {en: "Settings > Help", uk: "Налаштування > Довідка"}
+  limits: {en: "It needs an AI route; without one you get the nearest help card. If the guide covers only part, it says what is missing.", uk: "Йому потрібен AI; без нього ви отримаєте найближчу картку довідки. Якщо посібник покриває лише частину, воно каже, чого бракує."}
+  words: {en: ["help field", "ask field", "guide", "documentation", "partial answer"], uk: ["поле довідки", "поле питань", "посібник", "документація", "часткова відповідь"]}

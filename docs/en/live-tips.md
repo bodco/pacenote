@@ -4666,24 +4666,37 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
 ### 14.1z19 Ask about Pacenote in Help and About (0.30.0, beta)
 
 - **Where.** Settings > Help and Settings > About have the field **Ask about Pacenote**: type how something works, for
-  example "how do I turn on follow-up emails?". Follow-up questions work in the same conversation; **Clear** empties it.
-- **What you get.** A short answer in plain words from Pacenote's own help: what it does, how to turn it on or off,
-  where it is in the app and what to know about it. **Open: ...** buttons jump to the setting, and **Read in the docs**
-  opens the matching heading of this guide on GitHub. The answer is in the language of the interface.
-- **Without AI.** When no AI is connected, you get the matching built-in help card instead, never a raw piece of the
-  docs. It says so under the answer.
-- **Which AI and what leaves the Mac.** The AI chosen for preparation answers. Only your question, the earlier
-  questions and answers of this conversation and the help text it needs go out. Nothing from your calls, projects or
-  files.
+  example "how do I turn on follow-up emails?", or what to do to reach a result that needs several features. Follow-up
+  questions work in the same conversation; **Clear** empties it.
+- **Any language.** Write in any language. The answer comes in the language of your question, whatever the language
+  of the interface. This guide is written in English and is the source: Pacenote reads the English text and answers
+  from it in your language. **Read in the docs** opens the Ukrainian guide for an answer in Ukrainian and the English
+  guide for any other language.
+- **How it answers.** Two steps. First the AI looks at a short map of this guide and of the built-in help cards and
+  chooses the sections that bear on your question, also from different releases. Then it answers only from those
+  sections, in a shape that fits the question: a setting says what it is and where; a task is a list of steps, **Set up
+  once** and **Before each call**; a choice lists the options and recommends one; a problem lists likely causes and what
+  to check. A question that has nothing to do with Pacenote gets one line saying so.
+- **What you get.** A short answer in plain words. **Open: ...** buttons jump to the setting. A **partial** answer
+  says what the guide does cover and then lists **What I could not find**, so you see where the gap is.
+- **Without AI.** When no AI is connected, you get the matching built-in help card (in the language of the interface)
+  instead, never a raw piece of the docs. It says so under the answer. If no card fits, Pacenote says the answer is not
+  available right now and offers **Write to support**; it does not claim the guide has no answer.
+- **Which AI and what is sent.** The AI chosen for preparation answers. What is sent: your question (cut to 600
+  characters), the last two questions and answers of this conversation, the map of the public guide and the help cards,
+  and the sections and cards chosen for the answer. Nothing from your calls, projects, people, files or settings values.
 - **When the help has no answer.** Pacenote says so and offers **Write to support**: a draft email to the support
   address with your question and the version of Pacenote already filled in. You send it from your own mail app; the app
   sends nothing by itself.
-- **Help gaps.** When Help improve Pacenote is on (Settings > General > Privacy), a question the help could not answer
-  sends the author only the id of the nearest help card (or "none") and a short hash. The words of your question stay on your Mac, and the hash cannot be
-  turned back into text. With the setting off, nothing is sent. Whatever the setting, the words of an unanswered
-  question are kept in a small local file in Pacenote's data folder on your Mac (`help/docs-gaps.jsonl`, each
-  question cut to 400 characters, older ones dropped once the file passes about 256 KB); it is never sent, and you can
-  delete it.
+- **Help gaps.** When Help improve Pacenote is on (Settings > General > Privacy), a question the help could not answer,
+  or answered only in part (a partial answer: the guide gave some of it), sends the author only the id of the nearest help card (or
+  "none") and a short hash. The words of your question stay on your Mac, and the hash cannot be turned back into text.
+  With the setting off, nothing is sent. A question that was not answered because no AI was available, or because the
+  AI failed, records no gap at all: nothing read it, so nothing says the guide lacks it. Whatever the setting, the words
+  of a question the help could not answer, or answered in part, are kept in a small local file in Pacenote's data
+  folder on your Mac (`help/docs-gaps.jsonl`, each question cut to 400 characters, older ones dropped once the file
+  passes about 256 KB); it is never sent, and you can delete it.
+
 ### 14.1z20 Delete a call everywhere (PB-6, beta)
 
 - **Where.** **Delete call…** in a call page's `...` menu and in the menu of a call on Home, in Past calls and in the

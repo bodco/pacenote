@@ -761,9 +761,20 @@ are checked against it (CoreChecks `promptAdditionsPB8`, pytest `spikes/m0/tests
 
 ## Help cards (PB-178)
 
+Two card files exist today, and they are not the same (65 cards in `docs/help/cards.yaml`, 64 in `rules/help_cards.yaml`,
+the last one added by PB-193). **The model reads `rules/help_cards.yaml`** (`docs_ask.py`, `CARDS_FILE`): its cards are the
+pieces Help > Ask about Pacenote hands to the AI and the answer when no AI route works. **`docs/help/cards.yaml`** is the
+source of `tools/gen_help_cards.py`, which writes `app/Sources/LiveTipsCore/HelpCatalog.swift`; CoreChecks
+`helpCardsPB178` checks that file, and `AskAbout` does not read it. Reconciling the two files is a separate chore.
+
+**The docs map (PB-193).** Before the model picks anything, `docs_map.py` builds a short map from the English guide
+`docs/en/live-tips.md` (one line per heading, large headings split into labeled parts) and from `rules/help_cards.yaml`
+(one line per card with its words in both languages). Step 1 reads the map and names sections by short ids, code turns
+the ids into the text of those sections, and step 2 answers from that text. The map is rebuilt from the two files on
+every run, so after a docs or card edit nothing else needs refreshing. Spec: `docs/specs/PB-193-ask-reasons-over-docs.md`.
+
 `docs/help/cards.yaml` holds one card per feature or settings group (what it does, how to turn it on and off, where,
-limits, setting ids, docs anchor, topic; EN and UK). Help > Ask about Pacenote uses them as the pieces the model reads and
-as the answer when no AI route works. How to write a card: `docs/help/README.md`; the full rules: spec
+limits, setting ids, docs anchor, topic; EN and UK). How to write a card: `docs/help/README.md`; the full rules: spec
 `docs/specs/PB-178-ask-about-pacenote.md`, sections 3 and 9.
 
 - **After every change to the cards or to the headings of `docs/<lang>/live-tips.md`:** `python3 tools/gen_help_cards.py`
