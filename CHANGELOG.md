@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+## 0.32.0 (2026-12-10)
+
 - **Pacenote offers to move itself to Applications.** Started from the disk image, from Downloads or from a
   temporary location macOS made, it offers to copy itself to the Applications folder and open the copy, because from
   those places it cannot update itself. The copy is checked before it is used, the original stays where it is, and
