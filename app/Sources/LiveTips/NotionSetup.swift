@@ -161,10 +161,11 @@ final class NotionDestinationModel: ObservableObject {
     func createTable(kind: String, on page: NotionAPI.Item) async {
         guard let t = token, let title = NotionDestinationOffer.tableTitle(kind: kind),
               let body = NotionDestinationOffer.createBody(kind: kind, parentPage: page.id) else { return }
-        busy = true; note = L("nset.creating", ["name": page.title])
+        busy = true; note = L("ntset.creating", ["table": title, "page": page.title])
         defer { busy = false }
         do {
-            let under = NotionBlueprint.childDatabases((try? await NotionAPI.call(t, "GET", "/blocks/\(page.id)/children?page_size=100")) ?? [:])
+            // a failed read of the page stops here, so a passing network error never makes a second table of the same name
+            let under = NotionBlueprint.childDatabases(try await NotionAPI.call(t, "GET", "/blocks/\(page.id)/children?page_size=100"))
             var reused = false
             var ds: String?
             if let existing = under[title], let d = NotionBlueprint.dataSourceID(try await NotionAPI.call(t, "GET", "/databases/\(existing)")) { ds = d; reused = true }

@@ -208,7 +208,7 @@ struct NotionDBSearchPopover: View {
                 TextField("", text: $q, prompt: Text(L("ntset.searchDb"))).textFieldStyle(.roundedBorder).focused($focus)
                 if dest.busy { PNSpinner(size: 16) }
                 Button { dest.find() } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.pnTertiary).disabled(dest.busy).help(L("ntset.refresh")).accessibilityLabel(L("ntset.refresh"))
+                    .buttonStyle(.pnTertiary).disabled(dest.busy).help(L("ntset.refreshList")).accessibilityLabel(L("ntset.refreshList"))
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
