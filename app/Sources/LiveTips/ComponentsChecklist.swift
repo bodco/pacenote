@@ -85,6 +85,7 @@ struct ComponentsChecklist: View {
     @State private var picked: Set<String> = []
     @State private var submitted = false
     @State private var installingSelection = false
+    @State private var techOpen = false
 
     static let chosenKey = "addonsChosen"
 
@@ -113,7 +114,9 @@ struct ComponentsChecklist: View {
 
     var requiredCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(L("cl.req.head")).pnLabel().foregroundStyle(PN.C.text3).frame(minHeight: 30)
+            Text(L("cl.req.head2", ["size": ComponentCatalog.format(RequiredGroup.all.reduce(Int64(0)) { $0 + ($1.bytes(oc) ?? $1.measured.reduce(0) { $0 + ComponentCatalog.estimate($1) }) }),
+                                    "min": ComponentCatalog.installMinutes]))
+                .pnLabel().foregroundStyle(PN.C.text3).frame(minHeight: 30)
             ForEach(RequiredGroup.all) { g in
                 Divider()
                 HStack(spacing: 12) {
@@ -139,11 +142,20 @@ struct ComponentsChecklist: View {
                 Image(systemName: "lock").font(PN.sys(11)).foregroundStyle(PN.C.text3).accessibilityHidden(true)
                 Text(L("cl.req.locked")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                 Spacer()
-                let py = setup.steps.first { $0.id == "python" }?.state
-                Text(py == .ok ? L("cl.python.ok") : L("cl.python.need")).font(PN.Font.caption)
-                    .foregroundStyle(py == .ok ? PN.C.turn : PN.C.text3)
             }
             .padding(.vertical, 8)
+            // PB-207: the technical names (Python, MLX Whisper, bge-m3) live here, not in the rows above
+            DisclosureGroup(L("onboarding.install.details"), isExpanded: $techOpen) {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(RequiredGroup.all) { g in
+                        Text(g.title + ": " + L("cl.tech.\(g.id)")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(L("cl.time.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+            }
+            .font(PN.Font.caption).padding(.bottom, 8)
         }
         .padding(.horizontal, 16)
         .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
@@ -193,7 +205,7 @@ struct ComponentsChecklist: View {
         switch id {
         case "local_model": return llm.installed ? L("cl.note.model.ollama") : L("cl.note.model")
         case "agent": return allowed ? L("cl.note.agent") : L("cl.note.agentClaudeOnly")
-        default: return "yt-dlp"
+        default: return L("cl.note.link")
         }
     }
 
