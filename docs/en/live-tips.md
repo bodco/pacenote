@@ -5065,7 +5065,12 @@ address", `references/sweep.md`, `references/presentation.md`).
    and Project properties; "Create Meetings here" on a page creates the database. Any database works: the
    title, date and summary properties are found by type, missing ones are skipped. Since 0.8.7 all projects
    write to the one Meetings database chosen in Settings; a project config's `meetings_db` is used only when
-   none is chosen.
+   none is chosen. Since 0.32 the database pickers (Settings > Integrations > Notion) also list pages that are not
+   databases: pick one and Pacenote makes the table inside it (the same layout as Connect with Notion) and uses it.
+   With no database shared, the list says that Pacenote writes into a Notion table and offers your pages for it.
+   After Connect with Notion a shared page is offered too. The list reloads each time a picker or the Notion settings open, and has a Refresh button. Pacenote only sees
+   what Notion shared with it: a page that is not shared cannot appear by itself, and Choose pages in Notion
+   reopens the Notion connect page to add pages (your chosen databases stay).
 43. **Active projects.** A tick next to each project (in the welcome tour and in Settings > Projects): only
    active projects are offered in Start call. ⋯ next to a workspace removes it from Live Tips; nothing on
    disk changes.

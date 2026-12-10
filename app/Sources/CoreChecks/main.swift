@@ -7457,6 +7457,47 @@ func notionOAuthINT2() {
     expect(B.dataSourceID(["data_sources": [["id": "ds-9"]]]) == "ds-9" && B.dataSourceID([:]) == nil, "int2: data source id")
     let kids: [String: Any] = ["results": [["type": "paragraph", "id": "p"], ["type": "child_database", "id": "db-1", "child_database": ["title": "Meetings"]]]]
     expect(B.childDatabases(kids) == ["Meetings": "db-1"], "int2: databases under the root")
+    do {   // PB-218 / PB-219: what the Notion destination pickers offer
+        typealias O = NotionDestinationOffer
+        let db = NotionOfferItem(id: "ds-1", kind: "data_source", title: "Calls")
+        let p1 = NotionOfferItem(id: "pg-1", kind: "page", title: "Notes")
+        let p2 = NotionOfferItem(id: "pg-2", kind: "page", title: "Archive")
+        let o = O.offer([p1, db, p2])
+        expect(o.databases == [db] && o.pages == [p2, p1], "pb218: databases first, pages sorted after them")
+        // the old picker filtered kind == data_source: a workspace with only pages looked empty and offered nothing
+        expect(O.offer([p1, p2]).pages.count == 2 && O.emptyState([p1, p2]) == .onlyPages, "pb218: a page that is not a database is offered")
+        expect(O.emptyState([]) == .nothingShared && O.emptyState([db, p1]) == .fine, "pb218: empty states")
+        expect(O.offer([db, p1, p2], query: "arch").pages == [p2] && O.offer([db, p1], query: "zzz").databases.isEmpty, "pb218: search covers both")
+        for kind in ["meetings", "tasks", "decisions", "risks"] {
+            let body = O.createBody(kind: kind, parentPage: "pg-1")
+            let want = NotionBlueprint.databaseBody(B.databases(tracker: true).first { $0.kind == kind }!, parentPage: "pg-1")
+            expect(body != nil && NSDictionary(dictionary: body!).isEqual(to: want), "pb218: \(kind) table made in a page uses the Connect schema")
+        }
+        expect(O.createBody(kind: "nope", parentPage: "pg-1") == nil && O.createBody(kind: "meetings", parentPage: "") == nil, "pb218: no body for an unknown kind or page")
+        expect(O.tableTitle(kind: "tasks") == "Tasks" && O.tableTitle(kind: "x") == nil, "pb218: table title")
+        // PB-219: the old guards reloaded only when never loaded or empty; a loaded list must reload on open
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        expect(O.shouldReload(connected: true, busy: false, loadedAt: nil, now: t0), "pb219: first open loads")
+        expect(O.shouldReload(connected: true, busy: false, loadedAt: t0, now: t0.addingTimeInterval(60)), "pb219: a loaded list reloads on open")
+        expect(!O.shouldReload(connected: true, busy: false, loadedAt: t0, now: t0.addingTimeInterval(1)), "pb219: two openers at once load once")
+        expect(!O.shouldReload(connected: true, busy: true, loadedAt: nil, now: t0) && !O.shouldReload(connected: false, busy: false, loadedAt: nil, now: t0), "pb219: not while loading or not connected")
+        expect(O.shouldReload(connected: true, busy: false, loadedAt: t0.addingTimeInterval(500), now: t0), "pb219: a clock that went back reloads")
+        // the onboarding choice: a page counts, the Pacenote page Pacenote made does not
+        let mine = NotionOfferItem(id: "AAAA-bbbb", kind: "page", title: "Pacenote")
+        expect(O.choiceCount([p1], rootPage: nil) == 1 && O.choiceCount([db], rootPage: nil) == 1, "pb218: a shared page or database is offered at Connect")
+        expect(O.choiceCount([mine, NotionOfferItem(id: "aaaabbbb", kind: "page", title: "x")], rootPage: "aaaa-BBBB") == 0 && O.choiceCount([mine], rootPage: nil) == 0, "pb218: the Pacenote page itself is not a choice")
+        // wiring (the checks above cannot see the views): the old filter and the load-once guards must not come back
+        let srcDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
+        func code(_ f: String) -> String { (try? String(contentsOf: srcDir.appendingPathComponent(f), encoding: .utf8)) ?? "" }
+        let targets = code("NotionTargets.swift")
+        let pop = targets.components(separatedBy: "struct NotionDBSearchPopover").last?.components(separatedBy: "struct NotionDBRow").first ?? ""
+        expect(!pop.isEmpty && !pop.contains("kind == \"data_source\"") && pop.contains("o.pages") && pop.contains("NotionNotSharedNote"), "pb218: the picker offers pages and does not filter to databases")
+        expect(targets.contains("dest.reloadIfStale()") && !targets.contains("dest.items.isEmpty && !dest.busy"), "pb219: the database row reloads on open")
+        let tasksSrc = code("NotionTasksSettings.swift")
+        expect(tasksSrc.contains("dest.reloadIfStale()") && !tasksSrc.contains("dest.items.isEmpty && model.notionConnected"), "pb219: the task settings reload on open")
+        let sv = code("SettingsView.swift")
+        expect(!sv.contains("!dest.searched && !dest.busy { dest.find() }") && !sv.contains("if !m.searched && !m.busy { m.find() }") && sv.contains("NotionNotSharedNote()"), "pb219: the Notion pane reloads on open and says what is not shared")
+    }
     let found: [String: Any] = ["results": [
         ["object": "page", "id": "x", "parent": ["type": "page_id"], "properties": ["title": ["type": "title", "title": [["plain_text": "Pacenote"]]]]],
         ["object": "page", "id": "trash", "in_trash": true, "parent": ["type": "workspace"], "properties": ["title": ["type": "title", "title": [["plain_text": "Pacenote"]]]]],

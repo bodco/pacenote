@@ -169,35 +169,87 @@ final class NotionSchema: ObservableObject {
     }
 }
 
-/// A database pop-up with a search field over the databases the integration sees.
+/// PB-219: a page Notion has not shared with Pacenote cannot appear by itself (Notion's rule). Says so in plain words and
+/// offers Choose pages in Notion (the connect flow again; the chosen databases stay). Shared by the picker and the
+/// Settings > Notion connection line, so the default view has it too.
+struct NotionNotSharedNote: View {
+    @ObservedObject var auth = NotionAuth.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L("ntset.notShared")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            if NotionAuth.viaOAuth {
+                Button(L("ntset.choosePages")) { auth.connect() }.buttonStyle(.pnSecondary).disabled(auth.busy)
+            } else {
+                Text(L("ntset.notShared.key")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// A database pop-up with a search field over the databases the integration sees. PB-218: pages that are not databases
+/// are offered below them (picking one makes a table inside it). PB-219: it reloads when it opens, has a Refresh button,
+/// and says that a page Notion has not shared with Pacenote cannot appear, with Choose pages in Notion.
 struct NotionDBSearchPopover: View {
     @ObservedObject var dest: NotionDestinationModel     // 0.8.7.1: the list fills in while the popover is open
-    var items: [NotionAPI.Item] { dest.items.filter { $0.kind == "data_source" } }
+    @ObservedObject var auth = NotionAuth.shared
+    let kind: String                                     // meetings | tasks | risks | decisions
     let pick: (NotionAPI.Item?) -> Void
     @State private var q = ""
     @FocusState private var focus: Bool
 
+    private var offer: NotionDestinationOffer.Offer { NotionDestinationOffer.offer(dest.offerItems, query: q) }
+    private func item(_ o: NotionOfferItem) -> NotionAPI.Item { NotionAPI.Item(id: o.id, kind: o.kind, title: o.title) }
+
     var body: some View {
+        let o = offer
+        let state = NotionDestinationOffer.emptyState(dest.offerItems)
         VStack(alignment: .leading, spacing: 8) {
-            TextField("", text: $q, prompt: Text(L("ntset.searchDb"))).textFieldStyle(.roundedBorder).focused($focus)
+            HStack(spacing: 6) {
+                TextField("", text: $q, prompt: Text(L("ntset.searchDb"))).textFieldStyle(.roundedBorder).focused($focus)
+                if dest.busy { PNSpinner(size: 16) }
+                Button { dest.find() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.pnTertiary).disabled(dest.busy).help(L("ntset.refresh")).accessibilityLabel(L("ntset.refresh"))
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Button { pick(nil) } label: { Text(L("ntset.none")).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4) }
                         .buttonStyle(.plain).foregroundStyle(PN.C.text3)
-                    let list = items.filter { q.isEmpty || $0.title.localizedCaseInsensitiveContains(q) }
-                    ForEach(list) { it in
-                        Button { pick(it) } label: {
-                            Text(it.title).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4).contentShape(Rectangle())
+                    ForEach(o.databases) { d in
+                        Button { pick(item(d)) } label: {
+                            Text(d.title).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
-                    if list.isEmpty && dest.busy { PNSpinner(size: 16).padding(.vertical, 4) }   // 0.8.7.1: not "No database" while looking
-                    else if list.isEmpty { Text(L("ntset.noDbMatch")).font(PN.Font.caption).foregroundStyle(PN.C.text3).padding(.vertical, 4) }
+                    if state == .onlyPages {
+                        Text(L("ntset.noTable")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                            .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+                    }
+                    if !o.pages.isEmpty {
+                        Text(L("ntset.pagesHeader")).font(PN.Font.caption).foregroundStyle(PN.C.text3).padding(.top, 6)
+                        ForEach(o.pages) { pg in
+                            Button { pick(item(pg)) } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "doc.badge.plus").foregroundStyle(Color.accentColor)
+                                    Text(pg.title).lineLimit(1)
+                                    Spacer()
+                                }
+                                .padding(.vertical, 4).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).disabled(dest.busy)
+                            .help(L("ntset.pageHelp", ["table": NotionDestinationOffer.tableTitle(kind: kind) ?? ""]))
+                        }
+                    }
+                    if o.databases.isEmpty && o.pages.isEmpty && dest.busy { PNSpinner(size: 16).padding(.vertical, 4) }   // 0.8.7.1: not "No database" while looking
+                    else if state == .nothingShared { Text(L("ntset.nothingShared")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                        .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4) }
+                    else if o.databases.isEmpty && o.pages.isEmpty { Text(L("ntset.noDbMatch")).font(PN.Font.caption).foregroundStyle(PN.C.text3).padding(.vertical, 4) }
                 }
             }
-            .frame(height: 220)
+            .frame(height: 200)
+            Divider()
+            NotionNotSharedNote()
         }
-        .padding(12).frame(width: 300)
+        .padding(12).frame(width: 320)
         .onAppear { focus = true }
     }
 }
@@ -289,7 +341,7 @@ struct NotionDBRow: View {
                     if !id.wrappedValue.isEmpty {
                         Text(schema.counts[id.wrappedValue] ?? "").font(PN.Font.caption).foregroundStyle(PN.C.text3)
                     }
-                    Button { if dest.items.isEmpty && !dest.busy { dest.find() }; pop = true } label: {
+                    Button { dest.reloadIfStale(); pop = true } label: {
                         HStack(spacing: 4) {
                             Text(name).lineLimit(1).foregroundStyle(id.wrappedValue.isEmpty ? PN.C.text3 : PN.C.text)
                             Image(systemName: "chevron.up.chevron.down").font(.caption2)
@@ -298,9 +350,11 @@ struct NotionDBRow: View {
                     }
                     .buttonStyle(.pnSecondary)
                     .popover(isPresented: $pop, arrowEdge: .bottom) {
-                        NotionDBSearchPopover(dest: dest) { it in
-                            if let it { id.wrappedValue = it.id } else { id.wrappedValue = "" }
+                        NotionDBSearchPopover(dest: dest, kind: kind) { it in
                             pop = false
+                            guard let it else { id.wrappedValue = ""; return }
+                            if it.kind == "page" { Task { await dest.createTable(kind: kind, on: it) } }   // PB-218
+                            else { id.wrappedValue = it.id }
                         }
                     }
                 }

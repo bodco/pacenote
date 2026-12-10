@@ -127,6 +127,7 @@ func callDeleteGateWritersPB6() {
         "NotionAuth.swift": (7, "the token check and the workspace setup (databases, the root page)"),
         "NotionDecisions.swift": (3, "decision and risk pages (D2 extras): the auto add asks CallWriteGate.autoExtras (T9); two snapshot reads"),
         "NotionMirror.swift": (2, "the mirror reads Notion"),
+        "NotionSetup.swift": (3, "PB-218: a table made inside a page the person picked as a destination (a database, never a call page)"),
         "NotionTargets.swift": (4, "reads of databases and pages"),
         "NotionTasks.swift": (10, "the commitments register tasks (not the call page; F4)"),
         "NotionTasksSettings.swift": (4, "reads for the task settings"),

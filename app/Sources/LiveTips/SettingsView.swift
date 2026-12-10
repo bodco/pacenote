@@ -1513,7 +1513,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped).toggleStyle(.pnSwitch)
-        .onAppear { if connected && model.config.notionMeetingsDB.isEmpty && !dest.searched && !dest.busy { dest.find() } }
+        .onAppear { if connected { dest.reloadIfStale() } }      // PB-219: reload what the integration sees every time the pane opens
         .onChange(of: model.notionConnected) { _, on in
             // the database is picked right when Notion gets connected
             // (R5, item 3) "Write a meeting page" turns on when the database is picked (NotionDestination.choose), not on the token
@@ -1997,16 +1997,19 @@ enum HowItWorksWindow {
 struct NotionSeesLine: View {
     @ObservedObject var m = NotionDestinationModel.shared
     var body: some View {
-        HStack {
-            if m.searched {
-                Text(L("set.notionSees", ["db": "\(m.items.filter { $0.kind == "data_source" }.count)", "pages": "\(m.items.filter { $0.kind == "page" }.count)"]))
-                    .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if m.searched {
+                    Text(L("set.notionSees", ["db": "\(m.items.filter { $0.kind == "data_source" }.count)", "pages": "\(m.items.filter { $0.kind == "page" }.count)"]))
+                        .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                }
+                Spacer()
+                if m.busy { PNSpinner(size: 16) }
+                Button(L("set.check")) { m.find() }.disabled(m.busy)
             }
-            Spacer()
-            if m.busy { PNSpinner(size: 16) }
-            Button(L("set.check")) { m.find() }.disabled(m.busy)
+            NotionNotSharedNote()       // PB-219: the default view says it too, not only the picker under Advanced
         }
-        .onAppear { if !m.searched && !m.busy { m.find() } }
+        .onAppear { m.reloadIfStale() }      // PB-219
     }
 }
 

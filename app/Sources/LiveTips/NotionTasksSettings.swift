@@ -191,7 +191,7 @@ struct NotionTasksSection: View {
         } header: { Text(L("ntset.header")).settingsAnchor("int.notion.tasks") } footer: {
             Text(L("ntset.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
         }
-        .onAppear { if dest.items.isEmpty && model.notionConnected { dest.find() }; m.load() }
+        .onAppear { if model.notionConnected { dest.reloadIfStale() }; m.load() }      // PB-219: reload on open, not only when empty
         if nt.enabled && !nt.database.isEmpty && model.notionConnected {
             Section {
                 LabeledContent { propPicker(Binding(get: { nt.projectProperty }, set: { v in
