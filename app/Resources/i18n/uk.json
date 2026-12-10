@@ -5282,5 +5282,8 @@
  "perm.pane.microphone": "Мікрофон",
  "perm.pane.systemAudio": "Запис екрана й системного аудіо",
  "perm.pane.screen": "Запис екрана й системного аудіо",
- "perm.pane.calendars": "Календарі"
+ "perm.pane.calendars": "Календарі",
+ "ask.missing": "Чого я не знайшов",
+ "ask.unavailable": "Відповідь зараз недоступна. Спробуйте ще раз за мить.",
+ "ask.step": "Крок {n}"
 }

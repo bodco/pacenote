@@ -95,13 +95,91 @@ func askAboutPB178() {
     let i18n = app.appendingPathComponent("Resources/i18n")
     for lang in ["en", "uk"] {
         let t = (try? Data(contentsOf: i18n.appendingPathComponent("\(lang).json"))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
+        for k in ["ask.missing", "ask.unavailable", "ask.step"] {
+            expect(!(t[k] ?? "").isEmpty && !(t[k] ?? "").contains("\u{2014}"), "PB-193: \(lang) string \(k)")
+        }
         for k in ["ask.title", "ask.placeholder", "ask.send", "ask.clear", "ask.privacy", "ask.working", "ask.card", "ask.how", "ask.where", "ask.limits",
                   "ask.open", "ask.docs", "ask.docsTitle", "ask.none", "ask.noneNoMail", "ask.write", "ask.mail.subject"] {
             expect(!(t[k] ?? "").isEmpty, "PB-178: \(lang) string \(k)")
         }
         expect(!(t["ask.privacy"] ?? "").contains("\u{2014}"), "PB-178: \(lang) no long dash")
     }
+    askAboutPB193()
 }
+
+/// PB-193 T6: blocks, verdicts, partial and off-topic answers, docs language, history as plain text, runner timeout.
+func askAboutPB193() {
+    typealias A = AskAbout
+    let blocksLine = #"{"answered": true, "source": "ai", "verdict": "full", "type": "howto", "language": "en", "docs_lang": "en", "blocks": [{"kind": "p", "text": "Intro for Mike."}, {"kind": "steps", "title": "Set up once", "items": ["Open Settings", "Turn on Follow-up"]}, {"kind": "list", "items": ["Option A: fast", "Option B: slow"]}, {"kind": "table", "text": "dropped"}, {"kind": "p", "text": "  "}], "missing": [], "what": "Intro for Mike.", "how": "", "where": "", "limits": "", "setting_ids": ["gen.name"], "docs": [{"anchor": "a", "title": "A"}], "gap": false, "topic": "t"}"#
+    let a = A.parse(output: blocksLine)
+    expect(a.answered && a.verdict == .full && a.type == "howto" && a.docsLang == "en", "PB-193: verdict, type and docs language are read")
+    expect(a.blocks == [.paragraph("Intro for Mike."), .steps(title: "Set up once", items: ["Open Settings", "Turn on Follow-up"]),
+                        .list(title: nil, items: ["Option A: fast", "Option B: slow"])],
+           "PB-193: three block kinds are read, an unknown kind and an empty paragraph are dropped: \(a.blocks)")
+    expect(a.hasText, "PB-193: hasText counts blocks")
+
+    // an old four-field line (and a card): blocks are built from what, how, where, limits
+    let old = A.parse(output: ai0)
+    expect(old.blocks == [.paragraph("Writes the follow-up email."), .paragraph("Turn it on in Settings."), .paragraph("Settings > General"), .paragraph("Needs an AI.")]
+           && old.hasText, "PB-193: an old line builds its blocks from the four parts: \(old.blocks)")
+    expect(old.verdict == .full && old.docsLang.isEmpty, "PB-193: an old answered line is full, no docs language")
+    expect(A.parse(output: #"{"answered": false, "gap": true, "what": ""}"#).verdict == .notCovered, "PB-193: old not answered with a gap is notCovered")
+    expect(A.parse(output: #"{"answered": false, "gap": false}"#).verdict == .unavailable && A.unavailable.verdict == .unavailable
+           && !A.unavailable.hasText && !A.unavailable.gap, "PB-193: old not answered with no gap, and the engine that did not run, are unavailable")
+    expect(A.parse(output: #"{"answered": true, "verdict": "bogus", "what": "x"}"#).verdict == .unavailable, "PB-193: an unknown verdict is unavailable")
+    let hollow = A.parse(output: #"{"answered": true, "verdict": "full", "blocks": [{"kind": "table"}], "what": "", "gap": true}"#)
+    expect(!hollow.answered && hollow.verdict == .unavailable && !hollow.gap && !hollow.hasText && hollow.showsSupport,
+           "PB-193: a full answer with no text is unavailable (support, no gap), never an empty card")
+    let bogus = A.parse(output: #"{"verdict": "bogus", "gap": true}"#)
+    expect(bogus.verdict == .unavailable && !bogus.gap && A.gapEvent(answer: bogus, question: "q", shareUsage: true) == nil,
+           "PB-193: an unknown verdict clears the gap, so no gap event")
+    let unGap = A.parse(output: #"{"answered": false, "verdict": "unavailable", "gap": true}"#)
+    expect(unGap.verdict == .unavailable && !unGap.gap, "PB-193: unavailable never carries a gap")
+    // an old card that only came close: text, not answered, gap: the card text and the support button, as today
+    let close = A.parse(output: #"{"answered": false, "source": "card", "what": "A card that came close.", "gap": true}"#)
+    expect(close.verdict == .notCovered && close.hasText && close.showsSupport && close.gap, "PB-193: a card that came close keeps its text, the support button and the gap")
+    expect(A.parse(output: #"{"answered": true, "verdict": "full", "blocks": [], "what": "From parts"}"#).blocks == [.paragraph("From parts")],
+           "PB-193: empty blocks fall back to the parts")
+
+    // partial keeps gap and shows missing; not_covered and offtopic
+    let partial = A.parse(output: #"{"answered": true, "source": "ai", "verdict": "partial", "blocks": [{"kind": "p", "text": "Some of it."}], "missing": ["The limit per call", "", 5], "gap": true, "what": "Some of it."}"#)
+    expect(partial.answered && partial.verdict == .partial && partial.gap && partial.missing == ["The limit per call"], "PB-193: partial is answered, keeps gap, lists what is missing")
+    expect(A.gapEvent(answer: partial, question: "q", shareUsage: true) != nil, "PB-193: a partial answer sends the gap event (topic and hash only)")
+    let notCovered = A.parse(output: #"{"answered": false, "source": "ai", "verdict": "not_covered", "blocks": [], "gap": true, "what": ""}"#)
+    expect(!notCovered.answered && notCovered.verdict == .notCovered && notCovered.gap && !notCovered.hasText && notCovered.showsSupport, "PB-193: not_covered: gap, no text, support")
+    let off = A.parse(output: #"{"answered": false, "source": "ai", "verdict": "offtopic", "type": "offtopic", "blocks": [{"kind": "p", "text": "This field is about Pacenote only."}], "gap": false, "what": "This field is about Pacenote only."}"#)
+    expect(!off.answered && off.verdict == .offtopic && !off.gap && off.hasText && !off.showsSupport && A.gapEvent(answer: off, question: "q", shareUsage: true) == nil,
+           "PB-193: offtopic keeps its line, no gap, no support button")
+    let un = A.parse(output: #"{"answered": false, "source": "ai", "verdict": "unavailable", "blocks": [], "gap": false, "reason": "timeout"}"#)
+    expect(un.verdict == .unavailable && un.showsSupport && A.gapEvent(answer: un, question: "q", shareUsage: true) == nil, "PB-193: unavailable: support, no gap event")
+    expect(a.showsSupport == false && partial.showsSupport, "PB-193: a full answer has no support button, a partial one has")
+
+    // the plain text for the history of the next question
+    expect(a.plainText == "Intro for Mike.\nSet up once:\n1. Open Settings\n2. Turn on Follow-up\n- Option A: fast\n- Option B: slow", "PB-193: plainText flattens blocks: \(a.plainText)")
+    expect(old.plainText == "Writes the follow-up email.\nTurn it on in Settings.\nSettings > General\nNeeds an AI.", "PB-193: plainText of old parts, same rule: \(old.plainText)")
+
+    // docs link by the answer's language
+    let ukAnswer = A.parse(output: #"{"answered": true, "docs_lang": "uk", "what": "x"}"#)
+    expect(ukAnswer.docsLang == "uk" && A.docsURL(source: "https://github.com/example/app", lang: ukAnswer.docsLang, anchor: "a")?.absoluteString.contains("/docs/uk/live-tips.md#a") == true,
+           "PB-193: a Ukrainian answer links to the Ukrainian page")
+    expect(A.parse(output: #"{"answered": true, "docs_lang": "de", "what": "x"}"#).docsLang == "en", "PB-193: any docs language but uk is en")
+    expect(A.linkLang(answer: old, interface: "uk") == "uk" && A.linkLang(answer: a, interface: "uk") == "en" && A.linkLang(answer: ukAnswer, interface: "en") == "uk",
+           "PB-193: no docs_lang falls back to the interface language, else the answer's")
+
+    // the runner timeout
+    expect(A.runnerTimeout == 150, "PB-193: the runner stops the engine at 150 seconds")
+    func proc(_ shell: String) -> Process { let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", shell]; return p }
+    let ok = A.runEngine(proc("echo hello"), timeout: 5)
+    expect(ok.flatMap { String(data: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) == "hello", "PB-193: the runner returns the output of a finished process")
+    expect(A.runEngine(proc("echo partial; exit 3"), timeout: 5) == nil, "PB-193: a non-zero exit is no output")
+    var t0 = Date()
+    expect(A.runEngine(proc("echo partial; sleep 5"), timeout: 1) == nil && Date().timeIntervalSince(t0) < 4, "PB-193: a process that outlives the timeout is stopped, no output even if some was printed")
+    t0 = Date()
+    expect(A.runEngine(proc("sleep 5 & sleep 5"), timeout: 1) == nil && Date().timeIntervalSince(t0) < 4,
+           "PB-193: a child that keeps the pipe open does not hold the runner past the timeout")
+    expect(A.runEngine({ let p = Process(); p.executableURL = URL(fileURLWithPath: "/nonexistent/python"); return p }(), timeout: 1) == nil, "PB-193: a process that cannot start is no output")
+}
+private let ai0 = #"{"answered": true, "source": "card", "what": "Writes the follow-up email.", "how": "Turn it on in Settings.", "where": "Settings > General", "limits": "Needs an AI."}"#
 
 private extension AskAbout.Answer {
     func withGap() -> AskAbout.Answer { var a = self; a.gap = true; return a }

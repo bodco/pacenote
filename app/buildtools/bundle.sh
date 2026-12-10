@@ -69,6 +69,10 @@ codesign --force --sign "$IDENT" --identifier "$BUNDLE_ID.recorder-audiocap" "$C
 echo "$VER-$BUILD" > "$CORE/VERSION"
 ENG="$APP/Contents/Resources/engine"; mkdir -p "$ENG/spikes/m0"
 rsync -a --exclude __pycache__ --exclude generated "$HERE/../rules/" "$ENG/rules/"
+# PB-193: the user guides (the source of Help > Ask about Pacenote answers) next to the engine, both languages
+mkdir -p "$ENG/docs/en" "$ENG/docs/uk"
+cp "$HERE/../docs/en/live-tips.md" "$ENG/docs/en/live-tips.md"
+cp "$HERE/../docs/uk/live-tips.md" "$ENG/docs/uk/live-tips.md"
 rsync -a --exclude __pycache__ "$HERE/../spikes/m0/livetips_m0" "$ENG/spikes/m0/"
 # PB-156: the engine's version; at launch the app compares it with its own (app.log, Settings > Components)
 echo "$VER-$BUILD" > "$ENG/VERSION"

@@ -5282,5 +5282,8 @@
  "perm.pane.microphone": "Microphone",
  "perm.pane.systemAudio": "Screen & System Audio Recording",
  "perm.pane.screen": "Screen & System Audio Recording",
- "perm.pane.calendars": "Calendars"
+ "perm.pane.calendars": "Calendars",
+ "ask.missing": "What I could not find",
+ "ask.unavailable": "The answer is not available right now. Try again in a moment.",
+ "ask.step": "Step {n}"
 }

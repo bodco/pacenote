@@ -16,6 +16,15 @@ public enum AskAbout {
         public var answered = false
         public var source = "card"
         public var what = "", how = "", whereIs = "", limits = ""
+        /// PB-193: what the engine judged. Unknown or missing on an old line: derived (see `parse`).
+        public var verdict: Verdict = .unavailable
+        public var type = ""
+        /// PB-193: the answer as blocks. An older engine or a card (no `blocks`): built from what, how, where, limits.
+        public var blocks: [Block] = []
+        /// PB-193: what the docs do not say (a partial answer), one short phrase each.
+        public var missing: [String] = []
+        /// PB-193: "uk" or "en" (empty on a line without it: the caller falls back to the interface language, `linkLang`).
+        public var docsLang = ""
         public var settingIDs: [String] = []
         public var docs: [DocLink] = []
         public var gap = false
@@ -25,8 +34,42 @@ public enum AskAbout {
         public init() {}
         /// A card from the built-in help (no AI answered).
         public var isCard: Bool { source == "card" }
-        /// Something to show: at least one of the four parts.
-        public var hasText: Bool { ![what, how, whereIs, limits].allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+        /// Something to show: at least one block with text.
+        public var hasText: Bool { !blocks.isEmpty }
+        /// The support button: every state but a full answer and an off-topic line.
+        public var showsSupport: Bool { verdict != .full && verdict != .offtopic }
+        /// The blocks as plain text, for the history of the next question (not what+how+where+limits).
+        public var plainText: String { blocks.map(\.plainText).joined(separator: "\n") }
+    }
+
+    /// PB-193 (spec 5.2): the engine's judgement of an answer. `unavailable` is set by the engine when no model read
+    /// happened, and by the app for an engine that did not run, timed out, failed or printed nothing parsable.
+    public enum Verdict: Equatable, Sendable { case full, partial, notCovered, offtopic, unavailable }
+
+    /// PB-193: three block kinds, no markdown.
+    public enum Block: Equatable, Sendable {
+        case paragraph(String)
+        case steps(title: String?, items: [String])
+        case list(title: String?, items: [String])
+
+        /// One block as plain text: a title line ending with a colon, steps numbered, list items with a hyphen.
+        public var plainText: String {
+            switch self {
+            case .paragraph(let t): return t
+            case .steps(let title, let items):
+                return ((title.map { [$0 + ":"] } ?? []) + items.enumerated().map { "\($0.offset + 1). \($0.element)" }).joined(separator: "\n")
+            case .list(let title, let items):
+                return ((title.map { [$0 + ":"] } ?? []) + items.map { "- " + $0 }).joined(separator: "\n")
+            }
+        }
+    }
+
+    /// The engine one-shot is stopped at this many seconds (the engine keeps its own 110 second deadline, spec 9.3).
+    public static let runnerTimeout: TimeInterval = 150
+
+    /// The language of the docs page to link: the answer's own (`docs_lang`), else the interface language.
+    public static func linkLang(answer: Answer, interface: String) -> String {
+        answer.docsLang.isEmpty ? (interface == "uk" ? "uk" : "en") : answer.docsLang
     }
 
     /// The engine did not run or printed no JSON line: not answered, so the support button shows.
@@ -44,10 +87,30 @@ public enum AskAbout {
 
     public static func parse(object o: [String: Any]) -> Answer {
         func s(_ k: String) -> String { (o[k] as? String) ?? "" }
+        func clean(_ v: Any?) -> String? {
+            guard let t = (v as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+            return t
+        }
         var a = Answer()
         a.answered = (o["answered"] as? Bool) ?? false
         a.source = (o["source"] as? String) == "ai" ? "ai" : "card"
         a.what = s("what"); a.how = s("how"); a.whereIs = s("where"); a.limits = s("limits")
+        a.type = s("type")
+        a.docsLang = (o["docs_lang"] as? String).map { $0 == "uk" ? "uk" : "en" } ?? ""
+        a.missing = ((o["missing"] as? [Any]) ?? []).compactMap(clean)
+        // blocks: an unknown kind and empty text are dropped; no blocks at all: built from the four parts
+        a.blocks = ((o["blocks"] as? [Any]) ?? []).compactMap { b -> Block? in
+            guard let m = b as? [String: Any], let kind = m["kind"] as? String else { return nil }
+            let title = clean(m["title"])
+            let items = ((m["items"] as? [Any]) ?? []).compactMap(clean)
+            switch kind {
+            case "p": return clean(m["text"]).map { .paragraph($0) }
+            case "steps": return items.isEmpty ? nil : .steps(title: title, items: items)
+            case "list": return items.isEmpty ? nil : .list(title: title, items: items)
+            default: return nil
+            }
+        }
+        if a.blocks.isEmpty { a.blocks = [a.what, a.how, a.whereIs, a.limits].compactMap(clean).map { .paragraph($0) } }
         a.settingIDs = ((o["setting_ids"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty }
         a.docs = ((o["docs"] as? [Any]) ?? []).compactMap { d -> DocLink? in
             guard let m = d as? [String: Any], let anchor = m["anchor"] as? String, !anchor.isEmpty else { return nil }
@@ -56,9 +119,52 @@ public enum AskAbout {
         a.gap = (o["gap"] as? Bool) ?? false
         if let t = o["topic"] as? String, !t.isEmpty { a.topic = t }
         if let h = o["qhash"] as? String, isHash(h) { a.qhash = h }
-        // an answer with nothing to show is not an answer
-        if a.answered && !a.hasText { a.answered = false }
+        // the verdict; none on an old line: derived from answered and gap
+        switch o["verdict"] as? String {
+        case "full"?: a.verdict = .full
+        case "partial"?: a.verdict = .partial
+        case "not_covered"?: a.verdict = .notCovered
+        case "offtopic"?: a.verdict = .offtopic
+        case nil: a.verdict = a.answered ? .full : (a.gap ? .notCovered : .unavailable)
+        default: a.verdict = .unavailable          // an unknown value
+        }
+        // the verdict and the content agree: an answer with nothing to show is unavailable, never an empty card
+        if (a.verdict == .full || a.verdict == .partial) && !a.hasText { a.verdict = .unavailable }
+        a.answered = a.verdict == .full || a.verdict == .partial
+        // no model judged the question (unavailable) or it is off-topic: never a docs gap
+        if a.verdict == .unavailable || a.verdict == .offtopic { a.gap = false }
         return a
+    }
+
+    /// Runs the engine process and returns what it printed on a zero exit; nil when it cannot start, exits non-zero, or
+    /// is still running after `timeout` seconds (then it is terminated, and killed after a short grace). A child that
+    /// inherited the pipe and keeps it open cannot hold the caller: after the timeout the output is not waited for.
+    public static func runEngine(_ p: Process, timeout: TimeInterval) -> Data? {
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let box = DataBox()
+        let read = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { box.set(out.fileHandleForReading.readDataToEndOfFile()); read.signal() }
+        let exited = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { p.waitUntilExit(); exited.signal() }
+        if exited.wait(timeout: .now() + timeout) == .timedOut {
+            if p.isRunning { p.terminate() }
+            let pid = p.processIdentifier
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if p.isRunning { kill(pid, SIGKILL) } }
+            return nil
+        }
+        // the process is gone; its output is complete once the pipe closes (a leftover child may hold it a little longer)
+        guard read.wait(timeout: .now() + 5) == .success, p.terminationStatus == 0 else { return nil }
+        return box.get()
+    }
+
+    private final class DataBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+        func set(_ d: Data) { lock.lock(); data = d; lock.unlock() }
+        func get() -> Data { lock.lock(); defer { lock.unlock() }; return data }
     }
 
     /// One turn of the conversation as the engine's `--history` file takes it.
