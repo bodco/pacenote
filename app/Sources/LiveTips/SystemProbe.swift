@@ -28,7 +28,10 @@ enum SystemProbe {
         }
         let deadline = Date().addingTimeInterval(timeout)
         while p.isRunning && Date() < deadline { usleep(50_000) }
-        if p.isRunning { p.terminate(); return Outcome() }
+        if p.isRunning {   // PB-216: still running at the deadline is waiting for macOS approval, never a success
+            p.terminate(); usleep(200_000); if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+            return Outcome(failure: SystemCheck.Probe(), note: HelperProbe.logNote(.stillRunning))
+        }
         guard p.terminationReason == .uncaughtSignal else { return Outcome() }
         // dyld names the needed macOS near the top, before a long "tried:" list: classify on up to 4 KB, log the last 600 bytes
         let all = String(decoding: err.fileHandleForReading.readDataToEndOfFile().prefix(4096), as: UTF8.self)

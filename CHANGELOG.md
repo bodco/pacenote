@@ -12,6 +12,11 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **The Screen Recording permission no longer loses your place.** The onboarding says before the button that macOS
   may quit and reopen Pacenote, opens on the same step afterwards, and opens Pacenote itself when macOS quits it
   without reopening. A Quit you choose from the Pacenote menu or the menu bar panel is never undone.
+- **A helper that hangs at start is reported, not taken as working.** The check before a call took an audio helper that
+  was still running after 4 seconds as healthy. A downloaded helper that macOS holds for approval does exactly that, so
+  a call could start and record nothing. Now only a helper that answers counts: the check stops it, the call does not
+  start, and the message says macOS security is waiting and to open System Settings > Privacy &
+  Security > Open Anyway.
 - **A restored recorder helper no longer waits for macOS approval.** When Pacenote puts a changed core file back from
   the downloaded app, the copy kept the download mark, and macOS can hold a marked helper that it has not approved, so a
   call could record nothing without an error. The mark is now removed from every restored file, as

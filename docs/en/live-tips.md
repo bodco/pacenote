@@ -4953,8 +4953,11 @@ address", `references/sweep.md`, `references/presentation.md`).
 16. **No audio, said aloud.** Before each call the app checks that the recorder's audio helper
    starts and reinstalls it once if macOS blocks it (after an update a binary overwritten in place
    is killed at launch). If the helper still fails during a call, the window shows a red "not
-   recording" card within 30 s and the menu says so: end the call and start again.
-   Since 0.32.0 the message names the cause and what to do for it: a helper built for a newer macOS (update macOS or install the build for your macOS; Setup again cannot help), a signature macOS refused (reinstall a fresh copy), a permission, or an unknown cause, each with Help > Copy diagnostics. The first onboarding screen runs the same check (macOS 14.4 or newer, Apple Silicon, a probe of the bundled helper) before any component installs.
+   recording" card within 30 s and the menu says so: end the call and start again. A helper that
+   does not answer within 4 s counts as failed too (macOS may hold a downloaded helper until you
+   approve it): the call does not start, and the message says to open System Settings > Privacy &
+   Security > Open Anyway.
+   Since 0.32.0 the message names the cause and what to do for it: a helper built for a newer macOS (update macOS or install the build for your macOS; Setup again cannot help), a signature macOS refused (reinstall a fresh copy), a permission, or an unknown cause, each with Help > Copy diagnostics. The first onboarding screen runs the same check (macOS 14.4 or newer, Apple Silicon, the minimum macOS of the bundled helper, read from the file without starting it) before any component installs.
 17. **Preparation by hand (0.5.4).** Start call shows "Preparation": the newest Cowork prep made
    for this call title (the file name or the title in the brief heading). "Use preparation" lists
    every prep of the project's live folder from the last 14 days, so a prep saved under another name

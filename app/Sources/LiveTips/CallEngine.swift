@@ -212,13 +212,40 @@ final class CallEngine {
             let logs = (appRoot as NSString).appendingPathComponent("logs/recorder.log")
             FileHandle.forAppending(path: logs)?.write("\n\(Date()) audio helper probe failed: \(s)\n".data(using: .utf8)!)
         }
-        // PB-205: one probe (SystemProbe) and the cause it names; the card says what to do for that cause.
+        // PB-205: the cause the card names comes from SystemCheck.classify of what macOS did to the helper.
+        // PB-216: only an exit with code 0 is healthy. A helper still running at the deadline waits for macOS approval
+        // (Gatekeeper, PB-214): it is killed and counted as a failure (HelperProbe.Failure.blockedBySecurity).
         var last: SystemCheck.Probe?
+        var lastFailure: HelperProbe.Failure?
         func probe() -> Bool {
-            let r = SystemProbe.probeHelper(at: bin)
-            last = r.failure
-            if r.failure != nil { note(r.note) }
-            return r.failure == nil
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: bin)
+            p.arguments = ["--help"]
+            p.standardOutput = FileHandle.nullDevice
+            let err = Pipe()
+            p.standardError = err
+            do { try p.run() } catch {
+                lastFailure = .notStarted; last = SystemCheck.Probe(startErrno: SystemProbe.errnoOf(error))
+                note("could not start: \(error.localizedDescription)"); return false
+            }
+            let deadline = Date().addingTimeInterval(HelperProbe.probeSeconds)
+            while p.isRunning && Date() < deadline { usleep(50_000) }
+            let running = p.isRunning
+            if running {
+                p.terminate(); usleep(200_000)
+                if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+            }
+            let signaled = !running && p.terminationReason == .uncaughtSignal
+            let o = HelperProbe.outcome(started: true, running: running, signaled: signaled,
+                                        status: running ? 0 : p.terminationStatus)
+            lastFailure = HelperProbe.failure(of: o)
+            if HelperProbe.isHealthy(o) { return true }
+            // dyld names the needed macOS near the top of stderr: classify on up to 4 KB, log the last 600 bytes
+            let all = running ? "" : String(decoding: err.fileHandleForReading.availableData.prefix(4096), as: UTF8.self)
+            if !running { last = signaled ? SystemCheck.Probe(signal: p.terminationStatus, stderr: all)
+                                          : SystemCheck.Probe(exitCode: p.terminationStatus, stderr: all) }
+            note(HelperProbe.logNote(o, stderrTail: String(decoding: Array(all.utf8.suffix(600)), as: UTF8.self)))
+            return false
         }
         if probe() { return nil }
         // a bundled helper that needs a newer macOS is the same file after a reinstall: copying the core again cannot
@@ -244,6 +271,9 @@ final class CallEngine {
             s.waitUntilExit()
         }
         if probe() { return nil }
+        // PB-216: a helper that did not answer is never taken as working (no silent empty recording); a hang gets its own text
+        if lastFailure == .blockedBySecurity { return L("eng.helperWaitingApproval") }
+        // PB-205: otherwise the card names the cause and its fix (falls back to L("eng.helperBlocked") for .other)
         cause = last.map { SystemCheck.classify($0) } ?? cause
         return SystemProbe.helperMessage(cause)
     }

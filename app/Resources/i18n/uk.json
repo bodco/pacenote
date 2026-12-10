@@ -846,6 +846,7 @@
  "eng.noCore": "Ядро запису не встановлено в {path}",
  "eng.badRequest": "Хибний запит",
  "eng.cantStart": "Не вдалося запустити запис: {err}",
+ "eng.helperWaitingApproval": "Аудіопомічник не відповів: безпека macOS тримає його, доки ви його не схвалите. Відкрийте System Settings > Privacy & Security > Open Anyway, схваліть заблокований елемент і почніть дзвінок знову.",
  "eng.prepLoaded": "Підготовка готова: завантажено в дзвінок",
  "eng.notionCreated": "Сторінку зустрічі створено в Notion",
  "eng.notionAdded": "Підсумок додано на сторінку зустрічі в Notion",
