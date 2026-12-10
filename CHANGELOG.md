@@ -17,6 +17,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   a call could start and record nothing. Now only a helper that answers counts: the check stops it, the call does not
   start, and the message says macOS security is waiting and to open System Settings > Privacy &
   Security > Open Anyway.
+- The Volya build opens in the Volya style. After the update, a Volya app on Roadbook or Broadsheet moves to Volya once; a style picked after that is kept (Settings > General > Appearance).
 - **A restored recorder helper no longer waits for macOS approval.** When Pacenote puts a changed core file back from
   the downloaded app, the copy kept the download mark, and macOS can hold a marked helper that it has not approved, so a
   call could record nothing without an error. The mark is now removed from every restored file, as

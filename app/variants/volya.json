@@ -3,7 +3,7 @@
   "id": "volya",
   "name": "Pacenote",
   "bundleID": "io.github.example.livetips",
-  "defaultStyle": "broadsheet",
+  "defaultStyle": "volya",
   "mark": {"shape": "route-p", "ink": "#1C1D21", "dot": "#0A6CFF", "tileTop": "#FFFFFF", "tileBottom": "#E6E8ED"},
   "urls": {
     "api": "https://pacenote-volya-api.bodco.pm",
@@ -18,5 +18,5 @@
   },
   "support": "",
   "entitlementKeys": {"pn-ent-volya-1": "p0I3P2qFxqh1-wzCFoGNP8vIiWxAKQtDfYlsi5e7RZA"},
-  "shared": ["name", "bundleID", "defaultStyle", "mark"]
+  "shared": ["name", "bundleID", "mark"]
 }

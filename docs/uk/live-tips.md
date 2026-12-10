@@ -2061,7 +2061,8 @@ End call? це панель, кнопки якої ніколи не черво�
 інша збірка може обрати свій стиль за замовчуванням (Roadbook, Broadsheet або Volya). Нова установка і конфіг без
 стилю починають зі стилю збірки, і саме біля нього в Settings > General > Appearance стоїть позначка "типовий". Один раз
 після оновлення до 0.28.0 конфіг на Roadbook переходить на стиль збірки, якщо це не Roadbook; стиль, обраний після
-цього (зокрема знову Roadbook), лишається. Mode (Same as the Mac, Light, Dark) не змінюється ніколи. Для розробників:
+цього (зокрема знову Roadbook), лишається. З 0.32.0 збірка Volya відкривається в стилі Volya: один раз після
+оновлення конфіг на Roadbook або Broadsheet переходить на Volya, а стиль, обраний після цього, лишається. Mode (Same as the Mac, Light, Dark) не змінюється ніколи. Для розробників:
 `buildtools/bundle.sh` записує `PNDefaultStyle` в Info.plist з `defaultStyle` варіанта збірки
 (`app/variants/<id>.json`, PB-23); змінна середовища `PACENOTE_DEFAULT_STYLE` (`roadbook`, `broadsheet` або `volya`)
 досі має перевагу. У `swift run` це Broadsheet.

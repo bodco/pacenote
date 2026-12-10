@@ -6838,6 +6838,21 @@ func appearanceStyleR1() {
         expect(AppConfig.resolvedStyle(stored: s, passDone: done, buildDefault: def) == want,
                "PB-152: style \(s ?? "none"), pass done \(done), build \(def) -> \(want)")
     }
+    // 0.32.0 (owner 10.12): the Volya build opens in the Volya style; once per config its old defaults move there,
+    // a style picked after that is kept, and no other build moves anything
+    typealias V = (String?, Bool, String, String)
+    let volya: [V] = [("roadbook", false, "volya", "volya"), ("broadsheet", false, "volya", "volya"),
+                      ("broadsheet", true, "volya", "broadsheet"), ("roadbook", true, "volya", "roadbook"),
+                      ("broadsheet", false, "broadsheet", "broadsheet"), ("roadbook", false, "roadbook", "roadbook"),
+                      (nil, false, "volya", "volya")]
+    for (s, done, def, want) in volya {
+        expect(AppConfig.resolvedStyle(stored: s, passDone: true, buildDefault: def, volyaPassDone: done) == want,
+               "0.32.0 Volya style: style \(s ?? "none"), Volya pass done \(done), build \(def) -> \(want)")
+    }
+    let fresh = AppConfig()
+    expect(fresh.appearanceStyleVolyaPass, "0.32.0: a fresh config has the Volya pass done")
+    let saved = (try? JSONEncoder().encode(fresh)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    expect(saved.contains("\"appearanceStyleVolyaPass\":true"), "0.32.0: the Volya pass flag is saved")
 }
 
 // MARK: 2026-11-18 (0.23.0): the update window on every launch, once per launch and version
