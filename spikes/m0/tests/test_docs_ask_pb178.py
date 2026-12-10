@@ -434,9 +434,18 @@ def test_answered_question_writes_no_gap(repo):
     assert not (repo / "support" / "help" / "docs-gaps.jsonl").exists()
 
 
-def test_question_text_is_not_in_the_cli_output_beyond_the_contract(repo):
+def test_question_text_is_not_in_the_cli_output_beyond_the_contract(repo, capsys, monkeypatch):
     r = ask(repo, "quantum banana recipe", None)
     assert "quantum" not in json.dumps({k: v for k, v in r.items() if k != "what"}).lower()
+    for k in ("LT_AI_ROUTE", "CLAUDE_API", "LT_AI_STATE"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(repo / "support"))
+    assert docs_ask.main(["--question", "quantum banana recipe", "--repo-root", str(repo)]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert {"cost_usd", "model"} <= set(out)                                      # PB-193 T7: the contract grows
+    assert "quantum" not in json.dumps({k: v for k, v in out.items() if k != "what"}).lower()
+    cost = repo / "support" / "help" / "ask-cost.jsonl"
+    assert not cost.exists() or "quantum" not in cost.read_text(encoding="utf-8").lower()
 
 
 def test_unwritable_support_folder_does_not_break_the_answer(repo, tmp_path):
@@ -528,9 +537,16 @@ def test_real_provider_cost_goes_into_the_ledger(repo, tmp_path, monkeypatch):
     ledger = tmp_path / "spend.json"
     monkeypatch.setenv("LT_LEDGER", str(ledger))
 
-    class Stub:         # not a FakeProvider: a real way
+    pick1 = {"type": "meaning", "language": "en", "question_standalone": "", "sections": ["s3"], "cards": ["c1"],
+             "offtopic_reply": ""}
+
+    class Stub:         # not a FakeProvider: a real way; step 1 and step 2 carry different tokens (PB-193 T7)
         def complete(self, **kw):
-            return SimpleNamespace(text=json.dumps(GOOD), error=None, model="claude-sonnet-5-5", input_tokens=2000,
-                                   output_tokens=300, cache_write_5m=0, cache_write_1h=0, cache_read=0)
+            one = "<map_data>" in kw["user"]
+            return SimpleNamespace(text=json.dumps(pick1 if one else GOOD), error=None, model="claude-sonnet-5-5",
+                                   input_tokens=3000 if one else 5000, output_tokens=200 if one else 800,
+                                   cache_write_5m=0, cache_write_1h=0, cache_read=0)
     r = ask(repo, "why is my transcript behind?", Stub())
-    assert r["source"] == "ai" and ledger.exists() and "0." in ledger.read_text(encoding="utf-8")
+    want = (3000 * 2.0 + 200 * 10.0 + 5000 * 2.0 + 800 * 10.0) / 1e6          # both calls billed once, Sonnet 5.5 prices
+    assert r["source"] == "ai"
+    assert sum(json.loads(ledger.read_text(encoding="utf-8")).values()) == pytest.approx(want, abs=1e-6)

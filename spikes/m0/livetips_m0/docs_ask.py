@@ -4,7 +4,7 @@
                                    [--model <alias or id>] [--config <sidecar-config.json>]
 
 Prints one JSON line {answered, source: "ai"|"card", what, how, where, limits, setting_ids, docs: [{anchor, title}],
-gap, topic, qhash}. The way and the model are the preparation's (AIRoute.env: LT_AI_ROUTE and friends; the Claude
+gap, topic, qhash, cost_usd, model}. The way and the model are the preparation's (AIRoute.env: LT_AI_ROUTE and friends; the Claude
 model from sidecar claude_models.prep via --config or --model).
 
 The flow (PB-193, spec docs/specs/PB-193-ask-reasons-over-docs.md): STEP 1, the model reads the docs map
@@ -36,6 +36,7 @@ import math
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import List, Optional
 
@@ -61,6 +62,10 @@ HISTORY_TURNS = 2          # previous exchanges sent to the model
 FOLLOW_UP_WORDS = 4        # a question with fewer content words than this is read together with the previous one
 FIELDS = ("what", "how", "where", "limits")
 GAPS_MAX_BYTES, GAPS_KEEP = 256 * 1024, 300       # the local docs-gaps file stays small
+COST_MAX_BYTES, COST_KEEP = 256 * 1024, 1000      # so does the local cost file (<support>/help/ask-cost.jsonl, spec 9.2)
+TOTAL_DEADLINE_S = 110.0   # spec 9.3: the whole question; a call or a retry starts only when MIN_CALL_S are left
+MIN_CALL_S = 15.0          # only the start of a call is gated; its own length is the provider's timeout (not capped here)
+_now = time.monotonic      # the clock of the deadline (tests replace it)
 
 SYSTEM = """You answer questions about how to use the Pacenote app (a call co-driver for the PM: a brief before a call, \
 quiet tips during it, notes after it). You are given tagged material: the user's question (question_data), the \
@@ -705,18 +710,60 @@ def ai_result(v: dict, language: str, repo_root) -> dict:
             "topic": v["topic"]}
 
 
-def _bill(c, model: str, provider) -> None:
-    """The cost into the monthly ledger like oneshot.ask_json (real providers only; tests pass a FakeProvider)."""
+def _bill(c, model: str, provider) -> Optional[float]:
+    """The cost into the monthly ledger like oneshot.ask_json (real providers only; tests pass a FakeProvider). Returns
+    the USD amount billed, or None when the call has no price (a fake, an account route, an unknown model)."""
     from .providers import FakeProvider
     if isinstance(provider, FakeProvider):
-        return
+        return None
     try:
         from .cost import BudgetGuard, cost_usd
         usd = cost_usd(getattr(c, "model", "") or model, c.input_tokens, c.cache_write_5m, c.cache_write_1h,
                        c.cache_read, c.output_tokens)
+        if usd is None:
+            return None
         if usd:
             BudgetGuard(os.environ.get("LT_LEDGER", "~/.livetips/spend.json"), 1e9, 1e9, 1e9).add(float(usd))
+        return float(usd)
     except Exception:  # noqa: BLE001
+        return None
+
+
+def new_meter() -> dict:
+    """What one question spent: calls that returned (every one is billed once), their tokens, the USD (None while no
+    call had a price), the start of the deadline and whether a call was skipped for lack of time."""
+    return {"steps": 0, "input_tokens": 0, "output_tokens": 0, "usd": None, "t0": _now(), "timed_out": False}
+
+
+def time_left(meter: Optional[dict]) -> float:
+    return float("inf") if meter is None else TOTAL_DEADLINE_S - (_now() - meter["t0"])
+
+
+def _append_bounded(path: Path, row: dict, max_bytes: int, keep: int) -> None:
+    """One JSON line appended; past `max_bytes` only the latest `keep` lines stay."""
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    if path.stat().st_size > max_bytes:
+        lines = path.read_text(encoding="utf-8").splitlines()[-keep:]
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+
+
+def record_cost(support_dir, meter: dict, model: str, qhash: str, res: Optional[dict]) -> None:
+    """One local line per question in <support>/help/ask-cost.jsonl (spec 9.2): no question text. Never raises."""
+    if not meter or not meter["steps"]:
+        return
+    try:
+        d = Path(support_dir).expanduser() / "help"
+        d.mkdir(parents=True, exist_ok=True)
+        res = res or {}
+        row = {"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "qhash": qhash, "model": model,
+               "steps": meter["steps"], "input_tokens": meter["input_tokens"], "output_tokens": meter["output_tokens"],
+               "usd": None if meter["usd"] is None else round(meter["usd"], 6), "verdict": res.get("verdict") or "",
+               "type": res.get("type") or ""}
+        _append_bounded(d / "ask-cost.jsonl", row, COST_MAX_BYTES, COST_KEEP)
+    except (OSError, ValueError):
         pass
 
 
@@ -753,14 +800,7 @@ def record_gap(support_dir, question: str, lang: str, qhash: str, topic: Optiona
         if kind:
             row["kind"] = kind
             row["missing"] = list(missing or [])
-        path = d / "docs-gaps.jsonl"
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
-        if path.stat().st_size > GAPS_MAX_BYTES:        # bounded: only the latest questions stay
-            lines = path.read_text(encoding="utf-8").splitlines()[-GAPS_KEEP:]
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            os.replace(tmp, path)
+        _append_bounded(d / "docs-gaps.jsonl", row, GAPS_MAX_BYTES, GAPS_KEEP)      # bounded: the latest questions
     except (OSError, ValueError):
         pass
 
@@ -787,11 +827,22 @@ def default_config() -> dict:
         return {}
 
 
-def _call(provider, model: str, system: str, user: str, max_tokens: int):
-    """One model call, billed; the parsed JSON object, or None on an error, an empty or an unparsable answer."""
+def _call(provider, model: str, system: str, user: str, max_tokens: int, meter: Optional[dict] = None):
+    """One model call, billed once and counted in `meter`; the parsed JSON object, or None on an error, an empty or
+    an unparsable answer, or when fewer than MIN_CALL_S of the total deadline are left (nothing is called then)."""
+    if time_left(meter) < MIN_CALL_S:
+        if meter is not None:
+            meter["timed_out"] = True
+        return None
     try:
         c = provider.complete(model=model, system=[{"text": system}], user=user, max_tokens=max_tokens, cache_ttl=None)
-        _bill(c, model, provider)
+        usd = _bill(c, model, provider)
+        if meter is not None:
+            meter["steps"] += 1
+            meter["input_tokens"] += int(getattr(c, "input_tokens", 0) or 0)
+            meter["output_tokens"] += int(getattr(c, "output_tokens", 0) or 0)
+            if usd is not None:
+                meter["usd"] = (meter["usd"] or 0.0) + usd
         if getattr(c, "error", None):
             return None
         from .engine import first_json
@@ -806,12 +857,13 @@ STEP1_RETRY = ("Your previous reply held no id that exists in map_data. Reply wi
 
 
 def _step1(provider, model: str, question: str, turns: List[dict], dmap, retry: bool = False,
-           hint: str = "") -> Optional[dict]:
+           hint: str = "", meter: Optional[dict] = None) -> Optional[dict]:
     """Step 1: the model reads the map and picks. The validated pick (possibly with no id), or None when the call
     failed (an error, a timeout, an exception). `retry` adds the stricter line (spec 4.4); `hint` is the optional
     bge-m3 ranking (spec 8), data the model may ignore."""
     system = STEP1_SYSTEM + ("\n\n" + STEP1_RETRY if retry else "")
-    obj = _call(provider, model, system, build_step1_prompt(question, turns, dmap.text, hint), 700)
+    obj = _call(provider, model, system, build_step1_prompt(question, turns, dmap.text, hint), 700,
+                meter)
     return None if obj is None else validate_step1(obj, dmap, bool(turns))
 
 
@@ -834,7 +886,24 @@ def default_material(dmap, repo_root=REPO_ROOT) -> dict:
 
 def ask(question: str, lang: str = "en", history=None, repo_root=REPO_ROOT, provider=None, model: str = DEFAULT_MODEL,
         support_dir=None, debug: Optional[dict] = None, semantic=None) -> dict:
-    """One answer. `debug`, when given, receives the local-only trace: `material` (step1 | retry | fallback | recheck |
+    """One answer (see `_ask`). Adds the cost bookkeeping of spec 9.2: every model call is billed once, the question's
+    total goes to `debug["cost"]` ({steps, input_tokens, output_tokens, usd}; usd None when no call had a price) and one
+    line to <support>/help/ask-cost.jsonl (no question text). The output keeps its contract: the CLI adds `cost_usd`."""
+    dbg = debug if debug is not None else {}
+    meter = new_meter()
+    res = None
+    try:
+        res = _ask(question, lang, history, repo_root, provider, model, support_dir, dbg, semantic, meter)
+        return res
+    finally:                                                # a question that raised after a billed call is still logged
+        dbg["cost"] = {k: meter[k] for k in ("steps", "input_tokens", "output_tokens", "usd")}
+        record_cost(support_dir if support_dir is not None else support_dir_default(), meter, model,
+                    (res or {}).get("qhash") or question_hash(_norm_question((question or "").strip())), res)
+
+
+def _ask(question: str, lang: str, history, repo_root, provider, model: str, support_dir, debug: Optional[dict],
+         semantic, meter: dict) -> dict:
+    """The answer itself. `debug`, when given, receives the local-only trace: `material` (step1 | retry | fallback | recheck |
     default: who chose the material), `expanded` and `semantic` (hint | absent | off); it never reaches the output.
     `semantic`: None (off, the default), True (the local bge-m3 server, spec 8) or a ready-made `docs_semantic.Semantic`;
     it only ever ranks and never gates (hint, fallback picker, parts of a heading, off-topic recheck, no-AI card)."""
@@ -917,7 +986,7 @@ def ask(question: str, lang: str = "en", history=None, repo_root=REPO_ROOT, prov
         dbg["semantic"] = "hint"
     mat, origin, off = None, "", None
     for attempt in (0, 1):                                  # step 1, and one retry when it answered with no valid id
-        got = _step1(provider, model, question, turns, dmap, retry=bool(attempt), hint=hint)
+        got = _step1(provider, model, question, turns, dmap, retry=bool(attempt), hint=hint, meter=meter)
         if got is None:                                     # an error or a timeout: straight to the picker
             break
         s1 = got
@@ -953,13 +1022,13 @@ def ask(question: str, lang: str = "en", history=None, repo_root=REPO_ROOT, prov
     declared1 = (s1 or {}).get("language") or ""
     language = declared1 or lang
     user = build_prompt(question, turns, mat, standalone)
-    obj = _call(provider, model, SYSTEM.replace("{lang}", language), user, STEP2_MAX_TOKENS)
+    obj = _call(provider, model, SYSTEM.replace("{lang}", language), user, STEP2_MAX_TOKENS, meter)
     v = validate_answer(obj, mat, s1) if obj is not None else None
     if v is not None and v["verdict"] in ("full", "partial"):
         spoken = v["declared"] or declared1                    # the check runs on a language the model declared
         if spoken and not language_ok(spoken, v["blocks"]):    # one retry with a stricter line, then keep it as is
             again = _call(provider, model, SYSTEM.replace("{lang}", language) + "\n\n"
-                          + STEP2_LANG_RETRY.replace("{lang}", spoken), user, STEP2_MAX_TOKENS)
+                          + STEP2_LANG_RETRY.replace("{lang}", spoken), user, STEP2_MAX_TOKENS, meter)
             v2 = validate_answer(again, mat, s1) if again is not None else None
             if v2 is not None and v2["verdict"] in ("full", "partial") and language_ok(spoken, v2["blocks"]):
                 v = v2
@@ -980,7 +1049,7 @@ def ask(question: str, lang: str = "en", history=None, repo_root=REPO_ROOT, prov
                 res["gap"] = False
             kind, missing = v["verdict"], v["missing"]
     else:                                   # step 2 failed: the card the question matches, else unavailable, no gap
-        res = card_fallback("error")
+        res = card_fallback("timeout" if meter["timed_out"] else "error")
     res["qhash"] = qhash
     if res["gap"]:
         record_gap(support_dir if support_dir is not None else support_dir_default(), question, lang, qhash,
@@ -1018,12 +1087,15 @@ def main(argv=None) -> int:
     except Exception:  # noqa: BLE001
         provider = None
     model = pick_model(os.environ.get("LT_AI_ROUTE", ""), cfg, a.model)
+    dbg: dict = {}
     try:
-        out = ask(a.question, a.lang, history, a.repo_root, provider, model, semantic=True)
+        out = ask(a.question, a.lang, history, a.repo_root, provider, model, semantic=True, debug=dbg)
     except Exception:  # noqa: BLE001
         out = {"answered": False, "source": "card", "what": "", "how": "", "where": "", "limits": "",
                "setting_ids": [], "docs": [], "gap": False, "topic": None,
                "qhash": question_hash(_norm_question(a.question))}
+    usd = (dbg.get("cost") or {}).get("usd")                # spec 9.2: the sum of every call of this question
+    out = dict(out, cost_usd=round(float(usd or 0.0), 6), model=model)
     print(json.dumps(out, ensure_ascii=False))
     return 0
 
