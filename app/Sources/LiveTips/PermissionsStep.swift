@@ -41,7 +41,7 @@ struct PermissionsStep: View {
         case .microphone: m.askMic()
         case .systemAudio: m.askSystemAudio()
         case .screen:
-            ScreenGrantFlow.request()      // PB-206: says that macOS may quit and reopen the app, saves the wait
+            ScreenGrantFlow.request()      // PB-206: arms the relaunch safety net; the caption above the button is the warning
             m.refreshPermissions()
         case .calendars: cal.connect()
         }
@@ -98,11 +98,11 @@ struct PermissionsStep: View {
                 }
                 // PB-206 (A5): said on the step itself, before the person presses the button
                 if k == .screen, state(k) != .granted {
-                    Text(L("onboarding.permissions.screenRelaunch")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                    Text(L("onboarding.permissions.screenRelaunch", ["app": L("app.name")])).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                         .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
                 }
                 if k == .screen, ScreenGrantFlow.reopened {
-                    Label(L("onboarding.permissions.reopened"), systemImage: "arrow.clockwise").font(PN.Font.caption).foregroundStyle(PN.C.turn)
+                    Label(L("onboarding.permissions.reopened", ["app": L("app.name")]), systemImage: "arrow.clockwise").font(PN.Font.caption).foregroundStyle(PN.C.turn)
                         .padding(.horizontal, 12)
                 }
             }

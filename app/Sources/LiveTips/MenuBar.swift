@@ -436,7 +436,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: L("menubar.home"), action: #selector(openHome), keyEquivalent: "0").target = self
         appMenu.addItem(withTitle: L("menubar.startCall"), action: #selector(startCall), keyEquivalent: "n").target = self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: L("menubar.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        // PB-206 QA F1: the person's own Quit clears the Screen Recording relaunch marker first
+        appMenu.addItem(withTitle: L("menubar.quit"), action: #selector(quitByPerson), keyEquivalent: "q").target = self
         appItem.submenu = appMenu
         let editItem = NSMenuItem()
         main.addItem(editItem)
@@ -772,6 +773,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateLater
     }
+    @objc func quitByPerson() { MainActor.assumeIsolated { ScreenGrantFlow.disarm(); NSApp.terminate(nil) } }
     @objc func requestMic() { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
 
     @objc func showTips() { showTips(status: nil) }

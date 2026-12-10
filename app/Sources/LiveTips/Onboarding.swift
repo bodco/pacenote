@@ -599,13 +599,18 @@ struct OnboardingCallsStep: View {
                     PNSegmented(selection: record, options: [("off", L("onb.calls.rec.off")), ("sound", L("onb.calls.rec.sound")), ("screen", L("onb.calls.rec.screen"))])
                 }
                 if record.wrappedValue == "screen" && !screenOK {
-                    HStack {
-                        Text(L("onb.calls.rec.needsScreen")).font(PN.Font.caption).foregroundStyle(PN.C.onMe)
-                        Spacer()
-                        Button(L("onboarding.permissions.screenButton")) {
-                            ScreenGrantFlow.request()      // PB-206: the same warning and relaunch safety net
-                            screenOK = ScreenPermission.granted()
-                        }.buttonStyle(.pnTertiary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(L("onb.calls.rec.needsScreen")).font(PN.Font.caption).foregroundStyle(PN.C.onMe)
+                            Spacer()
+                            Button(L("onboarding.permissions.screenButton")) {
+                                ScreenGrantFlow.request()      // PB-206: the relaunch safety net; the warning is the caption below
+                                screenOK = ScreenPermission.granted()
+                            }.buttonStyle(.pnTertiary)
+                        }
+                        // PB-206 design r1: the same caption as on the permissions step, before the person presses the button
+                        Text(L("onboarding.permissions.screenRelaunch", ["app": L("app.name")])).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.bottom, 8)
                 }

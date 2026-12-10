@@ -80,7 +80,17 @@ func appLocationPB206() {
     expect(onb.components(separatedBy: "ScreenGrantFlow.request()").count == 2 && perm.contains("ScreenGrantFlow.request()")
            && !onb.contains("if !ScreenPermission.request() { ScreenPermission.openSettings() }")
            && !perm.contains("if !ScreenPermission.request() { ScreenPermission.openSettings() }"),
-           "PB-206: both onboarding buttons that ask for Screen Recording go through the warning")
+           "PB-206: both onboarding buttons that ask for Screen Recording go through the relaunch safety net")
+    // design r1: no NSAlert in the new UI; the warning is the caption next to both Screen Recording buttons
+    expect(!move.contains("NSAlert()") && !src("Sources/LiveTips/ScreenGrantFlow.swift").contains("NSAlert()") && move.contains("MovePrompt.run("),
+           "PB-206 design r1: the move questions and the Screen Recording warning are Pacenote's own UI, never an NSAlert")
+    expect(onb.contains("onboarding.permissions.screenRelaunch"), "PB-206 design r1: the Your calls step shows the same caption next to its button")
+    // QA F1: the person's own Quit clears the marker, so the relauncher does not bring the app back
+    expect(menu.contains("ScreenGrantFlow.disarm()") && menu.contains("#selector(quitByPerson)")
+           && src("Sources/LiveTips/MenuBarPanel.swift").contains("ScreenGrantFlow.quitByPerson()"),
+           "PB-206 QA F1: Quit from the app menu and the menu bar panel disarms the relauncher first")
+    // QA F2: every placeholder of move.failed.body is passed
+    expect(move.contains("L(\"move.failed.body\", [\"why\": why, \"app\": appName])"), "PB-206 QA F2: the failure text gets both {why} and {app}")
     expect(perm.contains("onboarding.permissions.screenRelaunch") && perm.contains("ScreenGrantFlow.reopened"),
            "PB-206: the permissions step says that macOS may reopen the app, and that it reopened")
     expect(perm.contains("if k == .screen, state(k) != .granted { ScreenGrantFlow.arm() }"),
@@ -89,7 +99,7 @@ func appLocationPB206() {
     expect(src("Sources/LiveTips/UpdateService.swift").contains("SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: self)"),
            "PB-206: the updater uses the running bundle (default host), so a moved copy updates itself")
     // i18n: the new keys exist in both languages
-    for key in ["move.title", "move.body", "move.move", "move.notNow", "move.exists.body", "move.failed.body", "screenGrant.title", "screenGrant.body",
+    for key in ["move.title", "move.body", "move.move", "move.notNow", "move.exists.body", "move.failed.body", "move.failed.generic",
                 "onboarding.permissions.screenRelaunch", "onboarding.permissions.reopened"] {
         expect(src("Resources/i18n/en.json").contains("\"\(key)\"") && src("Resources/i18n/uk.json").contains("\"\(key)\""), "PB-206: i18n key \(key) in en and uk")
     }

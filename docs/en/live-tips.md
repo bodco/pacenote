@@ -1268,7 +1268,8 @@ What it does:
 - **Screen recording permission and the restart.** After you allow Screen & System Audio Recording, macOS may quit and
   reopen Pacenote. The onboarding says so before the button (on the permissions step and on Your calls), keeps the
   step it is on, and opens on it again. If macOS quits Pacenote and does not reopen it, Pacenote opens itself a few
-  seconds later (once, within five minutes of the button). The app log (`app.log`, lines `screen grant:`) shows it.
+  seconds later (once, within five minutes of the button). Quit from the Pacenote menu or the menu bar panel turns
+  this off, so a quit you chose yourself stays a quit. The app log (`app.log`, lines `screen grant:`) shows it.
 - Python 3.10 or newer. The **Setup** window checks it and installs the rest (Python modules,
   the speech model, the local AI model; about 2.5 GB in total) with a tick next to each step.
   Nothing needs an administrator password.

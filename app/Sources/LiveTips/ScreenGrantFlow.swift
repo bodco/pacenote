@@ -3,7 +3,7 @@ import LiveTipsCore
 
 /// PB-206 (0.32.0 S3, A5): the Screen & System Audio Recording switch makes macOS offer "Quit & Reopen" and sometimes
 /// quit the app without reopening it. Before the prompt the app says so, writes a marker file (the time) and starts a
-/// detached shell that outlives it; at the next launch the marker is read once (resume on the permissions step) and
+/// detached shell that outlives it (the warning is the caption next to the button on the step, no NSAlert); at the next launch the marker is read once (resume on the permissions step) and
 /// removed. If the app quit and nobody reopened it, the shell opens it a few seconds later (only while the marker is
 /// still there). The onboarding step itself is saved by OnboardingModel.step (stepKey), as before.
 @MainActor
@@ -15,15 +15,10 @@ enum ScreenGrantFlow {
 
     static var markerURL: URL { AppPaths.support.appendingPathComponent(".screen-grant-pending") }
 
-    /// The click on "Allow screen recording": the warning first, then the marker and the macOS prompt.
+    /// The click on "Allow screen recording": the marker, then the macOS prompt. The step has already said, next to the
+    /// button, that macOS may quit and reopen the app (design r1: no second warning).
     static func request() {
         guard !ScreenPermission.granted() else { return }
-        let a = NSAlert()
-        a.messageText = L("screenGrant.title", ["app": appName])
-        a.informativeText = L("screenGrant.body", ["app": appName])
-        a.addButton(withTitle: L("common.continue"))
-        a.addButton(withTitle: L("common.cancel"))
-        guard a.runModal() == .alertFirstButtonReturn else { return }
         arm()
         if !ScreenPermission.request() { ScreenPermission.openSettings() }
     }
@@ -46,6 +41,13 @@ enum ScreenGrantFlow {
         armed = false
         try? FileManager.default.removeItem(at: markerURL)     // our own marker file
         AppLog.app("screen grant: marker cleared")
+    }
+
+    /// The person chose Quit (the app menu, the menu bar panel): that quit is theirs, so the relauncher must not bring the
+    /// app back. macOS's own Quit & Reopen does not come through these items and keeps the marker.
+    static func quitByPerson() {
+        disarm()
+        NSApp.terminate(nil)
     }
 
     /// At launch: was the last exit during a permission prompt? Reads the marker once and removes it.
@@ -76,5 +78,4 @@ enum ScreenGrantFlow {
         do { try p.run() } catch { AppLog.app("screen grant: relauncher did not start (\(error.localizedDescription))"); watcherStartedAt = nil }
     }
 
-    private static var appName: String { (Bundle.main.infoDictionary?["CFBundleName"] as? String) ?? "Pacenote" }
 }

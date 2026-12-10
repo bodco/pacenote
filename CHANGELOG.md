@@ -11,7 +11,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   nothing is deleted (an older copy in Applications goes to the Trash, after a question).
 - **The Screen Recording permission no longer loses your place.** The onboarding says before the button that macOS
   may quit and reopen Pacenote, opens on the same step afterwards, and opens Pacenote itself when macOS quits it
-  without reopening.
+  without reopening. A Quit you choose from the Pacenote menu or the menu bar panel is never undone.
+- **A restored recorder helper no longer waits for macOS approval.** When Pacenote puts a changed core file back from
+  the downloaded app, the copy kept the download mark, and macOS can hold a marked helper that it has not approved, so a
+  call could record nothing without an error. The mark is now removed from every restored file, as
+  setup already does.
 - **The projects folder is made by itself.** The onboarding folder step only used `~/work` when it already existed,
   so a Mac without it had no work folder at all (and onboarding that reopened on this step never ran the default), and the sample project quietly was not made. Now an
   empty setting becomes `~/work` when that exists, otherwise a new `~/Pacenote Projects` in the home folder; a folder
