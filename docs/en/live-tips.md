@@ -4483,6 +4483,13 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   again. While the app is in Google's Testing status, Google ends the access after 7 days: the account then shows
   "Google access expired: sign in again" with a **Sign in again** button (Settings > Integrations > Google) that renews it.
   Renewing asks Google only for what that account already allowed, so a calendar-only account stays read only.
+- **Pages as destinations, a fresh list (PB-218, PB-219, 0.32.0).** The database pickers (Settings > Integrations >
+  Notion: Meetings, Tasks, Risks, Decisions) also list pages that are not databases: pick one and Pacenote makes the
+  table inside it (the same layout as Connect with Notion) and uses it. With no database shared, the list says that
+  Pacenote writes into a Notion table and offers your pages for it. After Connect with Notion a shared page is offered
+  too. The list reloads each time a picker or the Notion settings open, and has a Refresh button. Pacenote only sees
+  what Notion shared with it: a page that is not shared cannot appear by itself, and **Choose pages in Notion**
+  reopens the Notion connect page to add pages (your chosen databases stay).
 
 ### 14.1z15 Integration problems on Home, the Platform health badge (PB-13, beta)
 
@@ -5065,12 +5072,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    and Project properties; "Create Meetings here" on a page creates the database. Any database works: the
    title, date and summary properties are found by type, missing ones are skipped. Since 0.8.7 all projects
    write to the one Meetings database chosen in Settings; a project config's `meetings_db` is used only when
-   none is chosen. Since 0.32 the database pickers (Settings > Integrations > Notion) also list pages that are not
-   databases: pick one and Pacenote makes the table inside it (the same layout as Connect with Notion) and uses it.
-   With no database shared, the list says that Pacenote writes into a Notion table and offers your pages for it.
-   After Connect with Notion a shared page is offered too. The list reloads each time a picker or the Notion settings open, and has a Refresh button. Pacenote only sees
-   what Notion shared with it: a page that is not shared cannot appear by itself, and Choose pages in Notion
-   reopens the Notion connect page to add pages (your chosen databases stay).
+   none is chosen. Since 0.32 a page can hold a new table too (see 14.1z14, Pages as destinations).
 43. **Active projects.** A tick next to each project (in the welcome tour and in Settings > Projects): only
    active projects are offered in Start call. ⋯ next to a workspace removes it from Live Tips; nothing on
    disk changes.
