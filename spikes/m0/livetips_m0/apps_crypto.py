@@ -9,7 +9,7 @@ vectors (Fixtures/pb162_crypto_vectors.json).
   `cryptography` takes none. A message re-addressed to another token, executor or purpose does not open.
 - Token split: HKDF-SHA256 of the 32-byte token secret, empty salt, two labels: the server bearer and the request key.
 - Proof: HMAC-SHA256 with the request key over the length-prefixed fields and SHA-256 of the rest of the body (bytes;
-  its canonical encoding is set in T13).
+  its canonical encoding is apps_seal.body_rest, T13).
 - Ed25519 signing of the routes answer (6.1).
 
 Library: `cryptography` 47.0.0 or later (its HPKE module first appears in 47.0.0). Imported inside the functions, so the
