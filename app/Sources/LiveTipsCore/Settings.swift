@@ -345,6 +345,9 @@ public struct AppConfig: Codable, Equatable {
     public var appearanceStyle = AppConfig.buildDefaultStyle
     /// PB-152 (0.28.0): the one-time move from Roadbook to the build default ran on this config (an older config has no key).
     public var appearanceStyleBuildPass = true
+    /// 0.32.0 (owner 10.12): the one-time move of the Volya build from its old defaults (Roadbook, then Broadsheet) to the
+    /// Volya style ran on this config. Only a build whose default is Volya moves anything.
+    public var appearanceStyleVolyaPass = true
     /// PB-152: the styles a build may default to (bundle.sh PACENOTE_DEFAULT_STYLE).
     public static let buildStyles = ["roadbook", "broadsheet", "volya"]
     /// PB-152: the Info.plist value read as a default style; missing or unknown (swift run, CoreChecks) is Broadsheet.
@@ -356,9 +359,11 @@ public struct AppConfig: Codable, Equatable {
     public static let buildDefaultStyle = defaultStyle(plist: Bundle.main.object(forInfoDictionaryKey: "PNDefaultStyle"))
     /// PB-152: the style a decoded config ends on. nil (no key) and "classic" take the build default; once per config
     /// (passDone false) Roadbook moves to the build default when that is not Roadbook. Any other value is kept as is.
-    public static func resolvedStyle(stored: String?, passDone: Bool, buildDefault: String) -> String {
+    public static func resolvedStyle(stored: String?, passDone: Bool, buildDefault: String, volyaPassDone: Bool = true) -> String {
         guard let s = stored, s != "classic" else { return buildDefault }
         if !passDone && s == "roadbook" { return buildDefault }
+        // 0.32.0 (owner 10.12): the Volya build opens in the Volya style; once per config its old defaults move there
+        if !volyaPassDone && buildDefault == "volya" && (s == "roadbook" || s == "broadsheet") { return buildDefault }
         return s
     }
     public var floatingCallControls = true
@@ -489,8 +494,10 @@ public struct AppConfig: Codable, Equatable {
         // picked after that is kept. The mode (appearance) is never touched.
         appearanceStyle = AppConfig.resolvedStyle(stored: try? c.decode(String.self, forKey: .appearanceStyle),
                                                   passDone: (try? c.decode(Bool.self, forKey: .appearanceStyleBuildPass)) == true,
-                                                  buildDefault: d.appearanceStyle)
+                                                  buildDefault: d.appearanceStyle,
+                                                  volyaPassDone: (try? c.decode(Bool.self, forKey: .appearanceStyleVolyaPass)) == true)
         appearanceStyleBuildPass = true
+        appearanceStyleVolyaPass = true
         floatingCallControls = (try? c.decode(Bool.self, forKey: .floatingCallControls)) ?? d.floatingCallControls
         tipsWindowMode = (try? c.decode(String.self, forKey: .tipsWindowMode)) ?? d.tipsWindowMode
         if !AppConfig.tipsWindowModes.contains(tipsWindowMode) { tipsWindowMode = d.tipsWindowMode }

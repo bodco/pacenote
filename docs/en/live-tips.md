@@ -2028,7 +2028,8 @@ steps. Roadbook and Broadsheet look as before.
 build may pick its own default style (Roadbook, Broadsheet or Volya). A fresh install and a config without a style start
 on the build's style, and that card carries the default tag in Settings > General > Appearance. Once, after the update to
 0.28.0, a config on Roadbook moves to the build's style when that is not Roadbook; a style picked after that (Roadbook
-again too) is kept. The Mode (Same as the Mac, Light, Dark) never changes. For developers: `buildtools/bundle.sh` writes
+again too) is kept. Since 0.32.0 the Volya build opens in the Volya style: once, after the update, a config on Roadbook
+or Broadsheet moves to Volya, and a style picked after that is kept. The Mode (Same as the Mac, Light, Dark) never changes. For developers: `buildtools/bundle.sh` writes
 `PNDefaultStyle` into Info.plist from the build variant's `defaultStyle` (`app/variants/<id>.json`, PB-23); the
 `PACENOTE_DEFAULT_STYLE` environment variable (`roadbook`, `broadsheet` or `volya`) still overrides it. In `swift run`
 it is Broadsheet.
