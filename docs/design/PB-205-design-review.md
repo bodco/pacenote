@@ -32,4 +32,11 @@ Onboarding welcome screen, light and dark, EN and UK:
 
 Any new baseline diff on the onboarding welcome screen is expected; if it matches the list above it is an approve-baseline proposal for Bohdan (Questions for client). Any other diff becomes a Bug task.
 
+## Round 2 re-check (after fix round 2)
+- Still no PNG for PB-205 in `private/team/shots/`; nothing visually verified, not a blocker (L37).
+- UI code unchanged since the first review: `SystemCheckView` uses the amber "not ready" colour, `.pnTertiary` button, no NSAlert (`NoticeCenter` posts `diag.copied`), no red.
+- The UK menu name is confirmed: `menu.help` = "Довідка", so the path "Довідка > Скопіювати діагностику" in the texts is correct (the open item in the first review is closed).
+- EN and UK keys `diag.copy`, `diag.copied`, `sys.*` exist in both files; no em dash; no personal names.
+- The PB-209 removals visible in `git diff main` are only because `main` moved ahead; `git diff main...HEAD` has no PB-209 files. Not part of this change.
+
 Verdict: PASS
