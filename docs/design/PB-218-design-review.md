@@ -21,6 +21,14 @@ pre-release pass, owner rule L37). Checked: SwiftUI diff, i18n EN/UK, owner UI r
 - Picking a page writes into the user's Notion (creates a table). The section header "Pages: pick one to make a table
   in it" and the row tooltip say so before the click, and the result is stated after it. Acceptable.
 
+### Re-check after the later commits (Tasks picker, choice text)
+
+- Settings > Notion Tasks now uses the same page-aware pop-up as the meetings database (`.pnSecondary` square button,
+  spinner beside it, result line below in text3). Consistent with the meetings picker. OK.
+- `NotionSeesLine` gained the "not shared" note under the Check button; the Check button there has no explicit style
+  (old code, not from this task). Non-blocking.
+- Choice text no longer names an outside product; no em dash in the added lines. OK.
+
 ### Non-blocking notes (follow-ups, not blockers)
 
 - `ntset.noDbMatch` (UK) still contains the English "Find again" (old text, not from this task).
