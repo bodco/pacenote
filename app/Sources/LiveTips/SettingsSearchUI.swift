@@ -281,17 +281,23 @@ struct ProjectSettingsPage: View {
                         }
                         .settingsAnchor("pr.index")
                         // 0.12.0 (B8b): off by default; only with a Pacenote account (Settings > Account)
-                        Toggle(isOn: model.projectBinding(slug, \.serverSync, false)) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L("set.syncToServer"))
-                                if !account.signedIn && !p.serverSync {
-                                    Text(L("proj.syncNeedsAccount", ["account": L("settings.tab.account")]))
-                                        .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                        if CallSync.offersSyncChoices(CallSyncService.shared.mode(of: p)) {
+                            Toggle(isOn: model.projectBinding(slug, \.serverSync, false)) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L("set.syncToServer"))
+                                    if !account.signedIn && !p.serverSync {
+                                        Text(L("proj.syncNeedsAccount", ["account": L("settings.tab.account")]))
+                                            .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                                    }
                                 }
                             }
+                            .disabled(!account.signedIn && !p.serverSync)
+                            .settingsAnchor("pr.sync")
+                        } else {
+                            // PB-122 app-T6: M2 and M3 keep every call where the PM chose; no Sync toggle
+                            Text(L("sync.mode.always")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                                .settingsAnchor("pr.sync")
                         }
-                        .disabled(!account.signedIn && !p.serverSync)
-                        .settingsAnchor("pr.sync")
                     } header: { Text(L("proj.leaves")) }
                     Section {
                         HStack {

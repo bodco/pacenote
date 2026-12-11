@@ -2934,11 +2934,12 @@ func verbatimPB102() {
             expect(m.blocks[1].verbatim?.text == text && m.blocks[1].verbatim?.sha256 == "abc", "verbatim: a save patch keeps the copy")
         } else { expect(false, "verbatim: patch") }
     } else { expect(false, "verbatim: encode") }
-    // call sync: a Verbatim block is not sent at all (no copy, pasted text, file path, not even the block); others go
+    // call sync (SX3 answer 2d): the Postgres sheet copy leaves the Verbatim block out (no copy, pasted text, file path,
+    // not even the block); the block goes only in the owner-only `sheet_md` object. Others go
     let synced = String(data: CallSync.json(CallSync.sheetBody(Data(json.utf8)) ?? [:]), encoding: .utf8) ?? ""
     expect(synced.contains("b-my_focus") && !synced.contains("Demo script") && !synced.contains("Exports run")
            && !synced.contains("PASTED-SECRET-7731") && !synced.contains("demo-script.md") && !synced.contains("\"verbatim\""),
-           "verbatim: the block stays on this Mac")
+           "verbatim: the Postgres sheet copy leaves the block out (it goes only in sheet_md)")
     let md = SheetExport.markdown(s)
     expect(md.contains("## Demo script\n\n## 2. Export\r\n\r\nExports run **every** night.\r\n- CSV  and PDF\n\n") && md.contains("> Not copied: file not found: gone.md")
            && !md.contains("## Broken\n\n- Not found") && !md.contains("## Demo script\n\n- Not found"), "verbatim: Markdown export holds the copy as it is")
