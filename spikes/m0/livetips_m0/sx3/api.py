@@ -1,0 +1,280 @@
+"""PB-122 engine-T5 (SX3): the client side of the object routes (contract 3, 4, 5).
+
+What lives here: one small HTTP seam (`Transport`), the problem body of the contract mapped to exceptions, and the
+calls the transfer needs (`init`, `confirm`, `get_object`, `download_info`, the presigned PUT and GET). Retrying and
+the decision what a state means for a file belong to `transfer.py`; this module only says what the server answered.
+
+Security rules kept here:
+- The session token goes only to the API base. A presigned storage URL gets no `Authorization` header and no
+  Pacenote header (the signature is the credential there).
+- No redirect is followed, so a token can never be forwarded to another host.
+- Exceptions and reprs never carry a request body, a URL with a signature, the object key or the token.
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import BinaryIO, Callable, Dict, NamedTuple, Optional, Tuple, Union
+
+_ERROR_BODY_CAP = 64 * 1024
+_COPY_STEP = 1 << 20
+
+
+class Response(NamedTuple):
+    status: int
+    headers: Dict[str, str]     # keys lower-cased
+    body: bytes                 # empty when the body went to a sink
+
+
+class NetworkError(Exception):
+    """The request did not get an answer (no route, reset, timeout). Never carries the URL."""
+
+
+class Transport:
+    """The seam every request goes through. Tests pass a fake that serves the contract in memory."""
+
+    def request(self, method: str, url: str, headers: Optional[Dict[str, str]] = None,
+                body: Union[bytes, BinaryIO, None] = None, sink: Optional[BinaryIO] = None,
+                timeout: float = 60.0) -> Response:
+        """Send one request. `body` is bytes or a binary file (then `Content-Length` is in `headers`). On a 2xx answer
+        with a `sink`, the body is written to the sink and `Response.body` is empty. Raises NetworkError."""
+        raise NotImplementedError
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):   # noqa: D401 - urllib hook
+        return None
+
+
+class UrllibTransport(Transport):
+    """Standard-library transport. Redirects are never followed."""
+
+    def __init__(self) -> None:
+        self._opener = urllib.request.build_opener(_NoRedirect)
+
+    def request(self, method, url, headers=None, body=None, sink=None, timeout=60.0) -> Response:
+        req = urllib.request.Request(url, data=body, method=method, headers=dict(headers or {}))
+        try:
+            with self._opener.open(req, timeout=timeout) as r:
+                status, head = r.status, {k.lower(): v for k, v in r.headers.items()}
+                if sink is None:
+                    return Response(status, head, r.read())
+                while True:
+                    piece = r.read(_COPY_STEP)
+                    if not piece:
+                        return Response(status, head, b"")
+                    sink.write(piece)
+        except urllib.error.HTTPError as e:
+            head = {k.lower(): v for k, v in e.headers.items()} if e.headers else {}
+            try:
+                data = e.read(_ERROR_BODY_CAP)
+            except (OSError, http.client.HTTPException):
+                data = b""
+            return Response(e.code, head, data)
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+            raise NetworkError(type(e).__name__) from None
+
+
+# ---------------------------------------------------------------- problems (contract section 4)
+
+class ApiError(Exception):
+    """A non-2xx answer. `type` and `code` are the stable machine fields of the problem body."""
+
+    def __init__(self, status: int, type_: str = "", code: str = "", message: str = ""):
+        super().__init__("{} {}/{}".format(status, type_ or "-", code or "-"))
+        self.status = status
+        self.type = type_
+        self.code = code
+        self.message = message[:300]
+
+
+class QuotaExceeded(ApiError):                      # 402: files stay pending, the host shows the limit
+    def __init__(self, status, type_, code, message, quota="", limit=None, used=None, resets_at=None):
+        super().__init__(status, type_, code, message)
+        self.quota, self.limit, self.used, self.resets_at = quota, limit, used, resets_at
+
+
+class ObjectGone(ApiError):                         # 410: reason is deleted, expired, purged or upload_expired
+    def __init__(self, status, type_, code, message, reason="", at=None):
+        super().__init__(status, type_, code, message)
+        self.reason, self.at = reason, at
+
+
+class UpgradeRequired(ApiError):                    # 426: "Update Pacenote"
+    def __init__(self, status, type_, code, message, min_version=""):
+        super().__init__(status, type_, code, message)
+        self.min_version = min_version
+
+
+class RetryLater(ApiError):                         # 503 uploads_paused, 429 rate limit: the caller decides when
+    def __init__(self, status, type_, code, message, retry_after_s=None):
+        super().__init__(status, type_, code, message)
+        self.retry_after_s = retry_after_s
+
+
+class Conflict(ApiError):                           # 409
+    def __init__(self, status, type_, code, message, failures=None, flagged=False):
+        super().__init__(status, type_, code, message)
+        self.failures, self.flagged = failures, bool(flagged)
+
+
+class Forbidden(ApiError):                          # 403 (forbidden or the existing plan problem)
+    pass
+
+
+class NotFound(ApiError):                           # 404 not_found
+    pass
+
+
+class NotEnabled(ApiError):                         # 404 sx3_not_enabled: the feature is absent on this server
+    pass
+
+
+class Invalid(ApiError):                            # 422
+    pass
+
+
+class ServerError(ApiError):                        # 5xx other than 503 uploads_paused
+    pass
+
+
+class StorageError(ApiError):                       # a presigned PUT or GET was refused (body is not a problem)
+    pass
+
+
+def _int_or_none(value) -> Optional[int]:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def problem_from_response(resp: Response) -> ApiError:
+    """Map one non-2xx answer of the API to its exception. Unknown or non-JSON bodies still map by status."""
+    try:
+        body = json.loads(resp.body.decode("utf-8")) if resp.body else {}
+    except (UnicodeDecodeError, ValueError):
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    s = resp.status
+    t, c, m = (str(body.get(k) or "") for k in ("type", "code", "message"))
+    if s == 402:
+        return QuotaExceeded(s, t or "quota", c or "quota_exceeded", m, quota=str(body.get("quota") or ""),
+                             limit=body.get("limit"), used=body.get("used"), resets_at=body.get("resets_at"))
+    if s == 410:
+        return ObjectGone(s, t or "gone", c or "object_gone", m, reason=str(body.get("reason") or ""),
+                          at=body.get("at"))
+    if s == 426:
+        return UpgradeRequired(s, t or "upgrade", c or "client_too_old", m or "Update Pacenote",
+                               min_version=str(body.get("min_version") or ""))
+    if s == 503 or s == 429:
+        after = _int_or_none(body.get("retry_after_s"))
+        if after is None:
+            after = _int_or_none(resp.headers.get("retry-after"))
+        return RetryLater(s, t or "retry_later", c or ("uploads_paused" if s == 503 else "rate_limited"), m,
+                          retry_after_s=after)
+    if s == 409:
+        return Conflict(s, t or "conflict", c, m, failures=_int_or_none(body.get("failures")),
+                        flagged=body.get("flagged"))
+    if s == 403:
+        return Forbidden(s, t or "forbidden", c, m)
+    if s == 404:
+        if t == "not_enabled" or c == "sx3_not_enabled":
+            return NotEnabled(s, t or "not_enabled", c or "sx3_not_enabled", m)
+        return NotFound(s, t or "not_found", c, m)
+    if s == 422:
+        return Invalid(s, t or "invalid", c, m)
+    if s >= 500:
+        return ServerError(s, t, c, m)
+    return ApiError(s, t, c, m)
+
+
+# ---------------------------------------------------------------- the client
+
+class SX3Api:
+    """The object routes of contract section 5 that a transfer needs."""
+
+    def __init__(self, base_url: str, transport: Transport, token_provider: Callable[[], str],
+                 user_agent: str = "Pacenote", timeout: float = 60.0, allow_insecure_storage: bool = False):
+        self._base = base_url.rstrip("/")
+        self._transport = transport
+        self._token = token_provider
+        self._ua = user_agent
+        self._timeout = timeout
+        self._allow_insecure_storage = allow_insecure_storage
+
+    def __repr__(self) -> str:                      # never the token
+        return "SX3Api(<base>)"
+
+    # -- API routes (token, problem mapping)
+
+    def _json(self, method: str, path: str, payload: Optional[dict] = None) -> Tuple[int, dict]:
+        headers = {"Authorization": "Bearer " + self._token(), "Pacenote-Problems": "2",
+                   "User-Agent": self._ua, "Accept": "application/json"}
+        data = None
+        if payload is not None:
+            data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        resp = self._transport.request(method, self._base + path, headers, data, None, self._timeout)
+        if not 200 <= resp.status < 300:
+            raise problem_from_response(resp)
+        if resp.status == 204 or not resp.body:
+            return resp.status, {}
+        try:
+            body = json.loads(resp.body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise ServerError(resp.status, "", "bad_body", "answer is not JSON") from None
+        if not isinstance(body, dict):
+            raise ServerError(resp.status, "", "bad_body", "answer is not an object")
+        return resp.status, body
+
+    def init(self, request: dict) -> Tuple[int, dict]:
+        """POST /v1/objects/init. 201 created or 200 the same session again (idempotent, contract 3)."""
+        return self._json("POST", "/v1/objects/init", request)
+
+    def confirm(self, object_id: str, sha256_cipher: str, size: int) -> Tuple[int, dict]:
+        """POST /v1/objects/{id}/confirm. 200 confirmed, 202 the hash is being read back (poll `get_object`)."""
+        return self._json("POST", "/v1/objects/{}/confirm".format(object_id),
+                          {"sha256_cipher": sha256_cipher, "bytes": size})
+
+    def get_object(self, object_id: str) -> dict:
+        return self._json("GET", "/v1/objects/{}".format(object_id))[1]
+
+    def download_info(self, object_id: str, purpose: str = "own") -> dict:
+        """POST /v1/objects/{id}/download: the presigned GET and the unwrapped object key (never log the answer)."""
+        return self._json("POST", "/v1/objects/{}/download".format(object_id), {"purpose": purpose})[1]
+
+    # -- presigned storage URLs (no token, no Pacenote header)
+
+    def _check_storage_url(self, url: str) -> None:
+        scheme = urllib.parse.urlsplit(url).scheme
+        if scheme != "https" and not (self._allow_insecure_storage and scheme == "http"):
+            raise StorageError(0, "storage", "bad_url", "presigned URL is not https")
+
+    def put_bytes(self, put: dict, body: BinaryIO, size: int) -> None:
+        """PUT the finished object to the presigned URL of `init` (single PUT)."""
+        url = str(put.get("url") or "")
+        self._check_storage_url(url)
+        headers = {str(k): str(v) for k, v in (put.get("headers") or {}).items()
+                   if str(k).lower() not in ("authorization", "pacenote-problems", "content-length")}
+        headers["Content-Length"] = str(size)
+        resp = self._transport.request(str(put.get("method") or "PUT"), url, headers, body, None, self._timeout)
+        if not 200 <= resp.status < 300:
+            raise self._storage_error(resp)
+
+    def get_to(self, url: str, sink: BinaryIO) -> None:
+        """GET the presigned URL into `sink`."""
+        self._check_storage_url(url)
+        resp = self._transport.request("GET", url, {}, None, sink, self._timeout)
+        if not 200 <= resp.status < 300:
+            raise self._storage_error(resp)
+
+    @staticmethod
+    def _storage_error(resp: Response) -> ApiError:
+        if resp.status >= 500:
+            return ServerError(resp.status, "storage", "storage_unavailable", "")
+        return StorageError(resp.status, "storage", "storage_refused", "")
