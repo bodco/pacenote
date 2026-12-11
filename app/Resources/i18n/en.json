@@ -860,7 +860,7 @@
  "call.appliedLast": "Set up like the last “{title}” call ({date}): correct what changed.",
  "call.appliedCal": "Project from your last call in the “{cal}” calendar: check it.",
  "idx.updated": "Updated {time}",
- "idx.failed": "Failed, see logs/index.log",
+ "idx.failed": "Failed. Open Settings > Components; details in logs/index.log",
  "idx.cantStart": "Could not start: {err}",
  "idx.running": "Indexing in the background",
  "idx.progress": "Indexing in the background: {done} of {total} files",

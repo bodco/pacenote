@@ -5,6 +5,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Project memory no longer retries the same error every 15 seconds.** A failed index run is tried again after 30 s,
+  1 min and 5 min, then waits until the components change; no run starts while components install, and the messages
+  point to Settings > Components instead of Terminal commands.
+
 ## 0.32.0 (2026-12-10)
 
 - **A Notion page that is not a database can be a destination.** The database pickers in Settings > Integrations >
