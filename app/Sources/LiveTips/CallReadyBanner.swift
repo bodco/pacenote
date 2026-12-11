@@ -43,12 +43,18 @@ struct CallReadyBanner: View {
                      title: L("ready.blocked.title"),
                      text: L("ready.blocked", ["parts": names(missing)])) {
                     SetupLoader(model: setup, compact: true)
-                    Button(L("preflight.fix")) { SettingsWindow.show(tab: "components") }.buttonStyle(.pnTertiary)     // PB-190
+                    HStack(alignment: .top, spacing: 8) {
+                        Button(L("preflight.fix")) { SettingsWindow.show(tab: "components") }.buttonStyle(.pnTertiary)     // PB-190
+                        if !setup.failureShown { CopyDiagnosticsButton() }     // PB-243: a failed part's loader row has its own
+                    }
                 }
             case .transcriptOnly(let why):
                 card(icon: "waveform", tint: PN.C.text3, title: L("ready.transcript.title"), text: L("ready.transcript.\(why)")) {
                     if why == "tips_missing" {     // PB-190: the Fix button
-                        Button(L("preflight.fix")) { SettingsWindow.show(tab: "components") }.buttonStyle(.pnSecondary)
+                        HStack(alignment: .top, spacing: 8) {
+                            Button(L("preflight.fix")) { SettingsWindow.show(tab: "components") }.buttonStyle(.pnSecondary)
+                            CopyDiagnosticsButton()     // PB-243
+                        }
                     } else {
                         Button(L("ready.connectAI")) { SettingsWindow.show(tab: "ai") }.buttonStyle(.pnSecondary)
                     }

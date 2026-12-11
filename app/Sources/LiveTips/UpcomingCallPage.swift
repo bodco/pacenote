@@ -207,6 +207,7 @@ struct UpcomingCallPage: View {
             if !people.isEmpty { Text(L("home.card.with", ["people": people])).font(t.homeText(15)).foregroundStyle(PN.C.text2).lineLimit(2) }
             HomeTagView(kind: kind, text: text, big: true, sub: "· " + sub)
             if !note.isEmpty { Text(note).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true) }
+            if SystemProbe.isHelperError(note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
         }
     }
 

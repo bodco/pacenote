@@ -79,7 +79,7 @@ struct SettingsComponentsPane: View {
                 }
                 // 0.24.1 (F1, decision 10): Claude Code is no row here; it comes with a Claude account (Settings > AI).
                 SetupLoader(model: setup)
-                HStack {
+                HStack(alignment: .top) {     // PB-243: the confirmation under Copy diagnostics does not move the others
                     Button(L("about.components.check")) { Task { await setup.checkAll(); await oc.measureAll() } }.buttonStyle(.pnTertiary).disabled(setup.busy)
                     Button(L("cmp.repair")) { SetupWindow.show() }.buttonStyle(.pnTertiary)
                     CopyDiagnosticsButton()     // PB-243: always here; a failed part also shows its own, next to Retry

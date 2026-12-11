@@ -272,7 +272,7 @@ final class CallEngine {
         }
         if probe() { return nil }
         // PB-216: a helper that did not answer is never taken as working (no silent empty recording); a hang gets its own text
-        if lastFailure == .blockedBySecurity { return L("eng.helperWaitingApproval") }
+        if lastFailure == .blockedBySecurity { return SystemProbe.helperError(L("eng.helperWaitingApproval")) }     // PB-243: gets Copy diagnostics
         // PB-205: otherwise the card names the cause and its fix (falls back to L("eng.helperBlocked") for .other)
         cause = last.map { SystemCheck.classify($0) } ?? cause
         return SystemProbe.helperMessage(cause)

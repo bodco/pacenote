@@ -33,11 +33,52 @@ func copyDiagnosticsPlacesPB243() {
     let check = src("SystemCheckView.swift")
     expect(check.contains("CopyDiagnosticsButton()") && !check.contains("L(\"diag.copy\")"), "PB-243: the System check screen uses the shared button")
 
-    // the same look everywhere: the title key lives in the shared view, the two menus and nowhere else
+    // fix round 1: the cards that say a call cannot start (Fix) have the button too
+    let banner = src("CallReadyBanner.swift")
+    let blocked = region(banner, from: "case .blocked(let missing):", to: "case .transcriptOnly")
+    expect(blocked.contains("L(\"preflight.fix\")") && blocked.contains("CopyDiagnosticsButton()"),
+           "PB-243: the blocked call card has Copy diagnostics next to Fix")
+    let tipsMissing = region(banner, from: "if why == \"tips_missing\"", to: "} else {")
+    expect(tipsMissing.contains("L(\"preflight.fix\")") && tipsMissing.contains("CopyDiagnosticsButton()"),
+           "PB-243: the tips_missing card has Copy diagnostics next to Fix")
+    let cancelled = region(src("Setup.swift"), from: "} else if model.cancelled", to: "} else if !model.busy && !failed.isEmpty {")
+    expect(cancelled.contains("CopyDiagnosticsButton()"), "PB-243: a cancelled install with a failed part keeps Copy diagnostics")
+
+    // fix round 1: the helper error card (CallEngine.ensureAudioHelper) is marked, and every place that shows it has the button
+    let probe = src("SystemProbe.swift")
+    expect(probe.contains("static func isHelperError(") && probe.contains("helperError(L(\"sys.helper.other\"))"),
+           "PB-243: SystemProbe marks the helper error card texts")
+    expect(src("CallEngine.swift").contains("SystemProbe.helperError(L(\"eng.helperWaitingApproval\"))"),
+           "PB-243: the waiting-for-approval helper text is a helper error card too")
+    let setupForm = src("CallSetup.swift").components(separatedBy: "SystemProbe.isHelperError(model.note) { CopyDiagnosticsButton()").count - 1
+    expect(setupForm == 2, "PB-243: the call form (window and page) shows Copy diagnostics under a helper error, got \(setupForm)")
+    expect(src("UpcomingCallPage.swift").contains("SystemProbe.isHelperError(note) { CopyDiagnosticsButton() }"),
+           "PB-243: the upcoming call page shows Copy diagnostics under a helper error")
+    expect(src("MenuBarPanel.swift").contains("action: .copyDiagnostics"), "PB-243: the menu bar start notice of a helper error has Copy diagnostics")
+    let sheet = src("MeetingSheetPrep.swift").components(separatedBy: "SystemProbe.isHelperError(draft.note) { CopyDiagnosticsButton() }").count - 1
+    expect(sheet == 2, "PB-243: the Meeting Sheet (Quick and Expert) shows Copy diagnostics under a helper error, got \(sheet)")
+    let switchFailed = region(src("MenuBar.swift"), from: "func notifySwitchFailed(", to: "\n    }")
+    expect(switchFailed.contains("SystemProbe.isHelperError(text) ? .copyDiagnostics"), "PB-243: a failed switch notice of a helper error has Copy diagnostics")
+    let notice = src("NoticeCenter.swift")
+    expect(notice.contains("case .copyDiagnostics: Diagnostics.copyText()"), "PB-243: the notice action copies the diagnostics")
+
+    // the helper texts point to a place that exists for everyone, not only the Help menu
+    for lang in ["en", "uk"] {
+        let raw = (try? Data(contentsOf: repo.appendingPathComponent("app/Resources/i18n/\(lang).json"))) ?? Data()
+        let dict = ((try? JSONSerialization.jsonObject(with: raw)) as? [String: Any]) ?? [:]
+        let about = lang == "en" ? "Settings > About" : "Налаштування > Про застосунок"
+        for key in ["sys.helper.newer", "sys.helper.newerUnknown", "sys.helper.signature", "sys.helper.permission", "sys.helper.other",
+                    "eng.helperWaitingApproval"] {
+            let s = dict[key] as? String ?? ""
+            expect(s.contains(about) && !s.contains("Help >") && !s.contains("Довідка >"), "PB-243: \(lang) \(key) names \(about)")
+        }
+    }
+
+    // the same look everywhere: the title key lives in the shared view, the two menus, the notice action and nowhere else
     let files = (try? FileManager.default.contentsOfDirectory(atPath: repo.appendingPathComponent("app/Sources/LiveTips").path)) ?? []
     let users = files.filter { $0.hasSuffix(".swift") && src($0).contains("L(\"diag.copy\")") }.sorted()
-    expect(users == ["CopyDiagnosticsButton.swift", "MenuBar.swift", "MenuBarPanel.swift"],
-           "PB-243: diag.copy is drawn only by the shared button and the two menus, got \(users)")
+    expect(users == ["CopyDiagnosticsButton.swift", "MenuBar.swift", "MenuBarPanel.swift", "NoticeCenter.swift"],
+           "PB-243: diag.copy is drawn only by the shared button, the two menus and the notice action, got \(users)")
 
     // the help cards and the docs say where it is
     let cards = (try? String(contentsOf: repo.appendingPathComponent("rules/help_cards.yaml"), encoding: .utf8)) ?? ""

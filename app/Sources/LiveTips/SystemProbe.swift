@@ -111,12 +111,33 @@ enum SystemProbe {
     nonisolated static func helperMessage(_ c: SystemCheck.Cause) -> String {
         let v = SystemCheck.versionText(osVersion())
         switch c {
-        case .newerMacOS(let need?): return L("sys.helper.newer", ["have": v, "need": need])
-        case .newerMacOS(nil): return L("sys.helper.newerUnknown", ["have": v])
-        case .signature: return L("sys.helper.signature")
-        case .permission: return L("sys.helper.permission")
-        case .other: return L("sys.helper.other")
+        case .newerMacOS(let need?): return helperError(L("sys.helper.newer", ["have": v, "need": need]))
+        case .newerMacOS(nil): return helperError(L("sys.helper.newerUnknown", ["have": v]))
+        case .signature: return helperError(L("sys.helper.signature"))
+        case .permission: return helperError(L("sys.helper.permission"))
+        case .other: return helperError(L("sys.helper.other"))
         }
+    }
+
+    /// PB-243: the texts of the helper error card given so far, so a window that shows a start error as plain text
+    /// (the call form, the call's page) knows to put Copy diagnostics next to it, and the menu bar panel's notice gets
+    /// it as its action. The start answers with a String (launchAsync), so the text itself is the mark.
+    private static let helperLock = NSLock()
+    private nonisolated(unsafe) static var helperTexts: Set<String> = []
+
+    /// Marks `text` as a helper error card and gives it back.
+    nonisolated static func helperError(_ text: String) -> String {
+        helperLock.lock(); defer { helperLock.unlock() }
+        helperTexts.insert(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        return text
+    }
+
+    /// True when `text` is a helper error card this run gave (it gets the Copy diagnostics button).
+    nonisolated static func isHelperError(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return false }
+        helperLock.lock(); defer { helperLock.unlock() }
+        return helperTexts.contains(t)
     }
 
     /// The first onboarding screen's lines: (ok, text) per check; the helper line only when it was probed.

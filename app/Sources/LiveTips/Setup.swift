@@ -607,7 +607,10 @@ struct SetupLoader: View {
                 }
             } else if model.cancelled && !model.busy && showButton && !model.allRequiredOK {
                 Text(L("download.cancelled")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+                HStack(alignment: .top, spacing: 8) {     // PB-243: a part that also failed keeps Copy diagnostics (failureShown)
+                    Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+                    if !failed.isEmpty { CopyDiagnosticsButton() }
+                }
             } else if !model.busy && !failed.isEmpty {
                 ForEach(failed.filter { f in    // PB-207: one row per plain-named group (the first failed step is the cause)
                     guard let g = RequiredGroup.all.first(where: { $0.steps.contains(f.id) }) else { return true }
