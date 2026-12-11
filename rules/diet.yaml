@@ -77,7 +77,10 @@ topic_gate:
   # the cards that answer a question or a topic; a warning (new_requirement, pm_commitment, ...) and a tip from the
   # PM's own line are never held, only remembered
   triggers: [direct_question, red_direct_question, question_to_others, question_any, topic_primer, reflect, add_fact, none]
-  window_s: 180                 # same topic within 3 minutes of its last card (or of the last time it was asked)
+  window_s: 600                 # same topic within 10 minutes of its last card (or of the last time it was asked);
+                                # PB-248 (owner 11.12, was 180): a re-ask that passes updates the topic's card (the
+                                # earlier one is taken away), it never adds a second card
+  cover_window_s: 180           # PB-248: the PM's answer aloud holds the topic's follow-ups this long (the old window)
   topic_overlap_min: 0.5        # same topic: shared 5-letter stems (English endings folded) over the smaller topic (own
                                 # matcher, not topic_similarity_min); one shared word of two 2+ word topics is two topics;
                                 # a search's question or a gist must hold more than half of the topic's stems; a card is

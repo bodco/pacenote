@@ -56,7 +56,7 @@ WORD = re.compile(r"[\w'ʼ’]+")
 NUM = re.compile(r"^\d[\d.,]*$")
 CLAUSE = re.compile(r"[.;:!?,\n()]+|\s[-\N{EN DASH}]\s|\b(?:but|while|whereas|але|проте|однак|а)\b", re.I)
 
-DEFAULTS = {"enabled": True, "window_s": 180, "topic_overlap_min": 0.5, "reask_max": 2, "alive_on_repeat": True,
+DEFAULTS = {"enabled": True, "window_s": 600, "cover_window_s": 180, "topic_overlap_min": 0.5, "reask_max": 2, "alive_on_repeat": True,
             "triggers": ["direct_question", "red_direct_question", "question_to_others", "question_any", "topic_primer",
                          "reflect", "add_fact", "none"],
             "new_ask_words_min": 2, "new_ask_short_max": 2, "new_ask_share_min": 0.5, "cover_words_min": 6, "cover_overlap_min": 2, "contradiction_window_s": 60,
@@ -448,6 +448,7 @@ class Topic:
     shown_at: Optional[float] = None    # its last card on screen (last_at also moves on a held repeat)
     deferred: bool = False          # a card on it put the answer off ("let me confirm and get back to you")
     answered: bool = False          # a card on it stated something else (a card with no claim, a streamed gist, neither)
+    asked: Dict[str, str] = field(default_factory=dict)    # PB-248: uid -> the question its card answers (replaced)
 
 
 @dataclass
@@ -522,7 +523,8 @@ class TopicGate:
         if best is None:
             return None, False
         hits = [best]                           # the cap, the cover and the window of that one topic
-        covered = best.covered_at is not None
+        # PB-248: the PM's answer aloud holds follow-ups for cover_window_s (the old 3 minutes), not the whole window
+        covered = best.covered_at is not None and now - best.covered_at <= float(self.cfg["cover_window_s"])
         # review round 8: held repeats keep a topic alive (alive_on_repeat), so a topic the other side asks about
         # without a break gets one card per window_s since its last shown one, as a re-ask (orange, never red), and is
         # never held for good; not once the PM answered it (covered), not on a teammate's line, not a search's answer
@@ -615,11 +617,13 @@ class TopicGate:
         if not hits:
             best = self._best(key, label, now, uid)
             hits = [best] if best is not None else []
+        q = question_of(card, line_text)
         if not hits:
             self.topics.append(Topic(set(key), seen, anchors, now, now, {uid}, answer=answer, theirs=theirs, label=label,
-                                     shown_at=now, deferred=defers, answered=states))
+                                     shown_at=now, deferred=defers, answered=states, asked={uid: q}))
             return
         for t in hits:
+            t.asked.setdefault(uid, q)
             t.deferred = t.deferred or defers
             t.answered = t.answered or states
             if reask and uid not in t.uids:
@@ -630,6 +634,17 @@ class TopicGate:
             t.theirs = t.theirs or theirs
             t.last_at = t.shown_at = now
             t.uids.add(uid)
+
+    def replaced(self, uid: str) -> List[str]:
+        """PB-248 (owner 11.12): a re-ask updates the topic's card instead of adding one. The uids of the earlier cards
+        on the topic this uid was recorded on that answer the same question (same_question on their trigger lines or
+        search questions; two questions on one topic keep two cards), never a "_" row (no card of its own)."""
+        for t in self.topics:
+            if uid in t.uids:
+                q = t.asked.get(uid, "")
+                return sorted(u for u in t.uids if u != uid and not u.startswith("_") and q and t.asked.get(u)
+                              and same_question(t.asked[u], q, float(self.cfg["same_question_min"])))
+        return []
 
     def forget(self, uid: str) -> None:
         """A retracted card: its topic is free again (a retracted gist must not silence a topic for minutes)."""
@@ -800,6 +815,8 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
         if rep:
             card = demote(dict(card))
         gate.record(card, trigger, at, uid, reask=rep, theirs=theirs, opens=not own)
+        if rep and uid and gate.replaced(uid):   # PB-248: a re-ask updates the topic's card (the engine retracts the old)
+            card = dict(card, _update_of=gate.replaced(uid))
         if kind == "typed":                     # never held: the cards it says the opposite of are taken away
             for s in gate.contradicted(card, at, uid, trigger):
                 gate.forget(s.uid)

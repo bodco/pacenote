@@ -51,7 +51,7 @@ def test_question_to_anyone_repeat_is_held_within_the_window(tmp_path):
 
 
 def test_after_the_window_the_topic_may_come_back(tmp_path):
-    eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True)
+    eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True, topic_gate={"window_s": 180})
     _feed(eng, clock, Q1, 1, 36001)
     _feed(eng, clock, "[10:03:30] Other [S2] (en): So can the Ledgerly prices match Bluebird?", 2, 36211)
     tips, _ = _out(tmp_path)
@@ -261,7 +261,7 @@ def test_cover_needs_the_topic_words_and_does_not_restart_the_window():
     g.cover("We moved the review to 14 March for everyone, March works.", 10.0)
     assert all(t.covered_at is None for t in g.topics)
     assert g.judge({"topic": "Ledgerly prices"}, NEW_DIRECT, 20.0, "b", direct=True) == (None, True)
-    g2 = tg.TopicGate()
+    g2 = tg.TopicGate({"window_s": 180})    # PB-248: the mechanism at the old window
     g2.record(COVERED_CARD, "Can we sync the Ledgerly prices with Bluebird?", 0.0, "a")
     g2.cover("The Ledgerly price sync with Bluebird ships on 14 March.", 100.0)
     assert g2.topics[0].covered_at == 100.0 and g2.topics[0].last_at == 0.0
@@ -512,7 +512,7 @@ def test_replay_keeps_the_first_card_and_drops_the_reworded_repeats(tmp_path):
 
 def test_rules_carry_the_gate_defaults():
     r = tg.load_rules()
-    assert r["window_s"] == 180 and r["contradiction_window_s"] == 60 and r["enabled"] is True
+    assert r["window_s"] == 600 and r["cover_window_s"] == 180 and r["contradiction_window_s"] == 60  # PB-248 and r["enabled"] is True
     assert set(tg.DEFAULTS) <= set(r)
 
 
@@ -1028,7 +1028,7 @@ CAPPED = "Quokka payment status test"           # a topic that had its 2 re-asks
 
 
 def _capped_gate():
-    g = tg.TopicGate()
+    g = tg.TopicGate({"window_s": 180})    # PB-248: the mechanism at the old window
     for i, t in enumerate((0.0, 20.0, 40.0)):
         g.record({"topic": CAPPED, "phrase": "The Quokka test payment went through."}, "Did the Quokka test payment go?",
                  t, "a" + str(i), reask=i > 0)
@@ -1167,7 +1167,7 @@ def test_a_capped_topic_asked_without_a_break_gets_one_card_per_window_as_a_re_a
     g.topics[0].covered_at = 300.0
     assert g.judge({"topic": CAPPED}, "Did the Quokka test payment go?", 410.0, "c1")[0] == "topic_repeat"
     # a topic under its cap asked in the same words without a break: one card per window too
-    g2 = tg.TopicGate()
+    g2 = tg.TopicGate({"window_s": 180})
     g2.record({"topic": CAPPED, "phrase": "The Quokka test payment went through."}, "Did the Quokka test payment go?", 0.0, "a")
     for t in (60.0, 120.0, 170.0):
         assert g2.judge({"topic": CAPPED}, "Did the Quokka test payment go?", t, "b")[0] == "topic_repeat"
@@ -1175,7 +1175,8 @@ def test_a_capped_topic_asked_without_a_break_gets_one_card_per_window_as_a_re_a
 
 
 def test_engine_the_same_red_question_on_a_capped_topic_comes_back_orange_after_the_window(tmp_path):
-    eng, clock = _meeting_engine(tmp_path, _resp(level="red", trigger="red_direct_question"), answer_any=True)
+    eng, clock = _meeting_engine(tmp_path, _resp(level="red", trigger="red_direct_question"), answer_any=True,
+                                 topic_gate={"window_s": 180})
     lines = ["Alex, can the Ledgerly prices match Bluebird at 40?", "Alex, can the Ledgerly prices match Bluebird at 41?",
              "Alex, can the Ledgerly prices match Bluebird at 42?"] + ["Alex, can the Ledgerly prices match Bluebird at 42?"] * 6
     for i, q in enumerate(lines):

@@ -24,6 +24,7 @@ from . import usage
 from . import codriver
 from . import topic_gate
 from . import topic_meaning
+from . import tip_filter
 from . import brief_guard
 from . import agenda as agenda_mod
 from . import agreement
@@ -2105,7 +2106,7 @@ class Engine:
                    or (run_trigger and not self.topic_gate.gated(run_trigger)))
         return bool(run.span.get("meeting") or meeting_role(self.meta()) or run.line.speaker == "me" or warning)
 
-    def _topic_record(self, run: "TipRun", obj: dict, now: float) -> None:
+    def _topic_record(self, run: "TipRun", obj: dict, now: float, final: bool = False) -> None:
         """Called under self.lock with the card that goes on screen, after its diet: a re-ask becomes orange here."""
         if run.span.get("meeting"):
             return
@@ -2116,6 +2117,12 @@ class Engine:
         # a warning or a tip from the PM's own line answers no topic: kept for the contradiction check only (review r5)
         self.topic_gate.record(obj, run.line.text, now, run.uid, reask=reask, theirs=theirs and run.side is not None,
                                opens=not self._topic_free(run, obj))
+        # PB-248: a re-ask of the same question updates the topic's card, it is no second card. Only for the full tip,
+        # after its last check (_tip_diet is the last step), so a tip dropped later never leaves the PM with no card
+        if reask and final:
+            for u in self.topic_gate.replaced(run.uid):
+                self.tips[:] = [t for t in self.tips if t.get("uid") != u]
+                self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "retract", "uid": u, "replaced_by": run.uid})
 
     def _show_early(self, run: "TipRun", part: dict, now: float) -> None:
         line = run.line
@@ -2222,7 +2229,27 @@ class Engine:
             why = None
         if not why and not run.kept:     # PB-119: a gist already on screen came in time; it is not taken away
             why = self._moved_on(run, run.obj)
+        if not why and not run.kept:
+            why = self._topic_left(run, run.obj)
         return "stale_" + why if why else None
+
+    def _topic_left(self, run: "TipRun", obj: dict) -> Optional[str]:
+        """PB-248 (owner 11.12): the call picture moved to another topic after the trigger line and the tip is not on
+        the new one (tip_filter.topic_left): dropped. A direct question to the PM that is still open (stale() above
+        found no answer of the PM after it) is shown, marked late. Warnings and the PM's own lines are never dropped."""
+        if self._topic_free(run, obj) or run.line is None:
+            return None
+        hist = list(getattr(self, "sit_topics", []) or [])
+        if not hist:
+            return None
+        end = run.line.seg_end if run.line.seg_end is not None else run.line.t_s
+        then = next((tp for at, tp in reversed(hist) if at <= end), "")
+        if not tip_filter.topic_left(str(obj.get("topic") or obj.get("gist") or ""), then, hist[-1][1]):
+            return None
+        if self._topic_trigger(run, obj) in topic_gate.DIRECT:
+            run.span["late_topic"] = True
+            return None
+        return "topic_changed"
 
     def _tip_unseen_number(self, run: "TipRun") -> Optional[str]:
         obj = self.validate_facts(run.obj, run.line)
@@ -2353,13 +2380,13 @@ class Engine:
                 with self.lock:
                     if not run.kept and run.obj.get("level") != "red":
                         self.last_nonred_emit = run.done
-                    self._topic_record(run, run.obj, run.done)
+                    self._topic_record(run, run.obj, run.done, final=True)
         return "diet_" + verdict if verdict else None
 
     def _emit_tip(self, run: "TipRun") -> None:
         line, span, done = run.line, run.span, run.done
         seg_end = line.seg_end if line.seg_end is not None else line.t_s
-        item = tip_item(run.obj, run.uid, line, run.trigger, done, late=(done - seg_end) > self.stale_s,
+        item = tip_item(run.obj, run.uid, line, run.trigger, done, late=(done - seg_end) > self.stale_s or bool(run.span.get("late_topic")),
                         sources=getattr(self.prompt, "fact_sources", None))
         if not getattr(run, "partial", False):
             usage.log("tip_shown", {"kind": str(item.get("kind", ""))[:40]})     # 0.8.7 (M): the kind only
@@ -3786,7 +3813,12 @@ class Engine:
             span["heard"] = "not_question"
             return
         q = self._as_said(q, line)                    # PB-169: the question as it was said, not a translation of it
-        obj = dict(obj, heard=q)
+        if not tip_filter.work_question(q):            # PB-248: no project search for a greeting or small talk
+            span["heard"] = "not_work_question"
+            return
+        # PB-248: the name comes from the speaker map (the voice that asked), "the client" when it has none
+        known = self.speakers.name(line.t, line.stag) if line is not None and line.speaker != "me" else None
+        obj = dict(obj, heard=q, who=tip_filter.who_label(known or "", [known] if known else [], self._ui_uk()))
         asked = line.text if line is not None else q
         uid = "h{}-{}".format(span.get("line_id", 0), int(now * 1000) % 1000000)
         ours = line is not None and self.speakers.side(line) == "team"
@@ -3931,11 +3963,13 @@ class Engine:
         body = deep_item(res, uk)
         if kind == "heard":                   # 0.10.0 co-driver: the heard card gets its answer, found or not
             if res.get("error") or res.get("answered") is not True:
-                # PB-106 r2: the bridge phrase in the call's language; a model phrase in the wrong one gives way to it
-                base = {} if res.get("error") else dict(res)
-                if base.get("phrase") and not self._say_ok(str(base["phrase"]), self._last_theirs()):
-                    base.pop("phrase")
-                body = dict(body, **codriver.not_found_card(base, uk, say_uk=self._say_lang(self._last_theirs()) == "uk"))
+                # PB-248 (owner 11.12): never a "No direct answer in the project" card; the heard card goes away
+                with self.lock:
+                    uid, _ = self.__dict__.get("cd_heard_uid", {}).pop(question, ("", ""))
+                if uid:
+                    self._retract(uid)
+                self.out_timing.write({"outcome": "search_not_found", "route": "answer_heard", "emit_at": done})
+                return
             body["trigger"] = "heard_answer"
             with self.lock:           # the answer takes the heard card's place in the window (same uid)
                 uid, who = self.__dict__.get("cd_heard_uid", {}).pop(question, ("", ""))
@@ -4408,6 +4442,12 @@ class Engine:
             self.sit_last_line = line_id
             changed = sit != self.situation
             self.situation = sit
+            # PB-248: the picture's topic over time, for a tip whose talk moved on (_topic_left); the last 50 are enough
+            topic = str(sit.get("topic") or "").strip()
+            hist = self.__dict__.setdefault("sit_topics", [])
+            if topic and (not hist or hist[-1][1] != topic):
+                hist.append((self.clock(), topic))
+                del hist[:-50]
         if changed:
             now = self.clock()
             self.out_tips.write(dict(sit, schema_version=1, engine="app", kind="situation", t=s_to_hms(now), at=s_to_hms(now)))
@@ -4666,7 +4706,11 @@ class Engine:
 
     def _risk_cards(self, sit: dict) -> None:
         """A new risk: one quiet card in Earlier (rules/risks.yaml > during_call), never red. 0.9.6 (owner, 05.11):
-        a risk the PM said himself is not shown, he just said it; it stays in the call picture and the wrap-up."""
+        a risk the PM said himself is not shown, he just said it; it stays in the call picture and the wrap-up.
+        PB-248: a card only for a project risk, one per topic in 5 minutes, none on a daily or a stand-up
+        (tip_filter.RiskGate); the risk itself stays in the call picture and the notes either way."""
+        if getattr(self, "risk_gate", None) is None:
+            self.risk_gate = tip_filter.RiskGate(tip_filter.load_rules())
         for r in sit.get("risks") or []:
             key = r.get("what", "")[:60].lower()
             if key in self.risks_shown:
@@ -4675,6 +4719,10 @@ class Engine:
                 continue                    # PB-130: said in an earlier part of the call (it had its card then, or the PM said it)
             self.risks_shown.add(key)
             if self._is_pm(r.get("who", "")):
+                continue
+            why = self.risk_gate.why_not(r.get("what", ""), self.clock(), self.meta())
+            if why:
+                self.out_timing.write({"outcome": why, "route": "risk", "src": r.get("t"), "emit_at": self.clock()})
                 continue
             t = s_to_hms(self.clock())
             self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "risk", "level": "info", "t": t, "at": t,

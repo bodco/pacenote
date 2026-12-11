@@ -605,7 +605,16 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   window at once (`❓` and the first words of the question); Claude's answer replaces it.
   Since 2026-10-22 only real work questions get it: a line that names you and asks, a line
   with a work word (estimate, deadline, status, price, release...) or a question about time or
-  amount ("when...?", "how much...?"). Songs, small talk and a bare "?" do not.
+  amount ("when...?", "how much...?"). Songs, small talk and a bare "?" do not. The line must
+  really ask: greetings ("How are you?", "Can you hear me?"), exclamations and cut sentences
+  get no marker.
+- **Fewer, fresher cards.** One card per topic for 10 minutes: the same question asked again
+  updates its card instead of adding one. A tip whose talk has moved to another topic by the
+  time it is ready is not shown (a direct question to you that is still open is shown, marked
+  late). A risk card is shown only for money, a deadline, the scope, access or a dependency of
+  the project, at most one per topic in 5 minutes; on a daily or a stand-up risks go to the
+  notes only. The 🔎 project search starts only for a work question, and a search that finds
+  nothing shows no card. The name on a 🔎 card comes from your speaker names, else "the client".
 - **Quick asks** (chips by the input): **Suggest reply** (a ready answer or comment on the
   current topic), **Catch me up** (the last ~5 minutes in 3-5 lines), **Decided so far**
   (decisions and action items with owners and dates), **What to ask now** (1-2 questions for

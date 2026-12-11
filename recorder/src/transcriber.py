@@ -2880,13 +2880,54 @@ def presenting_quiet() -> bool:
     return MEETING.get("call_type") == "presentation"
 
 
+# PB-248 (owner 11.12, call review: 204 "❓" on greetings, exclamations and half sentences): the marker is for a
+# question only. Greetings and checks of the line are never one; the same list as spikes/m0/livetips_m0/tip_filter.py
+# > SMALL_TALK (tests/test_tip_filter_pb248.py keeps the two in step).
+QCARD_SMALL_TALK = re.compile(
+    r"\b(?:how are you|how(?:'s| is) it going|how are things|how was your (?:day|weekend|holiday)|what's up|"
+    r"can you (?:hear|see) me|do you hear me|are you there|is it (?:ok|okay) if i|good (?:morning|afternoon|evening)|"
+    r"hello|hi there|nice to (?:meet|see) you|how's the weather|did you have (?:lunch|a good)|"
+    r"як справи|як ти|як ви\b|як життя|як вихідні|ви мене чуєте|мене чути|чуєте мене|мене видно|ви тут|"
+    r"привіт|добрий день|доброго ранку|добрий вечір)\b", re.I)
+QCARD_QWORDS = set("""what why how when where which who whom whose is are was were do does did can could will would
+should have has any що чому як коли де куди який яка яке які хто чи скільки навіщо""".split())
+QCARD_FILLERS = set("""so and but okay ok well then also now right а і й ну так то ок гаразд добре""".split())
+
+
+def asked_question(text: str) -> bool:
+    """A line that asks: a "?", or a question word first (after filler words or a leading name with a comma: "So
+    Mike, what..."). Not an exclamation ("!" with no "?") and not a cut sentence ("...", fewer than 3 words), not
+    a greeting or small talk (QCARD_SMALL_TALK)."""
+    t = " ".join(str(text or "").split())
+    words = re.findall(r"[\w'ʼ’]+", t.lower())
+    if len(words) < (2 if "?" in t else 3):
+        return False
+    if QCARD_SMALL_TALK.search(t):      # a greeting with a real question after it still asks ("Hello Mike, what...?")
+        t = QCARD_SMALL_TALK.sub(" ", t).strip(" ,.")
+        words = re.findall(r"[\w'ʼ’]+", t.lower())
+        if len(words) < 4:
+            return False
+    if "?" not in t and ("!" in t or t.endswith(("...", "…"))):
+        return False
+    if "?" in t:
+        return True
+    lead = re.match(r"^\s*[\w'ʼ’]+\s*,", t)
+    for i, w in enumerate(words[:4]):
+        if w in QCARD_QWORDS:
+            return True
+        if not (w in QCARD_FILLERS or (i == 0 and lead)):
+            return False
+    return False
+
+
 def question_item(text: str, t_hms: str, at_hms: str, names: list | None = None) -> dict | None:
     """The instant "❓" item for a `them` line that asks something work-related (the model tip replaces it).
-    Shown when: the line names the PM and asks (cue or "?"); or it has a work word (estimate, deadline,
-    status, price, release...); or it is a question ("?") about time or amount (when, how long, how much).
+    PB-248: the line must ask (asked_question: a "?" or a question word first; never a greeting, small talk, an
+    exclamation or a cut sentence). Then it is shown when: the line names the PM; or it has a work word (estimate,
+    deadline, status, price, release...); or it is a question ("?") about time or amount (when, how long, how much).
     A bare "?" (small talk, song lyrics) or a lone "when" without "?" gets no card."""
     text = text or ""
-    if len(re.findall(r"\w+", text)) < 2 or QCARD_MUSIC.search(text):
+    if len(re.findall(r"\w+", text)) < 2 or QCARD_MUSIC.search(text) or not asked_question(text):
         return None
     low = text.lower()
     named = any(n and re.search(r"(?<!\w)" + re.escape(n.lower()), low) for n in (names or []))

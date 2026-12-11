@@ -5,6 +5,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Fewer and fresher live cards.** One card per topic for 10 minutes (the same question again updates it), no tip
+  once the talk moved on, risk cards only for project money, deadline, scope, access or dependencies (none on dailies
+  and stand-ups), "❓" only on real questions, no project search card for small talk or with no answer (PB-248).
+
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).
