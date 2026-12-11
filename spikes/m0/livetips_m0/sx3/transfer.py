@@ -1,14 +1,15 @@
-"""PB-122 engine-T5 (SX3): single-PUT transfer of one object, and the download into the workspace (contract 6).
+"""PB-122 engine-T5/T6 (SX3): upload of one object (single PUT or multipart) and the download into the workspace
+(contract 6).
 
-Upload of one file: seal -> `init` -> one PUT to the presigned URL -> `confirm`. Rules that matter (spec 3.1, 4.3, 7):
+Upload of one file: seal -> `init` -> one PUT to the presigned URL (or the parts, see below) -> `confirm`. Rules that
+matter (spec 3.1, 4.3, 7, 8.3):
 
 - The source file is never changed, moved or deleted here. Every non-success leaves it `pending` in the manifest.
 - A `confirm` that answers `checksum_mismatch` is a failed revision: the count is stored in the manifest first, then the
   file is sealed again as a new revision (new `object_id`, new key, new nonce prefix; `replaces` stays the real
   current revision). The third failure on a path sets `flagged` beside `state: pending`, keeps the file, tells the host
   and stops: a flagged file is never retried by itself.
-- 401, 402, 403, 404, 410, 426, an API 503 and a multipart answer are not retried here: the outcome says why and the
-  file stays pending. Only a missing answer (network error, 5xx other than the API's 503, a busy storage 5xx) is
+- 401, 402, 403, 404, 410, 426 and an API 503 are not retried here: the outcome says why and the file stays pending. Only a missing answer (network error, 5xx other than the API's 503, a busy storage 5xx) is
   retried, with a growing pause.
 - A confirm that answered 202 and did not finish while polled keeps `awaiting_object_id`; `check_verification` looks
   again later and handles a failed read-back like a mismatch, and a deleted or vanished object by no longer waiting.
@@ -16,13 +17,22 @@ Upload of one file: seal -> `init` -> one PUT to the presigned URL -> `confirm`.
   next to the destination and moved into place only after the last chunk verified. A `pending` file is never
   overwritten, and a path that leaves the workspace is refused.
 
-The multipart upload belongs to engine-T6, the manifest file itself to engine-T7: this module talks to the manifest only
-through the small `ManifestPort`.
+- Multipart (engine-T6): when `init` answers `multipart`, the object key, nonce prefix and totals go to the upload
+  journal (`parts.py`) before the first part is sent. A restart seals the same bytes again from the journal, skips
+  `init`, asks the bucket which parts it holds (`GET parts`, the bucket is the truth) and sends only the missing or
+  wrong-sized ones. `confirm` is called only after a fresh listing shows every part at its exact size, so a half
+  object is never confirmed. A source that changed since the journal was written abandons it: a new revision starts
+  and no failure is counted. The journal is dropped when the revision is dead (mismatch, expired or deleted session,
+  changed source) or done; it is kept on offline, 402, 503, 401 and other waits.
+
+The manifest file itself belongs to engine-T7: this module talks to the manifest only through the small
+`ManifestPort`.
 """
 from __future__ import annotations
 
 import base64
 import binascii
+import io
 import os
 import tempfile
 import time
@@ -38,10 +48,13 @@ except ImportError:                     # pragma: no cover
 
 from . import api as A
 from . import crypto
+from . import parts as PT
 
 MAX_MISMATCHES = 3          # the third checksum mismatch on one path flags the file (spec 7)
 MAX_RESTARTS = 3            # restarts that are not mismatches (expired session, taken id) per call
+MAX_PART_ROUNDS = 3         # listings that may still show a missing part after the parts were sent
 _TMP_DIR = ".sx3-tmp"
+_DEAD_REASONS = frozenset(("gone", "not_found", "invalid", "conflict", "replaces_stale"))   # the journal is dropped
 
 
 class ManifestPort(Protocol):
@@ -87,7 +100,7 @@ class UploadSpec:
 class UploadOutcome:
     """`state` is `confirmed`, `pending` or `flagged`. `reason` is a stable code when it is not confirmed:
     quota, unauthorized, forbidden, not_found, not_enabled, gone, upgrade_required, uploads_paused, rate_limited,
-    offline, server_error, invalid, conflict, replaces_stale, needs_multipart, verification_pending, source_missing,
+    offline, server_error, invalid, conflict, replaces_stale, parts_incomplete, verification_pending, source_missing,
     flagged, storage_refused; from `check_verification` also checksum_mismatch (upload again), object_deleted and
     nothing_awaited. Carries no key, token or URL."""
     state: str
@@ -189,7 +202,8 @@ def safe_destination(root: Path, rel_path: str) -> Optional[Path]:
 class Transfer:
     def __init__(self, api: A.SX3Api, manifest: ManifestPort, *, retry: Optional[RetryPolicy] = None,
                  sleep: Callable[[float], None] = time.sleep, emit: Optional[Callable[[dict], None]] = None,
-                 mint_id: Callable[[], uuid.UUID] = uuid.uuid4, tmp_dir: Optional[Path] = None):
+                 mint_id: Callable[[], uuid.UUID] = uuid.uuid4, tmp_dir: Optional[Path] = None,
+                 journal: Optional[PT.Journal] = None):
         self._api = api
         self._manifest = manifest
         self._retry = retry or RetryPolicy()
@@ -197,6 +211,7 @@ class Transfer:
         self._emit = emit or (lambda event: None)
         self._mint_id = mint_id
         self._tmp_dir = Path(tmp_dir) if tmp_dir else None
+        self._journal_override = journal
 
     # ------------------------------------------------------------ shared plumbing
 
@@ -221,6 +236,12 @@ class Transfer:
 
     # ------------------------------------------------------------ upload
 
+    def _tmp_root(self, spec: UploadSpec) -> Path:
+        return self._tmp_dir or Path(spec.source).parent / _TMP_DIR
+
+    def _journal_of(self, spec: UploadSpec) -> PT.Journal:
+        return self._journal_override or PT.Journal(self._tmp_root(spec))
+
     def upload(self, spec: UploadSpec) -> UploadOutcome:
         key = spec.manifest_key
         entry = self._manifest.get(key) or {}
@@ -234,17 +255,25 @@ class Transfer:
         failures = int(entry.get("confirm_failures") or 0)
         restarts = 0
         attempts = 0
+        journal = self._journal_of(spec)
         while True:
             attempts += 1
             try:
-                return self._pending(key, replace(self._attempt(spec, attempts), attempts=attempts))
+                out = replace(self._attempt(spec, attempts), attempts=attempts)
+                if out.state == "confirmed" or out.reason == "verification_pending":
+                    journal.drop(key)               # after the manifest says so: a kill in between resumes safely
+                return self._pending(key, out)
             except _Stop as stop:
+                if stop.outcome.reason in _DEAD_REASONS:
+                    journal.drop(key)
                 return self._pending(key, replace(stop.outcome, attempts=attempts))
             except _Mismatch as m:
+                journal.drop(key)
                 failures, flagged = self._count_mismatch(key, failures, m)
                 if flagged:
                     return UploadOutcome("flagged", "flagged", attempts=attempts)
             except _Restart as r:
+                journal.drop(key)
                 self._manifest.update(key, awaiting_object_id=None)    # that revision is dead: nothing to wait for
                 restarts += 1
                 if restarts > MAX_RESTARTS:
@@ -270,23 +299,34 @@ class Transfer:
 
     def _attempt(self, spec: UploadSpec, attempts: int) -> UploadOutcome:
         key = spec.manifest_key
-        object_id = self._mint_id()
-        obj_key, prefix = crypto.new_object_key(), crypto.new_nonce_prefix()
+        journal = self._journal_of(spec)
+        resume = journal.load(key)                  # an upload that was cut off earlier; None for a fresh one
+        if resume is not None:
+            object_id, obj_key, prefix = uuid.UUID(resume.object_id), resume.object_key, resume.nonce_prefix
+            chunk_log2 = resume.chunk_log2
+        else:
+            object_id = self._mint_id()
+            obj_key, prefix, chunk_log2 = crypto.new_object_key(), crypto.new_nonce_prefix(), spec.chunk_log2
         own_tmp = self._tmp_dir is None
-        tmp_root = self._tmp_dir or Path(spec.source).parent / _TMP_DIR
+        tmp_root = self._tmp_root(spec)
         tmp_root.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(prefix="up-", suffix=".sx3tmp", dir=str(tmp_root))
+        tmp_name = tmp_root / journal.path_of(key).with_suffix(".sx3tmp").name   # one name per file: no litter
         try:
-            with os.fdopen(fd, "w+b") as cipher:
+            with open(tmp_name, "w+b") as cipher:
                 try:
                     with open(spec.source, "rb") as src:
                         sealed = crypto.seal_stream(src, cipher, obj_key, object_id.bytes, prefix,
-                                                    spec.chunk_log2, spec.dedup_key)
+                                                    chunk_log2, spec.dedup_key)
                 except FileNotFoundError:
                     raise _Stop(UploadOutcome("pending", "source_missing"))
                 cipher.flush()
+                if resume is not None:
+                    if (sealed.bytes, sealed.sha256_cipher, sealed.hmac_plain) != (
+                            resume.bytes, resume.sha256_cipher, resume.hmac_plain):
+                        raise _Restart("source_changed")        # the file is not what was sealed: a new revision
+                    return self._multipart(spec, resume, cipher, sealed, journal, resumed=True)
                 request = {"object_id": str(object_id), "project_id": spec.project_id, "kind": spec.kind,
-                           "bytes": sealed.bytes, "chunk_log2": spec.chunk_log2, "hmac_plain": sealed.hmac_plain,
+                           "bytes": sealed.bytes, "chunk_log2": chunk_log2, "hmac_plain": sealed.hmac_plain,
                            "stripped": spec.stripped, "origin": spec.origin,
                            "object_key": base64.b64encode(obj_key).decode("ascii")}
                 for name, value in (("call_id", spec.call_id), ("rel_path", spec.rel_path),
@@ -294,8 +334,14 @@ class Transfer:
                     if value is not None:
                         request[name] = value
                 init = self._init(request)
+                if init.get("mode") == "multipart":
+                    PT.check_geometry(sealed.bytes, init.get("part_size"), init.get("part_count"))
+                    entry = PT.JournalEntry(str(object_id), obj_key, prefix, chunk_log2, sealed.bytes,
+                                            sealed.sha256_cipher, sealed.hmac_plain, init["rev"], init["part_size"])
+                    journal.save(key, entry)                    # durable before the first part leaves
+                    return self._multipart(spec, entry, cipher, sealed, journal, resumed=False)
                 if init.get("mode") != "single" or sealed.bytes > int(init.get("single_put_max") or sealed.bytes):
-                    raise _Stop(UploadOutcome("pending", "needs_multipart", str(object_id)))
+                    raise A.ServerError(200, "", "bad_body", "init answer does not fit the object")
                 self._put(request, init, cipher, sealed.bytes)
                 return self._confirm(spec, str(object_id), sealed, init)
         except A.ApiError as e:
@@ -312,6 +358,83 @@ class Transfer:
                     tmp_root.rmdir()                            # only when empty
                 except OSError:
                     pass
+
+    # ------------------------------------------------------------ multipart (engine-T6)
+
+    def _multipart(self, spec: UploadSpec, entry: PT.JournalEntry, cipher: BinaryIO, sealed: crypto.SealResult,
+                   journal: PT.Journal, resumed: bool) -> UploadOutcome:
+        key, oid = spec.manifest_key, entry.object_id
+        try:
+            send_parts = True
+            if resumed:                                         # the confirm may have gone through before the kill
+                meta = self._call(lambda: self._api.get_object(oid))
+                verdict = _read_back(meta)
+                if verdict == "confirmed":
+                    return self._confirmed(key, oid, sealed.hmac_plain, meta)
+                if verdict == "deleted":
+                    raise _Restart("object_deleted")
+                if verdict == "mismatch":
+                    known = int((self._manifest.get(key) or {}).get("confirm_failures") or 0)
+                    theirs = int(meta.get("confirm_failures") or 0)
+                    if theirs > known:                          # a failure the manifest has not counted yet
+                        raise _Mismatch(theirs, bool(meta.get("flagged")))
+                    raise _Restart("revision_failed")           # already counted (or counted per path): not twice
+                send_parts = meta.get("state") != "pending_verification"
+            if not send_parts:                                  # the confirm was accepted and is being read back
+                self._manifest.update(key, awaiting_object_id=oid, state="pending", hmac_plain=sealed.hmac_plain)
+                done = self._poll(key, oid)                     # the contract is silent on a second confirm: wait
+                if done is None:
+                    return UploadOutcome("pending", "verification_pending", oid, entry.rev)
+                return self._confirmed(key, oid, sealed.hmac_plain, done)
+            if send_parts:
+                self._send_parts(key, entry, cipher, journal)
+        except A.ObjectGone as g:
+            if g.reason in ("upload_expired", ""):
+                raise _Restart("upload_expired")
+            raise
+        except A.NotFound:
+            raise _Restart("session_gone")                      # the server no longer knows this session
+        return self._confirm(spec, oid, sealed, {"rev": entry.rev})
+
+    def _send_parts(self, key: str, entry: PT.JournalEntry, cipher: BinaryIO, journal: PT.Journal) -> None:
+        """Return only when a fresh listing shows every part at its exact size; the bucket is the truth."""
+        oid = entry.object_id
+        client = PT.PartsClient(self._api)
+        total = PT.part_count(entry.bytes, entry.part_size)
+        for round_no in range(MAX_PART_ROUNDS + 1):
+            size, have = self._call(lambda: client.list(oid))
+            if size is not None and size != entry.part_size:
+                raise _Restart("part_size_changed")
+            todo = PT.missing_parts(entry.bytes, entry.part_size, have)
+            if not todo:
+                return
+            if round_no == MAX_PART_ROUNDS:
+                break
+            for batch in PT.batches(todo):
+                signed = self._call(lambda: client.sign(oid, batch))
+                for number in batch:
+                    self._put_part(client, entry, cipher, number, signed[number])
+                    journal.note_part(key, entry, number)
+                    self._event("sx3.upload.part", key=key, part=number, parts=total)
+        raise _Stop(UploadOutcome("pending", "parts_incomplete", oid, entry.rev))
+
+    def _put_part(self, client: PT.PartsClient, entry: PT.JournalEntry, cipher: BinaryIO, number: int,
+                  put: dict) -> None:
+        offset, length = PT.part_range(number, entry.bytes, entry.part_size)
+        cipher.seek(offset)
+        data = cipher.read(length)
+        if len(data) != length:
+            raise _Restart("cipher_truncated")                  # the temp file is damaged: seal anew as a new revision
+        refreshed = False
+        while True:
+            try:
+                self._call(lambda: self._api.put_bytes(put, io.BytesIO(data), length))
+                return
+            except A.StorageError:
+                if refreshed:
+                    raise
+                refreshed = True                                # the signature may have expired: sign this part again
+                put = self._call(lambda: client.sign(entry.object_id, [number]))[number]
 
     def _outcome_of(self, err: A.ApiError, object_id: str) -> UploadOutcome:
         after = err.retry_after_s if isinstance(err, A.RetryLater) else None
@@ -340,7 +463,7 @@ class Transfer:
                 refreshed = True                                # the signature may have expired: init is idempotent
                 init = self._init(request)
                 if init.get("mode") != "single":
-                    raise _Stop(UploadOutcome("pending", "needs_multipart", request["object_id"]))
+                    raise _Restart("mode_changed")              # the server now wants parts: a new revision
 
     def _put_once(self, init: dict, cipher: BinaryIO, size: int) -> None:
         cipher.seek(0)                                          # every try sends the object from its first byte

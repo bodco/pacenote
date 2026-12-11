@@ -55,6 +55,13 @@ class FakeObjectsServer(A.Transport):
         self.gone_downloads = {}     # object_id -> reason
         self.expire_presign_once = 0 # the next N bucket requests answer 403 (an expired signature)
         self.bucket_5xx = 0          # the next N bucket requests answer 503 (storage busy)
+        # multipart (engine-T6)
+        self.part_size = 5 << 20     # the server's answer in `init`; a test sets a small one
+        self.parts = {}              # object_id -> {part_number: bytes} the bucket holds for the open session
+        self.part_puts = []          # (object_id, part_number) of every part PUT that reached the bucket
+        self.confirm_calls = []      # (object_id, number of parts the bucket held) of every confirm that reached it
+        self.incomplete_confirms = 0 # confirms that arrived while a part was missing or of the wrong size
+        self.expire_session_on_parts = 0   # the next N parts calls answer 410 upload_expired
 
     # ------------------------------------------------------------ the Transport
 
@@ -84,6 +91,9 @@ class FakeObjectsServer(A.Transport):
         m = re.fullmatch(r"/v1/objects/([0-9a-f-]{36})/(confirm|download)", path)
         if method == "POST" and m:
             return self._confirm(m.group(1), payload) if m.group(2) == "confirm" else self._download(m.group(1), payload)
+        m = re.fullmatch(r"/v1/objects/([0-9a-f-]{36})/parts", path)
+        if m and method in ("GET", "POST"):
+            return self._parts(method, m.group(1), payload)
         m = re.fullmatch(r"/v1/objects/([0-9a-f-]{36})", path)
         if method == "GET" and m:
             return self._get(m.group(1))
@@ -128,7 +138,8 @@ class FakeObjectsServer(A.Transport):
         self.sessions[oid] = dict(p)
         self.objects[oid] = {**{k: p.get(k) for k in ("project_id", "call_id", "kind", "rel_path", "bytes",
                                                       "hmac_plain", "chunk_log2", "object_key", "replaces")},
-                             "object_id": oid, "rev": rev, "state": "uploading", "verified_at": None,
+                             "multipart": self.multipart or p["bytes"] > self.single_put_max,
+                             "part_size": self.part_size, "object_id": oid, "rev": rev, "state": "uploading", "verified_at": None,
                              "backup_verified_at": None, "confirm_failures": 0, "flagged": False}
         return self._init_answer(oid, 201)
 
@@ -136,8 +147,8 @@ class FakeObjectsServer(A.Transport):
         o = self.objects[oid]
         body = {"object_id": oid, "rev": o["rev"], "single_put_max": self.single_put_max,
                 "expires_at": "2026-12-12T00:00:00Z"}
-        if self.multipart or o["bytes"] > self.single_put_max:
-            body.update(mode="multipart", part_size=5 << 20, part_count=-(-o["bytes"] // (5 << 20)))
+        if o["multipart"]:
+            body.update(mode="multipart", part_size=o["part_size"], part_count=-(-o["bytes"] // o["part_size"]))
         else:
             body.update(mode="single", put={"url": STORAGE + oid + "?sig=PLACEHOLDER", "method": "PUT",
                                             "headers": {"Content-Type": "application/octet-stream"}})
@@ -154,6 +165,15 @@ class FakeObjectsServer(A.Transport):
         if self.expire_session_on_confirm:
             self.expire_session_on_confirm -= 1
             return _problem(410, "gone", "object_gone", reason="upload_expired")
+        if o["multipart"]:
+            held = self.parts.get(oid, {})
+            self.confirm_calls.append((oid, len(held)))
+            count = -(-o["bytes"] // o["part_size"])
+            if sorted(held) != list(range(1, count + 1)) or any(
+                    len(held[n]) != min(o["part_size"], o["bytes"] - (n - 1) * o["part_size"]) for n in held):
+                self.incomplete_confirms += 1       # the real server would not complete a half object
+                return self._mismatch(oid)
+            self.bucket[oid] = b"".join(held[n] for n in sorted(held))
         data = self.bucket.get(oid, b"")
         if len(data) != p["bytes"] or len(data) != o["bytes"]:
             return self._mismatch(oid)
@@ -165,6 +185,27 @@ class FakeObjectsServer(A.Transport):
         if hashlib.sha256(data).hexdigest() != p["sha256_cipher"]:
             return self._mismatch(oid)
         return self._finish(oid)
+
+    def _parts(self, method, oid, payload):
+        o = self.objects.get(oid)
+        if o is None or not o["multipart"] or o["state"] == "confirmed":
+            return _problem(404, "not_found", "not_found")
+        if self.expire_session_on_parts:
+            self.expire_session_on_parts -= 1
+            return _problem(410, "gone", "object_gone", reason="upload_expired")
+        held = self.parts.setdefault(oid, {})
+        if method == "GET":
+            body = {"part_size": o["part_size"],
+                    "uploaded": [{"part_number": n, "bytes": len(held[n])} for n in sorted(held)]}
+            return A.Response(200, {}, json.dumps(body).encode())
+        count = -(-o["bytes"] // o["part_size"])
+        nums = (payload or {}).get("part_numbers")
+        if not isinstance(nums, list) or not nums or len(nums) > 100 \
+                or not all(isinstance(n, int) and 1 <= n <= count for n in nums):
+            return _problem(422, "invalid", "malformed")
+        body = {"parts": [{"part_number": n, "url": "{}{}?part={}&sig=PLACEHOLDER".format(STORAGE, oid, n),
+                           "method": "PUT", "headers": {}, "expires_at": "2026-12-12T00:00:00Z"} for n in nums]}
+        return A.Response(200, {}, json.dumps(body).encode())
 
     def _mismatch(self, oid):
         o = self.objects[oid]
@@ -227,6 +268,22 @@ class FakeObjectsServer(A.Transport):
             self.bucket_5xx -= 1
             return A.Response(503, {}, b"<Error>SlowDown</Error>")
         oid = parts.path[len("/o/"):]
+        part = urllib.parse.parse_qs(parts.query).get("part")
+        if method == "PUT" and part:
+            o = self.objects.get(oid)
+            data = body if isinstance(body, (bytes, bytearray)) else body.read()
+            assert int(headers["content-length"]) == len(data), "Content-Length must match the body"
+            n = int(part[0])
+            if (o is None or not o["multipart"] or o["state"] == "confirmed"
+                    or not 1 <= n <= -(-o["bytes"] // o["part_size"])
+                    or len(data) != min(o["part_size"], o["bytes"] - (n - 1) * o["part_size"])):
+                return A.Response(400, {}, b"<Error>InvalidPart</Error>")
+            if self.corrupt_puts:
+                self.corrupt_puts -= 1
+                data = data[:-1] + bytes([data[-1] ^ 1])
+            self.parts.setdefault(oid, {})[n] = bytes(data)
+            self.part_puts.append((oid, n))
+            return A.Response(200, {}, b"")
         if method == "PUT":
             data = body if isinstance(body, (bytes, bytearray)) else body.read()
             assert int(headers["content-length"]) == len(data), "Content-Length must match the body"

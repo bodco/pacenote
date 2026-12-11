@@ -205,12 +205,12 @@ def test_410_on_confirm_restarts_as_a_new_revision_without_counting_a_failure(ri
     assert rig.manifest.get("notes.md")["confirm_failures"] == 0
 
 
-def test_multipart_answer_leaves_the_file_pending_for_t6(rig):
+def test_multipart_answer_is_completed_by_parts_not_left_pending(rig):
     rig.server.multipart = True
+    rig.server.part_size = 100
     src = rig.source()
     out = rig.tr.upload(rig.spec(src))
-    assert (out.state, out.reason) == ("pending", "needs_multipart") and src.exists()
-    assert not any(c[1] == "bucket" for c in rig.server.calls)
+    assert out.state == "confirmed" and rig.server.part_puts and src.exists()
 
 
 def test_transient_errors_are_retried_with_backoff(rig):
