@@ -447,6 +447,7 @@ struct CallPageView: View {
             CallConsentLine(file: file)        // 0.13.0 (B8 part 2): the consent record of the call
             RecordingRow(file: file)           // 0.9.5: the call recording, if there is one
             ServerSyncRow(file: file)          // 0.12.1 (B8): the call's copy on the Pacenote server
+            SX3CallNote(file: file)            // PB-122 app-T11: M1 and an organization project: what the team does not see
             CallOrgRow(file: file)             // 0.17.0 (B6b): its organization, who sees it, Private
             EvidenceNoticePageLine()           // PB-15 A16 (6.1): the evidence notice on each call page until Got it
             OrgStateUpdateLine(file: file, decisions: decisions(o), risks: o.risks).padding(.top, 10)   // 0.17.0 (contract 9 block 5)

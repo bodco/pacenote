@@ -286,6 +286,50 @@ public enum TeamCalls {
                         weeks: ((o["weeks"] as? [[String: Any]]) ?? []).compactMap { w in (w["week"] as? String).map { Week(week: $0, n: numbers(w)) } })
     }
 
+    // MARK: PB-122 app-T11 (SX3): the project search, POST /v1/search (contract SearchRequest and SearchResponse)
+
+    public static let projectSearchPath = "/v1/search"
+
+    /// The body of one project search: the project and the words. No organization, period or person (the server decides access).
+    public static func projectSearchBody(project: String, q: String, limit: Int = 50, cursor: String? = nil) -> Data {
+        var o: [String: Any] = ["project_id": project, "query": q.trimmingCharacters(in: .whitespacesAndNewlines),
+                                "limit": min(max(limit, 1), 50)]
+        if let cursor { o["cursor"] = cursor }
+        return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data("{}".utf8)
+    }
+
+    public struct ProjectSearch: Equatable {
+        public var hits: [Hit]
+        public var next: String?
+        /// True when a member keeps this project in M1; the app shows a footer and never names the member.
+        public var m1Note: Bool
+        public init(hits: [Hit], next: String? = nil, m1Note: Bool) { self.hits = hits; self.next = next; self.m1Note = m1Note }
+    }
+
+    /// Reads a SearchResponse. A hit with no call (a project file) has nothing to open here, so it is left out; several
+    /// hits of one call (transcript and notes) become one row, the first as the server ranked them.
+    public static func projectSearch(_ d: Data, projectID: String, projectName: String) -> ProjectSearch? {
+        guard let o = obj(d), let items = o["hits"] as? [[String: Any]] else { return nil }
+        var seen = Set<String>(), out: [Hit] = []
+        for h in items {
+            guard let cid = h["call_id"] as? String, !cid.isEmpty, seen.insert(cid).inserted else { continue }
+            let owner = h["owner"] as? [String: Any]
+            let call = Item(id: cid, ownerID: (owner?["user_id"] as? String) ?? "", ownerName: (owner?["name"] as? String) ?? "",
+                            projectID: projectID, projectName: projectName, title: nil, start: date(h["said_at"]), durationS: 0,
+                            callType: "", isPrivate: false, hasSummary: false, hasSheet: false, hasRecording: false,
+                            hasTranscript: false, seriesKey: "")
+            out.append(Hit(call: call, field: "summary", snippet: (h["snippet"] as? String) ?? ""))
+        }
+        return ProjectSearch(hits: out, next: o["next_cursor"] as? String, m1Note: (o["m1_note"] as? Bool) == true)
+    }
+
+    /// Several project answers as one list: no call twice, and a chosen person keeps only their own hits.
+    public static func mergeProjectSearch(_ parts: [ProjectSearch], person: String) -> ProjectSearch {
+        var seen = Set<String>(), hits: [Hit] = []
+        for h in parts.flatMap(\.hits) where (person.isEmpty || h.call.ownerID == person) && seen.insert(h.call.id).inserted { hits.append(h) }
+        return ProjectSearch(hits: hits, next: parts.compactMap(\.next).first, m1Note: parts.contains { $0.m1Note })
+    }
+
     public struct Hit: Identifiable, Equatable {
         public var id: String { call.id }
         public var call: Item
@@ -453,5 +497,24 @@ public enum TeamCalls {
     public static func length(_ s: Int) -> String {
         let m = s / 60, h = m / 60, r = m % 60
         return h == 0 ? "\(r) min" : (r == 0 ? "\(h) h" : "\(h) h \(r) min")
+    }
+}
+
+// PB-122 app-T11 (SX3, spec 1A.6, 5.4): when the three M1 team notes show. Pure, for CoreChecks. A note never names
+// the member who keeps a project in M1, and nothing shows while the flag `sx3` is off.
+public enum SX3TeamNotes {
+    public static let searchKey = "search.team.m1Note"
+    public static let listKey = "team.list.m1Note"
+    public static let callKey = "storage.m1.teamNote"
+
+    /// The footer of a team search: the server says (`m1_note`) that a member keeps this project in M1.
+    public static func searchNote(m1Note: Bool, flagOn: Bool) -> String? { flagOn && m1Note ? searchKey : nil }
+
+    /// The note on the lead's team list (spec 1A.6): the list carries no per-call place, so it shows whenever the flag is on.
+    public static func listNote(flagOn: Bool) -> String? { flagOn ? listKey : nil }
+
+    /// The note on the call page: the project is kept on this Mac only (M1) and is shared with an organization's project.
+    public static func callNote(mode: StorageMode, linkedToOrg: Bool, flagOn: Bool) -> String? {
+        flagOn && linkedToOrg && mode == .local ? callKey : nil
     }
 }

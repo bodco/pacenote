@@ -31,6 +31,8 @@ final class TeamStore: ObservableObject {
     @Published private(set) var overview: TeamCalls.Overview?
     @Published private(set) var hits: [TeamCalls.Hit]?
     @Published private(set) var truncated = false
+    /// PB-122 app-T11: the server says a member keeps a searched project in M1 (the footer never names them).
+    @Published private(set) var m1Note = false
     @Published private(set) var loading = false
     @Published private(set) var problem: String?
     /// Projects and call types seen in the loaded calls, for their filters (the server has no list of the team's projects).
@@ -149,10 +151,43 @@ final class TeamStore: ObservableObject {
         loading = true; defer { loading = false }
         AnalyticsTracker.shared.action("team_search", scr: "team_search", o: orgID)
         let t0 = Date()
+        // PB-122 app-T11: with the flag on the search runs on the project search (POST /v1/search), else as before
+        if sx3On, !(project.isEmpty && projects.isEmpty) { await runProjectSearch(t0); return }
+        m1Note = false
         guard let r = await get(TeamCalls.searchPath(org: orgID, q: query, filter: filter)) else { return }
         AnalyticsTracker.shared.perf("team_search", ms: Int(Date().timeIntervalSince(t0) * 1000), ok: r.1 == 200, o: orgID)
         guard r.1 == 200, let s = TeamCalls.search(r.0) else { failed(r.0, r.1); return }
         hits = s.hits; truncated = s.truncated
+    }
+
+    private var sx3On: Bool { SX3Flag.on(AppConfig.load(from: AppPaths.config)) }
+
+    /// PB-122 app-T11: one POST per project (the chosen one, else every project the list shows), merged. The server
+    /// decides access; the answer carries `m1_note` and no organization, period or person filter (the person is kept here).
+    private func runProjectSearch(_ t0: Date) async {
+        let scope = project.isEmpty ? projects : projects.filter { $0.id == project }
+        let targets = scope.isEmpty ? [ProjectRef(id: project, name: "")] : scope
+        var parts: [TeamCalls.ProjectSearch] = []
+        var refused: (Data, Int)?
+        for p in targets {
+            let body = TeamCalls.projectSearchBody(project: p.id, q: query)
+            let r: (Data, Int)
+            do { r = try await PacenoteAccount.shared.api("POST", TeamCalls.projectSearchPath, body: body) } catch {
+                problem = L("team.err.network"); return
+            }
+            if r.1 == 403 { refused = r; continue }                 // a project this person may not search: the others still answer
+            guard r.1 == 200, let s = TeamCalls.projectSearch(r.0, projectID: p.id, projectName: p.name) else { failedSearch(r.0, r.1); return }
+            parts.append(s)
+        }
+        AnalyticsTracker.shared.perf("team_search", ms: Int(Date().timeIntervalSince(t0) * 1000), ok: !parts.isEmpty, o: orgID)
+        if parts.isEmpty, let r = refused { failedSearch(r.0, r.1); return }
+        let all = TeamCalls.mergeProjectSearch(parts, person: person)
+        hits = all.hits; m1Note = all.m1Note; truncated = false
+    }
+
+    /// A refused project search (the policy is off, 403) is not "your plan has no team view".
+    private func failedSearch(_ d: Data, _ c: Int) {
+        if c == 403 { problem = L("team.err.server", ["text": PacenoteServer.problem(d, status: c)]) } else { failed(d, c) }
     }
 
     func person(_ id: String) -> String {
@@ -323,6 +358,8 @@ struct TeamView: View {
                 }
                 .listStyle(.inset)
             }
+            // PB-122 app-T11: some calls may be kept on a member's Mac only (spec 1A.6)
+            SX3NoteLine(key: SX3TeamNotes.listNote(flagOn: SX3Flag.on(AppConfig.load(from: AppPaths.config))))
         }
     }
 
@@ -348,6 +385,8 @@ struct TeamView: View {
                 }
                 .listStyle(.inset)
             }
+            // PB-122 app-T11: a member keeps a searched project in M1; the footer never names them
+            SX3NoteLine(key: SX3TeamNotes.searchNote(m1Note: store.m1Note, flagOn: SX3Flag.on(AppConfig.load(from: AppPaths.config))))
         }
     }
 
@@ -373,7 +412,7 @@ struct TeamCallRow: View {
                 }
                 HStack(spacing: 8) {
                     if let s = item.start { Text(s.formatted(date: .abbreviated, time: .shortened)) }
-                    Text(TeamCalls.length(item.durationS))
+                    if item.durationS > 0 { Text(TeamCalls.length(item.durationS)) }     // PB-122 app-T11: a search hit has no length
                     if !item.projectName.isEmpty { Text(item.projectName).lineLimit(1) }
                     if !item.callType.isEmpty { Text(item.callType) }
                 }
