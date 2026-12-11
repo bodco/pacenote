@@ -80,7 +80,18 @@ topic_gate:
   window_s: 600                 # same topic within 10 minutes of its last card (or of the last time it was asked);
                                 # PB-248 (owner 11.12, was 180): a re-ask that passes updates the topic's card (the
                                 # earlier one is taken away), it never adds a second card
-  cover_window_s: 180           # PB-248: the PM's answer aloud holds the topic's follow-ups this long (the old window)
+  cover_window_s: 180           # PB-248: the PM's answer aloud holds the topic's follow-ups this long (the old window);
+                                # a direct question to the PM that is not the question the topic's card answered passes
+  # PB-248 (owner 11.12): the same point within window_s updates the earlier card (it is taken away, the new one takes
+  # its place), whatever the trigger. Same point: by meaning on the local embedding model (moved_on > meaning, cosine
+  # of the two gists at least same_point_min; not calibrated yet), else by the gists' words (5-letter stems, at least
+  # point_stems_min each, shared point_overlap_min of the smaller one)
+  point_overlap_min: 0.75
+  point_stems_min: 3
+  same_point_min: 0.85
+  question_stale_s: 120         # PB-248: a re-ask of a question first asked more than this ago is held
+                                # (topic_old_question) once the call picture's topic is another one; a late direct
+                                # question after a topic change is shown late only up to this age
   topic_overlap_min: 0.5        # same topic: shared 5-letter stems (English endings folded) over the smaller topic (own
                                 # matcher, not topic_similarity_min); one shared word of two 2+ word topics is two topics;
                                 # a search's question or a gist must hold more than half of the topic's stems; a card is

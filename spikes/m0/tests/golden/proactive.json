@@ -2628,7 +2628,7 @@
 "input": 100,
 "line_id": 88,
 "model": "fake-sonnet",
-"output": 37,
+"output": 38,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -2636,7 +2636,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 27\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 1 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 38\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 7 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -2663,7 +2663,7 @@
 "input": 100,
 "line_id": 89,
 "model": "fake-haiku",
-"output": 24,
+"output": 26,
 "reasoning": null,
 "retried": null,
 "role": "classify",
@@ -2671,7 +2671,29 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": false, \"level\": \"info\", \"trigger\": \"none\", \"topic\": \"topic 0\", \"reason\": \"scripted\"}",
+"text_head": "{\"need_tip\": true, \"level\": \"red\", \"trigger\": \"pm_commitment\", \"topic\": \"topic 4\", \"reason\": \"scripted\"}",
+"usd": null
+},
+{
+"at": "10:13:48",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 89,
+"model": "fake-sonnet",
+"output": 38,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"gist\": \"Tip 8\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 1 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 }
 ],
@@ -3270,7 +3292,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "ce40cd0c1452"
+"user_sha": "01e15415fa6a"
 },
 {
 "model": "fake-haiku",
@@ -3278,7 +3300,11 @@
 },
 {
 "model": "fake-haiku",
-"user_sha": "8ee6bb01d548"
+"user_sha": "f9879c7c137e"
+},
+{
+"model": "fake-sonnet",
+"user_sha": "92044b0d00b8"
 }
 ],
 "timing": [
@@ -4682,18 +4708,12 @@
 {
 "available_at": 36816.0,
 "context_revision": 0,
-"e2e_gist_s": 1.0,
-"e2e_s": 1.0,
-"e2e_shown_s": 1.0,
-"emit_at": 36816.0,
 "gist": "Tip 81",
 "gist_at": 36816.0,
-"level": "orange",
 "line_id": 86,
-"outcome": "emitted",
+"outcome": "topic_old_question",
 "route": "direct",
 "seg_end": 36815.0,
-"shown_at": 36816.0,
 "signals": [
 "question",
 "second_person"
@@ -4703,13 +4723,13 @@
 "tip_done": 36816.0,
 "tip_start": 36816.0,
 "to_pm": true,
-"topic_reask": true,
+"topic_gate": "topic_old_question",
 "written": 36816.0
 },
 {
 "available_at": 36824.0,
 "context_revision": 0,
-"gist": "Tip 27",
+"gist": "Tip 38",
 "gist_at": 36824.0,
 "line_id": 88,
 "outcome": "diet_phrase_repeat",
@@ -4724,21 +4744,31 @@
 "tip_done": 36824.0,
 "tip_start": 36824.0,
 "to_pm": true,
-"topic_reask": true,
 "written": 36824.0
 },
 {
 "available_at": 36828.0,
+"classify": {
+"level": "red",
+"need_tip": true,
+"reason": "scripted",
+"topic": "topic 4",
+"trigger": "pm_commitment"
+},
 "classify_done": 36828.0,
 "classify_start": 36828.0,
-"error": null,
+"context_revision": 0,
+"gist": "Tip 8",
+"gist_at": 36828.0,
 "line_id": 89,
-"outcome": "classify_invalid",
+"outcome": "diet_phrase_repeat",
 "route": "periodic",
 "seg_end": 36827.0,
 "signals": [],
 "speaker": "them",
 "src": "10:13:44",
+"tip_done": 36828.0,
+"tip_start": 36828.0,
 "to_pm": false,
 "written": 36828.0
 }
@@ -6211,40 +6241,6 @@
 "topic": "topic 2",
 "trigger": "add_fact",
 "uid": "a83-794000"
-},
-{
-"at": "10:13:36",
-"engine": "app",
-"gist": "Tip 81",
-"kind": "tip",
-"level": "orange",
-"partial": true,
-"schema_version": 1,
-"src": "10:13:32",
-"t": "10:13:36",
-"uid": "a86-816000"
-},
-{
-"at": "10:13:36",
-"engine": "app",
-"fact_ids": [
-"F1"
-],
-"gist": "Tip 81",
-"items": [
-"Review on Monday"
-],
-"kind": "tip",
-"late": false,
-"level": "orange",
-"phrase": "We ship it on Tuesday, 3 users.",
-"schema_version": 1,
-"source": "tracker, 04.01",
-"src": "10:13:32",
-"t": "10:13:36",
-"topic": "topic 3",
-"trigger": "direct_question",
-"uid": "a86-816000"
 },
 {
 "actions": [

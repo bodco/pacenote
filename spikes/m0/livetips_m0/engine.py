@@ -2070,8 +2070,10 @@ class Engine:
             if run.kept:
                 why, rep = None, bool(run.span.get("topic_reask"))
             else:
+                hist = getattr(self, "sit_topics", None) or []   # PB-248: the call picture's topic now
                 why, rep = self.topic_gate.judge(obj, run.line.text, now, run.uid, ours=run.side == "team",
-                                                 direct=trigger in topic_gate.DIRECT, question=self._routed_question(run))
+                                                 direct=trigger in topic_gate.DIRECT, question=self._routed_question(run),
+                                                 now_topic=hist[-1][1] if hist else "")
             if not why and full:
                 why = self.topic_gate.contradiction(obj, now, run.uid, run.line.text)
         if why:
@@ -2106,8 +2108,28 @@ class Engine:
                    or (run_trigger and not self.topic_gate.gated(run_trigger)))
         return bool(run.span.get("meeting") or meeting_role(self.meta()) or run.line.speaker == "me" or warning)
 
-    def _topic_record(self, run: "TipRun", obj: dict, now: float, final: bool = False) -> None:
-        """Called under self.lock with the card that goes on screen, after its diet: a re-ask becomes orange here."""
+    def _same_point(self, run: "TipRun") -> List[str]:
+        """PB-248 fix round 3: the earlier cards on screen whose point the local embedding model (topic_meaning, the
+        moved_on > meaning server) finds the same as this tip's gist (cosine at least topic_gate > same_point_min).
+        Asked outside self.lock (the model may take up to its timeout); [] when the model is off, down or slow, then
+        the gists' words decide (TopicGate.updates)."""
+        chk = getattr(self, "topic_meaning", None)
+        text = topic_gate.point_text(run.obj)
+        if chk is None or not text or run.line is None or self._topic_free(run, run.obj):
+            return []
+        w = float(self.topic_gate.cfg["window_s"])
+        with self.lock:
+            pts = [(p.uid, p.text) for p in self.topic_gate.points if p.uid != run.uid and run.done - p.at <= w]
+        if not pts:
+            return []
+        sims = chk.similarities(text, [t for _, t in pts])
+        m = float(self.topic_gate.cfg["same_point_min"])
+        return [u for (u, _), s in zip(pts, sims or []) if s >= m]
+
+    def _topic_record(self, run: "TipRun", obj: dict, now: float, final: bool = False,
+                      same: Optional[List[str]] = None) -> None:
+        """Called under self.lock with the card that goes on screen, after its diet: a re-ask becomes orange here.
+        same: the cards the embedding model found on the same point (_same_point)."""
         if run.span.get("meeting"):
             return
         reask = bool(run.span.get("topic_reask"))
@@ -2117,10 +2139,11 @@ class Engine:
         # a warning or a tip from the PM's own line answers no topic: kept for the contradiction check only (review r5)
         self.topic_gate.record(obj, run.line.text, now, run.uid, reask=reask, theirs=theirs and run.side is not None,
                                opens=not self._topic_free(run, obj))
-        # PB-248: a re-ask of the same question updates the topic's card, it is no second card. Only for the full tip,
-        # after its last check (_tip_diet is the last step), so a tip dropped later never leaves the PM with no card
-        if reask and final:
-            for u in self.topic_gate.replaced(run.uid):
+        # PB-248: the same point within window_s (the same question again, or the same gist by meaning or words)
+        # updates the earlier card, it is no second card. Only for the full tip, after its last check (_tip_diet is the
+        # last step), so a tip dropped later never leaves the PM with no card
+        if final:
+            for u in self.topic_gate.updates(run.uid, same or ()):
                 self.tips[:] = [t for t in self.tips if t.get("uid") != u]
                 self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "retract", "uid": u, "replaced_by": run.uid})
 
@@ -2236,7 +2259,11 @@ class Engine:
     def _topic_left(self, run: "TipRun", obj: dict) -> Optional[str]:
         """PB-248 (owner 11.12): the call picture moved to another topic after the trigger line and the tip is not on
         the new one (tip_filter.topic_left): dropped. A direct question to the PM that is still open (stale() above
-        found no answer of the PM after it) is shown, marked late. Warnings and the PM's own lines are never dropped."""
+        found no answer of the PM after it) is shown, marked late, while it is at most topic_gate > question_stale_s
+        old (2 minutes); an older one is dropped too (owner: an old question is not repeated once the topic changed).
+        Warnings and the PM's own lines are never dropped. Fix round 3: the topics compared are the call picture's (the
+        model's own words for the talk); before a drop the local embedding model (topic_meaning, as _moved_on_meaning)
+        may still find a real line after the trigger on the tip's subject in other words, and that keeps the tip."""
         if self._topic_free(run, obj) or run.line is None:
             return None
         hist = list(getattr(self, "sit_topics", []) or [])
@@ -2246,7 +2273,16 @@ class Engine:
         then = next((tp for at, tp in reversed(hist) if at <= end), "")
         if not tip_filter.topic_left(str(obj.get("topic") or obj.get("gist") or ""), then, hist[-1][1]):
             return None
-        if self._topic_trigger(run, obj) in topic_gate.DIRECT:
+        chk = getattr(self, "topic_meaning", None)
+        if chk is not None:
+            real = [h.text for h in self._after(run.line) if not is_backchannel(h.text)][-6:]
+            key = " ".join(str(x) for x in (obj.get("topic"), obj.get("gist"), run.line.text) if x)
+            got = chk.same_subject(key, real) if real else {"verdict": "unavailable"}
+            run.span["topic_left_meaning"] = {k: got.get(k) for k in ("verdict", "sim", "ms")}
+            if got.get("verdict") == "same":
+                return None
+        if (self._topic_trigger(run, obj) in topic_gate.DIRECT
+                and self._age(run.line) <= float(self.topic_gate.cfg["question_stale_s"])):
             run.span["late_topic"] = True
             return None
         return "topic_changed"
@@ -2377,10 +2413,11 @@ class Engine:
             # a gist already on screen is kept: no diet for its full tip
             verdict = None if run.kept else self._diet(run.obj, run.done, exempt=bool(run.span.get("rate_exempt")))
             if not verdict:
+                same = self._same_point(run)
                 with self.lock:
                     if not run.kept and run.obj.get("level") != "red":
                         self.last_nonred_emit = run.done
-                    self._topic_record(run, run.obj, run.done, final=True)
+                    self._topic_record(run, run.obj, run.done, final=True, same=same)
         return "diet_" + verdict if verdict else None
 
     def _emit_tip(self, run: "TipRun") -> None:
@@ -2388,6 +2425,9 @@ class Engine:
         seg_end = line.seg_end if line.seg_end is not None else line.t_s
         item = tip_item(run.obj, run.uid, line, run.trigger, done, late=(done - seg_end) > self.stale_s or bool(run.span.get("late_topic")),
                         sources=getattr(self.prompt, "fact_sources", None))
+        for k in ("gist", "phrase", "detail"):     # PB-248: no cluster tag or "Speaker 4" on a card, "the client"
+            if isinstance(item.get(k), str):
+                item[k] = tip_filter.plain_names(item[k], self._ui_uk())
         if not getattr(run, "partial", False):
             usage.log("tip_shown", {"kind": str(item.get("kind", ""))[:40]})     # 0.8.7 (M): the kind only
         with self.lock:
@@ -3832,8 +3872,10 @@ class Engine:
                 return
             # PB-105: a question on a topic answered on screen a moment ago gets no card and no search
             # a heard card is a question (looks_like_question above); one to the PM may still reopen a covered topic
+            hist = getattr(self, "sit_topics", None) or []
             why, rep = (None, False) if meeting_role(self.meta()) else self.topic_gate.judge(
-                {"q": q}, asked, now, uid, ours=ours, direct=bool(span.get("to_pm")), question=True)
+                {"q": q}, asked, now, uid, ours=ours, direct=bool(span.get("to_pm")), question=True,
+                now_topic=hist[-1][1] if hist else "")
             if why:
                 span["heard"] = why
                 return
@@ -3968,7 +4010,8 @@ class Engine:
                     uid, _ = self.__dict__.get("cd_heard_uid", {}).pop(question, ("", ""))
                 if uid:
                     self._retract(uid)
-                self.out_timing.write({"outcome": "search_not_found", "route": "answer_heard", "emit_at": done})
+                self.out_timing.write({"outcome": "search_error" if res.get("error") else "search_not_found",
+                                       "route": "answer_heard", "emit_at": done})
                 return
             body["trigger"] = "heard_answer"
             with self.lock:           # the answer takes the heard card's place in the window (same uid)
@@ -4726,8 +4769,11 @@ class Engine:
                 continue
             t = s_to_hms(self.clock())
             self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "risk", "level": "info", "t": t, "at": t,
-                                 "src": r.get("t") or t, "who": r.get("who", ""),
-                                 "gist": ("Ризик: " if self._ui_uk() else "Risk: ") + r.get("what", "")})
+                                 "src": r.get("t") or t,
+                                 # PB-248: never "Speaker 4" or a cluster tag, "the client" then (a name stays)
+                                 "who": tip_filter.plain_who(r.get("who", ""), self._ui_uk()),
+                                 "gist": ("Ризик: " if self._ui_uk() else "Risk: ")
+                                 + tip_filter.plain_names(r.get("what", ""), self._ui_uk())})
 
     def _is_pm(self, who: str) -> bool:
         """The call picture names the PM "PM", by the "me" label or by one of the PM's names."""

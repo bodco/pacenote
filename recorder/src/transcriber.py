@@ -2887,11 +2887,27 @@ QCARD_SMALL_TALK = re.compile(
     r"\b(?:how are you|how(?:'s| is) it going|how are things|how was your (?:day|weekend|holiday)|what's up|"
     r"can you (?:hear|see) me|do you hear me|are you there|is it (?:ok|okay) if i|good (?:morning|afternoon|evening)|"
     r"hello|hi there|nice to (?:meet|see) you|how's the weather|did you have (?:lunch|a good)|"
-    r"як справи|як ти|як ви\b|як життя|як вихідні|ви мене чуєте|мене чути|чуєте мене|мене видно|ви тут|"
-    r"привіт|добрий день|доброго ранку|добрий вечір)\b", re.I)
+    r"як справи|як ти(?= *[?,.!]| *$| там)|як ви(?= *[?,.!]| *$| там)|як життя|як вихідні|ви мене чуєте|мене чути|"
+    r"чуєте мене|мене видно|ви тут|привіт|добрий день|доброго ранку|добрий вечір)\b", re.I)
 QCARD_QWORDS = set("""what why how when where which who whom whose is are was were do does did can could will would
 should have has any що чому як коли де куди який яка яке які хто чи скільки навіщо""".split())
 QCARD_FILLERS = set("""so and but okay ok well then also now right а і й ну так то ок гаразд добре""".split())
+# fix round 3: words that only fill a greeting ("How are you doing today, guys?"); the same list as tip_filter.SMALL_REST
+QCARD_SMALL_REST = set("""doing today there guys everyone everybody folks again both team still сьогодні там всі усі
+вам тобі нормально друзі колеги взагалі хлопці""".split())
+
+
+def only_small_talk(text: str) -> bool:
+    """fix round 3 (review: "Як справи з релізом?", "Hello, what's the status?" lost the marker): a greeting or a
+    check of the line with nothing else in the line. Left after the greeting: no word of 4+ letters other than a
+    question word, a filler, a greeting filler (QCARD_SMALL_REST) or a capitalised name. Same as
+    tip_filter.only_small_talk."""
+    t = str(text or "")
+    if not QCARD_SMALL_TALK.search(t):
+        return False
+    rest = re.findall(r"[\w'ʼ’]+", QCARD_SMALL_TALK.sub(" ", t))
+    skip = QCARD_QWORDS | QCARD_FILLERS | QCARD_SMALL_REST
+    return not [w for w in rest if len(w) >= 4 and w.lower() not in skip and not w[0].isupper()]
 
 
 def asked_question(text: str) -> bool:
@@ -2902,11 +2918,11 @@ def asked_question(text: str) -> bool:
     words = re.findall(r"[\w'ʼ’]+", t.lower())
     if len(words) < (2 if "?" in t else 3):
         return False
+    if only_small_talk(t):
+        return False
     if QCARD_SMALL_TALK.search(t):      # a greeting with a real question after it still asks ("Hello Mike, what...?")
         t = QCARD_SMALL_TALK.sub(" ", t).strip(" ,.")
         words = re.findall(r"[\w'ʼ’]+", t.lower())
-        if len(words) < 4:
-            return False
     if "?" not in t and ("!" in t or t.endswith(("...", "…"))):
         return False
     if "?" in t:

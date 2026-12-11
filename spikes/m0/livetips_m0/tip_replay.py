@@ -12,7 +12,13 @@ saved cards (<stem>.tips.jsonl, as the call showed them) go through today's gate
 4. project search cards (heard): a work question only, never a "No direct answer in the project" card,
 5. late tips whose talk moved on (tip_filter.topic_left on the saved call picture; a direct question is kept, late).
 
-It also counts the cards whose gist is in the other alphabet than the call's main language (wrong_script).
+A card that makes the same point as one shown in the 10 minutes before it (topic_gate.TopicGate.updates, by the
+gists' words here: the embedding model runs on the Mac only) takes that card's place and is counted once.
+
+It also counts the cards whose gist is in the other alphabet than their trigger line's language (wrong_script); it
+does not drop them (fix round 3: on the 24.11 rehearsal, whose line languages are known to be wrong, that rule lost
+two useful tips). --names (or PACENOTE_NAME_ALIASES) gives the PM's name aliases to the "❓" check, as the recorder
+has them. The numbers are printed with and without the "❓" rows (the Mac window does not show those rows).
 
 Repeats are measured apart from the gate (its own matcher would grade itself): a card repeats when its content words
 (5-letter prefixes of words of 4+ letters of its gist and topic, the emoji and the "Risk:" label left out) share at
@@ -99,14 +105,18 @@ def _transcriber():
     return transcriber
 
 
-def after_gate(recs: List[dict], lines: list, team: set, title: str, why: Dict[str, int]) -> List[dict]:
-    """The rows today's gate would have shown (see the module doc), with why each dropped card went."""
+def after_gate(recs: List[dict], lines: list, team: set, title: str, why: Dict[str, int],
+               names: Optional[List[str]] = None) -> List[dict]:
+    """The rows today's gate would have shown (see the module doc), with why each dropped card went. names: the PM's
+    name aliases, as the recorder passes them to question_item (a line that names the PM and asks)."""
     cur: dict = {}
 
     def drop(reason):
         why[reason] = why.get(reason, 0) + 1
         why.setdefault("_at", []).append((str(cur.get("at") or "")[:8], reason))
-    rows, dropped = topic_gate.replay(recs, lines, team, topic_gate.load_rules())
+    cfg = topic_gate.load_rules()
+    stale_q = float(dict(topic_gate.DEFAULTS, **cfg)["question_stale_s"])
+    rows, dropped = topic_gate.replay(recs, lines, team, cfg)
     for d in dropped:
         cur = d
         drop(d["_why"])
@@ -138,7 +148,7 @@ def after_gate(recs: List[dict], lines: list, team: set, title: str, why: Dict[s
                 continue
         if kind == "question":
             src = [ln for ln in by_t.get(str(r.get("src") or ""), []) if ln.speaker != "me"]
-            if src and not any(T.question_item(ln.text, ln.t, ln.t) for ln in src):
+            if src and not any(T.question_item(ln.text, ln.t, ln.t, list(names or [])) for ln in src):
                 drop("question_not_a_question")
                 continue
         if kind == "answer" and r.get("trigger") == "heard" and not tip_filter.work_question(str(r.get("q") or "")):
@@ -154,8 +164,8 @@ def after_gate(recs: List[dict], lines: list, team: set, title: str, why: Dict[s
                 and topic_gate.TopicGate().gated(r.get("trigger") or "none")):
             src_s = hms_to_s(str(r.get("src") or "")[:8])
             if src_s is not None and tip_filter.topic_left(str(r.get("topic") or r.get("gist") or ""), topic_at(src_s), topic_at(at)):
-                if str(r.get("trigger") or "") in topic_gate.DIRECT:
-                    r = dict(r, late=True)
+                if str(r.get("trigger") or "") in topic_gate.DIRECT and at - src_s <= stale_q:
+                    r = dict(r, late=True)      # a direct question still open, at most question_stale_s old
                 else:
                     drop("stale_topic_changed")
                     gone_uid.add(uid)
@@ -173,17 +183,33 @@ def slots(rows: List[dict]) -> List[dict]:
     return [c for c in cards if c not in upd] if replaced else cards
 
 
-def one_call(md: Path, keep: List[str]) -> dict:
+def _numbers(before: List[dict], after: List[dict]) -> dict:
+    rb, ra = repeats(before), repeats(after)
+    return {"before": len(before), "after": len(after), "fewer_pct": round(100 * (len(before) - len(after)) / max(1, len(before)), 1),
+            "repeats_before": rb, "repeats_after": ra, "repeat_pct_before": round(100 * rb / max(1, len(before)), 1),
+            "repeat_pct_after": round(100 * ra / max(1, len(after)), 1)}
+
+
+def one_call(md: Path, keep: List[str], names: Optional[List[str]] = None) -> dict:
     from .report import jl
     from .transcript import load_call
     tips = call_layout.sidecar_of(md, ".tips.jsonl")
     spk = call_layout.sidecar_of(md, ".speakers.json")
     speakers = json.loads(spk.read_text(encoding="utf-8")) if spk.exists() else {}
     recs = jl(tips)
-    lines = load_call(md, topic_gate.me_label(md))
+    me = topic_gate.me_label(md)
+    lines = load_call(md, me)
     why: Dict[str, int] = {}
-    after_rows = after_gate(recs, lines, topic_gate.team_names(speakers), _title(md), why)
+    names = list(names or []) + ([me] if me and me != "Me" else [])
+    after_rows = after_gate(recs, lines, topic_gate.team_names(speakers), _title(md), why, names)
     before, after = visible(recs), slots(after_rows)
+    # the Mac window does not show "❓" rows (app/Resources/tips/feed.js): the numbers without them too
+    no_q = _numbers([c for c in before if c.get("kind") != "question"], [c for c in after if c.get("kind") != "question"])
+    # a kept card that an update took the place of: still on screen, with the newer text
+    upd_of = {u: str(c.get("at") or "")[:8] for c in visible(after_rows) for u in (c.get("_update_of") or [])}
+    at_uid = {str(r.get("at") or "")[:8]: str(r.get("uid")) for r in recs if r.get("uid") and r.get("kind") in VISIBLE}
+    # time of the kept card -> (time of the card that took its place, whether that one is on the keep list too)
+    updated = {t: (upd_of[at_uid[t]], upd_of[at_uid[t]] in keep) for t in keep if at_uid.get(t) in upd_of}
     kinds = lambda cs: {k: sum(1 for c in cs if c.get("kind") == k) for k in VISIBLE if any(c.get("kind") == k for c in cs)}
     # a card is still shown when any row of its uid is (a heard card and its answer share one place on screen)
     alive = {str(c.get("uid")) for c in visible(after_rows) if c.get("uid")}
@@ -196,7 +222,9 @@ def one_call(md: Path, keep: List[str]) -> dict:
     pairs: list = []
     langs = [str(getattr(ln, "lang", "") or "")[:2] for ln in lines if getattr(ln, "lang", None)]
     lang = max(set(langs), key=langs.count) if langs else "en"
-    script = lambda cs: sum(1 for c in cs if tip_filter.wrong_script(str(c.get("gist") or ""), lang))
+    by_t = {ln.t: str(getattr(ln, "lang", "") or "")[:2] for ln in lines if getattr(ln, "lang", None)}
+    # each card against its trigger line's language (as the engine's _say_lang), else the call's main one
+    script = lambda cs: sum(1 for c in cs if tip_filter.wrong_script(str(c.get("gist") or ""), by_t.get(str(c.get("src") or "")) or lang))
     rb, ra = repeats(before), repeats(after, pairs)
     return {"call": md.stem, "minutes": round(minutes),
             "before": {"cards": len(before), "repeats": rb, "repeat_pct": round(100 * rb / max(1, len(before)), 1),
@@ -205,7 +233,7 @@ def one_call(md: Path, keep: List[str]) -> dict:
                       "kinds": kinds(after), "wrong_script": script(after), "updates": sum(1 for c in visible(after_rows) if c.get("_update_of"))},
             "fewer_pct": round(100 * (len(before) - len(after)) / max(1, len(before)), 1),
             "dropped": {k: v for k, v in why.items() if k != "_at"}, "keep": len(keep), "keep_lost": lost_why,
-            "repeat_pairs": pairs}
+            "keep_updated": updated, "no_question_rows": no_q, "repeat_pairs": pairs}
 
 
 def main(argv=None) -> int:
@@ -214,25 +242,37 @@ def main(argv=None) -> int:
     ap.add_argument("--keep", help="JSON {call stem: [HH:MM:SS shown time of a useful card, ...]} (keep it off the repo)")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--pairs", action="store_true", help="also list the repeats after the gate (kinds and times only)")
+    ap.add_argument("--names", help="the PM's name aliases, comma separated (else PACENOTE_NAME_ALIASES), as the "
+                                    "recorder's name_aliases: a line that names the PM and asks gets its marker")
     a = ap.parse_args(argv)
     base = Path(os.environ.get("PACENOTE_CALLS_DIR") or ".")
     keep = json.loads(Path(a.keep).read_text(encoding="utf-8")) if a.keep else {}
+    names = [n.strip() for n in (a.names or os.environ.get("PACENOTE_NAME_ALIASES") or "").split(",") if n.strip()]
     res = []
     for c in a.calls:
         md = Path(c) if Path(c).is_absolute() else base / c
-        res.append(one_call(md, list(keep.get(md.stem) or [])))
+        res.append(one_call(md, list(keep.get(md.stem) or []), names))
     if a.json:
         print(json.dumps(res, ensure_ascii=False))
         return 0
     for r in res:
-        b, f = r["before"], r["after"]
+        b, f, q = r["before"], r["after"], r["no_question_rows"]
         print("{call}: {min} min | cards {bc} -> {ac} ({fp}% fewer, {up} updates) | repeats {bp}% -> {ap}% | "
               "kept {k}/{kn} | dropped {d}".format(call=r["call"], min=r["minutes"], bc=b["cards"], ac=f["cards"],
                                                  fp=r["fewer_pct"], up=f["updates"], bp=b["repeat_pct"], ap=f["repeat_pct"],
                                                  k=r["keep"] - len(r["keep_lost"]), kn=r["keep"], d=r["dropped"]))
-        print("    before {} | after {} | lost {}".format(b["kinds"], f["kinds"], r["keep_lost"]))
+        print("    without question rows: cards {} -> {} ({}% fewer) | repeats {}% -> {}%".format(
+            q["before"], q["after"], q["fewer_pct"], q["repeat_pct_before"], q["repeat_pct_after"]))
+        print("    before {} | after {} | lost {} | kept as an update {} | other alphabet {} -> {}".format(
+            b["kinds"], f["kinds"], r["keep_lost"], r["keep_updated"], b["wrong_script"], f["wrong_script"]))
         if a.pairs:
             print("    repeats after (kind, at -> kind, at): {}".format(r["repeat_pairs"]))
+    for label, get in (("all cards", lambda r: (r["before"]["cards"], r["after"]["cards"], r["before"]["repeats"], r["after"]["repeats"])),
+                       ("without question rows", lambda r: (r["no_question_rows"]["before"], r["no_question_rows"]["after"],
+                                                            r["no_question_rows"]["repeats_before"], r["no_question_rows"]["repeats_after"]))):
+        bc, ac, rb, ra = (sum(get(r)[i] for r in res) for i in range(4))
+        print("TOTAL {}: cards {} -> {} ({}% fewer) | repeats {}% -> {}%".format(
+            label, bc, ac, round(100 * (bc - ac) / max(1, bc), 1), round(100 * rb / max(1, bc), 1), round(100 * ra / max(1, ac), 1)))
     return 0
 
 

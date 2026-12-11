@@ -161,6 +161,150 @@ def test_engine_risk_cards_on_a_standup_go_to_notes_only(tmp_path):
     assert {"risk_notes_only", "risk_not_project"} <= {s.get("outcome") for s in timing}
 
 
+# fix round 3
+def test_everyday_risks_are_no_project_risks():
+    """Review r3: "hours", "late", "waiting", "block..." let everyday risks through (SIM card, UPS, LTE, the power)."""
+    for s in ("Mike cannot use his bank until the SIM card is restored", "Mike may lose access while his SIM is blocked",
+              "The UPS batteries last only about 2 hours", "LTE may go down after a few hours on the generator",
+              "A power outage may stop the work until the generator starts", "Emily may be late, she is sick",
+              "Відключення світла може зірвати роботу на кілька годин", "Роутери не підключені до ДБЖ",
+              "Mike is waiting for the doctor", "Ми чекаємо, поки увімкнуть світло", "The weather may delay Emily's flight"):
+        assert tip_filter.risk_area(s) is None, s
+        assert tip_filter.RiskGate().why_not(s, 0, {"title": "Ledgerly roadmap review"}) == "risk_not_project", s
+    for s, area in (("Stripe may keep charging the Quokka customers after a cancel", "money"),
+                    ("Оплата інвойсу залежить від погодження скоупу", "money"),
+                    ("The go-live depends on the Bluebird approval", "deadline"),
+                    ("Production access for Emily is still pending", "access"),
+                    # everyday words that are also project words do not veto a project risk
+                    ("The webhook router change may delay the Quokka release", "deadline"),
+                    ("Відключення старого API залежить від Bluebird", "dependency"),
+                    ("У зв'язку з новими вимогами скоуп може зрости", "scope"),
+                    ("The report generator may slip past the milestone", "deadline")):
+        assert tip_filter.risk_area(s) == area, s
+
+
+def test_marker_on_work_questions_after_a_greeting(transcriber):
+    """Review r3: the greeting cut left too few words, so real questions lost their marker."""
+    q = lambda s: transcriber.question_item(s, "10:00:00", "10:00:01", ["Mike"])
+    for s in ("Як справи з релізом?", "Як ви оцінюєте бюджет?", "Hello, what's the status?"):
+        assert q(s), s
+        assert tip_filter.work_question(s), s
+    for s in ("Hi Mike, how are you today?", "How are you doing, guys?", "Як ви там?", "Привіт, як справи?"):
+        assert q(s) is None, s
+        assert not tip_filter.work_question(s), s
+    for s in ("Як справи з релізом?", "Hi Mike, how are you today?", "Hello, what's the status?", "Як ви там?"):
+        assert transcriber.only_small_talk(s) == tip_filter.only_small_talk(s), s
+    assert transcriber.QCARD_SMALL_REST == tip_filter.SMALL_REST
+
+
+def test_same_point_updates_the_earlier_card_by_words_or_meaning():
+    """Criterion 1: the same point (not the same topic label) updates the earlier card, a third one the second."""
+    g = topic_gate.TopicGate()
+    gist = "🟠 Ledgerly price sync with Bluebird ships in release 2.4"
+    g.record(_card("Ledgerly pricing", gist), "Mike, can the Ledgerly prices sync?", 0, "u1", theirs=True)
+    g.record(_card("Bluebird integration", gist.replace("ships", "goes out")), "And with Bluebird?", 30, "u2", theirs=True)
+    assert g.updates("u2") == ["u1"]
+    g.record(_card("Bluebird release", gist), "So when?", 60, "u3", theirs=True)
+    assert g.updates("u3") == ["u2"]                        # u1 is gone already: the third card updates the second
+    g.record(_card("Quokka onboarding", "🟠 Quokka onboarding needs two admin seats"), "And Quokka?", 90, "u4", theirs=True)
+    assert g.updates("u4") == []                            # another point keeps its own card
+    # meaning: other words, the embedding model (engine._same_point) found the same point
+    g.record(_card("Seat cost", "🟠 Each seat costs 12 dollars a month"), "How much per seat?", 100, "u5", theirs=True)
+    g.record(_card("Pricing", "🟠 Monthly price per user is twelve"), "And per user?", 120, "u6", theirs=True)
+    assert g.updates("u6") == [] and g.updates("u6", ["u5"]) == ["u5"]
+
+
+def test_direct_question_after_the_pm_answer_still_gets_its_card():
+    """Review r3 (useful tip lost to topic_covered): the PM answered one question aloud; another direct question on the
+    topic within cover_window_s passes, the same question again is held."""
+    g = topic_gate.TopicGate()
+    c = _card("Ledgerly price sync", trigger="direct_question")
+    c["phrase"] = "The Ledgerly price sync ships in release 2.4 next Tuesday"
+    g.record(c, "Mike, does the price sync work?", 0, "u1", theirs=True)
+    g.cover("Yes, the Ledgerly price sync ships in release 2.4 next Tuesday", 20)
+    q2 = "Mike, and if Bluebird changes the currency rate during the month, how does the price sync handle the invoices?"
+    assert g.judge(_card("Ledgerly price sync"), q2, 80, "u2", direct=True, question=True)[0] is None
+    assert g.judge(_card("Ledgerly price sync"), "Mike, does the price sync work?", 90, "u3", direct=True,
+                   question=True)[0] == "topic_covered"
+
+
+def test_old_question_is_not_repeated_once_the_topic_changed():
+    """Criterion 1b: a re-ask of a question first asked more than 2 minutes ago passes while the call is still on it
+    and is held (topic_old_question) once the call picture's topic is another one."""
+    line = "Mike, how will the currency rounding work for overdue invoices?"
+    for now_topic, want in (("Ledgerly price sync", None), ("Hiring plan for January", "topic_old_question")):
+        g = topic_gate.TopicGate()
+        g.record(_card("Ledgerly price sync"), "Emily: what about the Ledgerly price sync?", 0, "u1", theirs=True)
+        assert g.judge(_card("Ledgerly price sync"), line, 150, "u2", now_topic=now_topic)[0] == want
+    g = topic_gate.TopicGate()
+    g.record(_card("Ledgerly price sync"), "Emily: what about the Ledgerly price sync?", 0, "u1", theirs=True)
+    assert g.judge(_card("Ledgerly price sync"), line, 60, "u2", now_topic="Hiring plan for January")[0] is None
+
+
+def _left_engine(tmp_path, trigger, age):
+    from test_help_now_speed_pb119 import moved_on_engine, run_of
+    eng, clock, q = moved_on_engine(tmp_path)
+    eng.moved_on = dict(eng.moved_on, enabled=False)
+    eng.topic_meaning = None
+    from livetips_m0.transcript import parse_line
+    eng.history.append(parse_line("[10:00:20] Other (en): Who joins the team in January?", 2, "Me"))
+    eng.sit_topics = [(35990.0, "Billing export"), (36015.0, "Hiring plan for January")]
+    clock["t"] = 36000.0 + age
+    return eng, run_of(q, trigger, {"gist": "Billing export ships in 2.4", "level": "orange", "topic": "billing export",
+                                    "trigger": trigger})
+
+
+def test_engine_tip_dropped_or_late_when_the_topic_changed(tmp_path):
+    """Criteria 1b and 2 on the engine path (_tip_stale > _topic_left)."""
+    eng, r = _left_engine(tmp_path / "a", "question_any", 30)
+    assert eng._topic_left(r, r.obj) == "topic_changed"
+    eng, r = _left_engine(tmp_path / "b", "direct_question", 30)
+    assert eng._topic_left(r, r.obj) is None and r.span.get("late_topic")       # still open: shown, marked late
+    eng, r = _left_engine(tmp_path / "c", "direct_question", 130)
+    assert eng._topic_left(r, r.obj) == "topic_changed"                         # older than 2 minutes: not repeated
+    eng, r = _left_engine(tmp_path / "d", "question_any", 30)
+    eng.sit_topics = [(35990.0, "Billing export"), (36015.0, "Billing export and invoices")]
+    assert eng._topic_left(r, r.obj) is None                                    # still on the subject
+
+
+def test_engine_meaning_keeps_a_tip_the_words_call_left(tmp_path):
+    from livetips_m0 import topic_meaning
+    eng, r = _left_engine(tmp_path, "question_any", 30)
+    eng.topic_meaning = topic_meaning.MeaningCheck({}, embedder=lambda texts: [[1.0, 0.0] for _ in texts])
+    assert eng._topic_left(r, r.obj) is None and r.span["topic_left_meaning"]["verdict"] == "same"
+    eng.topic_meaning = topic_meaning.MeaningCheck({}, embedder=lambda texts: [[1.0, 0.0]] + [[0.0, 1.0]] * (len(texts) - 1))
+    assert eng._topic_left(r, r.obj) == "topic_changed"
+
+
+def test_engine_same_point_retracts_the_earlier_card(tmp_path):
+    """Criterion 1 on the engine path: the second card on the same point takes the first one's place (retract)."""
+    from test_help_now_speed_pb119 import moved_on_engine, rows
+    from livetips_m0.engine import TipRun
+    from livetips_m0.transcript import parse_line
+    eng, clock, q = moved_on_engine(tmp_path)
+    eng.topic_meaning = None
+    q2 = parse_line("[10:01:00] Other (en): So the billing export, when exactly?", 2, "Me")
+    eng.history.append(q2)
+    for line, uid, at in ((q, "a1-1", 36005.0), (q2, "a2-2", 36065.0)):
+        r = TipRun(line, "question_any", {}, None, uid)
+        r.obj = {"gist": "🟠 Billing export to Quokka ships in release 2.4", "level": "orange", "topic": "billing export",
+                 "trigger": "question_any"}
+        r.done = at
+        same = eng._same_point(r)                  # outside the lock, as _tip_diet calls it
+        with eng.lock:
+            eng._topic_record(r, r.obj, at, final=True, same=same)
+    tips = rows(tmp_path / "o", "tips")
+    assert [t for t in tips if t.get("kind") == "retract"] == [
+        {"schema_version": 1, "engine": "app", "kind": "retract", "uid": "a1-1", "replaced_by": "a2-2"}]
+
+
+def test_names_on_cards():
+    assert tip_filter.plain_names("Speaker 4 asks about the S3 bucket", False) == "The client asks about the S3 bucket"
+    assert tip_filter.plain_names("🎯 Other [S2] питає про реліз", True) == "🎯 Клієнт питає про реліз"
+    assert tip_filter.plain_names("Mike asks what Speaker 3 said", False) == "Mike asks what the client said"
+    assert tip_filter.plain_who("Speaker 4", False) == "The client" and tip_filter.plain_who("Emily", False) == "Emily"
+
+
 # criterion 7: the replay on a synthetic call
 CALL = """# Live transcript: Ledgerly roadmap review
 

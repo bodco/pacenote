@@ -607,14 +607,19 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   with a work word (estimate, deadline, status, price, release...) or a question about time or
   amount ("when...?", "how much...?"). Songs, small talk and a bare "?" do not. The line must
   really ask: greetings ("How are you?", "Can you hear me?"), exclamations and cut sentences
-  get no marker.
-- **Fewer, fresher cards.** One card per topic for 10 minutes: the same question asked again
-  updates its card instead of adding one. A tip whose talk has moved to another topic by the
-  time it is ready is not shown (a direct question to you that is still open is shown, marked
-  late). A risk card is shown only for money, a deadline, the scope, access or a dependency of
-  the project, at most one per topic in 5 minutes; on a daily or a stand-up risks go to the
-  notes only. The 🔎 project search starts only for a work question, and a search that finds
-  nothing shows no card. The name on a 🔎 card comes from your speaker names, else "the client".
+  get no marker. A greeting with a real question in it still gets one ("Hello, what's the
+  status?").
+- **Fewer, fresher cards.** One card per topic for 10 minutes. A card that makes the same point
+  as one shown in the last 10 minutes (the same question asked again, or the same gist in other
+  words) takes that card's place instead of adding one. A tip whose talk has moved to another
+  topic by the time it is ready is not shown; a direct question to you that is still open is
+  shown, marked late, for 2 minutes, and not after that. When you answered a question aloud, a
+  different question on the same topic still gets its card. A risk card is shown only for
+  money, a deadline, the scope, access or a dependency of the project, never for an everyday
+  cause (a SIM card, the power, a UPS, the mobile network, health), at most one per topic in 5
+  minutes; on a daily or a stand-up risks go to the notes only. The 🔎 project search starts
+  only for a work question, and a search that finds nothing shows no card. A card never names a
+  voice "Speaker 4" or by its cluster tag: it says "the client" instead.
 - **Quick asks** (chips by the input): **Suggest reply** (a ready answer or comment on the
   current topic), **Catch me up** (the last ~5 minutes in 3-5 lines), **Decided so far**
   (decisions and action items with owners and dates), **What to ask now** (1-2 questions for
