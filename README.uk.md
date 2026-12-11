@@ -27,7 +27,8 @@ Pacenote готує Meeting Sheet перед дзвінком, дає тихі �
 
 - **Перший запуск.** Бета-версія підписана розробником, але ще не нотаризована Apple. macOS блокує перший запуск:
   двічі клацніть Pacenote, закрийте попередження, далі System Settings > Privacy & Security > **Open Anyway**. Нова
-  завантажена версія може спитати ще раз. У DMG ті самі кроки є у файлі «Read me first».
+  завантажена версія може спитати ще раз. Вікно DMG показує, що робити (перетягніть Pacenote в Applications), а ті
+  самі кроки є у файлі «Read me first».
 - **Claude.** Запис, транскрипт і голоси працюють на Mac без Claude. Підготовка дзвінків (Meeting Sheet)
   може використовувати **акаунт ChatGPT через Codex CLI** (див. нижче) або **Claude Code**, який застосунок встановлює сам (онбординг або Settings > Components), і одного
   способу оплати: план Claude Pro, Max, Team чи Enterprise або API-ключ у Settings > AI. Безкоштовний план Claude не

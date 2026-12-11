@@ -652,6 +652,22 @@ path, a missing or timed out `spctl` and a helper that times out. `test_no_requi
 `bundle.sh` stops copying a required name. The release gate will run the command above once on the integration build,
 once the owner session wires it into `private/team/gate.py`.
 
+### The disk image (PB-244)
+
+`tools/make_dmg.py --app <Pacenote.app> --volname "Pacenote <version>" --out <file>.dmg --readme "app/buildtools/dmg/Read
+me first.txt" --version <version>` makes the image every build line ships: the app, an `Applications` link, "Read me
+first.txt", `.background/background.tiff` (the 1x and 2x pictures of `tools/dmg/` joined by `tiffutil`) and a
+`.DS_Store` that fixes the window (640 x 468, no toolbar or sidebar; everything sits in the top 440 pt because Finder's
+bounds may count the title bar), Pacenote on the left and Applications on the right. The `.DS_Store` is written by the script (`tools/dmg/vendor/`: `ds_store` and `mac_alias`, MIT, with their
+licenses; the same pair dmgbuild uses) on a writable copy and the copy is converted to UDZO, so no Finder AppleScript or
+GUI session is needed and it runs over SSH. The layout numbers live in `make_dmg.py` only; `tools/dmg/make_background.py`
+redraws the pictures from them (standard library only). `tools/check_dmg.py <dmg or mounted folder>` is the release gate
+check (format UDZO, `.DS_Store`, `.background`, the link to /Applications, one app with the right name, the first step of
+"Read me first", the layout in the `.DS_Store`, the background set; `--app-name` and `--no-readme` for the own build
+line). The build scripts in `private/` and the release gate call both tools once the owner session wires them. Tests: `tools/tests/test_pb244_dmg_layout.py`; the
+last test builds and checks a real image and runs on a Mac only (`mac_build.py --steps tools`). How Finder draws the
+window is not observable from a script: look at it once on a Mac after a layout change.
+
 ## Updates (0.16.0, Sparkle 2)
 
 - Sparkle comes from SwiftPM (`app/Package.swift`, pinned in `Package.resolved`); `buildtools/bundle.sh` copies

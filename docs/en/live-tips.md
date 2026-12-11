@@ -1258,6 +1258,11 @@ What it does:
   right-click > **Open** also works). Each release lists the SHA-256 of its files
   (`SHA256SUMS.txt`); check a download with `shasum -a 256 ~/Downloads/Pacenote.dmg`.
 - macOS 14.4 or newer on Apple silicon.
+- **The disk image tells you how to install.** The DMG opens a window of a fixed size: Pacenote on the left, the
+  Applications folder on the right, an arrow between them and the line "Drag Pacenote to Applications" (Ukrainian under
+  it). "Read me first" starts with the same step. The release tools make the window without Finder
+  (`tools/make_dmg.py`) and `tools/check_dmg.py` checks it (the background, the layout, the link to /Applications,
+  the app name).
 - **Move to Applications.** Started from the disk image, from Downloads or from a temporary location macOS made
   (App Translocation), Pacenote offers to copy itself to the Applications folder and open the copy. From those places
   it cannot update itself. It copies under a temporary name, checks that the copy is the same app (identifier, build,
