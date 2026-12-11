@@ -206,7 +206,8 @@ final class CallRecorder: NSObject, ObservableObject {
         switch src {
         case .window(let id):
             let w = windows.first { $0.id == id }
-            armApp = w?.app ?? label ?? ""; armTitle = w?.title ?? ""      // PB-186: a picked window the list did not have keeps its name; armSize = w.map { "\(Int($0.width)) × \(Int($0.height))" } ?? ""
+            // PB-186: a picked window the list did not have keeps its name
+            armApp = w?.app ?? label ?? ""; armTitle = w?.title ?? ""; armSize = w.map { "\(Int($0.width)) × \(Int($0.height))" } ?? ""
         case .display(let id):
             let d = RecTargets.displays().first { $0.id == id }
             armApp = d?.name ?? ""; armTitle = d?.main == true ? L("rec.display.main") : ""
