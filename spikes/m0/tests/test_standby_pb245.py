@@ -1,7 +1,7 @@
-"""PB-245: the other side speaks first, the owner's mic stays silent, then the owner speaks. In standby (the app's
-default start) the recorder waits for standby_auto_s of the other side's speech inside a 30 s window; every segment
-that counted toward it, and the owner's lines in the same span, must be transcribed at the switch, not only the last
-20 s. The owner's own voice never starts the call (docs/en/live-tips.md, Standby start)."""
+"""Found while tracing PB-245, not its root cause (the cause is still open, see test_them_lines_pb245.py). In standby
+(the app's default start) the recorder waits for standby_auto_s of the other side's speech inside a 30 s window; every
+segment that counted toward it, and the owner's lines in the same span, must be transcribed at the switch, not only
+the last 20 s. The owner's own voice never starts the call (docs/en/live-tips.md, Standby start)."""
 import importlib.util
 import queue
 import sys
@@ -74,8 +74,8 @@ def test_progress_is_the_seconds_counted_so_far(T):
 
 
 def test_real_segmenters_system_first_mic_silent_then_mic(T):
-    """The failing order with the production segmenters: the call channel carries speech, the mic is digital silence
-    for the first 30 s, then the owner speaks. Nothing from the mic may be needed to see the client's segments."""
+    """A slow opening with the production segmenters: the call channel carries speech, the mic is digital silence
+    for the first 30 s, then the owner speaks. Nothing from the mic is needed for the switch or for the buffer."""
     q = queue.Queue()
     cfg = dict(T.DEFAULTS)
     them, me = T.Segmenter("them", cfg, q), T.Segmenter("me", cfg, q)

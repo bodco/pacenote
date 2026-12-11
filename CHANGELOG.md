@@ -5,7 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
-- **Standby no longer drops the first phrases of a slow opening.** The other side's speech counted toward the automatic start over 30 s, but only the last 20 s were kept, so the first phrases of a call that opened slowly were counted and then lost. All 30 s are now transcribed at the start, `status.json` shows `standby_heard_s`, and `transcriber.log` names the first chunk, first sound and first line of each channel (PB-245).
+- **"Can't hear the other side" now also covers a call that was never heard, and standby keeps 30 s.** Call audio that is pure digital silence for 45 s while the sound output is in use is now reported in `status.json` (`call_audio`) and the log, in standby too, and after the start it shows "Can't hear the other side" even if the call was never heard at all. Standby also now keeps all 30 s of speech it counts toward the automatic start (it kept 20 s), and `transcriber.log` records when each side's first audio, first sound, first speech and first line arrived, to find out why a tester saw the other side's lines only after speaking (PB-245, cause still open).
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).

@@ -3650,6 +3650,17 @@ def tap_recovery(*, now_t: float, live: bool, zero_since: float, output_playing,
     return bool(output_playing() if callable(output_playing) else output_playing)
 
 
+def call_audio_state(*, now_t: float, zero_since: float, output_playing, zero_s: float = 45.0) -> str:
+    """PB-245 (rules/recording.yaml > tap_recovery > report): "zeros" when the call channel has given only exact zeros
+    for zero_s while the default output device is running, in standby too (a tap that is broken from the start never
+    showed: standby waited for a call side that could not be heard). "ok" otherwise. A running output is not proof of
+    sound (a call app holds it open in a silent wait), so this is a report, not a verdict. output_playing may be a
+    callable, asked only when the zeros are long enough."""
+    if now_t - zero_since < zero_s:
+        return "ok"
+    return "zeros" if (output_playing() if callable(output_playing) else output_playing) else "ok"
+
+
 def output_playing(timeout: float = 3.0) -> bool:
     """The default output device is running (audiocap --output-running prints 1 or 0). False when unknown."""
     try:
@@ -6316,7 +6327,7 @@ def main() -> int:
 
     last_status = 0.0
     heard_at = {"me": now(), "them": now()}     # 0.8.5 (rules/recording.yaml): when each side last had sound
-    tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0}    # 0.8.7: tap_recovery, once per call
+    tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0, "reported_at": 0.0}    # 0.8.7: tap_recovery, once per call
     while not stop_ev.is_set():
         time.sleep(0.5)
         writer.tick()
@@ -6380,6 +6391,12 @@ def main() -> int:
         # 0.8.7 (rules/recording.yaml > tap_recovery): the call side gets only zeros while the speakers play
         # (Zoom in Chrome after a break): rebuild the tap once; the output device is never touched.
         sys_cap = caps[1]
+        out_q: dict = {}        # PB-245: one --output-running query per pass, shared by the rebuild and the report
+
+        def out_running() -> bool:
+            if "v" not in out_q:
+                out_q["v"] = output_playing()
+            return out_q["v"]
         if not tap_fix["done"] and now() - tap_fix["checked"] >= 10:
             live = not standby["on"] and sys_cap.proc is not None and sys_cap.proc.poll() is None
             zero_since = max(segs["them"].last_nonzero or 0.0, sys_cap.started_at or now(), tap_fix["live_since"] or now())
@@ -6387,11 +6404,27 @@ def main() -> int:
                 tap_fix["live_since"] = 0.0
             elif not tap_fix["live_since"]:
                 tap_fix["live_since"] = now()
-            elif tap_recovery(now_t=now(), live=live, zero_since=zero_since, output_playing=output_playing,
+            elif tap_recovery(now_t=now(), live=live, zero_since=zero_since, output_playing=out_running,
                               done=tap_fix["done"], zero_s=float(cfg.get("tap_zero_s", 45))):
                 tap_fix["done"] = True
                 sys_cap.restart_stalled(now() - zero_since, "call audio all zeros while the output device plays: rebuilding the tap once")
             tap_fix["checked"] = now()
+        # PB-245: the same zeros are reported in standby too (report only, the rebuild stays live-only): status.json
+        # call_audio = "zeros" and call_zero_s, logged once per episode. "Output running" is not "sound playing" (a
+        # call app holds the output open in a silent wait), so the window shows it only under the recording rules.
+        if now() - tap_fix["reported_at"] >= 10:
+            tap_fix["reported_at"] = now()
+            alive = sys_cap.proc is not None and sys_cap.proc.poll() is None
+            z_since = max(segs["them"].last_nonzero or 0.0, sys_cap.started_at or now())
+            ca = call_audio_state(now_t=now(), zero_since=z_since, output_playing=out_running,
+                                  zero_s=float(cfg.get("tap_zero_s", 45))) if alive else "ok"
+            if ca != status.get("call_audio", "ok"):
+                log(f"call audio: only exact zeros for {now() - z_since:.0f} s while the output device is running "
+                    f"({'standby' if standby['on'] else 'recording'}): either nobody on the call has spoken yet or "
+                    "the system audio tap does not get the call (audio route)" if ca == "zeros"
+                    else "call audio: non-zero samples again")
+            status["call_audio"] = ca
+            status["call_zero_s"] = round(now() - z_since) if ca == "zeros" else 0
         muted = mute_file.exists()
         if muted != segs["me"].muted:
             # PB-104: the other side's talk counts from the mute; the warning cadence is per call
