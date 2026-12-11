@@ -479,11 +479,23 @@ class Point:
     at: float
     key: set
     text: str
+    own: bool = False               # a "what is going on" card from the PM's own line: updated, never updates
 
 
 def point_text(card: dict) -> str:
     """The card's point: its gist without the leading emoji and label ("🔎", "Risk:")."""
     return re.sub(r"^[^\w«“\"]+", "", str(card.get("gist") or "")).strip()
+
+
+# PB-248 fix round 3: a card that passes on the other side's question ("Mike asks: ...", "Emily питає, ...")
+RELAY = re.compile(r"^[^\W\d][\w.'’ -]{0,40}?\s(?:asks|is asking|wants to know|питає|запитує|питають|цікавиться)\b[\s:,-]*",
+                   re.I | re.U)
+
+
+def relayed(point: str) -> str:
+    """The question a card's point passes on ("Mike asks: what breaks?" -> "what breaks?"), else ""."""
+    m = RELAY.match(point or "")
+    return point[m.end():].strip() if m else ""
 
 
 class TopicGate:
@@ -635,17 +647,20 @@ class TopicGate:
         uid = uid or "_" + str(id(card))      # "_": no uid of its own, a retract can not take it away
         self.shown = [s for s in self.shown if s.uid != uid and now - s.at <= float(self.cfg["contradiction_window_s"])]
         self.shown.append(Shown(uid, now, card, question_of(card, line_text)))
+        w = float(self.cfg["window_s"])
+        self.points = [p for p in self.points if now - p.at <= w and p.uid != uid]
+        if not uid.startswith("_") and point_text(card):
+            # fix round 3: a "what is going on" card (topic_primer) from the PM's own line opens no topic, but a later
+            # card on the same point (meaning or words, below) still takes its place
+            if opens or str(card.get("trigger") or "") == "topic_primer":
+                self.points.append(Point(uid, now, stems(point_text(card)), point_text(card), own=not opens))
         if not opens:
             for t in self.topics:
                 t.uids.discard(uid)
             self.topics = [t for t in self.topics if t.uids]
             return
         # a topic past its window is never matched again (judge, cover): dropped, not rescanned on every card
-        w = float(self.cfg["window_s"])
         self.topics = [t for t in self.topics if now - t.last_at <= w or uid in t.uids]
-        self.points = [p for p in self.points if now - p.at <= w and p.uid != uid]
-        if not uid.startswith("_") and point_text(card):
-            self.points.append(Point(uid, now, stems(point_text(card)), point_text(card)))
         key, label = key_of(card)
         if not key:
             return
@@ -688,9 +703,12 @@ class TopicGate:
         search questions; two questions on one topic keep two cards), never a "_" row (no card of its own)."""
         for t in self.topics:
             if uid in t.uids:
-                q = t.asked.get(uid, "")
+                q, m = t.asked.get(uid, ""), float(self.cfg["same_question_min"])
+                # fix round 3: both questions' stems (same_question_both), as the PM-answer check: a short question
+                # shares most of its few words with another question on the same thing ("who reads the report?",
+                # "what if the report is late?")
                 return sorted(u for u in t.uids if u != uid and not u.startswith("_") and q and t.asked.get(u)
-                              and same_question(t.asked[u], q, float(self.cfg["same_question_min"])))
+                              and same_question(t.asked[u], q, m) and same_question_both(t.asked[u], q, m))
         return []
 
     def point_texts(self, uid: str) -> Tuple[str, List[Tuple[str, str]]]:
@@ -708,13 +726,21 @@ class TopicGate:
         point_stems_min or more). The updated cards leave the points, so a third card on the point updates the second."""
         me = next((p for p in self.points if p.uid == uid), None)
         out = set(self.replaced(uid)) | set(same_meaning or ())
-        if me is not None:
+        if me is not None and not me.own:
             n, m = int(self.cfg["point_stems_min"]), float(self.cfg["point_overlap_min"])
+            ask = relayed(me.text)
             for p in self.points:
-                if (p.uid != uid and p.at <= me.at and len(me.key) >= n and len(p.key) >= n
+                if not (p.uid != uid and p.at <= me.at and len(me.key) >= n and len(p.key) >= n
                         and len(me.key & p.key) / min(len(me.key), len(p.key)) >= m):
-                    out.add(p.uid)
-        out = {u for u in out if u != uid and not u.startswith("_")}
+                    continue
+                # fix round 3: two cards that pass on a question ("Mike asks: ...") make one point only when they pass
+                # on one question; the asker and the thing asked about are shared by two questions on it ("who reads
+                # the report?", "what if the report is late?")
+                other = relayed(p.text)
+                if ask and other and not same_question_both(ask, other, float(self.cfg["same_question_min"])):
+                    continue
+                out.add(p.uid)
+        out ={u for u in out if u != uid and not u.startswith("_")}
         self.points = [p for p in self.points if p.uid not in out]
         return sorted(out)
 

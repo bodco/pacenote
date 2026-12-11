@@ -214,6 +214,39 @@ def test_same_point_updates_the_earlier_card_by_words_or_meaning():
     assert g.updates("u6") == [] and g.updates("u6", ["u5"]) == ["u5"]
 
 
+def test_two_relayed_questions_on_one_thing_keep_two_cards():
+    """Replay follow-up: a useful card that passes on one question was replaced by a card that passes on another
+    question about the same thing, by shared words (the asker, the thing, a word prefix such as "late"/"lateness")."""
+    g = topic_gate.TopicGate()
+    g.record(_card("Bluebird nightly report", "🎯 Mike asks who reads the Bluebird nightly report; Emily's team uses it for lateness."),
+             "Emily, who reads the Bluebird nightly report?", 0, "u1", theirs=True)
+    g.record(_card("Bluebird nightly report", "🟠 Mike asks: what happens to the invoices if the Bluebird nightly report arrives late?"),
+             "And what happens to the invoices if the Bluebird nightly report arrives late?", 20, "u2", theirs=True)
+    assert g.updates("u2") == []
+    g.record(_card("Bluebird nightly report", "🟠 Mike asks: what happens to the invoices if the Bluebird nightly report arrives late again?"),
+             "Sorry, what happens to the invoices if that Bluebird nightly report arrives late?", 40, "u3", theirs=True)
+    assert g.updates("u3") == ["u2"]                         # the same question passed on again: one card
+    assert topic_gate.relayed("Emily питає: коли реліз?") == "коли реліз?" and topic_gate.relayed("Release is on Friday") == ""
+
+
+def test_primer_from_the_pm_line_is_updated_on_the_same_point_only():
+    """Criterion 1: a "what is going on" card (topic_primer) from the PM's own line opens no topic, but a later card on
+    the same point takes its place; a card on another point of the subject leaves it, and it never updates others."""
+    def run(second):
+        g = topic_gate.TopicGate()
+        p = _card("Quokka trial seats", "📌 Emily wants the Quokka trial extended to forty seats for March", trigger="topic_primer")
+        g.record(p, "So, the Quokka trial seats", 0, "p1", opens=False)
+        g.record(_card("Quokka trial seats", second), "Mike?", 30, "u2", theirs=True)
+        return g.updates("u2")
+    assert run("🟠 Emily asks to extend the Quokka trial to forty seats for March") == ["p1"]
+    assert run("🟠 Mike asks: who signs the Quokka order form?") == []
+    g = topic_gate.TopicGate()
+    g.record(_card("Quokka trial seats", "🟠 Quokka trial extended to forty seats for March"), "Emily?", 0, "u1", theirs=True)
+    g.record(_card("Quokka trial seats", "📌 Quokka trial extended to forty seats for March", trigger="topic_primer"),
+             "Right, the Quokka trial", 20, "p2", opens=False)
+    assert g.updates("p2") == []                          # the PM's own card takes no other card's place
+
+
 def test_direct_question_after_the_pm_answer_still_gets_its_card():
     """Review r3 (useful tip lost to topic_covered): the PM answered one question aloud; another direct question on the
     topic within cover_window_s passes, the same question again is held."""
@@ -296,6 +329,61 @@ def test_engine_same_point_retracts_the_earlier_card(tmp_path):
     tips = rows(tmp_path / "o", "tips")
     assert [t for t in tips if t.get("kind") == "retract"] == [
         {"schema_version": 1, "engine": "app", "kind": "retract", "uid": "a1-1", "replaced_by": "a2-2"}]
+
+
+def _same_point_runs(tmp_path, embedder, gists):
+    """Two full tips through _same_point and _topic_record; the retract rows written."""
+    from test_help_now_speed_pb119 import moved_on_engine, rows
+    from livetips_m0 import topic_meaning
+    from livetips_m0.engine import TipRun
+    from livetips_m0.transcript import parse_line
+    eng, clock, q = moved_on_engine(tmp_path)
+    eng.topic_meaning = topic_meaning.MeaningCheck({}, embedder=embedder)
+    q2 = parse_line("[10:01:00] Other (en): And the price per user?", 2, "Me")
+    eng.history.append(q2)
+    for line, uid, at, gist in ((q, "a1-1", 36005.0, gists[0]), (q2, "a2-2", 36065.0, gists[1])):
+        r = TipRun(line, "question_any", {}, None, uid)
+        r.obj = {"gist": gist, "level": "orange", "topic": "pricing", "trigger": "question_any"}
+        r.done = at
+        same = eng._same_point(r)
+        with eng.lock:
+            eng._topic_record(r, r.obj, at, final=True, same=same)
+    return [t for t in rows(tmp_path / "o", "tips") if t.get("kind") == "retract"]
+
+
+def test_engine_same_point_by_meaning(tmp_path):
+    """Criterion 1 by meaning on the engine path: other words, the embedding model finds the same point."""
+    other = ("🟠 Each seat costs 12 dollars a month", "🟠 Monthly price per user is twelve")
+    same = _same_point_runs(tmp_path / "a", lambda texts: [[1.0, 0.0] for _ in texts], other)
+    assert [(t["uid"], t["replaced_by"]) for t in same] == [("a1-1", "a2-2")]
+    apart = _same_point_runs(tmp_path / "b", lambda texts: [[1.0, 0.0]] + [[0.0, 1.0]] * (len(texts) - 1), other)
+    assert apart == []
+
+    def down(texts):
+        raise OSError("model down")
+    # the model down: the gists' words decide (the same words update, other words do not)
+    assert _same_point_runs(tmp_path / "c", down, other) == []
+    words = ("🟠 Billing export to Quokka ships in release 2.4", "🟠 Billing export to Quokka ships in release 2.4")
+    assert [t["uid"] for t in _same_point_runs(tmp_path / "d", down, words)] == ["a1-1"]
+
+
+def test_engine_search_error_is_told_apart_from_not_found(tmp_path):
+    """Review r3: a failed search is logged as search_error, not search_not_found; the heard card goes away too."""
+    eng, clock = _meeting_engine(tmp_path, _resp({"skip": True, "reason": "not in context", "heard": "When does Quokka start?",
+                                                  "search": "Quokka start date"}), deep_lookup=True, answer_any=True)
+    eng._start_deep = lambda q, kind: None
+    _feed(eng, clock, "[10:00:00] Other [S1] (en): Emily, when does the Quokka work start?", 1, 36001)
+    heard = [t for t in _out(tmp_path)[0] if t.get("trigger") == "heard"]
+
+    class Agent:
+        def ask(self, q, tail, lang):
+            return {"answered": False, "error": "timeout"}
+    eng._call_agent = lambda: Agent()
+    eng._run_deep(next(iter(eng.cd_heard_uid)), "heard", [])
+    tips, timing = _out(tmp_path)
+    assert any(t.get("kind") == "retract" and t.get("uid") == heard[0]["uid"] for t in tips)
+    outcomes = {s.get("outcome") for s in timing}
+    assert "search_error" in outcomes and "search_not_found" not in outcomes
 
 
 def test_names_on_cards():

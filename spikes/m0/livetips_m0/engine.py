@@ -2137,7 +2137,9 @@ class Engine:
             topic_gate.demote(obj)
         theirs = run.line.speaker != "me" and run.side != "team"     # side read in _topic_judge; None: not gated
         # a warning or a tip from the PM's own line answers no topic: kept for the contradiction check only (review r5)
-        self.topic_gate.record(obj, run.line.text, now, run.uid, reask=reask, theirs=theirs and run.side is not None,
+        # PB-248: the card's trigger as the gate reads it (a "what is going on" card from the PM's line is a point too)
+        card = obj if obj.get("trigger") else dict(obj, trigger=self._topic_trigger(run, obj))
+        self.topic_gate.record(card, run.line.text, now, run.uid, reask=reask, theirs=theirs and run.side is not None,
                                opens=not self._topic_free(run, obj))
         # PB-248: the same point within window_s (the same question again, or the same gist by meaning or words)
         # updates the earlier card, it is no second card. Only for the full tip, after its last check (_tip_diet is the

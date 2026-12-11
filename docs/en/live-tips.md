@@ -611,7 +611,8 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   status?").
 - **Fewer, fresher cards.** One card per topic for 10 minutes. A card that makes the same point
   as one shown in the last 10 minutes (the same question asked again, or the same gist in other
-  words) takes that card's place instead of adding one. A tip whose talk has moved to another
+  words) takes that card's place instead of adding one. This holds for a "what is going on"
+  card from your own line too. Two different questions about the same thing keep two cards. A tip whose talk has moved to another
   topic by the time it is ready is not shown; a direct question to you that is still open is
   shown, marked late, for 2 minutes, and not after that. When you answered a question aloud, a
   different question on the same topic still gets its card. A risk card is shown only for
