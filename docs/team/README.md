@@ -114,16 +114,17 @@ isolation tests). The app does not use it yet: signing in from the app comes nex
 
 ### Goal
 
-Every person keeps working on their Mac as today. For a project kept on this Mac only, the app also keeps a copy of the
-call's results on the Pacenote server; for a project kept on the server, the server holds the original of the call and
-its files. Either way the calls are not lost with the Mac, can be opened on another Mac and later on the phone, and
-a team lead can see the calls of the people they manage (their transcripts and recordings only for a project kept on
-the server and only when the organization turns that on). The server is optional: without signing in, nothing changes.
+Every person keeps working on their Mac as today. For a project kept on the server, the server holds the original of
+the call and its files, so the calls are not lost with the Mac, can be opened on another Mac and later on the phone,
+and a team lead can see the calls of the people they manage (their transcripts and recordings by the
+organization's policy, on by default for Team and Enterprise, never a private call). A project kept on this Mac only stays there as today: the server holds no copy of its
+transcripts and recordings; the call summaries go to the server only when that project's Sync is on
+(off by default), and then a lead sees those summaries. The server is optional: without signing in, nothing changes.
 
 ### What goes to the server, and what never does
 
-The table is for a project kept on the Pacenote server. A project kept on this Mac only sends nothing new (a lead
-still sees its summaries, not its transcripts or recordings).
+The table is for a project kept on the Pacenote server. A project kept on this Mac only sends nothing new (with
+its Sync on, off by default, a lead still sees its summaries, never its transcripts or recordings).
 
 | Data | Mac | The person's Google Drive | Pacenote server |
 |---|---|---|---|
@@ -188,7 +189,7 @@ so moving to a team needs no data migration.
 | Summary, decisions, tasks | yes | yes | no | no |
 | Meeting Sheet | yes | yes, unless the organization turns it off | no | no |
 | Links to the recording and transcript in Drive | yes | yes (Drive decides who can open them) | no | no |
-| The transcript and the recording on the server (a project kept on the server) | yes | yes, if the organization turns it on (every opening is logged); never for a private call | no | no |
+| The transcript and the recording on the server (a project kept on the server) | yes | yes, by the organization's policy (on by default for Team and Enterprise; every opening is logged); never for a private call | no | no |
 | A call marked private | yes | only that it happened and its length | no | no |
 
 When a person leaves an organization, their calls stay with the organization. Recordings and transcripts in Google

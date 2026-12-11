@@ -3,7 +3,7 @@
 [Українською](../uk/live-tips.md) · [Back to the README](../../README.md)
 
 Live tips listens to a call together with the PM and posts tips in the Cowork chat. Audio is
-transcribed locally on the Mac and never leaves it. The skill reads the transcript line by
+transcribed locally on the Mac and is never sent to an AI. The skill reads the transcript line by
 line and checks it against the project context. It shows your speech or status at the start, then tips when they help: a request that
 looks like a change request, a date or an estimate being promised, a statement that
 contradicts a recorded decision, an inaccurate or incomplete answer, the other side switching
@@ -1107,19 +1107,27 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 ## 11. Privacy and etiquette
 
 The full texts: [privacy policy](https://pacenote.bodco.pm/privacy/) and [terms of use](https://pacenote.bodco.pm/terms/)
-(also [PRIVACY.md](../../PRIVACY.md) and [TERMS.md](../../TERMS.md)). The only thing sent to the author is Help improve Pacenote (Settings > General > Data; on by default since 0.10.1, the switch turns it off): the usage log's event names and numbers of whole days go once a week, with a random id of this Mac. No words of a call, tip texts, your edits or comments, names or files.
+(also [PRIVACY.md](../../PRIVACY.md) and [TERMS.md](../../TERMS.md)). The only product analytics sent to the author is Help improve Pacenote (Settings > General > Data; on by default since 0.10.1, the switch turns it off): the usage log's event names and numbers of whole days go once a week, with a random id of this Mac. No words of a call, tip texts, your edits or comments, names or files.
 Rate tips on some calls (Settings > General > Privacy, on by default, see 14.5 item 11) sends tip texts and the
 transcript (around each tip, and the whole call, up to about 24,000 characters, once for missed moments) only to
-your own After the call AI, a few times a week. The scores stay on this Mac for now; once the rubric check on
-recorded calls passes (`rules/quality.yaml > judge.send_scores`), Pacenote gets only the scores as numbers and fixed
-codes (14.1z10, PB-93). The AI's written reasons always stay on this Mac.
+your own After the call AI, a few times a week. The scores are not sent to Pacenote's analytics for now; once the
+rubric check on recorded calls passes (`rules/quality.yaml > judge.send_scores`), analytics gets only the scores as
+numbers and fixed codes (14.1z10, PB-93). The AI's written reasons never go to analytics. Both are files of the call:
+for a project kept on this Mac only they stay on this Mac; for a project kept on the Pacenote server they go with the
+call's other working files in `.work/`, encrypted, owner only.
 
-- Text goes only to the AI you chose for each job in Settings > AI (Claude, OpenAI or Gemini).
+- **Pacenote server.** For a project kept on the Pacenote server, the call's files (transcript, notes, the Meeting Sheet, the working
+  files, a recording) also go to the Pacenote server, encrypted, as stored data, not to an AI (14.1z3). For a project
+  kept on this Mac only, the server gets nothing new.
+- **AI.** Text goes only to the AI you chose for each job in Settings > AI (Claude, OpenAI or Gemini).
   Gemini requires an API key. With automatic switching enabled, jobs can move to the next connected AI in the
   order you set (14.1y). This may send call text to another provider.
 - Audio is not stored for the transcript: recognised phrases are appended to the `.md` immediately, audio
   buffers live only in memory. A call recording (14.1s, off by default) is the one exception: a file in
-  `<project>/video/` that you chose to make; it never goes to an AI, and to Google Drive only when you upload it.
+  `<project>/video/` that you chose to make; it never goes to an AI, and to Google Drive only when you upload it. For a
+  project kept on the Pacenote server the recording also goes to the server, encrypted, is kept 90 days by default and
+  opens for your team lead by your organization's policy (on by default for Team and Enterprise, never for a private
+  call; see "What an organization decides" in 14.1z5).
 - Transcripts live in the project folder (`<project>/live/`). Do not add them to public
   repositories.
 - The Meetings DB page is internal. The skill never sends anything to the client.
@@ -1357,7 +1365,7 @@ switch joins B when ready. A finished preparation is used by name when its call 
 
 **Kept across restarts.** Up next is saved in `upnext.json` in the app folder (Application
 Support/LiveTips). Removing a call from Up next stops or unqueues its preparation; files already
-written stay in the project's `live/` folder.
+written are kept (in the project's `live/` folder, or on the Pacenote server for a project kept there).
 
 **A call that was never started (PB-163).** "Now" means the call is inside its time window. At the calendar end time
 a call that was never started is no longer Up next: Home and the menu bar show the nearest upcoming call instead. A
@@ -1554,16 +1562,26 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   Defaults key `embedThreads` (above 0) still sets the server's threads; core `config.json` key `index_gentle`
   overrides a number for `lt index`.
 - **Project memory (GraphRAG G2, PB-52; on by default since PB-158, turn it off in Settings > AI > Project memory).** A local store per project in
-  `~/Library/Application Support/LiveTips/evidence/` (never in the project folder, never synced, never sent to the
-  Pacenote server) that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
+  `~/Library/Application Support/LiveTips/evidence/` that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
   the stored site pages of your Meeting Sheets mention, with quotes. Since PB-158 (owner decision 01.12) it is on by
   default for everyone, also after an update for people who never turned it on: at launch the app writes
   `"features": {"evidence_store": true}` in `config.json` once when the key is missing; if you turned it off before,
-  it stays off. What goes out goes only to the AI you use, under your own account or key, never to Pacenote: the few
-  documents found for a meeting, read before its preparation (below), and the facts and quotes memory found, added
-  to the preparation, tips and questions that AI already gets (G3, G4 below); with the model on this
-  Mac nothing is sent to an AI; for a project kept on the Pacenote server the extracted graph is also stored there,
-  encrypted, and the server searches it without an AI (a project kept on this Mac only keeps its memory on the Mac). To stop it, turn off Remember my projects in Settings > AI > Project memory (the switch
+  it stays off. Where the memory is kept depends on the project:
+  - **Kept on this Mac only:** the store above is the memory; it is never in the project folder, never synced and
+    never sent to the Pacenote server.
+  - **Kept on the Pacenote server:** the graph is extracted on this Mac with your own AI and then stored on the server,
+    encrypted; the server searches it without an AI. The search for a preparation runs on the server and the Mac
+    downloads only what it found; during a call a question the prepared material does not cover makes the app ask the
+    server. The Mac keeps no permanent store, only the part a call needs, in a temporary folder that is wiped after
+    the call. Where this section says memory is searched on this Mac, that is a project kept on this Mac only.
+  - **Kept on the server with a read-only copy in the project folder:** as above, plus your own part of the graph as a
+    read-only file in the copy (`live/graph/evidence.sqlite`).
+  - **Moving a project from this Mac to the server:** the local store is added to the project's graph on the server
+    and then removed (or replaced by the read-only file of the copy).
+
+  What goes to an AI goes only to the AI you use, under your own account or key: the few documents found for a
+  meeting, read before its preparation (below), and the facts and quotes memory found, added to the preparation, tips
+  and questions that AI already gets (G3, G4 below); with the model on this Mac nothing is sent to an AI. To stop it, turn off Remember my projects in Settings > AI > Project memory (the switch
   writes `false`); with it off nothing runs, nothing is written and nothing is sent.
   Since PB-158 project memory is free by default and Settings has one simple line: Remember my projects, then "On.
   3 of 4 projects up to date, today 1% of your limit." (on a key "today $0.02", with the model on this Mac "today
@@ -2644,7 +2662,7 @@ time; Earlier calls lists the dates. Topic titles no longer show stray stars or 
 the call notes.
 
 **Tracker.** Tasks, decisions and risks of every project on one screen, from the local Notion mirror and the
-commitments kept on this Mac. Settings > Modules turns it off.
+commitments register of each project (on this Mac, or on the Pacenote server for a project kept there). Settings > Modules turns it off.
 
 **AI.** Settings > AI and the onboarding have a Claude tab and a ChatGPT tab; the OpenAI API can now prepare calls too.
 
@@ -2795,7 +2813,7 @@ Watching a call again shows what a transcript cannot: how the other side reacted
 was on the shared screen. Pacenote can save the call's sound, or the sound and the screen, as a file. It is written
 on your Mac while the call runs. For a project kept on the Pacenote server it is then uploaded, encrypted, kept with the
 call (90 days by default; your organization can set another period) and removed from your Mac when the server has
-confirmed it; a project kept on this Mac only keeps the file on the Mac, as before.
+confirmed it (a project with a read-only copy keeps it in the copy); a project kept on this Mac only keeps the file on the Mac, as before.
 
 - **Per call, or every call.** Start call > Record the call: Off, Sound, or Sound and screen. Settings > Call
   recording > Record every call makes your choice there the default. During the call the top bar of the tips window
@@ -3953,7 +3971,7 @@ teams, organization projects and invites are managed in the Pacenote console, no
 
 **What an organization decides for projects kept on the server.** The organization decides whether leads open the
 transcripts and recordings of the calls that are not private (policies `share_transcripts` and `share_recordings`; on by
-default for Team and Enterprise, where C-level can open them too; every opening is recorded and shown to the call's owner in Who viewed my calls; admins
+default for Team and Enterprise; on Enterprise C-level can open them too; every opening is recorded and shown to the call's owner in Who viewed my calls; admins
 and Pacenote staff never open them), what retention applies to recordings (90 days unless it sets another period; you
 get a notice and a link to Export before a recording expires), whether the first storage mode (this Mac only) is
 allowed, and whether the people preparing for a call in an organization project can search the transcripts, notes and
@@ -3994,7 +4012,8 @@ account, and you see it in Who viewed my calls). The organization is responsible
   the method: each criterion's score and time, plan vs fact, whether the next step has a date and an owner, and the
   kinds of the deal risks. Never a quote, what is known, the objections, the next step's text, date or owner or the
   stakeholders' names. Until PB-15 each score also went with its short quote (at most 20 words); now the quotes stay
-  on your Mac (your own Sales card keeps them), the next sync of each sales call replaces the server copy, and the
+  with your call only (your own Sales card keeps them; for a project kept on the Pacenote server they are in the
+  call's owner-only files there), the next sync of each sales call replaces the server copy, and the
   colleague's Sales card shows the times without quotes.
   The colleague's call page then has a **Sales** section with that scorecard and the deal risk kinds, a call row shows "plan 50%", and above
   the list **Sales calls: plan vs fact by rep** shows each person's share and its trend by week for the calls in the
@@ -4693,7 +4712,8 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
 - **Analyse again, runs, delete.** **Analyse again with...** lists the six standards: your teams' first, the call's
   current one marked with where it came from, and every other one labelled "For me only". Each run is one more
   request to your AI. With two runs or more, **Analyses of this call** switches between them (up to 5 are kept).
-  **Delete analysis** removes every run of the call from this Mac after a confirmation; the call itself stays. A copy
+  **Delete analysis** removes every run of the call after a confirmation (from this Mac, or from the call's files on
+  the Pacenote server for a project kept there); the call itself stays. A copy
   shared with your team lead is then removed from Pacenote's server at the next sync.
 - **Who sees it.** A line under the analysis says who else sees it. "Only you see this analysis." while your
   organization's lead view of call analysis is off (the default for every organization), in your personal space, for a
@@ -4853,6 +4873,10 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   of deletions to retry (`delete-journal.json`: the ids, the call's title and the names of the items made from it) is
   cleared when nothing is left to retry. Both stay in the app's folder on this Mac and are never sent; logs name a
   call by a short tag, never by its title. See [PRIVACY](../../PRIVACY.md).
+- **A project kept on the Pacenote server.** There the server holds the original of the call's files, so deleting it
+  there deletes the call for good (a read-only copy in the project folder, if the project has one, is removed with
+  it), and the sheet shows what exists and offers Export first. The call disappears from your account at once; its files are removed from the storage and its backups within 30 days. Your
+  own files in your project folders are not touched.
 
 ### 14.2 After the call: the meeting page in Notion
 
@@ -4882,7 +4906,7 @@ menu bar: **Send last call to Notion**.
 3. Found: it appends a **Pacenote** section to that page. Not found: it creates a new page with
    the project set in the page's project property (a relation from the project config, or the
    project's name as a select or text) and a real date mention in the title, like the skill.
-4. The transcript goes into a child page of the meeting page ("Transcript (Pacenote) · <call>"), one line per paragraph; the file stays in the project's `live/` folder.
+4. The transcript goes into a child page of the meeting page ("Transcript (Pacenote) · <call>"), one line per paragraph; the file itself is not moved (in the project's `live/` folder, or on the Pacenote server for a project kept there).
 
 What it needs:
 
@@ -4892,7 +4916,9 @@ What it needs:
 - the Meetings database chosen in **Settings > Integrations > Notion > Databases** (or, when none is
   chosen there, `meetings_db` from the project config, section 4, step 7).
 
-Only the transcript text goes to the AI (for the notes) and Notion; audio never leaves the Mac. A finished
+Only the transcript text goes to the AI (for the notes) and Notion; audio is never sent to an AI. For a project kept
+on this Mac only, the audio stays on this Mac (unless you upload a recording to your own Google Drive); for a project kept on the Pacenote server, a call recording (14.1s), if
+you made one, goes to the server encrypted. A finished
 write shows a notice with **Open in Notion** (section 14.1z13). If the skill already wrote a page for the same
 meeting, the app adds its section to that page instead of creating a second one.
 
@@ -5024,8 +5050,9 @@ address", `references/sweep.md`, `references/presentation.md`).
    comes back once after that call; turning off the switch or Help improve Pacenote stops it at once. Everything,
    including the reason a call was skipped (`why`), goes into `<call>.quality.json` next to the call, and the scores
    are not shown in the app. Until the v1/v2 replay on recorded calls (spec 4.5) turns `judge.send_scores` on, every
-   run is written with `send` false (`send_held: not_validated`) and the scores stay on this Mac; after that only the
-   scores as numbers and codes go to Pacenote (PB-93, 14.1z10). A malformed answer counts as one error; an
+   run is written with `send` false (`send_held: not_validated`) and the scores are not sent to analytics; after that
+   only the scores as numbers and codes go to Pacenote's analytics (PB-93, 14.1z10). The file itself stays with the
+   call (section 11). A malformed answer counts as one error; an
    unexpected failure ends the run `failed`, never left `running`. Every call with a
    `<call>.quality.json` ends with a final state there, so its call quality event (PB-93) goes once: a project with the AI off is written as skipped
    (`no_route`, no request); a failure before the first request ends `failed`; and 2 minutes after launch the calls
@@ -5147,7 +5174,8 @@ address", `references/sweep.md`, `references/presentation.md`).
    Since 0.13.0 the app keeps a consent record in the call's files: **said** when macOS has spoken the message,
    **posted** when the message was copied for the meeting chat, **off** when both are off. The call page shows it
    under the title ("Consent: said at 10:02"); calls made before 0.13.0 show "not recorded". The record holds only
-   the mode and the time, never the text, and stays on your Mac. The live-tips skill keeps the same record: with
+   the mode and the time, never the text, is kept with the call's files and goes to the Pacenote server with the call
+   (for a project kept on this Mac only, when its Sync is on). The live-tips skill keeps the same record: with
    `consent.chat: true` in its `settings.yaml` (off by default) it shows the message in the chat at the start for you
    to paste and records it as posted; it never sends, says or posts the message itself.
 40. **Notion page date.** The date in the meeting page title is the "Date and time" set in Start call,
@@ -5283,7 +5311,8 @@ address", `references/sweep.md`, `references/presentation.md`).
    set Team or Client; it is saved with the voice.
 70. **Transcript in Notion as a page (0.6.3).** The meeting page gets a child page with the whole
    transcript (one line per paragraph, time and speaker in bold) instead of an attached .md file. The
-   transcript file itself stays in the project's `live/` folder.
+   transcript file itself is not moved (in the project's `live/` folder, or on the Pacenote server for a project kept
+   there).
 71. **New call from the tips window (0.6.3).** When a call ends, "Ended ✓" keeps its shape and a "New call"
    button closes the window and opens Start call.
 72. **Privacy policy and terms of use (0.6.4).** Settings > About > Your data gives the short version and links to

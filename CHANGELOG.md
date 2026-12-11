@@ -10,8 +10,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   in the project folder (PB-122, SX3).** For a project kept on the server, calls, notes, the Meeting Sheet with its
   Verbatim block, the call's working files (the text of the live tips and the researched web pages), the recording and
   your project files are stored there encrypted, and the server is the single source of truth: audio is still never
-  sent to an AI, a recording is kept 90 days by default (your organization can set another period) and removed from the
-  Mac when the server confirms it, files you exclude never leave the Mac, there is no Sync setting and no "Don't sync
+  sent to an AI, a recording is kept 90 days by default (your organization can set another period) and, once the server
+  confirms it, removed from the Mac (or kept as part of the read-only copy, if the project has one), files you exclude never leave the Mac, there is no Sync setting and no "Don't sync
   this call", and there is no offline mode (a call still records and its files wait on the Mac). Voice prints never
   leave the Mac. Your organization decides whether leads open transcripts and recordings and whether project members can
   search each other's transcripts, notes and files. Existing projects stay on this Mac until you choose, and nothing
