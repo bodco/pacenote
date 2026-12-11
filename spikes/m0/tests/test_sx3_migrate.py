@@ -1,0 +1,522 @@
+"""PB-122 engine-T8 (SX3 spec 8.2 steps 1-2, spec 6 items 1, 2, 5): the migration upload loop per project.
+
+Failing first (the row): a kill at every step resumes; a file added during the run joins the manifest; a missing local
+recording with a Drive id yields `needs_fetch` and stays `pending`.
+
+The kill is simulated in-process, as in the engine-T6 harness: a `BaseException` raised at one numbered step (before and
+after every manifest write, before and after the server takes an upload), so no `except Exception` of the code eats it.
+The inventory, archive builder and uploader are fakes with the shapes of engine-T4, T2 and T6."""
+import hashlib
+import json
+import os
+from types import SimpleNamespace
+
+import pytest
+
+from livetips_m0.sx3 import migrate as M
+from livetips_m0.sx3.workspace import ManifestError
+
+CALL = "live/2026-11-05-weekly-sync"
+
+
+class Kill(BaseException):
+    """Stands in for a process kill."""
+
+
+class Switch:
+    def __init__(self):
+        self.points = 0
+        self.at = None
+
+    def step(self):
+        self.points += 1
+        if self.at is not None and self.points == self.at:
+            raise Kill("point {}".format(self.points))
+
+
+# ---------------------------------------------------------------------------------------------------------- fakes
+
+def fake_inventory(root):
+    """The engine-T4 `Entry` shape, by suffix only (enough for the loop)."""
+    out = []
+    for dp, dirs, files in os.walk(root):
+        dirs.sort()
+        for f in sorted(files):
+            rel = os.path.relpath(os.path.join(dp, f), root).replace(os.sep, "/")
+            work = "/.work/" in "/" + rel
+            kind = "recording" if f.endswith((".mp4", ".m4a")) else ("work_archive" if work else "transcript")
+            out.append(SimpleNamespace(rel=rel, size=os.path.getsize(os.path.join(dp, f)), kind=kind,
+                                       origin="pacenote",
+                                       sidecar_class="mac_only" if f.endswith(".voices.json") else
+                                       ("upload" if work else None),
+                                       needs_split=f.endswith(".speakers.json")))
+    return out
+
+
+def fake_build_archives(root, call_folder):
+    """One archive per call folder with the speakers split applied (vectors stay out), like engine-T2."""
+    base = os.path.join(root, *call_folder.split("/"), ".work")
+    members, packed = [], {}
+    for f in sorted(os.listdir(base)):
+        if f.endswith(".voices.json"):
+            continue
+        raw = open(os.path.join(base, f), "rb").read()
+        if f.endswith(".speakers.json"):
+            doc = json.loads(raw)
+            doc.pop("vectors", None)
+            raw = json.dumps(doc, sort_keys=True).encode()
+        packed[f] = raw.decode("utf-8")
+        members.append("{}/.work/{}".format(call_folder, f))
+    if not members:
+        return []
+    data = json.dumps(packed, sort_keys=True).encode()
+    return [SimpleNamespace(rel=call_folder + "/call.work.zip", kind="work_archive", data=data, stripped=True,
+                            members=tuple(members))]
+
+
+class FakeServer:
+    """Dedup by content hash per key (spec 6 item 6): an upload repeated after a kill makes no second object."""
+
+    def __init__(self, switch=None):
+        self.switch = switch
+        self.objects = {}            # key -> bytes
+        self.calls = []              # UploadItem
+        self.answer = {}             # key -> forced state
+        self.on_upload = None
+
+    def __call__(self, item):
+        self.calls.append(item)
+        if self.on_upload:
+            self.on_upload(item)
+        if self.switch:
+            self.switch.step()
+        forced = self.answer.get(item.key)
+        if forced:
+            state, _, reason = forced.partition(":")
+            return SimpleNamespace(state=state, reason=reason or ("server_error" if state == "pending" else "flagged"),
+                                   object_id=None)
+        data = item.data if item.data is not None else item.source.read_bytes()
+        self.objects[item.key] = data
+        if self.switch:
+            self.switch.step()
+        return SimpleNamespace(state="confirmed", reason=None,
+                               object_id="o-" + hashlib.sha256(data).hexdigest()[:12])
+
+
+def project(tmp_path):
+    root = tmp_path / "Orbit"
+    (root / CALL / ".work").mkdir(parents=True)
+    (root / "video").mkdir()
+    (root / CALL / "2026-11-05-1430-weekly-sync.md").write_text("[00:00:01] Mike (en): hello\n")
+    (root / CALL / "2026-11-05-1430-weekly-sync.notes.md").write_text("notes")
+    (root / CALL / ".work" / "2026-11-05-1430-weekly-sync.speakers.json").write_text(
+        json.dumps({"names": {"S1": "Mike"}, "vectors": {"S1": [0.1, 0.2]}}))
+    (root / CALL / ".work" / "2026-11-05-1430-weekly-sync.voices.json").write_text(json.dumps({"S1": [0.3]}))
+    (root / "video" / "2026-11-05-1430-weekly-sync.recording.mp4").write_bytes(b"\x00" * 64)
+    (root / "lessons.md").write_text("lessons")
+    return root
+
+
+def mig(tmp_path, root, server, **kw):
+    kw.setdefault("build_archives", fake_build_archives)
+    man = M.MigrationManifest(tmp_path / "state" / "migration-p1.json", project_root=root)
+    return M.Migration("p1", root, man, inventory=fake_inventory, uploader=server, **kw)
+
+
+def expected(root):
+    files = {r.rel for r in fake_inventory(root) if r.sidecar_class != "mac_only"}
+    return files
+
+
+# ----------------------------------------------------------------------------- failing first 1: kill at every step
+
+def _killing(tmp_path, switch, monkeypatch):
+    real = M._atomic_write
+
+    def write(path, data, tmp_dir=None):
+        switch.step()
+        real(path, data, tmp_dir)
+        switch.step()
+    monkeypatch.setattr(M, "_atomic_write", write)
+
+
+def _check_after_kill(tmp_path, root, server):
+    man = M.MigrationManifest(tmp_path / "state" / "migration-p1.json")
+    ents = man.entries()                                  # always readable: old or new, never half
+    for key, e in ents.items():
+        if e.get("state") == "confirmed" and e.get("source") != "work":
+            assert key in server.objects                  # nothing is confirmed that the server does not hold
+    for f in root.rglob("*"):
+        assert ".tmp-" not in f.name                      # the project folder is never written to
+
+
+def test_kill_at_every_step_then_resume_completes(tmp_path, monkeypatch):
+    clean = tmp_path / "clean"
+    sw = Switch()
+    _killing(clean, sw, monkeypatch)
+    root = project(clean)
+    r = mig(clean, root, FakeServer(sw)).run()
+    assert r.status == "done"
+    total = sw.points
+    assert total > 10
+    for k in range(1, total + 1):
+        base = tmp_path / "k{}".format(k)
+        root = project(base)
+        snapshot = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        sw.points, sw.at = 0, k
+        server = FakeServer(sw)
+        with pytest.raises(Kill):
+            mig(base, root, server).run()
+        _check_after_kill(base, root, server)
+        done_at_kill = {k2 for k2, e in M.MigrationManifest(base / "state" / "migration-p1.json").entries().items()
+                        if e.get("state") == "confirmed" and e.get("source") == "file"}
+        sent_before = len(server.calls)
+        sw.points, sw.at = 0, None
+        r = mig(base, root, server).run()                 # fresh objects, same manifest and server
+        assert not done_at_kill & {i.key for i in server.calls[sent_before:]}, k   # resumed, not restarted
+        assert r.status == "done", (k, r)
+        assert set(r.confirmed) == expected(root), k
+        assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == snapshot   # nothing local changed
+        for key, data in server.objects.items():
+            if key.endswith(".work.zip"):
+                assert b"vectors" not in data
+            else:
+                assert data == (root / key).read_bytes()
+
+
+# ------------------------------------------------------------------- failing first 2: a file added while it runs
+
+def test_a_file_added_during_the_run_joins_the_manifest_and_is_uploaded(tmp_path):
+    root = project(tmp_path)
+    server = FakeServer()
+    added = []
+
+    def add_once(item):
+        if not added:
+            (root / "sources").mkdir()
+            (root / "sources" / "pricing.md").write_text("added while running")
+            added.append(1)
+    server.on_upload = add_once
+    r = mig(tmp_path, root, server).run()
+    assert r.status == "done"
+    assert "sources/pricing.md" in r.confirmed
+    assert server.objects["sources/pricing.md"] == b"added while running"
+    assert r.passes >= 2
+
+
+def test_a_confirmed_file_changed_later_goes_back_to_pending_and_uploads_again(tmp_path):
+    root = project(tmp_path)
+    server = FakeServer()
+    assert mig(tmp_path, root, server).run().status == "done"
+    (root / "lessons.md").write_text("lessons, longer now")
+    m = mig(tmp_path, root, server)
+    r = m.run()
+    assert r.status == "done"
+    assert server.objects["lessons.md"] == b"lessons, longer now"
+    assert m.manifest.get("lessons.md")["replaces"].startswith("o-")
+
+
+def test_a_file_changed_during_its_upload_stays_pending(tmp_path):
+    root = project(tmp_path)
+    server = FakeServer()
+
+    def change(item):
+        if item.key == "lessons.md" and not server.objects.get("lessons.md"):
+            (root / "lessons.md").write_text("edited during the upload, longer")
+    server.on_upload = change
+    m = mig(tmp_path, root, server, max_passes=1)
+    r = m.run()
+    assert "lessons.md" in r.pending
+    assert m.manifest.get("lessons.md")["last_reason"] == "changed_during_upload"
+    server.on_upload = None
+    assert mig(tmp_path, root, server).run().status == "done"
+    assert server.objects["lessons.md"] == b"edited during the upload, longer"
+
+
+# ------------------------------------------------------------ failing first 3: a missing recording with a Drive id
+
+def _drive_meta(root, *parts):
+    (root / "video" / "2026-11-05-1430-weekly-sync.recording.json").write_text(json.dumps({
+        "schema": 1, "title": "Weekly sync", "project": "Orbit",
+        "parts": [dict(file=f, kind="video", started="2026-11-05T14:30:00Z", driveID=d) for f, d in parts]}))
+
+
+def test_a_missing_recording_with_a_drive_id_yields_needs_fetch_and_stays_pending(tmp_path):
+    root = project(tmp_path)
+    _drive_meta(root, ("2026-11-05-1430-weekly-sync.recording.mp4", "drive-file-1"),
+                ("2026-11-05-1430-weekly-sync.recording-2.mp4", "drive-file-2"))
+    events = []
+    server = FakeServer()
+    m = mig(tmp_path, root, server, events=lambda name, **f: events.append((name, f)))
+    r = m.run()
+    gone = "video/2026-11-05-1430-weekly-sync.recording-2.mp4"
+    assert r.status == "incomplete"                      # never done while a fetch is owed
+    assert r.needs_fetch == [gone] and gone in r.pending
+    e = m.manifest.get(gone)
+    assert e["state"] == "pending" and e["needs_fetch"] is True and e["drive_file_id"] == "drive-file-2"
+    fetch = [f for n, f in events if n == M.EVENT_NEEDS_FETCH]
+    assert fetch and fetch[0]["rel"] == gone and fetch[0]["drive_file_id"] == "drive-file-2"
+    assert fetch[0]["kind"] == "recording" and fetch[0]["project_id"] == "p1"
+    assert gone not in server.objects
+    assert "video/2026-11-05-1430-weekly-sync.recording.mp4" in r.confirmed   # the local part uploads as usual
+    # a second run asks again and keeps it pending (never skipped)
+    r2 = mig(tmp_path, root, server).run()
+    assert r2.needs_fetch == [gone]
+
+
+def test_the_fetched_file_is_handed_back_and_confirmed(tmp_path):
+    root = project(tmp_path)
+    _drive_meta(root, ("2026-11-05-1430-weekly-sync.recording-2.mp4", "drive-file-2"))
+    server = FakeServer()
+    m = mig(tmp_path, root, server)
+    m.run()
+    gone = "video/2026-11-05-1430-weekly-sync.recording-2.mp4"
+    ws = tmp_path / "workspace" / "p1" / gone
+    ws.parent.mkdir(parents=True)
+    ws.write_bytes(b"from drive")
+    assert m.fetched("lessons.md", ws) is False          # not waiting for a fetch
+    assert m.fetched(gone, tmp_path / "nope") is False
+    assert m.fetched(gone, ws) is True
+    r = mig(tmp_path, root, server).run()
+    assert r.status == "done" and gone in r.confirmed
+    assert server.objects[gone] == b"from drive"
+    assert not (root / gone).exists()                    # nothing is written into the project folder
+
+
+def test_a_missing_transcript_with_a_drive_copy_yields_needs_fetch(tmp_path):
+    root = project(tmp_path)
+    (root / CALL / ".work" / "2026-11-05-1500-retro.drive.json").write_text(json.dumps({"fileID": "drive-t-1"}))
+    server = FakeServer()
+    r = mig(tmp_path, root, server).run()
+    assert r.needs_fetch == [CALL + "/2026-11-05-1500-retro.md"]
+
+
+def test_malformed_drive_metadata_never_raises_and_a_name_with_a_separator_is_refused(tmp_path):
+    root = project(tmp_path)
+    (root / "video" / "a.recording.json").write_text("{not json")
+    (root / "video" / "b.recording.json").write_text(json.dumps({"parts": "x"}))
+    (root / "video" / "c.recording.json").write_text(json.dumps({"parts": [
+        {"file": "../../etc/passwd", "driveID": "d1"}, {"file": "..", "driveID": "d2"}, 7,
+        {"file": "ok.mp4", "driveID": ""}]}))
+    (root / "lessons.drive.json").write_bytes(b"\xff\xfe")
+    r = mig(tmp_path, root, FakeServer()).run()
+    assert r.needs_fetch == []
+    assert r.status == "done"
+
+
+# --------------------------------------------------------------------------------------- privacy: .work and voices
+
+def test_a_split_file_never_reaches_the_uploader_raw_and_voice_prints_never_leave(tmp_path):
+    root = project(tmp_path)
+    server = FakeServer()
+    r = mig(tmp_path, root, server).run()
+    assert r.status == "done"
+    for item in server.calls:
+        assert "/.work/" not in "/" + item.rel           # only the archive, never a raw .work file
+        assert not item.rel.endswith((".speakers.json", ".voices.json"))
+    archive = server.objects[CALL + "/call.work.zip"]
+    assert b"vectors" not in archive and b"Mike" in archive
+    assert not any(k.endswith(".voices.json") for k in M.MigrationManifest(
+        tmp_path / "state" / "migration-p1.json").entries())
+
+
+def test_without_an_archive_builder_work_files_stay_pending(tmp_path):
+    root = project(tmp_path)
+    server = FakeServer()
+    m = mig(tmp_path, root, server, build_archives=None)
+    r = m.run()
+    sp = CALL + "/.work/2026-11-05-1430-weekly-sync.speakers.json"
+    assert r.status == "incomplete" and sp in r.pending
+    assert m.manifest.get(sp)["last_reason"] == "no_builder"
+    assert all("/.work/" not in "/" + i.rel for i in server.calls)
+
+
+def test_a_failed_archive_upload_keeps_its_members_pending(tmp_path):
+    root = project(tmp_path)
+    server = FakeServer()
+    server.answer[CALL + "/call.work.zip"] = "pending"
+    m = mig(tmp_path, root, server)
+    r = m.run()
+    sp = CALL + "/.work/2026-11-05-1430-weekly-sync.speakers.json"
+    assert sp in r.pending and m.manifest.get(sp)["last_reason"] == "archive_pending"
+
+
+# -------------------------------------------------------------------------------------------------------- order
+
+def test_text_before_recordings_and_upcoming_calls_first(tmp_path):
+    root = project(tmp_path)
+    other = "live/2026-12-20-kickoff"
+    (root / other).mkdir(parents=True)
+    (root / other / "2026-12-20-0900-kickoff.md").write_text("kickoff")
+    server = FakeServer()
+    mig(tmp_path, root, server, upcoming_calls=[other]).run()
+    order = [i.rel for i in server.calls]
+    rec = order.index("video/2026-11-05-1430-weekly-sync.recording.mp4")
+    assert rec == len(order) - 1                         # the recording last, after every text file
+    assert order[0] == other + "/2026-12-20-0900-kickoff.md"   # the upcoming call's files first
+
+
+def test_projects_with_upcoming_calls_go_first_soonest_first():
+    now = 1_000.0
+    got = M.order_projects(["a", "b", "c", "d"], {"b": now + 500, "c": now + 100, "d": now - 10}, now=now)
+    assert got == ["c", "b", "a", "d"]
+
+
+# -------------------------------------------------------------------------------------------------------- pause
+
+@pytest.mark.parametrize("cond,reason", [
+    ({"call_active": True}, "call"),
+    ({"metered": True}, "metered"),
+    ({"battery_percent": 15, "on_battery": True}, "battery"),
+    ({"battery_percent": 15}, "battery"),
+])
+def test_paused_before_any_upload(tmp_path, cond, reason):
+    root = project(tmp_path)
+    server = FakeServer()
+    r = mig(tmp_path, root, server, conditions=lambda: cond).run()
+    assert r.status == "paused" and r.reason == reason
+    assert server.calls == []
+    assert r.pending                                     # the inventory is in the manifest for the resume
+
+
+def test_charging_under_20_percent_does_not_pause(tmp_path):
+    root = project(tmp_path)
+    r = mig(tmp_path, root, FakeServer(),
+            conditions=lambda: {"battery_percent": 15, "on_battery": False}).run()
+    assert r.status == "done"
+
+
+def test_an_unreadable_condition_pauses(tmp_path):
+    def broken():
+        raise RuntimeError("no power source info")
+    r = mig(tmp_path, project(tmp_path), FakeServer(), conditions=broken).run()
+    assert r.status == "paused" and r.reason == "conditions_unknown"
+
+
+def test_a_call_starting_mid_run_pauses_and_a_restart_resumes(tmp_path):
+    root = project(tmp_path)
+    state = {"call": False}
+    server = FakeServer()
+
+    def start_call(item):
+        state["call"] = True
+    server.on_upload = start_call
+    first = mig(tmp_path, root, server, conditions=lambda: {"call_active": state["call"]}).run()
+    assert first.status == "paused" and len(server.calls) == 1
+    assert server.calls[0].should_pause() == "call"      # the uploader can stop between parts
+    state["call"] = False
+    server.on_upload = None
+    r = mig(tmp_path, root, server, conditions=lambda: {"call_active": state["call"]}).run()
+    assert r.status == "done"
+
+
+# ------------------------------------------------------------------------------------------- manifest and runner
+
+def test_flagged_and_failed_uploads_stay_pending(tmp_path):
+    root = project(tmp_path)
+    server = FakeServer()
+    server.answer["lessons.md"] = "flagged"
+    server.answer[CALL + "/2026-11-05-1430-weekly-sync.notes.md"] = "pending"
+    r = mig(tmp_path, root, server).run()
+    assert r.flagged == ["lessons.md"] and "lessons.md" in r.pending
+    assert CALL + "/2026-11-05-1430-weekly-sync.notes.md" in r.pending
+    n = len(server.calls)
+    mig(tmp_path, root, server).run()
+    assert "lessons.md" not in [i.key for i in server.calls[n:]]   # a flagged file is never retried by itself
+
+
+def test_the_manifest_must_live_outside_the_project(tmp_path):
+    root = project(tmp_path)
+    with pytest.raises(ValueError):
+        M.MigrationManifest(root / ".pacenote-migration.json", project_root=root)
+
+
+def test_an_unreadable_manifest_raises_and_is_not_reset(tmp_path):
+    p = tmp_path / "state" / "migration-p1.json"
+    p.parent.mkdir()
+    p.write_text("{half")
+    with pytest.raises(ManifestError):
+        mig(tmp_path, project(tmp_path), FakeServer()).run()
+    assert p.read_text() == "{half"
+
+
+def test_the_manifest_is_the_transfer_manifest_port(tmp_path):
+    man = M.MigrationManifest(tmp_path / "m.json")
+    assert man.get("a") is None
+    man.update("a", state="pending", awaiting_object_id="o1")
+    man.update("a", state="confirmed", awaiting_object_id=None)
+    assert man.get("a") == {"state": "confirmed", "awaiting_object_id": None}
+
+
+def test_an_account_wide_refusal_stops_the_run(tmp_path):
+    root = project(tmp_path)
+    server = FakeServer()
+    first = CALL + "/2026-11-05-1430-weekly-sync.md"
+    server.answer[first] = "pending:quota"
+    r = mig(tmp_path, root, server).run()
+    assert r.status == "stopped" and r.reason == "quota"
+    assert server.calls[-1].key == first                 # no other file is tried after a full quota
+    assert len(server.calls) < len(expected(root))
+
+
+def test_an_upload_awaiting_its_read_back_is_handed_over_with_its_object_id(tmp_path):
+    root = project(tmp_path)
+    m = mig(tmp_path, root, FakeServer(), max_passes=1, conditions=lambda: {"call_active": True})
+    m.run()                                              # inventory only, paused before any upload
+    rec = "video/2026-11-05-1430-weekly-sync.recording.mp4"
+    m.manifest.update(rec, awaiting_object_id="o-await")  # what engine-T6 leaves after a 202
+    server = FakeServer()
+    mig(tmp_path, root, server).run()
+    item = [i for i in server.calls if i.key == rec][0]
+    assert item.awaiting_object_id == "o-await"          # the adapter calls check_verification, not upload
+
+
+def test_needs_fetch_is_told_once_per_run(tmp_path):
+    root = project(tmp_path)
+    _drive_meta(root, ("2026-11-05-1430-weekly-sync.recording-2.mp4", "drive-file-2"))
+    server = FakeServer()
+    server.on_upload = lambda item: (root / "sources").mkdir(exist_ok=True) or \
+        (root / "sources" / "x.md").write_text("new")    # a second scan in the same run
+    events = []
+    r = mig(tmp_path, root, server, events=lambda n, **f: events.append(n)).run()
+    assert r.passes >= 2 and events.count(M.EVENT_NEEDS_FETCH) == 1
+
+
+def test_work_units_follow_the_folder_that_holds_work():
+    assert M.work_unit(CALL + "/.work/a.speakers.json") == CALL
+    assert M.work_unit("live/.work/a.speakers.json") == "live"          # the legacy flat layout
+    assert M.work_unit(".work/a.json") is None and M.work_unit("lessons.md") is None
+    assert M.call_folder_of("live/.work/a.json") is None
+
+
+def test_a_work_file_without_a_call_folder_is_pending_with_a_reason(tmp_path):
+    root = project(tmp_path)
+    (root / ".work").mkdir()
+    (root / ".work" / "stray.facts.json").write_text("{}")
+    m = mig(tmp_path, root, FakeServer())
+    r = m.run()
+    assert r.status == "incomplete" and ".work/stray.facts.json" in r.pending
+    assert m.manifest.get(".work/stray.facts.json")["last_reason"] == "no_call_folder"
+
+
+def test_a_refused_path_is_reported_and_the_run_is_never_done(tmp_path):
+    root = project(tmp_path)
+    (root / "a:b.md").write_text("colon is legal on macOS")
+
+    def inv(r):
+        return fake_inventory(r) + [SimpleNamespace(rel="../outside.md", size=1, kind="transcript",
+                                                    origin="own", sidecar_class=None, needs_split=False)]
+    man = M.MigrationManifest(tmp_path / "state" / "m.json")
+    server = FakeServer()
+    r = M.Migration("p1", root, man, inventory=inv, uploader=server, build_archives=fake_build_archives).run()
+    assert r.refused == ["'../outside.md'"] and r.status == "incomplete"
+    assert "a:b.md" in r.confirmed
+
+
+def test_a_second_runner_is_busy(tmp_path):
+    from livetips_m0 import filelock
+    root = project(tmp_path)
+    m = mig(tmp_path, root, FakeServer())
+    with filelock.locked(str(m.manifest.path) + ".run", timeout=0) as f:
+        assert f is not None
+        assert m.run().status == "busy"
