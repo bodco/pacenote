@@ -50,9 +50,12 @@ final class CallDeleteFlow: ObservableObject {
         // the account as the app holds it (loaded at launch by the sync); asking the server here would read files on the
         // main thread. Not known yet: the server row says to sign in and is not ticked; the step checks the account again
         let me = PacenoteAccount.shared.signedIn ? PacenoteAccount.shared.me : nil
+        // PB-122 app-T10: the stored mode of the call's project (none: M1); the flag `sx3` is read off the main thread
+        let stored = PyTool.project(of: file).project?.storageMode.rawValue ?? ""
         project = record?.project ?? ""
         let support = AppPaths.support
         DeleteStore.queue.async {
+            let mode = Self.mode(stored: stored, flagOn: SX3Flag.on(AppConfig.load(from: AppPaths.config)))
             let disk = Self.readDisk(file: file, support: support)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -63,7 +66,7 @@ final class CallDeleteFlow: ObservableObject {
                         var portal: (id: String, region: String) = ("", "")
                         if hubspotConnected && disk.needsPortal { portal = await Self.hubspotPortalNow() }
                         self.build(title: title, notionURL: notionURL, pageID: pageID, created: created, notionConnected: notionConnected,
-                                   hubspotConnected: hubspotConnected, portal: portal.id, region: portal.region, me: me, disk: disk)
+                                   hubspotConnected: hubspotConnected, portal: portal.id, region: portal.region, me: me, mode: mode, disk: disk)
                     }
                 }
             }
@@ -82,6 +85,10 @@ final class CallDeleteFlow: ObservableObject {
                                            sync: CallSyncService.shared.running.contains(file), crm: crmBusy) else { return nil }
         return L(b.key, ["what": L(b.args["what"] ?? "")])
     }
+
+    /// PB-122 app-T10: the mode the call's project acts in, as `CallSync.mode(of:flagOn:)`: the stored one while the flag
+    /// is on, M1 while it is off.
+    nonisolated static func mode(stored: String, flagOn: Bool) -> StorageMode { flagOn ? StorageMode.parse(stored) : .local }
 
     /// What the sheet reads from disk, off the main thread.
     struct Disk: @unchecked Sendable {
@@ -128,7 +135,7 @@ final class CallDeleteFlow: ObservableObject {
     }
 
     private func build(title: String, notionURL: String, pageID: String?, created: Bool?, notionConnected: Bool,
-                       hubspotConnected: Bool, portal: String, region: String, me: PacenoteServer.Me?, disk d: Disk) {
+                       hubspotConnected: Bool, portal: String, region: String, me: PacenoteServer.Me?, mode: StorageMode, disk d: Disk) {
         var f = DeleteFacts()
         f.recordExists = CallHistory.shared.records.contains { CallDeleteLocal.key($0.file) == d.key }
         f.localFiles = d.local.count
@@ -153,7 +160,25 @@ final class CallDeleteFlow: ObservableObject {
         if let l = d.link { i = CallDeleteHubSpot.journalIDs(i, callId: l.callId, portalId: l.portalId, callKey: l.callKey) }
         if let s = d.state { i = CallDeleteServer.journalIDs(i, state: s, statePath: d.statePath, me: me) }
         ids = i
-        phase = .sheet(CallDeleteSheet(title: title, facts: f, localBytes: d.local.bytes))
+        phase = .sheet(CallDeleteSheet(title: title, facts: f, localBytes: d.local.bytes, mode: mode))
+    }
+
+    // MARK: PB-122 app-T10 (spec 4.5): the choice of an M2 or M3 dialog
+
+    /// Export first (the default): nothing is deleted; the window closes and Settings > Account opens on Export.
+    func exportFirst() {
+        guard case .sheet(var s) = phase else { return }
+        s.choose(.exportFirst); phase = .sheet(s)
+        AppLog.app("delete: export first, nothing deleted call=\(AppLog.stem(file))")
+        onClose()
+        SettingsWindow.show(tab: "account")
+    }
+
+    /// Delete everywhere: the choice, then the same run as the Delete button (the sheet's entry is nil without it).
+    func deleteEverywhere() {
+        guard case .sheet(var s) = phase else { return }
+        s.choose(.deleteEverywhere); phase = .sheet(s)
+        startDelete()
     }
 
     // MARK: the sheet's ticks

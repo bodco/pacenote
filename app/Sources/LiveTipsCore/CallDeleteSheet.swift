@@ -77,9 +77,15 @@ public struct CallDeleteSheet: Equatable, Sendable {
     public let notionURL: String
     public private(set) var selection: DeleteSelection
     public private(set) var expanded: Set<ExtraSystem> = []
+    /// PB-122 app-T10 (spec 4.5): the mode the call's project acts in (M1 while the flag `sx3` is off), and the choice an
+    /// M2 or M3 dialog asks for first. Nil until the person picks one.
+    public let mode: StorageMode
+    public private(set) var choice: SX3DeleteChoice?
 
-    public init(title: String, facts: DeleteFacts, localBytes: Int64 = 0, contactsByHand: Bool = CallDelete.contactsByHand) {
+    public init(title: String, facts: DeleteFacts, localBytes: Int64 = 0, contactsByHand: Bool = CallDelete.contactsByHand,
+                mode: StorageMode = .local) {
         self.title = title
+        self.mode = mode
         options = CallDelete.options(facts)
         groups = CallDelete.extras(facts, contactsByHand: contactsByHand)
         localCount = facts.localFiles
@@ -130,19 +136,25 @@ public struct CallDeleteSheet: Equatable, Sendable {
     /// With the local files ticked the sheet says they stay in the Trash until it is emptied (section 5).
     public var trashNote: Bool { selection.chosen.contains(.local) && options.contains { $0.place == .local && $0.enabled } }
     public var plan: DeletePlan { CallDelete.plan(selection, options: options, extras: groups) }
-    /// The Delete button: a place or an extras box ticked.
-    public var canConfirm: Bool { !plan.isEmpty }
+    /// Something is ticked (a place or an extras box): the Delete, or Delete everywhere, button can be pressed.
+    public var hasPlan: Bool { !plan.isEmpty }
+    /// The Delete button: a place or an extras box ticked, and in M2 and M3 Delete everywhere chosen.
+    public var canConfirm: Bool { hasPlan && SX3Delete.mayRun(mode, choice: choice) }
+    /// PB-122 app-T10: M2 and M3 ask Export first (the default) or Delete everywhere before anything runs.
+    public var needsChoice: Bool { SX3Delete.needsChoice(mode) }
 
+    public mutating func choose(_ c: SX3DeleteChoice) { choice = c }
     public mutating func toggle(_ p: DeletePlace, on: Bool) { selection = CallDelete.toggle(selection, p, on: on, options: options) }
     public mutating func toggleExtras(_ s: ExtraSystem, on: Bool) { selection = CallDelete.toggleExtras(selection, s, on: on, groups: groups) }
     public mutating func expand(_ s: ExtraSystem) { expanded.insert(s) }
 
     /// The journal entry of the confirm button: the plan in execution order, the ticked extras copied with their ids.
     /// `ids` are the places' ids the app copied (`CallDeleteNotion/HubSpot/Server.journalIDs`, the file list). Nil when
-    /// nothing is ticked. Building it runs nothing.
+    /// nothing is ticked, and in M2 and M3 until Delete everywhere is chosen (spec 4.5: without a choice nothing is
+    /// deleted). Building it runs nothing.
     public func entry(callKey: String, project: String, ids: DeleteIDs) -> DeleteJournalEntry? {
         let p = plan
-        guard !p.isEmpty else { return nil }
+        guard !p.isEmpty, SX3Delete.mayRun(mode, choice: choice) else { return nil }
         var i = ids
         i.extras = CallDelete.journalExtras(selection, groups: groups)
         return DeleteJournalEntry(callKey: callKey, project: project, title: title, plan: p.steps, ids: i, extras: p.extras)

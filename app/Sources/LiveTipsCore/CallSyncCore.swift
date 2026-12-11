@@ -700,6 +700,13 @@ public enum CallSync {
         return !st.callID.isEmpty && !st.removed && !st.deletedElsewhere
     }
 
+    /// PB-122 app-T10 (spec 4.5): the call page's quick "Delete from server…" skips the Export first choice, so it is
+    /// offered in M1 only. In M2 and M3 the server copy goes through "Delete call…", which asks Export first or Delete
+    /// everywhere.
+    public static func canQuickDelete(_ st: State?, mode: StorageMode) -> Bool {
+        canDelete(st) && !SX3Delete.needsChoice(mode)
+    }
+
     /// 0.12.1: the answer to DELETE /v1/calls/{id}: 204 deleted, 410 already deleted, 404 the server no longer has it.
     /// All three leave the call off the server for good; anything else keeps the state and says why.
     public static func afterDelete(_ st: State, status: Int, problem: String = "") -> (State, String?) {
