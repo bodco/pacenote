@@ -4642,6 +4642,7 @@
 "tip_done": 36800.0,
 "tip_start": 36800.0,
 "to_pm": true,
+"topic_reask": true,
 "written": 36800.0
 },
 {
@@ -4653,7 +4654,7 @@
 "emit_at": 36816.0,
 "gist": "Tip 61",
 "gist_at": 36816.0,
-"level": "red",
+"level": "orange",
 "line_id": 86,
 "outcome": "emitted",
 "route": "direct",
@@ -4668,6 +4669,7 @@
 "tip_done": 36816.0,
 "tip_start": 36816.0,
 "to_pm": true,
+"topic_reask": true,
 "written": 36816.0
 },
 {
@@ -6214,7 +6216,7 @@
 "engine": "app",
 "gist": "Tip 61",
 "kind": "tip",
-"level": "red",
+"level": "orange",
 "partial": true,
 "schema_version": 1,
 "src": "10:13:32",
@@ -6230,7 +6232,7 @@
 ],
 "kind": "tip",
 "late": false,
-"level": "red",
+"level": "orange",
 "phrase": "We ship it on Tuesday, 6 users.",
 "schema_version": 1,
 "src": "10:13:32",

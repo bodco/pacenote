@@ -3780,6 +3780,7 @@
 "tip_done": 36487.0,
 "tip_start": 36487.0,
 "to_pm": false,
+"topic_reask": true,
 "written": 36487.0
 },
 {
@@ -4139,7 +4140,7 @@
 "gist": "Tip 42",
 "gist_at": 36710.0,
 "line_id": 73,
-"outcome": "diet_phrase_repeat",
+"outcome": "topic_repeat",
 "route": "direct",
 "seg_end": 36709.0,
 "signals": [
@@ -4151,6 +4152,7 @@
 "tip_done": 36710.0,
 "tip_start": 36710.0,
 "to_pm": true,
+"topic_gate": "topic_repeat",
 "written": 36710.0
 },
 {
@@ -4281,6 +4283,7 @@
 "tip_done": 36816.0,
 "tip_start": 36816.0,
 "to_pm": true,
+"topic_reask": true,
 "written": 36816.0
 },
 {

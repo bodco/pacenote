@@ -3359,6 +3359,7 @@
 "tip_done": 36380.0,
 "tip_start": 36380.0,
 "to_pm": true,
+"topic_reask": true,
 "written": 36380.0
 },
 {
@@ -3560,6 +3561,7 @@
 "tip_done": 36534.0,
 "tip_start": 36534.0,
 "to_pm": false,
+"topic_reask": true,
 "written": 36534.0
 },
 {
