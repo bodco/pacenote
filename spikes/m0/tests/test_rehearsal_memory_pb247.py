@@ -335,3 +335,22 @@ def test_folder_sources_and_the_call_index_skip_the_rehearsal(project):
     idx.build()
     text = _joined(idx.docs)
     assert "invoice report" in text and TOKEN not in text and RM.LESSONS not in text
+
+
+def test_preparation_folder_files_skip_a_rehearsal_folder(project):
+    """A rehearsal folder kept next to the project's documents (outside live/) is neither a file of the preparation's
+    folder source nor a file the evidence store ingests."""
+    from livetips_m0.sheet import sources
+    _lookup_project(project)
+    files, excluded = sources.folder_files(str(project / "docs"))
+    paths = [c["path"] for c in files]
+    assert any(p.endswith("scope.md") for p in paths)
+    assert not any(REH_SLUG in p for p in paths)
+    assert excluded.get("rehearsal")
+    # the live/ call itself is walked and then marked excluded by its call key; a project document never comes in
+    docs = [v for v in ingest.walk(str(project)).values() if v.get("kind") in ("file", "project_state")]
+    assert docs and not any(REH_SLUG in str(v.get("path")) for v in docs)
+    import datetime
+    from livetips_m0 import prepcontext
+    cands, why = prepcontext.folder_candidates([str(project / "docs")], {"scope"}, datetime.date.today(), set())
+    assert cands and not any(REH_SLUG in c["path"] for c in cands) and why.get("rehearsal")
