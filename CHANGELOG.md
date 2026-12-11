@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Standby no longer drops the first phrases of a slow opening.** The other side's speech counted toward the automatic start over 30 s, but only the last 20 s were kept, so the first phrases of a call that opened slowly were counted and then lost. All 30 s are now transcribed at the start, `status.json` shows `standby_heard_s`, and `transcriber.log` names the first chunk, first sound and first line of each channel (PB-245).
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).

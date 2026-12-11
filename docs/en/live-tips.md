@@ -513,8 +513,9 @@ once, but nothing is transcribed or written and there are no microphone warnings
 (`state: standby` in `status.json`). Recording starts by itself when the other side has been
 speaking for about 5 seconds (`standby_auto_s` in `config.json`), or at once when you press the
 green **Start** in the window (or `touch control/go`). Your own voice in the room never starts
-it. The last 20 s heard before the switch are transcribed, so the first sentence is not lost, and
-the transcript gets a `--- дзвінок почався ---` (call started) marker.
+it. Everything heard in the last 30 s before the switch (the other side and your own microphone) is
+transcribed, so the first sentences are not lost, `status.json` shows `standby_heard_s` (seconds of the
+other side counted so far), and the transcript gets a `--- дзвінок почався ---` (call started) marker.
 
 **Context refresh during a call.** For an unexpected call, or when the talk moves to
 something the brief does not cover: press ⚙ Context, Refresh, or write "онови контекст" / "refresh context" /

@@ -626,6 +626,7 @@ class Segmenter:
         self.last_speech_at: float | None = None   # wall time of the last speech frame (mic_hold)
         self.last_nonzero: float | None = None     # wall time of the last chunk with a non-zero sample
         self.unmuted_at = 0.0         # wall time of the last unmute (digital silence counts from here)
+        self.firsts: dict[str, float] = {}         # PB-245: wall time of the first chunk / non-zero sample / speech frame
 
     def wall(self, sample_idx: int) -> float:
         return (self.t0 or now()) + sample_idx / SR
@@ -652,11 +653,20 @@ class Segmenter:
             self.pre = []
         self.paused = on
 
+    def first(self, what: str, t: float) -> None:
+        """PB-245: the first chunk, the first non-zero sample and the first speech frame of this channel are logged once
+        (no text), so a call that shows lines late can be told apart: audio never came, came as zeros, or came late."""
+        if what not in self.firsts:
+            self.firsts[what] = t
+            log(f"audio {self.channel}: first {what} at {hhmmss(t)}")
+
     def feed(self, chunk: np.ndarray) -> None:
         t = now()
         self.last_feed = t
+        self.first("chunk", t)
         if len(chunk) and np.any(chunk):
             self.last_nonzero = t
+            self.first("non-zero sample", t)
         if self.t0 is None:
             self.t0 = t - len(chunk) / SR
         else:
@@ -689,6 +699,7 @@ class Segmenter:
         fd = FRAME / SR
         if speech:
             self.last_speech_at = self.wall(self.samples)
+            self.first("speech frame", now())
         if not self.in_speech:
             self.pre.append(frame)
             max_pre = int(self.cfg["pre_roll"] / fd)
@@ -954,6 +965,7 @@ class Writer:
         self.held_me: list[Line] = []
         self.lines = 0
         self.last_line_at = None
+        self.first_line: dict[str, float] = {}      # PB-245: channel -> wall time of its first written line (logged once)
         self.replaced: list[tuple[str, int, str]] = []   # PB-30: (row as written, its occurrence among identical rows, row after translation), applied in close()
         self.written_rows: dict[str, int] = {}           # row text -> how many were appended
         self.closed = False
@@ -1071,6 +1083,10 @@ class Writer:
                 log(f"call languages: count failed ({e!r})")
         self.lines += 1
         self.last_line_at = now()
+        if line.channel not in self.first_line:
+            self.first_line[line.channel] = self.last_line_at
+            log(f"transcript {line.channel}: first line written at {hhmmss(self.last_line_at)} "
+                f"({self.last_line_at - line.t:.1f} s after it started)")
 
     def close(self, footer: str) -> None:
         with self.lock:
@@ -5497,6 +5513,28 @@ def standby_begin(cfg: dict, control: Path, since: float | None = None) -> dict:
     return {"on": bool(cfg.get("standby")), "heard": [], "buf": []}
 
 
+STANDBY_WINDOW_S = 30.0     # PB-245: speech inside this span counts toward the start, and is kept for it
+
+
+def standby_observe(standby: dict, seg: "Segment", t: float, auto_s: float = 5.0,
+                    window_s: float = STANDBY_WINDOW_S) -> bool:
+    """Standby (the app's default start): one closed segment arrived at time `t`. Every segment of the last `window_s`
+    is kept (the owner's too), so the call starts with all of it transcribed. The start is True when the other side's
+    speech in that span reaches `auto_s`; the owner's own voice never starts the call. PB-245: the buffer was 20 s while
+    the speech that counted was 30 s, so the first phrases of a slow opening were counted and then lost."""
+    cut = t - window_s
+    standby["buf"] = [x for x in standby["buf"] if x.t_end >= cut] + [seg]
+    if seg.channel != "them":
+        return False
+    standby["heard"] = [(a, d) for a, d in standby["heard"] if a >= cut] + [(seg.t_end, seg.speech_s)]
+    return sum(d for _, d in standby["heard"]) >= auto_s
+
+
+def standby_heard_s(standby: dict, t: float, window_s: float = STANDBY_WINDOW_S) -> float:
+    """Seconds of the other side's speech counted toward the standby start at time `t`."""
+    return sum(d for a, d in standby["heard"] if a >= t - window_s)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--from-control", action="store_true")
@@ -5827,6 +5865,8 @@ def main() -> int:
                                        maxlen=int(cfg.get("translate_queue", 16)), log=log)
         tr_worker.start()
 
+    asr_empty = collections.Counter()
+
     def process(seg: Segment) -> None:
         job = None
         if (seg.channel == "them" and spk["worker"] is not None
@@ -5837,6 +5877,12 @@ def main() -> int:
         res = asr_segment(whisper, seg, cfg, lang_share, last_lang, pcell[0], pwords[0])
         t_asr1 = time.time()
         if res is None:
+            # PB-245: a segment that left no line is counted per channel (no text), so "the other side was heard but
+            # nothing was written" shows in the log; the first one and every 10th are logged
+            asr_empty[seg.channel] += 1
+            if asr_empty[seg.channel] % 10 == 1:
+                log(f"asr {seg.channel}: {asr_empty[seg.channel]} segment(s) so far left no line "
+                    f"(last {seg.speech_s:.1f} s of speech, {t_asr1 - t_asr0:.1f} s to decode)")
             return
         text, lang, translated_from = res
         low_conf = bool(getattr(res, "low_conf", False))
@@ -5938,23 +5984,26 @@ def main() -> int:
         if not standby["on"]:
             return
         standby["on"] = False
+        status.pop("standby_heard_s", None)
         status.update(state="recording", standby=False)
         writer.marker(L("дзвінок почався", "call started"))
-        log(f"standby -> recording: {why}")
-        # The speech that started the call (last 20 s) is transcribed, not lost.
+        nb = collections.Counter(sg.channel for sg in standby["buf"])
+        log(f"standby -> recording: {why}; transcribing {nb.get('them', 0)} call and {nb.get('me', 0)} mic segments "
+            f"heard before the start, {standby_heard_s(standby, now()):.1f} s of the call's speech counted")
+        # The speech that started the call (last 30 s) is transcribed, not lost.
         for sg in standby["buf"]:
             segq.put(sg)
         standby["buf"] = []
         put_status()
 
     def standby_seg(seg: Segment) -> None:
-        cut = now() - 20
-        standby["buf"] = [x for x in standby["buf"] if x.t_end >= cut] + [seg]
-        if seg.channel != "them":
-            return                      # the PM's own voice (talking in the room) never starts the call
-        t = now()
-        standby["heard"] = [(a, d) for a, d in standby["heard"] if t - a < 30] + [(t, seg.speech_s)]
-        if sum(d for _, d in standby["heard"]) >= float(cfg.get("standby_auto_s", 5)):
+        auto_s = float(cfg.get("standby_auto_s", 5))
+        start = standby_observe(standby, seg, now(), auto_s)     # the PM's own voice (talking in the room) never starts it
+        if seg.channel == "them":
+            heard = standby_heard_s(standby, now())
+            status["standby_heard_s"] = round(heard, 1)
+            log(f"standby: the call side spoke {seg.speech_s:.1f} s, {heard:.1f} of {auto_s:g} s heard so far")
+        if start:
             go_live("the other side is speaking")
 
     def worker() -> None:
