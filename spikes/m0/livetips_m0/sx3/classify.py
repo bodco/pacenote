@@ -83,9 +83,17 @@ _CAPTURE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*-\d{8}-\d{6}\.(?:html|txt)$")
 # GoogleDriveCopy.fileName and GoogleService.copy: google-file-<id16>.<ext> and google-<doc|sheet|slides|file>-<id16>.md
 _GOOGLE_FILE = re.compile(r"^google-file-[A-Za-z0-9_-]{1,16}\.[A-Za-z0-9]{1,5}$")
 _GOOGLE_LINK = re.compile(r"^google-(?:doc|sheet|slides|file)-[A-Za-z0-9_-]{1,16}\.md$")
-# sheet/web.py: <slug of the host>-<slug of the path>[-<n>].txt in .work/web/<host>/
+# sheet/web.py: <slug of the host>-<slug of the path>[-<n>].txt in .work/web/<host>/ (MeetingSheetDraft.siteFolder)
 _WEB_HOST = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
-_WEB_PAGE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\.txt$")
+_WEB_PATH = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\.txt$")
+
+
+def _web_page(host: str, name: str) -> bool:
+    """`name` starts with web.py's slug of the folder's host (no "www.") and a dash; any other name is the person's."""
+    h = host.lower()
+    h = h[4:] if h.startswith("www.") else h
+    prefix = re.sub(r"[^a-z0-9]+", "-", h).strip("-")[:48].strip("-") + "-"
+    return len(prefix) > 1 and name.startswith(prefix) and bool(_WEB_PATH.match(name[len(prefix):]))
 # RecordingFiles: <stem>.recording[-n].mp4|m4a and <stem>.recording.json in <project>/video/
 _STEM = r"\d{4}-\d{2}-\d{2}-\d{4}-[^./]+"
 _RECORDING = re.compile(rf"^({_STEM})\.recording(?:-\d+)?\.(?:mp4|m4a)$")
@@ -123,8 +131,8 @@ def _norm(rel: str) -> Optional[str]:
 def classify(rel: str, names: Optional[Collection[str]] = None) -> Classified:
     """Kind and origin of the file at `rel`, a path inside the project folder.
 
-    `names` is the set of every relative path in the folder; with it a recording counts as Pacenote's only when its
-    `.recording.json` is there (spec 2.3). Without it the file name decides."""
+    `names` is the set of every relative path in the folder. A recording counts as Pacenote's only when its
+    `.recording.json` is in `names` (spec 2.3); without `names` it is `own`, since a doubt never makes a file removable."""
     rel = _norm(rel)
     if rel is None:
         return _OWN
@@ -152,7 +160,7 @@ def classify(rel: str, names: Optional[Collection[str]] = None) -> Classified:
         if r[1] == CL.WORK_DIR:
             if len(r) == 3:
                 return _call_file(folder, name, "work") or _OWN
-            if len(r) == 5 and r[2] == "web" and _WEB_HOST.match(r[3]) and _WEB_PAGE.match(name):
+            if len(r) == 5 and r[2] == "web" and _WEB_HOST.match(r[3]) and _web_page(r[3], name):
                 return Classified("web_pages", ORIGIN_PACENOTE)
         return _OWN
     if parts[0] == "video" and len(parts) == 2:
@@ -161,7 +169,7 @@ def classify(rel: str, names: Optional[Collection[str]] = None) -> Classified:
             return Classified("recording_meta", ORIGIN_PACENOTE)
         m = _RECORDING.match(name)
         if m:
-            if names is not None and f"video/{m.group(1)}.recording.json" not in names:
+            if names is None or f"video/{m.group(1)}.recording.json" not in names:
                 return _OWN
             return Classified("recording", ORIGIN_PACENOTE)
     return _OWN
