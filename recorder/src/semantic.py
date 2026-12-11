@@ -659,6 +659,8 @@ def skip_file(path: Path, rel_parts: tuple[str, ...]) -> bool:
         return True
     if ".timing" in name or name.endswith(".semantic.jsonl"):
         return True
+    if name == rehearsal_memory.LESSONS or any(rehearsal_memory.is_rehearsal(x) for x in rel_parts[:-1]):
+        return True                                 # PB-247: a rehearsal's folder at any depth, the coach's lessons
     if "live" in rel_parts[:-1]:
         # Call artefacts: keep only the transcripts themselves (not tips, state, prep or named copies).
         if path.suffix.lower() != ".md" or name.endswith(".named.md") or name.endswith(".clean.md"):

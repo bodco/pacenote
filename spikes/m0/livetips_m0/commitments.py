@@ -297,9 +297,25 @@ def append(folder, events: List[dict]) -> None:
             f.write(json.dumps(dict({"v": 1}, **e), ensure_ascii=False) + "\n")
 
 
+def drop_rehearsal_events(events: List[dict]) -> List[dict]:
+    """PB-247: the events without every event of an item a rehearsal added (its add, edits, ticks, a join to it) and
+    without any other event a rehearsal wrote (a tick of a real item). A register written before the fix keeps them until the
+    owner's cleanup (rehearsal_cleanup); read-side only, the file is not changed."""
+    def own(e: dict) -> bool:
+        return bool(e.get("call")) and RM.is_rehearsal(str(e["call"]))
+    ids = {str(e.get("id")) for e in events if e.get("op") == "add" and own(e)}
+    return [e for e in events if not own(e) and str(e.get("id")) not in ids and str(e.get("to") or "") not in ids]
+
+
+def load_real(folder) -> List[dict]:
+    """PB-247: the folded register as the readers of a real call see it (no rehearsal's items or ticks). Writers and
+    the cleanup keep using load()."""
+    return fold(drop_rehearsal_events(read_events(folder)))
+
+
 def open_items(folder, series: str = "", limit: int = 15) -> List[dict]:
-    """Open items of the project, this series first, newest first inside each group."""
-    items = [i for i in load(folder) if i["status"] == "open"]
+    """Open items of the project, this series first, newest first inside each group (PB-247: never a rehearsal's)."""
+    items = [i for i in load_real(folder) if i["status"] == "open"]
     items.sort(key=lambda i: (0 if series and i.get("series") == series else 1, _neg(i.get("created", ""))))
     return items[:limit]
 

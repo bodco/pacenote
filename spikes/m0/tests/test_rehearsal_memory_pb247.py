@@ -354,3 +354,85 @@ def test_preparation_folder_files_skip_a_rehearsal_folder(project):
     from livetips_m0 import prepcontext
     cands, why = prepcontext.folder_candidates([str(project / "docs")], {"scope"}, datetime.date.today(), set())
     assert cands and not any(REH_SLUG in c["path"] for c in cands) and why.get("rehearsal")
+
+
+# ---------------------------------------------------------------- round 4: readers of the folded register
+
+def _rehearsal_tick(project):
+    """An older register: the rehearsal also ticked the real item done (before the fix)."""
+    tick = {"v": 1, "op": "done", "id": "c-real-1", "call": REH, "source": "manual", "at": "2026-12-08T18:06:00Z"}
+    join = {"v": 1, "op": "same", "id": "c-real-1", "to": "c-reh-2", "by": "app-auto", "at": "2026-12-08T18:07:00Z"}
+    with (project / "live" / "commitments.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(tick) + "\n" + json.dumps(join) + "\n")
+
+
+def test_open_items_of_the_live_engine_skip_an_old_rehearsal(project):
+    """engine._load_commitments: the open items a real call's tips read (rules/commitments.yaml open_limit)."""
+    _rehearsal_tick(project)
+    got = CM.open_items(project / "live", series="acme|acme scope", limit=15)
+    assert [i["id"] for i in got] == ["c-real-1"]                  # the real item stays open, the rehearsal's is gone
+    _no_token(got)
+    assert [i["id"] for i in CM.open_items(project / "live", limit=1)] == ["c-real-1"]   # no slot taken by it
+    assert TOKEN in json.dumps(CM.load(project / "live"))           # writers and the cleanup still read it raw
+
+
+def test_tracker_skips_an_old_rehearsal(project):
+    import datetime
+    from livetips_m0.sheet import tracker
+    _rehearsal_tick(project)
+    tr = tracker.collect({"live": str(project / "live")}, today=datetime.date(2026, 12, 10))
+    _no_token(tr)
+    assert [x["ids"] for x in tr["on_me"]] == [["c-real-1"]]
+
+
+def test_series_open_lines_of_a_rehearsal_stay_out_of_the_pack():
+    lines = ["- me: send the invoice report to Emily [2026-12-01-1000-acme-scope]",
+             "- me: change the %s prices today [2026-12-08-1725-%s]" % (TOKEN, REH_SLUG)]
+    text = localprep.series_open_text({"series_open": lines, "series_name": "Acme", "title": "Acme scope"})
+    assert "invoice report" in text and TOKEN not in text
+    assert TOKEN in localprep.series_open_text({"series_open": lines, "title": "Rehearsal acme scope call with Mike"})
+
+
+def test_semantic_index_skips_a_rehearsal_folder_outside_live(project):
+    sys.path.insert(0, str(REC / "src"))
+    import semantic
+    p = project / "docs" / ("2026-12-08-" + REH_SLUG) / "notes" / "debrief.md"
+    assert semantic.skip_file(p, ("docs", p.parent.parent.name, "notes", p.name))
+    assert semantic.skip_file(project / "live" / RM.LESSONS, ("live", RM.LESSONS))
+    assert not semantic.skip_file(project / "docs" / "scope.md", ("docs", "scope.md"))
+
+
+def test_what_changed_never_joins_a_task_to_an_old_rehearsals_item(tmp_path, monkeypatch):
+    """evidence/after._reconcile: the pool of earlier items a real call's task can update. The G0 fixture's 11-04 task
+    'send a sample invoice file for item 13' becomes a rehearsal's; the real Globex call of 11-18 repeats it."""
+    import shutil
+    from livetips_m0 import client_scope as CS
+    from livetips_m0.evidence import after as G5
+    from livetips_m0.evidence import store as S
+    fix = Path(__file__).absolute().parent.parent / "bench" / "g0" / "fixtures"
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(tmp_path / "support"))
+    monkeypatch.delenv("LT_EVIDENCE", raising=False)
+    root = tmp_path / "Northpoint"
+    shutil.copytree(fix / "northpoint", root)
+    live = root / "live"
+    reg = live / "commitments.jsonl"
+    # the store took the register in before (it still shows the item): only the register filter in after.py is left
+    st = S.Store.open(uid="p-pb247", root=str(root))
+    ingest.ingest(st, str(root), embedder=None, voices={}, quiet_s=0)
+    path = str(st.path)
+    st.close()
+    reg.write_text(reg.read_text(encoding="utf-8").replace('"call": "2026-11-04-1100-globex-weekly.md"',
+                                                           '"call": "2026-11-04-1100-rehearsal-globex-weekly.md"'),
+                   encoding="utf-8")
+    old = "c-dc077a5f21"
+    assert CM.from_rehearsal(next(i for i in CM.load(live) if i["id"] == old))
+    call = "2026-11-18-1100-globex-weekly.md"
+    notes = (fix / "targets" / "globex-weekly-2026-11-18" / call.replace(".md", ".notes.md")).read_text(encoding="utf-8")
+    sc = CS.decide(str(root), "Globex weekly", ["Globex"], call)
+    CM.record_notes(str(live), call=call, notes=notes, aliases=["David"], people={},
+                    client=(sc or {}).get("client") or "")
+    res = G5.reconcile(live, call, store_path=path, scope=sc, root=str(root), people={})
+    touched = {str(e.get(k)) for e in res["events"] for k in ("id", "to")}
+    assert old not in touched, res["events"]
+    assert any(e["op"] == "same" for e in res["events"])           # the real 11-11 mockup task still joins
+    assert not any("2026-11-04" in ln for ln in res["lines"])

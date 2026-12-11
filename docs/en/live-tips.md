@@ -1756,10 +1756,11 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   about a rehearsal ("Plan the release rehearsal review") is a normal call: the word has to open or close the title.
   The coach's debrief is kept as lessons in `live/rehearsal-lessons.jsonl` (what to change, phrases to stop saying,
   better wording). The next preparation of the call it rehearsed (a similar title, within 14 days) applies them, and
-  the preparation check removes every sentence of the brief and the speech that still holds a phrase to drop.
+  the preparation check removes every sentence of the speech that still holds a phrase to drop.
   Rehearsals recorded before this change: `python -m livetips_m0.rehearsal_cleanup --root <project folder>` lists
   their records by call; only `--apply --owner-ok` removes them (append only, the way a deleted call leaves the
-  register). Notion rows and the server copy of such a call are not changed by it.
+  register). Until then their items are already skipped by the open items the tips read, the Tracker and the open
+  commitments of a series. Notion rows and the server copy of such a call are not changed by it.
 - **Call languages during the call.** Call settings now take one or several languages, as the call form does (the
   first is the main one); the change applies from the next line.
 

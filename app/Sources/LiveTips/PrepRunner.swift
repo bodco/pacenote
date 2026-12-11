@@ -986,7 +986,11 @@ final class PrepRunner: ObservableObject {
                 let named = CallLayout.sidecar(r.file.hasSuffix(".md") ? String(r.file.dropLast(3)) : r.file, ".named.md")
                 return fm.fileExists(atPath: named) ? named : r.file
             }
-            let open = CommitmentRegister.sorted(store.items(CommitmentRegister.load(folder: live).filter { $0.status == "open" }, title: title, projects: [s.project]))
+            // PB-247: an older register keeps a rehearsal's items until the owner's cleanup; they are not this series'
+            let real = CommitmentRegister.load(folder: live).filter {
+                $0.status == "open" && (isRehearsal(title) || !isRehearsal(String(CommitmentRegister.callKey($0.call).dropFirst(16))))
+            }
+            let open = CommitmentRegister.sorted(store.items(real, title: title, projects: [s.project]))
             let items = open.prefix(15).map { c in
                 "- " + (c.mine ? "me" : c.owner) + ": " + c.text + (c.due.isEmpty ? "" : " (due " + c.due + ")") + " [" + CommitmentRegister.callKey(c.call) + "]"
             }

@@ -127,9 +127,19 @@ def rehearsal_lessons(r: dict) -> str:
         return ""
 
 
+_OPEN_CALL = re.compile(r"\[([^\[\]]+)\]\s*$")
+
+
+def _open_of_rehearsal(line: str) -> bool:
+    """PB-247: a series_open line of an item a rehearsal added (an older register keeps them until the cleanup)."""
+    m = _OPEN_CALL.search(line)
+    return bool(m) and RM.is_rehearsal(m.group(1))
+
+
 def series_open_text(r: dict) -> str:
     """PB-109: the open commitments of a series the PM put together, as the app lists them (listed first)."""
-    lines = [str(x) for x in (r.get("series_open") or []) if str(x).strip()]
+    keep = RM.is_rehearsal_title(r.get("title", ""))     # PB-247: the app ends each line with " [<call key>]"
+    lines = [str(x) for x in (r.get("series_open") or []) if str(x).strip() and (keep or not _open_of_rehearsal(str(x)))]
     if not lines:
         return ""
     name = r.get("series_name") or r.get("title", "")
