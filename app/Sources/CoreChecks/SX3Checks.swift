@@ -101,7 +101,8 @@ func sx3PolicyAndFlag() {
                               "allow_local_only": false, "org_local_grace_days": 7])
     expect(p.shareTranscripts && p.shareRecordings && p.projectMemberSearch && !p.allowLocalOnly && p.localGraceDays == 7, "SX3 T1: the policy fields decode")
     expect(OrgStoragePolicy(["org_local_grace_days": 30.0]).localGraceDays == 30 && OrgStoragePolicy(["org_local_grace_days": -1]).localGraceDays == 14
-           && OrgStoragePolicy(["org_local_grace_days": "x"]).localGraceDays == 14 && OrgStoragePolicy(["org_local_grace_days": 2.5]).localGraceDays == 14,
+           && OrgStoragePolicy(["org_local_grace_days": "x"]).localGraceDays == 14 && OrgStoragePolicy(["org_local_grace_days": 2.5]).localGraceDays == 14
+           && OrgStoragePolicy(["org_local_grace_days": 36_500]).localGraceDays == 14 && OrgStoragePolicy(["org_local_grace_days": 36_500.0]).localGraceDays == 14,
            "SX3 T1: an odd grace value keeps 14")
     expect(!p.allows(.local) && p.allows(.server) && p.allows(.serverCopy) && none.allows(.local), "SX3 T1: a policy that forbids M1 allows M2 and M3 only")
     expect(AccountStorageDefault.mode(["default_storage_mode": "server_copy"]) == .serverCopy && AccountStorageDefault.mode(["default_storage_mode": "x"]) == .local
@@ -176,4 +177,13 @@ func sx3Strings() {
     expect(holes(en["storage.orgNoLocal.banner"] ?? "") == ["project", "days"], "SX3 T1: storage.orgNoLocal.banner placeholders")
     expect(holes(en["storage.toLocal.m"] ?? "") == ["size", "n"], "SX3 T1: storage.toLocal.m placeholders")
     expect(holes(en["storage.m3.restored"] ?? "") == ["file", "folder", "days"], "SX3 T1: storage.m3.restored placeholders")
+    // owner answer 8 (spec 14.1.2): M1 keeps the D30 summary sync, so the M1 notes say transcripts and recordings are not
+    // shared and summaries follow the project's sync; they never claim the team sees nothing (1A.6 had the old wording)
+    for k in ["storage.m1.sub", "storage.m1.teamNote", "team.list.m1Note"] {
+        let e = (en[k] ?? "").lowercased(), u = (uk[k] ?? "").lowercased()
+        expect(e.contains("transcript") && e.contains("recording") && e.contains("summar"), "SX3 T1: EN \(k) names transcripts, recordings and summaries")
+        expect(u.contains("транскрипт") && u.contains("запис") && u.contains("підсум"), "SX3 T1: UK \(k) names transcripts, recordings and summaries")
+        expect(!e.contains("do not see these calls") && !e.contains("not visible to your team") && !e.contains("and are not shown here"),
+               "SX3 T1: EN \(k) does not say the team sees none of the call")
+    }
 }

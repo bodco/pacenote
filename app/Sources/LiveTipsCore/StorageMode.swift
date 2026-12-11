@@ -48,7 +48,7 @@ public struct OrgStoragePolicy: Equatable {
         shareRecordings = (p["share_recordings"] as? Bool) ?? false
         projectMemberSearch = (p["project_member_search"] as? Bool) ?? false
         allowLocalOnly = (p["allow_local_only"] as? Bool) ?? true
-        if let n = p["org_local_grace_days"] as? Int, n >= 0 { localGraceDays = n }
+        if let n = p["org_local_grace_days"] as? Int, n >= 0, n < 36_500 { localGraceDays = n }
         else if let d = p["org_local_grace_days"] as? Double, d >= 0, d == d.rounded(), d < 36_500 { localGraceDays = Int(d) }
     }
 
