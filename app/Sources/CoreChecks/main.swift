@@ -9583,5 +9583,6 @@ setupWordsPB207()
 helperProbePB216()
 helperProbeQAPB216()
 prepFailurePB192()
+await sx3Checks()   // PB-122 (SX3): the runner of SX3Checks.swift and SX3Checks/*.swift
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
