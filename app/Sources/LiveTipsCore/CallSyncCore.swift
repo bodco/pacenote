@@ -684,6 +684,7 @@ public enum CallSync {
         switch status {
         case 200, 201: return .ok
         case 410: return .deletedElsewhere
+        case 426: return .stop(problem.isEmpty || problem == "HTTP 426" ? PacenoteServer.updateRequiredText : problem)   // PB-122 (8.4)
         case 0, 408, 429, 500...599: return .retryLater(problem.isEmpty ? "HTTP \(status)" : problem)
         default: return .stop(problem.isEmpty ? "HTTP \(status)" : problem)
         }

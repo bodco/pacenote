@@ -20,7 +20,9 @@ enum PacenoteAccountError: LocalizedError {
         case .held: return nil
         case .noClient: return L("google.err.noClient")
         case .notSignedIn: return L("account.err.notSignedIn")
-        case .server(let c, let m): return L("account.err.server", ["code": String(c), "msg": m])
+        case .server(let c, let m):
+            if PacenoteServer.updateRequired(status: c) { return L("sync.update.required") }   // PB-122 (8.4)
+            return L("account.err.server", ["code": String(c), "msg": m])
         case .network(let m): return L("account.err.network", ["msg": m])
         }
     }
@@ -971,8 +973,10 @@ final class PacenoteAccount: ObservableObject {
         for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
         if let body { r.httpBody = body; r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         do {
-            let (d, resp) = try await URLSession.shared.data(for: r)
+            let (raw0, resp) = try await URLSession.shared.data(for: r)
             let h = resp as? HTTPURLResponse, code = h?.statusCode ?? 0
+            // PB-122 (SX3, 8.4): 426 = this app is older than the server accepts; one text in the user's language for every caller
+            let d = PacenoteServer.updateRequired(status: code) ? PacenoteServer.updateRequiredBody(text: L("sync.update.required")) : raw0
             // contract 2: any plan or quota answer means the rights changed; ask for them again
             if PacenoteServer.refreshesEntitlements(d, status: code), !path.hasPrefix(Entitlements.entitlementsPath) {
                 EntitlementsStore.shared.planAnswer()
