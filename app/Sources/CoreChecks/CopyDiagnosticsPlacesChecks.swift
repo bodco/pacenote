@@ -54,6 +54,8 @@ func copyDiagnosticsPlacesPB243() {
     expect(setupForm == 2, "PB-243: the call form (window and page) shows Copy diagnostics under a helper error, got \(setupForm)")
     expect(src("UpcomingCallPage.swift").contains("SystemProbe.isHelperError(note) { CopyDiagnosticsButton() }"),
            "PB-243: the upcoming call page shows Copy diagnostics under a helper error")
+    expect(src("HomeWindow.swift").contains("SystemProbe.isHelperError(note) { CopyDiagnosticsButton() }"),
+           "PB-243: Home shows Copy diagnostics under a helper error of a call started from it")
     expect(src("MenuBarPanel.swift").contains("action: .copyDiagnostics"), "PB-243: the menu bar start notice of a helper error has Copy diagnostics")
     let sheet = src("MeetingSheetPrep.swift").components(separatedBy: "SystemProbe.isHelperError(draft.note) { CopyDiagnosticsButton() }").count - 1
     expect(sheet == 2, "PB-243: the Meeting Sheet (Quick and Expert) shows Copy diagnostics under a helper error, got \(sheet)")
