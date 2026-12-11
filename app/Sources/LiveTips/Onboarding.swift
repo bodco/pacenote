@@ -471,6 +471,9 @@ struct OnboardingView: View {
 
     /// Done: the onboarding never comes back by itself, and What's new for this version is not shown to a new person.
     func finish() {
+        // PB-122 app-T4: a new account is remembered as new before "done" is set (first-start screen preselects M2 for it)
+        let wasOnboarded = UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded")
+        StorageFirstRunWindow.recordAudience(onboardedBefore: wasOnboarded, ownProjectCount: 0)   // folders found in these steps do not make someone an existing user
         UserDefaults.standard.set(true, forKey: "onboardingDone")
         AppLog.app("onboarding: done")
         if !settings.config.workRoot.isEmpty { SampleProjectMaker.makeOnce(settings) }    // 0.17.0 (5.1)
