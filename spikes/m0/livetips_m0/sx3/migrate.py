@@ -46,8 +46,16 @@ host rule: when `item.awaiting_object_id` is set it calls `check_verification(it
 run never starts a new revision of a recording that is waiting for its read-back. A reason in `STOP_REASONS` (quota,
 offline, sign-in and the like) stops the run with status `stopped`: every other file would get the same answer.
 The adapters are not part of this module yet: they are written when T2, T4 and T6 are merged into this branch.
-The local evidence store (spec 6 item 3) is graph-T10's step, not this loop's. Verify, flip and local delete are
-engine-T9.
+The local evidence store (spec 6 item 3) is graph-T10's step, not this loop's.
+
+Verify and the flip signal (engine-T9, spec 8.2 steps 3 and 4): `Migration.verify(status, graph_counts_match)`. The
+host's `status(object_id)` is the server's answer for one object (a mapping with `verified_at`, `wrapped_key`,
+`flagged_at`; `backup_verified_at` is read only by `sx3.localdelete`). The project may flip to M2 or M3 only when a
+fresh scan finds nothing new or changed, nothing is pending, flagged, refused or waiting for a fetch, every object
+(each archive behind a `.work` member included) has `verified_at` and a `wrapped_key`, and the graph ingest counts
+match. An unknown answer, an exception or a missing `graph_counts_match` blocks (fail closed). The flip does not wait
+for the backup copy. On success the mark is written into the migration manifest and `sx3.migrate.flip_ready` is
+emitted; the host flips the mode, this module never does. Local delete is `sx3.localdelete`.
 """
 from __future__ import annotations
 
@@ -75,6 +83,7 @@ SOURCE_FILE, SOURCE_WORK, SOURCE_ARCHIVE = "file", "work", "archive"
 EVENT_NEEDS_FETCH = "sx3.migrate.needs_fetch"
 EVENT_PAUSED = "sx3.migrate.paused"
 EVENT_BAD_METADATA = "sx3.migrate.bad_metadata"
+EVENT_FLIP_READY = "sx3.migrate.flip_ready"
 VOICE_SUFFIX = ".voices.json"
 SPLIT_SUFFIX = ".speakers.json"
 
@@ -182,6 +191,13 @@ class RunResult:
     refused: List[str] = field(default_factory=list)   # unusable inventory paths and unreadable Pacenote metadata
                                                         # ("<rel> (unreadable metadata)"); never `done` with any
     passes: int = 0
+
+
+@dataclass
+class VerifyResult:
+    ready: bool                                # step 3 is true for every object: the project may flip
+    blockers: List[str] = field(default_factory=list)
+    objects: int = 0                           # distinct server objects that were checked
 
 
 def _attr(e: Any, name: str, default: Any = None) -> Any:
@@ -329,6 +345,27 @@ def drive_listed(root: Path, rels: Iterable[str], unreadable: Optional[List[str]
     return out
 
 
+def server_blockers(status: Callable[[str], Any], oid: str, backup: bool = False) -> List[str]:
+    """Why the server's answer for object `oid` is not good enough (empty: it is). Fails closed: no answer, an
+    exception or a missing field blocks. `backup` also needs `backup_verified_at` (spec answer 6, local delete only)."""
+    try:
+        s = status(oid)
+    except Exception:
+        return ["status_unknown:" + oid]
+    if not isinstance(s, Mapping):
+        return ["status_unknown:" + oid]
+    out = []
+    if s.get("flagged_at"):
+        out.append("object_flagged:" + oid)
+    if not s.get("verified_at"):
+        out.append("not_verified:" + oid)
+    if not s.get("wrapped_key"):
+        out.append("no_wrapped_key:" + oid)
+    if backup and not s.get("backup_verified_at"):
+        out.append("no_backup_copy:" + oid)
+    return out
+
+
 # --------------------------------------------------------------------------------------------------------- the loop
 
 class Migration:
@@ -402,6 +439,72 @@ class Migration:
         if status is None and not r.pending and not r.refused:
             r.status = "done"
         return r
+
+    # ---- verify and the flip signal (engine-T9) ----------------------------------------------------------------
+
+    @contextlib.contextmanager
+    def exclusive(self):
+        """The run lock, for the callers that rescan or delete: yields False when a run (or another caller) holds it."""
+        with filelock.locked(str(self.manifest.path) + ".run", timeout=0) as f:
+            yield f is not None
+
+    def rescan(self) -> int:
+        """One more scan of the folder (caller holds `exclusive()`): how many entries are new or changed."""
+        return self._scan()
+
+    def refused(self) -> List[str]:
+        return sorted(self._refused | self._bad_meta)
+
+    def flip_mark(self) -> Optional[dict]:
+        with self.manifest.txn() as doc:
+            m = doc.get("flip")
+            return dict(m) if isinstance(m, dict) else None
+
+    def verify(self, status: Callable[[str], Any],
+               graph_counts_match: Optional[Callable[[], bool]] = None) -> VerifyResult:
+        """Spec 8.2 step 3 for this project; on success writes the flip mark and emits `sx3.migrate.flip_ready`."""
+        with self.exclusive() as got:
+            if not got:
+                return VerifyResult(False, ["busy"])
+            blockers: List[str] = []
+            if self._scan():
+                blockers.append("second_scan_found_changes")      # new or changed files: the next run uploads them
+            blockers += ["refused:" + r for r in self.refused()]
+            ents = self.manifest.entries()
+            oids: Dict[str, List[str]] = {}
+            for key, e in sorted(ents.items()):
+                why = ("pending" if e.get("state") != CONFIRMED else "flagged" if e.get("flagged")
+                       else "needs_fetch" if e.get("needs_fetch")
+                       else "awaiting_read_back" if e.get("awaiting_object_id") else None)
+                if why is not None:
+                    blockers.append("{}:{}".format(why, key))
+                    continue
+                mine = [e.get("object_id")] if e.get("object_id") else []
+                for a in e.get("archive") or ():
+                    ae = ents.get(a)
+                    if a != key and isinstance(ae, dict) and ae.get("object_id"):
+                        mine.append(ae["object_id"])
+                if not mine:
+                    blockers.append("no_object:" + key)
+                for oid in mine:
+                    oids.setdefault(oid, []).append(key)
+            for oid in sorted(oids):
+                blockers += server_blockers(status, oid)
+            if graph_counts_match is None:
+                blockers.append("graph_ingest_not_checked")        # no silent pass: graph-T10 wires the check
+            else:
+                try:
+                    if graph_counts_match() is not True:
+                        blockers.append("graph_ingest_mismatch")
+                except Exception:
+                    blockers.append("graph_ingest_unknown")
+            res = VerifyResult(not blockers, blockers, len(oids))
+            if res.ready:
+                with self.manifest.txn() as doc:
+                    doc["flip"] = {"at": time.time(), "objects": len(oids)}
+                    self.manifest.save(doc)
+                self._event(EVENT_FLIP_READY, objects=len(oids))
+            return res
 
     # ---- inventory, merge and the Drive fallback --------------------------------------------------------------
 
@@ -549,7 +652,7 @@ class Migration:
             self._stop = _attr(out, "reason")           # the same answer would come for every other file
         if state == CONFIRMED:
             self.manifest.update(key, state=CONFIRMED, object_id=_attr(out, "object_id"), flagged=False,
-                                 last_reason=None, **extra)
+                                 last_reason=None, awaiting_object_id=None, **extra)
             return True
         fields: Dict[str, Any] = dict(state=PENDING, last_reason=_attr(out, "reason"), **extra)
         if state == "flagged":
@@ -586,6 +689,12 @@ class Migration:
         members = {k: e for k, e in self.manifest.entries().items()
                    if e.get("source") == SOURCE_WORK and e.get("unit") == unit}
         pending = [k for k, e in members.items() if e.get("state") != CONFIRMED]
+        if pending and any(e.get("local_deleted_at") for e in members.values()):
+            # engine-T9 removed some originals after the server verified this archive: a rebuilt archive would lack
+            # them and replace the complete revision. Nothing is built or uploaded; the file stays pending.
+            for k in pending:
+                self.manifest.update(k, last_reason="archive_members_deleted_locally")
+            return
         if self.build_archives is None:
             for k in pending:
                 self.manifest.update(k, last_reason="no_builder")
