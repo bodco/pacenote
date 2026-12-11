@@ -68,6 +68,8 @@ enums:
   quality_reason: [good, generic, redundant, off_topic, late, wrong_fact, too_long, noise, unclear]
   quality_rated: [none, used, partly, not_useful]
   quality_tip_kind: [tip, fact, answer]
+  # PB-122 graph-T12b (SX3 5.6): where the project's material lives, so M1 and M2 or M3 quality can be compared.
+  storage_mode: [local, server, server_copy]
 
 # --- screens (scr) and their parts (sub) -------------------------------------------------------------------------------
 # screen_view {scr, sub, from}. `from` is the previous scr of the session (or `launch`). A screen not in this list is
@@ -287,10 +289,11 @@ events:
   call_quality: {judged: bool, why: quality_skip, type: call_type, brief: brief_kind, minutes: minutes, tips: count,
                  late: count, lag_p50: seconds, lag_p90: seconds, retracted: count, rated: count, used: count,
                  not_useful: count, asks: count, asks_open: count, scored: count, useful_avg: score, timely_pct: score,
-                 correct_pct: score, concrete_pct: score, provider: provider, model: model, judge_s: seconds}
+                 correct_pct: score, concrete_pct: score, provider: provider, model: model, judge_s: seconds,
+                 storage_mode: storage_mode}
   tip_scored: {kind: quality_tip_kind, type: call_type, brief: brief_kind, useful: small, timely: bool,
                correct: quality_correct, concrete: bool, redundant: bool, reason: quality_reason, lag: seconds,
-               rated: quality_rated, provider: provider}
+               rated: quality_rated, provider: provider, storage_mode: storage_mode}
   # 6. errors and 7. speed
   error: {area: error_area, code: error_code, provider: provider, retry: small, fallback_to: provider, fatal: bool}
   perf: {what: perf_what, ms: ms, provider: provider, ok: bool}

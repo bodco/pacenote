@@ -78,10 +78,22 @@ public enum CallQualityEvents {
         return ew == "judged" ? nil : ew
     }
 
+    /// SX3 5.6: where the project's material lived when the call ended (`local` M1, `server` M2, `server_copy` M3).
+    /// The server rejects a quality event without it. A quality file from before the field (no `storage_mode`) is an M1
+    /// call, the only mode that existed; a value outside the catalog is not relabelled: it is left out and the event is
+    /// refused visibly, so the M1 and M2 or M3 comparison never gets a wrong `local`.
+    public static let defaultStorageMode = "local"
+
+    public static func storageMode(_ v: Any?) -> String? {
+        guard let s = v as? String else { return v == nil ? defaultStorageMode : nil }
+        return Analytics.valid("call_quality", "storage_mode", "storage_mode", s, scr: nil) ? s : nil
+    }
+
     static func callQuality(_ q: [String: Any], personalOn: Bool, qualityOn: Bool) -> [String: Any] {
         let call = q["call"] as? [String: Any] ?? [:], local = q["local"] as? [String: Any] ?? [:]
         let isJudged = personalOn && qualityOn && judged(q)
         var p: [String: Any] = ["judged": isJudged]
+        if let m = storageMode(call["storage_mode"]) { p["storage_mode"] = m }
         let w = why(q)
         // a call the judge scored, sent while a switch is off: no judge data, the switch that is off now as the why;
         // a stop CQ3 marked keeps its own code
@@ -124,6 +136,7 @@ public enum CallQualityEvents {
                                     "rated": (t["rated"] as? String) ?? "none"]
             if let ty = call["type"] as? String { p["type"] = Analytics.callType(ty) }
             if let b = call["brief"] as? String { p["brief"] = b }
+            if let m = storageMode(call["storage_mode"]) { p["storage_mode"] = m }
             put(&p, "useful", t["useful"], max: 5)
             for k in ["timely", "concrete", "redundant"] { if let b = bool(t[k]) { p[k] = b } }
             if let c = t["correct"] as? String { p["correct"] = c }

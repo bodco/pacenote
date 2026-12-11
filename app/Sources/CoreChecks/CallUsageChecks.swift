@@ -158,6 +158,7 @@ func callUsagePB170() {
     let m = CallQualityEvents.markSent(["sent": ["call_usage": "x"]], tipScored: 2, now: Date())
     expect((m["sent"] as? [String: Any])?["call_usage"] as? String == "x" && ((m["sent"] as? [String: Any])?["tip_scored"] as? Int) == 2,
            "pb170: markSent keeps the call_usage marker")
+    storageModePB122()   // run here: main.swift belongs to another chain (breakdown 3.1)
 }
 
 /// PB-177: call_ended.asks is the count call_quality has (quality.py `asks` over the whole tips file), taken from the
