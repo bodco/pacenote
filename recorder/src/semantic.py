@@ -365,7 +365,7 @@ class OllamaClient:
                 if self._builtin():
                     # 0.24.1 (F1): the port of Pacenote's own bge-m3 server, not Ollama; say what is really wrong.
                     raise SemanticError(builtin_reason(), refused=True) from None
-                raise SemanticError(f"Ollama is not running at {self.url} (ollama serve, or open the Ollama app)",
+                raise SemanticError(f"Ollama is not running at {self.url} (open the Ollama app, or see Settings > Components)",
                                     refused=True) from None
             raise SemanticError(f"Ollama not reachable at {self.url} ({r})") from None
         try:
@@ -404,7 +404,7 @@ class OllamaClient:
         names = [str(m.get("name") or m.get("model") or "") for m in (tags.get("models") or []) if isinstance(m, dict)]
         want = self.model if ":" in self.model else self.model + ":latest"
         if not any(n == self.model or n == want for n in names):
-            return False, f"model {self.model} is not pulled (run: ollama pull {self.model})"
+            return False, f"model {self.model} is not installed at {self.url} (Settings > Components)"
         return True, "ok"
 
     def version(self) -> str | None:

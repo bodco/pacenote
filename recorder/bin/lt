@@ -971,6 +971,10 @@ def semantic_mod():
     sys.path.insert(0, str(ROOT / "src"))
     try:
         import semantic  # noqa: PLC0415
+    except ModuleNotFoundError as e:
+        # PB-191: a Python package is missing while the components are still installing or broken
+        raise LtError("the search components are not installed yet. Open Settings > Components; "
+                      "Pacenote tries again when they are ready") from e
     except Exception as e:  # noqa: BLE001
         raise LtError(f"cannot load src/semantic.py ({e})")
     return semantic
@@ -1009,8 +1013,9 @@ def cmd_index(args):
             raise LtError(f"--extra folder not found: {x}")
     ok, reason = client.health(force=True)
     if not ok:
-        raise LtError(f"the semantic index needs Ollama with {client.model}: {reason}. "
-                      f"Run on the Mac (Terminal): ollama pull {client.model}; then lt index again")
+        # PB-191: no Terminal commands; the server named is the one this run used (LT_OLLAMA_URL or ollama_url)
+        raise LtError(f"the search model {client.model} is not available at {client.url}: {reason}. "
+                      f"Open Settings > Components to install or start it; Pacenote tries again")
     idx = S.ProjectIndex(root, extras, client)
     t0 = time.time()
 

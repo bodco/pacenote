@@ -38,6 +38,8 @@ final class IndexService: @unchecked Sendable {
     private var stoppingForBattery = false
     /// PB-166: what holds project memory now (main thread). Read by EvidenceService before a pass starts.
     private(set) var holdReasons: [IndexGentle.Reason] = []
+    private var retry = IndexRetry()                      // PB-191: backoff per project for the same failure
+    private var settledKey = ""                          // PB-191: the installed set at the last finished check
     private var stoppedForHold = false                   // the running lt index got SIGSTOP for a hold
     private var observers: [AnyCancellable] = []
     private(set) var progress: [String: (done: Int, total: Int)] = [:]   // project root -> files done of the pass
@@ -204,8 +206,8 @@ final class IndexService: @unchecked Sendable {
         return results[root]
     }
 
-    func reindex(_ root: String) { forced.insert(root); tick() }
-    func reindexAll() { roots.keys.forEach { forced.insert($0) }; tick() }
+    func reindex(_ root: String) { retry.reset(root: root); forced.insert(root); tick() }
+    func reindexAll() { retry.resetAll(); roots.keys.forEach { forced.insert($0) }; tick() }
     var isIndexing: Bool { running?.isRunning ?? false }
     var indexingRoot: String? { isIndexing ? runningRoot : nil }
 
@@ -337,10 +339,14 @@ final class IndexService: @unchecked Sendable {
         guard enabled, holdReasons.isEmpty, power, !launching, !(running?.isRunning ?? false), !python.isEmpty else { return }
         let lt = (appRoot as NSString).appendingPathComponent("bin/lt")
         let quiet = changedAt.filter { Date().timeIntervalSince($0.value) > 60 }.map(\.key)
-        guard let root = forced.first ?? quiet.first, let watched = roots[root] else {
-            forced = forced.filter { roots[$0] != nil }
-            return
-        }
+        forced = forced.filter { roots[$0] != nil }
+        // PB-191: components that install now hold every run; a project that failed waits its backoff (30 s, 1 min, 5 min,
+        // then until the components change). The first project that may run is taken, so one failing project holds no other.
+        let (installing, key) = componentsState()
+        let candidates = Array(forced) + quiet.filter { !forced.contains($0) }
+        guard !installing else { return }
+        guard let root = candidates.first(where: { retry.verdict(root: $0, componentsKey: key, installing: false, now: Date()) == .run }),
+              let watched = roots[root] else { return }
         // PB-164 (fix round 11, owner 03.12): the program check, the engine start (it waits up to a second for the
         // server), the log and the launch run on the scan queue; the main thread only picks the project and keeps the
         // state. One launch at a time (`launching`); a hold or the battery that comes meanwhile keeps the project queued.
@@ -363,10 +369,22 @@ final class IndexService: @unchecked Sendable {
 
     private var launching = false
 
+    /// PB-191: (a component install or refresh runs now, the set of installed components). Main thread.
+    private func componentsState() -> (installing: Bool, key: String) {
+        MainActor.assumeIsolated {
+            let m = SetupWindow.model
+            let oc = OptionalComponents.shared.states.values.contains { if case .installing = $0 { return true }; return false }
+            let installing = m.busy || oc || m.steps.contains { $0.state == .installing } || ComponentRefresher.shared.installing != nil
+            let settled = !m.steps.contains { $0.state == .checking || $0.state == .unknown || $0.state == .installing }
+            settledKey = IndexRetry.componentsKey(okSteps: m.steps.filter { $0.state == .ok }.map(\.id), settled: settled, previous: settledKey)
+            return (installing, settledKey)
+        }
+    }
+
     /// The `lt index` run itself, on the main thread with its log already open (the state it changes lives here).
     private func launch(root: String, watched: [String], lt: String, python: String, appRoot: String, log: FileHandle?) {
         launching = false
-        guard enabled, holdReasons.isEmpty, powerOK, !(running?.isRunning ?? false) else {
+        guard enabled, holdReasons.isEmpty, powerOK, !(running?.isRunning ?? false), !componentsState().installing else {
             forced.insert(root)                          // a hold or the battery came meanwhile: the project runs later
             try? log?.close()
             return
@@ -380,6 +398,7 @@ final class IndexService: @unchecked Sendable {
         p.qualityOfService = .background                 // 0.16.2: the index is never urgent
         // PB-166: stdout through a pipe, so the progress lines ("[120/800] ...") show under Search this folder
         let out = Pipe()
+        let errBox = ErrorBox()                          // PB-191: written by the pipe handler, read when the process ends
         var pending = ""
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
@@ -391,6 +410,7 @@ final class IndexService: @unchecked Sendable {
             if let p = lines.dropLast().reversed().lazy.compactMap(IndexGentle.progress(line:)).first {
                 DispatchQueue.main.async { self?.progress[root] = p }
             }
+            if let e = lines.dropLast().last(where: { $0.hasPrefix("ERROR:") }) { errBox.set(e) }   // PB-191: what the failure says
         }
         p.standardOutput = out
         p.standardError = log
@@ -405,6 +425,21 @@ final class IndexService: @unchecked Sendable {
                     self.stoppingForBattery = false      // keep the previous result; the root is queued again
                 } else {
                     self.results[root] = proc.terminationStatus == 0 ? L("idx.updated", ["time": f.string(from: Date())]) : L("idx.failed")
+                    if proc.terminationStatus == 0 {
+                        self.retry.succeeded(root: root)
+                    } else if proc.terminationReason == .exit {
+                        // PB-191: the same error again waits longer; one log line per state, no secrets (lt prints none).
+                        // The pipe handler may still hold the last ERROR line: no new launch (`launching`) for 0.3 s, then count it.
+                        self.launching = true
+                        self.forced.insert(root)         // queued again: tick starts it when the backoff allows
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                            self.launching = false
+                            let key = self.componentsState().key
+                            if let line = self.retry.failed(root: root, signature: errBox.value, componentsKey: key, now: Date()) {
+                                AppLog.app(line)
+                            }
+                        }
+                    }
                 }
                 self.running = nil
                 self.runningRoot = nil
@@ -412,4 +447,12 @@ final class IndexService: @unchecked Sendable {
         }
         do { try p.run(); running = p; runningRoot = root } catch { results[root] = L("idx.cantStart", ["err": error.localizedDescription]) }
     }
+}
+
+/// PB-191: the last ERROR line of one `lt index` run, written by the pipe's handler queue and read on the main thread.
+private final class ErrorBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var line: String?
+    func set(_ s: String) { lock.lock(); line = s; lock.unlock() }
+    var value: String? { lock.lock(); defer { lock.unlock() }; return line }
 }

@@ -8,6 +8,9 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).
+- **Project memory no longer retries the same error every 15 seconds.** A failed index run is tried again after 30 s,
+  1 min and 5 min, then waits until the components change; no run starts while components install, and the messages
+  point to Settings > Components instead of Terminal commands.
 
 ## 0.32.0 (2026-12-10)
 
