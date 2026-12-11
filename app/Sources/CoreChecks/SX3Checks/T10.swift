@@ -123,4 +123,11 @@ func sx3T10Wiring() {
     expect(acct.contains("SX3Delete.accountNeedsChoice(flagOn: sx3)") && acct.contains("storage.delete.exportFirst"), "SX3 T10: Delete server data asks Export first")
     expect(acct.contains("SX3Retention.notice(") && acct.contains("SX3Retention.expiries(") && acct.contains("SX3Retention.listPath("),
            "SX3 T10: the Account pane loads the retention notice through the model")
+    // the call page's quick "Delete from server…" is offered in M1 only
+    let svc = src("CallSyncService.swift"), page = src("CallPage.swift")
+    if let r = svc.range(of: "func canDelete(_ t: String) -> Bool {") {
+        expect(String(svc[r.upperBound...].prefix(200)).contains("CallSync.canQuickDelete(cachedState(for: t), mode: mode(for: t))"),
+               "SX3 T10: Delete from server… is offered in M1 only (canQuickDelete with the call's mode)")
+    } else { expect(false, "SX3 T10: CallSyncService.canDelete is there") }
+    expect(page.contains("if serverSync.canDelete(file)"), "SX3 T10: the call page menu asks the gated canDelete")
 }

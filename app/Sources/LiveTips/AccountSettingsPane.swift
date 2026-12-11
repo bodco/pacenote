@@ -206,12 +206,16 @@ struct AccountSettingsPane: View {
         guard let me = acct.me, !me.userID.isEmpty else { return nil }
         var dates: [Date] = [], seen = Set<String>()
         for o in me.orgs {
-            guard let (d, c) = try? await acct.api("GET", "/v1/projects" + CallSync.orgQuery(o.id)), c == 200 else { return nil }
+            guard let (d, c) = try? await acct.api("GET", "/v1/projects" + CallSync.orgQuery(o.id)), c == 200 else {
+                AppLog.app("retention: projects not read, no notice"); return nil
+            }
             for id in SX3Retention.projectIDs(d) where seen.insert(id).inserted {
                 var cursor: String?, cursors = Set<String>()
                 for _ in 0..<SX3Retention.maxPages {
                     guard let (b, s) = try? await acct.api("GET", SX3Retention.listPath(projectID: id, cursor: cursor)), s == 200,
-                          let page = (try? JSONSerialization.jsonObject(with: b)) as? [String: Any] else { return nil }
+                          let page = (try? JSONSerialization.jsonObject(with: b)) as? [String: Any] else {
+                        AppLog.app("retention: recordings not read, no notice"); return nil
+                    }
                     dates += SX3Retention.expiries(page, ownerID: me.userID)
                     guard let next = SX3Retention.nextCursor(page), cursors.insert(next).inserted else { break }
                     cursor = next
