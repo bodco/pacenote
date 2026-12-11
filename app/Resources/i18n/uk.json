@@ -5347,5 +5347,13 @@
  "keys.name.notion_token": "токен Notion",
  "keys.name.notion_oauth": "вхід у Notion",
  "keys.name.hubspot_service_key": "ключ HubSpot",
- "keys.name.google_accounts": "акаунти Google"
+ "keys.name.google_accounts": "акаунти Google",
+ "prep.err.badKey": "Ключ Claude API не прийнято: перевірте його в Налаштування > Ключі",
+ "prep.err.quota": "У AI немає кредиту або досягнуто ліміт: додайте кредит чи зачекайте, потім спробуйте знову",
+ "prep.err.network": "Немає зв'язку з AI: перевірте мережу і спробуйте знову",
+ "prep.err.other": "Підготовка не вдалася: спробуйте ще раз",
+ "home.noBriefForCall": "Для цього дзвінка немає брифу",
+ "home.noBriefWhy": "Для цього дзвінка немає брифу: {why}",
+ "home.prepRetry": "Повторити",
+ "home.startAnyway": "Все одно почати"
 }

@@ -5347,5 +5347,13 @@
  "keys.name.notion_token": "Notion token",
  "keys.name.notion_oauth": "Notion sign-in",
  "keys.name.hubspot_service_key": "HubSpot key",
- "keys.name.google_accounts": "Google accounts"
+ "keys.name.google_accounts": "Google accounts",
+ "prep.err.badKey": "The Claude API key was not accepted: check it in Settings > Keys",
+ "prep.err.quota": "The AI has no credit or hit its limit: add credit or wait, then try again",
+ "prep.err.network": "No connection to the AI: check the network and try again",
+ "prep.err.other": "The preparation failed: try again",
+ "home.noBriefForCall": "No brief for this call",
+ "home.noBriefWhy": "No brief for this call: {why}",
+ "home.prepRetry": "Retry",
+ "home.startAnyway": "Start anyway"
 }

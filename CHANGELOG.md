@@ -12,6 +12,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   1 min and 5 min, then waits until the components change; no run starts while components install, and the messages
   point to Settings > Components instead of Terminal commands.
 - **Usage analytics no longer stall behind one refused batch.** A batch the server refuses for good (403, 404, 405, 410, 422) no longer holds back the newer ones, and every send is written to logs/app.log (host, status, event count, never the content).
+- **A failed preparation names the real cause.** A missing API key, Claude Code not installed or signed out, no credit and no network each get their own line for the AI used, the call's card shows "No brief for this call" with Retry and Start anyway, and the spend ledger row carries the reason.
 
 ## 0.32.0 (2026-12-10)
 

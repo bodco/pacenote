@@ -217,9 +217,10 @@ final class PrepRunner: ObservableObject {
 
     /// The live-tips skill folder with SKILL.md and references/ (the prep instructions).
     /// 0.8.5 (owner): one line per preparation in state/spend-ledger.jsonl, next to the Python stages.
-    static func ledger(job: String, route: String, usd: Double?, meta: [String: Any], ok: Bool) {
+    static func ledger(job: String, route: String, usd: Double?, meta: [String: Any], ok: Bool, reason: PrepFailure.Cause? = nil) {
         let f = ISO8601DateFormatter(); f.timeZone = .current
         var row: [String: Any] = ["at": f.string(from: Date()), "job": job, "route": route, "error": !ok]
+        PrepFailure.addReason(to: &row, ok: ok, cause: reason)     // PB-192: why it failed, a code from a closed set, never the error text
         if let u = usd { row["usd"] = (u * 1_000_000).rounded() / 1_000_000 }
         if let t = meta["tokens"] as? [String: Any] { for (k, v) in t { row[k] = v } }
         if let d = meta["duration_s"] { row["duration_s"] = d }
@@ -819,7 +820,9 @@ final class PrepRunner: ObservableObject {
                     meta["context"] = ctx
                     self.resultMeta["context"] = ctx
                 }
-                Self.ledger(job: r.refreshOf == nil ? "prep" : "prep_refresh", route: routeName, usd: self.costUSD, meta: meta, ok: ok)
+                // PB-192: the cause of a failure, for the route that ran (the error line below and the ledger row agree)
+                let failCause: PrepFailure.Cause? = ok ? nil : PrepFailure.runtime(route: route, text: errText + " " + logText)
+                Self.ledger(job: r.refreshOf == nil ? "prep" : "prep_refresh", route: routeName, usd: self.costUSD, meta: meta, ok: ok, reason: failCause)
                 // 0.19.0 (S4): v2 prepare_run (call type and provider, not the route name), its time, and the error area
                 let secs = Int(Date().timeIntervalSince(self.startedAt ?? Date()))
                 let prov = Analytics.provider(route: routeName)
@@ -870,6 +873,11 @@ final class PrepRunner: ObservableObject {
                 if !ok, isCodex || isOpenAI || isGemini, let error = self.resultMeta["error"] as? String {
                     self.result = error
                     CodexAccount.shared.refresh()
+                } else if !ok, useAPI, let fc = failCause, fc != .other {
+                    // PB-192: the API route says its own cause (key rejected, credit, network), never Claude Code's sign-in or account limit
+                    self.result = L(PrepFailure.i18nKey(fc))
+                } else if !ok, failCause == .network {
+                    self.result = L("prep.err.network")
                 } else if !ok && (tail.contains("authenticate") || tail.contains("OAuth") || tail.contains("log in") || tail.contains("/login")) {
                     self.result = L("prep.err.notSigned")
                     self.refreshAuth(clearOut: false)

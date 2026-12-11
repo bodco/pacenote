@@ -628,7 +628,7 @@ struct HomeView: View {
         case .ready: return fresh?.stale == true ? fresh!.line : L("home.brief.ready")
         case .preparing: return L("home.check.preparing", ["p": "\(Int(runner.progress * 100))"])
         case .queued: return L("badge.queued")
-        case .failed: return r.model?.prepFailReason.map { L("home.prepFailedWhy", ["why": $0]) } ?? L("badge.failed")      // PB-163
+        case .failed: return r.model?.prepFailReason.map { L("home.noBriefWhy", ["why": $0]) } ?? L("home.noBriefForCall")      // PB-163, PB-192
         case .noBrief: return L("home.recordsOnly")
         case .live: return L("home.hero.inProgress")
         default: return L("home.hero.takes")
@@ -727,6 +727,8 @@ struct HomeView: View {
             return HeroActions(primary: L("badge.queued"), busy: 0, run: {}, second: L("home.hero.startNow"), secondPlay: true, secondRun: { start(r) })
         case .noBrief:
             return HeroActions(primary: L("home.startCall"), run: { start(r) }, second: L("home.hero.connectAI"), secondRun: { SettingsWindow.show(tab: "ai") })
+        case .failed:      // PB-192: the preparation failed: the card says "No brief for this call" and offers Retry and Start anyway
+            return HeroActions(primary: L("home.prepRetry"), run: { prepare(r) }, second: L("home.startAnyway"), secondPlay: true, secondRun: { start(r) })
         default:
             return HeroActions(primary: HomePrepEstimate.label, run: { prepare(r) }, second: L("home.startWithoutPrep"), secondPlay: true, secondRun: { start(r) })
         }

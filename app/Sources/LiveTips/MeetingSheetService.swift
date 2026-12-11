@@ -656,7 +656,9 @@ enum SheetRoutes {
     static let all = [AIRoute.code, AIRoute.codex, AIRoute.api, AIRoute.openai, AIRoute.gemini, AIRoute.local]
 
     /// Settings > AI > Preparation.
-    static var preferred: String { SettingsWindow.model.config.ai.prep }
+    /// PB-192: the route the runners really use (AIRoute.effective: the chosen AI when it is there, else the first that is),
+    /// so the hint never names Claude Code for a person whose preparation runs on the API key.
+    static var preferred: String { AIRoute.effective(SettingsWindow.model.config).ai.prep }
 
     /// Can this route build a sheet now? nil = yes, else the reason in one line.
     static func problem(_ r: String) -> String? {
