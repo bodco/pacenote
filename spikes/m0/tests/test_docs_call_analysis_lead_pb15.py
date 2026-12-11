@@ -15,15 +15,20 @@ ROADMAP = {"en": REPO / "docs/en/roadmap.md", "uk": REPO / "docs/uk/roadmap.md"}
 I18N = {l: REPO / f"app/Resources/i18n/{l}.json" for l in ("en", "uk")}
 LD = chr(0x2014)
 
-# Spec 10.5, the owner-approved privacy paragraph (amended 04.12, Decision 1 (b)), word for word.
+# Spec 10.5, the owner-approved privacy paragraph (amended 04.12, Decision 1 (b)), word for word, except the first
+# sentence, reworded by PB-122 legal-T1 (11.12) for projects kept on the Pacenote server (SX3 section 10).
 PARAGRAPH = {
-    "en": "The transcript of a call never reaches Pacenote's server. When your organization turns on the lead's view of "
+    "en": "The call analysis never sends the transcript to Pacenote's server; in a project kept on the server the "
+          "transcript is already stored there with the call's files, encrypted (see Your calls and projects on the "
+          "Pacenote server). When your organization turns on the lead's view of "
           "call analysis, the server receives the scores and criterion levels of your shared analyses. Only if an owner, "
           "admin or C-level of your organization also turns on evidence, and you have been told in the app, does it also "
           "receive the analysis's explanations, short quotes (at most 20 words) and suggested phrases, for calls made after "
           "that, except private calls and projects that keep call text on your Mac. Quotes can include what other people on "
           "the call said. The Sales scorecard sends no quotes.",
-    "uk": "Транскрипт дзвінка ніколи не потрапляє на сервер Pacenote. Коли ваша організація вмикає для керівника перегляд "
+    "uk": "Аналіз дзвінка ніколи не надсилає транскрипт на сервер Pacenote; у проєкті, що зберігається на сервері, "
+          "транскрипт уже зберігається там разом із файлами дзвінка, зашифрований (див. Ваші дзвінки і проєкти на "
+          "сервері Pacenote). Коли ваша організація вмикає для керівника перегляд "
           "аналізу дзвінків, сервер отримує оцінки і рівні критеріїв ваших спільних аналізів. Лише якщо власник, адмін чи "
           "C-level вашої організації вмикає ще й докази і вас попереджено в застосунку, сервер отримує також пояснення "
           "аналізу, короткі цитати (до 20 слів) і запропоновані фрази, для дзвінків після цього, крім приватних дзвінків і "
