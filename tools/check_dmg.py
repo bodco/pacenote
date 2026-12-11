@@ -134,6 +134,8 @@ def check_image(path, app_name="Pacenote.app", need_readme=True):
                         break
                 if ok:
                     break
+            if not ok:
+                print("WARN detach: %s still mounted (hdiutil detach -force failed)" % mnt)
         try:
             os.rmdir(mnt)
         except OSError:

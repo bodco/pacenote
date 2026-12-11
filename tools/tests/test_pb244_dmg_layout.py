@@ -210,6 +210,49 @@ def test_check_cli_rejects_a_missing_path(chk):
     assert chk.main(["/no/such/place.dmg"]) == 2
 
 
+# ---- the artifact gate's disk image step: what PB-206's offer needs ---------------------------------------------
+
+@pytest.fixture(scope="module")
+def gate():
+    return _load("artifact_gate_pb244", TOOLS / "release" / "artifact_gate.py")
+
+
+ATTACH_PLIST = b"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>system-entities</key><array>
+<dict><key>content-hint</key><string>GUID_partition_scheme</string><key>dev-entry</key><string>/dev/disk9</string></dict>
+<dict><key>content-hint</key><string>Apple_HFS</string><key>dev-entry</key><string>/dev/disk9s1</string>
+<key>mount-point</key><string>/Volumes/Pacenote 0.33.0 1</string></dict>
+</array></dict></plist>"""
+
+
+def test_gate_reads_the_mount_point_from_hdiutil(gate):
+    assert gate.parse_attach_mount_points(ATTACH_PLIST) == ["/Volumes/Pacenote 0.33.0 1"]
+    assert gate.parse_attach_mount_points(b"hdiutil: attach failed") == []
+
+
+@pytest.mark.parametrize("mp,ro,ok", [
+    ("/Volumes/Pacenote 0.33.0", True, True),
+    ("/Volumes/Pacenote 0.33.0", False, False),       # a writable volume is "the person's choice", no offer
+    ("/private/var/folders/x/pn-chk-1", True, False),  # a -mountpoint temp folder proves nothing about /Volumes
+    (None, True, False),
+])
+def test_gate_offer_location_matches_applocation(gate, mp, ro, ok):
+    assert gate.disk_image_offer_verdict(mp, ro, "Pacenote.app")[0] is ok
+
+
+def test_applocation_still_keys_the_offer_on_volumes_and_read_only():
+    """The gate mirrors AppLocation.classify; if the Swift condition changes, this test points at the gate."""
+    src = (ROOT / "app" / "Sources" / "LiveTipsCore" / "AppLocation.swift").read_text(encoding="utf-8")
+    assert 'p.hasPrefix("/Volumes/") && isReadOnlyVolume { return .diskImage }' in src
+
+
+def test_gate_dmg_mode_rejects_bad_arguments(gate, capsys):
+    assert gate.main(["artifact_gate.py", "--dmg"]) == 2
+    assert gate.main(["artifact_gate.py", "--dmg", "/no/such/Pacenote.dmg"]) == 2
+    assert gate.main(["artifact_gate.py", "--dmg", "x.dmg", "--app-name"]) == 2
+
+
 # ---- the real image (Mac only) ---------------------------------------------------------------------------------
 
 def _py():
@@ -245,3 +288,12 @@ def test_real_image_is_built_and_passes_check_dmg(mk, chk, capsys, tmp_path, app
             [_py(), "-c", "import sys;print(sys.version.split()[0])"], capture_output=True, text=True).stdout.strip(), c.returncode))
         print(c.stdout.rstrip())
     assert c.returncode == 0, c.stdout + c.stderr
+    # criterion 4: the artifact gate mounts a quarantined copy under /Volumes and checks PB-206's precondition
+    g_cmd = [_py(), str(TOOLS / "release" / "artifact_gate.py"), "--dmg", str(out), "--app-name", app_name] + (
+        [] if with_readme else ["--no-readme"])
+    a = subprocess.run(g_cmd, capture_output=True, text=True, timeout=600)
+    with capsys.disabled():
+        print("[%s] artifact_gate --dmg RC %d" % (app_name, a.returncode))
+        print(a.stdout.rstrip())
+    assert a.returncode == 0, a.stdout + a.stderr
+    assert "PASS dmg-offer-location" in a.stdout and "WARN detach" not in a.stdout

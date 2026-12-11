@@ -1262,7 +1262,9 @@ What it does:
   Applications folder on the right, an arrow between them and the line "Drag Pacenote to Applications" (Ukrainian under
   it). "Read me first" starts with the same step. The release tools make the window without Finder
   (`tools/make_dmg.py`) and `tools/check_dmg.py` checks it (the background, the layout, the link to /Applications,
-  the app name).
+  the app name). The release gate also mounts a copy of the image marked as downloaded (quarantine attribute) and
+  checks that it mounts as a read-only disk under /Volumes, the place where the Move to Applications offer below
+  applies.
 - **Move to Applications.** Started from the disk image, from Downloads or from a temporary location macOS made
   (App Translocation), Pacenote offers to copy itself to the Applications folder and open the copy. From those places
   it cannot update itself. It copies under a temporary name, checks that the copy is the same app (identifier, build,

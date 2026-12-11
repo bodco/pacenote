@@ -604,6 +604,7 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
 
 ```bash
 python3 tools/release/artifact_gate.py ~/Library/Caches/livetips-build/LiveTips.app [variant]   # pacenote by default
+python3 tools/release/artifact_gate.py --dmg <Pacenote.dmg> [--app-name Pacenote.app] [--no-readme]   # PB-244, the image
 ```
 
 Notarization decides how `helpers-quarantine` runs. On the Mac, the quarantined helpers of an ad-hoc signed test app
@@ -664,7 +665,12 @@ GUI session is needed and it runs over SSH. The layout numbers live in `make_dmg
 redraws the pictures from them (standard library only). `tools/check_dmg.py <dmg or mounted folder>` is the release gate
 check (format UDZO, `.DS_Store`, `.background`, the link to /Applications, one app with the right name, the first step of
 "Read me first", the layout in the `.DS_Store`, the background set; `--app-name` and `--no-readme` for the own build
-line). The build scripts in `private/` and the release gate call both tools once the owner session wires them. Tests: `tools/tests/test_pb244_dmg_layout.py`; the
+line). `python3 tools/release/artifact_gate.py --dmg <Pacenote.dmg> [--app-name ...] [--no-readme]` is the artifact
+gate step for the image: it gives a copy the quarantine attribute (as a download has), mounts it with hdiutil
+read-only at its default place under `/Volumes` (no `-mountpoint`), checks that the app there is what `AppLocation.classify` calls a disk
+image (PB-206's Move to Applications offer: a path under `/Volumes/` on a read-only volume), then runs the
+`check_dmg` checks on the mounted folder. It launches nothing; the offer on screen is checked by a person on the Mac.
+The build scripts in `private/` and the release gate call these tools once the owner session wires them. Tests: `tools/tests/test_pb244_dmg_layout.py`; the
 last test builds and checks a real image and runs on a Mac only (`mac_build.py --steps tools`). How Finder draws the
 window is not observable from a script: look at it once on a Mac after a layout change.
 

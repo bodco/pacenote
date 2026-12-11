@@ -2,6 +2,13 @@
 """PB-202: the artifact gate for a built LiveTips.app. No AI tokens, no network.
 
     python3 tools/release/artifact_gate.py <path to LiveTips.app> [variant]      (variant: pacenote by default)
+    python3 tools/release/artifact_gate.py --dmg <Pacenote.dmg> [--app-name Pacenote.app] [--no-readme]      (PB-244)
+
+The --dmg mode checks a disk image the way a download reaches a person: a copy gets the quarantine attribute and
+hdiutil mounts it read-only at its default place under /Volumes (no -mountpoint). The volume must be what PB-206's
+"Move to Applications" offer keys on (a path under /Volumes/ on a read-only volume, AppLocation.classify), then
+tools/check_dmg.py checks the mounted folder (background, .DS_Store, the link to /Applications, the app name, Read me
+first). Nothing is launched; the offer on screen is checked by a person on the Mac.
 
 One line per check, "PASS <check>: <detail>" or "FAIL <check>: <detail>", then a summary; exit 0 only when every
 check passes (1 = a check failed, 2 = bad arguments or not a Mac). Every check runs even after a failure, and an
@@ -357,6 +364,117 @@ def check_fresh_approot(copy, tmp):
     return True, "install core, check core (%s) and the installed audiocap in a fresh APPROOT" % verdict[-1]
 
 
+# ---- the disk image (PB-244) ----------------------------------------------------------------------------------------
+
+def parse_attach_mount_points(plist_bytes):
+    """Mount points from `hdiutil attach -plist` stdout (system-entities[].mount-point). [] for unreadable output."""
+    try:
+        data = plistlib.loads(plist_bytes)
+    except Exception:  # noqa: BLE001 - garbage in is "no mount point", which the caller turns into a FAIL line
+        return []
+    return [e["mount-point"] for e in data.get("system-entities", []) if isinstance(e, dict) and e.get("mount-point")]
+
+
+def disk_image_offer_verdict(mount_point, read_only, app_name="Pacenote.app"):
+    """(ok, detail): the app on this volume is what AppLocation.classify calls .diskImage (a path under /Volumes/ on a
+    read-only volume), so PB-206's Move to Applications offer is shown when it is started from the image."""
+    app_path = os.path.join(mount_point or "", app_name)
+    under = bool(mount_point) and app_path.startswith("/Volumes/")
+    detail = "%s, %s volume" % (app_path, "read-only" if read_only else "writable")
+    if under and read_only:
+        return True, detail + ": a disk image for PB-206's offer"
+    why = [] if under else ["not under /Volumes/"]
+    if not read_only:
+        why.append("not read-only")
+    return False, detail + ": " + " and ".join(why) + ", PB-206 would not offer Move to Applications"
+
+
+def _detach(mount_point):
+    """Detach, retry with -force; a WARN line when it still fails (never silent)."""
+    out = ""
+    for args in (["/usr/bin/hdiutil", "detach", mount_point], ["/usr/bin/hdiutil", "detach", "-force", mount_point]):
+        for _ in range(3):
+            rc, out = sh(args)
+            if rc == 0:
+                return True
+    print("WARN detach: %s still mounted: %s" % (mount_point, out.strip()[:160]))
+    return False
+
+
+def check_dmg_image(dmg, app_name="Pacenote.app", need_readme=True):
+    """List of (name, ok, detail) for a .dmg on a Mac: quarantined copy, mounted read-only under /Volumes, checked."""
+    tools = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    import check_dmg  # noqa: E402 - lazy, so the .app gate never depends on the DMG tools
+
+    out = []
+    tmp = tempfile.mkdtemp(prefix="artifact-gate-dmg-")
+    mount_point = None
+    try:
+        copy = os.path.join(tmp, os.path.basename(dmg))
+        shutil.copyfile(dmg, copy)
+        rc, msg = sh(["xattr", "-w", "com.apple.quarantine", QUARANTINE, copy])
+        out.append(("dmg-quarantine", rc == 0, "copy carries com.apple.quarantine" if rc == 0
+                    else "xattr rc %s: %s" % (rc, msg.strip()[:120])))
+        try:
+            r = subprocess.run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-noverify",
+                                "-plist", copy], capture_output=True, timeout=300)
+            rc, plist, err = r.returncode, r.stdout, r.stderr.decode("utf-8", "replace")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            rc, plist, err = 124, b"", str(e)
+        points = parse_attach_mount_points(plist) if rc == 0 else []
+        if not points:
+            out.append(("dmg-mount", False, "hdiutil attach rc %s: %s" % (rc, err.strip()[-160:] or "no mount point")))
+            return out
+        mount_point = points[0]
+        read_only = bool(os.statvfs(mount_point).f_flag & os.ST_RDONLY)
+        ok, detail = disk_image_offer_verdict(mount_point, read_only, app_name)
+        app_q = sh(["xattr", "-p", "com.apple.quarantine", os.path.join(mount_point, app_name)])
+        detail += "; app quarantine %s" % ("set" if app_q[0] == 0 else "not reported")
+        out.append(("dmg-offer-location", ok, detail))
+        for ok, name, detail in check_dmg.check_folder(mount_point, app_name, need_readme):
+            out.append(("dmg-" + name, ok, detail))
+        return out
+    except Exception as e:  # noqa: BLE001 - one FAIL line, never a traceback
+        out.append(("dmg", False, "%s: %s" % (type(e).__name__, e)))
+        return out
+    finally:
+        if mount_point:
+            _detach(mount_point)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def dmg_main(argv):
+    """argv after --dmg: <path> [--app-name NAME] [--no-readme]."""
+    args = list(argv)
+    need_readme = "--no-readme" not in args
+    args = [a for a in args if a != "--no-readme"]
+    app_name = "Pacenote.app"
+    if "--app-name" in args:
+        i = args.index("--app-name")
+        if i + 1 >= len(args):
+            print("FAIL args: --app-name needs a value")
+            return 2
+        app_name = args[i + 1]
+        del args[i:i + 2]
+    if len(args) != 1 or not os.path.isfile(args[0]):
+        print("FAIL dmg: usage --dmg <Pacenote.dmg> [--app-name Pacenote.app] [--no-readme]")
+        return 2
+    if sys.platform != "darwin":
+        print("FAIL platform: the gate needs a Mac (hdiutil, xattr)")
+        return 2
+    dmg = os.path.abspath(args[0])
+    print("artifact gate: disk image %s, app %s" % (dmg, app_name))
+    results = []
+    for name, ok, detail in check_dmg_image(dmg, app_name, need_readme):
+        print("%s %s: %s" % ("PASS" if ok else "FAIL", name, detail))
+        results.append((name, ok))
+    sys.stdout.flush()
+    print(summary(results))
+    return 1 if any(not ok for _n, ok in results) else 0
+
+
 # ---- driver -------------------------------------------------------------------------------------------------------
 
 def guarded(name, fn, *a):
@@ -373,7 +491,9 @@ def main(argv):
     if len(argv) < 2 or argv[1] in ("-h", "--help"):
         print(__doc__.split("\n\n")[0])
         return 2
-    app = os.path.abspath(argv[1])
+    if argv[1] == "--dmg":
+        return dmg_main(argv[2:])
+    app =os.path.abspath(argv[1])
     variant = argv[2] if len(argv) > 2 else os.environ.get("LIVETIPS_VARIANT", "pacenote")
     if sys.platform != "darwin":
         print("FAIL platform: the gate needs a Mac (otool, codesign, ditto, xattr)")
