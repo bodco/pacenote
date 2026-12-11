@@ -643,7 +643,9 @@ def test_leftovers_at_launch(tmp_path):
     assert '"failed"' in (tmp_path / "quality-slots.jsonl").read_text()                # it sent requests: slot kept
 
 
-def test_leftover_cli_prints_the_list(tmp_path, capsys):
+def test_leftover_cli_prints_the_list(tmp_path, capsys, monkeypatch):
+    # the CLI reads the real clock; pin it so the 14-day window does not expire the fixture date
+    monkeypatch.setattr(qj, "_now", lambda: dt.datetime(2026, 11, 27, 12, 0).astimezone())
     live = tmp_path / "live"
     _qfile(live, "2026-11-26-1000-x.app", {"format_version": 1})
     (live / "2026-11-26-1000-x.app.md").write_text("x")
