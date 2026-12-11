@@ -644,12 +644,14 @@ def test_leftovers_at_launch(tmp_path):
 
 
 def test_leftover_cli_prints_the_list(tmp_path, capsys):
+    # The CLI uses the real clock and looks back 14 days, so the call is dated yesterday (a fixed date expired).
+    stem = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)).strftime("%Y-%m-%d") + "-1000-x.app"
     live = tmp_path / "live"
-    _qfile(live, "2026-11-26-1000-x.app", {"format_version": 1})
-    (live / "2026-11-26-1000-x.app.md").write_text("x")
+    _qfile(live, stem, {"format_version": 1})
+    (live / (stem + ".md")).write_text("x")
     assert qj.main(["--leftover", str(live), "--state-dir", str(tmp_path)]) == 0
     rows = json.loads(capsys.readouterr().out)
-    assert [os.path.basename(r["md"]) for r in rows] == ["2026-11-26-1000-x.app.md"] and rows[0]["ended"]
+    assert [os.path.basename(r["md"]) for r in rows] == [stem + ".md"] and rows[0]["ended"]
 
 
 def test_leftover_queued_again_after_expire_hours_is_closed_as_expired(tmp_path):
