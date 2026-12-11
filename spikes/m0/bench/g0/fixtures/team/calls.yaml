@@ -1,0 +1,147 @@
+# PB-122 graph-T11 (PB-56 8.2, 8.3): the team fixture of gold v3. Invented data only (American names, the same two
+# clients as the v1 and v2 fixtures). Three synthetic members: Mike (owner of the first set), Emily (owner of the second),
+# Sam (a project member with no calls).
+#
+# This is the extracted form: each line is a snippet of the call's text, each fact is one claim with one evidence row whose
+# quote is a verbatim part of its line (the builder in sx3.py checks it and refuses the fixture otherwise). The facts are
+# authored, not recorded from a model route: D57 keeps the G0 bench offline, so there is no model call here. Re-record on a
+# cheap route when the real extraction fixture of gold v3 is made (PB-56 8.3 "recorded once").
+#
+# Call keys:
+#   id        call id; the object id of its text is "obj-<id>"
+#   owner     mike | emily
+#   kind      transcript | notes (visible to the project) | brief | research (owner-only kinds, PB-56 3.2)
+#   private   true: only the owner sees the call and its rows
+#   at        the day the call was held (said_at of every line)
+#   lines     the call's text, one snippet each (ord 0, 1, ...)
+#   facts     subject (entity), predicate, value, modality (confirmation | proposal), line (ord), quote (verbatim)
+
+version: 3
+project: northpoint
+members: [mike, emily, sam]
+client_list: [acme, globex]
+extractor_id: authored-team-v1
+
+calls:
+  - id: c-mike-1
+    owner: mike
+    kind: transcript
+    private: false
+    at: "2026-11-18"
+    title: Acme weekly status
+    lines:
+      - "Mike: The warehouse connector go-live moves to December 9."
+      - "Mike: Acme confirmed the sandbox credentials arrive on November 24."
+    facts:
+      - {subject: warehouse connector, predicate: go_live, value: December 9, modality: confirmation, line: 0,
+         quote: "warehouse connector go-live moves to December 9"}
+      - {subject: sandbox credentials, predicate: arrive, value: November 24, modality: confirmation, line: 1,
+         quote: "sandbox credentials arrive on November 24"}
+
+  - id: c-emily-private
+    owner: emily
+    kind: transcript
+    private: true
+    at: "2026-11-18"
+    title: Acme budget talk
+    lines:
+      - "Emily: Acme asked us to keep the audit budget at forty thousand dollars and not to repeat it."
+    facts:
+      - {subject: audit budget, predicate: capped_at, value: forty thousand dollars, modality: confirmation, line: 0,
+         quote: "audit budget at forty thousand dollars"}
+
+  - id: c-emily-both
+    owner: emily
+    kind: transcript
+    private: true
+    at: "2026-11-17"
+    title: Acme retention sync
+    lines:
+      - "Emily: The retention review is set for December 2."
+    facts:
+      - {subject: retention review, predicate: scheduled_for, value: December 2, modality: confirmation, line: 0,
+         quote: "retention review is set for December 2"}
+
+  - id: c-mike-2
+    owner: mike
+    kind: transcript
+    private: false
+    at: "2026-11-19"
+    title: Acme retention follow-up
+    lines:
+      - "Mike: We agreed that the retention review is set for December 2."
+    facts:
+      - {subject: retention review, predicate: scheduled_for, value: December 2, modality: confirmation, line: 0,
+         quote: "retention review is set for December 2"}
+
+  - id: c-emily-brief
+    owner: emily
+    kind: brief
+    private: false
+    at: "2026-11-20"
+    title: Globex pricing brief
+    lines:
+      - "Emily: Plan to raise the Globex rate card in January."
+    facts:
+      - {subject: globex rate card, predicate: change_planned, value: raise in January, modality: proposal, line: 0,
+         quote: "raise the Globex rate card in January"}
+
+  - id: c-mike-3
+    owner: mike
+    kind: transcript
+    private: false
+    at: "2026-11-20"
+    title: Globex export sync
+    lines:
+      - "Mike: The export fix is due on November 30, confirmed by the Globex lead."
+      - "Mike: The kickoff agenda is final."
+    facts:
+      - {subject: export fix, predicate: due, value: November 30, modality: confirmation, line: 0,
+         quote: "export fix is due on November 30"}
+      - {subject: kickoff agenda, predicate: status, value: final, modality: confirmation, line: 1,
+         quote: "kickoff agenda is final"}
+
+  - id: c-emily-2
+    owner: emily
+    kind: transcript
+    private: false
+    at: "2026-11-21"
+    title: Globex export follow-up
+    lines:
+      - "Emily: The Globex team proposes that the export fix is due on December 5."
+      - "Emily: The kickoff agenda is final."
+      - "Emily: The legal review needs two more signatures."
+    facts:
+      - {subject: export fix, predicate: due, value: December 5, modality: proposal, line: 0,
+         quote: "export fix is due on December 5"}
+      - {subject: kickoff agenda, predicate: status, value: final, modality: confirmation, line: 1,
+         quote: "kickoff agenda is final"}
+      - {subject: legal review, predicate: needs, value: two more signatures, modality: confirmation, line: 2,
+         quote: "legal review needs two more signatures"}
+
+  - id: c-emily-hide
+    owner: emily
+    kind: transcript
+    private: false
+    at: "2026-11-22"
+    title: Acme security review
+    lines:
+      - "Emily: The security checklist is signed off."
+      - "Emily: The penetration test needs a second tester."
+    facts:
+      - {subject: security checklist, predicate: status, value: signed off, modality: confirmation, line: 0,
+         quote: "security checklist is signed off"}
+      - {subject: penetration test, predicate: needs, value: a second tester, modality: confirmation, line: 1,
+         quote: "penetration test needs a second tester"}
+
+  - id: c-mike-4
+    owner: mike
+    kind: transcript
+    private: false
+    at: "2026-11-23"
+    title: Acme security follow-up
+    lines:
+      - "Mike: The security checklist is signed off."
+    facts:
+      - {subject: security checklist, predicate: status, value: signed off, modality: confirmation, line: 0,
+         quote: "security checklist is signed off"}
