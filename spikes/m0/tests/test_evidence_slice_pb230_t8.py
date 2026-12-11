@@ -369,7 +369,7 @@ def test_return_changes_are_skipped_not_applied(tmp_path):
     st = SL.load_slice(full_slice(1, [MIKE]), workdir=tmp_path)
     try:
         rep = SL.apply_changes(st, [{"kind": "call_public", "ref": "call-1"}, {"kind": "member_back", "ref": "u-mike"}])
-        assert rep == {"removed_runs": 0, "skipped": 2}
+        assert rep == {"removed_runs": 0, "skipped": 2, "unknown": 0}
         assert st.one("SELECT count(*) FROM snippet")[0] == 1
     finally:
         SL.wipe(st)
@@ -570,6 +570,141 @@ def test_what_the_file_could_not_take_stays_visible(tmp_path):
         assert SL.info(st)["report"] == {"dropped": 2, "unknown": 1}
         SL.apply_delta(st, [head(2, full=False), {"claim": {"subject": "e-nobody", "nkey": "k2"}}])
         assert SL.info(st)["report"] == {"dropped": 3, "unknown": 1}
+    finally:
+        SL.wipe(st)
+
+
+# ---------------------------------------------------------------- fix round 1: removal kinds in both spellings
+
+REMOVALS = [  # (short kind, change-feed kind, ref, text that must go, text that stays)
+    ("call", "call_private", "call-1", "rollout", "budget"),
+    ("call", "call_hidden", "call-1", "rollout", "budget"),
+    ("call", "call_deleted", "call-2", "budget", "rollout"),
+    ("object", "object_revoked", "o2", "budget", "rollout"),
+    ("owner", "member_left", "u-emily", "budget", "rollout"),
+    ("run", "run_superseded", "r1", "rollout", "budget"),
+    ("run", "run_deleted", "r2", "budget", "rollout"),
+]
+
+
+def _blob(st):
+    return json.dumps([list(map(list, st.q("SELECT * FROM {}".format(t)))) for t in
+                       ("snippet", "claim", "evidence", "entity", "alias", "alias_seen", "source", "slice_run",
+                        "slice_name", "slice_value")], default=str).lower()
+
+
+@pytest.mark.parametrize("path_kind", ["delta", "changes", "remove"])
+@pytest.mark.parametrize("spelling", ["short", "feed"])
+@pytest.mark.parametrize("short,feed,ref,gone,kept", REMOVALS)
+def test_a_removal_kind_works_in_both_spellings_on_every_path(tmp_path, path_kind, spelling, short, feed, ref, gone, kept):
+    SL = slice_mod()
+    kind = short if spelling == "short" else feed
+    st = SL.load_slice(full_slice(1, [MIKE, EMILY]), workdir=tmp_path)
+    try:
+        if path_kind == "delta":
+            rep = SL.apply_delta(st, [head(2, full=False), {"removed": {"kind": kind, "ref": ref}}])
+        elif path_kind == "changes":
+            rep = SL.apply_changes(st, [{"kind": kind, "ref": ref}])
+            assert rep["skipped"] == 0 and rep["unknown"] == 0
+        else:
+            rep = SL.remove(st, kind, ref)
+        assert rep["removed_runs"] == 1
+        assert gone not in _blob(st) and kept in _blob(st)
+        if st.fts:
+            assert st.q("SELECT rowid FROM snippet_fts WHERE snippet_fts MATCH ?", (gone,)) == []
+    finally:
+        SL.wipe(st)
+
+
+def test_a_register_ref_is_removed_in_both_spellings(tmp_path):
+    SL = slice_mod()
+    for kind in ("ref", "register_retired"):
+        lines = [head(1), {"entity": {"id": "e-pm", "type": "task", "name": "Launch plan", "origin": "register"}},
+                 {"name": {"entity_id": "e-pm", "alias_norm": "launch plan", "name": "Launch plan", "ref": "d40:item1@2",
+                           "said_at": "2026-11-01T00:00:00Z", "text": "Launch plan"}}]
+        st = SL.load_slice(lines, workdir=tmp_path)
+        try:
+            assert SL.apply_delta(st, [head(2, full=False), {"removed": {"kind": kind, "ref": "d40:item1@2"}}])["removed_runs"] == 1
+            assert st.one("SELECT count(*) FROM entity")[0] == 0
+        finally:
+            SL.wipe(st)
+
+
+@pytest.mark.parametrize("bad", [{"kind": "call_privat", "ref": "call-1"}, {"kind": "", "ref": "call-1"},
+                                 {"kind": "call_private"}, {"kind": "call_private", "ref": ""},
+                                 {"kind": "call_public", "ref": "call-1"}, "call-1", None])
+def test_an_unknown_removal_in_a_delta_writes_nothing(tmp_path, bad):
+    SL = slice_mod()
+    st = SL.load_slice(full_slice(1, [MIKE, EMILY]), workdir=tmp_path)
+    try:
+        before = dump(st)
+        # a valid removal and an addition come first: the bad line still rolls everything back
+        with pytest.raises(SL.SliceError):
+            SL.apply_delta(st, [head(2, full=False), {"removed": {"kind": "run_deleted", "ref": "r2"}}] + run_lines(*MIKE2)
+                           + [{"removed": bad}])
+        assert dump(st) == before and SL.info(st)["seq"] == 1
+    finally:
+        SL.wipe(st)
+
+
+def test_an_unknown_kind_in_the_change_feed_is_counted_apart_and_the_rest_applied(tmp_path):
+    SL = slice_mod()
+    st = SL.load_slice(full_slice(1, [MIKE, EMILY]), workdir=tmp_path)
+    try:
+        rep = SL.apply_changes(st, [{"kind": "call_privat", "ref": "call-2"}, {"kind": "call_private", "ref": "call-1"},
+                                    {"kind": "call_public", "ref": "call-2"}, {"kind": "member_left"}])
+        assert rep == {"removed_runs": 1, "skipped": 1, "unknown": 2}
+        assert "rollout" not in _blob(st) and "budget" in _blob(st)
+        assert SL.info(st)["report"]["unknown"] == 2
+    finally:
+        SL.wipe(st)
+
+
+def test_a_full_slice_with_an_odd_removal_line_still_loads(tmp_path):
+    SL = slice_mod()
+    st = SL.load_slice(full_slice(1, [MIKE]) + [{"removed": {"kind": "call_privat", "ref": "call-1"}}], workdir=tmp_path)
+    try:
+        assert st.one("SELECT count(*) FROM snippet")[0] == 1
+    finally:
+        SL.wipe(st)
+
+
+def test_remove_refuses_an_unknown_kind(tmp_path):
+    SL = slice_mod()
+    st = SL.load_slice(full_slice(1, [MIKE]), workdir=tmp_path)
+    try:
+        with pytest.raises(SL.SliceError):
+            SL.remove(st, "calls", "call-1")
+        assert st.one("SELECT count(*) FROM snippet")[0] == 1
+    finally:
+        SL.wipe(st)
+
+
+def test_a_register_row_delivered_again_replaces_its_carrier(tmp_path):
+    SL = slice_mod()
+    name = {"name": {"entity_id": "e-pm", "alias_norm": "launch plan", "name": "Launch plan", "ref": "d40:item1@2",
+                     "said_at": "2026-11-01T00:00:00Z", "text": "Launch plan"}}
+    ent = {"entity": {"id": "e-pm", "type": "task", "name": "Launch plan", "origin": "register"}}
+    st = SL.load_slice([head(1), ent, name], workdir=tmp_path)
+    try:
+        SL.apply_delta(st, [head(2, full=False), ent, name])
+        assert st.one("SELECT count(*) FROM slice_run")[0] == 1 and st.one("SELECT count(*) FROM snippet")[0] == 1
+    finally:
+        SL.wipe(st)
+
+
+def test_a_delta_older_than_the_slice_or_without_seq_is_refused(tmp_path):
+    SL = slice_mod()
+    st = SL.load_slice(full_slice(3, [MIKE, EMILY]), workdir=tmp_path)
+    try:
+        before = dump(st)
+        bad_seq = head(3, full=False)
+        bad_seq["header"]["seq"] = "x"
+        for h in (head(2, full=False), {"header": {"full": False}}, bad_seq):
+            with pytest.raises(SL.SliceError):
+                SL.apply_delta(st, [h, {"removed": {"kind": "run", "ref": "r1"}}])
+        assert dump(st) == before and SL.info(st)["seq"] == 3
+        SL.apply_delta(st, [head(3, full=False)])          # an empty delta at the same seq is fine
     finally:
         SL.wipe(st)
 

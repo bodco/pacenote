@@ -31,7 +31,9 @@ or dicts. Line 1 is the header; the rest may come in any order:
     {"merge":   {kind: same|split|reject, a, b, scope}}
     {"override": {target, target_key, field, value, at, via}}     the viewer's PM edits (PB-56 4.6) that search honors:
                                                                   reject and supersede; the file's pm_override table
-    {"removed": {kind: run|call|object|owner|ref, ref}}                                   (a delta only)
+    {"removed": {kind, ref}}   (a delta only) kind is a short kind (run|call|object|owner|ref) or a change-feed kind of
+                               PB-56 7.4 (call_private, member_left, run_superseded, ...); an unknown kind or an empty
+                               ref refuses the whole delta (SliceError), so a misspelled removal never leaves rows behind
 
 A name or evidence row that cites no snippet but carries `ref` (a register-derived row, PB-56 3.7) gets a carrier
 snippet of its own run `ref:<ref>` (text = the line's `text`, else the name or the quote), so `removed ref` removes
@@ -80,12 +82,22 @@ CALL_OBJECT_KINDS = ("transcript", "notes", "brief", "sheet", "link_sidecar")
 REMOVAL_KINDS = {"call_private": "call", "call_hidden": "call", "call_deleted": "call", "object_revoked": "object",
                  "member_left": "owner", "run_superseded": "run", "run_deleted": "run", "register_retired": "ref"}
 CHANGE_COLUMN = {"run": "run_id", "call": "call_id", "object": "object_id", "owner": "owner_id", "ref": "ref"}
+# change-feed kinds that are not removals (PB-56 graph_change): their rows arrive as a delta or a full slice (PB-56 7.3)
+NON_REMOVAL_KINDS = frozenset(("call_public", "call_unhidden", "object_restored", "member_back", "revision_closed",
+                               "client_list", "fold_version"))
 HEADER_META = ("seq", "full", "sel_hash", "fold_version", "rules_versions", "generated_at", "items", "truncated",
                "client_list", "members")
 
 
 class SliceError(Exception):
     """A slice or delta the loader refuses; nothing was written."""
+
+
+def removal_column(kind) -> Optional[str]:
+    """The slice_run column a removal kind matches, for the short kind (run, call, object, owner, ref) and for the
+    change-feed kind (call_private, member_left, ...); None for anything else."""
+    k = _s(kind)
+    return CHANGE_COLUMN.get(REMOVAL_KINDS.get(k, k))
 
 
 # ---------------------------------------------------------------- reading
@@ -131,6 +143,8 @@ def _split(lines: List[dict]):
     unknown = 0
     for ln in lines[1:]:
         (k, v), = ln.items()
+        if k == "removed" and not isinstance(v, dict):
+            raise SliceError("a removal line is an object with kind and ref")
         if k in ("snippet", "entity", "name", "claim", "edge", "evidence", "merge", "override", "removed") and isinstance(v, dict):
             by.setdefault(k, []).append(v)
         else:
@@ -142,7 +156,9 @@ def _split(lines: List[dict]):
 
 def load_slice(src, path=None, workdir=None) -> IF.EvidenceStore:
     """A full slice into a new temporary file of the G2 schema. `path` must not exist (or be empty); without it a file
-    is made in `workdir` (the workspace) or the system temp folder. A failed load removes the file."""
+    is made in `workdir`. The caller passes the call's workspace as `workdir` (PB-56 7.1, owner decision 19: the slice
+    file lives in the workspace and is wiped after the call); the system temp folder is only the fallback for tests and
+    tools. A failed load removes the file."""
     header, by, _unknown = _split(read_lines(src))
     if not header.get("full", True):
         raise SliceError("a delta needs a loaded slice: use apply_delta")
@@ -167,12 +183,18 @@ def load_slice(src, path=None, workdir=None) -> IF.EvidenceStore:
 
 def apply_delta(store: IF.EvidenceStore, src) -> dict:
     """A delta (header full false): its removals first, then its additions, in one local transaction. The old slice plus
-    the delta holds the same rows as a full slice at the new seq (PB-56 7.3)."""
+    the delta holds the same rows as a full slice at the new seq (PB-56 7.3). A delta without an integer seq, or older
+    than the loaded slice, is refused."""
     header, by, _unknown = _split(read_lines(src))
     if header.get("full", False):
         raise SliceError("a full slice is loaded into a new file: use load_slice")
     if store.meta("slice_seq", "") == "":
         raise SliceError("no slice is loaded in this file")
+    seq, held = header.get("seq"), store.meta_json("slice_seq", None)
+    if not isinstance(seq, int) or isinstance(seq, bool):
+        raise SliceError("a delta header carries its seq")
+    if isinstance(held, int) and seq < held:
+        raise SliceError("a delta older than the loaded slice")       # an equal seq (nothing changed) is fine
     return _apply(store, header, by, delta=True, unknown=_unknown)
 
 
@@ -216,11 +238,19 @@ def _apply(store, header: dict, by: Dict[str, List[dict]], delta: bool, unknown:
     rep = {"removed_runs": 0, "runs": 0, "snippets": 0, "entities": 0, "names": 0, "claims": 0, "edges": 0,
            "evidence": 0, "dropped": 0, "merges": 0}
     at = _s(header.get("generated_at")) or "1970-01-01T00:00:00Z"
+    # a removal the file cannot match (unknown kind, no ref) would leave rows a viewer may no longer see: refuse the
+    # whole delta before anything is written
+    for r in by.get("removed", []) if delta else []:         # a full slice goes into a new file: nothing to remove
+        if not removal_column(r.get("kind")) or not _s(r.get("ref")):
+            raise SliceError("a removal line names no known kind and ref")
+    # a run delivered again replaces its copy: the same run id is never held twice (a register carrier `ref:<ref>` too)
+    again = {_s(s.get("run_id")) for s in by.get("snippet", [])}
+    again |= {"ref:" + _s(r.get("ref")) for r in by.get("name", []) + by.get("evidence", [])
+              if r.get("ref") and not r.get("run_id")}
     with conn:
         for r in by.get("removed", []):
             rep["removed_runs"] += _remove(store, _s(r.get("kind")), _s(r.get("ref")))
-        # a run delivered again replaces its copy: the same run id is never held twice
-        for run in {_s(s.get("run_id")) for s in by.get("snippet", [])}:
+        for run in again:
             if run and conn.execute("SELECT 1 FROM slice_run WHERE run_id=?", (run,)).fetchone():
                 _remove(store, "run", run)
         runs = _snippets(store, by.get("snippet", []), by.get("name", []), by.get("evidence", []), at, rep)
@@ -425,7 +455,10 @@ def _evidence(store, rows: List[dict], runs: Dict[str, int], rep: dict) -> None:
 
 def remove(store: IF.EvidenceStore, kind: str, ref: str) -> dict:
     """Remove the rows of a call, object, run, owner or register ref from the file, in one transaction. A removal that
-    names nothing held is a no-op (PB-56 7.2)."""
+    names nothing held is a no-op (PB-56 7.2). `kind` is the short kind or the change-feed kind; any other is a
+    SliceError."""
+    if not removal_column(kind):
+        raise SliceError("unknown removal kind")
     with store.conn:
         n = _remove(store, kind, ref)
         _settle(store)
@@ -434,22 +467,31 @@ def remove(store: IF.EvidenceStore, kind: str, ref: str) -> dict:
 
 def apply_changes(store: IF.EvidenceStore, changes: Iterable[dict]) -> dict:
     """The removal feed (PB-56 7.4): {"kind": "call_private" | "call_hidden" | "call_deleted" | "object_revoked" |
-    "member_left" | "run_superseded" | "run_deleted" | "register_retired", "ref": id}. Return changes and the other kinds
-    are not removals and are counted as `skipped` (they arrive as a delta or a full slice, PB-56 7.3)."""
-    rep = {"removed_runs": 0, "skipped": 0}
+    "member_left" | "run_superseded" | "run_deleted" | "register_retired", "ref": id}; the short kinds (run, call,
+    object, owner, ref) are taken too. Return changes and the other known kinds (NON_REMOVAL_KINDS) are not removals and
+    are counted as `skipped` (they arrive as a delta or a full slice, PB-56 7.3). A kind the file does not know, or a
+    removal with no ref, is counted as `unknown`, kept in info()["report"], and never stops the other removals."""
+    rep = {"removed_runs": 0, "skipped": 0, "unknown": 0}
     with store.conn:
         for c in changes:
-            k = REMOVAL_KINDS.get(_s((c or {}).get("kind")))
-            if not k:
+            c = c if isinstance(c, dict) else {}
+            kind, ref = _s(c.get("kind")), _s(c.get("ref"))
+            if kind in NON_REMOVAL_KINDS:
                 rep["skipped"] += 1
-                continue
-            rep["removed_runs"] += _remove(store, k, _s(c.get("ref")))
+            elif not removal_column(kind) or not ref:
+                rep["unknown"] += 1
+            else:
+                rep["removed_runs"] += _remove(store, kind, ref)
         _settle(store)
+        if rep["unknown"]:
+            seen = store.meta_json("slice_report", None) or {}
+            store.set_meta("slice_report", json.dumps({"dropped": seen.get("dropped", 0),
+                                                       "unknown": seen.get("unknown", 0) + rep["unknown"]}))
     return rep
 
 
 def _remove(store, kind: str, ref: str) -> int:
-    col = CHANGE_COLUMN.get(kind)
+    col = removal_column(kind)
     if not col or not ref:
         return 0
     conn = store.conn
