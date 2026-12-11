@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Closing phrases invented on silence or noise ("Дякую за увагу!", "Thank you for watching", "До зустрічі") no longer land in the transcript.** They are matched as a phrase family in six languages and dropped when the line is short and quiet and Whisper says no speech or is unsure about a line with little speech; said in a normal voice they stay, and the recorder counts the dropped ones per call (PB-246).
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).
