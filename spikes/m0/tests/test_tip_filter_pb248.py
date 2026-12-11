@@ -1,8 +1,11 @@
 """PB-248 (owner 11.12): no repeats and nothing stale, project risks only, "❓" only for questions, project search
 only for work questions and never "No direct answer". Synthetic lines only (Mike, Emily, invented products)."""
+import importlib.util
 import json
 import sys
 from pathlib import Path
+
+import pytest
 
 from livetips_m0 import tip_filter, tip_replay, topic_gate
 
@@ -10,8 +13,17 @@ from test_codriver_0100 import _resp
 from test_engine import _feed, _meeting_engine, _out
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "recorder" / "src"))
-import transcriber  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def transcriber():
+    """The recorder module under its own name and without a sys.path change at collection time (round 2: the gate's
+    xdist workers must collect the same tests; the other recorder tests load it the same way)."""
+    spec = importlib.util.spec_from_file_location("lt_transcriber_pb248", ROOT / "recorder" / "src" / "transcriber.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["lt_transcriber_pb248"] = mod          # dataclasses look their module up while it loads
+    spec.loader.exec_module(mod)
+    return mod
 
 
 # criterion 3: risks
@@ -38,7 +50,7 @@ def test_risk_gate_one_per_topic_per_5_min_and_none_on_standups():
 
 
 # criterion 4: the "❓" marker (recorder) asks only
-def test_question_marker_only_for_questions():
+def test_question_marker_only_for_questions(transcriber):
     q = lambda s: transcriber.question_item(s, "10:00:00", "10:00:01", ["Mike"])
     assert q("Mike, what is the price for Stage 4?")
     assert q("When will the release go out?")
@@ -50,7 +62,7 @@ def test_question_marker_only_for_questions():
         assert q(s) is None, s
 
 
-def test_small_talk_lists_in_step():
+def test_small_talk_lists_in_step(transcriber):
     """The recorder keeps its own copy of the greeting list (it does not import the engine)."""
     assert transcriber.QCARD_SMALL_TALK.pattern == tip_filter.SMALL_TALK.pattern
 
