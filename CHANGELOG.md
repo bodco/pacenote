@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Usage analytics no longer stall behind one refused batch.** A batch the server refuses for good (403, 404, 405, 410, 422) no longer holds back the newer ones, and every send is written to logs/app.log (host, status, event count, never the content).
+
 ## 0.32.0 (2026-12-10)
 
 - **A Notion page that is not a database can be a destination.** The database pickers in Settings > Integrations >

@@ -5728,6 +5728,21 @@ func analyticsS4() {
     // clean: unknown event out; a bad parameter loses only itself; a screen event needs a known screen
     expect(A.clean("no_such_event", [:], scr: nil) == nil && A.clean("screen_view", ["from": "home"], scr: nil) == nil
            && A.clean("screen_view", [:], scr: "nowhere") == nil, "analytics: events dropped whole")
+    // PB-199: one batch the server answers with a permanent 4xx other than 400/413 must not hold back every newer batch
+    // (before the fix these were `.retry`: the loop stopped at the first one and waited up to an hour, for ever)
+    expect(A.outcome(status: 403) != .retry && A.outcome(status: 404) != .retry && A.outcome(status: 422) != .retry,
+           "PB-199: a permanent 4xx does not stop the queue")
+    expect(A.outcome(status: 0) == .retry && A.outcome(status: 401) == .retry && A.outcome(status: 429) == .retry
+           && A.outcome(status: 503) == .retry && A.outcome(status: 202) == .done && A.outcome(status: 400) == .drop,
+           "PB-199: offline, signed out, rate limit and 5xx still retry")
+    let nowB = Date(timeIntervalSince1970: 1_796_000_000)
+    let oldName = String(format: "%013.0f", nowB.addingTimeInterval(-15 * 86400).timeIntervalSince1970 * 1000) + "-x.json"
+    let newName = String(format: "%013.0f", nowB.addingTimeInterval(-13 * 86400).timeIntervalSince1970 * 1000) + "-x.json"
+    expect(A.stale(fileName: oldName, now: nowB) && !A.stale(fileName: newName, now: nowB) && !A.stale(fileName: "junk.json", now: nowB),
+           "PB-199: a skipped batch older than 14 days goes")
+    let sl = A.sendLine(route: "events", url: URL(string: "https://pacenote-volya-api.bodco.pm/v1/telemetry/events?token=SECRET")!, status: 422, events: 7)
+    expect(sl == "telemetry send: host=pacenote-volya-api.bodco.pm route=events status=422 events=7" && !sl.contains("SECRET"),
+           "PB-199: the send line has host, status and count, no path, query or token")
     let c = A.clean("call_ended", ["minutes": 30, "title": "Acme renewal", "tips": -1], scr: nil)
     expect(c?.p.count == 1 && c?.p["minutes"] as? Int == 30 && c?.dropped == 2, "analytics: no free text survives")
     // sessions: new at launch and after 30 minutes idle, seq from 1

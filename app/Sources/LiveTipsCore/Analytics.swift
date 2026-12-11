@@ -184,14 +184,27 @@ public enum Analytics {
         return SHA256.hash(data: Data(("pacenote-mac:v1:" + u).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// What an answer means for a batch in the queue.
-    public enum Outcome: Equatable { case done, retry, drop }
+    /// What an answer means for a batch in the queue. `skip` (PB-199): this batch is refused for good by a 4xx other than
+    /// 400/413 (403, 404, 405, 410, 422): it stays for a later app version, but the newer batches go on.
+    public enum Outcome: Equatable { case done, retry, drop, skip }
     public static func outcome(status: Int) -> Outcome {
         switch status {
         case 200, 202: return .done           // taken, or a duplicate of one taken
         case 400, 413: return .drop           // the server will never take it: do not loop on it
+        case 403, 404, 405, 410, 422: return .skip
         default: return .retry                // 0 (offline), 401 (signed out: goes again after sign-in), 429, 5xx
         }
+    }
+
+    /// PB-199: a skipped batch is kept at most 14 days (its file name starts with the seal time in ms).
+    public static func stale(fileName: String, now: Date) -> Bool {
+        guard let ms = Double(fileName.prefix(13)) else { return false }
+        return now.timeIntervalSince1970 - ms / 1000 > 14 * 86400
+    }
+
+    /// PB-199 (AC4): the app.log line for one send. Host only: never the path, a query, a token or the payload.
+    public static func sendLine(route: String, url: URL, status: Int, events: Int) -> String {
+        "telemetry send: host=\(url.host ?? "?") route=\(route) status=\(status) events=\(events)"
     }
 
     /// The wait before the next try after `failures` failed sends in a row: 1, 2, 4 ... minutes, at most 1 hour.
