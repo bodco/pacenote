@@ -459,10 +459,14 @@ class Pass:
         self.topic_rep: Optional[dict] = None     # S4: what the topics step did (detect, summaries)
 
     # ---- settings
+    def allowance_only(self) -> bool:
+        """The app's on-demand mode, and the SX3 backfill of the owner's own calls (PB-122 graph-T13, spec 5.5): both
+        stay under the one fixed daily allowance, shared with every project and AI, and no ceiling saved before."""
+        return self.set.get("mode") == "on_demand" or self.set.get("backfill") is True
     def ceilings(self) -> dict:
         kind = ceiling_kind(self.route)
         d = dict((self.rules.get("ceilings") or {}).get(kind) or {})
-        if self.set.get("mode") == "on_demand":
+        if self.allowance_only():
             # PB-158: the fixed daily allowance only; no ceiling a PM saved before (check_ceiling adds the share check)
             a = allowance(self.rules).get(kind)
             if a is not None:
@@ -529,7 +533,7 @@ class Pass:
         """Before every request: stop when this request, answering at the full cap, would cross the pass, the
         project-day or the all-projects-day cap; plan routes also stop above stop_above of the 5-hour window."""
         c = self.ceilings()
-        if self.set.get("mode") == "on_demand":
+        if self.allowance_only():
             # PB-158: one allowance for every project and every AI together: the shares of today's spend in each
             # unit (the ledger holds every request of this pass too) plus this request's share of its own unit
             a = allowance(self.rules).get(self.kind)
@@ -945,7 +949,8 @@ TYPICAL_OUT = 500           # output tokens per segment until the --extract cali
 CATALOG_TOKENS = 2000       # the catalog per segment assumed by section 9 until --extract measures it
 
 
-def estimate(store: S.Store, root: str, route: str, rules: Optional[dict] = None, settings: Optional[dict] = None) -> dict:
+def estimate(store: S.Store, root: str, route: str, rules: Optional[dict] = None, settings: Optional[dict] = None,
+             only: Optional[List[int]] = None) -> dict:
     """The pending segments and what extracting them costs on `route`, typical to cap, priced per request on the
     model that sends it: the real segment count of the pending revisions, cached segments free (section 8.2)."""
     rules = rules or X.load_rules()
@@ -960,6 +965,8 @@ def estimate(store: S.Store, root: str, route: str, rules: Optional[dict] = None
     segs = chars = fresh = 0
     docs = set()
     for r in pending_revisions(store, extractor=ex):
+        if only is not None and r["id"] not in only:       # graph-T13: the estimate of a named set (older calls)
+            continue
         for seg in SG.of_revision(store, r["id"]):
             if store.one("SELECT 1 FROM segment_cache WHERE seg_hash=? AND extractor=?", (seg["seg_hash"], ex)):
                 continue
