@@ -11,6 +11,9 @@ struct AccountSettingsPane: View {
     @State private var confirmDelete = false
     @State private var confirmDeleteAgain = false
     @State private var confirmEverywhere = false
+    @State private var confirmKeysReset = false     // PB-189: remove every Pacenote key from this Mac's Keychain
+    @State private var keysResetNote = ""
+    @State private var showKeysResult = false
     @State private var exporting = false          // 0.12.1 (B8): Export server data
     @State private var exportNote = ""
     @State private var twoFactorLatched = false   // PB-12: the section stays where it came up while the pane is open
@@ -34,6 +37,20 @@ struct AccountSettingsPane: View {
             Button(L("account.delete.final"), role: .destructive) { Task { await acct.deleteServerData() } }
             Button(L("common.cancel"), role: .cancel) {}
         } message: { Text(L("account.delete.m2")) }
+        .alert(L("keys.reset.q"), isPresented: $confirmKeysReset) {
+            Button(L("keys.reset.button"), role: .destructive) {
+                Task {
+                    let names = await acct.removeAllKeys()
+                    let list = names.map { L("keys.name." + $0) }.joined(separator: ", ")
+                    keysResetNote = names.isEmpty ? L("keys.reset.none") : L("keys.reset.done", ["keys": list])
+                    showKeysResult = true
+                }
+            }
+            Button(L("common.cancel"), role: .cancel) {}
+        } message: { Text(L("keys.reset.m")) }
+        .alert(L("keys.reset.head"), isPresented: $showKeysResult) {
+            Button(L("common.ok"), role: .cancel) {}
+        } message: { Text(keysResetNote) }
         .alert(L("account.everywhere.q"), isPresented: $confirmEverywhere) {
             Button(L("account.signOutEverywhere"), role: .destructive) { Task { await acct.signOut(everywhere: true) } }
             Button(L("common.cancel"), role: .cancel) {}
@@ -119,6 +136,15 @@ struct AccountSettingsPane: View {
                 Button(L("account.refresh")) { Task { await acct.refreshInfo() } }.buttonStyle(.pnTertiary).disabled(acct.busy)
             }
         } header: { Text(L("account.devices.head")).settingsAnchor("acc.devices") }
+
+        Section {
+            HStack(alignment: .top) {
+                Text(L("keys.reset.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(L("keys.reset.button"), role: .destructive) { confirmKeysReset = true }.buttonStyle(.pnSecondary).disabled(acct.busy)
+            }
+            if !keysResetNote.isEmpty { Text(keysResetNote).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
+        } header: { Text(L("keys.reset.head")) }
 
         Section {
             HStack(alignment: .top) {

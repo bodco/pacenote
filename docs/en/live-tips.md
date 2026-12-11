@@ -3845,6 +3845,14 @@ to Pacenote server on (below). Audio and transcripts stay on your Mac.
   live tips.
   The server is in the EU; see [PRIVACY](../../PRIVACY.md).
 
+- **Keys belong to the account.** The Notion, HubSpot and AI keys you add are kept in this Mac's Keychain for the
+  Pacenote account that was signed in. Signing out keeps them for that account only. If a different account signs in
+  on a Mac that holds another account's keys, Pacenote asks "Keys from another Pacenote account were found on this
+  Mac": **Start clean** (the default) leaves the new account without keys, **Use them** copies the service keys over.
+  The other account's keys stay where they are. A person with one account sees no question and no new Keychain
+  prompt. **Remove all Pacenote keys** in Settings > Account signs you out and removes the keys of every
+  account from the Keychain, and says which ones were removed.
+
 ### 14.1z4 Google Drive: the folder and the transcript (0.11.0, beta)
 
 Settings > Call recording > Google Drive.

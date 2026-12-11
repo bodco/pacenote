@@ -546,6 +546,44 @@ func keychain088() {
     expect(SecretStore.combinedAccount == "pacenote_secrets", "account name")
 }
 
+/// PB-189: keys per Pacenote account. Mike and Emily share one Mac.
+func keyScopePB189() {
+    let legacy = KeyScope.legacyItem
+    // upgrade, one account: the old item is Mike's, no question, the item name does not change (no new Keychain prompt)
+    let up = KeyScope.signIn(account: "mike-id", state: KeyScope.State(), holders: ["mike-id"])
+    expect(up.foreign == nil && up.state.legacyOwner == "mike-id" && up.state.active == "mike-id", "PB-189: the first account owns the old item")
+    expect(KeyScope.activeItem(up.state) == legacy && up.state.scoped.isEmpty, "PB-189: migration keeps the old item, nothing is moved")
+    expect(KeyScope.activeItem(KeyScope.State()) == legacy, "PB-189: no account known yet reads the old item")
+    // Mike signs out and in again: still no question
+    let again = KeyScope.signIn(account: "mike-id", state: up.state, holders: ["mike-id"])
+    expect(again.foreign == nil && again.state == up.state, "PB-189: the same account signs in again, no question")
+    // sign-in path 1: Emily on Mike's Mac with Mike's keys: the question, her own item is a different one
+    let em = KeyScope.signIn(account: "Emily-ID", state: up.state, holders: ["mike-id"])
+    expect(em.foreign == "mike-id", "PB-189: Mike's keys are found when Emily signs in")
+    expect(KeyScope.activeItem(em.state) == legacy + ".emily-id" && em.state.scoped == ["Emily-ID"], "PB-189: Emily gets her own item")
+    expect(KeyScope.item(for: "mike-id", em.state) == legacy, "PB-189: Mike's item is untouched")
+    // sign-in path 2: Emily has her own keys already: no question
+    let emOwn = KeyScope.signIn(account: "Emily-ID", state: up.state, holders: ["Emily-ID", "mike-id"])
+    expect(emOwn.foreign == nil, "PB-189: an account with keys of its own is not asked")
+    // no keys anywhere: no question
+    expect(KeyScope.signIn(account: "Emily-ID", state: up.state, holders: []).foreign == nil, "PB-189: no keys on the Mac, no question")
+    // Mike signs back in after Emily: his item again; Emily's stays
+    let back = KeyScope.signIn(account: "mike-id", state: em.state, holders: ["Emily-ID", "mike-id"])
+    expect(back.foreign == nil && KeyScope.activeItem(back.state) == legacy && back.state.scoped == ["Emily-ID"], "PB-189: sign-out keeps keys for that account only")
+    expect(KeyScope.candidates(back.state) == ["mike-id", "Emily-ID"], "PB-189: the last account is looked at first")
+    // "Use them" copies service keys only, never the session or the sign-in lock
+    let all = ["notion_token": "n", "hubspot_service_key": "h", "claude_api_key": "c", "pacenote_session": "s", "signin_lock": "1", "series_salt": "x", "google_accounts": "g", "openai_api_key": ""]
+    expect(KeyScope.copy(all) == ["notion_token": "n", "hubspot_service_key": "h", "claude_api_key": "c"], "PB-189: Use them copies the service keys only")
+    // an account id cannot break the item name
+    expect(KeyScope.item(for: "../x y", em.state) == legacy + ".xy", "PB-189: the id is cleaned in the item name")
+    // full reset: every item, and the names (never values) that were there
+    expect(KeyScope.allItems(em.state) == [legacy, legacy + ".emily-id"], "PB-189: reset covers the old item and each account's item")
+    expect(KeyScope.resetNames(["notion_token", "pacenote_session", "hubspot_service_key", "google_accounts"]) == ["notion_token", "hubspot_service_key", "google_accounts"], "PB-189: reset says which keys")
+    // the scope state is plain JSON of ids
+    let enc = (try? JSONEncoder().encode(em.state)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    expect(enc.contains("Emily-ID") && (try? JSONDecoder().decode(KeyScope.State.self, from: Data(enc.utf8))) == em.state, "PB-189: state round trip")
+}
+
 /// 0.8.8 (rules/decisions.yaml): the 0.8.6 tasks switch keeps its value, new switches are off, the workspace value.
 func decisions088() {
     func cfg(_ json: String) -> AppConfig? { try? JSONDecoder().decode(AppConfig.self, from: Data(json.utf8)) }
@@ -2175,6 +2213,7 @@ func google091() {
 }
 
 keychain088()
+keyScopePB189()
 google091()
 settings087()
 await part2_087()
