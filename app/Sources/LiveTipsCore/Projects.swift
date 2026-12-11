@@ -60,6 +60,14 @@ public struct Project: Codable, Equatable {
     /// (EvidenceUID.mint). A rename or a folder change in the app keeps it. nil until minted, and then not written at all,
     /// so projects.json does not change while the flag is off. Stored as `evidence_uid`.
     public var evidenceUid: String? = nil
+    /// PB-122 SX3 (1A.2): where the project is kept, as stored. nil = M1 (This Mac only) and not written at all, so
+    /// projects.json does not change for a project that stays in M1 (as `evidenceUid`). Stored as `storage_mode`.
+    public fileprivate(set) var storageModeValue: StorageMode? = nil
+    /// The mode of the project; a missing or unknown stored value is M1.
+    public var storageMode: StorageMode {
+        get { storageModeValue ?? .local }
+        set { storageModeValue = newValue == .local ? nil : newValue }
+    }
     public var linkedToOrgProject: Bool { !orgProjectID.isEmpty && !orgProjectOrg.isEmpty }
     /// Where the project's new calls go: its organization project's organization, else the one it was moved to, else
     /// "" (where new calls go, Settings > Account).
@@ -72,6 +80,7 @@ public struct Project: Codable, Equatable {
              apiAllowed, serverSync, index, notionValue, salesEnabled, salesMethod, crmCompanyId, crmCompanyName,
              orgProjectID, orgProjectOrg, orgProjectName, privateByDefault, orgID, about, client, goal, glossary, links, sample
         case evidenceUid = "evidence_uid"
+        case storageModeValue = "storage_mode"
     }
 
     /// 0.8.7: every field but the name is optional in the file, so new fields never drop a saved project.
@@ -108,6 +117,9 @@ public struct Project: Codable, Equatable {
         links = (try? c.decode([String].self, forKey: .links)) ?? []
         sample = (try? c.decode(Bool.self, forKey: .sample)) ?? false
         evidenceUid = (try? c.decode(String.self, forKey: .evidenceUid)).flatMap { $0.isEmpty ? nil : $0 }
+        // an unknown name, a wrong type or an explicit "local" all read as M1 (nil)
+        let mode = StorageMode.parse(try? c.decode(String.self, forKey: .storageModeValue))
+        storageModeValue = mode == .local ? nil : mode
     }
 }
 
@@ -214,6 +226,7 @@ public struct ProjectRegistry: Codable, Equatable {
             if !key.isEmpty, let i = out.firstIndex(where: { Self.norm($0.root) == key }) {
                 var keep = out[i].config.isEmpty && !p.config.isEmpty ? p : out[i]
                 if keep.evidenceUid == nil { keep.evidenceUid = out[i].evidenceUid ?? p.evidenceUid }   // PB-52 S5: one folder, one store
+                if keep.storageModeValue == nil { keep.storageModeValue = out[i].storageModeValue ?? p.storageModeValue }   // PB-122: the folder keeps its mode
                 if out[i].status != "archived" || p.status != "archived" { keep.status = "active" }
                 keep.root = key
                 out[i] = keep
@@ -384,6 +397,7 @@ public struct ProjectRegistry: Codable, Equatable {
                 p.notionValue = old.notionValue; p.salesEnabled = old.salesEnabled; p.salesMethod = old.salesMethod
                 p.crmCompanyId = old.crmCompanyId; p.crmCompanyName = old.crmCompanyName
                 if p.evidenceUid == nil { p.evidenceUid = old.evidenceUid }      // PB-52 S5: matched by slug, same store
+                p.storageModeValue = old.storageModeValue                        // PB-122: a re-import never resets the mode (set in the app)
                 if !old.workspace.isEmpty { p.workspace = old.workspace }
                 if p.root.isEmpty { p.root = old.root }
                 projects[i] = p

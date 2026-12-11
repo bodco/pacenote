@@ -2762,6 +2762,12 @@ func meetingLaunch096() {
     expect(CallSync.json(["b": 1, "a": 2]) == Data("{\"a\":2,\"b\":1}".utf8), "sync: stable json")
     expect(CallSync.outcome(status: 201) == .ok && CallSync.outcome(status: 410) == .deletedElsewhere, "sync: outcome ok/gone")
     expect(CallSync.outcome(status: 503) == .retryLater("HTTP 503") && CallSync.outcome(status: 403, problem: "plan") == .stop("plan"), "sync: outcome retry/stop")
+    // PB-122 (SX3, 8.4): a 426 is "Update Pacenote", not "HTTP 426", and it stops (never retries)
+    expect(CallSync.outcome(status: 426) == .stop("Update Pacenote") && CallSync.outcome(status: 426, problem: "HTTP 426") == .stop("Update Pacenote")
+           && CallSync.outcome(status: 426, problem: "Оновіть Pacenote") == .stop("Оновіть Pacenote"), "PB-122: 426 maps to the update message and stops")
+    expect(PacenoteServer.problem(Data(), status: 426) == "Update Pacenote" && PacenoteServer.problem(Data(), status: 500) == "HTTP 500"
+           && PacenoteServer.problem(PacenoteServer.updateRequiredBody(text: "Оновіть Pacenote"), status: 426) == "Оновіть Pacenote",
+           "PB-122: problem() for 426 is the update text, other codes unchanged")
     let sd = try! JSONDecoder().decode(CallSync.State.self, from: Data("{\"callID\":\"x\"}".utf8))
     expect(sd.callID == "x" && !sd.skip && sd.hashes.isEmpty, "sync: old state decodes")
     let pj = try! JSONDecoder().decode(Project.self, from: Data("{\"name\":\"Orbit\"}".utf8))
@@ -9577,5 +9583,6 @@ setupWordsPB207()
 helperProbePB216()
 helperProbeQAPB216()
 prepFailurePB192()
+await sx3Checks()   // PB-122 (SX3): the runner of SX3Checks.swift and SX3Checks/*.swift
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
