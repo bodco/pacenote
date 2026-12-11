@@ -19,7 +19,7 @@ struct SystemCheckView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if !r.allOK { Button(L("diag.copy")) { Diagnostics.copyText() }.buttonStyle(.pnTertiary) }
+                if !r.allOK { CopyDiagnosticsButton() }
             } else {
                 Text(L("sys.check.running")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }

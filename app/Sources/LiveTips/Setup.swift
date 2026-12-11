@@ -561,6 +561,7 @@ struct SetupView: View {
                 .disabled(model.busy || model.allRequiredOK)
                 Button(L("about.components.check")) { Task { await model.checkAll() } }.buttonStyle(.pnTertiary).foregroundStyle(PN.C.text3)
                     .disabled(model.busy)
+                if !model.failureShown { CopyDiagnosticsButton() }     // PB-243: a failed part shows its own, next to Retry
             }
         }
         .padding(.horizontal, 28).padding(.vertical, 22)
@@ -618,7 +619,10 @@ struct SetupLoader: View {
                             .lineLimit(compact ? 1 : 3).fixedSize(horizontal: false, vertical: !compact)
                     }
                 }
-                Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+                HStack(alignment: .top, spacing: 8) {     // PB-243: Copy diagnostics next to Retry
+                    Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+                    CopyDiagnosticsButton()
+                }
             } else if showButton && !model.busy && model.checked && !model.allRequiredOK {
                 Button(L("setup.installAll")) { Task { await model.installMissing() } }.buttonStyle(.pnPrimary)
             }
@@ -660,6 +664,8 @@ struct PythonInstallHint: View {
 }
 
 extension SetupModel {
+    /// PB-243: SetupLoader is drawing failed parts with their own Copy diagnostics, so the screen adds no second one.
+    var failureShown: Bool { !busy && steps.contains { $0.state == .failed } }
     var pythonMissing: Bool { steps.first { $0.id == "python" }.map { $0.state == .missing || $0.state == .failed } ?? false }
 }
 

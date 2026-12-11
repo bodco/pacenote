@@ -82,6 +82,7 @@ struct SettingsComponentsPane: View {
                 HStack {
                     Button(L("about.components.check")) { Task { await setup.checkAll(); await oc.measureAll() } }.buttonStyle(.pnTertiary).disabled(setup.busy)
                     Button(L("cmp.repair")) { SetupWindow.show() }.buttonStyle(.pnTertiary)
+                    CopyDiagnosticsButton()     // PB-243: always here; a failed part also shows its own, next to Retry
                 }
             } header: { Text(L("cmp.required")).settingsAnchor("comp.required") } footer: {
                 Text(L("cmp.required.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
