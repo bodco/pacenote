@@ -195,9 +195,12 @@ def canonical_bytes(obj: Any) -> bytes:
 
 def split_speakers_bytes(raw: bytes) -> Tuple[bytes, Residue]:
     """The file as bytes in, the bytes to upload and the residue out. Raises ValueError for anything that is not a JSON
-    object: a file that cannot be parsed is never uploaded as it is, it might hold vectors."""
+    object: a file that cannot be parsed is never uploaded as it is, it might hold vectors. NaN and Infinity are refused
+    too: the residue could not be saved (canonical_bytes), so the file stays out of the archive instead."""
+    def _no_constant(name: str) -> Any:
+        raise ValueError("speakers file holds %s" % name)
     try:
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(raw.decode("utf-8"), parse_constant=_no_constant)
     except (UnicodeDecodeError, ValueError, RecursionError) as e:
         raise ValueError("speakers file is not valid JSON: %s" % type(e).__name__)
     upload, residue = split_speakers(data)

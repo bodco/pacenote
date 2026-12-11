@@ -16,6 +16,7 @@ from livetips_m0.sx3 import classify as C
 from livetips_m0.sx3 import speakers as S
 
 CALL = "2026-11-18-1512-pacenote-sync"
+PREP = "2026-11-18-1515-pacenote-sync"          # a preparation stamped after the call start (spec 2.4: Verbatim lives here)
 FOLDER = "2026-11-18-pacenote-sync"
 CALL_REL = f"live/{FOLDER}"
 
@@ -53,7 +54,9 @@ RESEARCH = "Pricing page of Example Corp.\nContact: " + EMAIL + "\n"
 
 def make_project(root: Path, order=1, mtime=1_700_000_000) -> Path:
     files = {
-        f"{CALL_REL}/{CALL}.md": VERBATIM.encode("utf-8"),
+        f"{CALL_REL}/{CALL}.md": b"# Transcript\n",
+        f"{CALL_REL}/prep-{PREP}.sheet.md": ("# Meeting Sheet\n\n" + VERBATIM).encode("utf-8"),
+        f"{CALL_REL}/.work/prep-{PREP}.sheet.json": json.dumps({"verbatim": VERBATIM, "id": "s1"}).encode("utf-8"),
         f"{CALL_REL}/{CALL}.notes.md": b"# Notes\n",
         f"{CALL_REL}/.work/{CALL}.speakers.json": json.dumps(speakers_doc()).encode("utf-8"),
         f"{CALL_REL}/.work/{CALL}.app.speakers.json": json.dumps(app_speakers_doc()).encode("utf-8"),
@@ -99,7 +102,8 @@ def test_acceptance_unpacked_plaintext_has_no_vectors_and_is_byte_identical_twic
     assert f"{CALL}.voices.json" not in entries and not any(n.endswith(".voices.json") for n in entries)
     assert f"{CALL}.brand-new.json" not in entries and "my-notes.txt" not in entries     # unclassified is `own`
     assert sorted(entries) == list(entries) == sorted(
-        [f"{CALL}.app.speakers.json", f"{CALL}.app.tips.jsonl", f"{CALL}.sheet.sources.json", f"{CALL}.speakers.json"])
+        [f"{CALL}.app.speakers.json", f"{CALL}.app.tips.jsonl", f"{CALL}.sheet.sources.json", f"{CALL}.speakers.json",
+         f"prep-{PREP}.sheet.json"])
     for name in (f"{CALL}.speakers.json", f"{CALL}.app.speakers.json"):
         doc = json.loads(entries[name])
         assert all_lists_of_numbers(doc) == []
@@ -126,18 +130,26 @@ def test_the_suffix_test_fails_on_an_unclassified_suffix():
 
 def test_verbatim_pasted_text_researched_page_and_email_are_present_and_byte_equal(tmp_path):
     root = make_project(tmp_path)
-    objs = {o.rel: o for o in A.upload_objects(root, CALL_REL)}
-    assert objs[f"{CALL_REL}/{CALL}.md"].data == VERBATIM.encode("utf-8")
+    up = A.upload_objects(root, CALL_REL)
+    objs = {o.rel: o for o in up.objects}
     assert objs[f"{CALL_REL}/{CALL}.md"].kind == "transcript"
+    sheet = objs[f"{CALL_REL}/prep-{PREP}.sheet.md"]                 # the Meeting Sheet with its Verbatim block, uncut
+    assert sheet.kind == "sheet_md" and sheet.data == (root / CALL_REL / f"prep-{PREP}.sheet.md").read_bytes()
+    assert VERBATIM.encode("utf-8") in sheet.data
     web = objs[f"{CALL_REL}/.work/web/example.com/example-com-pricing.txt"]
     assert web.kind == "web_pages" and web.data == RESEARCH.encode("utf-8")
-    archive = objs[f"{CALL_REL}/{A.ARCHIVE_NAME}"]
+    archive = objs[A.archive_rel(CALL_REL, CALL)]
     assert archive.kind == "work_archive"
+    inner_sheet = A.unpack(archive.data)[f"prep-{PREP}.sheet.json"]
+    assert inner_sheet == (root / CALL_REL / ".work" / f"prep-{PREP}.sheet.json").read_bytes()
+    assert json.loads(inner_sheet)["verbatim"] == VERBATIM
     inner = A.unpack(archive.data)[f"{CALL}.sheet.sources.json"]
     assert inner == (root / CALL_REL / ".work" / f"{CALL}.sheet.sources.json").read_bytes()
     assert PASTED in json.loads(inner)["pasted"] and EMAIL.encode() in inner
     assert not any(o.rel.endswith(".voices.json") or o.rel.endswith("my-notes.txt") for o in objs.values())
     assert objs[f"{CALL_REL}/{CALL}.md"].stripped is False and archive.stripped is True
+    assert set(up.archive.residue) == {f"{CALL}.speakers.json", f"{CALL}.app.speakers.json"} and up.archive.skipped == ()
+    assert up.unassigned == ()
 
 
 # ------------------------------------------------------------------ the split
@@ -355,21 +367,126 @@ def test_speakers_module_has_no_unsafe_imports():
 
 # ------------------------------------------------------------------ review round additions
 
-def test_two_calls_of_one_folder_keep_their_own_residue(tmp_path):
-    root = make_project(tmp_path)
-    other = "2026-11-18-1830-pacenote-sync"                      # a second call the same day and slug
+OTHER = "2026-11-18-1830-pacenote-sync"         # a second call the same day with the same title: the same folder
+OTHER_PREP = "2026-11-18-1800-pacenote-sync"
+
+
+def add_second_call(root: Path) -> dict:
     doc2 = {"clusters": {"S0": {"name": "Emily", "centroid": [9.5, 9.25]}}, "lib_added": {"Emily": [[9.5]]}}
-    (root / CALL_REL / ".work" / f"{other}.speakers.json").write_bytes(json.dumps(doc2).encode("utf-8"))
+    files = {
+        f"{CALL_REL}/{OTHER}.md": b"# Second transcript\n",
+        f"{CALL_REL}/{OTHER}.notes.md": b"# Second notes\n",
+        f"{CALL_REL}/prep-{OTHER_PREP}.sheet.md": b"# Second sheet\n",
+        f"{CALL_REL}/.work/prep-{OTHER_PREP}.sheet.json": b'{"id": "s2"}',
+        f"{CALL_REL}/.work/{OTHER}.speakers.json": json.dumps(doc2).encode("utf-8"),
+        f"{CALL_REL}/.work/{OTHER}.tips.jsonl": b'{"tip": "second"}\n',
+    }
+    for rel, data in files.items():
+        (root / rel).write_bytes(data)
+    return doc2
+
+
+def test_two_calls_of_one_folder_get_two_archives_without_each_others_files(tmp_path):
+    root = make_project(tmp_path)
+    doc2 = add_second_call(root)
+    assert A.calls(root, CALL_REL) == (CALL, OTHER)
+    with pytest.raises(ValueError):
+        A.build_work_archive(root, CALL_REL)                         # the folder is not one call: name it
+    a = A.build_work_archive(root, CALL_REL, CALL)
+    b = A.build_work_archive(root, CALL_REL, OTHER)
+    ea, eb = A.unpack(a.data), A.unpack(b.data)
+    assert not any(OTHER in n or OTHER_PREP in n for n in ea)
+    assert not any(CALL in n or PREP in n for n in eb)
+    assert f"prep-{PREP}.sheet.json" in ea and f"prep-{OTHER_PREP}.sheet.json" in eb   # each preparation with its call
+    assert set(eb) == {f"{OTHER}.speakers.json", f"{OTHER}.tips.jsonl", f"prep-{OTHER_PREP}.sheet.json"}
+    assert set(a.residue) == {f"{CALL}.speakers.json", f"{CALL}.app.speakers.json"}
+    assert set(b.residue) == {f"{OTHER}.speakers.json"}
+    assert S.merge_back(json.loads(eb[f"{OTHER}.speakers.json"]), b.residue[f"{OTHER}.speakers.json"]) == doc2
+    # a partition: every upload file of the folder is in exactly one archive
+    every = {n for n in os.listdir(root / CALL_REL / ".work")
+             if C.classify(f"{CALL_REL}/.work/{n}").sidecar_class == C.CLASS_UPLOAD}
+    assert set(ea) | set(eb) == every and not set(ea) & set(eb)
+    assert {c: r.data for c, r in A.build_folder_archives(root, CALL_REL).items()} == {CALL: a.data, OTHER: b.data}
+    # the objects of each call, and two archive paths
+    ua, ub = A.upload_objects(root, CALL_REL, CALL), A.upload_objects(root, CALL_REL, OTHER)
+    ra, rb = {o.rel for o in ua.objects}, {o.rel for o in ub.objects}
+    assert not ra & rb
+    assert A.archive_rel(CALL_REL, CALL) in ra and A.archive_rel(CALL_REL, OTHER) in rb
+    assert f"{CALL_REL}/prep-{OTHER_PREP}.sheet.md" in rb and f"{CALL_REL}/{OTHER}.notes.md" in rb
+    assert f"{CALL_REL}/prep-{PREP}.sheet.md" in ra
+    assert not any(OTHER in r or OTHER_PREP in r for r in ra)
+    # researched pages name no call: in a folder of two calls they go to neither, and the caller is told
+    page = f"{CALL_REL}/.work/web/example.com/example-com-pricing.txt"
+    assert page not in ra | rb and ua.unassigned == ub.unassigned == (page,)
+
+
+@pytest.mark.parametrize("preps,calls_,want", [
+    (["1515"], ["1512"], {"1515": "1512"}),                    # stamped after the start
+    (["1700"], ["1512", "1830"], {"1700": "1830"}),             # nearer to the later call
+    (["1520"], ["1512", "1830"], {"1520": "1512"}),
+    (["1651"], ["1512", "1830"], {"1651": "1830"}),             # exactly between (99 min each way): the later call
+    (["0900", "1000"], [], {"0900": "prep", "1000": "prep"}),  # preparations only: each is its own unit
+])
+def test_a_preparation_goes_to_the_nearest_call(tmp_path, preps, calls_, want):
+    work = tmp_path / CALL_REL / ".work"
+    work.mkdir(parents=True)
+
+    def stem(t):
+        return f"2026-11-18-{t}-pacenote-sync"
+    for t in calls_:
+        (work / f"{stem(t)}.tips.jsonl").write_bytes(b"{}\n")
+    for t in preps:
+        (work / f"prep-{stem(t)}.sheet.json").write_bytes(b"{}")
+    found = A.calls(tmp_path, CALL_REL)
+    for p, c in want.items():
+        unit = f"prep-{stem(p)}" if c == "prep" else stem(c)
+        assert unit in found
+        assert f"prep-{stem(p)}.sheet.json" in A.unpack(A.build_work_archive(tmp_path, CALL_REL, unit).data)
+    assert len(found) == (len(calls_) or len(preps))
+
+
+def test_a_call_known_only_by_its_transcript_still_owns_its_preparation(tmp_path):
+    d = tmp_path / CALL_REL
+    (d / ".work").mkdir(parents=True)
+    (d / f"{CALL}.md").write_bytes(b"# Transcript\n")                   # no sidecar of the call in .work yet
+    (d / f"prep-{PREP}.sheet.md").write_bytes(VERBATIM.encode("utf-8"))
+    (d / ".work" / f"prep-{PREP}.sheet.json").write_bytes(b'{"id": "s1"}')
+    assert A.calls(tmp_path, CALL_REL) == (CALL,)
+    assert set(A.unpack(A.build_work_archive(tmp_path, CALL_REL).data)) == {f"prep-{PREP}.sheet.json"}
+    # a second call known only by its transcript: the 1800 preparation's sheet and its sidecar go to it together
+    (d / f"{OTHER}.md").write_bytes(b"# Second\n")
+    (d / f"prep-{OTHER_PREP}.sheet.md").write_bytes(b"# Second sheet\n")
+    (d / ".work" / f"prep-{OTHER_PREP}.sheet.json").write_bytes(b'{"id": "s2"}')
+    ub = {o.rel for o in A.upload_objects(tmp_path, CALL_REL, OTHER).objects}
+    assert f"{CALL_REL}/prep-{OTHER_PREP}.sheet.md" in ub
+    assert set(A.unpack(A.build_work_archive(tmp_path, CALL_REL, OTHER).data)) == {f"prep-{OTHER_PREP}.sheet.json"}
+
+
+def test_an_unknown_call_is_an_error_not_an_empty_archive(tmp_path):
+    root = make_project(tmp_path)
+    for bad in (OTHER, f"prep-{PREP}"):
+        with pytest.raises(ValueError):
+            A.build_work_archive(root, CALL_REL, bad)
+        with pytest.raises(ValueError):
+            A.upload_objects(root, CALL_REL, bad)
+
+
+def test_nan_in_a_speakers_file_keeps_it_out_instead_of_failing_the_store(tmp_path):
+    with pytest.raises(ValueError):
+        S.split_speakers_bytes(b'{"rev": 1, "clusters": {"S0": {"centroid": [NaN, Infinity]}}}')
+    root = make_project(tmp_path)
+    (root / CALL_REL / ".work" / f"{CALL}.speakers.json").write_bytes(b'{"rev": NaN}')
     r = A.build_work_archive(root, CALL_REL)
-    assert {f"{CALL}.speakers.json", f"{other}.speakers.json"} <= set(r.residue)
-    up1 = json.loads(A.unpack(r.data)[f"{CALL}.speakers.json"])
-    up2 = json.loads(A.unpack(r.data)[f"{other}.speakers.json"])
-    assert S.merge_back(up1, r.residue[f"{CALL}.speakers.json"]) == speakers_doc()
-    assert S.merge_back(up2, r.residue[f"{other}.speakers.json"]) == doc2
-    store = tmp_path / "voices"
-    S.save_residue(store, "call-a", {f"{CALL}.speakers.json": r.residue[f"{CALL}.speakers.json"]})
-    S.save_residue(store, "call-b", {f"{other}.speakers.json": r.residue[f"{other}.speakers.json"]})
-    assert set(S.load_residue(store, "call-a")) == {f"{CALL}.speakers.json"}
+    assert f"{CALL}.speakers.json" not in A.unpack(r.data) and f"{CALL}.speakers.json" not in r.residue
+    assert any(n == f"{CALL}.speakers.json" for n, _ in r.skipped)
+    S.save_residue(tmp_path / "voices", "c1", r.residue)            # what is left saves without error
+
+
+def test_stripped_only_when_bytes_differ(tmp_path):
+    work = tmp_path / CALL_REL / ".work"
+    work.mkdir(parents=True)
+    (work / f"{CALL}.speakers.json").write_bytes(S.canonical_bytes({"rev": 1}))
+    assert A.build_work_archive(tmp_path, CALL_REL).stripped is False
 
 
 def test_shapes_the_real_writers_produce():
