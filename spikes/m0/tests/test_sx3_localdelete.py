@@ -231,7 +231,8 @@ def test_everything_eligible_goes_and_the_rest_stays_byte_identical(tmp_path):
 
 
 def test_an_own_file_is_never_deleted_wherever_it_sits(tmp_path):
-    own = {"live/sources/own-notes.md": b"mine", CALL + "/.work/own-extra.txt": b"mine too", "plain.md": b"mine"}
+    own = {"live/sources/own-notes.md": b"mine", "live/google/own-doc.md": b"mine as well",
+           CALL + "/.work/own-extra.txt": b"mine too", "plain.md": b"mine"}
     h = flipped(migrated(setup(tmp_path, extra=own, own=tuple(own))))
     before = snapshot(h.root)
     plan = h.ld.plan()
@@ -481,6 +482,9 @@ def test_one_confirmation_survives_the_backup_night(tmp_path):
     before = snapshot(h.root)
     plan = h.ld.plan()
     assert plan.delete == [] and plan.plan_id and set(plan.waiting) == {REC, TRANSCRIPT, NOTES, "lessons.md"}
+    # the person sees what the one confirmation covers, not "0 files, 0 B" (4.6)
+    assert plan.count == 0 and plan.confirm_count == 4
+    assert plan.confirm_size == plan.waiting_size == sum(len(before[r]) for r in plan.waiting) > 0
     res = h.ld.apply(plan.plan_id)                       # the person confirms once, now
     assert res.deleted == [] and snapshot(h.root) == before
     assert h.ld.apply().deleted == [] and snapshot(h.root) == before    # still no backup: still nothing
@@ -536,6 +540,73 @@ def test_a_stale_awaiting_read_back_is_cleared_once_confirmed_and_does_not_block
     assert h.m.run().status == "done"
     assert h.m.manifest.get("lessons.md")["awaiting_object_id"] is None
     assert h.m.verify(h.status, lambda: True).ready
+
+
+@pytest.mark.parametrize("ans", ["pending:server_error", "flagged"])
+def test_an_edit_after_the_flip_whose_upload_failed_stays(tmp_path, ans):
+    h = flipped(migrated(setup(tmp_path)))
+    (h.root / "lessons.md").write_text("edited after flip")   # the only copy of this edit is on disk
+    h.server.answer["lessons.md"] = ans
+    h.m.run()
+    before = snapshot(h.root)
+    plan = h.ld.plan()
+    assert "lessons.md" not in plan.delete and "lessons.md" not in plan.waiting
+    h.ld.apply(plan.plan_id)
+    assert snapshot(h.root)["lessons.md"] == before["lessons.md"]
+
+
+def test_an_unconfirmed_entry_stays_even_when_everything_else_passes(tmp_path):
+    h = flipped(migrated(setup(tmp_path)))
+    h.m.manifest.update("lessons.md", state=M.PENDING)       # bytes unchanged, so no scan sees it
+    before = snapshot(h.root)
+    plan = h.ld.plan()
+    assert plan.kept["lessons.md"] == "not_confirmed"
+    h.ld.apply(plan.plan_id)
+    assert snapshot(h.root)["lessons.md"] == before["lessons.md"]
+
+
+@pytest.mark.parametrize("flag,why", [({"flagged": True}, "revision_in_flight"),
+                                      ({"awaiting_object_id": "o-new"}, "revision_in_flight"),
+                                      ({"needs_fetch": True}, "blocked")])   # the scan also sees this one
+def test_a_revision_in_flight_keeps_an_unchanged_file(tmp_path, flag, why):
+    h = flipped(migrated(setup(tmp_path)))
+    h.m.manifest.update("lessons.md", **flag)
+    before = snapshot(h.root)
+    plan = h.ld.plan()
+    assert plan.kept["lessons.md"] == why
+    h.ld.apply(plan.plan_id)
+    assert snapshot(h.root)["lessons.md"] == before["lessons.md"]
+
+
+def test_a_manifest_that_says_own_keeps_the_file_whatever_the_inventory_says(tmp_path):
+    h = flipped(migrated(setup(tmp_path)))
+    h.m.manifest.update("lessons.md", origin="own")          # a fresh inventory still says pacenote
+    assert {e.rel: e.origin for e in h.m.inventory(h.root)}["lessons.md"] == "pacenote"
+    before = snapshot(h.root)
+    plan = h.ld.plan()
+    assert plan.kept["lessons.md"] == "not_pacenote"
+    h.ld.apply(plan.plan_id)
+    assert snapshot(h.root)["lessons.md"] == before["lessons.md"]
+
+
+@pytest.mark.parametrize("flag", [{"state": "pending"}, {"flagged": True}, {"needs_fetch": True}])
+def test_a_work_member_stays_while_its_archive_is_in_flight(tmp_path, flag):
+    member = CALL + "/.work/2026-11-05-1430-weekly-sync.lessons.json"
+    h = flipped(migrated(setup(tmp_path, extra={member: b"{}"})))
+    assert member in h.ld.plan().delete
+    h.m.manifest.update(ARCHIVE, **flag)
+    plan = h.ld.plan()
+    assert plan.kept[member] == "archive_in_flight"
+    h.ld.apply(plan.plan_id)
+    assert (h.root / member).read_bytes() == b"{}"
+
+
+def test_a_file_the_person_removed_gets_no_local_deleted_at(tmp_path):
+    h = flipped(migrated(setup(tmp_path)))
+    (h.root / "lessons.md").unlink()                        # the person's own action, before any confirmation
+    h.ld.apply()
+    h.ld.apply(h.ld.plan().plan_id)
+    assert not h.m.manifest.entries()["lessons.md"].get("local_deleted_at")
 
 
 def test_a_rebuild_after_a_partial_delete_never_replaces_the_complete_archive(tmp_path):

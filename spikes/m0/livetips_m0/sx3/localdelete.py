@@ -16,7 +16,9 @@ only when **every** rule below holds; one failed rule keeps the file, byte for b
    or an exception counts as synced (fail closed);
 6. the file is still the file that was uploaded (same size and mtime as the manifest), a regular file, not a link, and
    its real path is inside the project folder (a revision in flight keeps it);
-7. the person confirmed: `plan()` gives the count, the size and a `plan_id` (4.6, one confirmation); `apply(plan_id)`
+7. the person confirmed: `plan()` gives the count and size of everything the confirmation covers (`confirm_count`,
+   `confirm_size`: what goes now plus what waits for the backup copy) and a `plan_id` (4.6, one confirmation); a `.work`
+   member also needs every archive entry that carries it confirmed and settled; `apply(plan_id)`
    deletes nothing when the plan computed now differs from it. The plan also covers the files that pass every rule except
    the backup copy (`waiting`; the backup runs at most a night later): the confirmation is stored with their size, mtime
    and objects, and a later `apply()` deletes from that stored set only, once `backup_verified_at` is there. A file
@@ -57,12 +59,23 @@ class DeletePlan:
     size: int = 0                                            # their total bytes
     kept: Dict[str, str] = field(default_factory=dict)       # rel -> why it stays
     waiting: List[str] = field(default_factory=list)         # pass every rule but the backup copy: go on a later run
+    waiting_size: int = 0                                    # their total bytes
     blockers: List[str] = field(default_factory=list)        # project-wide reasons nothing goes
     plan_id: Optional[str] = None                            # what the person confirms; None when nothing goes
 
     @property
     def count(self) -> int:
         return len(self.delete)
+
+    @property
+    def confirm_count(self) -> int:
+        """What one confirmation covers (4.6): the files that go now and those that go once their backup copy is there.
+        The confirmation screen shows this count and `confirm_size`, never only `count` and `size`."""
+        return len(self.delete) + len(self.waiting)
+
+    @property
+    def confirm_size(self) -> int:
+        return self.size + self.waiting_size
 
 
 @dataclass
@@ -168,6 +181,7 @@ class LocalDelete:
         plan.delete = sorted(r for r, d in details.items() if not d["waiting"])
         plan.waiting = sorted(r for r, d in details.items() if d["waiting"])
         plan.size = sum(details[r]["size"] for r in plan.delete)
+        plan.waiting_size = sum(details[r]["size"] for r in plan.waiting)
         if details:
             plan.plan_id = hashlib.sha256(json.dumps(
                 [[r, d["size"], d["mtime_ns"], d["oids"]] for r, d in sorted(details.items())],
@@ -191,6 +205,11 @@ class LocalDelete:
             return "changed_since_upload"
         if self._synced(self.m.root / rel):
             return "cloud_synced"
+        for a in e.get("archive") or ():                       # a .work member: every archive that carries it is settled
+            ae = ents.get(a)
+            if not isinstance(ae, dict) or ae.get("state") != CONFIRMED or ae.get("flagged") \
+                    or ae.get("needs_fetch") or ae.get("awaiting_object_id"):
+                return "archive_in_flight"
         oids = self._objects(e, ents)
         if not oids:
             return "no_object"
@@ -272,9 +291,12 @@ class LocalDelete:
             return dict(c["files"]) if isinstance(c, dict) and isinstance(c.get("files"), dict) else None
 
     def _note_missing(self) -> None:
-        """A kill between the unlink and the note: record the deletion that already happened."""
+        """A kill between the unlink and the note: record the deletion that already happened. Only a file of the stored
+        confirmation can have been unlinked here; a file the person removed themselves gets no `local_deleted_at`."""
+        stored = self._stored_confirmation() or {}
         for rel, e in self.m.manifest.entries().items():
-            if isinstance(e, dict) and e.get("state") == CONFIRMED and e.get("source") != SOURCE_ARCHIVE \
+            if rel in stored and isinstance(e, dict) and e.get("state") == CONFIRMED \
+                    and e.get("source") != SOURCE_ARCHIVE \
                     and not e.get("local_deleted_at") and e.get("size") is not None \
                     and not os.path.lexists(self.m.root / rel) and not e.get("fetched_path"):
                 self.m.manifest.update(rel, local_deleted_at=time.time())
