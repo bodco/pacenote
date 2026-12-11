@@ -169,15 +169,18 @@ final class CallRecorder: NSObject, ObservableObject {
     }
 
     /// Change in the ready card: the picker now, so nothing is asked when the call starts.
-    func pickArmSource() {
+    func pickArmSource(list asList: Bool = false) {
         guard ScreenPermission.granted() else { ScreenPermission.request(); note(L("rec.err.permission")); return }
+        // PB-186: Option is read now (not after the list loads); a screen as the source goes to the list (it has Screens)
+        let useList = asList || NSEvent.modifierFlags.contains(.option) || settings.source == "display"
         Task { @MainActor in
             let list = await RecTargets.windows()
             let pre: CGWindowID? = { if case .window(let id) = self.armSource { return id }; return RecTargets.meetingWindow(in: list)?.id }()
-            RecordingPicker.show(windows: list, preselect: pre) { choice in
-                guard let c = choice else { return }
+            let prev: CGWindowID? = { if case .window(let id) = self.armSource { return id }; return nil }()
+            RecordingPicker.choose(windows: list, preselect: pre, previous: prev, forceList: useList) { choice in
+                guard let c = choice else { return }      // PB-186: cancel keeps the chosen source
                 self.armTouched = true; self.armChosen = "video"
-                self.setArm(c.0, windows: list)
+                self.setArm(c.0, windows: list, label: c.1)
             }
         }
     }
@@ -198,12 +201,12 @@ final class CallRecorder: NSObject, ObservableObject {
         }
     }
 
-    private func setArm(_ src: RecSource, windows: [RecTargets.Window]) {
+    private func setArm(_ src: RecSource, windows: [RecTargets.Window], label: String? = nil) {
         armSource = src
         switch src {
         case .window(let id):
             let w = windows.first { $0.id == id }
-            armApp = w?.app ?? ""; armTitle = w?.title ?? ""; armSize = w.map { "\(Int($0.width)) × \(Int($0.height))" } ?? ""
+            armApp = w?.app ?? label ?? ""; armTitle = w?.title ?? ""      // PB-186: a picked window the list did not have keeps its name; armSize = w.map { "\(Int($0.width)) × \(Int($0.height))" } ?? ""
         case .display(let id):
             let d = RecTargets.displays().first { $0.id == id }
             armApp = d?.name ?? ""; armTitle = d?.main == true ? L("rec.display.main") : ""
@@ -263,6 +266,7 @@ final class CallRecorder: NSObject, ObservableObject {
             return
         }
         setState("choosing")
+        let optionHeld = NSEvent.modifierFlags.contains(.option)      // PB-186: read now, not after the list loads
         Task { @MainActor in
             let list = await RecTargets.windows()
             guard self.state == "choosing" else { return }          // stopped or the call ended while the list loaded
@@ -270,7 +274,7 @@ final class CallRecorder: NSObject, ObservableObject {
                 self.setState("off"); self.open(.window(w.id), label: w.label); return
             }
             if s.windowPick == "auto" { self.note(L("rec.noCallWindow"), .info) }
-            RecordingPicker.show(windows: list, preselect: RecTargets.meetingWindow(in: list)?.id) { choice in
+            RecordingPicker.choose(windows: list, preselect: RecTargets.meetingWindow(in: list)?.id, forceList: optionHeld) { choice in
                 guard self.state == "choosing" else { return }
                 self.setState("off")
                 // never start after the call is over (the picker can stay open past End call)
@@ -283,11 +287,12 @@ final class CallRecorder: NSObject, ObservableObject {
     }
 
     /// Picks another window or screen for the running recording (video only); the file goes on.
-    func changeSource() {
+    func changeSource(list asList: Bool = false) {
         guard isActive, kind == "video", let ses = session else { return }
+        let useList = asList || NSEvent.modifierFlags.contains(.option) || settings.source == "display"
         Task { @MainActor in
             let list = await RecTargets.windows()
-            RecordingPicker.show(windows: list, preselect: nil) { choice in
+            RecordingPicker.choose(windows: list, preselect: nil, forceList: useList) { choice in
                 guard let choice = choice else { return }
                 ses.switchSource(choice.0) { ok in
                     DispatchQueue.main.async {

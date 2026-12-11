@@ -95,7 +95,7 @@ These are small, but slice 1 hits the first three.
 | A16 | Continue an ended call (resume the same transcript) | `transcriber.py:1092-1207` (`resume_target`, `begin_resume`), `LiveTips/CallEngineContinue.swift`, `LiveTipsCore/ResumableCallCore.swift` | core + Swift logic | later, after the base flow | 3 |
 | A17 | Transcribe a recording (file or link) | `LiveTips/TranscribeWindow.swift`, `recorder/src/fromfile.py`, `fetchlink.py`, `rules/transcribe.yaml` | core + Swift UI | file dialog, yt-dlp as on Mac | 3 |
 | A18 | Video recording of the call (screen or one window, mixed sound, H.264 or HEVC) | `LiveTips/CallRecorder.swift:511,519,588,623` (`SCStream`, `AVAssetWriter`, `AVCaptureSession`) | macOS API (ScreenCaptureKit, AVFoundation) | Windows Graphics Capture + WASAPI + Media Foundation or ffmpeg | 7 |
-| A19 | What to record picker, frame around the chosen window | `LiveTips/RecordingPicker.swift` (`NSPanel`, level `.screenSaver`, `sharingType .none`) | macOS API | Tauri overlay window with capture exclusion | 7 |
+| A19 | What to record picker (macOS: the system window picker first, the list as fallback; PB-186), frame around the chosen window | `LiveTips/RecordingPicker.swift` (`NSPanel`, level `.screenSaver`, `sharingType .none`) | macOS API | Tauri overlay window with capture exclusion | 7 |
 | A20 | Recording settings, consent, recording line on the call page | `LiveTips/RecordingSettingsPane.swift`, `RecordingRow.swift`, `LiveTipsCore/RecordingCore.swift`, `CallConsent.swift`, `rules/recording.yaml` | Swift logic + Swift UI | web UI | 7 |
 | A21 | Copy of the recording to the user's Google Drive | `LiveTips/DriveRecordings.swift`, `LiveTipsCore/DriveCore.swift` | Swift logic + Swift UI | web UI; Google part moves with slice 4 | 4 |
 

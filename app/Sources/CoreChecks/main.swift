@@ -3157,6 +3157,7 @@ func browserCapture0100() {
 }
 
 callRecording()
+windowPickPB186()
 meetingNotes0952()
 prepAgent096()
 meetingLaunch096()
