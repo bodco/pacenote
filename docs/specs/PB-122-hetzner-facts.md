@@ -2,7 +2,8 @@
 
 Status: **not verified, web access was not available to this step.** Attempts: 11.12.2026 (round 0: `curl` denied by
 the sandbox, `WebSearch` not granted) and 11.12.2026 (fix round 1: `WebSearch` loaded but the permission was not
-granted, `curl` denied again). No Hetzner page could be read. Nothing below is recalled from memory: no price, no plan
+granted, `curl` denied again) and 11.12.2026 (fix round 2: `WebSearch` and `curl` denied again, a sub-agent with web
+tools reported its `WebSearch` denied and no WebFetch). No Hetzner page could be read. Nothing below is recalled from memory: no price, no plan
 name, no location list. A row is filled only with a source page (`https://`) and the date it was read (`dd.mm.yyyy`).
 Until then the row says "not verified".
 
