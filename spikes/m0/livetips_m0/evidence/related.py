@@ -31,6 +31,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from . import ingest as IG
 from . import search as SE
+from . import iface as IF
 from . import store as S
 
 RULES_DIR = Path(__file__).resolve().parents[4] / "rules"
@@ -94,7 +95,7 @@ def is_ev_row(s: dict) -> bool:
 
 # ---------------------------------------------------------------- paths to store sources (5.1)
 
-def source_map(store: S.Store) -> List[dict]:
+def source_map(store: IF.EvidenceStore) -> List[dict]:
     return [{"id": r["id"], "uri": nfc(r["uri"]), "kind": r["kind"], "call_key": r["call_key"], "ext_id": r["ext_id"],
              "title": r["title"], "state": r["state"]} for r in store.q("SELECT * FROM source ORDER BY id")]
 
@@ -117,7 +118,7 @@ def _under_root(s: dict) -> bool:
         ("/", "~", "http://", "https://", "notion:", "crm:", "google:"))
 
 
-def source_ids(store: S.Store, paths: Iterable[str], *, root: str = "", stems: Iterable[str] = (),
+def source_ids(store: IF.EvidenceStore, paths: Iterable[str], *, root: str = "", stems: Iterable[str] = (),
                smap: Optional[List[dict]] = None, live_dirs: Iterable[str] = ()) -> Tuple[set, int, int]:
     """Store source ids (ints) for paths in any form the build holds: absolute, ~, relative, a folder, NFD names, a
     Google or Notion URL (by ext_id), "tracker" (the register files and the store's Tracker), and the call's stems.
@@ -163,7 +164,7 @@ def source_ids(store: S.Store, paths: Iterable[str], *, root: str = "", stems: I
 
 # ---------------------------------------------------------------- readiness (8) and coverage
 
-def coverage(store: S.Store) -> dict:
+def coverage(store: IF.EvidenceStore) -> dict:
     r = store.one("SELECT count(*), sum(CASE WHEN rv.extract_state IN ('done','not_needed') THEN 1 ELSE 0 END)"
                   " FROM revision rv JOIN source s ON s.id=rv.source_id WHERE s.state='active' AND rv.superseded_at IS NULL")
     return {"done": int(r[1] or 0), "total": int(r[0] or 0)}
@@ -177,7 +178,7 @@ def _when(iso: str) -> str:
         return str(iso)
 
 
-def readiness(store: S.Store, taken_paths: Iterable[str] = (), now: Optional[_dt.datetime] = None, prep=None) -> dict:
+def readiness(store: IF.EvidenceStore, taken_paths: Iterable[str] = (), now: Optional[_dt.datetime] = None, prep=None) -> dict:
     """Class (empty, links_only, partial, stale, ready; partial and stale can both hold) and the parent row's lines."""
     P = prep or load_prep()
     ok = store.one("PRAGMA quick_check")
@@ -258,7 +259,7 @@ class _Stop(Exception):
     pass
 
 
-def walk(store: S.Store, roots: List[str], *, k: int, hops: int = 2, roots_cap: int = 6, frontier_cap: int = 6,
+def walk(store: IF.EvidenceStore, roots: List[str], *, k: int, hops: int = 2, roots_cap: int = 6, frontier_cap: int = 6,
          keep: Optional[Callable[[dict], bool]] = None, nodes: int = 0, deadline: Optional[Callable[[], bool]] = None,
          ctx: Optional[SE.Prepared] = None, scope=None, as_of=None, exclude=(), suggestions: bool = True,
          names: Optional[dict] = None) -> Tuple[List[dict], List[dict], dict]:
@@ -342,7 +343,7 @@ def _call_label(call_key: str) -> str:
     return "{} {} {}".format(MON[int(m.group(2)) - 1], int(m.group(3)), name[:1].upper() + name[1:])
 
 
-def seeds(store: S.Store, ctx: SE.Prepared, meeting: dict, user_note: str = "", limit: int = 12) -> List[dict]:
+def seeds(store: IF.EvidenceStore, ctx: SE.Prepared, meeting: dict, user_note: str = "", limit: int = 12) -> List[dict]:
     as_of = ctx["as_of"] or ""
     series = _series(meeting.get("title") or "")
     client = str((ctx.get("scope") or {}).get("client") or "").lower()
@@ -420,7 +421,7 @@ def seeds(store: S.Store, ctx: SE.Prepared, meeting: dict, user_note: str = "", 
 
 # ---------------------------------------------------------------- keys, taken, ranking, rendering
 
-def item_key(it: dict, store: S.Store) -> str:
+def item_key(it: dict, store: IF.EvidenceStore) -> str:
     k = it.get("kind")
     if k == "claim":
         return "claim:" + str(it.get("nkey"))
@@ -591,7 +592,7 @@ def _score(it: dict, as_of: Optional[str], text_max: float) -> float:
 
 # ---------------------------------------------------------------- select (5.2)
 
-def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as_of, taken: Optional[dict] = None,
+def select(store: Optional[IF.EvidenceStore], *, meeting: dict, scope: Optional[dict], as_of, taken: Optional[dict] = None,
            exclude: Iterable[str] = (), exclude_items: Iterable[str] = (), user_note: str = "", vectors: bool = True,
            parts: Optional[tuple] = None, prep: Optional[dict] = None, root: str = "", stems: Iterable[str] = (),
            now: Optional[_dt.datetime] = None, embed_port: int = 11435, rerank: Optional[bool] = None) -> dict:
@@ -894,11 +895,11 @@ def store_file(req: dict) -> str:
         return ""
 
 
-def open_store(req: dict) -> Optional[S.Store]:
+def open_store(req: dict) -> Optional[IF.EvidenceStore]:
     path = store_file(req)
     if not path:
         return None
-    return S.Store.open(path=path, readonly=True)
+    return IF.open_store(path=path, readonly=True)
 
 
 def for_build(req: dict, raw: List[dict], tracker: Optional[dict], notes: List[str]) -> dict:
@@ -1023,7 +1024,7 @@ def _read_json(path: Path) -> Optional[dict]:
 
 # -- assembly (in the build, while the store is open and the prepared context of select is on its connection)
 
-def _uris(store: S.Store, sql: str, args: tuple, cap: int) -> List[str]:
+def _uris(store: IF.EvidenceStore, sql: str, args: tuple, cap: int) -> List[str]:
     """Uris of passing sources (this request's _src), newest first, at most cap."""
     rows = store.q("SELECT s.uri, max(coalesce(rv.valid_from, s.first_seen)) AS t FROM source s JOIN _src x ON x.id=s.id"
                    " AND x.cls='pass' LEFT JOIN revision rv ON rv.source_id=s.id WHERE s.id IN (" + sql + ")"
@@ -1035,7 +1036,7 @@ _EV_SRC = ("SELECT rv.source_id FROM evidence ev JOIN snippet sn ON sn.id=ev.sni
            " ON rv.id=sn.revision_id")
 
 
-def _entity_uris(store: S.Store, eid: str, cap: int) -> List[str]:
+def _entity_uris(store: IF.EvidenceStore, eid: str, cap: int) -> List[str]:
     """The sources an entity's name can be read from: where it was seen, its aliases were seen, or its facts are said."""
     sql = ("SELECT source_id FROM entity_source WHERE entity_id=?"
            " UNION SELECT rv.source_id FROM entity_rev er JOIN revision rv ON rv.id=er.revision_id WHERE er.entity_id=?"
@@ -1046,19 +1047,19 @@ def _entity_uris(store: S.Store, eid: str, cap: int) -> List[str]:
     return _uris(store, sql, (eid,) * 6, cap)
 
 
-def _alias_uris(store: S.Store, eid: str, alias_norm: str, cap: int) -> List[str]:
+def _alias_uris(store: IF.EvidenceStore, eid: str, alias_norm: str, cap: int) -> List[str]:
     sql = ("SELECT rv.source_id FROM alias_seen a JOIN snippet sn ON sn.id=a.snippet_id JOIN revision rv"
            " ON rv.id=sn.revision_id WHERE a.entity_id=? AND a.alias_norm=?")
     return _uris(store, sql, (eid, alias_norm), cap)
 
 
-def _edge_uris(store: S.Store, a: str, rel: str, b: str, cap: int) -> List[str]:
+def _edge_uris(store: IF.EvidenceStore, a: str, rel: str, b: str, cap: int) -> List[str]:
     sql = (_EV_SRC + " JOIN edge e ON ev.target='edge' AND e.id=ev.target_id WHERE e.rel=?"
            " AND ((e.src_id=? AND e.dst_id=?) OR (e.src_id=? AND e.dst_id=?))")
     return _uris(store, sql, (rel, a, b, b, a), cap)
 
 
-def _cite_uris(store: S.Store, cites: List[dict], cap: int) -> List[str]:
+def _cite_uris(store: IF.EvidenceStore, cites: List[dict], cap: int) -> List[str]:
     ids = [[c.get("kind"), int(c.get("id") or 0)] for c in cites or []]
     if not ids:
         return []
@@ -1090,7 +1091,7 @@ def _snap_quotes(it: dict, rev_of: Dict[int, Optional[int]], P: dict) -> List[di
             for q in (it.get("quotes") or [])[:SNAP_LIMITS["quotes"]]]
 
 
-def snapshot_doc(store: Optional[S.Store], block: dict, req: dict, now: Optional[str] = None) -> dict:
+def snapshot_doc(store: Optional[IF.EvidenceStore], block: dict, req: dict, now: Optional[str] = None) -> dict:
     """The snapshot of one build (7.1). store: the store select used, still open with its prepared context (None when
     nothing was selected: items [] and readiness say why)."""
     L = SNAP_LIMITS
@@ -1403,7 +1404,7 @@ def apply_rules(doc: dict, judge: Callable[[dict], Optional[str]], rejected: Cal
     return changed
 
 
-def store_judge(store: S.Store) -> Tuple[Callable, Dict[int, dict]]:
+def store_judge(store: IF.EvidenceStore) -> Tuple[Callable, Dict[int, dict]]:
     """The reconcile's judge: by source_id with the first_seen guard; judge(s, snapshot store_created_at) counts every
     source as unknown when the store was created again (7.1)."""
     rows = {r["id"]: dict(r) for r in store.q("SELECT id, uri, call_key, ext_id, state, first_seen FROM source")}
@@ -1420,7 +1421,7 @@ def store_judge(store: S.Store) -> Tuple[Callable, Dict[int, dict]]:
     return judge, rows
 
 
-def store_rejected(store: S.Store) -> set:
+def store_rejected(store: IF.EvidenceStore) -> set:
     """Every PM rejection the store holds: pm_override reject rows (claims and edges, G2 11.6) and aliases whose
     status is rejected (an alias has no pm_override target in G2; search hides it by that status)."""
     out = {(r[0], r[1]) for r in store.q("SELECT target, target_key FROM pm_override WHERE field='reject'")}
@@ -1879,7 +1880,7 @@ def write_snapshot(ev: dict, sheet: dict, base: str, root: str, now: Optional[st
         doc["sheet_version"] = B.next_version(base)          # the version this build is about to write
         lj, rej = log_judge(read_log(sp))
         try:
-            st = S.Store.open(path=sp, readonly=True) if Path(sp).exists() else None
+            st = IF.open_store(path=sp, readonly=True) if Path(sp).exists() else None
         except Exception:  # noqa: BLE001  missing, corrupt, newer schema: no states at write time
             st = None
         rows: Dict[int, dict] = {}
@@ -1964,7 +1965,7 @@ def write_snapshot(ev: dict, sheet: dict, base: str, root: str, now: Optional[st
             lk.close()
 
 
-def reconcile_snapshots(store: S.Store, now: Optional[str] = None) -> dict:
+def reconcile_snapshots(store: IF.EvidenceStore, now: Optional[str] = None) -> dict:
     """Idempotent: every snapshot and ledger of this store against its current state (7.2): removes, never adds;
     a moved source's uri and call_key follow. A local file rewrite under the snapshot folder's lock. S5: then, for
     each ledger holding a tombstone, the stem's sheet files lose every fact resting only on tombstoned items
@@ -2017,7 +2018,7 @@ def reconcile_snapshots(store: S.Store, now: Optional[str] = None) -> dict:
     return rep
 
 
-def reconcile_quietly(store: S.Store) -> bool:
+def reconcile_quietly(store: IF.EvidenceStore) -> bool:
     """For the store's writers: True when the reconcile went through. A failure is retried by the next writer, and
     the log is not compacted before a reconcile succeeds. A failure is logged with counts (spec 13): on stderr (the
     error's type, the snapshot and ledger files waiting, failures so far; no path, no text) and in the store's meta
@@ -2078,7 +2079,7 @@ def changed_items(doc: dict, store_path=None, uid: str = "") -> Optional[int]:
         sp = Path(store_path) if store_path else S.store_path(uid)
         if not sp.exists():
             return None
-        st = S.Store.open(path=str(sp), readonly=True)
+        st = IF.open_store(path=str(sp), readonly=True)
     except Exception:  # noqa: BLE001  no count is better than a failed loader call
         return None
     try:
@@ -2100,7 +2101,7 @@ def changed_items(doc: dict, store_path=None, uid: str = "") -> Optional[int]:
         st.close()
 
 
-def vacuum_snapshots(store: S.Store, now: Optional[_dt.datetime] = None) -> dict:
+def vacuum_snapshots(store: IF.EvidenceStore, now: Optional[_dt.datetime] = None) -> dict:
     """vacuum(): a snapshot 30 days after its call's as_of; a ledger only when its stem's folder exists and holds no
     sheet file of the stem (an unreachable folder is not "files gone"). Under the snapshot folder's lock."""
     now = now or _dt.datetime.now(_dt.timezone.utc)
