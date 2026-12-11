@@ -22,10 +22,15 @@ A project moving from M1 to M2 or M3 uploads its folder once. This module is the
    the new manifest. A restart runs the same steps; a file whose upload was confirmed by the server but not yet
    recorded here is uploaded again, and the server's dedup by `hmac_plain` (spec 6 item 6) stops a second object.
 
-Privacy rule (spec 6 items 1 and 5): a `.work` file (kind `work_archive`, or `needs_split` such as `.speakers.json`)
-never reaches the uploader as a raw file. It is uploaded only inside the per-call archive returned by
-`build_archives(root, call_folder)` (engine-T2: one `.work` archive per call with the speakers split applied). Without a
-builder those files stay `pending` with the reason `no_builder`. A `mac_only` file (voice prints) is never listed.
+Privacy rule (spec 6 items 1 and 5): a `.work` file never reaches the uploader as a raw file. This follows the path,
+not only the classifier: any file with a `.work` folder in its path, any `.speakers.json` and anything of kind
+`work_archive` or `needs_split` is a `.work` file, even when engine-T4 calls it `project_file` (a renamed call folder,
+a folder that is not a call, an unknown suffix). It is uploaded only inside what `build_archives(root, call_folder)`
+returns for the folder that holds its `.work/` (engine-T2: one `.work` archive per call with the speakers split
+applied; researched pages come back as their own built objects). A file the builder does not pack stays `pending` with
+`not_packed`; one with no such folder stays `pending` with `no_call_folder`; without a builder they stay `pending` with
+`no_builder`. A voice print (`sidecar_class` `mac_only`, or any `.voices.json` by name) is never listed. The check is
+repeated before every raw upload, so an entry an older run recorded as a raw file is never sent either.
 
 Why a manifest of its own and not the T7 workspace manifest: the workspace manifest owns the temporary M2/M3 workspace
 and may wipe what it lists, while these are the person's original project files, which this loop must never delete. The
@@ -49,6 +54,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -68,6 +74,9 @@ MAC_ONLY = "mac_only"
 SOURCE_FILE, SOURCE_WORK, SOURCE_ARCHIVE = "file", "work", "archive"
 EVENT_NEEDS_FETCH = "sx3.migrate.needs_fetch"
 EVENT_PAUSED = "sx3.migrate.paused"
+EVENT_BAD_METADATA = "sx3.migrate.bad_metadata"
+VOICE_SUFFIX = ".voices.json"
+SPLIT_SUFFIX = ".speakers.json"
 
 
 # ---------------------------------------------------------------------------------------------------------- manifest
@@ -170,7 +179,8 @@ class RunResult:
     pending: List[str] = field(default_factory=list)
     needs_fetch: List[str] = field(default_factory=list)
     flagged: List[str] = field(default_factory=list)
-    refused: List[str] = field(default_factory=list)   # inventory paths that could not be used; never `done` with any
+    refused: List[str] = field(default_factory=list)   # unusable inventory paths and unreadable Pacenote metadata
+                                                        # ("<rel> (unreadable metadata)"); never `done` with any
     passes: int = 0
 
 
@@ -197,6 +207,21 @@ def _safe_rel(rel: Any) -> Optional[str]:
     return rel
 
 
+def is_voice_print(rel: str) -> bool:
+    """A voice print by name (`.voices.json`, `.app.voices.json`), wherever it is: it never leaves the Mac."""
+    return rel.rsplit("/", 1)[-1].lower().endswith(VOICE_SUFFIX)
+
+
+def is_work_path(rel: str) -> bool:
+    """A file that goes only inside a built `.work` object, never raw: a `.work` folder in its path or a speakers file."""
+    parts = rel.split("/")
+    return any(p.lower() == WORK_DIR for p in parts[:-1]) or parts[-1].lower().endswith(SPLIT_SUFFIX)
+
+
+def _never_raw(rel: str) -> bool:
+    return is_voice_print(rel) or is_work_path(rel)
+
+
 def call_folder_of(rel: str) -> Optional[str]:
     """`live/<date>-<title>/...` -> `live/<date>-<title>`; a file directly in `live/` or elsewhere has none."""
     parts = rel.split("/")
@@ -210,9 +235,10 @@ def work_unit(rel: str) -> Optional[str]:
     `live/<call>`, the legacy flat `live/.work/x` -> `live`. None when there is no `.work/` above it or it is at the
     project root."""
     parts = rel.split("/")
-    if WORK_DIR not in parts[:-1]:
+    low = [p.lower() for p in parts[:-1]]
+    if WORK_DIR not in low:
         return None
-    i = parts.index(WORK_DIR)
+    i = low.index(WORK_DIR)
     return "/".join(parts[:i]) or None
 
 
@@ -251,22 +277,36 @@ def _bare_name(name: Any) -> Optional[str]:
     return name
 
 
-def _read_json(path: Path) -> Optional[dict]:
+_GONE = object()
+# A Pacenote call stem `YYYY-MM-DD-HHMM-<slug>` (engine-T4 `_STEM`): only such metadata files can block `done`;
+# a person's own file with a similar suffix never does.
+_PACENOTE_STEM = re.compile(r"^(?:prep-)?\d{4}-\d{2}-\d{2}-\d{4}-[^./]+$")
+
+
+def _read_json(path: Path) -> Any:
+    """The JSON object at `path`; `_GONE` when the file is not there any more; None when it cannot be read or parsed."""
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return _GONE
     except (OSError, ValueError, UnicodeDecodeError):
         return None
     return doc if isinstance(doc, dict) else None
 
 
-def drive_listed(root: Path, rels: Iterable[str]) -> List[tuple]:
-    """(rel, drive_file_id, kind) for every Drive copy named by a call's metadata among `rels`. A malformed or
-    unreadable file is ignored, never raised; a name with a path separator is refused."""
+def drive_listed(root: Path, rels: Iterable[str], unreadable: Optional[List[str]] = None) -> List[tuple]:
+    """(rel, drive_file_id, kind) for every Drive copy named by a call's metadata among `rels`. A malformed file is
+    never raised; a name with a path separator is refused. A Pacenote metadata file (`video/*.recording.json`, or a
+    `.drive.json` in a `.work/` folder) that cannot be read or parsed is added to `unreadable`: it may name a file that
+    exists only in Drive, so the caller must not treat the project as complete."""
     out = []
     for rel in sorted(set(rels)):
         p = PurePosixPath(rel)
         if rel.endswith(".recording.json") and p.parent.name == "video":
             doc = _read_json(root / rel)
+            if doc is None and unreadable is not None and _PACENOTE_STEM.match(p.name[:-len(".recording.json")]):
+                unreadable.append(rel)
+            doc = doc if isinstance(doc, dict) else None
             parts = doc.get("parts") if doc else None
             for part in parts if isinstance(parts, list) else []:
                 if not isinstance(part, dict):
@@ -276,6 +316,10 @@ def drive_listed(root: Path, rels: Iterable[str]) -> List[tuple]:
                     out.append((str(p.parent / name), did, "recording"))
         elif rel.endswith(".drive.json"):
             doc = _read_json(root / rel)
+            if doc is None and unreadable is not None and p.parent.name.lower() == WORK_DIR \
+                    and _PACENOTE_STEM.match(p.name[:-len(".drive.json")]):
+                unreadable.append(rel)
+            doc = doc if isinstance(doc, dict) else None
             did = doc.get("fileID") if doc else None
             stem = p.name[:-len(".drive.json")]
             if not (isinstance(did, str) and did and _bare_name(stem)):
@@ -308,6 +352,7 @@ class Migration:
         self.max_passes = max(1, int(max_passes))
         self._announced: set = set()                    # needs_fetch is told once per run
         self._refused: set = set()
+        self._bad_meta: set = set()                     # unreadable Pacenote metadata, as of the last scan
         self._stop: Optional[str] = None
 
     def _event(self, name: str, **fields: Any) -> None:
@@ -342,7 +387,7 @@ class Migration:
             return self._result(None, None, passes)
 
     def _result(self, status: Optional[str], reason: Optional[str], passes: int) -> RunResult:
-        r = RunResult(status or "incomplete", reason, passes=passes, refused=sorted(self._refused))
+        r = RunResult(status or "incomplete", reason, passes=passes, refused=sorted(self._refused | self._bad_meta))
         for key, e in sorted(self.manifest.entries().items()):
             if e.get("source") == SOURCE_ARCHIVE:
                 continue                                # the members carry the state of their archive
@@ -370,17 +415,29 @@ class Migration:
             if _safe_rel(_attr(e, "rel")) is None:
                 self._refused.add(repr(_attr(e, "rel")))   # reported, and the run is never `done` with it
                 continue
+            if is_voice_print(_attr(e, "rel")):
+                continue                                # by name too: T4 calls an unknown one `project_file`
             listed.append(e)
         rels = [_attr(e, "rel") for e in listed]
-        fetch = drive_listed(self.root, rels)
+        bad_meta: List[str] = []
+        fetch = drive_listed(self.root, rels, bad_meta)
+        labels = {rel + " (unreadable metadata)" for rel in bad_meta}   # recomputed: a repaired file stops counting
+        for rel in sorted(bad_meta):
+            if rel + " (unreadable metadata)" not in self._bad_meta:
+                self._event(EVENT_BAD_METADATA, rel=rel)
+        self._bad_meta = labels
         changed = 0
         notices = []
         with self.manifest.txn() as doc:
             ents = doc["entries"]
+            for key in [k for k, v in ents.items() if is_voice_print(k)
+                        and not (isinstance(v, dict) and v.get("state") == CONFIRMED)]:
+                del ents[key]                           # listed by an older run: never uploaded, never pending
+                changed += 1
             for e in listed:
                 rel = _attr(e, "rel")
                 kind = _attr(e, "kind") or "project_file"
-                work = kind == WORK_KIND or bool(_attr(e, "needs_split"))
+                work = kind == WORK_KIND or bool(_attr(e, "needs_split")) or is_work_path(rel)
                 size, mtime = _fingerprint(self.root / rel)
                 if size is None:
                     continue                            # gone since the inventory: the next scan sees it
@@ -393,17 +450,23 @@ class Migration:
                                  "last_reason": "no_call_folder" if work and unit is None else None}
                     changed += 1
                     continue
+                if work and cur.get("source") == SOURCE_FILE:
+                    unit = work_unit(rel)                # recorded as a raw file by an older run: archive only now
+                    cur.update(source=SOURCE_WORK, unit=unit, last_reason="no_call_folder" if unit is None else None)
+                    changed += 1
                 if cur.get("needs_fetch"):
                     cur.update(needs_fetch=False, fetched_path=None)   # the local file is back
                     changed += 1
                 if cur.get("size") != size or cur.get("mtime_ns") != mtime:
                     if cur.get("state") == CONFIRMED:
                         cur["replaces"] = cur.get("object_id")
-                    cur.update(state=PENDING, size=size, mtime_ns=mtime, flagged=False, confirm_failures=0)
+                    # new bytes: a revision still awaiting its read-back is dead, upload instead of checking it
+                    cur.update(state=PENDING, size=size, mtime_ns=mtime, flagged=False, confirm_failures=0,
+                               awaiting_object_id=None)
                     changed += 1
             for rel, did, kind in fetch:
-                if os.path.lexists(self.root / rel):
-                    continue
+                if _never_raw(rel) or os.path.lexists(self.root / rel):
+                    continue                            # a voice print or a .work file is never fetched to go raw
                 cur = ents.get(rel)
                 if isinstance(cur, dict) and cur.get("state") == CONFIRMED:
                     continue                            # already on the server: nothing to fetch
@@ -457,8 +520,8 @@ class Migration:
                 if e.get("unit"):
                     units.add(e["unit"])
                 continue                                # a .work file without a call folder is never sent raw
-            if src != SOURCE_FILE:
-                continue
+            if src != SOURCE_FILE or _never_raw(key):
+                continue                                # a .work file or a voice print never goes raw
             if not self._source(key, e).is_file():
                 continue                                # stays pending; a Drive id would have set needs_fetch
             rec = e.get("kind") in RECORDING_KINDS
@@ -502,6 +565,8 @@ class Migration:
         return local
 
     def _upload_file(self, key: str) -> None:
+        if _never_raw(key):                             # the last guard before a raw file reaches the uploader
+            return
         e = self.manifest.get(key) or {}
         source = self._source(key, e)
         before = _fingerprint(source)
@@ -511,7 +576,7 @@ class Migration:
         out = self.uploader(item)
         if _attr(out, "state") == CONFIRMED and before != _fingerprint(source):
             # changed during the upload: the server holds the old bytes, so the file stays pending and goes again
-            self.manifest.update(key, state=PENDING, replaces=_attr(out, "object_id"),
+            self.manifest.update(key, state=PENDING, replaces=_attr(out, "object_id"), awaiting_object_id=None,
                                  last_reason="changed_during_upload")
             return
         self._record(key, out)
@@ -536,8 +601,13 @@ class Migration:
                 all_ok = False
                 continue
             cur = self.manifest.get(rel) or {}
-            self.manifest.update(rel, source=SOURCE_ARCHIVE, unit=unit, kind=_attr(o, "kind") or WORK_KIND,
-                                 origin="pacenote", state=PENDING)   # new bytes in flight: never left `confirmed`
+            if rel in members:
+                # a built copy of one member (T2's researched pages): the entry stays the member's, so the result
+                # lists it and a later edit sends it again
+                self.manifest.update(rel, state=PENDING)
+            else:
+                self.manifest.update(rel, source=SOURCE_ARCHIVE, unit=unit, kind=_attr(o, "kind") or WORK_KIND,
+                                     origin="pacenote", state=PENDING)   # new bytes in flight: never left `confirmed`
             item = UploadItem(key=rel, rel=rel, kind=_attr(o, "kind") or WORK_KIND, origin="pacenote",
                               data=bytes(data), stripped=bool(_attr(o, "stripped")),
                               replaces=cur.get("object_id"), awaiting_object_id=cur.get("awaiting_object_id"),

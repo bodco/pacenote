@@ -58,7 +58,7 @@ def fake_build_archives(root, call_folder):
     base = os.path.join(root, *call_folder.split("/"), ".work")
     members, packed = [], {}
     for f in sorted(os.listdir(base)):
-        if f.endswith(".voices.json"):
+        if f.endswith(".voices.json") or not os.path.isfile(os.path.join(base, f)):
             continue
         raw = open(os.path.join(base, f), "rb").read()
         if f.endswith(".speakers.json"):
@@ -298,10 +298,33 @@ def test_malformed_drive_metadata_never_raises_and_a_name_with_a_separator_is_re
     (root / "video" / "c.recording.json").write_text(json.dumps({"parts": [
         {"file": "../../etc/passwd", "driveID": "d1"}, {"file": "..", "driveID": "d2"}, 7,
         {"file": "ok.mp4", "driveID": ""}]}))
-    (root / "lessons.drive.json").write_bytes(b"\xff\xfe")
+    (root / "lessons.drive.json").write_bytes(b"\xff\xfe")   # not a Pacenote sidecar (not in .work/): no claim
     r = mig(tmp_path, root, FakeServer()).run()
     assert r.needs_fetch == []
-    assert r.status == "done"
+    assert r.status == "done"                            # none of these is a Pacenote metadata name
+
+
+def test_an_unreadable_pacenote_recording_json_blocks_done_until_it_is_repaired(tmp_path):
+    root = project(tmp_path)
+    meta = root / "video" / "2026-11-05-1430-weekly-sync.recording.json"
+    meta.write_text("{not json")
+    m = mig(tmp_path, root, FakeServer())
+    r = m.run()
+    # it may name a recording that exists only in Drive: reported, never `done`
+    assert r.refused == ["video/2026-11-05-1430-weekly-sync.recording.json (unreadable metadata)"]
+    assert r.status == "incomplete"
+    meta.write_text(json.dumps({"parts": []}))
+    assert m.run().status == "done"                      # repaired: the same Migration no longer refuses it
+
+
+def test_unreadable_drive_metadata_of_a_call_blocks_done_and_is_told(tmp_path):
+    root = project(tmp_path)
+    (root / CALL / ".work" / "2026-11-05-1430-weekly-sync.drive.json").write_text("{cut")
+    events = []
+    r = mig(tmp_path, root, FakeServer(), events=lambda n, **f: events.append((n, f.get("rel")))).run()
+    rel = CALL + "/.work/2026-11-05-1430-weekly-sync.drive.json"
+    assert r.status == "incomplete" and r.refused == [rel + " (unreadable metadata)"]
+    assert (M.EVENT_BAD_METADATA, rel) in events
 
 
 # --------------------------------------------------------------------------------------- privacy: .work and voices
@@ -318,6 +341,133 @@ def test_a_split_file_never_reaches_the_uploader_raw_and_voice_prints_never_leav
     assert b"vectors" not in archive and b"Mike" in archive
     assert not any(k.endswith(".voices.json") for k in M.MigrationManifest(
         tmp_path / "state" / "migration-p1.json").entries())
+
+
+RENAMED = "live/2026-11-04-weekly-sync"         # renamed by the person: folder date no longer matches the file stem
+OWN_UNDER_WORK = (
+    RENAMED + "/.work/2026-11-05-1430-weekly-sync.speakers.json",
+    "live/Misc/.work/2026-11-05-1430-weekly-sync.voices.json",
+    "live/Misc/.work/notes.bin",
+    "live/Misc/stray.voices.json",
+    "live/Misc/stray.speakers.json",
+)
+
+
+def _own_under_work(root):
+    """What the real engine-T4 classifier returns for files it does not recognise (`_OWN`): kind `project_file`,
+    origin `own`, no `sidecar_class`, no `needs_split`, even under `.work/` and even for voice prints."""
+    for rel in OWN_UNDER_WORK:
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"names": {"S1": "Emily"}, "vectors": {"S1": [0.5, 0.6]}}))
+
+    def inv(r):
+        out = [e for e in fake_inventory(r) if e.rel not in OWN_UNDER_WORK]
+        return out + [SimpleNamespace(rel=rel, size=1, kind="project_file", origin="own", sidecar_class=None,
+                                      needs_split=False) for rel in OWN_UNDER_WORK]
+    return inv
+
+
+def _assert_nothing_raw(server, man):
+    for item in server.calls:
+        if item.source is not None:                      # a raw file, not built bytes
+            assert ".work" not in item.rel.split("/")[:-1], item.rel
+            assert not item.rel.endswith((".speakers.json", ".voices.json")), item.rel
+    for data in server.objects.values():
+        assert b"vectors" not in data and b"0.5" not in data
+    assert not any(k.endswith(".voices.json") for k in man.entries())
+
+
+@pytest.mark.parametrize("builder", [fake_build_archives, None])
+def test_an_unrecognised_file_under_work_or_a_voice_print_never_reaches_the_uploader_raw(tmp_path, builder):
+    root = project(tmp_path)
+    inv = _own_under_work(root)
+    man = M.MigrationManifest(tmp_path / "state" / "m.json", project_root=root)
+    server = FakeServer()
+
+    def like_t2(r, unit):                                # the real T2 packs only files T4 classifies as upload files:
+        return fake_build_archives(r, unit) if unit == CALL else []   # nothing of a renamed or non-call folder
+    r = M.Migration("p1", root, man, inventory=inv, uploader=server,
+                    build_archives=like_t2 if builder else None).run()
+    _assert_nothing_raw(server, man)
+    assert r.status != "done"                            # unpacked .work files stay pending, never sent raw
+    assert RENAMED + "/.work/2026-11-05-1430-weekly-sync.speakers.json" in r.pending
+    assert "live/Misc/stray.speakers.json" in r.pending
+
+
+def test_a_work_path_recorded_as_a_raw_file_by_an_older_run_is_rerouted(tmp_path):
+    root = project(tmp_path)
+    inv = _own_under_work(root)
+    man = M.MigrationManifest(tmp_path / "state" / "m.json", project_root=root)
+    for rel in OWN_UNDER_WORK:                           # what round 1 wrote for T4's `_OWN` under .work/
+        man.update(rel, state="pending", kind="project_file", origin="own", source="file", unit=None,
+                   call=M.call_folder_of(rel), size=1, mtime_ns=1)
+    server = FakeServer()
+    r = M.Migration("p1", root, man, inventory=inv, uploader=server, build_archives=None).run()
+    _assert_nothing_raw(server, man)
+    assert man.get("live/Misc/.work/notes.bin")["source"] == M.SOURCE_WORK
+    assert man.get("live/Misc/.work/notes.bin")["unit"] == "live/Misc"
+    assert r.status == "incomplete"
+
+
+PAGE = CALL + "/.work/web/example.com/example-com-pricing.txt"
+
+
+def _with_page(root):
+    p = root / PAGE
+    p.parent.mkdir(parents=True)
+    p.write_text("pricing page")
+
+    def inv(r):                                          # engine-T4: kind web_pages, no sidecar class
+        return [SimpleNamespace(rel=e.rel, size=e.size, kind="web_pages", origin="pacenote", sidecar_class=None,
+                                needs_split=False) if e.rel == PAGE else e for e in fake_inventory(r)]
+    return inv
+
+
+def test_a_researched_page_goes_as_its_own_built_object_and_again_after_an_edit(tmp_path):
+    root = project(tmp_path)
+    inv = _with_page(root)
+
+    def builder(r, unit):                                # engine-T2 upload_objects: the page byte for byte, own path
+        objs = fake_build_archives(r, unit)
+        if unit == CALL:
+            objs.append(SimpleNamespace(rel=PAGE, kind="web_pages", data=(r / PAGE).read_bytes(), stripped=False,
+                                        members=(PAGE,)))
+        return objs
+    man = M.MigrationManifest(tmp_path / "state" / "m.json", project_root=root)
+    server = FakeServer()
+    r = M.Migration("p1", root, man, inventory=inv, uploader=server, build_archives=builder).run()
+    assert r.status == "done" and PAGE in r.confirmed
+    assert all(i.source is None for i in server.calls if i.key == PAGE)
+    (root / PAGE).write_text("pricing page, updated")
+    r = M.Migration("p1", root, man, inventory=inv, uploader=server, build_archives=builder).run()
+    assert r.status == "done" and PAGE in r.confirmed
+    assert server.objects[PAGE] == b"pricing page, updated"
+
+
+def test_a_researched_page_the_builder_leaves_out_stays_pending_and_never_goes_raw(tmp_path):
+    root = project(tmp_path)
+    inv = _with_page(root)                               # T2 `unassigned`: a folder with more than one call
+    man = M.MigrationManifest(tmp_path / "state" / "m.json", project_root=root)
+    server = FakeServer()
+    r = M.Migration("p1", root, man, inventory=inv, uploader=server, build_archives=fake_build_archives).run()
+    assert r.status == "incomplete" and PAGE in r.pending
+    assert man.get(PAGE)["last_reason"] == "not_packed"
+    assert all(i.key != PAGE for i in server.calls)
+
+
+def test_drive_metadata_never_asks_for_a_voice_print_or_a_work_file(tmp_path):
+    root = project(tmp_path)
+    _drive_meta(root, ("2026-11-05-1430-weekly-sync.voices.json", "drive-v"))
+    web = root / CALL / ".work" / "web" / "example.com"
+    web.mkdir(parents=True)
+    (web / "example-com-page.drive.json").write_text(json.dumps({"fileID": "drive-w"}))
+    events = []
+    server = FakeServer()
+    m = mig(tmp_path, root, server, events=lambda n, **f: events.append(f.get("rel")))
+    r = m.run()
+    assert r.needs_fetch == [] and events == []
+    _assert_nothing_raw(server, m.manifest)
 
 
 def test_without_an_archive_builder_work_files_stay_pending(tmp_path):
@@ -469,6 +619,19 @@ def test_an_upload_awaiting_its_read_back_is_handed_over_with_its_object_id(tmp_
     mig(tmp_path, root, server).run()
     item = [i for i in server.calls if i.key == rec][0]
     assert item.awaiting_object_id == "o-await"          # the adapter calls check_verification, not upload
+
+
+def test_a_file_changed_while_awaiting_its_read_back_uploads_the_new_bytes(tmp_path):
+    root = project(tmp_path)
+    m = mig(tmp_path, root, FakeServer(), max_passes=1, conditions=lambda: {"call_active": True})
+    m.run()
+    m.manifest.update("lessons.md", awaiting_object_id="o-old")
+    (root / "lessons.md").write_text("lessons, edited after the 202")
+    server = FakeServer()
+    assert mig(tmp_path, root, server).run().status == "done"
+    item = [i for i in server.calls if i.key == "lessons.md"][0]
+    assert item.awaiting_object_id is None               # the old revision is dead: upload, not check_verification
+    assert server.objects["lessons.md"] == b"lessons, edited after the 202"
 
 
 def test_needs_fetch_is_told_once_per_run(tmp_path):
