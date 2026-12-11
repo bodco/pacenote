@@ -32,7 +32,7 @@ private func t2Wait(_ seconds: Double, _ cond: () -> Bool) async -> Bool {
 /// The row's failing-first check, on the spawn and on a configured Process.
 func sx3T2SpawnHasNoSecret() {
     let secrets = [t2Token1, t2Dedup]
-    let base = ["PATH": "/usr/bin:/bin", "HOME": "/Users/mike", "PACENOTE_ACCESS": t2Token1, "X_" + t2Dedup: "1"]
+    let base = ["PATH": "/usr/bin:/bin", "HOME": "/Users/example", "PACENOTE_ACCESS": t2Token1, "X_" + t2Dedup: "1"]
     let s = SX3Engine.spawn(python: "/usr/bin/python3", coreDir: "/tmp/core", support: "/tmp/support", base: base, secrets: secrets)
     expect(s.arguments == ["-u", "-m", "livetips_m0.sx3.worker"], "SX3 T2: the worker runs as python -u -m livetips_m0.sx3.worker")
     expect(s.clean(of: secrets), "SX3 T2: the spawn carries no token or dedup key")
