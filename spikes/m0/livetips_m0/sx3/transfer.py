@@ -7,8 +7,11 @@ Upload of one file: seal -> `init` -> one PUT to the presigned URL -> `confirm`.
   file is sealed again as a new revision (new `object_id`, new key, new nonce prefix; `replaces` stays the real
   current revision). The third failure on a path sets `flagged` beside `state: pending`, keeps the file, tells the host
   and stops: a flagged file is never retried by itself.
-- 402, 403, 404, 410, 426, 503 and a multipart answer are not retried here: the outcome says why and the file stays
-  pending. Only a missing answer (network error, 5xx) is retried, with a growing pause.
+- 401, 402, 403, 404, 410, 426, an API 503 and a multipart answer are not retried here: the outcome says why and the
+  file stays pending. Only a missing answer (network error, 5xx other than the API's 503, a busy storage 5xx) is
+  retried, with a growing pause.
+- A confirm that answered 202 and did not finish while polled keeps `awaiting_object_id`; `check_verification` looks
+  again later and handles a failed read-back like a mismatch, and a deleted or vanished object by no longer waiting.
 - Download: the object is fetched, its length and hash are checked against the API values, decrypted into a temp file
   next to the destination and moved into place only after the last chunk verified. A `pending` file is never
   overwritten, and a path that leaves the workspace is refused.
@@ -47,7 +50,9 @@ class ManifestPort(Protocol):
     An entry is a dict. Fields used here: `state` (`pending`, `downloaded`, `confirmed`), `object_id`, `rev`,
     `hmac_plain`, `confirm_failures`, `flagged` (a boolean beside `state: pending`, never a state of its own, so the
     wipe rule that protects `pending` still protects a flagged file), `awaiting_object_id`, `verified_at`,
-    `local_delete_ok`. `update` merges the given fields and must be atomic and durable."""
+    `local_delete_ok`. `update` merges the given fields and must be atomic and durable. The key is the file's
+    workspace-relative POSIX path (what `download` derives); T7 must normalize it (case, Unicode form) so the
+    `pending` guard of a download matches the upload's entry."""
 
     def get(self, key: str) -> Optional[Dict[str, Any]]: ...
 
@@ -81,9 +86,10 @@ class UploadSpec:
 @dataclass(frozen=True)
 class UploadOutcome:
     """`state` is `confirmed`, `pending` or `flagged`. `reason` is a stable code when it is not confirmed:
-    quota, forbidden, not_found, not_enabled, gone, upgrade_required, uploads_paused, rate_limited, offline,
-    server_error, invalid, conflict, replaces_stale, needs_multipart, verification_pending, source_missing, flagged,
-    storage_refused. Carries no key, token or URL."""
+    quota, unauthorized, forbidden, not_found, not_enabled, gone, upgrade_required, uploads_paused, rate_limited,
+    offline, server_error, invalid, conflict, replaces_stale, needs_multipart, verification_pending, source_missing,
+    flagged, storage_refused; from `check_verification` also checksum_mismatch (upload again), object_deleted and
+    nothing_awaited. Carries no key, token or URL."""
     state: str
     reason: Optional[str] = None
     object_id: Optional[str] = None
@@ -96,7 +102,8 @@ class UploadOutcome:
 
 @dataclass(frozen=True)
 class DownloadOutcome:
-    """`state` is `downloaded` or `failed`; `reason`: bad_path, pending_file, gone, forbidden, not_found, not_enabled,
+    """`state` is `downloaded` or `failed`; `reason`: bad_path, pending_file, gone, unauthorized, forbidden, not_found,
+    not_enabled,
     upgrade_required, offline, server_error, length_mismatch, hash_mismatch, bad_key, cannot_open, storage_refused."""
     state: str
     reason: Optional[str] = None
@@ -130,7 +137,8 @@ class _Stop(Exception):
 
 
 _REASONS = ((A.QuotaExceeded, "quota"), (A.UpgradeRequired, "upgrade_required"), (A.ObjectGone, "gone"),
-            (A.NotEnabled, "not_enabled"), (A.NotFound, "not_found"), (A.Forbidden, "forbidden"),
+            (A.NotEnabled, "not_enabled"), (A.NotFound, "not_found"), (A.Unauthorized, "unauthorized"),
+            (A.Forbidden, "forbidden"),
             (A.Invalid, "invalid"), (A.ServerError, "server_error"), (A.StorageError, "storage_refused"))
 
 
@@ -143,6 +151,20 @@ def _reason_of(err: A.ApiError) -> str:
         if isinstance(err, cls):
             return reason
     return "server_error"
+
+
+def _read_back(meta: dict) -> Optional[str]:
+    """What `GET /v1/objects/{id}` says about a 202 confirm: `confirmed`, `deleted`, `mismatch` or None (still
+    running). Contract gap (reported): there is no `failed` state, so a failed read-back is an object that is not
+    confirmed, no longer `pending_verification`, and has `confirm_failures` above zero or `flagged` set."""
+    state = meta.get("state")
+    if state == "confirmed" and meta.get("verified_at"):
+        return "confirmed"
+    if state == "deleted":
+        return "deleted"
+    if meta.get("flagged") or (state != "pending_verification" and int(meta.get("confirm_failures") or 0) > 0):
+        return "mismatch"
+    return None
 
 
 def safe_destination(root: Path, rel_path: str) -> Optional[Path]:
@@ -179,7 +201,8 @@ class Transfer:
     # ------------------------------------------------------------ shared plumbing
 
     def _call(self, fn: Callable[[], Any]) -> Any:
-        """Run one request; retry only when there was no usable answer (network error, 5xx other than 503)."""
+        """Run one request; retry only when there was no usable answer (network error, 5xx). The API's 503 is
+        `RetryLater` and is never retried here; a storage 503 is a `ServerError` and is."""
         delay = self._retry.base_delay
         for attempt in range(1, self._retry.attempts + 1):
             try:
@@ -187,8 +210,8 @@ class Transfer:
             except A.NetworkError:
                 if attempt == self._retry.attempts:
                     raise
-            except A.ServerError as e:
-                if attempt == self._retry.attempts or e.status == 503:
+            except A.ServerError:
+                if attempt == self._retry.attempts:
                     raise
             self._sleep(delay)
             delay = min(delay * 2, self._retry.max_delay)
@@ -203,8 +226,10 @@ class Transfer:
         entry = self._manifest.get(key) or {}
         if entry.get("flagged"):
             return UploadOutcome("flagged", "flagged", attempts=0)
-        if not Path(spec.source).is_file():
-            return self._pending(key, UploadOutcome("pending", "source_missing"))
+        if not Path(spec.source).is_file():                # no manifest entry for a file that is not there
+            out = UploadOutcome("pending", "source_missing")
+            self._event("sx3.upload.pending", key=key, reason=out.reason, retry_after_s=None)
+            return out
         self._manifest.update(key, state="pending")
         failures = int(entry.get("confirm_failures") or 0)
         restarts = 0
@@ -212,25 +237,30 @@ class Transfer:
         while True:
             attempts += 1
             try:
-                return replace(self._attempt(spec, attempts), attempts=attempts)
+                return self._pending(key, replace(self._attempt(spec, attempts), attempts=attempts))
             except _Stop as stop:
-                out = stop.outcome
-                return self._pending(key, UploadOutcome(out.state, out.reason, out.object_id, out.rev,
-                                                        out.local_delete_ok, out.retry_after_s, out.problem, attempts))
+                return self._pending(key, replace(stop.outcome, attempts=attempts))
             except _Mismatch as m:
-                failures = max(failures + 1, m.failures or 0)
-                flagged = m.flagged or failures >= MAX_MISMATCHES
-                fields = dict(state="pending", confirm_failures=failures)
+                failures, flagged = self._count_mismatch(key, failures, m)
                 if flagged:
-                    fields["flagged"] = True
-                self._manifest.update(key, **fields)          # durable before anything else happens
-                if flagged:
-                    self._event("sx3.upload.flagged", key=key, failures=failures)
                     return UploadOutcome("flagged", "flagged", attempts=attempts)
             except _Restart as r:
+                self._manifest.update(key, awaiting_object_id=None)    # that revision is dead: nothing to wait for
                 restarts += 1
                 if restarts > MAX_RESTARTS:
                     return self._pending(key, UploadOutcome("pending", r.reason, attempts=attempts))
+
+    def _count_mismatch(self, key: str, known: int, m: "_Mismatch") -> "tuple[int, bool]":
+        """Store one failed revision (durable before anything else happens); flag the path from the third one."""
+        failures = max(known + 1, m.failures or 0)
+        flagged = m.flagged or failures >= MAX_MISMATCHES
+        fields: Dict[str, Any] = dict(state="pending", confirm_failures=failures, awaiting_object_id=None)
+        if flagged:
+            fields["flagged"] = True
+        self._manifest.update(key, **fields)
+        if flagged:
+            self._event("sx3.upload.flagged", key=key, failures=failures)
+        return failures, flagged
 
     def _pending(self, key: str, out: UploadOutcome) -> UploadOutcome:
         if out.state == "pending":
@@ -242,6 +272,7 @@ class Transfer:
         key = spec.manifest_key
         object_id = self._mint_id()
         obj_key, prefix = crypto.new_object_key(), crypto.new_nonce_prefix()
+        own_tmp = self._tmp_dir is None
         tmp_root = self._tmp_dir or Path(spec.source).parent / _TMP_DIR
         tmp_root.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(prefix="up-", suffix=".sx3tmp", dir=str(tmp_root))
@@ -276,10 +307,11 @@ class Transfer:
                 os.unlink(tmp_name)
             except OSError:
                 pass
-            try:
-                tmp_root.rmdir()                                # only when empty
-            except OSError:
-                pass
+            if own_tmp:                                         # never the host's tmp_dir
+                try:
+                    tmp_root.rmdir()                            # only when empty
+                except OSError:
+                    pass
 
     def _outcome_of(self, err: A.ApiError, object_id: str) -> UploadOutcome:
         after = err.retry_after_s if isinstance(err, A.RetryLater) else None
@@ -334,17 +366,18 @@ class Transfer:
         return self._confirmed(spec.manifest_key, object_id, sealed.hmac_plain, state)
 
     def _poll(self, key: str, object_id: str) -> Optional[dict]:
-        """Wait for the background read-back. Contract gap (reported): the poll has no `failed` state, so a mismatch is
-        read from `ObjectMeta`: the object is not confirmed and `confirm_failures` is above zero or `flagged` is set."""
-        known = int((self._manifest.get(key) or {}).get("confirm_failures") or 0)
+        """Wait for the background read-back; `_read_back` says what each answer means."""
         for n in range(self._retry.poll_attempts):
-            meta = self._call(lambda: self._api.get_object(object_id))
-            if meta.get("state") == "confirmed" and meta.get("verified_at"):
+            try:
+                meta = self._call(lambda: self._api.get_object(object_id))
+            except (A.ObjectGone, A.NotFound):
+                raise _Restart("object_deleted")
+            verdict = _read_back(meta)
+            if verdict == "confirmed":
                 return meta
-            if meta.get("flagged") or (meta.get("state") != "pending_verification"
-                                       and int(meta.get("confirm_failures") or 0) > 0):
-                raise _Mismatch(int(meta.get("confirm_failures") or 0) or known + 1, bool(meta.get("flagged")))
-            if meta.get("state") == "deleted":
+            if verdict == "mismatch":
+                raise _Mismatch(int(meta.get("confirm_failures") or 0) or None, bool(meta.get("flagged")))
+            if verdict == "deleted":
                 raise _Restart("object_deleted")
             if n + 1 < self._retry.poll_attempts:
                 self._sleep(self._retry.poll_delay)
@@ -358,19 +391,37 @@ class Transfer:
         return UploadOutcome("confirmed", None, object_id, state.get("rev"), bool(state.get("local_delete_ok")))
 
     def check_verification(self, key: str) -> UploadOutcome:
-        """Look again at an upload whose confirm answered 202 and did not finish while it was polled."""
+        """Look again at an upload whose confirm answered 202 and did not finish while it was polled.
+
+        Host rule (for engine-T7): while `awaiting_object_id` is set, call this, not `upload`; `upload` would start a
+        new revision and drop the awaited one. A failed read-back counts one mismatch and clears the awaited id, so
+        the host then calls `upload` again (or shows the flag from the third one)."""
         entry = self._manifest.get(key) or {}
         object_id = entry.get("awaiting_object_id")
         if not object_id:
             return UploadOutcome("pending", "nothing_awaited")
         try:
             meta = self._call(lambda: self._api.get_object(object_id))
+        except (A.ObjectGone, A.NotFound) as e:               # the revision is gone: stop waiting, upload again
+            self._manifest.update(key, state="pending", awaiting_object_id=None)
+            return self._pending(key, self._outcome_of(e, object_id))
         except A.ApiError as e:
             return self._outcome_of(e, object_id)
         except A.NetworkError:
             return UploadOutcome("pending", "offline", object_id)
-        if meta.get("state") == "confirmed" and meta.get("verified_at"):
+        verdict = _read_back(meta)
+        if verdict == "confirmed":
             return self._confirmed(key, object_id, entry.get("hmac_plain"), meta)
+        if verdict == "mismatch":
+            known = int(entry.get("confirm_failures") or 0)
+            m = _Mismatch(int(meta.get("confirm_failures") or 0) or None, bool(meta.get("flagged")))
+            _failures, flagged = self._count_mismatch(key, known, m)
+            if flagged:
+                return UploadOutcome("flagged", "flagged", object_id)
+            return self._pending(key, UploadOutcome("pending", "checksum_mismatch", object_id, meta.get("rev")))
+        if verdict == "deleted":
+            self._manifest.update(key, state="pending", awaiting_object_id=None)
+            return self._pending(key, UploadOutcome("pending", "object_deleted", object_id, meta.get("rev")))
         return UploadOutcome("pending", "verification_pending", object_id, meta.get("rev"))
 
     # ------------------------------------------------------------ download

@@ -121,6 +121,10 @@ class Conflict(ApiError):                           # 409
         self.failures, self.flagged = failures, bool(flagged)
 
 
+class Unauthorized(ApiError):                       # 401: the session is missing or expired, sign in again
+    pass
+
+
 class Forbidden(ApiError):                          # 403 (forbidden or the existing plan problem)
     pass
 
@@ -180,6 +184,8 @@ def problem_from_response(resp: Response) -> ApiError:
     if s == 409:
         return Conflict(s, t or "conflict", c, m, failures=_int_or_none(body.get("failures")),
                         flagged=body.get("flagged"))
+    if s == 401:
+        return Unauthorized(s, t or "unauthorized", c, m)
     if s == 403:
         return Forbidden(s, t or "forbidden", c, m)
     if s == 404:

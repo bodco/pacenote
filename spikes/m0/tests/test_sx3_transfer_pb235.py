@@ -254,13 +254,22 @@ def test_202_poll_that_reports_a_failed_hash_counts_as_a_mismatch(rig):
     rig.server.corrupt_puts = 1
     out = rig.tr.upload(rig.spec(rig.source()))
     assert out.state == "confirmed" and out.attempts == 2
+    assert any(f.get("confirm_failures") == 1 and f.get("state") == "pending" for _, f in rig.manifest.history)
 
 
-def test_202_that_never_finishes_stays_pending_and_can_be_checked_later(rig):
-    class Slow(FakeObjectsServer):
-        def _get(self, oid):
+class _Slow(FakeObjectsServer):
+    """The background read-back does not finish while it is polled; `hold = False` lets the real route answer."""
+    hold = True
+
+    def _get(self, oid):
+        if self.hold:
             return self._state(oid, 200)
-    rig.server = Slow()
+        return super()._get(oid)
+
+
+def _stuck_upload(rig):
+    """An upload whose confirm answered 202 and whose read-back was still running when the polls ran out."""
+    rig.server = _Slow()
     rig.api = A.SX3Api(API, rig.server, lambda: TOKEN)
     rig.tr = T.Transfer(rig.api, rig.manifest, emit=rig.events.append, sleep=rig.sleeps.append,
                         retry=T.RetryPolicy(poll_attempts=2, poll_delay=0.5))
@@ -268,16 +277,128 @@ def test_202_that_never_finishes_stays_pending_and_can_be_checked_later(rig):
     out = rig.tr.upload(rig.spec(rig.source()))
     assert (out.state, out.reason) == ("pending", "verification_pending")
     assert rig.manifest.get("notes.md")["awaiting_object_id"] == out.object_id
+    rig.server.hold = False
+    return out
+
+
+def test_202_that_never_finishes_stays_pending_and_can_be_checked_later(rig):
+    out = _stuck_upload(rig)
+    assert [e["reason"] for e in rig.events if e["event"] == "sx3.upload.pending"] == ["verification_pending"]
     rig.server.objects[out.object_id]["state"] = "confirmed"
     rig.server.objects[out.object_id]["verified_at"] = "2026-12-11T21:00:00Z"
     later = rig.tr.check_verification("notes.md")
     assert later.state == "confirmed" and rig.manifest.get("notes.md")["state"] == "confirmed"
 
 
+def test_check_verification_sees_a_failed_read_back_and_counts_it_once(rig):
+    out = _stuck_upload(rig)
+    o = rig.server.objects[out.object_id]
+    o["state"], o["confirm_failures"] = "uploading", 1             # the read-back found a different hash
+    later = rig.tr.check_verification("notes.md")
+    assert (later.state, later.reason, later.object_id) == ("pending", "checksum_mismatch", out.object_id)
+    e = rig.manifest.get("notes.md")
+    assert (e["state"], e["confirm_failures"], e.get("awaiting_object_id"), e.get("flagged")) == ("pending", 1, None, None)
+    assert [e["reason"] for e in rig.events if e["event"] == "sx3.upload.pending"][-1] == "checksum_mismatch"
+    again = rig.tr.check_verification("notes.md")                   # nothing is counted twice
+    assert again.reason == "nothing_awaited" and rig.manifest.get("notes.md")["confirm_failures"] == 1
+    assert rig.tr.upload(rig.spec(rig.root / "notes.md")).state == "confirmed"   # the host uploads it again
+
+
+def test_check_verification_third_failure_flags_the_file(rig):
+    out = _stuck_upload(rig)
+    rig.manifest.update("notes.md", confirm_failures=2)            # two earlier mismatches on this path
+    o = rig.server.objects[out.object_id]
+    o["state"], o["confirm_failures"] = "uploading", 1
+    later = rig.tr.check_verification("notes.md")
+    assert (later.state, later.reason) == ("flagged", "flagged")
+    e = rig.manifest.get("notes.md")
+    assert (e["state"], e["confirm_failures"], e["flagged"], e.get("awaiting_object_id")) == ("pending", 3, True, None)
+    assert [x["event"] for x in rig.events if x["event"] == "sx3.upload.flagged"] == ["sx3.upload.flagged"]
+    assert (rig.root / "notes.md").read_bytes() == PLAIN
+
+
+def test_check_verification_of_a_deleted_object_stops_waiting(rig):
+    out = _stuck_upload(rig)
+    rig.server.objects[out.object_id]["state"] = "deleted"
+    later = rig.tr.check_verification("notes.md")
+    assert (later.state, later.reason) == ("pending", "object_deleted")
+    e = rig.manifest.get("notes.md")
+    assert e.get("awaiting_object_id") is None and int(e.get("confirm_failures") or 0) == 0
+    assert rig.tr.check_verification("notes.md").reason == "nothing_awaited"
+
+
+@pytest.mark.parametrize("status,reason", [(404, "not_found"), (410, "gone")])
+def test_check_verification_of_an_object_the_server_no_longer_shows_stops_waiting(rig, status, reason):
+    out = _stuck_upload(rig)
+    if status == 404:
+        del rig.server.objects[out.object_id]
+    else:
+        rig.server._get = lambda oid: A.Response(410, {}, json.dumps(
+            {"type": "gone", "code": "object_gone", "message": "m", "reason": "expired"}).encode())
+    later = rig.tr.check_verification("notes.md")
+    assert (later.state, later.reason) == ("pending", reason)
+    e = rig.manifest.get("notes.md")
+    assert e.get("awaiting_object_id") is None and int(e.get("confirm_failures") or 0) == 0
+
+
+def test_poll_that_answers_410_restarts_as_a_new_revision(rig):
+    class GoneOnce(FakeObjectsServer):
+        gone = 1
+
+        def _get(self, oid):
+            if self.gone:
+                self.gone -= 1
+                return A.Response(410, {}, json.dumps({"type": "gone", "code": "object_gone", "message": "m",
+                                                       "reason": "deleted"}).encode())
+            return super()._get(oid)
+    rig.server = GoneOnce()
+    rig.api = A.SX3Api(API, rig.server, lambda: TOKEN)
+    rig.tr = T.Transfer(rig.api, rig.manifest, emit=rig.events.append, sleep=rig.sleeps.append)
+    rig.server.async_confirm = 2
+    out = rig.tr.upload(rig.spec(rig.source()))
+    assert (out.state, out.attempts) == ("confirmed", 2)
+    e = rig.manifest.get("notes.md")
+    assert e.get("awaiting_object_id") is None and e["confirm_failures"] == 0
+
+
+def test_mismatch_found_by_the_poll_clears_the_awaited_id(rig):
+    rig.server.async_confirm = 3
+    rig.server.corrupt_puts = 3
+    out = rig.tr.upload(rig.spec(rig.source()))
+    assert (out.state, out.attempts) == ("flagged", 3)
+    e = rig.manifest.get("notes.md")
+    assert e.get("awaiting_object_id") is None and e["confirm_failures"] == 3
+    assert rig.tr.check_verification("notes.md").reason == "nothing_awaited"
+    assert rig.manifest.get("notes.md")["confirm_failures"] == 3
+
+
 def test_missing_source_stays_pending(rig):
     spec = rig.spec(rig.root / "gone.md")
     out = rig.tr.upload(spec)
     assert (out.state, out.reason) == ("pending", "source_missing")
+    assert rig.manifest.get("gone.md") is None                      # no pending entry for a file that is not there
+
+
+def test_storage_5xx_on_the_put_is_retried(rig):
+    rig.server.bucket_5xx = 1
+    out = rig.tr.upload(rig.spec(rig.source()))
+    assert out.state == "confirmed" and rig.sleeps == [1.0]
+
+
+def test_401_maps_to_unauthorized(rig):
+    rig.api = A.SX3Api(API, rig.server, lambda: "TEST-ONLY-stale-token")
+    rig.tr = T.Transfer(rig.api, rig.manifest, emit=rig.events.append, sleep=rig.sleeps.append)
+    src = rig.source()
+    out = rig.tr.upload(rig.spec(src))
+    assert (out.state, out.reason) == ("pending", "unauthorized") and src.exists() and rig.sleeps == []
+
+
+def test_a_host_tmp_dir_is_never_removed(rig, tmp_path):
+    host_tmp = tmp_path / "host-tmp"
+    host_tmp.mkdir()
+    rig.tr = T.Transfer(rig.api, rig.manifest, emit=rig.events.append, sleep=rig.sleeps.append, tmp_dir=host_tmp)
+    assert rig.tr.upload(rig.spec(rig.source())).state == "confirmed"
+    assert host_tmp.is_dir() and not list(host_tmp.iterdir())
 
 
 def test_nothing_secret_in_outcomes_events_or_reprs(rig):
@@ -291,12 +412,6 @@ def test_nothing_secret_in_outcomes_events_or_reprs(rig):
 
 
 # ---------------------------------------------------------------- download
-
-def _seed_vector(rig, name="three_chunks_short_last"):
-    v = next(v for v in VECTORS["vectors"] if v["name"] == name) if any(
-        v["name"] == name for v in VECTORS["vectors"]) else VECTORS["vectors"][-2]
-    return v
-
 
 def _seed(rig, v, kind="notes"):
     oid = v["object_id"]
@@ -435,6 +550,7 @@ def test_download_never_reports_the_key(rig):
     (404, {"type": "not_enabled", "code": "sx3_not_enabled"}, A.NotEnabled),
     (404, {"type": "not_found", "code": "not_found"}, A.NotFound),
     (422, {"type": "invalid", "code": "malformed"}, A.Invalid),
+    (401, {"type": "forbidden", "code": "no_session"}, A.Unauthorized),
     (500, {}, A.ServerError),
 ])
 def test_problem_mapping(status, body, cls):

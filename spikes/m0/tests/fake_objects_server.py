@@ -54,7 +54,7 @@ class FakeObjectsServer(A.Transport):
         self.multipart = False       # init answers mode multipart
         self.gone_downloads = {}     # object_id -> reason
         self.expire_presign_once = 0 # the next N bucket requests answer 403 (an expired signature)
-        self.poll_mismatch = False   # with async_confirm: the poll reports a failed hash check
+        self.bucket_5xx = 0          # the next N bucket requests answer 503 (storage busy)
 
     # ------------------------------------------------------------ the Transport
 
@@ -194,10 +194,7 @@ class FakeObjectsServer(A.Transport):
         if o is None:
             return _problem(404, "not_found", "not_found")
         if o["state"] == "pending_verification":      # the background read-back finishes on the first poll
-            if self.poll_mismatch:
-                self._mismatch(oid)
-                o["state"] = "uploading"
-            elif hashlib.sha256(self.bucket[oid]).hexdigest() == o["claimed"]:
+            if hashlib.sha256(self.bucket[oid]).hexdigest() == o["claimed"]:
                 self._finish(oid)
             else:
                 self._mismatch(oid)
@@ -226,6 +223,9 @@ class FakeObjectsServer(A.Transport):
         if self.expire_presign_once:
             self.expire_presign_once -= 1
             return A.Response(403, {}, b"<Error>SignatureDoesNotMatch</Error>")
+        if self.bucket_5xx:
+            self.bucket_5xx -= 1
+            return A.Response(503, {}, b"<Error>SlowDown</Error>")
         oid = parts.path[len("/o/"):]
         if method == "PUT":
             data = body if isinstance(body, (bytes, bytearray)) else body.read()
