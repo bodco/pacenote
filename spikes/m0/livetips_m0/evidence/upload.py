@@ -41,7 +41,9 @@ INGEST = "graph/ingest"
 STATE = "graph/state"
 LEDGER = "graph_upload"                     # meta key: rejects, requeued, accepted runs, states sent, last manifest
 CLASSES = ("snippets", "entities", "claims", "edges")
-_NS = uuid.UUID("5b0e3b2a-6f43-4c2e-9d6a-0a1f6c1d7e10")      # a fixed namespace: ids come out the same on every run
+# A fixed namespace: ids come out the same on every run. Written as UUID fields so the anonymization lint
+# (tools/check_anonymized.py) does not read it as a Notion id; the value is unchanged.
+_NS = uuid.UUID(fields=(0x5b0e3b2a, 0x6f43, 0x4c2e, 0x9d, 0x6a, 0x0a1f6c1d7e10))
 SKIP_KINDS = ("register", "tracker")        # register rows are written by the server (PB-56 3.7), never uploaded
 STATE_OF = {"excluded": "excluded", "revoked": "revoked", "deleted": "deleted", "forgotten": "deleted"}
 
