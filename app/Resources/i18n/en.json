@@ -5328,5 +5328,13 @@
  "perm.pane.calendars": "Calendars",
  "ask.missing": "What I could not find",
  "ask.unavailable": "The answer is not available right now. Try again in a moment.",
- "ask.step": "Step {n}"
+ "ask.step": "Step {n}",
+ "prep.err.badKey": "The Claude API key was not accepted: check it in Settings > Keys",
+ "prep.err.quota": "The AI has no credit or hit its limit: add credit or wait, then try again",
+ "prep.err.network": "No connection to the AI: check the network and try again",
+ "prep.err.other": "The preparation failed: try again",
+ "home.noBriefForCall": "No brief for this call",
+ "home.noBriefWhy": "No brief for this call: {why}",
+ "home.prepRetry": "Retry",
+ "home.startAnyway": "Start anyway"
 }

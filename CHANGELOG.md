@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **A failed preparation names the real cause.** A missing API key, Claude Code not installed or signed out, no credit and no network each get their own line for the AI used, the call's card shows "No brief for this call" with Retry and Start anyway, and the spend ledger row carries the reason.
+
 ## 0.32.0 (2026-12-10)
 
 - **A Notion page that is not a database can be a destination.** The database pickers in Settings > Integrations >

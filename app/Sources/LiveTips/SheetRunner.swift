@@ -140,6 +140,11 @@ final class SheetRunner: ObservableObject {
     }
 
     static func whyNot(_ r: String) -> String {
+        // PB-192: the real cause for this route (an API key missing is never "not signed in", Claude Code missing is not "signed out")
+        let p = PrepRunner.shared
+        let key = r == AIRoute.api ? p.hasAPIKey : r == AIRoute.openai ? p.hasOpenAIKey : r == AIRoute.gemini ? p.hasGeminiKey : true
+        let cli = r == AIRoute.codex ? CodexAccount.cliPath != nil : PrepRunner.claudePath != nil
+        if let c = PrepFailure.setup(route: r, hasKey: key, cliInstalled: cli, signedIn: p.loggedIn) { return L(PrepFailure.i18nKey(c)) }
         switch r {
         case AIRoute.codex: return L("ai.codex.missing")
         case AIRoute.openai: return L("prep.err.noOpenAIKey")
@@ -633,7 +638,7 @@ final class SheetRunner: ObservableObject {
                 // 0.10.0 (AI chain, owner 12.11): the next AI of the chain, automatically, with a notice; every AI once
                 let tried = j.tried + [j.route] + (((o["switches"] as? [[String: Any]]) ?? []).compactMap { $0["from"] as? String })
                 if c.ai.autoSwitch, let alt = Self.nextInChain(after: tried, config: c) {
-                    PrepRunner.ledger(job: "prep", route: routeName, usd: usd, meta: meta, ok: false)
+                    PrepRunner.ledger(job: "prep", route: routeName, usd: usd, meta: meta, ok: false, reason: PrepFailure.runtime(route: j.route, text: err))
                     var j2 = j
                     end(j, ok: false, notify: false)
                     j2.switchedFrom = j2.switchedFrom ?? j.route; j2.switchReason = err; j2.route = alt; j2.tried = tried
@@ -643,7 +648,7 @@ final class SheetRunner: ObservableObject {
                     return
                 }
                 if !c.ai.autoSwitch, j.switchedFrom == nil, let alt = Self.alternative(to: j.route, config: c) {
-                    PrepRunner.ledger(job: "prep", route: routeName, usd: usd, meta: meta, ok: false)
+                    PrepRunner.ledger(job: "prep", route: routeName, usd: usd, meta: meta, ok: false, reason: PrepFailure.runtime(route: j.route, text: err))
                     var j2 = j
                     end(j, ok: false, notify: false)
                     if SheetPipeline.asksRouteSwitch(interactive: j.interactive, callLive: CallEngine.shared.isRunning) {
@@ -658,7 +663,10 @@ final class SheetRunner: ObservableObject {
                 }
             }
         }
-        if !reused { PrepRunner.ledger(job: j.refresh ? "prep_refresh" : "prep", route: routeName, usd: usd, meta: meta, ok: ok) }
+        if !reused {
+            PrepRunner.ledger(job: j.refresh ? "prep_refresh" : "prep", route: routeName, usd: usd, meta: meta, ok: ok,
+                              reason: ok ? nil : PrepFailure.runtime(route: j.route, text: result))     // PB-192
+        }
         if !ok {     // 0.19.0 (S4): the failed build in v2 (never the error text)
             let secs = Int(Date().timeIntervalSince(startedAt)), prov = Analytics.provider(route: j.route)
             AnalyticsTracker.shared.track("prepare_run", ["type": Analytics.callType(j.prep.callType), "source": "sheet",

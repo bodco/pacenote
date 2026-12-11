@@ -2536,6 +2536,12 @@ time on the call on a red plate, Show tips, the Meeting Sheet and End the call. 
 until tomorrow"; without a calendar it offers to connect one and lists the calls planned by hand; the first launch
 shows three steps. In a narrow window the columns go one under the other. Classic uses the same layout.
 
+**A failed preparation says why (PB-192).** The error names the real cause for the AI that was used: the Claude API
+key is missing or was not accepted, Claude Code is not installed or signed out, no credit or a limit, or no network. The
+API key route never says anything about Claude Code. The call's card then reads "No brief for this call" with the
+reason, and offers "Retry" and "Start anyway". The spend ledger row of a failed preparation carries the reason as a short
+code (`reason`), not only `error: true`.
+
 **Home acts on the brief (0.25).** The main button of the next call follows the brief, not the clock: without a brief
 it is "Prepare brief" (with how long a preparation usually takes, once there are a few) and "Start without prep" next to
 it; while the brief is prepared the button shows its progress and "Start call now" stays one click away (the brief joins
