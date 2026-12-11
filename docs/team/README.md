@@ -3,18 +3,20 @@
 [Українською](README.uk.md)
 
 **Status:** Stage 0 works today. Stage 1 is being built: the server part has run since 2026-11-15, the app part
-comes next (see Stage 1). The diagram below is the original idea from 2026-10-28; in Stage 1 transcripts stay with
-the person (on the Mac and, if they choose, in their Google Drive) and preparation stays on the Mac.
+comes next (see Stage 1). The diagram below is the original idea from 2026-10-28; for a project kept on the Pacenote
+server, transcripts go to the server, encrypted, and preparation runs on the Mac with the person's own AI account.
+A project kept on this Mac only stays as before.
 
 **The question:** project knowledge lives in one place, several people (PMs, sales) use the app, each
 prepares for their own calls, and all summaries land in one place. How should that be organized?
 
 ## The one principle
 
-**Recording, speech recognition, live tips and voice prints stay on each person's Mac. Knowledge,
-preparation and summaries become shared.**
+**Speech recognition, live tips during the call and voice prints stay on each person's Mac. Recordings and the text
+of the tips after the call go to the server, encrypted. Knowledge, preparation and summaries become shared.**
 
-- Audio never leaves the Mac. That is the privacy promise, and it keeps working in a team.
+- Audio never goes to an AI. That is the privacy promise, and it keeps working in a team. Recordings go to the team's
+  server encrypted, by policy (the organization decides who may open them); without a recording no audio leaves the Mac.
 - A tip must arrive within 1-2 seconds of the question. A round trip to a team server adds a delay
   and a point of failure in the middle of a call, so live tips keep calling Claude directly.
 - Preparation and summaries are not time-critical. They are where shared knowledge pays off, so they
@@ -65,7 +67,9 @@ roles and CRM connectors. Stage 2 is what a larger organization would need later
      Drive on that Mac.
 
 3. **Each Mac runs Google Drive for desktop** with the team folders **available offline** (mirror
-   mode, or "Available offline" on the folders in stream mode). Claude Code reads real files during
+   mode, or "Available offline" on the folders in stream mode). This is the Stage 0 setup, and it still applies to
+   projects kept on this Mac only. Drive is no longer the team's store of calls: for a project kept on the Pacenote
+   server, project files and transcripts are on the server and open from there. Claude Code reads real files during
    the preparation and the local search builds its index from them; files that exist only in the
    cloud would be skipped or slow.
 
@@ -74,9 +78,9 @@ roles and CRM connectors. Stage 2 is what a larger organization would need later
    The path differs per person, which is fine: the app stores it per Mac.
 
 5. **Summaries go to one Notion database.** Everyone's Pacenote writes the meeting page into the same
-   Meetings database (each person uses their own Notion token with access to it). Transcripts stay in
-   the project's `live/` folder in Drive, so the team has both: the readable page in Notion and the
-   full text next to the project files.
+   Meetings database (each person uses their own Notion token with access to it). Transcripts are on the
+   Pacenote server (the Drive copy in the project's `live/` folder is optional, and the only copy for a project kept on
+   this Mac only), so the team has both: the readable page in Notion and the full text with the call.
 
 6. **Claude access per person.** Either each person's own Claude plan (Settings > AI > Claude account,
    good for preparation and summaries) or an API key from the organization's Anthropic Console.
@@ -110,25 +114,32 @@ isolation tests). The app does not use it yet: signing in from the app comes nex
 
 ### Goal
 
-Every person keeps working on their Mac as today. After each call the app also keeps a copy of the call's results
-on the Pacenote server, so they are not lost with the Mac, can be opened on another Mac and later on the phone, and
-a team lead can see the calls of the people they manage. The server is optional: without signing in, nothing changes.
+Every person keeps working on their Mac as today. For a project kept on this Mac only, the app also keeps a copy of the
+call's results on the Pacenote server; for a project kept on the server, the server holds the original of the call and
+its files. Either way the calls are not lost with the Mac, can be opened on another Mac and later on the phone, and
+a team lead can see the calls of the people they manage (their transcripts and recordings only for a project kept on
+the server and only when the organization turns that on). The server is optional: without signing in, nothing changes.
 
 ### What goes to the server, and what never does
 
+The table is for a project kept on the Pacenote server. A project kept on this Mac only sends nothing new (a lead
+still sees its summaries, not its transcripts or recordings).
+
 | Data | Mac | The person's Google Drive | Pacenote server |
 |---|---|---|---|
-| Audio of the call | yes (during recognition; the file if recording is on) | only if a recording is uploaded | **never** |
-| Screen recording (video) | yes | yes, in the chosen folder | only the link |
-| Transcript | yes | optional, a `.md` file next to the recording | only the link |
+| Audio of the call | yes (during recognition; the recording until the server confirms it) | only if a recording is uploaded by the person | the recording, encrypted; audio is never sent to an AI |
+| Screen recording (video) | yes, until the server confirms it | optional, in the chosen folder | yes, encrypted |
+| Transcript | yes, until the server confirms it | optional, a `.md` file next to the recording | yes, encrypted |
 | Voice prints, settings, keys | yes | no | never |
-| Live tips | yes | no | never (only counts: shown, rated useful) |
-| Meeting Sheet | yes | no | yes |
-| Summary, decisions, tasks | yes | no | yes |
+| Live tips | yes, during the call | no | the text in the owner-only `.work` archive, encrypted (and counts: shown, rated useful) |
+| Meeting Sheet | yes, until the server confirms it | no | yes |
+| Summary, decisions, tasks | yes, until the server confirms it | no | yes |
 | Call details (title, time, length, type, project, participants, consent) | yes | no | yes |
 | Shared calendar events (PB-115: title, start, end, number of other people, call link; in a team, only the calendars the person ticked) | yes | no | yes, only the latest set |
 
-The Mac stays the source of truth for its own calls; the server holds a copy.
+For a project kept on the Pacenote server, the server is the single source of truth: the Mac holds a temporary
+workspace, plus a read-only copy if the person chose that mode. For a project kept on this Mac only, the Mac stays the
+source of truth for its own calls and nothing new goes to the server.
 
 ### Components
 
@@ -176,7 +187,8 @@ so moving to a team needs no data migration.
 | Call details | yes | yes | totals only, no titles | no |
 | Summary, decisions, tasks | yes | yes | no | no |
 | Meeting Sheet | yes | yes, unless the organization turns it off | no | no |
-| Links to the recording and transcript | yes | yes (Drive decides who can open them) | no | no |
+| Links to the recording and transcript in Drive | yes | yes (Drive decides who can open them) | no | no |
+| The transcript and the recording on the server (a project kept on the server) | yes | yes, if the organization turns it on (every opening is logged); never for a private call | no | no |
 | A call marked private | yes | only that it happened and its length | no | no |
 
 When a person leaves an organization, their calls stay with the organization. Recordings and transcripts in Google
@@ -214,10 +226,12 @@ best.
 
 - Settings > Account: **Sign in to Pacenote**, devices, sign out, delete server data.
 - After the notes, the call goes into a send queue that survives restarts and being offline. Sending can be turned
-  off for a project or a single call.
+  off for a project or a single call (only for a project kept on this Mac only; a project kept on the server always
+  syncs).
 - Settings > Call recording > Google Drive: choose the folder for recordings (a shared drive works too) and,
   optionally, a transcript `.md` next to each recording.
-- Live tips, recording and preparation: unchanged.
+- Live tips during the call: unchanged. Recording and preparation: unchanged for a project kept on this Mac only; for a
+  project kept on the server the recording is uploaded and preparation runs on the material the server selects.
 
 ### Build plan
 
