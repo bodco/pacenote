@@ -7,6 +7,7 @@ there); it prints the check_dmg lines so the result can be attached to the task.
 """
 import importlib.util
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -245,6 +246,38 @@ def test_applocation_still_keys_the_offer_on_volumes_and_read_only():
     """The gate mirrors AppLocation.classify; if the Swift condition changes, this test points at the gate."""
     src = (ROOT / "app" / "Sources" / "LiveTipsCore" / "AppLocation.swift").read_text(encoding="utf-8")
     assert 'p.hasPrefix("/Volumes/") && isReadOnlyVolume { return .diskImage }' in src
+
+
+def test_background_has_one_drawing_source():
+    """make_background.py draws the pictures from make_dmg.py's numbers; the PowerShell file only calls it, so it
+    cannot redraw them at a stale size (round 2: it had its own $H = 440 while the window is 468)."""
+    ps1 = DMG_DIR / "make_background.ps1"
+    if ps1.exists():
+        src = ps1.read_text(encoding="utf-8")
+        assert "make_background.py" in src
+        assert "System.Drawing" not in src and not re.search(r"\$(W|H)\s*=\s*\d", src)
+
+
+def test_gate_mounts_like_finder_and_checks_the_format(gate, monkeypatch, tmp_path):
+    """Without -readonly the read-only check can fail for a writable image; the UDZO format line is reported too."""
+    import types
+    calls = []
+    fake_chk = types.SimpleNamespace(
+        image_format_line=lambda p: (False, "read_only_format", "image format UDRW"),
+        check_folder=lambda root, app, readme: [])
+    monkeypatch.setitem(sys.modules, "check_dmg", fake_chk)
+    monkeypatch.setattr(gate, "sh", lambda args, **kw: (0, ""))
+
+    def fake_run(args, **kw):
+        calls.append(args)
+        return types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"stop here")
+    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+    dmg = tmp_path / "Pacenote.dmg"
+    dmg.write_bytes(b"x")
+    res = {n: ok for n, ok, _ in gate.check_dmg_image(str(dmg))}
+    attach = [a for a in calls if "attach" in a]
+    assert attach and "-readonly" not in attach[0] and "-mountpoint" not in attach[0]
+    assert res["dmg-read_only_format"] is False
 
 
 def test_gate_dmg_mode_rejects_bad_arguments(gate, capsys):

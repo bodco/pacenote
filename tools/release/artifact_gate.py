@@ -389,6 +389,9 @@ def disk_image_offer_verdict(mount_point, read_only, app_name="Pacenote.app"):
     return False, detail + ": " + " and ".join(why) + ", PB-206 would not offer Move to Applications"
 
 
+ATTACH_ARGS = ["/usr/bin/hdiutil", "attach", "-nobrowse", "-noautoopen", "-noverify"]
+
+
 def _detach(mount_point):
     """Detach, retry with -force; a WARN line when it still fails (never silent)."""
     out = ""
@@ -402,7 +405,8 @@ def _detach(mount_point):
 
 
 def check_dmg_image(dmg, app_name="Pacenote.app", need_readme=True):
-    """List of (name, ok, detail) for a .dmg on a Mac: quarantined copy, mounted read-only under /Volumes, checked."""
+    """List of (name, ok, detail) for a .dmg on a Mac: quarantined copy, format UDZO, mounted as Finder would (no
+    -readonly) under /Volumes, the volume read-only, then the check_dmg checks."""
     tools = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if tools not in sys.path:
         sys.path.insert(0, tools)
@@ -417,9 +421,12 @@ def check_dmg_image(dmg, app_name="Pacenote.app", need_readme=True):
         rc, msg = sh(["xattr", "-w", "com.apple.quarantine", QUARANTINE, copy])
         out.append(("dmg-quarantine", rc == 0, "copy carries com.apple.quarantine" if rc == 0
                     else "xattr rc %s: %s" % (rc, msg.strip()[:120])))
+        ok, name, detail = check_dmg.image_format_line(copy)
+        out.append(("dmg-" + name, ok, detail))
         try:
-            r = subprocess.run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-noverify",
-                                "-plist", copy], capture_output=True, timeout=300)
+            # No -readonly: the volume is mounted the way Finder mounts a download, so the read-only check below can
+            # fail for a writable image format instead of always passing.
+            r = subprocess.run(ATTACH_ARGS + ["-plist", copy], capture_output=True, timeout=300)
             rc, plist, err = r.returncode, r.stdout, r.stderr.decode("utf-8", "replace")
         except (OSError, subprocess.TimeoutExpired) as e:
             rc, plist, err = 124, b"", str(e)

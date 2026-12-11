@@ -98,6 +98,16 @@ def check_folder(root, app_name="Pacenote.app", need_readme=True):
     return evaluate(collect_facts(root), app_name, need_readme)
 
 
+def image_format_line(path):
+    """(ok, "read_only_format", detail): PB-206's "Move to Applications" offer keys on a read-only volume under
+    /Volumes; a compressed UDZO image always mounts read-only, a writable one would not. macOS only (hdiutil)."""
+    fmt = "unknown"
+    info = subprocess.run(["/usr/bin/hdiutil", "imageinfo", "-plist", path], capture_output=True, timeout=TIMEOUT)
+    if info.returncode == 0:
+        fmt = str(plistlib.loads(info.stdout).get("Format", "unknown"))
+    return (fmt == "UDZO", "read_only_format", "image format %s (UDZO mounts read-only, which PB-206's offer needs)" % fmt)
+
+
 def check_image(path, app_name="Pacenote.app", need_readme=True):
     """Mount a .dmg read-only, check it, always detach. A folder is checked in place."""
     if os.path.isdir(path):
@@ -107,13 +117,7 @@ def check_image(path, app_name="Pacenote.app", need_readme=True):
     mnt = tempfile.mkdtemp(prefix="pn-chk-")
     attached = False
     try:
-        # PB-206's "Move to Applications" offer keys on a read-only volume under /Volumes: a compressed UDZO image
-        # always mounts read-only, a writable one would not.
-        fmt = "unknown"
-        info = subprocess.run(["/usr/bin/hdiutil", "imageinfo", "-plist", path], capture_output=True, timeout=TIMEOUT)
-        if info.returncode == 0:
-            fmt = str(plistlib.loads(info.stdout).get("Format", "unknown"))
-        format_line = (fmt == "UDZO", "read_only_format", "image format %s (UDZO mounts read-only, which PB-206's offer needs)" % fmt)
+        format_line = image_format_line(path)
         r = subprocess.run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-noverify",
                             "-plist", "-mountpoint", mnt, path], capture_output=True, timeout=TIMEOUT)
         if r.returncode != 0:

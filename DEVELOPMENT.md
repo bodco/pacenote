@@ -666,8 +666,9 @@ redraws the pictures from them (standard library only). `tools/check_dmg.py <dmg
 check (format UDZO, `.DS_Store`, `.background`, the link to /Applications, one app with the right name, the first step of
 "Read me first", the layout in the `.DS_Store`, the background set; `--app-name` and `--no-readme` for the own build
 line). `python3 tools/release/artifact_gate.py --dmg <Pacenote.dmg> [--app-name ...] [--no-readme]` is the artifact
-gate step for the image: it gives a copy the quarantine attribute (as a download has), mounts it with hdiutil
-read-only at its default place under `/Volumes` (no `-mountpoint`), checks that the app there is what `AppLocation.classify` calls a disk
+gate step for the image: it gives a copy the quarantine attribute (as a download has), checks the format is UDZO,
+mounts it with hdiutil the way Finder does (no `-readonly`, no `-mountpoint`, so it lands under `/Volumes` and a
+writable image shows up as a writable volume), checks that the app there is what `AppLocation.classify` calls a disk
 image (PB-206's Move to Applications offer: a path under `/Volumes/` on a read-only volume), then runs the
 `check_dmg` checks on the mounted folder. It launches nothing; the offer on screen is checked by a person on the Mac.
 The build scripts in `private/` and the release gate call these tools once the owner session wires them. Tests: `tools/tests/test_pb244_dmg_layout.py`; the
