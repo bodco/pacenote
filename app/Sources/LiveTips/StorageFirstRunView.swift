@@ -4,8 +4,9 @@ import LiveTipsCore
 
 // PB-122 app-T4 (SX3, spec 8.0, 1A.2): the first-start screen, the mode picker the project wizard uses, and the grace
 // banner. The logic is in LiveTipsCore/StorageFirstRun.swift (checked by CoreChecks). Nothing here moves a project:
-// Confirm hands a decision to `onConfirm`; the window is mounted by the caller (see StorageFirstRunWindow) and is not
-// shown while the flag `sx3` is off.
+// Confirm hands a decision to `onConfirm`. The window opens from the first-start steps and from the app start (see
+// StorageFirstRunWindow) and never while the flag `sx3` is off. The banner has no live mount yet: the organization
+// policy per project comes from the server tasks; it is drawn by the appshots (SheetShotsStorage.swift).
 
 enum StorageModeText {
     static func name(_ m: StorageMode) -> String {
@@ -107,37 +108,63 @@ struct OrgNoLocalBanner: View {
     }
 }
 
-/// Where the screen is opened from. `showIfNeeded` does nothing with the flag off, signed out, or after a confirmed
-/// answer; closing the window is not an answer, so the screen comes back at the next start (8.0). The first audience is
-/// kept, so a new account that closes the screen is not treated as an existing user next time (the first-start steps
-/// set `onboardingDone`). The caller saves the decision and returns true; only then is the answer kept. The call site
-/// (the start path in MenuBar.launchWindows, after sign-in) is not in this row and is not wired here.
+/// Where the screen is opened from: `afterOnboarding` (a new account, from the first-start steps) and `showAtStart`
+/// (every start, from MenuBar.launchWindows once Home opens). Both do nothing with the flag `sx3` off (breakdown 7.2
+/// item 4: not even the audience is stored), signed out, during a call, or after a confirmed answer. Closing the window
+/// is not an answer, so the screen comes back at the next start (8.0). The first audience is kept, so a new account
+/// that closes the screen is not treated as an existing user next time (the first-start steps set `onboardingDone`).
+/// Confirm keeps the chosen mode as the account default on this Mac (the new project wizard preselects it) and the
+/// projects "all my projects" lists for the migration (app-T5a, app-T7); no project changes here.
 @MainActor
 enum StorageFirstRunWindow {
     static var window: NSWindow?
+    static var closeObserver: NSObjectProtocol?
     static let confirmedKey = "pn.sx3.firstRunConfirmed"
     static let audienceKey = "pn.sx3.firstRunAudience"
+    /// The confirmed default mode (raw `StorageMode`) until the server keeps the account default (app-T5a).
+    static let defaultKey = "pn.sx3.accountDefault"
+    /// The slugs "Use this for all my projects" asked to move, for the migration (app-T7). Nothing reads them yet.
+    static let pendingMoveKey = "pn.sx3.firstRunPendingMove"
 
-    /// Keeps the first answer. Called by the first-start steps just before they set `onboardingDone`, so a new account
-    /// stays new; `showIfNeeded` does the same for an existing user whose app updated.
-    static func recordAudience(onboardedBefore: Bool, ownProjectCount: Int) {
+    static var onboarded: Bool { UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded") }
+    /// The account default confirmed on this Mac, nil before the screen was answered.
+    static var savedDefault: StorageMode? { UserDefaults.standard.string(forKey: defaultKey).flatMap(StorageMode.init(rawValue:)) }
+
+    /// Keeps the first answer, only with the flag on.
+    static func recordAudience(flagOn: Bool, onboardedBefore: Bool, ownProjectCount: Int) {
         let d = UserDefaults.standard
-        let a = StorageAudience.resolve(stored: d.string(forKey: audienceKey), onboardedBefore: onboardedBefore, ownProjectCount: ownProjectCount)
-        d.set(a.rawValue, forKey: audienceKey)
+        if let a = StorageAudience.toStore(flagOn: flagOn, stored: d.string(forKey: audienceKey), onboardedBefore: onboardedBefore,
+                                           ownProjectCount: ownProjectCount) { d.set(a, forKey: audienceKey) }
     }
 
-    /// `ownProjectCount` leaves out the sample project.
-    static func showIfNeeded(config: AppConfig, signedIn: Bool, onboardedBefore: Bool, ownProjectCount: Int,
-                             projects: [StorageFirstRunProject], onConfirm: @escaping (StorageFirstRunDecision) -> Bool) {
+    /// From the first-start steps, with `onboardingDone` read before they set it. `show` is false when a practice call
+    /// opens next: the audience is kept and the screen comes at the next start.
+    static func afterOnboarding(onboardedBefore: Bool, show: Bool) {
+        let settings = SettingsWindow.model
+        let flagOn = SX3Flag.on(settings.config)
+        recordAudience(flagOn: flagOn, onboardedBefore: onboardedBefore, ownProjectCount: 0)   // folders found in these steps do not make someone existing
+        // after Home, which the first-start steps open right after this call, so the screen is in front
+        if show && flagOn { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { showAtStart() } } }
+    }
+
+    /// From every start once Home is open; `MenuBar.launchWindows` calls it after What's new.
+    static func showAtStart() {
+        let settings = SettingsWindow.model
+        let projects = StorageFirstRun.own(settings.registry.projects)
+        showIfNeeded(flagOn: SX3Flag.on(settings.config), signedIn: PacenoteAccount.shared.signedIn,
+                     callIsLive: CallEngine.shared.isRunning, onboardedBefore: onboarded, projects: projects)
+    }
+
+    static func showIfNeeded(flagOn: Bool, signedIn: Bool, callIsLive: Bool, onboardedBefore: Bool, projects: [StorageFirstRunProject]) {
         let d = UserDefaults.standard
-        guard StorageFirstRun.due(flagOn: SX3Flag.on(config), signedIn: signedIn, confirmedBefore: d.bool(forKey: confirmedKey)), window == nil else { return }
-        recordAudience(onboardedBefore: onboardedBefore, ownProjectCount: ownProjectCount)
-        let audience = StorageAudience.resolve(stored: d.string(forKey: audienceKey), onboardedBefore: onboardedBefore, ownProjectCount: ownProjectCount)
+        guard StorageFirstRun.due(flagOn: flagOn, signedIn: signedIn, confirmedBefore: d.bool(forKey: confirmedKey)), !callIsLive, window == nil
+        else { return }
+        recordAudience(flagOn: flagOn, onboardedBefore: onboardedBefore, ownProjectCount: projects.count)
+        let audience = StorageAudience.resolve(stored: d.string(forKey: audienceKey), onboardedBefore: onboardedBefore, ownProjectCount: projects.count)
+        AppLog.app("sx3 first-start screen: shown (\(audience.rawValue))")
         let w = NSWindow(contentViewController: NSHostingController(rootView: Localized {
             StorageFirstRunView(audience: audience, projects: projects,
-                                onConfirm: { dec in
-                                    if onConfirm(dec) { UserDefaults.standard.set(true, forKey: confirmedKey); window?.close() }
-                                },
+                                onConfirm: { dec in save(dec); window?.close() },
                                 onClose: { window?.close() })
         }))
         w.tabbingMode = .disallowed
@@ -145,7 +172,23 @@ enum StorageFirstRunWindow {
         w.styleMask.remove(.resizable)
         w.isReleasedWhenClosed = false
         window = w
+        // closed by the title bar too: forget the window, so the screen can open again in this session
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if let o = closeObserver { NotificationCenter.default.removeObserver(o) }
+                closeObserver = nil; window = nil
+            }
+        }
         w.center(); w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Confirm: the default and the move list are kept, then the answer; no project is written.
+    static func save(_ dec: StorageFirstRunDecision) {
+        let d = UserDefaults.standard
+        d.set(dec.defaultMode.rawValue, forKey: defaultKey)
+        d.set(dec.moveSlugs, forKey: pendingMoveKey)
+        d.set(true, forKey: confirmedKey)
+        AppLog.app("sx3 first-start screen: confirmed \(dec.defaultMode.rawValue), \(dec.moveSlugs.count) to move, \(dec.skippedSlugs.count) skipped")
     }
 }

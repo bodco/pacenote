@@ -19,6 +19,22 @@ func sx3CheckT4() async {
            && StorageAudience.resolve(stored: "junk", onboardedBefore: false, ownProjectCount: 0) == .newAccount,
            "SX3 T4: the stored audience wins, so finishing the first-start steps does not turn a new account into an existing user")
 
+    // fix round 1: with the flag off nothing is stored (7.2 item 4), so onboarding before the switch reads as existing later
+    expect(StorageAudience.toStore(flagOn: false, stored: nil, onboardedBefore: false, ownProjectCount: 0) == nil,
+           "SX3 T4: with the flag off the first-start steps store no audience")
+    let laterStored = StorageAudience.toStore(flagOn: true, stored: nil, onboardedBefore: true, ownProjectCount: 0)
+    expect(laterStored == "existing" && StorageFirstRun(audience: StorageAudience.resolve(stored: laterStored, onboardedBefore: true, ownProjectCount: 0)).selected == .serverCopy,
+           "SX3 T4: onboarded with the flag off, then the flag on: an existing user with M3 preselected")
+    expect(StorageAudience.toStore(flagOn: true, stored: nil, onboardedBefore: false, ownProjectCount: 0) == "newAccount"
+           && StorageAudience.toStore(flagOn: true, stored: "newAccount", onboardedBefore: true, ownProjectCount: 4) == nil
+           && StorageAudience.toStore(flagOn: true, stored: "junk", onboardedBefore: true, ownProjectCount: 0) == "existing",
+           "SX3 T4: with the flag on the first answer is stored once and never replaced")
+    var sample = Project(name: "Sample", slug: "sample", root: "/p/sample"); sample.sample = true
+    var north = Project(name: "Northwind Sales", slug: "northwind-sales", root: "/p/northwind-sales"); north.storageMode = .serverCopy
+    expect(StorageFirstRun.own([sample, north, Project(name: "Orbit", slug: "orbit", root: "/p/orbit")])
+           == [StorageFirstRunProject(slug: "northwind-sales", mode: .serverCopy), StorageFirstRunProject(slug: "orbit", mode: .local)],
+           "SX3 T4: the screen lists own projects with their mode, never the sample project")
+
     // closing: no decision, nothing answered, the screen comes back; the registry is not part of the model at all
     var s = StorageFirstRun(audience: .existing)
     s.applyToAll = true
@@ -79,4 +95,12 @@ func sx3CheckT4() async {
            && OrgNoLocalGrace.state(mode: .local, policy: OrgStoragePolicy(), since: day0, now: at(30)) == .none, "SX3 T4: no banner for M2 or M3, or when M1 is allowed")
     expect(OrgNoLocalGrace.state(mode: .local, policy: OrgStoragePolicy(["allow_local_only": false, "org_local_grace_days": 0]), since: day0, now: at(0)) == .mustChoose,
            "SX3 T4: a zero-day grace asks at once")
+    // the start day is kept, so the period ends; it is dropped when nothing is counted, so a later ban starts afresh
+    let kept = OrgNoLocalGrace.since(stored: nil, mode: .local, policy: forbids, now: day0)
+    expect(kept == day0 && OrgNoLocalGrace.since(stored: kept, mode: .local, policy: forbids, now: at(20)) == day0
+           && OrgNoLocalGrace.state(mode: .local, policy: forbids, since: OrgNoLocalGrace.since(stored: kept, mode: .local, policy: forbids, now: at(20)), now: at(20)) == .mustChoose,
+           "SX3 T4: the first day the ban was seen is kept and the grace period ends")
+    expect(OrgNoLocalGrace.since(stored: day0, mode: .server, policy: forbids, now: at(3)) == nil
+           && OrgNoLocalGrace.since(stored: day0, mode: .local, policy: OrgStoragePolicy(), now: at(3)) == nil,
+           "SX3 T4: no start day once the project left M1 or M1 is allowed again")
 }

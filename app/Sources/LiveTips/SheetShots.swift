@@ -391,6 +391,7 @@ final class SheetShots: NSObject, NSApplicationDelegate {
         s += b7bScenes()
         s += memoryScenes()        // PB-158: Settings > AI > Project memory (SheetShotsMemory.swift)
         s += deleteCallScenes()    // PB-6 T10a: the Delete call window (SheetShotsDelete.swift)
+        s += storageScenes()       // PB-122 app-T4: storage first-start screen, wizard step, banner (SheetShotsStorage.swift)
         s += d3Scenes()
         return s
     }

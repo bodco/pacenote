@@ -20,6 +20,14 @@ public enum StorageAudience: String, Equatable {
     public static func resolve(stored: String?, onboardedBefore: Bool, ownProjectCount: Int) -> StorageAudience {
         stored.flatMap(StorageAudience.init(rawValue:)) ?? of(onboardedBefore: onboardedBefore, ownProjectCount: ownProjectCount)
     }
+
+    /// What to store as the first answer, or nil to store nothing. With the flag off nothing is ever stored (breakdown
+    /// 7.2 item 4: the app behaves as today), so someone who finishes the first-start steps before the switch reads as
+    /// an existing user once the flag turns on. A stored answer is never replaced.
+    public static func toStore(flagOn: Bool, stored: String?, onboardedBefore: Bool, ownProjectCount: Int) -> String? {
+        guard flagOn, stored.flatMap(StorageAudience.init(rawValue:)) == nil else { return nil }
+        return of(onboardedBefore: onboardedBefore, ownProjectCount: ownProjectCount).rawValue
+    }
 }
 
 /// A project as the screen sees it: its slug, its mode, and whether its organization allows M1 (a personal project: yes).
@@ -78,6 +86,12 @@ public struct StorageFirstRun: Equatable {
 
     /// Whether the screen is due: the flag is on, the person is signed in and has not confirmed yet.
     public static func due(flagOn: Bool, signedIn: Bool, confirmedBefore: Bool) -> Bool { flagOn && signedIn && !confirmedBefore }
+
+    /// The projects the screen lists and counts: the person's own ones (the sample project the first-start steps make
+    /// is left out, so it never makes someone an existing user).
+    public static func own(_ projects: [Project]) -> [StorageFirstRunProject] {
+        projects.filter { !$0.sample }.map { StorageFirstRunProject(slug: $0.slug, mode: $0.storageMode) }
+    }
 }
 
 /// The mode the new project wizard preselects (1A.2): the account default, never M1 where the organization forbids it.
@@ -106,5 +120,13 @@ public enum OrgNoLocalGrace: Equatable {
         let gone = calendar.dateComponents([.day], from: calendar.startOfDay(for: since), to: calendar.startOfDay(for: now)).day ?? 0
         let left = policy.localGraceDays - max(gone, 0)
         return left > 0 ? .banner(daysLeft: left) : .mustChoose
+    }
+
+    /// The `since` to keep for a project: the first day the policy was seen forbidding M1 while the project is in M1.
+    /// A stored day is kept (so the period ends); nil when there is nothing to count (M1 allowed, or the project left M1),
+    /// so a later ban starts a fresh period.
+    public static func since(stored: Date?, mode: StorageMode, policy: OrgStoragePolicy, now: Date = Date()) -> Date? {
+        guard mode == .local, !policy.allowLocalOnly else { return nil }
+        return stored ?? now
     }
 }

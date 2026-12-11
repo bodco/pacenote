@@ -32,15 +32,18 @@ final class ProjectWizardModel: ObservableObject {
     @Published var membersNote = ""
     @Published var busy = false
     @Published var error = ""
-    /// PB-122 app-T4 (SX3, 1A.2): where the new project is kept. Only with the flag `sx3`; the account default and the
-    /// organization policy are not fed yet (server tasks), so the default reads as M1 (the app-T1 rule) and every mode is offered.
+    /// PB-122 app-T4 (SX3, 1A.2): where the new project is kept. Only with the flag `sx3`. The default is the one the
+    /// first-start screen confirmed on this Mac (M1 before that, the app-T1 rule); the organization policy is not fed yet
+    /// (server tasks), so every mode is offered. `sx3` and `storagePolicy` are given by the appshots only.
     @Published var storageMode: StorageMode = .local
-    var sx3: Bool { SX3Flag.on(settings.config) }
-    var storagePolicy: OrgStoragePolicy { OrgStoragePolicy() }
+    let sx3: Bool
+    let storagePolicy: OrgStoragePolicy
 
-    init(settings: SettingsModel, orgID: String = "") {
+    init(settings: SettingsModel, orgID: String = "", sx3: Bool? = nil, storagePolicy: OrgStoragePolicy = OrgStoragePolicy()) {
         self.settings = settings
-        storageMode = StorageWizardDefault.mode(accountDefault: nil, policy: OrgStoragePolicy())
+        self.sx3 = sx3 ?? SX3Flag.on(settings.config)
+        self.storagePolicy = storagePolicy
+        storageMode = StorageWizardDefault.mode(accountDefault: StorageFirstRunWindow.savedDefault, policy: storagePolicy)
         self.orgID = orgID                    // 0.17.0 (5.3): from the organization setup, already there
         parent = ProjectWizardCore.parent(workRoot: settings.config.workRoot, workspaces: settings.registry.workspaces.map(\.root))
         language = settings.config.uiLanguage.isEmpty ? "en" : settings.config.uiLanguage
@@ -178,6 +181,9 @@ struct ProjectWizardView: View {
     init(settings: SettingsModel, orgID: String = "", done: @escaping (String?) -> Void) {
         _m = StateObject(wrappedValue: ProjectWizardModel(settings: settings, orgID: orgID)); self.done = done
     }
+
+    /// PB-122 app-T4: the appshots give a model with the flag on and a step set.
+    init(model: ProjectWizardModel, done: @escaping (String?) -> Void) { _m = StateObject(wrappedValue: model); self.done = done }
 
     var body: some View {
         Group {
