@@ -131,6 +131,37 @@ def test_without_an_uploader_id_nothing_is_queued(store, env):
     assert out["status"] == "nothing" and tr.requests == []
 
 
+SAME_NAME = "live/emily/2026-12-08-1000-acme-weekly.md"   # Emily recorded the same meeting: the same file name
+
+
+def _emily_same_name(store, env):
+    put(env, SAME_NAME, "# Live transcript\n\n- Start: 2026-12-08 10:00:00\n\n[10:00:10] Emily (en): the codename is "
+        "Pelican.\n[10:00:20] Mike (en): we adopt the Pelican plan.\n")
+    ingest(store, env)
+    assert store.one("SELECT 1 FROM source WHERE uri=?", (SAME_NAME,))
+
+
+@pytest.mark.parametrize("key", ["2026-12-08-1000-acme-weekly", "2026-12-08-1000-acme-weekly.md"])
+def test_a_file_name_or_stem_key_never_makes_a_call_own(store, env, key):
+    # review r1: the owner is found by the exact source uri only; a name match is no proof of who recorded the call
+    _emily_same_name(store, env)
+    p = bf().plan(store, {key: ME}, ME, NOW)
+    assert p["auto"] == [] and p["older"] == []
+    tr = FakeTransport()
+    out = bf().run_auto(store, str(env), {key: ME}, ME, settings(), tr, now=NOW, sleep=lambda s: None)
+    assert out["status"] == "nothing" and tr.requests == []
+
+
+def test_a_colleagues_call_with_the_same_name_is_never_queued(store, env):
+    _emily_same_name(store, env)
+    p = bf().plan(store, owners(), ME, NOW)
+    uris = [r["uri"] for r in p["auto"] + p["older"]]
+    assert SAME_NAME not in uris and "live/2026-12-08-acme/2026-12-08-1000-acme-weekly.md" in uris
+    tr = FakeTransport()
+    bf().run_auto(store, str(env), owners(), ME, settings(), tr, now=NOW, sleep=lambda s: None)
+    assert "Kestrel" in words_sent(tr) and not any("Pelican" in r["user"] for r in tr.requests)
+
+
 def test_only_calls_are_backfilled_never_files(store, env):
     put(env, "docs/plan.md", "# Plan\nThe Halberd rollout starts in March for Acme.\n")
     ingest(store, env)

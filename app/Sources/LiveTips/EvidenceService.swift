@@ -565,8 +565,9 @@ final class EvidenceService: ObservableObject {
 
     /// PB-122 graph-T13 (SX3 spec 5.5, answer 5): the backfill of the person's OWN calls, newest first, last 90 days, under
     /// the fixed daily allowance. `sx3` is the switch (the `sx3` flag and a project in M2 or M3, owned by app-T1): off, this
-    /// does nothing, so an M1 project never pays for a background read. `owners` maps a call's file to the id of the person
-    /// who recorded it; only calls of `uploaderId` are read, and the engine refuses any call without a known owner.
+    /// does nothing, so an M1 project never pays for a background read. `owners` maps a call's exact source uri (the path
+    /// relative to the project root, forward slashes; a file name alone never matches) to the id of the person who
+    /// recorded it; only calls of `uploaderId` are read, and the engine refuses any call without a known owner.
     /// `older: true` is the request of the person: without `confirm` the engine only answers with the estimate.
     /// Never during a call; one engine run at a time (the same busy flag as a pass).
     nonisolated static func backfillArgs(uid: String, root: String, ownersPath: String, older: Bool = false, confirm: Bool = false) -> [String] {

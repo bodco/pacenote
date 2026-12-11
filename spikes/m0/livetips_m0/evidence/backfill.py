@@ -14,8 +14,9 @@ this path).
     older_estimate(...)                        the estimate of the older calls (the cost shown first)
     run_older(..., confirmed=True)             the older calls, only after the person confirmed the estimate
 
-Ownership is an input, not a guess: `owners` maps a call (its source uri, its file name or its stem) to the raw user id of
-the person who recorded it, and only a call whose owner is exactly `uploader_id` is queued. A call with no entry, an
+Ownership is an input, not a guess: `owners` maps a call's source uri, exactly the store's `source.uri` (for a call
+found under the project: the path relative to the project root with forward slashes, `ingest._rel`), to the raw user id of the person who recorded it; a file name or a stem never
+matches. Only a call whose owner is exactly `uploader_id` is queued. A call with no entry, an
 empty owner or another owner is never queued (fails closed). The store has no owner column on purpose: who owns a call
 is the account's knowledge, passed in by the app.
 
@@ -40,18 +41,11 @@ from . import worker as W
 DAYS = 90                                   # answer 5: the automatic window, from the call's start
 
 
-def _stem(name: str) -> str:
-    base = name.replace("\\", "/").rsplit("/", 1)[-1]
-    return base[:-3] if base.endswith(".md") else base
-
-
 def owner_of(owners: Dict[str, str], uri: str) -> str:
-    """The raw user id the app gave for this call, "" when it gave none. The uri, the file name and the stem match."""
-    for k in (uri, uri.replace("\\", "/").rsplit("/", 1)[-1], _stem(uri)):
-        v = owners.get(k)
-        if v:
-            return str(v)
-    return ""
+    """The raw user id the app gave for this call, "" when it gave none. Only the exact source uri matches: two people
+    who record the same meeting get the same file name, so a file name or a stem is no proof of who owns a call."""
+    v = owners.get(uri)
+    return str(v) if v else ""
 
 
 def _age_days(valid_from: str, now: _dt.datetime) -> Optional[float]:
