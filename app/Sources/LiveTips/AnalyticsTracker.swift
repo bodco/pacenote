@@ -207,20 +207,29 @@ final class AnalyticsTracker {
         _ = queue.seal(header, now: Date())
         if !personalOn && policy.values.allSatisfy({ $0 != "on" }) {
             // nothing may go and nothing is kept for later (the switch is off, no organization asks for it)
+            let n = queue.batches.count
+            if n > 0 { AppLog.app("telemetry send: nothing sent, sharing is off and no organization asks for it; \(n) waiting batches cleared") }
             queue.clear(); return
         }
         if !personalOn { keepOnlyOrgShared() }
         for u in queue.batches {
             guard let b = queue.read(u), let body = try? JSONSerialization.data(withJSONObject: b.body) else { queue.remove(u); continue }
-            let status: Int
+            let count = (b.body["events"] as? [Any])?.count ?? 0
+            let status: Int, url: URL
             if b.route == "events" {
                 guard PacenoteAccount.shared.signedIn else { continue }      // waits for sign-in (spec 8.1)
+                url = PacenoteAccount.shared.base.appendingPathComponent("v1/telemetry/events")
                 status = (try? await PacenoteAccount.shared.api("POST", "/v1/telemetry/events", body: body))?.1 ?? 0
             } else {
-                status = await post(Telemetry.serverURL(base: PacenoteAccount.shared.base), body)
+                url = Telemetry.serverURL(base: PacenoteAccount.shared.base)
+                status = await post(url, body)
             }
+            AppLog.app(Analytics.sendLine(route: b.route, url: url, status: status, events: count) + " why=\(why)")
             switch Analytics.outcome(status: status) {
             case .done, .drop: queue.remove(u); failures = 0
+            case .skip:
+                // PB-199: refused for good by this server; the newer batches still go, this one goes after 14 days
+                if Analytics.stale(fileName: u.lastPathComponent, now: Date()) { queue.remove(u) }
             case .retry:
                 failures += 1; nextTry = Date().addingTimeInterval(Analytics.backoff(failures: failures)); return
             }

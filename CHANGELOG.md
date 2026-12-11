@@ -11,6 +11,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Project memory no longer retries the same error every 15 seconds.** A failed index run is tried again after 30 s,
   1 min and 5 min, then waits until the components change; no run starts while components install, and the messages
   point to Settings > Components instead of Terminal commands.
+- **Usage analytics no longer stall behind one refused batch.** A batch the server refuses for good (403, 404, 405, 410, 422) no longer holds back the newer ones, and every send is written to logs/app.log (host, status, event count, never the content).
 
 ## 0.32.0 (2026-12-10)
 
