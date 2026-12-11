@@ -1,0 +1,389 @@
+"""SX3 workspace manifest (PB-122 engine-T7, spec sections 4 and 4.2).
+
+In storage modes M2 and M3 the Mac keeps Pacenote's data only in a temporary workspace. This module is the manifest of
+that workspace and the only code that wipes it. One rule outranks every other: **a `pending` file is the only copy of
+the person's data and is never removed.** Everything here fails closed: when in doubt, a file stays.
+
+States of a file (per path inside the workspace root):
+    downloaded  a wipeable copy of a server object
+    pending     new or changed, the server has not confirmed it; never wiped, never overwritten by a download
+    confirmed   the server confirmed the checksum; wipeable
+
+Stable API (other SX3 tasks import it; keep the names and signatures):
+    Workspace(root, workspace_max_days=7.0)
+    .entries() -> dict                    copy of {rel: entry}; raises ManifestError when the manifest is unreadable
+    .mark_pending(rel, call=None, now=None)       call BEFORE the bytes are written (recorder, brief save)
+    .write_bytes(rel, data, hmac_plain=None)      atomic write of a pending file; records its hmac_plain
+    .stamp(rel, hmac_plain)                       record the hmac_plain of a pending file written by someone else
+    .confirm(rel, hmac_plain, object_id) -> bool  pending -> confirmed only if hmac_plain is still the current one
+    .add_downloaded(rel, data_or_path, hmac_plain, object_id, call=None, now=None) -> bool
+    .wipe_call(call) / .wipe_expired(now) / .wipe_app_start(now, needed_calls)  -> report dict
+Report keys: wiped, blocked, failed, reclaimed, dropped, missing_pending (lists of rel paths).
+
+Manifest file `<root>/manifest.json`: {"version": 1, "entries": {rel: {state, hmac_plain, object_id, call,
+prepared_at, updated_at, rev, size, mtime_ns}}}. `rel` is a POSIX path inside the root, for example
+`<project_id>/live/<date>-<title>/notes.md`. The manifest is written atomically (temp file in the same folder, fsync,
+`os.replace`) and every change runs under one lock (`filelock.locked` on `<root>/manifest.lock`), so a crash leaves
+the old or the new manifest, never half of one. The root must never be inside a cloud-synced folder (the caller picks it).
+
+Rules that keep a pending file safe:
+- Wipe deletes only paths that have an entry in `downloaded` or `confirmed`. A file without an entry (a recording
+  that is about to be registered), an entry with an unknown state (a newer app wrote it) and every path when the
+  manifest cannot be read are left alone. An unreadable manifest is never reset: it raises `ManifestError`.
+- `mark_pending` clears `hmac_plain`; only `write_bytes` or `stamp` sets it again. `confirm` needs the current value,
+  so a file edited during its upload stays pending.
+- A downloaded or confirmed file whose size or mtime no longer match what the manifest recorded was changed by
+  someone else: it is turned into `pending` instead of being wiped.
+- On a case-insensitive disk `Notes.md` and `notes.md` are one file: a case twin that is not wipeable blocks the wipe.
+- Wipe unlinks first and drops the entry afterwards. A failed unlink keeps the entry and is reported.
+- `wipe_call` follows spec 4.2 item 3: it wipes nothing for a call while any file of that call is not wipeable.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import secrets
+import time
+import unicodedata
+from pathlib import Path
+
+from .. import filelock
+
+MANIFEST_VERSION = 1
+MANIFEST_NAME = "manifest.json"
+LOCK_NAME = "manifest.lock"
+DAY = 86400.0
+LOCK_TIMEOUT = 30.0
+
+DOWNLOADED, PENDING, CONFIRMED = "downloaded", "pending", "confirmed"
+STATES = (DOWNLOADED, PENDING, CONFIRMED)
+WIPEABLE = (DOWNLOADED, CONFIRMED)
+
+
+class ManifestError(RuntimeError):
+    """The manifest cannot be read or the workspace is busy. Nothing was changed and nothing may be wiped."""
+
+
+def _empty_report() -> dict:
+    return {"wiped": [], "blocked": [], "failed": [], "reclaimed": [], "dropped": [], "missing_pending": []}
+
+
+def _replace(src, dst, tries: int = 6) -> None:
+    """os.replace with a short retry: on Windows a scanner or an open handle can refuse it for a moment."""
+    for i in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(0.05 * (i + 1))
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("{}.tmp-{}-{}".format(path.name, os.getpid(), secrets.token_hex(4)))
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        _replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    if os.name != "nt":
+        with contextlib.suppress(OSError):
+            fd = os.open(str(path.parent), os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+
+class Workspace:
+    def __init__(self, root, workspace_max_days: float = 7.0):
+        self.root = Path(root)
+        self.workspace_max_days = float(workspace_max_days)
+
+    # ---- paths -----------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _check_rel(rel) -> str:
+        if not isinstance(rel, str) or not rel or "\\" in rel or rel.startswith("/"):
+            raise ValueError("workspace path must be a relative POSIX path: {!r}".format(rel))
+        parts = rel.split("/")
+        for p in parts:
+            if p in ("", ".", "..") or ":" in p:           # ":" is a drive or an NTFS alternate stream on Windows
+                raise ValueError("workspace path part not allowed: {!r}".format(rel))
+        if parts[0].lower().startswith(("manifest.json", "manifest.lock")):
+            raise ValueError("reserved name: {!r}".format(rel))
+        return rel
+
+    def _abs(self, rel: str) -> Path:
+        self._check_rel(rel)
+        p = self.root / rel
+        root_real = os.path.realpath(self.root)
+        if os.path.commonpath([root_real, os.path.realpath(p)]) != root_real:
+            raise ValueError("path leaves the workspace: {!r}".format(rel))
+        return p
+
+    # ---- manifest io -----------------------------------------------------------------------------------------
+
+    @property
+    def _manifest_path(self) -> Path:
+        return self.root / MANIFEST_NAME
+
+    def _load(self) -> dict:
+        p = self._manifest_path
+        try:
+            raw = p.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {"version": MANIFEST_VERSION, "entries": {}}
+        except OSError as e:
+            raise ManifestError("manifest cannot be read: {}".format(e.__class__.__name__)) from e
+        try:
+            doc = json.loads(raw)
+        except ValueError as e:
+            raise ManifestError("manifest is not valid JSON") from e
+        if not isinstance(doc, dict) or not isinstance(doc.get("entries"), dict) or not isinstance(doc.get("version"), int):
+            raise ManifestError("manifest has an unexpected shape")
+        if doc["version"] > MANIFEST_VERSION:
+            raise ManifestError("manifest was written by a newer app")
+        return doc
+
+    def _save(self, doc: dict) -> None:
+        self._clean_tmp()
+        _atomic_write(self._manifest_path, json.dumps(doc, sort_keys=True, indent=1).encode("utf-8"))
+
+    def _clean_tmp(self) -> None:
+        for t in self.root.glob(MANIFEST_NAME + ".tmp-*"):
+            with contextlib.suppress(OSError):
+                os.unlink(t)
+
+    @contextlib.contextmanager
+    def _txn(self):
+        """Lock, load, yield the document; the caller saves what it changes. Never nested (a second handle on the same
+        lock file blocks on Windows)."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        with filelock.locked(self.root / LOCK_NAME, timeout=LOCK_TIMEOUT) as f:
+            if f is None:
+                raise ManifestError("workspace is busy")
+            yield self._load()
+
+    def entries(self) -> dict:
+        with self._txn() as doc:
+            return json.loads(json.dumps(doc["entries"]))
+
+    # ---- state changes ---------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _twins(entries: dict, rel: str):
+        low = unicodedata.normalize("NFC", rel).casefold()
+        return [k for k in entries if k != rel and unicodedata.normalize("NFC", k).casefold() == low]
+
+    @staticmethod
+    def _stat(path: Path):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None, None
+        return st.st_size, st.st_mtime_ns
+
+    def mark_pending(self, rel: str, call: str | None = None, now: float | None = None) -> None:
+        """Register `rel` as pending. Call it BEFORE the bytes are written, so there is no moment a file is on disk
+        and wipeable. Clears the recorded hash: nothing can be confirmed until `write_bytes` or `stamp` sets it."""
+        self._abs(rel)
+        now = time.time() if now is None else now
+        with self._txn() as doc:
+            e = doc["entries"].get(rel)
+            if not isinstance(e, dict):
+                e = {"prepared_at": now}
+            e.update(state=PENDING, hmac_plain=None, object_id=e.get("object_id"), updated_at=now,
+                     rev=int(e.get("rev") or 0) + 1, size=None, mtime_ns=None)
+            if call is not None:
+                e["call"] = call
+            e.setdefault("call", None)
+            doc["entries"][rel] = e
+            self._save(doc)
+
+    def write_bytes(self, rel: str, data: bytes, hmac_plain: str | None = None) -> None:
+        """Atomically write the bytes of a file that was marked pending, then record its hmac_plain (default: `local-sha256:` plus the
+        SHA-256 of the bytes, never a keyed value; the upload step passes the keyed value). A crash between the two leaves the hash empty,
+        which can never be confirmed."""
+        import hashlib
+        path = self._abs(rel)
+        with self._txn() as doc:
+            e = doc["entries"].get(rel)
+            if not isinstance(e, dict) or e.get("state") != PENDING:
+                raise ValueError("mark_pending first: {!r}".format(rel))
+            _atomic_write(path, bytes(data))
+            e["hmac_plain"] = hmac_plain or "local-sha256:" + hashlib.sha256(data).hexdigest()
+            e["size"], e["mtime_ns"] = self._stat(path)
+            e["updated_at"] = time.time()
+            self._save(doc)
+
+    def stamp(self, rel: str, hmac_plain: str) -> None:
+        """Record the hmac_plain of a pending file that the caller wrote itself (a recording)."""
+        self._abs(rel)
+        with self._txn() as doc:
+            e = doc["entries"].get(rel)
+            if not isinstance(e, dict) or e.get("state") != PENDING:
+                raise ValueError("not pending: {!r}".format(rel))
+            e["hmac_plain"] = hmac_plain
+            e["size"], e["mtime_ns"] = self._stat(self._abs(rel))
+            self._save(doc)
+
+    def confirm(self, rel: str, hmac_plain: str, object_id: str) -> bool:
+        """The server confirmed the checksum of `hmac_plain`. True only when the entry is pending, the file is there
+        and `hmac_plain` is still the current one (a file edited during the upload stays pending)."""
+        path = self._abs(rel)
+        if not hmac_plain:
+            return False
+        with self._txn() as doc:
+            e = doc["entries"].get(rel)
+            if not isinstance(e, dict) or e.get("state") != PENDING or e.get("hmac_plain") != hmac_plain:
+                return False
+            size, mtime = self._stat(path)
+            if size is None or (e.get("size") is not None and e["size"] != size) or                     (e.get("mtime_ns") is not None and e["mtime_ns"] != mtime):
+                return False                                # the bytes changed since the hash was recorded
+            e.update(state=CONFIRMED, object_id=object_id, size=size, mtime_ns=mtime, updated_at=time.time())
+            self._save(doc)
+            return True
+
+    def add_downloaded(self, rel: str, data, hmac_plain: str, object_id: str, call: str | None = None,
+                       now: float | None = None) -> bool:
+        """Put a server object into the workspace as `downloaded`. `data` is bytes, or the path of a finished temp
+        file on the same disk that is moved in. Returns False, writing nothing, when the path is pending, a case
+        twin is pending or not wipeable, an untracked file is already there, or the file was edited behind the
+        manifest (the entry then becomes pending). The entry is saved before the bytes land."""
+        path = self._abs(rel)
+        now = time.time() if now is None else now
+        with self._txn() as doc:
+            ents = doc["entries"]
+            cur = ents.get(rel)
+            if isinstance(cur, dict) and cur.get("state") not in WIPEABLE:
+                return False
+            if any(not (isinstance(ents[t], dict) and ents[t].get("state") in WIPEABLE) for t in self._twins(ents, rel)):
+                return False
+            if cur is None and os.path.lexists(path):
+                return False
+            if isinstance(cur, dict) and os.path.lexists(path):
+                size, mtime = self._stat(path)
+                if (cur.get("size") is not None and cur["size"] != size) or                         (cur.get("mtime_ns") is not None and cur["mtime_ns"] != mtime):
+                    # edited behind the manifest: keep it, mark it pending, download nothing over it
+                    cur.update(state=PENDING, hmac_plain=None, rev=int(cur.get("rev") or 0) + 1, size=None, mtime_ns=None)
+                    self._save(doc)
+                    return False
+            ents[rel] = {"state": DOWNLOADED, "hmac_plain": hmac_plain, "object_id": object_id, "call": call,
+                         "prepared_at": now,                  # a fresh download starts a fresh window
+                         "updated_at": now, "rev": int((cur or {}).get("rev") or 0) + 1 if isinstance(cur, dict) else 1,
+                         "size": None, "mtime_ns": None}
+            self._save(doc)                                   # the entry first: a crash never leaves an untracked file
+            if isinstance(data, (bytes, bytearray)):
+                _atomic_write(path, bytes(data))
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                _replace(data, path)
+            ents[rel]["size"], ents[rel]["mtime_ns"] = self._stat(path)
+            self._save(doc)
+            return True
+
+    # ---- wipe ------------------------------------------------------------------------------------------------
+
+    def _wipe(self, doc: dict, want, report: dict) -> None:
+        """Wipe every wipeable entry for which `want(rel, entry)` is true. Runs inside the caller's transaction."""
+        ents = doc["entries"]
+        changed = False
+        try:
+            for rel in sorted(ents):
+                e = ents[rel]
+                if not isinstance(e, dict) or e.get("state") not in WIPEABLE or not want(rel, e):
+                    continue
+                if any(not (isinstance(ents[t], dict) and ents[t].get("state") in WIPEABLE) for t in self._twins(ents, rel)):
+                    report["blocked"].append(rel)
+                    continue
+                try:
+                    path = self._abs(rel)
+                except ValueError:
+                    report["blocked"].append(rel)
+                    continue
+                if not os.path.lexists(path):
+                    del ents[rel]
+                    changed = True
+                    report["dropped"].append(rel)
+                    continue
+                size, mtime = self._stat(path)
+                if os.path.islink(path) or not path.is_file() or \
+                        (e.get("size") is not None and e["size"] != size) or \
+                        (e.get("mtime_ns") is not None and e["mtime_ns"] != mtime):
+                    # changed behind the manifest: it may be the only copy of an edit, so it becomes pending
+                    e.update(state=PENDING, hmac_plain=None, rev=int(e.get("rev") or 0) + 1, size=None, mtime_ns=None)
+                    changed = True
+                    report["reclaimed"].append(rel)
+                    continue
+                try:
+                    os.unlink(path)
+                except OSError:
+                    report["failed"].append(rel)
+                    continue
+                del ents[rel]
+                changed = True
+                report["wiped"].append(rel)
+                self._prune_dirs(path.parent, ents)
+        finally:
+            if changed:
+                self._save(doc)
+
+    def _prune_dirs(self, d: Path, ents: dict) -> None:
+        root = os.path.realpath(self.root)
+        keep = {os.path.realpath(self.root / k).rsplit(os.sep, 1)[0] for k in ents}
+        while os.path.realpath(d) != root and os.path.commonpath([root, os.path.realpath(d)]) == root:
+            if any(k == os.path.realpath(d) or k.startswith(os.path.realpath(d) + os.sep) for k in keep):
+                return                                       # a writer that marked a path pending keeps its folder
+            try:
+                os.rmdir(d)
+            except OSError:
+                return
+            d = d.parent
+
+    def wipe_call(self, call: str) -> dict:
+        """After the call (spec 4.2 item 3): wipe the call's files, but only when every one of them is wipeable."""
+        report = _empty_report()
+        with self._txn() as doc:
+            mine = {r: e for r, e in doc["entries"].items() if isinstance(e, dict) and e.get("call") == call}
+            blocked = sorted(r for r, e in mine.items() if e.get("state") not in WIPEABLE)
+            if blocked:
+                report["blocked"] = blocked
+                return report
+            self._wipe(doc, lambda r, e: r in mine, report)
+        return report
+
+    def wipe_expired(self, now: float | None = None) -> dict:
+        """A prepared call that never happened (spec 4.2 item 4): files older than `workspace_max_days`."""
+        now = time.time() if now is None else now
+        limit = self.workspace_max_days * DAY
+        report = _empty_report()
+        with self._txn() as doc:
+            self._wipe(doc, lambda r, e: isinstance(e.get("prepared_at"), (int, float)) and now - e["prepared_at"] > limit,
+                       report)
+        return report
+
+    def wipe_app_start(self, now: float | None = None, needed_calls=()) -> dict:
+        """App start (spec 4.2 item 5): wipe every wipeable file that no upcoming call within the window needs, and
+        clean stale temp files. Pending files are reported when their bytes are gone, never touched."""
+        needed = set(needed_calls)
+        report = _empty_report()
+        with self._txn() as doc:
+            self._clean_tmp()
+            for rel, e in sorted(doc["entries"].items()):
+                if isinstance(e, dict) and e.get("state") == PENDING:
+                    try:
+                        if not os.path.lexists(self._abs(rel)):
+                            report["missing_pending"].append(rel)
+                    except ValueError:
+                        report["missing_pending"].append(rel)
+            self._wipe(doc, lambda r, e: e.get("call") not in needed, report)
+        return report
