@@ -487,3 +487,41 @@ def test_a_journal_directory_that_is_not_the_tmp_dir_still_works_for_a_single_pu
     tr = T.Transfer(rig.api, rig.manifest, sleep=rig.sleeps.append, tmp_dir=rig.host_tmp,
                     journal=P.Journal(tmp_path / "not" / "created" / "yet"))
     assert tr.upload(rig.spec()).state == "confirmed"
+
+
+class _BrokenNoteJournal(P.Journal):
+    """The first save works; every later write (the per-part progress hints) fails like a full disk."""
+
+    def __init__(self, directory):
+        super().__init__(directory)
+        self.writes = 0
+
+    def _write(self, key, data):
+        self.writes += 1
+        if self.writes > 1:
+            raise OSError(28, "No space left on device")
+        super()._write(key, data)
+
+
+def test_a_progress_hint_that_cannot_be_written_does_not_fail_the_upload(tmp_path):
+    rig = Rig(tmp_path)
+    journal = _BrokenNoteJournal(rig.host_tmp)
+    tr = T.Transfer(rig.api, rig.manifest, sleep=rig.sleeps.append, tmp_dir=rig.host_tmp, journal=journal)
+    out = tr.upload(rig.spec())
+    assert out.state == "confirmed" and journal.writes > 1          # the hints were tried and failed
+    assert_complete_and_identical(rig)
+
+
+class _UnwritableJournal(P.Journal):
+    def _write(self, key, data):
+        raise OSError(13, "Permission denied")
+
+
+def test_a_journal_that_cannot_be_saved_stops_before_any_part_leaves(tmp_path):
+    rig = Rig(tmp_path)
+    tr = T.Transfer(rig.api, rig.manifest, sleep=rig.sleeps.append, tmp_dir=rig.host_tmp,
+                    journal=_UnwritableJournal(rig.host_tmp))
+    out = tr.upload(rig.spec())
+    assert (out.state, out.reason) == ("pending", "journal_unwritable")
+    assert not any(o["state"] == "confirmed" for o in rig.server.objects.values())
+    assert rig.server.part_puts == []                               # no part was sent

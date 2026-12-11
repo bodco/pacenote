@@ -240,6 +240,8 @@ class Transfer:
         return self._tmp_dir or Path(spec.source).parent / _TMP_DIR
 
     def _journal_of(self, spec: UploadSpec) -> PT.Journal:
+        # Journal and temp file names depend only on the manifest key. Rule for engine-T7: every workspace gets
+        # its own tmp_dir (or journal), or two workspaces with the same relative path would share one journal.
         return self._journal_override or PT.Journal(self._tmp_root(spec))
 
     def upload(self, spec: UploadSpec) -> UploadOutcome:
@@ -338,7 +340,12 @@ class Transfer:
                     PT.check_geometry(sealed.bytes, init.get("part_size"), init.get("part_count"))
                     entry = PT.JournalEntry(str(object_id), obj_key, prefix, chunk_log2, sealed.bytes,
                                             sealed.sha256_cipher, sealed.hmac_plain, init["rev"], init["part_size"])
-                    journal.save(key, entry)                    # durable before the first part leaves
+                    # Written after init answers (the contract, section 6 step 2, says before): a kill between the two
+                    # leaves an orphan server session that expires; the next run mints a new id. No data is lost.
+                    try:
+                        journal.save(key, entry)                # durable before the first part leaves
+                    except OSError:
+                        raise _Stop(UploadOutcome("pending", "journal_unwritable", str(object_id), init["rev"]))
                     return self._multipart(spec, entry, cipher, sealed, journal, resumed=False)
                 if init.get("mode") != "single" or sealed.bytes > int(init.get("single_put_max") or sealed.bytes):
                     raise A.ServerError(200, "", "bad_body", "init answer does not fit the object")
@@ -386,8 +393,7 @@ class Transfer:
                 if done is None:
                     return UploadOutcome("pending", "verification_pending", oid, entry.rev)
                 return self._confirmed(key, oid, sealed.hmac_plain, done)
-            if send_parts:
-                self._send_parts(key, entry, cipher, journal)
+            self._send_parts(key, entry, cipher, journal)
         except A.ObjectGone as g:
             if g.reason in ("upload_expired", ""):
                 raise _Restart("upload_expired")
@@ -414,7 +420,10 @@ class Transfer:
                 signed = self._call(lambda: client.sign(oid, batch))
                 for number in batch:
                     self._put_part(client, entry, cipher, number, signed[number])
-                    journal.note_part(key, entry, number)
+                    try:
+                        journal.note_part(key, entry, number)   # a progress hint only: the bucket listing is the truth
+                    except OSError:
+                        pass
                     self._event("sx3.upload.part", key=key, part=number, parts=total)
         raise _Stop(UploadOutcome("pending", "parts_incomplete", oid, entry.rev))
 
@@ -518,7 +527,10 @@ class Transfer:
 
         Host rule (for engine-T7): while `awaiting_object_id` is set, call this, not `upload`; `upload` would start a
         new revision and drop the awaited one. A failed read-back counts one mismatch and clears the awaited id, so
-        the host then calls `upload` again (or shows the flag from the third one)."""
+        the host then calls `upload` again (or shows the flag from the third one).
+
+        This call does not touch the multipart journal; a journal left by a kill during the poll stays on disk until
+        the next `upload` of the key, which drops it (the object reads back confirmed, or the file changed)."""
         entry = self._manifest.get(key) or {}
         object_id = entry.get("awaiting_object_id")
         if not object_id:
