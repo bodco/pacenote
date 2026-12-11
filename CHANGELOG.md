@@ -5,6 +5,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
+  account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
+  for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).
+
 ## 0.32.0 (2026-12-10)
 
 - **A Notion page that is not a database can be a destination.** The database pickers in Settings > Integrations >
