@@ -64,6 +64,7 @@ REQUIRED_FILES = [
     "Contents/Resources/core/src/fromfile.py",
     "Contents/Resources/core/src/fetchlink.py",
     "Contents/Resources/core/src/call_layout.py",
+    "Contents/Resources/core/src/rehearsal_memory.py",
     "Contents/Resources/core/src/translate.py",
     "Contents/Resources/core/bin/read_delta.py",
     "Contents/Resources/engine/VERSION",

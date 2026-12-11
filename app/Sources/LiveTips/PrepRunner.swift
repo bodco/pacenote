@@ -474,6 +474,7 @@ final class PrepRunner: ObservableObject {
         """)
 
         \(Self.seriesBlock(seriesPrep, live: live, title: r.title))
+        \(Self.rehearsalRule(live: live))
         \(EditLog.promptBlock(title: r.title, project: (r.root as NSString).lastPathComponent))
         Previous meetings (2026-10-28, owner): read the previous calls of this meeting in depth, as the skill's sweep.md \
         step 3b says: what was discussed, every question and whether it was answered fully, partly or not, open items, \
@@ -998,7 +999,9 @@ final class PrepRunner: ObservableObject {
     static func seriesBlock(_ sp: SeriesPrep?, live: String, title: String) -> String {
         guard let sp = sp, let name = sp.name else { return previousCallsBlock(live: live, title: title, exclude: sp?.exclude ?? []) }
         let fm = FileManager.default
-        let list = sp.calls.enumerated().map { (i, path) -> String in
+        // PB-247: a rehearsal in the series gives its coach's lessons (rehearsalRule), never its role play as a call
+        let calls = isRehearsal(title) ? sp.calls : sp.calls.filter { !isRehearsal(((($0 as NSString).lastPathComponent).dropFirst(16)).components(separatedBy: ".").first ?? "") }
+        let list = calls.enumerated().map { (i, path) -> String in
             guard i > 0 else { return path }
             var stem = path.hasSuffix(".md") ? String(path.dropLast(3)) : path
             if stem.hasSuffix(".named") { stem = String(stem.dropLast(6)) }
@@ -1027,6 +1030,7 @@ final class PrepRunner: ObservableObject {
             let stem = String(n.prefix(16 + max(0, n.count - 16 - (n.hasSuffix(".app.md") ? 7 : 3))))
             if picked.contains(where: { ($0 as NSString).lastPathComponent.hasPrefix(stem) }) { continue }   // app and skill copies of one call
             if !exclude.isEmpty, exclude.contains(CommitmentRegister.callKey(full)) { continue }
+            if isRehearsal(String(n.dropFirst(16)).components(separatedBy: ".").first ?? ""), !isRehearsal(title) { continue }   // PB-247
             let named = CallLayout.sidecar(String(full.dropLast(3)), ".named.md")
             picked.append(fm.fileExists(atPath: named) ? named : full)
             if picked.count == 3 { break }
@@ -1041,6 +1045,25 @@ final class PrepRunner: ObservableObject {
             return fm.fileExists(atPath: notes) ? notes + " (its full notes, they keep every detail)" : path
         }
         return "Previous calls of this meeting (read each fully, newest first; the newest is its transcript): " + list.joined(separator: "; ")
+    }
+
+    /// PB-247: a rehearsal (a practice call with an AI client): the first or the last word of its title or slug is
+    /// "rehearsal" (rehearsal_memory.is_rehearsal_title in the engine, the same words).
+    nonisolated static func isRehearsal(_ titleOrSlug: String) -> Bool {
+        let words = titleOrSlug.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        let marks: Set<String> = ["rehearsal", "rehearse", "репетиція", "репетиції"]
+        guard let first = words.first, let last = words.last else { return false }
+        return marks.contains(first) || marks.contains(last)
+    }
+
+    /// PB-247: the Claude route reads the project folder itself, so the prompt says what a rehearsal is and where the
+    /// coach's lessons are (`lt prep-check` then removes every phrase the coach asked to drop, on every route).
+    nonisolated static func rehearsalRule(live: String) -> String {
+        "Rehearsals (owner, 11.12): a call whose title or folder name starts or ends with \"Rehearsal\" was a role play " +
+        "with an AI playing the client. Never take facts, decisions, commitments, open items or questions from a " +
+        "rehearsal. The coach's lessons from rehearsals are in \((live as NSString).appendingPathComponent("rehearsal-lessons.jsonl")) " +
+        "(one JSON line per rehearsal, the last line of a call wins): if one of the last 14 days rehearsed this call, apply " +
+        "its lessons to the brief and the speech, use its \"say\" wording and never write a phrase from its \"drop\" list."
     }
 
     /// Hosts of the http(s) links the PM wrote in the call context (0.17.0, SEC-01: PrepSecurity, no Google).

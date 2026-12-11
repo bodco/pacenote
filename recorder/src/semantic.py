@@ -28,6 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
+import rehearsal_memory
+
 try:
     import fcntl
 except ImportError:  # pragma: no cover (not on macOS / Linux)
@@ -660,6 +662,8 @@ def skip_file(path: Path, rel_parts: tuple[str, ...]) -> bool:
     if "live" in rel_parts[:-1]:
         # Call artefacts: keep only the transcripts themselves (not tips, state, prep or named copies).
         if path.suffix.lower() != ".md" or name.endswith(".named.md") or name.endswith(".clean.md"):
+            return True
+        if rehearsal_memory.is_rehearsal(path):     # PB-247: a rehearsal's role play never answers a live question
             return True
     return False
 

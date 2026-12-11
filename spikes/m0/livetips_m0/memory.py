@@ -19,6 +19,7 @@ from typing import List, Optional
 
 from . import call_layout
 from . import callinfo
+from . import rehearsal_memory as RM
 from .context import index_snippets
 from .oneshot import ask_json, emit
 
@@ -81,7 +82,8 @@ def is_transcript(name: str) -> bool:
 
 
 def transcripts(root: Path, also: Optional[List[Path]] = None) -> List[Path]:
-    files = [p for live in live_folders(root, also) for p in call_layout.files(live) if is_transcript(p.name)]
+    files = [p for live in live_folders(root, also) for p in call_layout.files(live) if is_transcript(p.name)
+             and not RM.is_rehearsal(p)]                 # PB-247: a rehearsal is not what happened on the project
     seen, out = set(), []
     for p in sorted(files, key=lambda x: x.name, reverse=True):          # newest first; the app's and the skill's once
         key = (str(p.parent), p.name.replace(".app.md", ".md"))

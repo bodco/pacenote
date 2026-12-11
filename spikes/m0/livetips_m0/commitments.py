@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from . import identity as ID
+from . import rehearsal_memory as RM
 
 FILE = "commitments.jsonl"
 WORD = re.compile(r"[\w']+", re.U)
@@ -355,6 +356,8 @@ def record_call(folder, *, call: str, project: str, title: str, actions: List[di
     """End of a call (rules/commitments.yaml > write_when): the PM's actions (owner me) and promises to the PM's
     side (owner = name). `ticked` = the window's On me ticks, by action id. PB-51: `client` scopes explicit
     references, `people` = the voice library's aliases (identity.voice_aliases). Returns the events written."""
+    if RM.is_rehearsal(call):   # PB-247: what the AI client of a rehearsal agreed never reaches the register
+        return []
     ticked = ticked or {}       # by action id or by norm_text(what)
     people = ID.voice_aliases() if people is None else people
     ensure_migrated(folder, people)
@@ -416,6 +419,8 @@ def record_notes(folder, *, call: str, notes: str, aliases: Optional[List[str]] 
     joins it (link_events). PB-153: `terms` = {action number from 1: kind, condition, due_date, quote} from the same
     notes request (callnotes.take_terms, Agreement check on); each goes onto its item as op terms, only when it
     changed. Returns the events written."""
+    if RM.is_rehearsal(call):   # PB-247
+        return []
     from .callnotes import parse_meeting
     acts = parse_meeting(notes or "").get("actions") or []
     if not acts:
@@ -477,6 +482,8 @@ def migrate_owners(folder, *, call: str, notes: str, aliases: Optional[List[str]
     similar action under another name, so record_notes then sees it as the same commitment (no "Speaker 2" twin next to
     "Mike"). The PM's own ticks from the call window (owner me, not from the notes) stay as they are. Returns the
     events written."""
+    if RM.is_rehearsal(call):   # PB-247
+        return []
     from .callnotes import parse_meeting
     acts = parse_meeting(notes or "").get("actions") or []
     if not acts:
@@ -549,6 +556,12 @@ def _ref(item: dict) -> str:
 
 def _calls(item: dict) -> set:
     return {call_key(h.get("call")) for h in history_of(item)}
+
+
+def from_rehearsal(item: dict) -> bool:
+    """PB-247: an item only rehearsals mentioned (an older register still has them until the owner's cleanup)."""
+    calls = {c for c in _calls(item) if c}
+    return bool(calls) and all(RM.is_rehearsal(c) for c in calls)
 
 
 def _clients(item: dict) -> set:

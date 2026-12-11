@@ -20,6 +20,7 @@ from typing import Iterable, List, Optional
 from . import call_layout
 from . import callinfo
 from . import commitments as register
+from . import rehearsal_memory as RM
 
 NO_DATA = "(no data)"
 CALL_MD = re.compile(r"^(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})-.+\.md$")
@@ -34,7 +35,8 @@ def call_files(root: Path) -> List[Path]:
     live = Path(root) / "live"
     if not live.is_dir():
         return []
-    files = [p for p in call_layout.files(live) if CALL_MD.match(p.name) and not p.name.endswith(NOT_TRANSCRIPT)]
+    files = [p for p in call_layout.files(live) if CALL_MD.match(p.name) and not p.name.endswith(NOT_TRANSCRIPT)
+             and not RM.is_rehearsal(p)]          # PB-247: a rehearsal is never a past call of the project
     seen, out = set(), []
     for p in sorted(files, key=lambda x: x.name, reverse=True):
         key = p.name.replace(".app.md", ".md")
@@ -147,7 +149,7 @@ def commitments(root, open_only: bool = True, limit: int = 15, scope: Optional[d
         return NO_DATA
     from . import client_scope as CS
     items = [i for i in register.load(p.parent) if (i["status"] == "open" or not open_only)
-             and CS.item_side(scope, i) != "other"]
+             and CS.item_side(scope, i) != "other" and not register.from_rehearsal(i)]     # PB-247
     if not items:
         return "(no open promises)" if open_only else NO_DATA
     items.sort(key=lambda i: str(i.get("created") or ""), reverse=True)

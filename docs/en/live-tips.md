@@ -209,7 +209,7 @@ Since 0.26.2 every call has a folder, `<project>/live/<YYYY-MM-DD>-<title>/`; ca
 share it. On top: the transcript (`.md`, `.app.md`), the meeting notes (`.notes.md`), the brief (`.brief.md`) and the
 preparation sheet (`prep-*.sheet.md`). Every working file named above (`.state.json`, `.cards.json`, `.facts.json`,
 `.tips.jsonl`, `.inbox.jsonl`, `.actions.jsonl`, `.quality.json`, `.speakers.json`, `.semantic.*`, sheet data, `.judge`) is in the hidden `.work/` inside
-it. `commitments.jsonl`, `lessons.md` and `sources/` stay in `live/`. In this guide `<title>.<x>` means that file
+it. `commitments.jsonl`, `rehearsal-lessons.jsonl`, `lessons.md` and `sources/` stay in `live/`. In this guide `<title>.<x>` means that file
 wherever it is. Calls made before 0.26.2 are moved at launch (move only: nothing is deleted or overwritten; a call
 written in the last minutes waits for the next launch; a clashing file stays where it was; the result is counted in
 `logs/app.log`). Tools and the skill still read the old flat layout.
@@ -1749,6 +1749,17 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
 - **Rehearsal.** For a presentation with a preparation (outline or slides): Rehearse on Home or in the call form.
   Nothing is recorded: the steps run with their timers, then Claude asks 4 client questions, you answer in writing
   and get a score and one better first sentence for each answer.
+- **A recorded rehearsal stays out of the project's memory.** A call whose title starts or ends with "Rehearsal"
+  (for example "Rehearsal: scope call with Mike") is a practice run with an AI playing the client. Its notes are
+  written as usual, but nothing from it goes to the commitments register, the decision register, project memory,
+  What changed, the project search during calls, the digest or the previous calls of the next preparation. A call
+  about a rehearsal ("Plan the release rehearsal review") is a normal call: the word has to open or close the title.
+  The coach's debrief is kept as lessons in `live/rehearsal-lessons.jsonl` (what to change, phrases to stop saying,
+  better wording). The next preparation of the call it rehearsed (a similar title, within 14 days) applies them, and
+  the preparation check removes every sentence of the brief and the speech that still holds a phrase to drop.
+  Rehearsals recorded before this change: `python -m livetips_m0.rehearsal_cleanup --root <project folder>` lists
+  their records by call; only `--apply --owner-ok` removes them (append only, the way a deleted call leaves the
+  register). Notion rows and the server copy of such a call are not changed by it.
 - **Call languages during the call.** Call settings now take one or several languages, as the call form does (the
   first is the main one); the change applies from the next line.
 
