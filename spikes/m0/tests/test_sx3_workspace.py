@@ -198,11 +198,11 @@ def test_crash_after_the_download_bytes_never_leaves_an_untracked_file(tmp_path,
     real = WS._atomic_write
     calls = {"n": 0}
 
-    def flaky(path, data):
+    def flaky(path, data, *a):
         if path.name == "a.md":
-            real(path, data)
+            real(path, data, *a)
             raise OSError("died right after the bytes")
-        return real(path, data)
+        return real(path, data, *a)
     monkeypatch.setattr(WS, "_atomic_write", flaky)
     with pytest.raises(OSError):
         ws.add_downloaded("p1/a.md", b"srv", hmac_plain="h", object_id="o")
@@ -219,7 +219,8 @@ def test_a_new_download_restarts_the_expiry_window(tmp_path):
     assert ws.wipe_expired(now=T0 + 10 * DAY)["wiped"] == []
 
 
-@pytest.mark.parametrize("bad", ["/etc/x", "../x", "p1/../../x", "", "C:/x", "p1\\..\\x", "p1/a.md:s"])
+@pytest.mark.parametrize("bad", ["/etc/x", "../x", "p1/../../x", "", "C:/x", "p1\\..\\x", "p1/a.md:s", ".sx3-tmp/x",
+                                 ".sx3-tmp./x", ".SX3-TMP /x"])
 def test_paths_outside_the_root_are_refused(tmp_path, bad):
     ws = mk(tmp_path)
     with pytest.raises(ValueError):
@@ -235,6 +236,128 @@ def test_case_twin_of_a_pending_file_is_not_wiped(tmp_path):
     rep = ws.wipe_app_start(now=T0, needed_calls=set())
     assert "p1/notes.md" not in rep["wiped"]
     assert ws.add_downloaded("p1/NOTES.md", b"srv", hmac_plain="h", object_id="o") is False
+
+
+def _leftover_files(ws):
+    """Every file under the root that is neither the manifest, its lock nor a tracked entry."""
+    ents = {k.casefold() for k in ws.entries()}                 # a case-insensitive disk reports its own case
+    out = []
+    for p in ws.root.rglob("*"):
+        if p.is_file() or p.is_symlink():
+            rel = p.relative_to(ws.root).as_posix()
+            if rel not in (WS.MANIFEST_NAME, WS.LOCK_NAME) and rel.casefold() not in ents:
+                out.append(rel)
+    return sorted(out)
+
+
+def _hard_kill_data_replace(monkeypatch):
+    """Simulate a kill between writing a data temp file and moving it in: the move fails and the in-process cleanup
+    never runs (os.unlink does nothing), so the temp file stays wherever the code put it."""
+    real_replace = os.replace
+
+    def die(a, b, *r, **k):
+        if os.path.basename(str(b)) != WS.MANIFEST_NAME:
+            raise OSError("killed")
+        return real_replace(a, b, *r, **k)
+    monkeypatch.setattr(WS.os, "replace", die)
+    monkeypatch.setattr(WS.os, "unlink", lambda *a, **k: None)
+
+
+@pytest.mark.parametrize("how", ["download", "write_bytes"])
+def test_hard_kill_mid_write_leaves_no_fragment_after_app_start(tmp_path, monkeypatch, how):
+    """Spec 4.2 item 5: a crash leaves at most the last session's workspace, wiped at the next start."""
+    ws = mk(tmp_path)
+    if how == "write_bytes":
+        ws.mark_pending("p1/live/2026-12-11-Sync with Emily/notes.md", call="c1")
+    _hard_kill_data_replace(monkeypatch)
+    with pytest.raises(OSError):
+        if how == "download":
+            ws.add_downloaded("p1/live/2026-12-11-Sync with Emily/notes.md", b"server copy", hmac_plain="h",
+                              object_id="o", call="c1")
+        else:
+            ws.write_bytes("p1/live/2026-12-11-Sync with Emily/notes.md", b"my edit")
+    monkeypatch.undo()
+    ws.wipe_app_start(now=T0, needed_calls=set())
+    assert _leftover_files(ws) == []
+    if how == "download":
+        assert not (ws.root / "p1").exists()                     # the call name is not left visible either
+
+
+def test_temp_files_do_not_carry_the_file_name(tmp_path, monkeypatch):
+    ws = mk(tmp_path)
+    _hard_kill_data_replace(monkeypatch)
+    with pytest.raises(OSError):
+        ws.add_downloaded("p1/Sync with Mike.md", b"x", hmac_plain="h", object_id="o")
+    monkeypatch.undo()
+    names = [p.name for p in ws.root.rglob("*") if p.is_file()]
+    assert not any("Sync with Mike" in n for n in names if n != "Sync with Mike.md")
+
+
+def test_the_reserved_temp_folder_is_not_a_workspace_path(tmp_path):
+    ws = mk(tmp_path)
+    for rel in (WS.TMP_DIR + "/x.md", WS.TMP_DIR.upper() + "/x.md"):
+        with pytest.raises(ValueError):
+            ws.mark_pending(rel)
+
+
+def test_temp_cleanup_never_removes_a_tracked_file_reached_through_an_alias(tmp_path):
+    """A folder in the workspace that is a link to the reserved temp folder: the pending bytes land inside it, and the
+    app-start cleanup must still keep them."""
+    ws = mk(tmp_path)
+    (ws.root / WS.TMP_DIR).mkdir(parents=True)
+    try:
+        os.symlink(ws.root / WS.TMP_DIR, ws.root / "p1", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not permitted here")
+    put(ws, "p1/mine.md", b"mine", state="pending")
+    ws.wipe_app_start(now=T0, needed_calls=set())
+    assert (ws.root / "p1/mine.md").read_bytes() == b"mine"
+
+
+def test_app_start_temp_cleanup_keeps_a_pending_file_with_a_temp_like_name(tmp_path):
+    ws = mk(tmp_path)
+    rel = "p1/a.md.tmp-1-ab12cd34"
+    put(ws, rel, b"mine", state="pending")
+    put(ws, "p1/a.md")
+    ws.wipe_app_start(now=T0, needed_calls=set())
+    assert (ws.root / rel).read_bytes() == b"mine"
+
+
+def test_download_never_replaces_an_untracked_file(tmp_path):
+    ws = mk(tmp_path)
+    f = ws.root / "p1/recording.wav"
+    f.parent.mkdir(parents=True)
+    f.write_bytes(b"not registered yet")
+    assert ws.add_downloaded("p1/recording.wav", b"srv", hmac_plain="h", object_id="o") is False
+    assert f.read_bytes() == b"not registered yet"
+    assert ws.entries() == {}
+
+
+def test_stamp_records_the_size_the_hash_was_taken_for(tmp_path):
+    """A recording that grew after its hash was computed must not be confirmed with the old hash."""
+    ws = mk(tmp_path)
+    rel = "p1/live/a/call.wav"
+    ws.mark_pending(rel, call="c1")
+    f = ws.root / rel
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"audio-part-1")
+    hashed_size = f.stat().st_size
+    with open(f, "ab") as fh:
+        fh.write(b"-and-a-tail")                                  # written after the hash, before stamp
+    ws.stamp(rel, "h1", size=hashed_size)
+    assert ws.confirm(rel, hmac_plain="h1", object_id="o") is False
+    assert ws.entries()[rel]["state"] == "pending"
+
+
+def test_wipe_call_wipes_nothing_when_one_file_was_changed_behind_the_manifest(tmp_path):
+    ws = mk(tmp_path)
+    put(ws, "p1/live/a/a.md", b"a", call="c1")
+    put(ws, "p1/live/a/b.md", b"b", call="c1")
+    (ws.root / "p1/live/a/b.md").write_bytes(b"edited without telling the manifest")
+    rep = ws.wipe_call("c1")
+    assert rep["wiped"] == [] and rep["reclaimed"] == ["p1/live/a/b.md"]
+    assert (ws.root / "p1/live/a/a.md").exists()
+    assert ws.entries()["p1/live/a/b.md"]["state"] == "pending"
 
 
 # ---- the manifest on disk ---------------------------------------------------------------------------------------
@@ -323,18 +446,29 @@ def test_no_operation_sequence_removes_a_pending_file(tmp_path, seed, monkeypatc
     ws = mk(tmp_path, workspace_max_days=7)
     names = ["p1/live/a/n{}.md".format(i) for i in range(5)] + ["p2/x{}.bin".format(i) for i in range(3)]
     names += ["p1/Live/A/N0.md"]                                # a case twin of the first name
+    names += ["p1/live/a/n0.md.tmp-1-ab12cd34"]                 # a pending file whose name looks like a temp file
     calls = ["c1", "c2", "c3"]
     model = {}                                                  # rel -> bytes of every file that must exist (pending)
     clock = T0
     real_replace = os.replace
+    real_unlink = os.unlink
     crash_next = {"on": False}
+    kill = {"on": False}
 
     def maybe_crash(a, b, *r, **k):
+        if kill["on"] and os.path.basename(str(b)) != WS.MANIFEST_NAME:
+            raise OSError("killed")
         if crash_next["on"]:
             crash_next["on"] = False
             raise OSError("injected crash")
         return real_replace(a, b, *r, **k)
+
+    def maybe_unlink(p, *a, **k):
+        if kill["on"]:
+            return None                                         # a killed process cleans nothing up
+        return real_unlink(p, *a, **k)
     monkeypatch.setattr(WS.os, "replace", maybe_crash)
+    monkeypatch.setattr(WS.os, "unlink", maybe_unlink)
 
     def setm(rel, data):
         model[rel] = data
@@ -355,7 +489,7 @@ def test_no_operation_sequence_removes_a_pending_file(tmp_path, seed, monkeypatc
 
     for step in range(60):
         op = rnd.choice(["pending", "pending", "download", "edit", "confirm", "confirm_wrong", "wipe_call",
-                         "wipe_exp", "wipe_start", "jump", "crash", "stray_tmp"])
+                         "wipe_exp", "wipe_start", "jump", "crash", "stray_tmp", "kill_write"])
         rel = rnd.choice(names)
         call = rnd.choice(calls)
         try:
@@ -385,6 +519,18 @@ def test_no_operation_sequence_removes_a_pending_file(tmp_path, seed, monkeypatc
                 ws.wipe_expired(now=clock)
             elif op == "wipe_start":
                 ws.wipe_app_start(now=clock, needed_calls=set(rnd.sample(calls, rnd.randrange(0, 3))))
+                assert _leftover_files(ws) == [], seed             # no fragment of a killed write survives a start
+            elif op == "kill_write":
+                crash_next["on"] = False                        # one fault at a time: the kill hits the data move
+                kill["on"] = True
+                try:
+                    if rnd.random() < 0.5:
+                        ws.add_downloaded(rel, b"srv", hmac_plain="h", object_id="o", call=call, now=clock)
+                    else:
+                        ws.mark_pending(rel, call=call, now=clock)
+                        ws.write_bytes(rel, b"killed")
+                finally:
+                    kill["on"] = False
             elif op == "jump":
                 clock += rnd.choice([1, DAY, 8 * DAY, 400 * DAY])
             elif op == "crash":

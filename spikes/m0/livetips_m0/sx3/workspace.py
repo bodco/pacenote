@@ -14,7 +14,7 @@ Stable API (other SX3 tasks import it; keep the names and signatures):
     .entries() -> dict                    copy of {rel: entry}; raises ManifestError when the manifest is unreadable
     .mark_pending(rel, call=None, now=None)       call BEFORE the bytes are written (recorder, brief save)
     .write_bytes(rel, data, hmac_plain=None)      atomic write of a pending file; records its hmac_plain
-    .stamp(rel, hmac_plain)                       record the hmac_plain of a pending file written by someone else
+    .stamp(rel, hmac_plain, size=None, mtime_ns=None)  record the hmac_plain of a pending file written by someone else
     .confirm(rel, hmac_plain, object_id) -> bool  pending -> confirmed only if hmac_plain is still the current one
     .add_downloaded(rel, data_or_path, hmac_plain, object_id, call=None, now=None) -> bool
     .wipe_call(call) / .wipe_expired(now) / .wipe_app_start(now, needed_calls)  -> report dict
@@ -36,7 +36,12 @@ Rules that keep a pending file safe:
   someone else: it is turned into `pending` instead of being wiped.
 - On a case-insensitive disk `Notes.md` and `notes.md` are one file: a case twin that is not wipeable blocks the wipe.
 - Wipe unlinks first and drops the entry afterwards. A failed unlink keeps the entry and is reported.
-- `wipe_call` follows spec 4.2 item 3: it wipes nothing for a call while any file of that call is not wipeable.
+- `wipe_call` follows spec 4.2 item 3: it wipes nothing for a call while any file of that call is not wipeable,
+  including a file found changed behind the manifest in a check that runs before any unlink. A failed unlink or a
+  blocking case twin found during the wipe itself can still leave part of a call; those files are reported.
+- Data writes keep their temp file in the reserved folder `<root>/.sx3-tmp/` under a random name, never next to the
+  data. The app-start wipe empties that folder under the lock, so a killed write leaves nothing behind for long, and
+  no file next to the data is ever removed because of its name.
 """
 from __future__ import annotations
 
@@ -53,6 +58,7 @@ from .. import filelock
 MANIFEST_VERSION = 1
 MANIFEST_NAME = "manifest.json"
 LOCK_NAME = "manifest.lock"
+TMP_DIR = ".sx3-tmp"            # reserved folder under the root for temp files of data writes; never a workspace path
 DAY = 86400.0
 LOCK_TIMEOUT = 30.0
 
@@ -81,9 +87,15 @@ def _replace(src, dst, tries: int = 6) -> None:
             time.sleep(0.05 * (i + 1))
 
 
-def _atomic_write(path: Path, data: bytes) -> None:
+def _atomic_write(path: Path, data: bytes, tmp_dir: Path | None = None) -> None:
+    """Write to a temp file, fsync, move it in. `tmp_dir` (same disk) holds the temp file instead of the target's
+    folder; its name is random, so a fragment left by a killed process never carries the file name."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name("{}.tmp-{}-{}".format(path.name, os.getpid(), secrets.token_hex(4)))
+    if tmp_dir is None:
+        tmp = path.with_name("{}.tmp-{}-{}".format(path.name, os.getpid(), secrets.token_hex(4)))
+    else:
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        tmp = tmp_dir / "{}-{}.tmp".format(os.getpid(), secrets.token_hex(8))
     try:
         with open(tmp, "wb") as f:
             f.write(data)
@@ -118,9 +130,14 @@ class Workspace:
         for p in parts:
             if p in ("", ".", "..") or ":" in p:           # ":" is a drive or an NTFS alternate stream on Windows
                 raise ValueError("workspace path part not allowed: {!r}".format(rel))
-        if parts[0].lower().startswith(("manifest.json", "manifest.lock")):
+        first = parts[0].lower()
+        if first.startswith(("manifest.json", "manifest.lock")) or first.rstrip(" .") == TMP_DIR:   # Windows drops a trailing dot or space
             raise ValueError("reserved name: {!r}".format(rel))
         return rel
+
+    @property
+    def _tmp_dir(self) -> Path:
+        return self.root / TMP_DIR
 
     def _abs(self, rel: str) -> Path:
         self._check_rel(rel)
@@ -162,6 +179,28 @@ class Workspace:
         for t in self.root.glob(MANIFEST_NAME + ".tmp-*"):
             with contextlib.suppress(OSError):
                 os.unlink(t)
+
+    def _clean_data_tmp(self, entries: dict) -> None:
+        """Remove fragments of data writes a killed process left in the reserved temp folder. Runs only under the
+        manifest lock (every data write holds it too, so no live write is touched). Fails closed: a symlinked folder
+        is left alone, only regular files directly inside it are removed, and a file that is a tracked entry under
+        another name (a link or an alias into this folder) is kept."""
+        d = self._tmp_dir
+        if os.path.islink(d) or not d.is_dir():
+            return
+        try:
+            items = list(os.scandir(d))
+        except OSError:
+            return
+        tracked = {os.path.normcase(os.path.realpath(self.root / k)) for k in entries}
+        for it in items:
+            try:
+                if os.path.normcase(os.path.realpath(it.path)) in tracked:
+                    continue
+                if it.is_file(follow_symlinks=False) or it.is_symlink():
+                    os.unlink(it.path)
+            except OSError:
+                pass
 
     @contextlib.contextmanager
     def _txn(self):
@@ -219,21 +258,25 @@ class Workspace:
             e = doc["entries"].get(rel)
             if not isinstance(e, dict) or e.get("state") != PENDING:
                 raise ValueError("mark_pending first: {!r}".format(rel))
-            _atomic_write(path, bytes(data))
+            _atomic_write(path, bytes(data), self._tmp_dir)
             e["hmac_plain"] = hmac_plain or "local-sha256:" + hashlib.sha256(data).hexdigest()
             e["size"], e["mtime_ns"] = self._stat(path)
             e["updated_at"] = time.time()
             self._save(doc)
 
-    def stamp(self, rel: str, hmac_plain: str) -> None:
-        """Record the hmac_plain of a pending file that the caller wrote itself (a recording)."""
-        self._abs(rel)
+    def stamp(self, rel: str, hmac_plain: str, size: int | None = None, mtime_ns: int | None = None) -> None:
+        """Record the hmac_plain of a pending file that the caller wrote itself (a recording). Pass the `size` and
+        `mtime_ns` the caller saw when it computed the hash: if the file changed since, `confirm` refuses. Without
+        them the values at the moment of `stamp` are recorded."""
+        path = self._abs(rel)
         with self._txn() as doc:
             e = doc["entries"].get(rel)
             if not isinstance(e, dict) or e.get("state") != PENDING:
                 raise ValueError("not pending: {!r}".format(rel))
+            cur_size, cur_mtime = self._stat(path)
             e["hmac_plain"] = hmac_plain
-            e["size"], e["mtime_ns"] = self._stat(self._abs(rel))
+            e["size"] = cur_size if size is None else int(size)
+            e["mtime_ns"] = cur_mtime if mtime_ns is None else int(mtime_ns)
             self._save(doc)
 
     def confirm(self, rel: str, hmac_plain: str, object_id: str) -> bool:
@@ -256,7 +299,8 @@ class Workspace:
     def add_downloaded(self, rel: str, data, hmac_plain: str, object_id: str, call: str | None = None,
                        now: float | None = None) -> bool:
         """Put a server object into the workspace as `downloaded`. `data` is bytes, or the path of a finished temp
-        file on the same disk that is moved in. Returns False, writing nothing, when the path is pending, a case
+        file on the same disk that is moved in (the caller's temp file must not live in the reserved `TMP_DIR`,
+        which the app-start wipe empties). Returns False, writing nothing, when the path is pending, a case
         twin is pending or not wipeable, an untracked file is already there, or the file was edited behind the
         manifest (the entry then becomes pending). The entry is saved before the bytes land."""
         path = self._abs(rel)
@@ -283,7 +327,7 @@ class Workspace:
                          "size": None, "mtime_ns": None}
             self._save(doc)                                   # the entry first: a crash never leaves an untracked file
             if isinstance(data, (bytes, bytearray)):
-                _atomic_write(path, bytes(data))
+                _atomic_write(path, bytes(data), self._tmp_dir)
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 _replace(data, path)
@@ -314,13 +358,11 @@ class Workspace:
                     del ents[rel]
                     changed = True
                     report["dropped"].append(rel)
+                    self._prune_dirs(path.parent, ents)       # a killed download leaves its call folder behind
                     continue
-                size, mtime = self._stat(path)
-                if os.path.islink(path) or not path.is_file() or \
-                        (e.get("size") is not None and e["size"] != size) or \
-                        (e.get("mtime_ns") is not None and e["mtime_ns"] != mtime):
+                if self._changed_on_disk(path, e):
                     # changed behind the manifest: it may be the only copy of an edit, so it becomes pending
-                    e.update(state=PENDING, hmac_plain=None, rev=int(e.get("rev") or 0) + 1, size=None, mtime_ns=None)
+                    self._reclaim(e)
                     changed = True
                     report["reclaimed"].append(rel)
                     continue
@@ -336,6 +378,17 @@ class Workspace:
         finally:
             if changed:
                 self._save(doc)
+
+    def _changed_on_disk(self, path: Path, e: dict) -> bool:
+        """The file at an existing `path` is not what the manifest recorded (a link, not a file, other size or mtime)."""
+        size, mtime = self._stat(path)
+        return os.path.islink(path) or not path.is_file() or \
+            (e.get("size") is not None and e["size"] != size) or \
+            (e.get("mtime_ns") is not None and e["mtime_ns"] != mtime)
+
+    @staticmethod
+    def _reclaim(e: dict) -> None:
+        e.update(state=PENDING, hmac_plain=None, rev=int(e.get("rev") or 0) + 1, size=None, mtime_ns=None)
 
     def _prune_dirs(self, d: Path, ents: dict) -> None:
         root = os.path.realpath(self.root)
@@ -358,6 +411,21 @@ class Workspace:
             if blocked:
                 report["blocked"] = blocked
                 return report
+            # a pass before any unlink: a file changed behind the manifest becomes pending and blocks the whole call
+            for r in sorted(mine):
+                try:
+                    path = self._abs(r)
+                except ValueError:
+                    report["blocked"].append(r)
+                    continue
+                if os.path.lexists(path) and self._changed_on_disk(path, mine[r]):
+                    self._reclaim(mine[r])
+                    report["reclaimed"].append(r)
+            if report["reclaimed"]:
+                self._save(doc)
+            if report["reclaimed"] or report["blocked"]:
+                report["blocked"] = sorted(set(report["blocked"]) | set(report["reclaimed"]))
+                return report
             self._wipe(doc, lambda r, e: r in mine, report)
         return report
 
@@ -373,11 +441,15 @@ class Workspace:
 
     def wipe_app_start(self, now: float | None = None, needed_calls=()) -> dict:
         """App start (spec 4.2 item 5): wipe every wipeable file that no upcoming call within the window needs, and
-        clean stale temp files. Pending files are reported when their bytes are gone, never touched."""
+        remove the temp files a killed process left (manifest temp files and the reserved `TMP_DIR`; a file next to
+        the data is never removed by its name). Pending files are reported when their bytes are gone, never touched.
+        `now` is accepted for symmetry with `wipe_expired`; which calls fall inside the window is the caller's
+        choice, passed as `needed_calls`."""
         needed = set(needed_calls)
         report = _empty_report()
         with self._txn() as doc:
             self._clean_tmp()
+            self._clean_data_tmp(doc["entries"])
             for rel, e in sorted(doc["entries"].items()):
                 if isinstance(e, dict) and e.get("state") == PENDING:
                     try:
