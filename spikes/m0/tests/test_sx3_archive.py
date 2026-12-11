@@ -1,0 +1,415 @@
+"""PB-122 engine-T2: the `.speakers.json` allowlist split and the deterministic `.work` archive.
+
+Spec: research/pacenote-server-sot-spec-2026-11-25.md 2.4 (acceptance test), 2.3 (`stripped`), 4.4 (voice store).
+Example names are American only."""
+import copy
+import io
+import json
+import os
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from livetips_m0.sx3 import archive as A
+from livetips_m0.sx3 import classify as C
+from livetips_m0.sx3 import speakers as S
+
+CALL = "2026-11-18-1512-pacenote-sync"
+FOLDER = "2026-11-18-pacenote-sync"
+CALL_REL = f"live/{FOLDER}"
+
+VEC = [0.12345, -0.5, 0.25, 0.0625]
+
+
+def speakers_doc() -> dict:
+    return {
+        "clusters": {
+            "S0": {"name": "Mike", "side": "team", "seconds": 61.5, "first": "00:00:04", "how": "library",
+                   "score": 0.83, "named_by": "meet", "sample": {"start": 3.0, "end": 9.5, "emb": VEC},
+                   "first_quote": {"t": "00:00:04", "text": "Hi, this is Mike."},
+                   "last_quote": {"t": "00:10:01", "text": "Talk soon.", "vec": VEC},
+                   "suggestions": [{"name": "Mike", "score": 0.83, "vec": VEC}, {"name": "Emily", "score": 0.4}],
+                   "centroid": VEC, "embs": [VEC, VEC], "mood": "calm"},
+            "S1": {"name": None, "side": None, "seconds": 12.0, "first": None, "last_quote": None,
+                   "suggestions": [], "score": VEC, "centroid": None},
+        },
+        "roster": [{"name": "Mike", "side": "team", "src": "call", "emb": VEC}, {"name": "Emily", "side": None, "src": "invited"}],
+        "overrides": {"S1": "Emily"}, "merged": {"S2": "S0"}, "remember": {"Mike": True}, "skipped": ["S9"],
+        "rev": 7, "updated": "10:02:11", "source": "live", "edited_at": 1796000000.5,
+        "lib_added": {"Mike": [VEC, VEC]}, "future_key": {"deep": VEC}, "version": 1,
+    }
+
+
+def app_speakers_doc() -> dict:
+    return {"clusters": {"S0": {"name": "Emily", "seconds": 3.0, "centroid": VEC}}, "rev": 2, "lib_added": {"Emily": [VEC]}}
+
+
+EMAIL = "emily.stone@example.com"
+PASTED = "Pasted by Mike:\n  line one\n\tline two\r\nno trailing newline"
+VERBATIM = "## Verbatim\n\nMike: \"We can start on Monday.\"\nEmily: \"Send it to " + EMAIL + ".\"\n"
+RESEARCH = "Pricing page of Example Corp.\nContact: " + EMAIL + "\n"
+
+
+def make_project(root: Path, order=1, mtime=1_700_000_000) -> Path:
+    files = {
+        f"{CALL_REL}/{CALL}.md": VERBATIM.encode("utf-8"),
+        f"{CALL_REL}/{CALL}.notes.md": b"# Notes\n",
+        f"{CALL_REL}/.work/{CALL}.speakers.json": json.dumps(speakers_doc()).encode("utf-8"),
+        f"{CALL_REL}/.work/{CALL}.app.speakers.json": json.dumps(app_speakers_doc()).encode("utf-8"),
+        f"{CALL_REL}/.work/{CALL}.voices.json": json.dumps({"lines": {"1": VEC}}).encode("utf-8"),
+        f"{CALL_REL}/.work/{CALL}.sheet.sources.json": json.dumps({"pasted": PASTED, "email": EMAIL}).encode("utf-8"),
+        f"{CALL_REL}/.work/{CALL}.app.tips.jsonl": b'{"tip": "ask about price"}\n{"tip": "\xc3\xa9"}\n',
+        f"{CALL_REL}/.work/{CALL}.brand-new.json": b'{"unclassified": true}',
+        f"{CALL_REL}/.work/my-notes.txt": b"the person's own file",
+        f"{CALL_REL}/.work/web/example.com/example-com-pricing.txt": RESEARCH.encode("utf-8"),
+    }
+    items = sorted(files.items(), reverse=(order == 2))
+    for i, (rel, data) in enumerate(items):
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        os.utime(p, (mtime + i * 997, mtime + i * 997))
+    return root
+
+
+def all_lists_of_numbers(obj, found=None):
+    found = [] if found is None else found
+    if isinstance(obj, list):
+        if any(isinstance(x, (int, float)) and not isinstance(x, bool) for x in obj):
+            found.append(obj)
+        for x in obj:
+            all_lists_of_numbers(x, found)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            all_lists_of_numbers(v, found)
+    return found
+
+
+# ------------------------------------------------------------------ the acceptance test of 2.4
+
+def test_acceptance_unpacked_plaintext_has_no_vectors_and_is_byte_identical_twice(tmp_path):
+    a = make_project(tmp_path / "a", order=1, mtime=1_700_000_000)
+    b = make_project(tmp_path / "b", order=2, mtime=1_650_000_000)       # other creation order and mtimes
+    r1 = A.build_work_archive(a, CALL_REL)
+    r2 = A.build_work_archive(b, CALL_REL)
+    assert r1.data == r2.data and r1.data is not None
+    assert A.build_work_archive(a, CALL_REL).data == r1.data
+    entries = A.unpack(r1.data)
+    assert f"{CALL}.voices.json" not in entries and not any(n.endswith(".voices.json") for n in entries)
+    assert f"{CALL}.brand-new.json" not in entries and "my-notes.txt" not in entries     # unclassified is `own`
+    assert sorted(entries) == list(entries) == sorted(
+        [f"{CALL}.app.speakers.json", f"{CALL}.app.tips.jsonl", f"{CALL}.sheet.sources.json", f"{CALL}.speakers.json"])
+    for name in (f"{CALL}.speakers.json", f"{CALL}.app.speakers.json"):
+        doc = json.loads(entries[name])
+        assert all_lists_of_numbers(doc) == []
+        text = entries[name].decode("utf-8")
+        for bad in ("centroid", "embs", "lib_added", "future_key", "mood", "0.12345", '"emb"', '"vec"'):
+            assert bad not in text, bad
+    doc = json.loads(entries[f"{CALL}.speakers.json"])
+    assert set(doc) == {"clusters", "roster", "overrides", "merged", "remember", "skipped", "rev", "updated", "source", "edited_at"}
+    assert set(doc["clusters"]["S0"]) == {"name", "side", "seconds", "first", "how", "score", "named_by", "sample",
+                                           "first_quote", "last_quote", "suggestions"}
+    assert doc["clusters"]["S0"]["sample"] == {"start": 3.0, "end": 9.5}
+    assert doc["clusters"]["S0"]["last_quote"] == {"t": "00:10:01", "text": "Talk soon."}
+    assert doc["clusters"]["S0"]["suggestions"] == [{"name": "Mike", "score": 0.83}, {"name": "Emily", "score": 0.4}]
+    assert "score" not in doc["clusters"]["S1"]          # a number list under an allowed key drops the key
+    assert doc["roster"] == [{"name": "Mike", "side": "team", "src": "call"}, {"name": "Emily", "side": None, "src": "invited"}]
+    assert r1.stripped is True
+
+
+def test_the_suffix_test_fails_on_an_unclassified_suffix():
+    assert C.sidecar_class(".brand-new.json") is None
+    rel = f"{CALL_REL}/.work/{CALL}.brand-new.json"
+    assert C.classify(rel).origin == C.ORIGIN_OWN
+
+
+def test_verbatim_pasted_text_researched_page_and_email_are_present_and_byte_equal(tmp_path):
+    root = make_project(tmp_path)
+    objs = {o.rel: o for o in A.upload_objects(root, CALL_REL)}
+    assert objs[f"{CALL_REL}/{CALL}.md"].data == VERBATIM.encode("utf-8")
+    assert objs[f"{CALL_REL}/{CALL}.md"].kind == "transcript"
+    web = objs[f"{CALL_REL}/.work/web/example.com/example-com-pricing.txt"]
+    assert web.kind == "web_pages" and web.data == RESEARCH.encode("utf-8")
+    archive = objs[f"{CALL_REL}/{A.ARCHIVE_NAME}"]
+    assert archive.kind == "work_archive"
+    inner = A.unpack(archive.data)[f"{CALL}.sheet.sources.json"]
+    assert inner == (root / CALL_REL / ".work" / f"{CALL}.sheet.sources.json").read_bytes()
+    assert PASTED in json.loads(inner)["pasted"] and EMAIL.encode() in inner
+    assert not any(o.rel.endswith(".voices.json") or o.rel.endswith("my-notes.txt") for o in objs.values())
+    assert objs[f"{CALL_REL}/{CALL}.md"].stripped is False and archive.stripped is True
+
+
+# ------------------------------------------------------------------ the split
+
+def test_split_properties():
+    doc = speakers_doc()
+    up, residue = S.split_speakers(doc)
+    again, residue2 = S.split_speakers(up)
+    assert again == up and residue2 == []                          # splitting the upload half changes nothing
+    assert S.merge_back(up, residue) == doc                         # upload plus residue rebuilds the original
+    assert doc == speakers_doc()                                    # the input is not touched
+    assert all_lists_of_numbers(up) == []
+
+
+def test_every_dropped_piece_is_in_the_residue_with_its_path():
+    _, residue = S.split_speakers(speakers_doc())
+    paths = {tuple(e["path"]) for e in residue}
+    for p in [("lib_added",), ("future_key",), ("version",), ("clusters", "S0", "centroid"), ("clusters", "S0", "embs"),
+              ("clusters", "S0", "mood"), ("clusters", "S0", "sample", "emb"), ("clusters", "S0", "last_quote", "vec"),
+              ("clusters", "S0", "suggestions", 0, "vec"), ("clusters", "S1", "score"), ("clusters", "S1", "centroid"),
+              ("roster", 0, "emb")]:
+        assert p in paths, p
+
+
+@pytest.mark.parametrize("key,value", [
+    ("rev", [1, 2]), ("rev", True), ("rev", float("nan")), ("updated", ["a"]), ("source", {"a": 1}), ("edited_at", "x"),
+    ("overrides", {"S1": [0.1]}), ("overrides", ["S1"]), ("merged", {"S1": 3}), ("remember", {"Mike": "yes"}),
+    ("remember", {"Mike": [1.0]}), ("skipped", [1, 2]), ("skipped", "S1"), ("roster", [{"name": ["x"]}]),
+    ("roster", ["Mike"]), ("roster", {"a": 1}), ("clusters", [VEC]), ("clusters", "x"),
+])
+def test_a_value_of_another_shape_drops_the_whole_key(key, value):
+    up, residue = S.split_speakers({key: value})
+    assert key not in up
+    assert any(e["path"] == [key] for e in residue)
+    assert all_lists_of_numbers(up) == []
+
+
+def test_bad_rev_keeps_a_good_neighbour():
+    up, residue = S.split_speakers({"rev": [1, 2], "updated": "10:00:00"})
+    assert up == {"updated": "10:00:00"} and residue == [{"path": ["rev"], "value": [1, 2]}]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("name", ["x"]), ("side", 3), ("seconds", "9"), ("seconds", True), ("first", VEC), ("how", {"a": 1}), ("score", VEC),
+    ("named_by", [1]), ("sample", [1.0, 2.0]), ("sample", {"start": VEC}), ("first_quote", VEC), ("first_quote", {"t": VEC}),
+    ("last_quote", {"text": 5}), ("suggestions", VEC), ("suggestions", [VEC]), ("suggestions", [{"name": "Mike", "score": VEC}]),
+])
+def test_a_speaker_field_of_another_shape_is_dropped(field, value):
+    up, residue = S.split_speakers({"clusters": {"S0": {"name": "Mike", field: value}}})
+    assert all_lists_of_numbers(up) == []
+    if field != "name":
+        assert field not in up["clusters"]["S0"]
+    assert {"path": ["clusters", "S0", field], "value": value} in residue
+    assert S.merge_back(up, residue)["clusters"]["S0"][field] == value
+
+
+def test_a_cluster_that_is_not_an_object_is_dropped():
+    up, residue = S.split_speakers({"clusters": {"S0": VEC, "S1": {"name": "Emily"}}})
+    assert up == {"clusters": {"S1": {"name": "Emily"}}}
+    assert residue == [{"path": ["clusters", "S0"], "value": VEC}]
+
+
+def test_nulls_of_the_real_writer_stay():
+    doc = {"clusters": {"S0": {"name": None, "seconds": 0.0, "first": None, "last_quote": None, "suggestions": [], "side": None}}}
+    up, residue = S.split_speakers(doc)
+    assert up == doc and residue == []
+
+
+def test_split_bytes_refuses_what_it_cannot_prove():
+    for raw in (b"not json", b"[1, 2]", b'"x"', b"\xff\xfe", b""):
+        with pytest.raises(ValueError):
+            S.split_speakers_bytes(raw)
+    up_bytes, residue = S.split_speakers_bytes(json.dumps(speakers_doc()).encode("utf-8"))
+    assert up_bytes == S.canonical_bytes(json.loads(up_bytes)) and residue
+
+
+def test_canonical_bytes_are_stable():
+    a = S.canonical_bytes({"b": 1, "a": {"y": "é", "x": 2}})
+    assert a == '{"a":{"x":2,"y":"é"},"b":1}'.encode("utf-8")
+    with pytest.raises(ValueError):
+        S.canonical_bytes({"a": float("nan")})
+
+
+def test_unparseable_speakers_file_is_never_packed_raw(tmp_path):
+    root = make_project(tmp_path)
+    p = root / CALL_REL / ".work" / f"{CALL}.speakers.json"
+    p.write_bytes(b'{"clusters": {"S0": {"centroid": [0.1, 0.2]}} oops')
+    r = A.build_work_archive(root, CALL_REL)
+    assert f"{CALL}.speakers.json" not in A.unpack(r.data)
+    assert any(n == f"{CALL}.speakers.json" for n, _ in r.skipped)
+    assert b"0.1" not in r.data
+
+
+# ------------------------------------------------------------------ the archive
+
+def test_the_archive_is_a_zip_without_variable_metadata():
+    data = A.pack({"b.txt": b"two", "a/c.txt": b"one"})
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        infos = z.infolist()
+        assert [i.filename for i in infos] == ["a/c.txt", "b.txt"]
+        for i in infos:
+            assert i.date_time == (1980, 1, 1, 0, 0, 0) and i.compress_type == zipfile.ZIP_STORED
+            assert i.external_attr == 0o100644 << 16 and i.create_system == 3 and i.extra == b"" and i.comment == b""
+    assert A.unpack(data) == {"a/c.txt": b"one", "b.txt": b"two"}
+    assert A.pack({"b.txt": b"two", "a/c.txt": b"one"}) == A.pack({"a/c.txt": b"one", "b.txt": b"two"})
+
+
+def test_pack_refuses_unsafe_names():
+    for bad in ("../x", "/x", "a//b", "", "a\\b", "./a"):
+        with pytest.raises(ValueError):
+            A.pack({bad: b"x"})
+
+
+def test_archive_changes_when_a_file_changes_and_not_when_only_mtime_does(tmp_path):
+    root = make_project(tmp_path)
+    r1 = A.build_work_archive(root, CALL_REL)
+    p = root / CALL_REL / ".work" / f"{CALL}.app.tips.jsonl"
+    os.utime(p, (1, 1))
+    assert A.build_work_archive(root, CALL_REL).data == r1.data
+    p.write_bytes(p.read_bytes() + b"x")
+    assert A.build_work_archive(root, CALL_REL).data != r1.data
+
+
+def test_a_call_without_upload_files_has_no_archive(tmp_path):
+    work = tmp_path / CALL_REL / ".work"
+    work.mkdir(parents=True)
+    (work / f"{CALL}.voices.json").write_text("{}")
+    r = A.build_work_archive(tmp_path, CALL_REL)
+    assert r.data is None and r.entries == () and r.stripped is False
+    assert A.build_work_archive(tmp_path, "live/2026-01-01-none").data is None
+
+
+def test_a_symbolic_link_is_not_packed(tmp_path):
+    root = make_project(tmp_path)
+    link = root / CALL_REL / ".work" / f"{CALL}.cards.json"
+    try:
+        link.symlink_to(root / CALL_REL / f"{CALL}.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("no symbolic links here")
+    r = A.build_work_archive(root, CALL_REL)
+    assert f"{CALL}.cards.json" not in A.unpack(r.data)
+
+
+def test_call_folder_must_be_inside_the_project(tmp_path):
+    for bad in ("../x", "/abs", "live/../x"):
+        with pytest.raises(ValueError):
+            A.build_work_archive(tmp_path, bad)
+
+
+# ------------------------------------------------------------------ the voice store
+
+def test_residue_goes_to_the_voice_store_and_back(tmp_path, ):
+    root = make_project(tmp_path / "p")
+    store = tmp_path / "voices"
+    r = A.build_work_archive(root, CALL_REL)
+    assert set(r.residue) == {f"{CALL}.speakers.json", f"{CALL}.app.speakers.json"}
+    path = S.save_residue(store, "call-123", r.residue)
+    assert path.parent == store and path.read_bytes() == S.canonical_bytes(json.loads(path.read_bytes()))
+    loaded = S.load_residue(store, "call-123")
+    assert loaded == r.residue
+    up = json.loads(A.unpack(r.data)[f"{CALL}.speakers.json"])
+    assert S.merge_back(up, loaded[f"{CALL}.speakers.json"]) == speakers_doc()
+    assert S.load_residue(store, "other-call") == {}
+    assert "0.12345" in path.read_text(encoding="utf-8")            # the vectors are here and nowhere else
+
+
+def test_an_empty_residue_never_replaces_stored_vectors(tmp_path):
+    store = tmp_path / "voices"
+    _, residue = S.split_speakers(speakers_doc())
+    S.save_residue(store, "c1", {"x.speakers.json": residue})
+    S.save_residue(store, "c1", {"x.speakers.json": []})
+    S.save_residue(store, "c1", {"x.speakers.json": [{"path": ["new_key"], "value": "v"}]})   # a small later residue
+    stored = S.load_residue(store, "c1")["x.speakers.json"]
+    assert all(e in stored for e in residue) and {"path": ["new_key"], "value": "v"} in stored
+
+
+def test_the_two_speaker_files_of_one_call_do_not_collide(tmp_path):
+    store = tmp_path / "voices"
+    S.save_residue(store, "c1", {"x.speakers.json": [{"path": ["a"], "value": 1}]})
+    S.save_residue(store, "c1", {"x.app.speakers.json": [{"path": ["b"], "value": 2}]})
+    assert S.load_residue(store, "c1") == {"x.speakers.json": [{"path": ["a"], "value": 1}],
+                                           "x.app.speakers.json": [{"path": ["b"], "value": 2}]}
+
+
+@pytest.mark.parametrize("bad", ["", "../x", "a/b", "a\\b", ".hidden", "x" * 200, "a b", "é"])
+def test_call_id_cannot_leave_the_store(tmp_path, bad):
+    with pytest.raises(ValueError):
+        S.save_residue(tmp_path, bad, {"x.speakers.json": [{"path": ["a"], "value": 1}]})
+    with pytest.raises(ValueError):
+        S.load_residue(tmp_path, bad)
+
+
+def test_a_damaged_store_file_is_an_error_not_an_empty_answer(tmp_path):
+    (tmp_path / "speakers-c1.json").write_bytes(b"{broken")
+    with pytest.raises(ValueError):
+        S.load_residue(tmp_path, "c1")
+    with pytest.raises(ValueError):
+        S.save_residue(tmp_path, "c1", {"x.speakers.json": [{"path": ["a"], "value": 1}]})
+
+
+def test_merge_back_skips_what_the_file_no_longer_has_and_keeps_newer_values():
+    up = {"clusters": {"S1": {"name": "Emily"}}}
+    residue = [{"path": ["clusters", "S0", "centroid"], "value": VEC}, {"path": ["clusters", "S1", "name"], "value": "Old"},
+               {"path": ["clusters", "S1", "centroid"], "value": VEC}, {"path": ["roster", 3, "emb"], "value": VEC}]
+    out = S.merge_back(up, residue)
+    assert out == {"clusters": {"S1": {"name": "Emily", "centroid": VEC}}}
+    assert up == {"clusters": {"S1": {"name": "Emily"}}}
+
+
+def test_speakers_module_has_no_unsafe_imports():
+    src = (Path(S.__file__).read_text() + Path(A.__file__).read_text())
+    for banned in ("import fcntl", "import resource", "import termios", "import pwd", "os.kill"):
+        assert banned not in src
+
+
+# ------------------------------------------------------------------ review round additions
+
+def test_two_calls_of_one_folder_keep_their_own_residue(tmp_path):
+    root = make_project(tmp_path)
+    other = "2026-11-18-1830-pacenote-sync"                      # a second call the same day and slug
+    doc2 = {"clusters": {"S0": {"name": "Emily", "centroid": [9.5, 9.25]}}, "lib_added": {"Emily": [[9.5]]}}
+    (root / CALL_REL / ".work" / f"{other}.speakers.json").write_bytes(json.dumps(doc2).encode("utf-8"))
+    r = A.build_work_archive(root, CALL_REL)
+    assert {f"{CALL}.speakers.json", f"{other}.speakers.json"} <= set(r.residue)
+    up1 = json.loads(A.unpack(r.data)[f"{CALL}.speakers.json"])
+    up2 = json.loads(A.unpack(r.data)[f"{other}.speakers.json"])
+    assert S.merge_back(up1, r.residue[f"{CALL}.speakers.json"]) == speakers_doc()
+    assert S.merge_back(up2, r.residue[f"{other}.speakers.json"]) == doc2
+    store = tmp_path / "voices"
+    S.save_residue(store, "call-a", {f"{CALL}.speakers.json": r.residue[f"{CALL}.speakers.json"]})
+    S.save_residue(store, "call-b", {f"{other}.speakers.json": r.residue[f"{other}.speakers.json"]})
+    assert set(S.load_residue(store, "call-a")) == {f"{CALL}.speakers.json"}
+
+
+def test_shapes_the_real_writers_produce():
+    # recorder/src/fromfile.py 268-310 (file transcripts) and transcriber.py snapshot, 4457-4468 (roster suggestions
+    # without a score), 5015-5030 (live snapshot)
+    doc = {
+        "clusters": {
+            "S1": {"name": "Mike", "seconds": 61.5, "first": "00:00:04", "first_quote": {"t": "00:00:04", "text": "Hello there Mike"},
+                   "last_quote": {"t": "00:09:59", "text": "Bye"}, "suggestions": [{"name": "Mike", "score": 0.91}],
+                   "side": "team", "how": "voice", "score": 0.91, "sample": {"start": 3.1, "end": 8.1},
+                   "centroid": [0.1, 0.2], "embs": [[0.1, 0.2]]},
+            "S2": {"name": None, "seconds": 3.0, "first": "00:01:00", "first_quote": None, "last_quote": None,
+                   "suggestions": [{"name": "Emily", "score": None}], "side": None, "how": None, "score": None,
+                   "sample": None, "centroid": None, "embs": []},
+        },
+        "roster": [{"name": "Emily", "side": None, "src": "invited"}], "overrides": {}, "merged": {}, "skipped": [],
+        "rev": 1, "updated": "10:00:00", "source": "file", "remember": {"S1": True, "S2": True}, "edited_at": 1796000000.1,
+        "lib_added": {"Mike": [[0.1, 0.2]]},
+    }
+    up, residue = S.split_speakers(doc)
+    assert {e["path"][-1] for e in residue} == {"centroid", "embs", "lib_added"}
+    assert up["clusters"]["S2"]["suggestions"] == [{"name": "Emily", "score": None}]
+    assert up["clusters"]["S2"]["sample"] is None
+    assert S.merge_back(up, residue) == doc
+
+
+def test_a_huge_integer_drops_the_key_and_does_not_crash(tmp_path):
+    raw = b'{"rev": ' + b"9" * 400 + b', "updated": "10:00:00"}'
+    up_bytes, residue = S.split_speakers_bytes(raw)
+    assert json.loads(up_bytes) == {"updated": "10:00:00"} and [e["path"] for e in residue] == [["rev"]]
+    root = make_project(tmp_path)
+    (root / CALL_REL / ".work" / f"{CALL}.speakers.json").write_bytes(raw)
+    r = A.build_work_archive(root, CALL_REL)
+    assert f"{CALL}.speakers.json" in A.unpack(r.data)
+
+
+def test_pinned_bytes_are_the_same_on_every_machine():
+    """hmac_plain is compared across machines: these digests must not change with the platform or Python version."""
+    import hashlib
+    assert hashlib.sha256(A.pack({"b.txt": b"two", "a/c.txt": b"one"})).hexdigest() == \
+        "4ce86c579961b7271ef5eb7fc15c0737961ff423cb831c7c0e8f74ac2e3928f8"
+    assert hashlib.sha256(S.canonical_bytes({"b": 0.12345, "a": [1, 2.5, "é"], "c": None})).hexdigest() == \
+        "9a3bf2599abcbe65229609a4c1b101a47f2e13a594394ca755dfa9951285a9e5"
