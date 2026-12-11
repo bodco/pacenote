@@ -282,3 +282,56 @@ def test_cleanup_lists_then_removes_only_with_the_owner_ok(project, capsys):
     assert (live / "commitments.jsonl").read_text(encoding="utf-8").startswith(reg_before)   # append only
     assert [i["id"] for i in CM.load(live)] == ["c-real-1"]
     assert RC.scan(project)["registers"] == [] and RC.scan(project)["decisions"] == []
+
+
+# ---------------------------------------------------------------- the live lookup (HELP NOW, typed questions)
+
+def _lookup_project(project):
+    """The project with the coach's lessons (they say the token too) and a rehearsal folder outside live/."""
+    RM.record(project / "live", call=REH, title="Rehearsal acme scope call with Mike",
+              lessons=["stop saying %s" % TOKEN], drop=[DROP])
+    deep = project / "docs" / ("2026-12-08-" + REH_SLUG) / "notes"
+    deep.mkdir(parents=True)
+    (deep / "debrief.md").write_text("# Debrief\nEmily agreed %s.\n" % TOKEN, encoding="utf-8")
+    (project / "docs" / "scope.md").write_text("# Scope\nThe invoice report goes to Emily.\n", encoding="utf-8")
+    edit = {"v": 1, "op": "edit", "id": "c-reh-2", "text": "move the %s prices" % TOKEN, "at": "2026-12-08T18:05:00Z"}
+    tick = {"v": 1, "op": "done", "id": "c-real-1", "call": REH, "source": "manual", "at": "2026-12-08T18:06:00Z"}
+    with (project / "live" / "commitments.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(edit) + "\n" + json.dumps(tick) + "\n")
+
+
+def _joined(docs):
+    return "\n".join(str(d.get("text")) + " " + str(d.get("path")) for d in docs)
+
+
+SCOPE = {"client": "acme", "others": ["globex"], "folders": {"acme": ["docs"], "globex": ["globex"]}}
+
+
+@pytest.mark.parametrize("scope", [None, SCOPE])
+def test_live_lookup_never_reads_the_rehearsal(project, scope):
+    from livetips_m0.sheet import lookup
+    _lookup_project(project)
+    docs = lookup.collect("prices invoice report", roots=[str(project)], scope=scope, max_seconds=30)
+    text = _joined(docs)
+    assert "invoice report" in text and TOKEN not in text and RM.LESSONS not in text
+    walked = list(lookup.walk_files(project))
+    assert walked and not any(RM.is_rehearsal(p) or p.name == RM.LESSONS or REH_SLUG in str(p) for p in walked)
+    # the register: neither the rehearsal's add nor a later edit of its item (the edit names no call)
+    reg = project / "live" / "commitments.jsonl"
+    kept = lookup._register_scoped(reg, reg.read_text(encoding="utf-8"), scope)
+    assert "c-real-1" in kept and "c-reh-2" not in kept and TOKEN not in kept
+    assert '"done"' not in kept and REH not in kept           # a rehearsal's tick of a real item is not read either
+
+
+def test_folder_sources_and_the_call_index_skip_the_rehearsal(project):
+    from livetips_m0.sheet import lookup
+    _lookup_project(project)
+    deep = lookup.deep_files(str(project / "docs"))
+    assert deep and not any(REH_SLUG in str(p) for p in deep)
+    sheet = {"sources": [{"type": "folder", "path": str(project / "docs"), "access": "ok"}]}
+    text = _joined(lookup.collect("invoice report prices", sheet=sheet, max_seconds=30))
+    assert "invoice report" in text and TOKEN not in text
+    idx = lookup.FolderIndex([str(project)], deep=[str(project / "docs")], max_seconds=30)
+    idx.build()
+    text = _joined(idx.docs)
+    assert "invoice report" in text and TOKEN not in text and RM.LESSONS not in text

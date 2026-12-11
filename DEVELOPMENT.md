@@ -731,7 +731,9 @@ never builds a call path by hand and never lists `live/` directly.
 PB-247: a rehearsal (title or slug opens or closes with "rehearsal") never feeds project memory. The rule and the
 lessons store are one module in two identical copies, `recorder/src/rehearsal_memory.py` and
 `spikes/m0/livetips_m0/rehearsal_memory.py` (pytest compares them; the bundle lists the recorder copy). A new reader of
-past calls or of a register filters with `rehearsal_memory.is_rehearsal` / `commitments.from_rehearsal`.
+past calls or of a register filters with `rehearsal_memory.is_rehearsal` / `commitments.from_rehearsal`. The live lookup
+(`sheet/lookup.py`: `walk_files`, `deep_files`, `_register_scoped`) skips rehearsal folders, `rehearsal-lessons.jsonl`
+and the register events a rehearsal wrote.
 
 - **Migration.** `CallMigration.runAtLaunch()` (`LiveTips/CallMigration.swift`, 8 s after launch, off the main thread) runs
   `CallLayout.migrate(live:)` for every active project, workspace and the app's own `live/`. Move only; a call with a file
