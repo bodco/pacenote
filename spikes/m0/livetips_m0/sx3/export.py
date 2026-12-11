@@ -7,13 +7,17 @@ Rules kept here:
 - Layout: every entry is `<project folder name>/<rel_path>`, the path inside the project folder (spec 2.3), so the zip
   opens like the old project folder. An object with no usable `rel_path` is not dropped: it goes under
   `<folder>/_unplaced/<call id or project>/<kind>-<object id start>` and is listed in `ExportResult.unplaced`.
+  No server field reaches a name unchecked: `rel_path` must be relative with no `..`, drive or control character,
+  `call_id` and `object_id` must be uuids (written in canonical form), `kind` a plain word, otherwise a fixed word.
+  Cells of `missing.txt` carry no tab or line break. A project folder never takes the report's folder name.
 - Nothing is silently absent. Every listed object that did not reach the zip (expired, deleted, purged, not yet
   verified, hash or key problem, a path the server sent that is unsafe) is a row in `ExportResult.missing` with a reason,
   and the zip carries the same list as `_pacenote-export/missing.txt`. A zip with a row there is `incomplete`.
 - Scope: the list gives everything the viewer may see, but the export is "the person's calls and project files"
   (4.5), so `owner_id` is required and only that person's objects go in. An object whose owner the list does not say
   is not guessed: it is a missing row (`owner_unknown`). `text_extract` (server index text) is never exported.
-- A throttle (429, uploads paused) is waited out once, as long as the server says up to a minute, then the export stops.
+- A throttle (429, uploads paused) on a download or a list call is waited out once, as long as the server says up to
+  a minute, then the export stops.
 - Pages are followed to the end. A repeated cursor is an error, never a silent cut.
 - A problem of the whole session (offline, 401, 426, not enabled, a server error that outlasted the retries) stops
   the export with state `failed` and no zip: a half export that looks like a finished one is worse than none.
@@ -25,9 +29,11 @@ Rules kept here:
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 import time
+import unicodedata
 import urllib.parse
 import uuid
 import zipfile
@@ -53,6 +59,7 @@ _THROTTLE = {"rate_limited", "uploads_paused"}
 _DEFAULT_WAIT = 5.0
 _MAX_WAIT = 60.0
 _COPY = 1 << 20
+_KIND = re.compile(r"[a-z][a-z0-9_]{0,31}")
 
 ListPage = Callable[[Dict[str, Any]], Dict[str, Any]]
 
@@ -109,9 +116,19 @@ def list_page_of(api: A.SX3Api) -> ListPage:
     return page
 
 
+def _is_control(c: str) -> bool:
+    """A control character or a Unicode line or paragraph break (U+0085, U+2028, U+2029 split lines too)."""
+    return unicodedata.category(c) in ("Cc", "Zl", "Zp")
+
+
+def _has_control(text: str) -> bool:
+    return any(_is_control(c) for c in text)
+
+
 def _safe_parts(rel_path: Any) -> Optional[List[str]]:
-    """The parts of a server-supplied relative path, or None when it is empty, absolute, has a drive or `..`."""
-    if not isinstance(rel_path, str) or not rel_path.strip() or "\x00" in rel_path:
+    """The parts of a server-supplied relative path, or None when it is empty, absolute, has a drive, `..` or a
+    control character."""
+    if not isinstance(rel_path, str) or not rel_path.strip() or _has_control(rel_path):
         return None
     for flavour in (PurePosixPath(rel_path), PureWindowsPath(rel_path)):
         if flavour.is_absolute() or flavour.anchor or flavour.drive or ".." in flavour.parts:
@@ -130,9 +147,17 @@ def _entry_name(folder: str, item: Dict[str, Any]) -> "tuple[str, bool]":
     parts = _safe_parts(item.get("rel_path"))
     if parts:
         return "/".join([folder] + parts), True
-    owner = str(item.get("call_id") or "project")
-    leaf = "{}-{}".format(item.get("kind") or "object", str(item.get("object_id") or "")[:8])
+    # Every server field that becomes a name part is checked: a uuid in its canonical form, a kind of safe letters.
+    call_id = item.get("call_id")
+    owner = str(uuid.UUID(call_id)) if _is_uuid(call_id) else "project"
+    oid = item.get("object_id")
+    leaf = "{}-{}".format(_safe_kind(item.get("kind")), str(uuid.UUID(oid))[:8] if _is_uuid(oid) else "bad")
     return "/".join([folder, UNPLACED, owner, leaf]), False
+
+
+def _safe_kind(kind: Any) -> str:
+    """The server's `kind` when it is a plain word (contract enum style), otherwise `object`."""
+    return kind if isinstance(kind, str) and _KIND.fullmatch(kind) else "object"
 
 
 def _unique(name: str, taken: Dict[str, str]) -> str:
@@ -165,22 +190,32 @@ def _reason_of_gone(problem: Optional[A.ApiError]) -> str:
     return reason if reason in ("deleted", "expired", "purged") else "gone"
 
 
+def _list_once(list_page: ListPage, params: Dict[str, Any], sleep: Callable[[float], None]) -> Any:
+    """One list call. A throttle is waited out once, like a download; a second one goes up as it is."""
+    try:
+        return list_page(params)
+    except A.RetryLater as e:
+        sleep(float(min(max(e.retry_after_s or _DEFAULT_WAIT, 0), _MAX_WAIT)))
+    return list_page(params)
+
+
 def _collect(list_page: ListPage, project: ExportProject, owner_id: str, page_limit: int,
-             seen: set) -> "List[Dict[str, Any]]":
+             seen: set, sleep: Callable[[float], None]) -> "List[Dict[str, Any]]":
     items: List[Dict[str, Any]] = []
     cursor: Optional[str] = None
     cursors: set = set()
     for _ in range(_MAX_PAGES):
-        body = list_page({"project_id": project.project_id, "current_only": True, "limit": page_limit,
-                          "cursor": cursor})
+        body = _list_once(list_page, {"project_id": project.project_id, "current_only": True, "limit": page_limit,
+                                      "cursor": cursor}, sleep)
         page = body.get("items") if isinstance(body, dict) else None
         if not isinstance(page, list):
             raise _Failed("bad_page")
         for item in page:
-            if not isinstance(item, dict):
+            if not isinstance(item, dict) or not isinstance(item.get("object_id"), (str, type(None))):
                 items.append({"object_id": None, "kind": "unknown", "_bad": True, "_project": project})
                 continue
-            if item.get("kind") in DERIVED_KINDS:           # the server's own index text, not a file of the person
+            # the server's own index text, not a file of the person
+            if _safe_kind(item.get("kind")) in DERIVED_KINDS:
                 continue
             owner = item.get("owner_id")
             if owner is not None and owner != owner_id:     # a colleague's object is not "the person's"
@@ -193,7 +228,7 @@ def _collect(list_page: ListPage, project: ExportProject, owner_id: str, page_li
         cursor = body.get("next_cursor")
         if not cursor:
             return items
-        if cursor in cursors:                               # the same page again: never loop, never cut quietly
+        if not isinstance(cursor, str) or cursor in cursors:    # never loop, never cut quietly
             raise _Failed("bad_page")
         cursors.add(cursor)
     raise _Failed("bad_page")
@@ -218,7 +253,7 @@ def export_zip(api: A.SX3Api, projects: List[ExportProject], dest_zip: Path, *, 
         return ExportResult("failed", "destination_exists")
     lister = list_page or list_page_of(api)
     try:
-        planned = _plan(lister, projects, owner_id, min(max(int(page_limit), 1), _PAGE_LIMIT))
+        planned = _plan(lister, projects, owner_id, min(max(int(page_limit), 1), _PAGE_LIMIT), sleep)
     except _Failed as f:
         return ExportResult("failed", f.reason)
     except A.NetworkError:
@@ -299,15 +334,16 @@ def _download(transfer: Transfer, oid: str, work: Path, sleep: Callable[[float],
     return out
 
 
-def _plan(list_page: ListPage, projects: List[ExportProject], owner_id: str, page_limit: int):
+def _plan(list_page: ListPage, projects: List[ExportProject], owner_id: str, page_limit: int,
+          sleep: Callable[[float], None]):
     """(name, placed, renamed, item) for every listed object, sorted by name."""
     seen: set = set()
     taken: Dict[str, str] = {}
-    folders: set = set()
+    folders: set = {REPORT_NAME.split("/")[0].lower()}      # a project folder never shares the report's folder
     rows = []
     for project in projects:
         folder = _unique_folder(_folder_name(project), folders)
-        for item in _collect(list_page, project, owner_id, page_limit, seen):
+        for item in _collect(list_page, project, owner_id, page_limit, seen, sleep):
             name, placed = _entry_name(folder, item)
             unique = _unique(name, taken)
             taken[unique.lower()] = unique
@@ -346,5 +382,11 @@ def _remove(path: Path) -> None:
 def _report(missing: List[MissingItem]) -> str:
     lines = ["These items could not be exported (reason, kind, path in this export, object id, expires_at):"]
     for m in missing:
-        lines.append("{}\t{}\t{}\t{}\t{}".format(m.reason, m.kind, m.name, m.object_id or "-", m.expires_at or "-"))
+        lines.append("\t".join(_cell(v) for v in (m.reason, m.kind, m.name, m.object_id, m.expires_at)))
     return "\n".join(lines) + "\n"
+
+
+def _cell(value: Any) -> str:
+    """One report cell: server text can never add a column or a line."""
+    text = "-" if value is None or value == "" else str(value)
+    return "".join("?" if _is_control(c) else c for c in text)

@@ -53,6 +53,9 @@ class ListingServer(FakeObjectsServer):
         self.forbidden = set()       # object ids whose download answers 403
         self.fixed_cursor = None     # a broken server that always answers this next_cursor
         self.throttle = 0            # the next N downloads answer 429 with retry_after_s 7
+        self.list_throttle = 0       # the next N list calls answer 429 with retry_after_s 3
+        self.overrides = {}          # object_id -> fields the list answers instead (a hostile or buggy server)
+        self.extra_rows = []         # raw rows added to the first list page
 
     def request(self, method, url, headers=None, body=None, sink=None, timeout=60.0):
         parts = urllib.parse.urlsplit(url)
@@ -68,6 +71,9 @@ class ListingServer(FakeObjectsServer):
             return _problem(401, "forbidden", "no_session")
         if self.min_version_block:
             return _problem(426, "upgrade", "client_too_old", "Update Pacenote", min_version=self.min_version_block)
+        if self.list_throttle:
+            self.list_throttle -= 1
+            return _problem(429, "retry_later", "rate_limited", retry_after_s=3)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(parts.query).items()}
         self.list_calls.append(q)
         assert q.get("current_only") == "true" and "project_id" in q
@@ -75,7 +81,9 @@ class ListingServer(FakeObjectsServer):
         rows.sort(key=lambda o: o["object_id"])
         start, limit = int(q.get("cursor") or 0), int(q.get("limit") or 200)
         page = rows[start:start + limit]
-        items = [self._meta(o) for o in page]
+        items = [dict(self._meta(o), **self.overrides.get(o["object_id"], {})) for o in page]
+        if start == 0:
+            items += self.extra_rows
         nxt = str(start + limit) if start + limit < len(rows) else None
         if self.fixed_cursor:
             nxt = self.fixed_cursor
@@ -324,6 +332,93 @@ def test_an_unsafe_server_path_never_leaves_the_folder(rig, bad):
     assert res.state == "complete" and len(names) == 1 and res.unplaced == names
     assert names[0].startswith("{}/{}/".format(FOLDER, E.UNPLACED)) and ".." not in names[0].split("/")
     assert oid[:8] in names[0]
+
+
+HOSTILE = ["../../../x", "a/../../../b", "..", "/abs", "a\\..\\b", "C:\\x", "x\ny", "k\t-", 5, ["a"]]
+
+
+def _clean(name):
+    parts = name.split("/")
+    return (name.startswith("{}/{}/".format(FOLDER, E.UNPLACED)) and ".." not in parts and "\\" not in name
+            and ":" not in name and not any(ord(c) < 32 or c in "{}" for c in name))
+
+
+@pytest.mark.parametrize("field", ["call_id", "kind"])
+@pytest.mark.parametrize("value", HOSTILE + ["urn:uuid:" + CALL, "{" + CALL + "}"])
+def test_a_server_call_id_or_kind_never_leaves_the_unplaced_folder(rig, field, value):
+    oid = rig.upload(None, "transcript", body("no path"), call_id=CALL)
+    rig.server.overrides[oid] = {field: value}
+    res = rig.run()
+    names = list(rig.entries())
+    assert res.state == "complete" and names == res.unplaced and len(names) == 1, (names, res)
+    assert _clean(names[0]), names[0]
+    assert rig.entries()[names[0]] == body("no path")
+    if field == "call_id" and isinstance(value, str) and CALL in value:   # another spelling of a valid uuid
+        assert names[0].split("/")[2] == CALL
+
+
+@pytest.mark.parametrize("value", HOSTILE[:4] + ["../../.."])
+def test_a_bad_object_id_is_a_bad_item_with_a_clean_name(rig, value):
+    rig.upload("docs/a.txt", "project_file", body("a"))
+    rig.server.extra_rows = [{"object_id": value, "kind": "notes", "owner_id": ME, "state": "confirmed",
+                              "rel_path": None, "call_id": None}]
+    res = rig.run()
+    assert res.state == "incomplete" and [m.reason for m in res.missing] == ["bad_item"]
+    assert _clean(res.missing[0].name), res.missing[0].name
+
+
+@pytest.mark.parametrize("value", [{"a": 1}, ["x"]])
+def test_an_unhashable_object_id_is_a_bad_item_not_an_exception(rig, value):
+    rig.upload("docs/a.txt", "project_file", body("a"))
+    rig.server.extra_rows = [{"object_id": value, "kind": "notes", "owner_id": ME, "state": "confirmed"}]
+    res = rig.run()
+    assert res.state == "incomplete" and [m.reason for m in res.missing] == ["bad_item"]
+
+
+def test_a_cursor_that_is_not_text_fails_and_writes_no_zip(rig):
+    rig.seed_layout()
+    rig.server.fixed_cursor = ["x"]
+    res = rig.run()
+    assert (res.state, res.reason) == ("failed", "bad_page")
+    assert list(rig.out.iterdir()) == []
+
+
+def test_the_missing_list_has_one_line_per_item_whatever_the_server_sent(rig):
+    oid = rig.upload("docs/spec.txt", "project_file", body("x"))
+    rig.server.forbidden.add(oid)
+    rig.server.overrides[oid] = {"rel_path": "docs/a\tb forged\tline.txt", "kind": "notes\nforged",
+                                 "expires_at": "2026\x85forged\tline x"}
+    res = rig.run()
+    assert res.state == "incomplete" and len(res.missing) == 1
+    report = rig.entries()[E.REPORT_NAME].decode("utf-8")
+    lines = report.splitlines()
+    assert len(lines) == 2 and lines[1].count("\t") == 4, report
+    assert _clean(res.missing[0].name)                      # a control character in a path sends it to _unplaced
+
+
+def test_a_project_folder_named_like_the_report_does_not_collide_with_it(rig):
+    rig.upload("missing.txt", "project_file", body("mine"))
+    gone = rig.upload("docs/b.txt", "project_file", body("b"))
+    rig.server.forbidden.add(gone)
+    res = E.export_zip(rig.api, [E.ExportProject(PROJECT, E.REPORT_NAME.split("/")[0])], rig.zip, owner_id=ME,
+                       sleep=rig.sleeps.append)
+    with zipfile.ZipFile(rig.zip) as zf:
+        names = [i.filename for i in zf.infolist()]
+    assert res.state == "incomplete" and len(names) == len(set(names)) == 2
+    assert rig.entries()[E.REPORT_NAME].startswith(b"These items")
+
+
+def test_a_throttle_on_the_list_is_waited_out_once(rig):
+    rig.seed_layout()
+    before = len(rig.sleeps)
+    rig.server.list_throttle = 1
+    res = rig.run()
+    assert res.state == "complete" and len(res.written) == len(LAYOUT)
+    assert rig.sleeps[before:] == [3.0]
+    rig.zip.unlink()
+    rig.server.list_throttle = 2                            # a second throttle in a row stops it
+    again = rig.run()
+    assert (again.state, again.reason) == ("failed", "rate_limited") and not rig.zip.exists()
 
 
 def test_two_names_that_differ_only_in_case_do_not_overwrite_each_other(rig):
