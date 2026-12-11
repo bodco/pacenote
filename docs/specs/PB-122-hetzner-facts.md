@@ -1,11 +1,12 @@
 # PB-122 Hetzner facts (section 5 of the SX3 breakdown)
 
-Status: **not verified, web access was not available to this step.** Attempts: 11.12.2026 (round 0: `curl` denied by
-the sandbox, `WebSearch` not granted) and 11.12.2026 (fix round 1: `WebSearch` loaded but the permission was not
-granted, `curl` denied again) and 11.12.2026 (fix round 2: `WebSearch` and `curl` denied again, a sub-agent with web
-tools reported its `WebSearch` denied and no WebFetch). No Hetzner page could be read. Nothing below is recalled from memory: no price, no plan
-name, no location list. A row is filled only with a source page (`https://`) and the date it was read (`dd.mm.yyyy`).
-Until then the row says "not verified".
+Status: **not verified, web access was not available.** Four attempts on 11.12.2026 (rounds 0 to 3): the `WebSearch`
+permission was not granted and `curl` was denied every time; in round 2 a sub-agent with web tools was denied too. No
+Hetzner page was read. Nothing below is recalled from memory: no price, no plan name, no location list.
+
+To unblock: run this step with `WebSearch`, WebFetch or `curl` allowed for www.hetzner.com and docs.hetzner.com. Then
+only the 11 rows need filling; the check and the table stay as they are. A row is filled only with a source page
+(`https://`) and the date it was read (`dd.mm.yyyy`). Until then the row says "not verified".
 
 Pages to read are written without the scheme on purpose, so that an unread row cannot pass the check by listing a page.
 The "If the answer is no" column is copied word for word from section 5 of `docs/specs/PB-122-sx3-breakdown.md`.
