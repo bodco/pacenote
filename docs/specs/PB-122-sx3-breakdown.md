@@ -77,7 +77,8 @@ These are technical; they are not asked of the owner.
    other repo's code. App-only routes go to `server:openapi.yaml`, not `openapi/v1.yaml`, so the public snapshot gate
    is untouched (`server:openapi.yaml:1290`† shows the precedent).
 3. **Wiring scaffold owns the shared files; no shared file is edited by two open pipelines.** Among the SX3 pipelines,
-   server-T1 alone edits `main.py`, `cli.py`, `config.py`, `compose.yaml`, `pyproject.toml` and the lockfile, and it
+   server-T1 alone edits `cli.py`, `config.py`, `compose.yaml`, `pyproject.toml` and the lockfile, owns `main.py`
+   (only server-T2 follows it there, after T1 has merged, at the `/v1/me` lines; see 3.1), and it
    edits `.env.example` only after PB-26-T1 has merged its backup names there (PB-26 comes first, see 3.1). It creates
    the hook module `sx3.py` with the **complete** list of SX3 route modules (`storage_modes`, `objects_api`,
    `search_api`, `clientguard`, `graph_ingest`, `graph_search`, `graph_slice`, `graph_admin`), each registered only once
@@ -305,7 +306,8 @@ Rule: no file is edited by two pipelines that are open at the same time. Every r
 | `server:scripts/server-deploy.sh` | PB-26-T1 only (the timer loop); server-T7a, server-T9 and PB-26-T9 add new unit files and do not edit it |
 | `app:en.json`, `uk.json` | chain: app-T13, then app-T1 (whole SX3 key block), then legal-T3; an `app-i18n` follow-up runs alone (2.5 intro) |
 | `app:CHANGELOG.md` | chain: app-T13 (its own release), then legal-T2 (the switch release entry); nobody else |
-| `app:SX3Checks.swift` runner and `main.swift` runner line | app-T1 only; each later app pipeline edits only its own stub `SX3Checks/<key>.swift` |
+| `app:SX3Checks.swift` runner | app-T1 only; each later app pipeline edits only its own stub `SX3Checks/<key>.swift` |
+| `app:CoreChecks/main.swift` | chain: app-T1 (the runner line), then app-T6 (the Verbatim pin near `:2716`†); nobody else |
 | `server:team.py` | server-T14 only (the call-views route) |
 | `app:TeamTab.swift`, `TeamCalls.swift` | chain: app-T11, then app-T15, then app-T16 (`TeamTab.swift` only) |
 | `app:CallPage.swift` | chain: app-T6, then app-T11, then app-T16 (hooks only) |
@@ -320,12 +322,13 @@ Rule: no file is edited by two pipelines that are open at the same time. Every r
 | `server:tests/test_rls.py` | untouched; new RLS cases go in `tests/test_rls_sx3_<area>.py` (the guard at `test_rls.py:81-86`† checks every table anyway; server-T1 records this in `AGENTS.md`) |
 | `server:sx3jobs.py` | chain: T7a, then T7b, then T8b |
 | `server:search_api.py` | chain: T10a, T10b, graph-T4 |
-| `server:health.py` | chain: PB-26-T3, then PB-26-T9, then server-T13 |
+| `server:health.py`, `tests/test_health.py` | chain: PB-26-T3, then PB-26-T9, then server-T13 |
+| `server:scripts/restore_test_full.py` | chain: PB-26-T4, then PB-26-T10 |
+| `server:graph_fold.py` | chain: graph-T3, then graph-T9 |
 | `server:scripts/backup.sh`, `scripts/deploy_from_mac.py` | chain inside PB-26: T1, then T2 (`backup.sh`); T1, then T6 (`deploy_from_mac.py` is T6 only) |
 | `server:console/web.py`, `templates/base.html` | chain: console-T2 then console-T3 (console-T1 touches neither) |
 | `server:calls.py` | only server-T8a, the delete route only (the file is 833 lines, not otherwise touched) |
 | `app:Projects.swift` | app-T1 only |
-| `app:CoreChecks/main.swift` body (the Verbatim pin near `:2716`†) | app-T6 only |
 | `app:CallSyncCore.swift`, `SettingsSearchUI.swift` | chain: app-T13, then app-T6, then app-T5b and app-T10 |
 | `app:SettingsView.swift` | app-T5a only |
 | `app:call_layout.py` (both copies) | nobody |
