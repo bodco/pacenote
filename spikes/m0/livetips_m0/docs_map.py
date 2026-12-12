@@ -37,6 +37,7 @@ _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 # a bold bullet (`- **`), a bold numbered item (`12. **`, `3) **`) or a bold paragraph lead-in
 _LEAD_IN = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?\*\*")
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
+_ITEM_CONT = re.compile(r"^\s+\*\*")   # `   **Lead.**` inside a numbered or bulleted item
 _SENTENCE = re.compile(r".*?[.!?…][\"')\]]*(?:\s+|$)", re.S)
 
 
@@ -72,7 +73,8 @@ def _units(text: str) -> List[tuple]:
         if m:
             tok = m.group(1)[0]
             fence = None if fence == tok else (fence or tok)
-        boundary = prev_blank or bool(_LEAD_IN.match(line))
+        # an indented bold lead-in without a bullet or number continues the list item above it: not a boundary
+        boundary = prev_blank or (bool(_LEAD_IN.match(line)) and not _ITEM_CONT.match(line))
         chunks = _sentence_chunks(line) if (len(line) > PART_CAP and not open_before and not m) else [line]
         for k, c in enumerate(chunks):
             out.append((c, not open_before, boundary if k == 0 else False))

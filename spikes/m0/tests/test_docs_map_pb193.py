@@ -376,3 +376,11 @@ def test_a_map_still_over_the_cap_drops_part_labels_of_the_smallest_headings_fir
     assert "parts: s2.1-s2.2" in m.text                              # the heading line itself stays
     assert re.search(r"^s2\.1 \| \d+$", m.text, re.M)                  # a dropped label leaves id and size
 
+
+
+def test_an_indented_bold_lead_in_inside_a_list_item_is_not_a_part_boundary():
+    """Integration 12.12 (PB-249 x PB-257): a part of the tips engine heading began at `   **The default projects
+    folder (PB-208).**`, the continuation of item 34, so the part had no numbered lead."""
+    units = docs_map._units("34. **Projects.** Plain folders work.\n   **The default folder.** Made for you.\n"
+                            "35. **Next.** More.\n- **A bullet.** Text.\n")
+    assert [u[2] for u in units] == [True, False, True, True]

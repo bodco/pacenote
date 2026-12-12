@@ -81,7 +81,8 @@ def test_shot_screens_read_the_frozen_clock():
 
 # `x.timeIntervalSinceNow` reads the real clock too ("in 37 min", starts_in_min, minutes left, the reminder window).
 # Only a dispatch delay is left, it never reaches a picture.
-SINCE_NOW_ALLOWED = {"EvidenceService.swift": (1, "the delay of the next evidence pass, not drawn")}
+SINCE_NOW_ALLOWED = {"EvidenceService.swift": (1, "the delay of the next evidence pass, not drawn"),
+                     "CallEngine.swift": (1, "the delay of the night quality judge (PB-257), not drawn")}
 
 
 def test_no_real_clock_offsets_in_the_app():
