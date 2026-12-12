@@ -338,7 +338,8 @@ RELATIVE = re.compile(r"(?<!\w)(?:today|tonight|tomorrow|yesterday|" + _WD + "|"
 # fix round 2: a relative day inside an item's text, with its preposition ("by Friday", "до п'ятниці"). Fix round 3:
 # also a weekday with next/this ("next Tuesday"), a bare weekday that ends a clause or comes before a part of the day
 # ("send it Monday", "call them Friday morning"), and a start ("з понеділка", "from Monday"), which is dated in place,
-# never made the due. "the Friday release notes" and "tomorrow's demo" name no day. Only what to_iso can date.
+# never made the due. "the Friday release notes" and "tomorrow's demo" name no day here (Action items, PB-256); in
+# Promises a possessive day gets its date after it (_POSS, PB-259). Only what to_iso can date.
 _PREP = r"(?:by|on|for|until|till|before|due|до|у|в|на|не пізніше)"
 _START = r"(?:from|since|starting|after|з|із|від|після)"
 _NEXT = r"(?:next|this|coming|наступн\w*|цього|цей|цю)"
@@ -661,7 +662,7 @@ def _known(owner: str, known: Tuple[List[str], set]) -> bool:
         x = [w for w in _norm(o).split() if len(w) > 1]
         if x and (x[0] in words or (len(x[0]) >= 5 and any(w[:5] == x[0][:5] for w in words))):
             return True
-        # the same name in the other script ("Mariia" in the notes, "Марія" said): the first four letters, transliterated
+        # the same name in the other script ("Emily" in the notes, "Емілі" said): the first four letters, transliterated
         f = _latin(x[0]) if x else ""
         if len(f) >= 4 and any(_latin(w)[:4] == f[:4] for w in list(words) + [m for n in names for m in _norm(n).split()[:1]]
                                if _cyr(w) != _cyr(x[0])):
@@ -907,7 +908,23 @@ _BOLD_LEAD = re.compile(r"^\*\*(?P<l>[^*]{1,80}?)\s*[.:]?\s*\*\*\s*[.:]?\s*")
 _PLAIN_LEAD = re.compile(r"^(?P<l>[^:«»\"“”*\[\]]{1,60}?)\s*:\s+")
 _ITEM_HEAD = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
 _NO_PROMISE = re.compile(r"^(?:no (?:promises|commitments)\b|nothing (?:was )?promised|(?:жодних|немає|нема)\s+обіцян|"
-                         r"обіцян\w*(?:\s+\S+){0,4}\s+не\s+\w+|обіцянок\s+(?:немає|нема))", re.I)
+                         r"обіцян\w*(?:\s+\S+){0,4}\s+не\s+\w+|обіцянок\s+(?:немає|нема)|"
+                         r"обіцянок(?:\s+\S+){1,3}\s+(?:немає|нема)\s*[.!]?\s*$)", re.I)
+# fix round 2: a day said as a possessive or an adjective ("tomorrow's call", "Friday's demo", "next week's release",
+# "завтрашнього дня", "сьогоднішньому дзвінку"). In Promises it keeps its word and gets its date after it; Action items
+# keep the PB-256 reading ("tomorrow's demo" is a name there).
+_POSS = re.compile(r"(?<![\w'’])(?P<d>today|tonight|tomorrow|yesterday|" + _WD + r"|(?:next|this|coming) (?:week|month))['’]s(?!\w)"
+                   r"|(?<!\w)(?P<u>післязавтрашн|завтрашн|сьогоднішн|вчорашн|учорашн)\w*", re.I)
+_POSS_DATED = re.compile(r"(?:" + _POSS.pattern + r")\s*\(\d{4}-\d\d-\d\d\)", re.I)
+_POSS_DAY = {"післязавтрашн": "післязавтра", "завтрашн": "завтра", "сьогоднішн": "сьогодні", "вчорашн": "вчора",
+             "учорашн": "вчора"}
+
+
+def _poss_iso(m, day: Optional[_dt.date]) -> str:
+    """The date of a possessive or adjective day (_POSS), "" when the text says it is a past habit or none."""
+    if _no_day(m.string, m.start()):
+        return ""
+    return to_iso(m.group("d") if m.group("d") else _POSS_DAY[m.group("u").lower()], day)
 _QUOTED = re.compile(r"«[^»\n]*»|“[^”\n]*”|\"[^\"\n]*\"")
 _QUOTED_DATED = re.compile(r"(?:«[^»\n]*»|“[^”\n]*”|\"[^\"\n]*\")\s*\(\d{4}-\d\d-\d\d\)")
 _ISO_AFTER = re.compile(r"^\s*\(\d{4}-\d\d-\d\d\)")
@@ -1058,8 +1075,11 @@ def _date_text(text: str, day: Optional[_dt.date]) -> Tuple[str, int]:
     def mask(m):
         nonlocal n
         q = m.group(0)
-        if not _ISO_AFTER.match(text[m.end():]) and (relative_in_text(q[1:-1]) or SAME_DAY.search(q.lower())):
-            iso = to_iso(q[1:-1], day)
+        pos = _POSS.search(q[1:-1])
+        piso = _poss_iso(pos, day) if pos else ""          # "last Friday's notes": no date
+        word = relative_in_text(q[1:-1]) or SAME_DAY.search(q.lower())
+        if not _ISO_AFTER.match(text[m.end():]) and (word or piso):
+            iso = to_iso(q[1:-1], day) if word else piso
             if iso:
                 q += f" ({iso})"
                 n += 1
@@ -1070,7 +1090,20 @@ def _date_text(text: str, day: Optional[_dt.date]) -> Tuple[str, int]:
         return "\x00" + chr(0xE000 + len(keep) - 1) + "\x00"
     masked = _QUOTED.sub(mask, text)
     masked = _GLOSS.sub(hide, masked)
-    masked, _, k = dates_in_text(masked, "", day, may_due=False)
+    k = 0
+
+    def poss(m):                 # fix round 2: "tomorrow's (2026-12-09) call", "із завтрашнього (2026-12-09) дня"
+        nonlocal k
+        q = m.group(0)
+        iso = "" if _ISO_AFTER.match(m.string[m.end():]) else _poss_iso(m, day)
+        if iso:
+            q += f" ({iso})"
+            k += 1
+        keep.append(q)
+        return "\x00" + chr(0xE000 + len(keep) - 1) + "\x00"
+    masked = _POSS.sub(poss, masked)
+    masked, _, k2 = dates_in_text(masked, "", day, may_due=False)
+    k += k2
 
     def bare(m):                 # a weekday left mid-sentence ("confirmed Tuesday for phase 3"): its date in place
         nonlocal k
@@ -1224,6 +1257,9 @@ def promise_counts(notes: str) -> dict:
 
     def rel(s: str) -> bool:
         s = _GLOSS.sub(" ", _QUOTED_DATED.sub(" ", s))        # "Thursday (2026-12-03)" names its date
+        s = _POSS_DATED.sub(" ", s)                            # "tomorrow's (2026-12-09) call" too
+        if any(not _no_day(s, m.start()) for m in _POSS.finditer(s)):
+            return True                                        # fix round 2: "tomorrow's call", "завтрашнього дня"
         return _loose_relative(s) or any(not _ISO_AFTER.match(s[m.end():]) and not re.search(_NOT_NOW, s[:m.start()], re.I)
                                          for m in _SAME_DAY_I.finditer(s))
     def spk_lead(raw: str) -> bool:     # fix round 1: the owner position read apart from the parser's labels

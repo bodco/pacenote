@@ -212,6 +212,44 @@ def test_cleaning_twice_changes_nothing():
     assert twice == once and st["dates"] == 0 and st["duplicates"] == 0
 
 
+def test_a_possessive_or_adjective_day_gets_its_date_and_is_counted():
+    """Review r2: "tomorrow's call", "Friday's demo", "next week's release", "завтрашнього", "сьогоднішньому" stayed
+    in Promises and the count said 0. The word stays as said and its date follows it."""
+    cases = [("Theirs: Emily sends it before tomorrow's call", "**them**: Emily sends it before tomorrow's (2026-12-09) call"),
+             ("Theirs: Emily shows it at Friday's demo", "**them**: Emily shows it at Friday's (2026-12-11) demo"),
+             ("Ours: Mike ships it with next week's release", "**us**: Mike ships it with next week's (2026-12-14) release"),
+             ("Theirs: Emily відповість із завтрашнього дня", "**them**: Emily відповість із завтрашнього (2026-12-09) дня"),
+             ("Ours: Mike sends it по сьогоднішньому дзвінку", "**us**: Mike sends it по сьогоднішньому (2026-12-08) дзвінку"),
+             ("Theirs: Emily said «I send it before tomorrow's call»",
+              "**them**: Emily said «I send it before tomorrow's call» (2026-12-09)")]
+    for item, want in cases:
+        notes = "## Promises\n- " + item + "\n"
+        assert NC.promise_counts(notes)["relative_dates"] == 1, item
+        out, _, st = NC.check_promises(notes, TRANSCRIPT, MD, "en", [], gate=False)
+        assert _promises(out) == [want], item
+        assert NC.promise_counts(out)["relative_dates"] == 0 and st["dates"] == 1, item
+        again, _, st2 = NC.check_promises(out, TRANSCRIPT, MD, "en", [], gate=False)
+        assert again == out and st2["dates"] == 0, item
+    past = "## Promises\n- Ours: Mike reuses the notes of last Friday's demo\n"
+    out, _, _ = NC.check_promises(past, TRANSCRIPT, MD, "en", [], gate=False)
+    assert _promises(out) == ["**us**: Mike reuses the notes of last Friday's demo"]
+    assert NC.promise_counts(past)["relative_dates"] == 0
+    for q in ("«we reuse last Friday's notes»", "«we skip every Friday's sync»"):
+        notes = "## Promises\n- Ours: Mike said " + q + "\n"
+        out, _, _ = NC.check_promises(notes, TRANSCRIPT, MD, "en", [], gate=False)
+        assert _promises(out) == ["**us**: Mike said " + q], q
+        assert NC.promise_counts(notes)["relative_dates"] == 0, q
+
+
+def test_a_no_promises_line_with_a_few_words_between_goes():
+    notes = "## Promises\n- Обіцянок з датами немає.\n- Ours: send the deck\n"
+    out, _, _ = NC.check_promises(notes, TRANSCRIPT, MD, "uk", [], gate=False)
+    assert _promises(out) == ["**ми**: send the deck"]
+    more = "## Promises\n- Обіцянок з датами немає, але Emily надішле звіт\n"
+    out, _, _ = NC.check_promises(more, TRANSCRIPT, MD, "uk", [], gate=False)
+    assert len(_promises(out)) == 1 and "Emily надішле звіт" in _promises(out)[0]
+
+
 def test_a_weekday_that_names_a_written_date_stays_and_same_day_words_get_the_call_day():
     notes = ("## Promises\n- Ours: send the deck on December 18 (Friday)\n- Theirs: Mike checks it now\n"
              "- Theirs: Mike keeps the old plan for now\n")
