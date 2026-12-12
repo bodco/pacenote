@@ -967,13 +967,15 @@ struct AccountCallViewsSection: View {
     @State private var views: [TeamCalls.View]?
     @State private var failed = false
     @State private var open = false
+    /// The shot harness only (`callViewsScenes`): a fixed list shown open, nothing is loaded.
+    nonisolated(unsafe) static var shotViews: [TeamCalls.View]?
 
     var body: some View {
         if acct.me?.orgs.contains(where: { !$0.visibleTo.isEmpty }) == true {
             Section {
                 Text(L("views.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                if open {
-                    if let v = views {
+                if open || Self.shotViews != nil {
+                    if let v = views ?? Self.shotViews {
                         if v.isEmpty { Text(L("views.none")).foregroundStyle(PN.C.text2) }
                         ForEach(v) { x in
                             VStack(alignment: .leading, spacing: 2) {
@@ -1006,5 +1008,28 @@ struct AccountCallViewsSection: View {
         AnalyticsTracker.shared.screen("call_views")
         guard let r = try? await acct.api("GET", "/v1/me/call-views?days=90"), r.1 == 200, let v = TeamCalls.views(r.0) else { failed = true; return }
         views = v; failed = false
+    }
+}
+
+// PB-122 app-T15: the shot of Settings > Account > Who viewed my calls with purposes (`--render-sheet-shots`, prefix
+// `settings-account-views`): a prep, a manager, an open row and a row from an older server without a purpose.
+// Demo data only (Mike Carter, Emily Parker); nothing is loaded.
+extension SheetShots {
+    func callViewsScenes() -> [Scene] {
+        [Scene(name: "settings-account-views", size: NSSize(width: 720, height: 1500), make: {
+            let ses = PacenoteServer.Session(refreshToken: "demo", refreshExpires: ShotDemo.now.addingTimeInterval(50 * 86400),
+                                             email: "mike@example.com", name: "Mike Carter")
+            let me = PacenoteServer.me(["user": ["email": "mike@example.com", "name": "Mike Carter"], "organizations": [
+                ["id": "o2", "name": "Northwind Studio", "kind": "team", "org_role": "member", "plan": "team", "visible_to": ["team_lead"]]]])
+            PacenoteAccount.shared.shotState(session: ses, me: me)
+            let iso = ISO8601DateFormatter()
+            func at(_ h: Double) -> String { iso.string(from: ShotDemo.now.addingTimeInterval(-h * 3600)) }
+            AccountCallViewsSection.shotViews = TeamCalls.views(try! JSONSerialization.data(withJSONObject: ["days": 90, "items": [
+                ["call_id": "c1", "title": "Weekly sync", "viewer_name": "Emily Parker", "viewer_email": "emily@example.com", "at": at(3), "reason": "prep"],
+                ["call_id": "c2", "title": "Pricing review", "viewer_name": "Emily Parker", "viewer_email": "emily@example.com", "at": at(26), "reason": "manager"],
+                ["call_id": "c2", "title": "Pricing review", "viewer_name": "Emily Parker", "viewer_email": "emily@example.com", "at": at(26), "reason": "open"],
+                ["call_id": "c3", "title": "Intro with Northwind", "viewer_name": "", "viewer_email": "emily@example.com", "at": at(50)]]]))
+            return AnyView(AccountSettingsPane())
+        })]
     }
 }

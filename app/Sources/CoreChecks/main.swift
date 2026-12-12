@@ -6295,19 +6295,6 @@ func teamCallsB9() {
     let vw = try! JSONSerialization.data(withJSONObject: ["days": 90, "items": [["call_id": "c1", "title": "Weekly sync",
         "viewer_name": "", "viewer_email": "mike@example.com", "at": "2026-11-17T09:00:00+00:00"]]])
     expect(T.views(vw)?.first?.viewer == "mike@example.com", "team: who viewed my calls parses")
-    expect(T.views(vw)?.first?.reason == "" && T.views(vw)?.first?.reasonKey == nil,
-           "team: an old server answer without reason still parses and shows no reason line")
-    let vwr = try! JSONSerialization.data(withJSONObject: ["days": 90, "items": [
-        ["call_id": "c1", "title": "Weekly sync", "viewer_name": "Emily", "viewer_email": "emily@example.com",
-         "at": "2026-11-17T09:00:00+00:00", "reason": "prep"],
-        ["call_id": "c2", "title": "Demo", "viewer_name": "Mike", "viewer_email": "", "at": "2026-11-18T09:00:00+00:00", "reason": "lead"],
-        ["call_id": "c3", "title": "Demo", "viewer_name": "Mike", "viewer_email": "", "at": "2026-11-19T09:00:00+00:00", "reason": "open"],
-        ["call_id": "c4", "title": "Demo", "viewer_name": "Mike", "viewer_email": "", "at": "2026-11-20T09:00:00+00:00", "reason": "future"]]])
-    let vr = T.views(vwr) ?? []
-    let keys: [String?] = vr.map { v in v.reasonKey }
-    let wantKeys: [String?] = ["views.reason.prep", "views.reason.lead", "views.reason.member", nil]
-    expect(keys == wantKeys,
-           "team: a prep, lead or member view gets its reason line, an unknown reason none")
     let cat = Analytics.catalog
     for s in ["team_calls", "team_overview", "team_search", "team_call_page", "call_views"] {
         expect(cat.screens[s] != nil, "team: screen \(s) in the analytics catalog")

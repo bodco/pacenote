@@ -382,25 +382,27 @@ public enum TeamCalls {
     }
 
     public struct View: Identifiable, Equatable {
-        public var id: String { callID + "|" + viewer + "|" + (at.map { iso.string(from: $0) } ?? "") }
+        /// The reason is part of the id: a lead can open the call page (`manager`) and a file of it (`open`) in the same second.
+        public var id: String { callID + "|" + viewer + "|" + (at.map { iso.string(from: $0) } ?? "") + "|" + reason }
         public var callID: String
         public var title: String
         public var viewer: String
         public var at: Date?
-        /// Why the call was opened: "lead", "member" or "prep". Empty when an older server sends none.
+        /// The purpose the server sends (spec 3.2, server-T14): `open`, `prep`, `manager` or `analysis`.
+        /// Empty when an older server sends none.
         public var reason: String = ""
-        /// The i18n key of the reason line; nil for an old server or an unknown value (no text, as before).
+        /// The i18n key of the reason line; nil for an old server or a purpose with no line yet (no text, as before).
         public var reasonKey: String? { TeamCalls.viewReasonKey(reason) }
     }
 
-    /// Wire value to text key. Server-T14 names `open` (a project member opened the call), `prep` and "the existing
-    /// manager view" (value not fixed in the breakdown, so `lead` and `manager` are both read as a lead; the
-    /// contract may rename it). Anything else, and a missing value, gives no line (as before).
+    /// Wire value to text key. `prep`: a colleague's preparation downloaded the material. `manager`: the existing
+    /// lead or C-level view of the call page, so "opened by a lead". `open` is any opening (lead, C-level or project
+    /// member, spec 3.2) and the answer does not say who, so it gets no line rather than a wrong one until the contract
+    /// carries the viewer's role. `analysis` and anything unknown give no line either (as before).
     public static func viewReasonKey(_ reason: String) -> String? {
         switch reason {
         case "prep": return "views.reason.prep"
-        case "open", "member": return "views.reason.member"
-        case "lead", "manager": return "views.reason.lead"
+        case "manager": return "views.reason.lead"
         default: return nil
         }
     }
