@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import call_language, call_layout, prompt_additions as PA, thread_files
+from . import rehearsal_memory as RM
 from .transcript import hms_to_s, muted_spans
 from typing import Dict, List, Optional
 
@@ -500,7 +501,7 @@ def take_register(md: Path, notes: str) -> str:
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ") or lines[i].startswith("Coverage: ")), len(lines))
     sec = lines[start:end]
     at = next((i for i, l in enumerate(sec) if l.strip().lower().rstrip(":") == REGISTER_HEAD.lower()), None)
-    rows = register_in("\n".join(sec)) if at is not None else []
+    rows = register_in("\n".join(sec)) if at is not None and not RM.is_rehearsal(md) else []   # PB-247: none from a rehearsal
     if at is not None:
         stop = next((i for i in range(at + 1, len(sec)) if sec[i].lstrip().startswith("#")), len(sec))
         sec = sec[:at] + sec[stop:]
@@ -801,6 +802,7 @@ def make_meeting_only(md: Path, model: str, lang: str, provider=None, aliases: L
     PA.write_stamps(md, ("summary", "recap"), store)      # PB-8: which prompt wrote them
     _register_tasks(md, notes, aliases, terms=terms)
     _what_changed(out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
+    rehearsal_lessons(md, checked, text, ask)               # PB-247: a rehearsal only
     return {"ok": True, "path": str(out), "coverage": None, "cost_usd": round(usd[0], 4), "parts": 0, "error": None}
 
 
@@ -827,12 +829,47 @@ def _register_tasks(md: Path, notes: str, aliases: List[str], rewrite: bool = Fa
         print("register from notes: " + str(e)[:200], file=sys.stderr)
 
 
+LESSONS_SYS = """You read the notes and the end of the transcript of a REHEARSAL: the project manager practised a call with
+an AI playing the client, and a coach gave a debrief. Take only the coach's advice on how the PM should run the real
+call: what to change, which wording to stop using, what to say instead. Never take what the AI client said, decided or
+agreed: it was a role play. Keep each lesson to one short sentence in the language of the debrief. In "drop" put the
+PM's own phrases the coach asked to stop saying, copied word for word from the transcript (3 to 12 words each); in
+"say" the better wording the coach suggested. No debrief in the material: return empty lists. No long dashes.
+Return JSON only: {"lessons": ["..."], "drop": ["..."], "say": ["..."]}"""
+
+
+def rehearsal_lessons(md: Path, notes: str, transcript: str, ask) -> Optional[dict]:
+    """PB-247: the coach's debrief of a rehearsal goes to <project>/live/rehearsal-lessons.jsonl (rehearsal_memory),
+    for the next preparation of the call it rehearsed; it replaces an earlier debrief of the same call (Rewrite notes).
+    Nothing for a call that is not a rehearsal; a failure never touches the notes. Logs counts only, never text."""
+    if not RM.is_rehearsal(md):
+        return None
+    try:
+        from .engine import first_json
+        user = "## The notes\n" + (notes or "")[:30_000] + "\n\n## The end of the transcript\n" + (transcript or "")[-15_000:]
+        obj = first_json(ask(LESSONS_SYS, user, 1500))
+        if not isinstance(obj, dict):          # an answer that cannot be read never wipes an earlier debrief
+            print("rehearsal lessons: no JSON in the answer", file=sys.stderr)
+            return None
+        call = md.name.replace(".named.md", ".md")
+        title = re.sub(r"^\d{4}-\d\d-\d\d-\d{4}-", "", call.split(".")[0]).replace("-", " ")
+        e = RM.record(call_layout.live_folder(md), call=call, title=title, lessons=obj.get("lessons"),
+                      drop=obj.get("drop"), say=obj.get("say"))
+        print("rehearsal lessons: {} lessons, {} to drop, {} to say".format(len(e["lessons"]), len(e["drop"]), len(e["say"])),
+              file=sys.stderr)
+        return e
+    except Exception as e:  # noqa: BLE001
+        print("rehearsal lessons: " + type(e).__name__, file=sys.stderr)
+        return None
+
+
 def _what_changed(out: Path, md: Path, notes: str, lang: str, evidence: str) -> str:
     """PB-55 GraphRAG G5 (docs/specs/PB-55-g5-after-call.md): only when the app passed --evidence with the flag
     evidence_store on. This call's tasks against the previous state of the project memory (read-only, no model, no
     network): a task that repeats one earlier open task joins it in the register, and ### What changed goes into the
-    Meeting notes. Without --evidence nothing of the store is imported; any failure keeps the notes as they are."""
-    if not evidence:
+    Meeting notes. Without --evidence nothing of the store is imported; any failure keeps the notes as they are.
+    PB-247: a rehearsal is never compared and never carries its register into the project's."""
+    if not evidence or RM.is_rehearsal(md):
         return notes
     try:
         cfg = json.loads(evidence)
@@ -1140,6 +1177,7 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
     PA.write_stamps(md, ("notes", "summary") + (() if "meeting_notes" in failed else ("recap",)), store)   # PB-8
     steps.timed("register", _register_tasks, md, notes, aliases, rewrite, terms=terms)
     steps.timed("what_changed", _what_changed, out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
+    steps.timed("rehearsal_lessons", rehearsal_lessons, md, checked, text, ask)        # PB-247: a rehearsal only
     print(steps.line() + f" parts_n={len(ps)} side_by_side={int(wide)}", file=sys.stderr)          # PB-174: notes.log
     return {"ok": True, "path": str(out), "coverage": coverage_line(c), "cost_usd": round(usd[0], 4), "parts": len(ps),
             "error": None, "failed_steps": failed, "steps_ms": dict(steps.ms)}

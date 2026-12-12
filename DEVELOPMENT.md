@@ -748,8 +748,19 @@ One folder per call: `<project>/live/<YYYY-MM-DD>-<slug>/`, made by `CallLayout.
 three implementations are checked against it). On top only what a person reads (`.md`, `.app.md`, `.notes.md`,
 `.app.notes.md`, `.brief.md`, `.app.brief.md`, `prep-*.sheet.md`); everything else of the call is in `.work/`.
 `CallLayout.place(name, in:)` decides where a name goes, `sidecar(of:_:)` replaces `stem + suffix` everywhere, `files(live:)`
-lists both layouts. In `live/` itself stay `commitments.jsonl`, `lessons.md`, `sources/`. Code never builds a call path
-by hand and never lists `live/` directly.
+lists both layouts. In `live/` itself stay `commitments.jsonl`, `rehearsal-lessons.jsonl`, `lessons.md`, `sources/`. Code
+never builds a call path by hand and never lists `live/` directly.
+
+PB-247: a rehearsal (title or slug opens or closes with "rehearsal") never feeds project memory. The rule and the
+lessons store are one module in two identical copies, `recorder/src/rehearsal_memory.py` and
+`spikes/m0/livetips_m0/rehearsal_memory.py` (pytest compares them; the bundle lists the recorder copy). A new reader of
+past calls or of a register filters with `rehearsal_memory.is_rehearsal` / `commitments.from_rehearsal`; a reader of
+the folded register for a real call uses `commitments.load_real` (no rehearsal item, tick or join; `open_items` for the
+tips and `sheet/tracker.collect` do), while writers and the cleanup keep `commitments.load`. The live lookup
+(`sheet/lookup.py`: `walk_files`, `deep_files`, `_register_scoped`) skips rehearsal folders, `rehearsal-lessons.jsonl`
+and the register events a rehearsal wrote. `prepcontext._excluded_reason` and `sheet/sources.folder_files` (the
+preparation's folder sources and the evidence ingest) skip a rehearsal folder or file kept outside `live/` (excluded
+reason "rehearsal").
 
 - **Migration.** `CallMigration.runAtLaunch()` (`LiveTips/CallMigration.swift`, 8 s after launch, off the main thread) runs
   `CallLayout.migrate(live:)` for every active project, workspace and the app's own `live/`. Move only; a call with a file

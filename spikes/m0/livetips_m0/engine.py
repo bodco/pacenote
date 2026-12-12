@@ -28,6 +28,7 @@ from . import brief_guard
 from . import agenda as agenda_mod
 from . import agreement
 from . import commitments as register
+from . import rehearsal_memory
 from .cost import cost_usd
 from .prompt import disabled_triggers
 from .providers import HedgedProvider
@@ -4713,6 +4714,9 @@ class Engine:
 
     def write_register(self) -> List[dict]:
         if not (self.cfg.get("commitments", True) and self.register_dir and self.cfg.get("call_file")):
+            return []
+        if rehearsal_memory.is_rehearsal(self.cfg["call_file"]):    # PB-247: a role play promises nothing
+            self.out_timing.write({"outcome": "rehearsal_isolated", "what": "register"})
             return []
         sit = self.fix_onme(self.situation or {})
         m = self.meta()

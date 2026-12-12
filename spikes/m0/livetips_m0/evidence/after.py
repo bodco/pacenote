@@ -214,7 +214,8 @@ def _reconcile(st: S.Store, folder, call: str, *, scope, root, md, as_of, lang, 
     names = {w for i in items for w in CM.words(i.get("owner", ""))} | {w for v in (people or {}).values() for w in CM.words(v)}
     mine = [i for i in items if i["status"] in LIVE and CM.in_call(i, call)
             and all(CM.call_key(h.get("call")) == CM.call_key(call) for h in CM.history_of(i))]
-    pool = [o for o in items if o["status"] in LIVE and not CM.in_call(o, call) and _visible(o, fold)]
+    pool = [o for o in items if o["status"] in LIVE and not CM.in_call(o, call) and _visible(o, fold)
+            and not CM.from_rehearsal(o)]                   # PB-247: never compared with a rehearsal's items
     new_events: List[dict] = []
     asks: Dict[str, Optional[tuple]] = {}
     now = CM.now_iso()

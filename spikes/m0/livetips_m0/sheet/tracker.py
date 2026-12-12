@@ -108,7 +108,7 @@ def collect(req: dict, today: Optional[_dt.date] = None) -> dict:
     by_twin: dict = {}
     for f in fs:
         try:
-            got = CM.load(f)
+            got = CM.load_real(f)          # PB-247: an older register's rehearsal items stay out of the Tracker
         except Exception:  # noqa: BLE001
             continue
         proj = os.path.basename(os.path.dirname(os.path.realpath(f))) or ""
