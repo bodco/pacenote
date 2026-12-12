@@ -2899,6 +2899,13 @@ class Engine:
         if getattr(sales, "observed", False):     # Coach mode: as every sales tip, addressed to the seller
             pre = (sales.rules.get("coach_prefix") or {}).get("uk" if uk else "en") or ("Продавцю: " if uk else "Seller: ")
             obj["gist"] = "🆘 " + pre + card["title"]
+        ents = self._contested_live()
+        if ents and any(contested.restates_any(str(x), ents, _contested_cfg_of(self)) is not None
+                        for x in [obj["gist"], obj["phrase"]] + list(obj["items"])):
+            # review PB-251 r4: a prepared card that states a contested fact is not shown (scrubbing it could leave
+            # its title alone, with no "no longer holds"); the model answers, through _contested_answer
+            span["card_contested"] = True
+            return None
         done = self.clock()
         item = request_item(obj, "sos", "", span["src"], done)
         if getattr(sales, "observed", False):

@@ -253,6 +253,40 @@ def test_help_now_after_the_contest_never_says_the_prepared_version(tmp_path):
     assert any(s.get("outcome") == "contested_gist" for s in timing)
 
 
+def test_a_prepared_answer_card_that_states_the_claim_is_not_shown(tmp_path):
+    """r4 finding (non-blocking): the HELP NOW answer card went to the screen with its phrase scrubbed and its title
+    left alone, so it showed no "no longer holds". Now it is not shown and the model answers (through honest_gist)."""
+    from test_engine import _out
+    eng, clock, _ = _engine(tmp_path, [[]])
+    eng.contested = [C.entry(RAW, FACT_UK)]
+    bad = {"title": "Card issue status", "answer": "Card issue was fixed December 5 and verified on QA."}
+    span = {"src": "10:00:30"}
+    assert eng._card_answer(span, bad, "is it fixed", "sos1-1") is None and span.get("card_contested") is True
+    tips, _ = _out(tmp_path)
+    assert not any(t.get("uid") == "sos1-1" for t in tips)
+    ok = {"title": "Renewals", "answer": "Renewals run on Jan 3, we will watch them."}
+    span = {"src": "10:00:31"}
+    assert eng._card_answer(span, ok, "renewals", "sos1-2") is not None and "card_contested" not in span
+
+
+def test_an_answer_to_a_heard_search_is_in_the_pool_and_gives_one_card(tmp_path):
+    """r4 review: an answer to the heard search has trigger "heard_answer" and is in the pool (only the "heard"
+    stub is left out), so the PM-vs-search moment can come from it; two rounds give one card."""
+    from test_engine import _feed, _out
+    pm = {"id": "A1", "who": "PM", "t": "10:00:10", "what": "email templates are editable in the Admin Panel",
+          "said": "the templates are hardcoded", "say": "A correction: the templates are already editable."}
+    eng, clock, seen = _engine(tmp_path, [[pm], [pm]])
+    eng._sheet = lambda: None
+    eng.tips.append({"kind": "answer", "trigger": "heard", "gist": "🔎 Looking it up", "q": "x", "at": "10:00:09"})
+    eng.tips.append({"kind": "answer", "trigger": "heard_answer", "gist": "🔎 Email templates are editable in the Admin Panel",
+                     "q": "templates", "src": "10:00:11", "at": "10:00:12", "_at": 36012.0})
+    _feed(eng, clock, "[10:00:10] Me (en): The email templates are hardcoded for now.", 1, 36013.0)
+    _feed(eng, clock, "[10:00:30] Other (en): Can we change them later, Alex?", 2, 36030.0)
+    tips, _ = _out(tmp_path)
+    assert "A1 | 10:00:12 |" in seen["sit"][0] and "A2 |" not in seen["sit"][0]
+    assert len([t for t in tips if t.get("trigger") == "contested_fact"]) == 1
+
+
 def test_a_questions_tab_answer_never_states_the_claim(tmp_path):
     """r1 finding 2: the Questions tab's quick answer (gist) and the search's answer (short, details, facts)."""
     from test_engine import _feed
