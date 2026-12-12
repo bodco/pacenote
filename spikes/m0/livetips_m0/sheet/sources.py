@@ -290,7 +290,7 @@ def check(s: dict, req: dict, texts: Dict[str, str], route: str, windows: dict) 
                 from . import tracker as TR
                 _d = _dt.date.fromisoformat(req["today"]) if req.get("today") else _dt.date.today()
                 tr = TR.collect(req, _d)
-                text = TR.text(tr, is_standup(req)) if (tr["on_me"] or tr["waiting"]) else ""
+                text = (TR.text(tr, True) if is_standup(req) else TR.text(tr)) if (tr["on_me"] or tr["waiting"]) else ""
             except Exception:  # noqa: BLE001
                 text = ""
             if text.strip():
@@ -700,7 +700,7 @@ def auto_sources(req: dict) -> List[dict]:
     if tr["on_me"] or tr["waiting"]:
         c = _candidate("tracker", TR.title(tr), ["open items on you and waiting on others",
                                                  f"from {tr['folders']} project register{'s' if tr['folders'] != 1 else ''}"],
-                       True, text=TR.text(tr, is_standup(req)))
+                       True, text=(TR.text(tr, True) if is_standup(req) else TR.text(tr)))
         c["_tracker"] = tr
         out.append(c)
     # the project state (the project and every folder added)

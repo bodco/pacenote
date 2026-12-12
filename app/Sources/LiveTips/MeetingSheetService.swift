@@ -1055,10 +1055,16 @@ final class SheetReminder {
             let key = m.id.uuidString + "@" + SheetFiles.baseFormat.string(from: m.callDate)
             if let last = sameDayAsked[key], now.timeIntervalSince(last) < 300 { continue }
             sameDayAsked[key] = now
-            // no "now": the engine takes the Mac's local clock, the one the sheet and the call names use
-            SheetCLI.run("sameday", request: ["base": base, "route": SheetRoutes.preferred, "app_root": SheetCLI.appRoot]) { r in
-                guard r.json?["done"] as? Bool == true else { return }
-                SheetCache.shared.refreshPath(for: m, force: true)
+            // no "now": the engine takes the Mac's local clock, the one the sheet and the call names use.
+            // PB-164: the request file, the config read and the process start stay off the main thread (this runs
+            // from the reminder's timer); main only reads memory here.
+            let config = SettingsWindow.model.config        // in memory; the route is SheetRoutes.preferred, made off main
+            BackgroundIO.sheetQueue.async {
+                let route = AIRoute.effective(config).ai.prep
+                SheetCLI.run("sameday", request: ["base": base, "route": route, "app_root": SheetCLI.appRoot]) { r in
+                    guard r.json?["done"] as? Bool == true else { return }
+                    MainActor.assumeIsolated { SheetCache.shared.refreshPath(for: m, force: true) }
+                }
             }
         }
         sameDayAsked = sameDayAsked.filter { now.timeIntervalSince($0.value) < 2 * 3600 }
