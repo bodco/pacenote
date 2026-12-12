@@ -26,6 +26,7 @@ from . import topic_gate
 from . import topic_meaning
 from . import tip_filter
 from . import brief_guard
+from . import contested
 from . import agenda as agenda_mod
 from . import agreement
 from . import commitments as register
@@ -35,7 +36,7 @@ from .prompt import disabled_triggers
 from .providers import HedgedProvider
 from .signals import Detector
 from .situation import jaccard, next_situation, fresh_asks, streamed_head, _dicts_with
-from .transcript import Line, s_to_hms
+from .transcript import Line, hms_to_s, s_to_hms
 
 WORD = re.compile(r"\w+", re.UNICODE)
 
@@ -227,6 +228,17 @@ class JsonlWriter:
             f.write(json.dumps(obj, ensure_ascii=False, default=lambda o: str(type(o).__name__)) + "\n")
 
 
+def _contested_cfg_of(eng) -> dict:
+    """PB-251: the engine's contested settings (an engine built without __init__ in a test has the defaults)."""
+    return getattr(eng, "contested_cfg", None) or contested.DEFAULTS
+
+
+def _contested_pool_of(eng) -> Tuple[str, str]:
+    """PB-251: the call picture's PREPARED FACTS and FOUND blocks; ("", "") for an object that is no full engine."""
+    pool = getattr(eng, "_contested_pool", None)
+    return pool() if pool is not None and hasattr(eng, "contested_cfg") else ("", "")
+
+
 class PhraseLangWriter(JsonlWriter):
     """PB-106: the tips file's writer; every tip, answer and card with a phrase passes `check` (the phrase language
     backstop) right before it is written, whichever path made it."""
@@ -236,8 +248,13 @@ class PhraseLangWriter(JsonlWriter):
         self.check = check
 
     def write(self, obj: dict) -> None:
-        if isinstance(obj, dict) and obj.get("phrase"):
+        # PB-251: a card with items or a detail passes too (a contested fact is taken out of them, _phrase_backstop);
+        # r6: a gist too, so no path can write a card whose gist states a contested fact
+        if isinstance(obj, dict) and (obj.get("phrase") or obj.get("items") or obj.get("detail") or obj.get("details")
+                                      or obj.get("gist")):
             obj = self.check(obj)
+            if obj is None:          # PB-251 r6: a card whose gist states a contested fact (_phrase_backstop final)
+                return
         super().write(obj)
 
 
@@ -1057,7 +1074,8 @@ class Engine:
         self.classify_pending: Optional[Line] = None
         self.tipped_lines = set()
         self.out_tips = PhraseLangWriter(Path(cfg["tips_out"]) if cfg.get("tips_out") else
-                                         call_layout.sidecar(out_dir / stem, ".app.tips.jsonl"), self._phrase_backstop)
+                                         call_layout.sidecar(out_dir / stem, ".app.tips.jsonl"),
+                                         lambda o: self._phrase_backstop(o, final=True))
         self.out_llm = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.llm.jsonl"))
         self.out_timing = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.timing.jsonl"))
         self.tip_validator = jsonschema.Draft202012Validator(rules.model_tip_schema)
@@ -1142,6 +1160,10 @@ class Engine:
         # 0.8.8 (rules/decisions.yaml): the project's active decisions from the local snapshot, never from Notion live
         self.active_decisions = load_active_decisions(cfg.get("project_dir") or "")
         self.conflicts_shown: set = set()
+        # PB-251 (rules/diet.yaml > contested): prepared facts contradicted on this call, each shown once, then kept out
+        self.contested_cfg = contested.cfg(getattr(rules, "diet", None))
+        self.contested: List[dict] = []
+        self.contested_shown: set = set()
         # PB-149: Settings > AI > Tips > Agreement check (owner 29.11: off by default). Off: no index; nothing of the check
         # runs on the live path. PB-153: the call picture is never asked for a kind or a condition; the after-call notes
         # record the terms (callnotes --agreements), the live path only compares them.
@@ -1302,10 +1324,23 @@ class Engine:
         say = call_language.language_name(self._say_lang())
         return tips if say == tips else "{} (the phrase, said aloud to the other side: {})".format(tips, say)
 
-    def _phrase_backstop(self, obj: dict) -> dict:
+    def _phrase_backstop(self, obj: dict, final: bool = False) -> dict:
         """The last check before a card is written: a phrase in the other script than the call's output language
         is never shown, the card goes on without it. The PM's own speech card and a phrase labelled for a teammate
-        ("→ Emily: ...") are left as they are. Logged to the timing file."""
+        ("→ Emily: ...") are left as they are. Logged to the timing file.
+        PB-251: first a contested fact is taken out of its items and sentences, whichever path made the card.
+        r6: final (the tips file writer, every card passes it) also checks the gist, so no path can forget it. A
+        card the PM asked for got its honest gist at the source (_contested_answer: HELP NOW, a typed question, the
+        folder search, the wrap checkpoint, an asked search in _answer_held), and an automatic tip, answer or risk
+        was dropped by its own gate; a gist that still states a contested fact here is a path that skipped both, and
+        its card is not written (None, a timing row with late=True), never a second "no longer holds" card.
+        The call at the source (final=False) leaves the gist to those gates."""
+        if final and obj.get("kind") in self.CONTESTED_KINDS and self._contested_gist(obj):
+            self.out_timing.write({"outcome": "contested_fact", "late": True, "uid": obj.get("uid"),
+                                   "kind": obj.get("kind"), "trigger": obj.get("trigger"), "src": obj.get("src"),
+                                   "emit_at": self.clock()})
+            return None
+        self._contested_scrub(obj)
         phrase = obj.get("phrase")
         if obj.get("kind") == "speech" or not isinstance(phrase, str) or phrase.startswith(say_lang.TEAM_MARK):
             return obj
@@ -1534,6 +1569,8 @@ class Engine:
                     m = re.match(r"^\S+\s+(?:decided|вирішили):\s*(.*?)(?:\s+\([^()]*\))?$", str(r.get("gist") or ""))
                     if m:
                         self.conflicts_shown.add(m.group(1)[:60].lower())
+                elif kind == "tip" and r.get("trigger") == "contested_fact" and isinstance(r.get("contested"), dict):
+                    self._contested_add(r["contested"])         # PB-251: contested for the rest of the call
                 elif kind == "tip" and r.get("trigger") == "topic_primer" and r.get("topic"):
                     self.cd_primer_topics.append(str(r["topic"]))
                 elif kind == "situation":
@@ -1689,6 +1726,9 @@ class Engine:
         rated = [r for r in getattr(self, "tip_ratings", {}).values() if r["verdict"] != "used"][-8:]
         if rated:                    # 0.9.4 (rules/learning.yaml > tip_rating): the PM's ratings in this call
             st["pm_ratings"] = [{k: v for k, v in r.items() if v} for r in rated]
+        rows = contested.state_rows(list(getattr(self, "contested", None) or []))
+        if rows:                     # PB-251: prepared facts contradicted on this call (prompt.py: STATE_RULE)
+            st["contested"] = rows
         sit = sit_head or self.situation
         if sit:
             st["situation"] = {"topic": sit.get("topic", ""), "owner": sit.get("owner", ""), "mine": sit.get("mine"),
@@ -2012,8 +2052,8 @@ class Engine:
         if garbled(part):
             run.shown = None                   # wait for the full tip: it is judged (and dropped) there
             return
-        if self.meeting_block(part, run.trigger, run.span):
-            run.shown = None
+        if self.meeting_block(part, run.trigger, run.span) or self._contested_gist(part):
+            run.shown = None                   # PB-251: a gist that states a contested fact waits for its full tip
             return
         if part["level"] == "red" and "topic" not in part and not self._topic_free(run, part):
             return                             # PB-105: a gated red line waits for its topic (streamed next): judged
@@ -2184,7 +2224,7 @@ class Engine:
                 obj["gist"] = codriver.primer_gist(obj.get("gist"))     # Z3: 📌, never 🟢
         run.obj = obj
         for step in (self._tip_blocked, self._tip_vetoed, self._tip_stale, self._tip_unseen_number, self._tip_lang,
-                     self._tip_brief,
+                     self._tip_brief, self._tip_contested,
                      self._tip_aip_repeat, self._tip_diet):
             outcome = step(run)
             if outcome:
@@ -2875,6 +2915,13 @@ class Engine:
         if getattr(sales, "observed", False):     # Coach mode: as every sales tip, addressed to the seller
             pre = (sales.rules.get("coach_prefix") or {}).get("uk" if uk else "en") or ("Продавцю: " if uk else "Seller: ")
             obj["gist"] = "🆘 " + pre + card["title"]
+        ents = self._contested_live()
+        if ents and any(contested.restates_any(str(x), ents, _contested_cfg_of(self)) is not None
+                        for x in [obj["gist"], obj["phrase"]] + list(obj["items"])):
+            # review PB-251 r4: a prepared card that states a contested fact is not shown (scrubbing it could leave
+            # its title alone, with no "no longer holds"); the model answers, through _contested_answer
+            span["card_contested"] = True
+            return None
         done = self.clock()
         item = request_item(obj, "sos", "", span["src"], done)
         if getattr(sales, "observed", False):
@@ -3130,8 +3177,14 @@ class Engine:
             extra = mem.passages(question) or mem.cached(question) or mem.search(question)
         except Exception:  # noqa: BLE001
             extra = []
+        extra = self._no_contested(extra)     # PB-251 r1: project memory may hold the contested claim too
         seen = {(x.get("src"), (x.get("text") or "")[:60]) for x in snips}
         return [x for x in extra if (x.get("src"), (x.get("text") or "")[:60]) not in seen] + snips
+
+    def _no_contested(self, snips: List[dict]) -> List[dict]:
+        """PB-251: search passages without a contested claim (livetips_m0.contested.drop_snippets)."""
+        ents = list(getattr(self, "contested", None) or [])
+        return contested.drop_snippets(list(snips or []), ents, _contested_cfg_of(self)) if ents and snips else snips
 
     def _project_snippets(self, text: str, budget_chars: int = 14000, k: int = 6, max_s: Optional[float] = None) -> List[dict]:
         roots, lt = self._search_roots(), self.cfg.get("lt_cmd")
@@ -3176,6 +3229,8 @@ class Engine:
         except Exception:  # noqa: BLE001  (over the budget: the answer goes without the folders)
             own = []
         own_ex.shutdown(wait=False)
+        # PB-251: never a contested Sheet fact, nor a sentence that restates it (the Mac search and the index alike)
+        own, idx = self._no_contested(own), self._no_contested(idx)
         if not own:
             return idx
         out, used, seen = [], 0, set()
@@ -3288,6 +3343,8 @@ class Engine:
         row = {"schema_version": 1, "engine": "app", "kind": "thread", "thread": tid, "step": sid, "event": event,
                "at": s_to_hms(self.clock())}
         row.update({k: v for k, v in fields.items() if v not in ("", [], None)})
+        if event in ("preliminary", "final"):
+            self._contested_thread(row)       # PB-251 r1: a thread's answer never states a contested fact either
         self.out_threads.write(row)
 
     def _thread_status(self, tid: str, sid: str, status: str, **fields) -> None:
@@ -3539,7 +3596,8 @@ class Engine:
         self._helper_lang(obj, True, q=text)                            # PB-106: the PM's own search
         item = find_item(obj, unique_sources(snips), text, span["src"], done, uk=uk)
         self.guard_phrase(item, span)          # PB-107: the PM's own search keeps its card, a breaking sentence goes
-        self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
+        self._contested_answer(item)           # PB-251 r6: the PM's own search keeps a gist, never the contested fact
+        self._phrase_backstop(item)          # PB-106 r2: at the source, before tips, ask log and gate read it
         with self.lock:
             self.tips.append(item)
         self.out_tips.write(item)
@@ -3649,6 +3707,7 @@ class Engine:
             item["uid"] = hold_uid
         said = bool(str(item.get("phrase") or "").strip())
         self.guard_phrase(item, span)          # PB-107: never held, only the sentence that breaks the brief goes
+        self._contested_answer(item)           # PB-251 r1: the gist too, as the PM asked (never dropped)
         self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
         if card_uid and said and not str(item.get("phrase") or "").strip():
             # merge with PB-107: the guard cut the model's whole answer; the prepared card stays, no empty "updated"
@@ -3718,7 +3777,8 @@ class Engine:
         item = request_item(obj, "wrap", "", span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         item.update(kind="tip", level="red", trigger="timer_checkpoint", uid="wrap" + span["src"].replace(":", ""))
         self.guard_phrase(item, span)          # PB-107: the open items stay, a sentence that breaks the brief goes
-        self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
+        self._contested_answer(item)           # PB-251 r6: what is still open, without the contested fact's sentence
+        self._phrase_backstop(item)          # PB-106 r2: at the source, before tips, ask log and gate read it
         with self.lock:
             self.tips.append(item)
         self.out_tips.write(item)
@@ -3815,7 +3875,7 @@ class Engine:
                                     scope=self._client_scope(sheet))
         except Exception:  # noqa: BLE001
             return ""
-        return codriver.passages_text(snips, budget_chars)
+        return codriver.passages_text(self._no_contested(snips), budget_chars)   # PB-251
 
     def _codriver_gate(self, line: Line, span: dict, obj: dict) -> Optional[str]:
         """question_any: every real question of the others, with passages; reflect: at most one per
@@ -4198,12 +4258,18 @@ class Engine:
         gone: List[str] = []
         # PB-107: the brief's rules first; an answer keeps its gist (the answer itself) when its phrase goes
         self.guard_phrase(out)
+        if kind in ("ask", "sos", "typed") or meeting_role(self.meta()):
+            self._contested_answer(out)     # PB-251 r1: an answer the PM asked for keeps a gist, never the contested fact
+        self._contested_scrub(out)          # PB-251: the answer without the items and sentences of a contested fact
         with self.diet_lock, self.lock:
             why, rep = None, False
             if meeting_role(self.meta()):       # an interview call: nothing is held (as its tips, _topic_judge)
                 kind = "typed"
             searched = kind in ("quiet", "proactive", "auto_ask")
-            if searched:                        # no line of its own: shown when it brings a new number or name
+            # PB-251: an answer nobody typed whose gist is a contested fact is not shown (a typed one keeps its gist)
+            if kind not in ("ask", "sos", "typed") and self._contested_gist(out):
+                why = "contested_fact"
+            elif searched:                      # no line of its own: shown when it brings a new number or name
                 why, rep = self.topic_gate.judge(out, question, now, uid, searched=True)
             if not why and (searched or kind == "heard"):
                 why = self.topic_gate.contradiction(out, now, uid, question)
@@ -4349,6 +4415,7 @@ class Engine:
             self._asks_to_tips(sit, hist, dict(perf or {}, sit_early=False))
             self._agenda_from_model(obj)
             self._commitments_done(obj)
+            self._contested_cards(obj)          # PB-251: before the risks, so a risk on a contested fact is held
             self._risk_cards(sit)
             self._conflict_cards(obj)
 
@@ -4399,9 +4466,14 @@ class Engine:
         """One model call for the picture of the call; returns its JSON (or None) and logs what it cost. The stream
         goes to sit_on_text (PB-174: the round's early asks)."""
         on_text = self.sit_on_text
+        max_tokens = int(self.cfg.get("situation_max_tokens", 900))
+        if any(_contested_pool_of(self)):
+            # PB-251 r2: "contested" is the last key; on the 08.12 replay 5 of 59 pictures reached 900 tokens (8 of 60
+            # over 900 with the raise, max 1036) and a cut JSON loses the whole round. Only the tokens written are billed.
+            max_tokens += int(_contested_cfg_of(self).get("extra_tokens", 400))
         c = self._bill(self.provider.complete(model=self.models["classify"], system=[{"text": self._situation_system()}],
                                               user=self._situation_user(ctx, new),
-                                              max_tokens=self.cfg.get("situation_max_tokens", 900), cache_ttl=None,
+                                              max_tokens=max_tokens, cache_ttl=None,
                                               extra=(self.cfg.get("request_extra") or {}).get("classify"),
                                               on_text=on_text))
         self.out_llm.write({"at": s_to_hms(self.clock()), "role": "situation", "model": c.model, "line_id": new[-1].line_id,
@@ -4581,6 +4653,12 @@ class Engine:
         if self.open_commitments:
             keys.append('"done_commitments": ["<id>"]')
             rules.append("- " + cm.get("model_rule_done", "done_commitments = ids of OPEN COMMITMENTS said to be done."))
+        facts, found = _contested_pool_of(self)
+        if facts or found:      # PB-251: something prepared or found to contradict; the key last and short (max_tokens)
+            keys.append('"contested": [{"id": "<fact id or A<n>>", "who": "<name or PM>", "t": "<HH:MM:SS>", '
+                        '"what": "<claim>", "said": "<against it>", "say": "<honest sentence>"}]')
+            lang = "Ukrainian" if self._ui_uk() else "English"
+            rules.append("- " + " ".join(str(_contested_cfg_of(self).get("model_rule") or "").split()).replace("{lang}", lang))
         return "\nAlso return these keys in the same JSON object: {}.\n{}".format(", ".join(keys), "\n".join(rules))
 
     def rate_tip(self, value) -> None:
@@ -4621,6 +4699,20 @@ class Engine:
             parts.append("ACTIVE DECISIONS OF THE PROJECT (number | date | decision | stated by):\n" + "\n".join(
                 "{} | {} | {} | {}".format(i, d.get("date", ""), d.get("title", ""), d.get("stated_by", ""))
                 for i, d in enumerate(self.active_decisions)))
+        facts, found = _contested_pool_of(self)
+        if facts:                   # PB-251: what the PM prepared; a participant may contradict it
+            parts.append("PREPARED FACTS (the Meeting Sheet; id | block | label | text):\n" + facts)
+        if found:                   # PB-251: what the search found on this call; the PM may have said the opposite
+            parts.append("FOUND BY THE PROJECT SEARCH ON THIS CALL (id | found at | what it says):\n" + found)
+        if getattr(self, "contested", None):
+            amap = {contested.found_key(a): aid for aid, a in (getattr(self, "_cfound_ids", None) or {}).items()}
+            ids = [amap.get(e["id"], "") if e["id"].startswith("A:") else e["id"] for e in self.contested]
+            # review PB-251 r2: the Sheet twins of a contested claim and the answers found to say it again
+            ids += sorted((amap.get(i, "") if i.startswith("A:") else i) for i in self.contested_shown
+                          if i not in {e["id"] for e in self.contested})
+            ids = list(dict.fromkeys(ids))
+            if any(ids):
+                parts.append("ALREADY CONTESTED (never return these again): " + ", ".join(i for i in ids if i))
         if self.onme_fixed:          # 0.8.5: the PM's own On me corrections in this call
             parts.append("THE PM CORRECTED HIS ON-ME LIST (never put lines like the removed ones on him again; use his wording):\n" + "\n".join(
                 ("removed: " + k) if not v else ("reworded: {} -> {}".format(k, v)) for k, v in list(self.onme_fixed.items())[-12:]))
@@ -4766,6 +4858,9 @@ class Engine:
             self.risks_shown.add(key)
             if self._is_pm(r.get("who", "")):
                 continue
+            if self._contested_gist({"gist": r.get("what", "")}):   # PB-251: a risk built on a contested fact
+                self.out_timing.write({"outcome": "contested_fact", "route": "risk", "src": r.get("t"), "emit_at": self.clock()})
+                continue
             why = self.risk_gate.why_not(r.get("what", ""), self.clock(), self.meta())
             if why:
                 self.out_timing.write({"outcome": why, "route": "risk", "src": r.get("t"), "emit_at": self.clock()})
@@ -4804,6 +4899,252 @@ class Engine:
             self.conflicts_shown.add(key)
             t = s_to_hms(self.clock())
             self.out_tips.write(decision_conflict_card(d, c, t, self._ui_uk()))
+
+    # ---------- PB-251: contested facts (rules/diet.yaml > contested, livetips_m0.contested) ----------
+    def _contested_pool(self) -> Tuple[str, str]:
+        """What the call picture may find contradicted: the Meeting Sheet's facts (id | block | label | text) and the
+        project search's answers of this call (A<n>, with the PM's lines just before each). Built once per round."""
+        c = self.contested_cfg
+        if not c.get("enabled", True):
+            return "", ""
+        with self.lock:
+            answers = [t for t in self.tips if t.get("kind") == "answer" and not t.get("partial")
+                       and t.get("trigger") != "heard" and t.get("gist") and not contested.is_honest(t["gist"])]
+            key = (self.sit_last_line, len(answers), self.context_revision)
+            if getattr(self, "_cpool_key", None) == key:
+                return self._cpool
+        facts_text, facts = "", {}
+        sheet = self._sheet()
+        if sheet is not None:
+            from .sheet import sameday
+            facts_text = sameday.facts_text(sheet, int(c.get("facts_chars", 3000)))
+            for ln in facts_text.splitlines():
+                parts = ln.split(" | ", 3)
+                if len(parts) == 4:
+                    facts[parts[0].strip()] = parts[3].replace(" (edited by the person: keep)", "").strip()
+        found = getattr(self, "_cfound", None)
+        if found is None:
+            found = self._cfound = []
+        seen = {(a.get("at"), a.get("q")) for a in found}
+        found.extend(a for a in answers if (a.get("at"), a.get("q")) not in seen)
+        recent = list(enumerate(found, 1))[-int(c.get("found_max", 6)):]
+        pm_lines = {i: self._pm_lines_before(a) for i, a in recent}
+        found_text = contested.found_block(recent, pm_lines)
+        pool = (facts_text, found_text)
+        with self.lock:
+            self._cfacts = facts
+            self._cfound_ids = {"A{}".format(i): a for i, a in enumerate(found, 1)}
+            self._cpool, self._cpool_key = pool, key
+        return pool
+
+    def _pm_lines_before(self, a: dict) -> List[str]:
+        """The PM's lines of found_pm_window_s before an answer's search started, up to its arrival (criterion 3: the
+        PM said "hardcoded" a minute before the search found "editable"). Prompt input only, never logged."""
+        c = self.contested_cfg
+        try:
+            lo = hms_to_s(str(a.get("src") or a.get("at") or "")) - float(c.get("found_pm_window_s", 180))
+            hi = hms_to_s(str(a.get("at") or a.get("t") or ""))
+        except (TypeError, ValueError):
+            return []
+        with self.lock:
+            lines = [h for h in self.history if h.speaker == "me" and lo <= hms_to_s(h.t) <= hi]
+        return ["[{}] {}".format(h.t, h.text[:240]) for h in lines][-int(c.get("found_pm_lines", 4)):]
+
+    def _contested_add(self, rec: dict, pm_vs_search: bool = False) -> Optional[dict]:
+        """Under self.lock: one contested fact for the rest of the call (its card's "contested" record, or the call
+        picture's entry); None when it is already there."""
+        return self._contested_add_why(rec)[0]
+
+    def _contested_add_why(self, rec: dict) -> Tuple[Optional[dict], str]:
+        """_contested_add with the reason a record adds nothing ("no_id", "already", "twin"), for the timing row."""
+        cid = str(rec.get("id") or "").strip()
+        if not cid:
+            return None, "no_id"
+        if cid in self.contested_shown:
+            return None, "already"
+        self.contested_shown.add(cid)
+        e = contested.entry(rec, str(rec.get("fact") or ""), rec.get("filter", True) is not False)
+        c = _contested_cfg_of(self)
+        # review PB-251 r2: every Sheet fact that states the same claim is contested with it (no card of its own)
+        for fid, text in (getattr(self, "_cfacts", None) or {}).items():
+            if fid not in self.contested_shown and contested.twin_sentence(text, e, c):
+                self.contested_shown.add(fid)
+                self._contested_skip(fid, "twin_sheet")
+        twin = contested.same_claim(e, self.contested, c)
+        if twin is not None:            # the same claim under another id: one card a call
+            if e["filter"] and not twin.get("filter", True):
+                twin["filter"] = True   # a participant now contradicts what the PM-vs-search card showed: kept out too
+            return None, "twin"
+        self.contested.append(e)
+        return e, ""
+
+    def _contested_who(self, c: dict, cid: str) -> str:
+        """Under self.lock. review PB-251 r4 (08.12 replay, 2 of 6 runs): the call picture named the PM as the speaker
+        of a client's "today in live it is the same", and the Dec 5 fact was dropped as the PM's own. The speaker is
+        taken from the transcript: the lines within speaker_window_s of the record's t; of a PM line and a
+        participant's line there, the one sharing more words with `said` (a tie: the participant, a fact someone else
+        denied is denied even when the PM agrees; with a PM line near, a participant's line with no word of `said`
+        never wins; no PM line near: the participant's line). Sets c["who"] to that participant's label and
+        writes a timing row (id only). No line near t: the model's `who`."""
+        who = str(c.get("who") or "")
+        if not self._is_pm(who):
+            return who
+        try:
+            t = hms_to_s(str(c.get("t") or ""))
+        except (TypeError, ValueError):
+            return who
+        w = float(_contested_cfg_of(self).get("speaker_window_s", 20))
+        near = [h for h in getattr(self, "history", None) or [] if abs(h.t_s - t) <= w]
+        if not near:
+            return who
+        said = contested.words(str(c.get("said") or ""))
+
+        def best(lines):
+            return max(((len(contested.words(h.text) & said), -abs(h.t_s - t), h) for h in lines),
+                       key=lambda x: (x[0], x[1]), default=None)
+        them = best([h for h in near if h.speaker != "me"])
+        me = best([h for h in near if h.speaker == "me"])
+        if them is None or (me is not None and (me[0] > them[0] or not them[0])):
+            return who              # with a PM line near, the participant's line must share a word with `said`
+        c["who"] = str(them[2].label or "")[:60]
+        self._contested_skip(cid, "who_from_transcript")
+        return c["who"]
+
+    def _contested_skip(self, cid: str, why: str) -> None:
+        """review PB-251 r3: a timing row for every contested record that adds no card (its id and the reason, never
+        its text), once per id and reason a call, so a replay shows what the call picture returned and why it went."""
+        seen = getattr(self, "_contested_skips", None)
+        if seen is None:
+            seen = self._contested_skips = set()
+        key = (str(cid)[:80], why)
+        if key in seen or not hasattr(self, "out_timing"):
+            return
+        seen.add(key)
+        self.out_timing.write({"outcome": "contested_skip", "id": key[0], "why": why, "emit_at": self.clock()})
+
+    def _contested_cards(self, obj: dict) -> None:
+        """PB-251: the call picture's "contested": a participant contradicted a Sheet fact or a found answer (one tip at
+        once, then the fact is kept out of every later card), or the PM said the opposite of a found answer (the tip
+        only: the search found the likely truth). Each fact once a call; an earlier part's line is context only."""
+        if not _contested_cfg_of(self).get("enabled", True) or not hasattr(self, "contested_shown"):
+            return
+        for c in obj.get("contested") or []:
+            if not isinstance(c, dict):
+                continue
+            cid = str(c.get("id") or "").strip()
+            with self.lock:
+                facts, found = getattr(self, "_cfacts", {}) or {}, getattr(self, "_cfound_ids", {}) or {}
+                if cid in found:            # the PM against the search: the tip only, nothing is kept out
+                    # its id is the answer's text, not A<n>: part 2 numbers its answers from A1 again (review r1)
+                    rec = dict(c, id=contested.found_key(found[cid]), fact=str(found[cid].get("gist") or ""), filter=not self._is_pm(c.get("who", "")))
+                elif cid in facts and not self._is_pm(self._contested_who(c, cid)):
+                    # the PM against his own Sheet: a slip or a correction he knows, never a fact kept out of the tips.
+                    # review PB-251 r4: the speaker is the transcript's, not the model's `who` (_contested_who)
+                    what = str(c.get("what") or "")
+                    if what and contested.unbound(what, facts[cid]):
+                        # review r3 (08.12 replay): the right claim under another fact's id; the fact it comes from
+                        to = contested.rebind(what, facts, _contested_cfg_of(self))
+                        if to and to != cid:
+                            self._contested_skip(cid, "rebound")
+                            cid = to
+                    rec = dict(c, id=cid, fact=facts[cid], filter=True)
+                else:
+                    # review r3: every record that adds nothing gets a timing row (id and reason, never its text)
+                    self._contested_skip(cid or "-", "pm_own_sheet" if cid in facts else ("unknown_id" if cid else "no_id"))
+                    continue
+                if self._in_context_time(c.get("t")):
+                    self._contested_skip(cid, "context_time")
+                    continue
+                if rec.get("what") and rec.get("fact") and contested.unbound(str(rec["what"]), str(rec["fact"])):
+                    self._contested_skip(cid, "what_unbound")    # kept, the prepared text is its claim (entry)
+                e, why = self._contested_add_why(rec)
+                if e is None:
+                    self._contested_skip(cid, why)
+            if e is None:
+                continue
+            now = self.clock()
+            self.out_timing.write({"outcome": "contested", "id": cid, "filter": e["filter"], "src": e.get("t"),
+                                   "emit_at": now})
+            if self.paused or self.tips_off():
+                self._contested_skip(cid, "paused")     # contested, no card (review r3: visible in the replay)
+                continue
+            t = s_to_hms(now)
+            card = contested.card(e, "cf{}".format(zlib.crc32(e["id"].encode("utf-8")) % 1000000), t, self._ui_uk(),
+                                  pm_vs_search=cid in found and not e["filter"])
+            with self.lock:
+                self.tips.append(dict(card, _at=now))
+            self.out_tips.write(card)
+
+    def _contested_live(self) -> List[dict]:
+        with self.lock:
+            return [e for e in getattr(self, "contested", None) or [] if e.get("filter", True)]
+
+    def _contested_gist(self, obj: dict) -> bool:
+        """The card's gist states a contested fact (the card is not shown)."""
+        ents = self._contested_live()
+        if not ents or obj.get("trigger") == "contested_fact":
+            return False
+        return contested.restates_any(str(obj.get("gist") or ""), ents, _contested_cfg_of(self)) is not None
+
+    def _contested_answer(self, obj: dict) -> None:
+        """PB-251 r1: an answer the PM asked for (HELP NOW, a typed question, its search, a thread) is never dropped:
+        a gist that states a contested fact loses that sentence, or says the prepared version does not hold."""
+        ents = self._contested_live()
+        if not ents or not isinstance(obj, dict):
+            return
+        hit = contested.honest_gist(obj, ents, self._ui_uk(), _contested_cfg_of(self))
+        if hit is not None:
+            self.out_timing.write({"outcome": "contested_gist", "uid": obj.get("uid"), "kind": obj.get("kind"),
+                                   "id": hit.get("id"), "src": obj.get("src"), "emit_at": self.clock()})
+
+    def _contested_thread(self, row: dict) -> None:
+        """PB-251 r1: a Questions tab answer (the quick one: gist, phrase, items; the search's: short, say, details,
+        facts) is shown as asked, without the contested claim: its headline as _contested_answer, the rest scrubbed."""
+        ents = self._contested_live()
+        if not ents:
+            return
+        c = _contested_cfg_of(self)
+        for head, phrase in (("gist", "phrase"), ("short", "say")):
+            if not row.get(head):
+                continue
+            tmp = {"gist": row[head], "phrase": row.get(phrase) or ""}
+            hit = contested.honest_gist(tmp, ents, self._ui_uk(), c)
+            if hit is not None:
+                row[head] = tmp["gist"]
+                if tmp.get("phrase") and tmp["phrase"] != (row.get(phrase) or ""):
+                    row[phrase] = tmp["phrase"]       # the honest phrase in place of one that states the claim
+                self.out_timing.write({"outcome": "contested_gist", "kind": "thread", "id": hit.get("id"),
+                                       "emit_at": self.clock()})
+        n = contested.scrub(row, ents, c)
+        if n:
+            self.out_timing.write({"outcome": "contested_cut", "kind": "thread", "cut": n, "emit_at": self.clock()})
+
+    # the cards a contested fact is kept out of; the PM's own speech, the agenda and the call summary are his own text
+    CONTESTED_KINDS = ("tip", "answer", "card", "fact", "risk")
+
+    def _contested_scrub(self, obj: dict) -> int:
+        ents = self._contested_live()
+        if not ents or not isinstance(obj, dict) or obj.get("kind") not in self.CONTESTED_KINDS:
+            return 0
+        n = contested.scrub(obj, ents, _contested_cfg_of(self))
+        if n:
+            self.out_timing.write({"outcome": "contested_cut", "uid": obj.get("uid"), "kind": obj.get("kind"),
+                                   "src": obj.get("src"), "cut": n, "emit_at": self.clock()})
+        return n
+
+    def _tip_contested(self, run: "TipRun") -> Optional[str]:
+        """PB-251: a tip whose gist states a contested fact is not shown; one that only has it in an item or a sentence
+        goes on without them, unless nothing of its own is left."""
+        if self._contested_gist(run.obj):
+            return "contested_fact"
+        ents = self._contested_live()
+        if ents:
+            n = contested.scrub(run.obj, ents, _contested_cfg_of(self))
+            if n:
+                run.span["contested_cut"] = n
+                if contested.empty(run.obj):
+                    return "contested_fact"
+        return None
 
     def commitment_closed(self, cid: str) -> None:
         self.commit_proposed.add(str(cid))
