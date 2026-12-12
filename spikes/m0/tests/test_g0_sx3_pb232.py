@@ -1,4 +1,4 @@
-"""PB-122 graph-T11 (PB-56 section 8, SX3 5.6): the G0 store axis (bench/g0/g0_sx3.py): variants sqlite, server, slice and
+"""PB-122 graph-T11a (PB-56 section 8, SX3 5.6; the staging proof is graph-T11b): the G0 store axis (bench/g0/g0_sx3.py): variants sqlite, server, slice and
 retrieval on one gold hash, gold v3 (the team rows) over its fixture, the new metrics and the release gate.
 
 The failing-first test of the row: no column of server, slice or retrieval regresses against sqlite. The server here is the
@@ -337,3 +337,42 @@ def test_the_commit_is_null_when_unknown_and_taken_from_the_caller_first(bench, 
     assert sx3.commit_of(bench) == "abc1234"
     monkeypatch.setenv("PN_BENCH_COMMIT", " 5c3e21a ")
     assert sx3.commit_of(bench) == "5c3e21a"               # the caller's value wins and is trimmed
+
+
+# ---------------------------------------------------------------- the row split (review PB-232 r3, blocker 1)
+
+BREAKDOWN = Path(__file__).resolve().parents[3] / "docs" / "specs" / "PB-122-sx3-breakdown.md"
+
+
+def _row(task_id: str) -> list:
+    """The cells of one breakdown table row; the test fails, never skips, when the doc or the row is missing."""
+    assert BREAKDOWN.is_file(), "docs/specs/PB-122-sx3-breakdown.md is missing"
+    for line in BREAKDOWN.read_text(encoding="utf-8").splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if cells and cells[0] == task_id:
+            return cells
+    raise AssertionError("no breakdown row " + task_id)
+
+
+def test_the_breakdown_splits_graph_t11_into_the_harness_and_the_staging_proof():
+    # the row PB-232 delivers builds on the slice loader (graph-T8), not on the server search (graph-T5)
+    a, b = _row("PB-122-graph-T11a"), _row("PB-122-graph-T11b")
+    assert "graph-T5" not in a[-1] and "graph-T8" in a[-1]
+    assert "graph-T5" in b[-1] and "graph-T11a" in b[-1]
+    with pytest.raises(AssertionError):
+        _row("PB-122-graph-T11")                                                      # the old single row is gone
+    order = BREAKDOWN.read_text(encoding="utf-8")
+    assert "T11a after T8" in order and "T11b last" in order
+
+
+def test_the_report_names_its_row_and_defers_every_open_check_to_t11b(result):
+    scope = result["scope"]
+    assert scope["row"] == "PB-122-graph-T11a" and scope["deferred_to"] == "PB-122-graph-T11b"
+    g = result["gate"]
+    open_checks = sorted(set(g["unmeasured"]) | set(g["not_evaluated"]))
+    assert scope["deferred"] == open_checks and open_checks                            # the fake leaves checks open
+    t11b = " | ".join(_row("PB-122-graph-T11b"))
+    missing = [c for c in open_checks if "`{}`".format(c) not in t11b]
+    assert not missing, "open checks the T11b row does not carry: {}".format(missing)
+    # what T11a proves on the fake: every measured check green, the release gate still closed
+    assert g["pass"] is True and g["release_ready"] is False

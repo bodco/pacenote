@@ -16,7 +16,9 @@ THE SERVER IS A FAKE HERE. graph-T5 (the server search) and the object contract 
 `FakeServer` is an in-process reference of the contract this bench needs (ingest by owner, visibility of PB-56 3.2, slice
 of the wire shape of evidence/slice.py, search and retrieve over the viewer's rows). It proves the harness, the columns,
 the comparator and the gate. It does not prove the real server: the result says `fake: true` and the release gate is
-never green on a fake (`release_ready` false, exit code 3 with --require-sx3-gate). A staging transport is NOT BUILT: the
+never green on a fake (`release_ready` false, exit code 3 with --require-sx3-gate). This module is breakdown row
+graph-T11a; the staging transport and every check the fake leaves open are row graph-T11b (`scope` in the result). A
+staging transport is NOT BUILT: the
 object contract (docs/specs/PB-122-object-contract.md) and the server endpoints are not in this repo, so there is nothing to
 code it against. FakeServer's `search` and `retrieve` are the interface it has to give; a staging run, when it exists, keeps
 its address and credentials in the environment and out of every file and result (the result says only the transport name).
@@ -630,7 +632,17 @@ def run_stores(bench, stores=STORES, gold3_path: Path = GOLD3) -> dict:
         {"metric": "p50_p95_scale_and_10_members", "why": "the scale set on a staging server; the fake is measured on the small set only"},
         {"metric": "slice_vs_server_real", "why": "equal by construction on the fake; proven only against the staging server"}]
     out["gate"] = gate(out)
+    out["scope"] = scope(out["gate"])
     return out
+
+
+ROW, DEFERRED_ROW = "PB-122-graph-T11a", "PB-122-graph-T11b"
+
+
+def scope(g: dict) -> dict:
+    """The breakdown row this report proves (T11a: harness, gold v3, comparator, gate, on the fake) and the row that owns
+    every check the fake leaves open (T11b: the staging transport and the staging-only checks, review PB-232 r3)."""
+    return {"row": ROW, "deferred_to": DEFERRED_ROW, "deferred": sorted(set(g["unmeasured"]) | set(g["not_evaluated"]))}
 
 
 # ---------------------------------------------------------------- the gate
