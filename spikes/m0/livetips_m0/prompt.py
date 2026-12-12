@@ -353,6 +353,9 @@ class PromptBuilder:
             task += ("\nSTATE.pm_ratings are the PM's ratings of earlier tips in this call (partly = fine but off the point, "
                      "not_useful = no). Act by the reason: off_topic = fewer tips of that kind, too_long = shorter, "
                      "wrong_fact = do not repeat that fact, late or not_now = no change. His comment wins over the reasons.")
+        if role != "classify" and state.get("contested"):
+            from .contested import STATE_RULE      # PB-251: a contradicted prepared fact is never stated again
+            task += STATE_RULE
         if role != "classify" and self.say_lang:
             task += PHRASE_LANG.format(say=self.say_lang)
         if role != "classify":     # PB-8: the PM's additions last, after every rule; Help now's after the tips' ones

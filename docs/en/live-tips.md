@@ -2500,6 +2500,16 @@ that file (never Notion during a call). When someone proposes what contradicts a
 "12.10 decided: X (Emily Clark)" with one sentence to remind them appears in Earlier, like a risk card. The rules
 are in `rules/decisions.yaml`.
 
+**A prepared fact someone contradicts (PB-251).** The call picture also sees the Meeting Sheet's facts and what the
+project search found on this call. When a participant says the opposite of a prepared fact or answer (Mike: "today
+in live it is the same" against the Sheet's "fixed on Dec 5"), one orange tip comes at once: "The prepared answer no
+longer holds: ..." with what Mike said and an honest sentence to say. From then on the fact is contested for the rest
+of the call, part 2 included: no later tip, answer, card or risk states it (the sentence or item that does is taken
+out; a card that is only about it is not shown), and a sentence that says it does not hold is kept. When you say the
+opposite of what the search just found ("the templates are hardcoded" against "editable in the Admin Panel"), one tip
+"The search found otherwise: ..." shows it once, and the search's answer stays. Each fact gets its tip once a call.
+The rules are in `rules/diet.yaml > contested`.
+
 ### 14.1k Pushbacks and "why do we need this" (any call, not only sales)
 
 Two reactive tips in the PM mode (`rules/triggers.yaml`, rules/classify_schema.json), on by default, off for

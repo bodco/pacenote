@@ -1,0 +1,243 @@
+"""PB-251 (rules/diet.yaml > contested): a prepared fact someone on the call contradicts is contested for the rest of
+the call.
+
+The call picture (one model request every ~10 s) sees the Meeting Sheet's facts and what the project search found on
+this call, and returns "contested" when a participant contradicts one of them ("today in live it is the same" against
+"fixed on Dec 5") or when the PM said the opposite of what the search just found. The engine then:
+- shows one tip at once per contested fact: the prepared version does not hold, with an honest phrase (`card`);
+- tells every later tip request that the fact is contested (STATE.contested, `state_rows`);
+- takes out of every later tip, risk, card and answer the items and sentences that still state it (`scrub`), and
+  drops a card whose gist states it (`restates` on the gist). A PM-vs-search contest is shown once and nothing is
+  taken out: the search found the likely truth.
+
+The match is local and cheap: a date of the claim ("Dec 5", "5 грудня", "05.12" are one date) and a shared word, or
+most of the claim's words. A sentence that says the claim does not hold ("the Dec 5 fix did not hold", "still the
+same") states no claim and is kept.
+"""
+import re
+from typing import Dict, Iterable, List, Optional, Tuple
+
+from . import topic_gate as TG
+
+DEFAULTS = {
+    "enabled": True,
+    "facts_chars": 6000,          # the Sheet facts the call picture sees (id | block | label | text), at most
+    "found_max": 6,               # the newest search answers of this call the call picture sees
+    "found_pm_window_s": 180,     # the PM's lines of this many seconds before an answer go with it (criterion 3)
+    "found_pm_lines": 4,
+    "share_min": 0.6,             # a sentence without the claim's date states it with this share of its words
+    "words_min": 2,
+    "model_rule": (
+        "contested = a participant says something that contradicts one PREPARED FACT (a Sheet fact or a prepared "
+        "answer: \"today in live it is the same\" against \"fixed on Dec 5\"), or the PM says the opposite of what "
+        "the project search FOUND on this call (\"the templates are hardcoded\" against \"editable in the Admin "
+        "Panel\"). id = the fact's id (A<n> for a found answer), who = the speaker, t = the time of the line, "
+        "what = the claim that no longer holds (max 12 words, in {lang}), said = what was said against it (max 12 "
+        "words), say = one honest sentence the PM can say now (in the call's language; for a PM-vs-search contest, "
+        "the correction). Only a real contradiction, never a related topic, a question or a refinement; a fact "
+        "already contested stays as it is."),
+}
+
+ACK = re.compile(
+    r"\bno longer\b|\b(?:did|does|do|has|have)\s?n[o']?t\s+(?:hold|work|stick|last)|\bnot\s+(?:hold|holding|work(?:ing)?|"
+    r"fixed|resolved)\b|\bstill\s+(?:the same|there|happen|broken|see|has|have|occur)|\b(?:came|comes|is|are|was|were)\s+"
+    r"back\b|\brecurr|\breturned\b|\bcontested\b|\bdisputed\b|\bcontradict|\bне\s+(?:тримає|працює|спрацюв|виправ)|"
+    r"\bдосі\b|\bзнову\b|\bповернул|\bоскарж|\bсуперечит|\bвже не\b", re.I)
+
+_EN_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+_UK_MONTHS = ["січ", "лют", "берез", "квіт", "трав", "черв", "лип", "серп", "верес", "жовт", "листоп", "груд"]
+_MONTH = r"(?P<m>(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?|(?:січ|лют|берез|квіт|трав|черв|лип|серп|верес|жовт|листоп|груд)\w*)"
+_D1 = re.compile(r"\b(?P<d>\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+" + _MONTH, re.I)
+_D2 = re.compile(r"\b" + _MONTH + r"\s+(?P<d>\d{1,2})(?:st|nd|rd|th)?\b", re.I)
+_D3 = re.compile(r"\b(?P<d>\d{1,2})\.(?P<n>\d{1,2})(?:\.\d{2,4})?\b")
+_D4 = re.compile(r"\b\d{4}-(?P<n>\d{2})-(?P<d>\d{2})\b")
+
+
+def cfg(diet: Optional[dict]) -> dict:
+    out = dict(DEFAULTS)
+    out.update(((diet or {}).get("contested") or {}) if isinstance((diet or {}).get("contested"), dict) else {})
+    return out
+
+
+def _month(word: str) -> Optional[int]:
+    w = word.lower().rstrip(".")
+    for i, m in enumerate(_EN_MONTHS):
+        if w.startswith(m):
+            return i + 1
+    for i, m in enumerate(_UK_MONTHS):
+        if w.startswith(m):
+            return i + 1
+    return None
+
+
+def dates(text: str) -> set:
+    """The dates a text names, as "m<month>d<day>": "Dec 5", "December 5th", "5 грудня", "05.12", "2026-12-05"."""
+    out = set()
+    t = str(text or "")
+    for rx in (_D1, _D2):
+        for m in rx.finditer(t):
+            mo, d = _month(m.group("m")), int(m.group("d"))
+            if mo and 1 <= d <= 31:
+                out.add("m{}d{}".format(mo, d))
+    for rx in (_D3, _D4):
+        for m in rx.finditer(t):
+            d, mo = int(m.group("d")), int(m.group("n"))
+            if 1 <= d <= 31 and 1 <= mo <= 12:
+                out.add("m{}d{}".format(mo, d))
+    return out
+
+
+def _no_dates(text: str) -> str:
+    t = str(text or "")
+    for rx in (_D1, _D2, _D3, _D4):
+        t = rx.sub(" ", t)
+    return t
+
+
+def words(text: str) -> set:
+    """The content stems of a text without its dates (topic_gate.stems: function words out, one English ending off)."""
+    return TG.stems(_no_dates(text))
+
+
+def entry(raw: dict, fact_text: str, filter_on: bool = True) -> dict:
+    """A contested fact as the engine keeps it: what the call picture returned plus the prepared text it points at."""
+    what = " ".join(str(raw.get("what") or "").split())[:200]
+    fact = " ".join(str(fact_text or "").split())[:400]
+    claim = what or fact
+    say = " ".join(str(raw.get("say") or "").split())[:300]
+    return {"id": str(raw.get("id") or "").strip()[:80], "what": what, "fact": fact,
+            "who": str(raw.get("who") or "")[:60], "t": str(raw.get("t") or "")[:8],
+            "said": " ".join(str(raw.get("said") or "").split())[:200],
+            "say": say.replace(chr(0x2014), "-"),
+            "filter": bool(filter_on), "_dates": dates(claim),
+            # a sentence with the claim's date needs one word of the claim, the prepared text or the honest phrase (the
+            # phrase is in the call's language, the Sheet in its own: "fixed December 5" against "виправлено 5 грудня")
+            # the phrase's names ("Mike") are no word of the claim: "Mike paid on Dec 5" states another fact
+            "_need": words(claim), "_all": words(claim + " " + fact) | words(_no_names(say))}
+
+
+def _no_names(text: str) -> str:
+    """The text without its capitalized words (names, the first word of a sentence)."""
+    return " ".join(w for w in str(text or "").split() if not w[:1].isupper())
+
+
+def restates(text: str, e: dict, share_min: float = 0.6, words_min: int = 2) -> bool:
+    """The text states the contested claim as true: it names the claim's date and shares a word with it, or (no date)
+    it has most of the claim's words. A text that says the claim does not hold (ACK) states nothing."""
+    t = str(text or "")
+    if not t.strip() or not e.get("filter", True) or ACK.search(t):
+        return False
+    tw = words(t)
+    ds = e.get("_dates") or set()
+    if ds and dates(t) & ds:
+        return bool(tw & (e.get("_all") or set()))
+    need = e.get("_need") or set()
+    shared = tw & need
+    return bool(need) and len(shared) >= min(words_min, len(need)) and len(shared) >= share_min * len(need)
+
+
+def restates_any(text: str, entries: Iterable[dict], c: Optional[dict] = None) -> Optional[dict]:
+    c = c or DEFAULTS
+    for e in entries:
+        if restates(text, e, float(c.get("share_min", 0.6)), int(c.get("words_min", 2))):
+            return e
+    return None
+
+
+def _item_text(x) -> str:
+    if isinstance(x, dict):
+        return " ".join(str(x.get(k) or "") for k in ("text", "full", "what", "fact"))
+    return str(x)
+
+
+SENT = re.compile(r"(?<=[.!?…])\s+")
+
+
+def _cut(text: str, entries: List[dict], c: dict) -> Tuple[str, int]:
+    parts = [p for p in SENT.split(str(text or "")) if p.strip()]
+    keep = [p for p in parts if not restates_any(p, entries, c)]
+    return " ".join(keep).strip(), len(parts) - len(keep)
+
+
+def scrub(obj: dict, entries: List[dict], c: Optional[dict] = None) -> int:
+    """Takes out of a tip, answer, card or risk (in place) the items and the sentences of its phrase, detail and
+    details that state a contested claim. Returns how many were taken out; the gist is never changed here (a card
+    whose gist states the claim is dropped by its path)."""
+    c = c or DEFAULTS
+    live = [e for e in entries if e.get("filter", True)]
+    if not live or not isinstance(obj, dict) or obj.get("trigger") == "contested_fact":
+        return 0
+    n = 0
+    for k in ("items", "facts"):
+        v = obj.get(k)
+        if isinstance(v, list):
+            keep = [x for x in v if not restates_any(_item_text(x), live, c)]
+            n += len(v) - len(keep)
+            if len(keep) != len(v):
+                obj[k] = keep
+    for k in ("phrase", "detail", "details", "say", "short"):
+        v = obj.get(k)
+        if isinstance(v, str) and v.strip():
+            new, cut = _cut(v, live, c)
+            if cut:
+                n += cut
+                if new:
+                    obj[k] = new
+                else:
+                    obj.pop(k, None)
+    return n
+
+
+def empty(obj: dict) -> bool:
+    """Nothing of its own left to show beside the gist: no phrase, no detail, no items."""
+    return not any(obj.get(k) for k in ("phrase", "detail", "details", "items", "facts", "say", "short"))
+
+
+def drop_snippets(snips: List[dict], entries: List[dict]) -> List[dict]:
+    """The search passages without the ones that are a contested Sheet fact itself (its exact text)."""
+    facts = [" ".join(e["fact"].lower().split()) for e in entries if e.get("filter", True) and len(e.get("fact") or "") >= 12]
+    if not facts:
+        return snips
+    return [s for s in snips if not any(f in " ".join(str(s.get("text") or "").lower().split()) for f in facts)]
+
+
+def state_rows(entries: List[dict]) -> List[dict]:
+    """What a tip request is told (STATE.contested): the claim, who contradicted it and what they said."""
+    return [{k: v for k, v in (("claim", e.get("what") or e.get("fact")), ("who", e.get("who")), ("said", e.get("said")))
+             if v} for e in entries if e.get("filter", True)][-6:]
+
+
+STATE_RULE = ("\nSTATE.contested are prepared facts someone on this call contradicted: never state one as true or build "
+              "a tip, risk or answer on it; when the topic comes back, say the prepared version does not hold.")
+
+
+def card(e: dict, uid: str, t: str, uk: bool, pm_vs_search: bool = False) -> dict:
+    """The one tip shown at once for a contested fact (an ordinary tip of the window, orange, never red)."""
+    what = e.get("what") or e.get("fact") or ""
+    if pm_vs_search:
+        head = "⚠️ Пошук знайшов інше: " if uk else "⚠️ The search found otherwise: "
+    else:
+        head = "⚠️ Підготовлене вже не тримається: " if uk else "⚠️ The prepared answer no longer holds: "
+    out = {"schema_version": 1, "engine": "app", "kind": "tip", "level": "orange", "trigger": "contested_fact",
+           "uid": uid, "t": t, "at": t, "src": e.get("t") or t, "gist": (head + what)[:200], "topic": what[:80],
+           # all a later part needs to rebuild the same entry (Engine.seed_from_tips)
+           "contested": {"id": e.get("id", ""), "what": e.get("what", ""), "fact": e.get("fact", ""),
+                         "who": e.get("who", ""), "t": e.get("t", ""), "said": e.get("said", ""), "say": e.get("say", ""),
+                         "filter": bool(e.get("filter", True))}}
+    if e.get("say"):
+        out["phrase"] = e["say"]
+    if e.get("said"):
+        out["items"] = [("{}: {}".format(e["who"], e["said"]) if e.get("who") else e["said"])[:200]]
+    if e.get("who"):
+        out["who"] = e["who"]
+    return out
+
+
+def found_block(answers: List[dict], pm_lines: Dict[int, List[str]]) -> str:
+    """FOUND BY THE PROJECT SEARCH ON THIS CALL: A<n> | found at | what it says, and the PM's lines just before it."""
+    rows = []
+    for i, a in answers:
+        rows.append("A{} | {} | {}".format(i, a.get("at") or a.get("t") or "", " ".join(str(a.get("gist") or "").split())[:200]))
+        for ln in pm_lines.get(i) or []:
+            rows.append("    the PM said before it: " + ln[:240])
+    return "\n".join(rows)

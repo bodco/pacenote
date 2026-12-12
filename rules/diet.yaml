@@ -190,6 +190,31 @@ brief_guard:
   own_work: ['texts?', 'reminders?', 'drafts?', 'messages?', 'e-?mails?', 'mails?', 'letters?', 'notes?', 'recaps?',
              'summary', 'summaries', 'follow', 'followup', 'templates?', 'agenda', 'slides', 'deck', 'текст\w*',
              'нагадуван\w*', 'лист\w*', 'чернетк\w*', 'повідомлен\w*', 'підсум\w*', 'шаблон\w*']
+# PB-251 (call review 11.12: "fixed Dec 5" in tips after the client said "today in live it is the same"). The call
+# picture sees the Meeting Sheet's facts and the project search's answers of this call and returns "contested" when a
+# participant contradicts one, or when the PM says the opposite of what the search found. Each contested fact gets one
+# orange tip at once (trigger contested_fact: "The prepared answer no longer holds: ..." with an honest phrase; a
+# PM-vs-search one: "The search found otherwise: ..."), once a call, part 2 included. From then on every tip request
+# is told (STATE.contested), and the items and sentences of tips, answers, cards and risks that still state it are
+# taken out in code (a date of the claim and a shared word, or most of its words); a card whose gist states it is not
+# shown (timing outcome contested_fact). A sentence saying the claim does not hold is kept. A PM-vs-search contest
+# keeps nothing out: the search found the likely truth. Text matching only, no extra model call.
+contested:
+  enabled: true
+  facts_chars: 6000             # the Sheet facts the call picture sees, at most (08.12: 34 facts, 5.1k)
+  found_max: 6                  # the newest search answers of this call it sees
+  found_pm_window_s: 180        # with the PM's lines of the 3 minutes before each answer
+  found_pm_lines: 4
+  share_min: 0.6                # a sentence without the claim's date states it with 60% of the claim's words
+  words_min: 2
+  model_rule: >-
+    contested = a participant says something that contradicts one PREPARED FACT (a Sheet fact or a prepared answer:
+    "today in live it is the same" against "fixed on Dec 5"), or the PM says the opposite of what the project search
+    FOUND on this call ("the templates are hardcoded" against "editable in the Admin Panel"). id = the fact's id (A<n>
+    for a found answer), who = the speaker, t = the time of the line, what = the claim that no longer holds (max 12
+    words, in {lang}), said = what was said against it (max 12 words), say = one honest sentence the PM can say now
+    (in the call's language; for a PM-vs-search contest, the correction). Only a real contradiction, never a related
+    topic, a question or a refinement; a fact already contested stays as it is.
 long_kinds: [speech, agenda, sos, catch_up, your_turn]   # may exceed the length limits
 forbidden:
   - long_dash                 # never the em dash
