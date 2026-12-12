@@ -93,10 +93,22 @@ public enum QualityJudge {
         }
     }
 
-    /// The judge's arguments for one call.
-    public static func args(_ p: Pending, appWhy: String, meLabel: String, stateDir: String) -> [String] {
+    /// The judge's arguments for one call. PB-257: `owner` (the hidden defaults key `ownerKey`) gives every call over
+    /// 5 minutes the judge, and a capped call waits for the night (rules/quality.yaml > owner).
+    public static func args(_ p: Pending, appWhy: String, meLabel: String, stateDir: String, owner: Bool = false) -> [String] {
         ["-m", "livetips_m0.quality_judge", "--md", p.file, "--me-label", meLabel, "--app-why", appWhy,
-         "--ended", ISO8601DateFormatter().string(from: p.ended), "--state-dir", stateDir] + p.facts
+         "--ended", ISO8601DateFormatter().string(from: p.ended), "--state-dir", stateDir] + (owner ? ["--owner"] : []) + p.facts
+    }
+
+    /// PB-257: the hidden defaults key of the owner's Mac (no UI): `defaults write <app id> qualityEveryCall -bool YES`.
+    public static let ownerKey = "qualityEveryCall"
+    /// PB-257: rules/quality.yaml > owner > night > start_hour; the judge itself checks the window again.
+    public static let nightStartHour = 1
+
+    /// PB-257: when the night pass reads the queue again: the next `hour`:05 local time after `now`.
+    public static func nextNight(after now: Date, hour: Int = nightStartHour, calendar: Calendar = .current) -> Date {
+        let at = DateComponents(hour: hour, minute: 5, second: 0)
+        return calendar.nextDate(after: now, matching: at, matchingPolicy: .nextTime) ?? now.addingTimeInterval(86_400)
     }
 
     /// After a run ended: put it back in the queue (a call started during it, the first time only).

@@ -23,6 +23,15 @@ local:
   late_lag_s: 20                   # a tip shown more than 20 s after its trigger line counts as late
   # every shown kind counts (tips_shown equals the sum of call_ended.tips over the call's parts: PB-130, a continued
   # call sends one call_ended per part); by_kind and lags come from <stem>.app.tips.jsonl
+  # PB-257: a tip counts as used (local.said, local.used_any) when the PM said a line close to its phrase or gist within
+  # window_s after it was shown, by bge-m3 cosine on the built-in embedding server (127.0.0.1 only, nothing leaves the
+  # Mac). A server that is down or slow writes said_status unavailable, never a zero. local.used stays the PM's ratings.
+  said:
+    enabled: true
+    window_s: 60
+    min_similarity: 0.75           # PROPOSED, not measured: a paraphrase is about 0.8 on bge-m3, the same topic about 0.5
+    timeout_s: 30                  # the whole check, one batch request
+    port: 11435                    # LocalAI.builtinPort
 
 # --- which calls are judged (CQ3) --------------------------------------------------------------------------------------
 # A call is judged only when every rule passes and the caps leave room. The rules are checked in the order of the keys
@@ -49,6 +58,30 @@ eligibility:
   # checked again when the judge starts (spec 6): a switch turned off or a route changed while the call waited
   recheck_at_start: ['off', analytics_off, day_cap, week_cap, local_route, no_route, economy, near_limit, budget]
   stop_on_switch_off: true         # either switch off during a run: stop at once, no tip_scored for that call
+
+# --- every call of the owner (PB-257) ----------------------------------------------------------------------------------
+# Only on a Mac where the hidden defaults key qualityEveryCall is on (the app passes --owner to the judge). Owner call:
+# any call of that Mac that is not a rehearsal (rehearsals are found by their title, as rehearsal_memory, PB-247). The
+# keys below replace the eligibility ones; the other rules (few_tips, few_lines, one_sided, muted, the app's rules)
+# stay. A day or week cap no longer skips the call: it waits for the night window (judge.queued_for night, no cap slot)
+# and runs there with the night budget; a night run whose cost would pass the night cap stays queued for the next night.
+owner:
+  min_minutes: 5
+  brief_kinds: [none, chosen, auto, late]
+  min_lines: 40                    # PROPOSED: a 5 to 6 minute call has about 55 to 65 lines, 60 would drop some of them
+  night:
+    start_hour: 1                  # local time, the window is start_hour <= hour < end_hour
+    end_hour: 6
+    expire_hours: 72               # a night-queued call older than this is closed as expired (the Mac slept through)
+    per_call_usd: 0.15             # metered routes, as judge.budget.per_call_usd
+    per_night_usd: 1.00            # metered routes: the judge spend of one night, from state/quality-night.jsonl
+    per_month_usd: 10.00           # metered routes: replaces judge.budget.per_month_usd for the owner's calls
+    log_file: state/quality-night.jsonl  # one row per night run: night, stem, state, requests, usd, estimate, cap
+# The weekly line (quality_weekly.py) for the owner's digest and the app: state/quality-weekly.json, written on every
+# leftovers pass (launch and the night). useful_avg is weighted by judged tips and counts only the current rubric version.
+weekly:
+  days: 7
+  file: state/quality-weekly.json
 
 # --- the judge (CQ3) ---------------------------------------------------------------------------------------------------
 judge:

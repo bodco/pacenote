@@ -23,6 +23,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   instead of "Speaker 4" on cards (PB-248).
 
 - **One window is picked by pointing at it.** Choosing One window opens the macOS window picker: hover a window, click it, and exactly that window is recorded (not another window of the same app); Cancel changes nothing. The list stays for VoiceOver, Option on Change, Choose from a list in the recording menu, and when the system picker fails (PB-186).
+- **Tip quality is measured on every call of the owner's Mac.** With the hidden `qualityEveryCall` switch on, every
+  call of 5 minutes or more gets the judge, and a call over the day or week cap is judged that night (01:00 to 06:00,
+  with its own cost cap and log) instead of skipped. On every Mac a rehearsal never takes the real call's slot, a tip
+  counts as used when the PM said something close to it within 60 s (checked on this Mac only), and a weekly summary
+  per call type is written to `state/quality-weekly.json` (PB-257).
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).
