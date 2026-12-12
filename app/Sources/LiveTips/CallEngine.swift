@@ -7,6 +7,7 @@ import PacenoteCallsCore
 /// M1-M2 core is Python (see SPEC 2.0); the protocol is the call files and app_root/control|state.
 final class CallEngine {
     static let shared = CallEngine()
+    init() { workspaceAppStart() }         // PB-122 app-T3: the app-start wipe (spec 4.2 item 5), off the main thread
     var recorder: Process?
     var sidecar: Process?
     /// PB-190: the error code (Analytics.errorCode) of the last 2 KB of one of the app's logs; never the text.
@@ -356,6 +357,7 @@ final class CallEngine {
         let project: Project?
         let tipFrequency: String
         let sheet: String            // PB-89: the Meeting Sheet mode of the chosen preparation (call_started.sheet)
+        var projectDir: String? = nil   // PB-122 app-T3: the recorder's project directory (the workspace in M2 and M3)
     }
     enum StartPrep { case ready(StartFiles), refused(String) }
 
@@ -389,6 +391,10 @@ final class CallEngine {
         try? FileManager.default.removeItem(atPath: (root as NSString).appendingPathComponent("state/status.json"))
         let tipFrequency = TipFrequency.clean(c.tipFrequency)     // PB-121: read once per call
         var req = resume?.startRequest() ?? request       // PB-130 (AC17): the stored part 1 request plus resume_file
+        req = WorkspaceService.startRequest(req, project: project, flagOn: SX3Flag.on(c), support: AppPaths.support.path)   // PB-122 app-T3: M2 and M3 record into the workspace
+        if WorkspaceService.applies(project, flagOn: SX3Flag.on(c)), let d = req["project_dir"] as? String {
+            try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
+        }
         req["prompter"] = false            // Live Tips shows its own window
         req["stem_suffix"] = ".app"        // own files (<stem>.app.*): the skill can record the same call
         if tipFrequency == "off" { req["tip_frequency"] = "off" }   // PB-121: the call starts with the Tips switch off
@@ -414,7 +420,8 @@ final class CallEngine {
         // PB-52 G2 (S5): call-active.json, no indexing request while it exists. Written here, before the recorder runs,
         // so the end of the call (which removes it on the main thread) always comes after it
         EvidenceService.callStarted()
-        return .ready(StartFiles(process: p, project: project, tipFrequency: tipFrequency, sheet: CallBriefSignal.sheet(request)))
+        return .ready(StartFiles(process: p, project: project, tipFrequency: tipFrequency, sheet: CallBriefSignal.sheet(request),
+                                 projectDir: req["project_dir"] as? String))
     }
 
     /// PB-164 (fix round 8): the start's last step on the main thread: the engine's state, the recorder's run and the
@@ -443,7 +450,7 @@ final class CallEngine {
             AnalyticsTracker.onMain { AnalyticsTracker.shared.callStarted(request: request, tipsRoute: tipsRoute, from: from, sheet: sheet) }     // 0.19.0 (S4): v2 call_started
         }
         sidecarRestarts = 0
-        projectRoot = resume?.projectRoot ?? (request["project_dir"] as? String) ?? ""
+        projectRoot = resume?.projectRoot ?? files.projectDir ?? (request["project_dir"] as? String) ?? ""   // PB-122 app-T3: the recorder's folder
         projectConfig = resume?.projectConfig ?? (request["project_config"] as? String) ?? ""
         // 0.8.8 (rules/decisions.yaml > snapshot): refresh the active decisions; the engine reads the file, never Notion
         let project = files.project
@@ -542,6 +549,7 @@ final class CallEngine {
             if !p.sidecarStarted, let file = st.file, ["recording", "loading_model", "standby"].contains(st.state),
                p.resume == nil || p.accepted != nil {
                 p.sidecarStarted = true
+                self.workspaceRegister(file: file)      // PB-122 app-T3: the call's first files are pending from the start
                 if let r = p.resume, let n = p.accepted {
                     // PB-130 (R4): the first engine of a continued part reads the earlier parts as context only
                     self.onReady?(st)
@@ -590,6 +598,7 @@ final class CallEngine {
                                    priorSeconds: p.resume?.recordedSeconds)
             }
             CallRecorder.shared.callEnded()       // 0.9.5: the recording ends with the call (and goes to Drive if set)
+            if !refused, let f = st.file ?? self.lastFile { self.workspaceAfterCall(file: f) }   // PB-122 app-T3: pending, wiped only when confirmed
             // The tips engine ends by itself a few seconds after the recorder and writes the call summary
             // card; it is stopped only if it hangs (P2 26.10).
             let sc = self.sidecar
@@ -1327,6 +1336,7 @@ final class CallEngine {
             notionResult = L("notion.writing")
             p.terminationHandler = { [weak self] proc in
                 Self.notionWrites.remove(file)
+                self?.workspaceRegister(file: file)      // PB-122 app-T3: the notes the run wrote are pending too
                 let data = out.fileHandleForReading.readDataToEndOfFile()
                 log?.write(data)
                 let line = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map(String.init) ?? ""
@@ -1870,6 +1880,60 @@ extension FileHandle {
         let h = FileHandle(forWritingAtPath: path)
         _ = try? h?.seekToEnd()
         return h
+    }
+}
+
+/// PB-122 (SX3) app-T3: the workspace hooks of a call (spec 4.2, 4.3). Each one is a short run of the Python core off the
+/// main thread; none waits on the server, and none runs for an M1 project or with the flag `sx3` off (the call's file is
+/// then not inside the workspace, or the workspace does not exist).
+extension CallEngine {
+    static let workspaceQueue = DispatchQueue(label: "pacenote.sx3.workspace", qos: .utility)
+    /// What waits for the server and the banner it gives (spec 4.3); the view that shows it reads this.
+    static var workspaceWaiting = WorkspaceService.Waiting()
+
+    private func workspaceBridge(_ c: AppConfig) -> WorkspaceService.Bridge {
+        WorkspaceService.Bridge(python: c.engine.sidecarPython, coreDir: c.engine.sidecarDir)
+    }
+
+    private func workspaceNote(_ what: String, _ r: WorkspaceService.Report) {
+        if let e = r.error { AppLog.app("workspace: \(what) failed (\(e)), nothing wiped") }
+        else if !r.wiped.isEmpty || !r.blocked.isEmpty || !r.added.isEmpty {
+            AppLog.app("workspace: \(what) added=\(r.added.count) wiped=\(r.wiped.count) kept=\(r.blocked.count)")
+        }
+        let w = WorkspaceService.waiting(r.entries)
+        if r.error == nil { DispatchQueue.main.async { CallEngine.workspaceWaiting = w } }
+    }
+
+    func workspaceRegister(file: String) {
+        let c = config
+        guard SX3Flag.on(c) else { return }
+        let root = WorkspaceService.root(support: AppPaths.support.path)
+        guard let call = WorkspaceService.callKey(transcript: file, root: root) else { return }
+        let bridge = workspaceBridge(c)
+        Self.workspaceQueue.async {
+            self.workspaceNote("register", WorkspaceService.register(files: WorkspaceService.callFiles(transcript: file), call: call, root: root, bridge: bridge))
+        }
+    }
+
+    func workspaceAfterCall(file: String) {
+        let c = config
+        guard SX3Flag.on(c) else { return }
+        let root = WorkspaceService.root(support: AppPaths.support.path)
+        guard WorkspaceService.callKey(transcript: file, root: root) != nil else { return }
+        let bridge = workspaceBridge(c)
+        Self.workspaceQueue.async {
+            guard let r = WorkspaceService.afterCall(transcript: file, root: root, bridge: bridge) else { return }
+            self.workspaceNote("after call register", r.registered)
+            self.workspaceNote("after call wipe", r.wipe)
+        }
+    }
+
+    func workspaceAppStart() {
+        let c = rawConfig
+        guard SX3Flag.on(c) else { return }
+        let root = WorkspaceService.root(support: AppPaths.support.path)
+        let bridge = workspaceBridge(c)
+        Self.workspaceQueue.async { self.workspaceNote("app start", WorkspaceService.appStart(root: root, bridge: bridge)) }
     }
 }
 
