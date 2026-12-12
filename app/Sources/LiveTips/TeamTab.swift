@@ -420,7 +420,21 @@ struct TeamView: View {
 
     func open(_ i: TeamCalls.Item, section: String, from: String) {
         AnalyticsTracker.shared.action("open_team_call", scr: from, o: store.orgID)
+        RemoteOpen.remember(call: i.id, project: i.projectID)      // PB-122 app-T16: the page lists the call's files by project
         nav.open(.teamCall(store.orgID, i.id, section))
+    }
+}
+
+extension RemoteOpen {
+    /// PB-122 app-T16: the app's side of an open (the workspace, the core's Python, the API). nil while the flag sx3 is off.
+    @MainActor static func appEnv() -> Env? {
+        let c = AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config)
+        guard SX3Flag.on(c) else { return nil }
+        return Env(root: WorkspaceService.root(support: AppPaths.support.path),
+                   runner: Runner(python: c.engine.sidecarPython, coreDir: c.engine.sidecarDir),
+                   api: PacenoteAccount.shared.base.absoluteString,
+                   get: { path in try? await PacenoteAccount.shared.api("GET", path) },
+                   token: { try? await PacenoteAccount.shared.accessToken() })
     }
 }
 
@@ -657,6 +671,12 @@ struct TeamCallPage: View {
     @State private var analysisDone = false
     @State private var analysisProblem: String?
     @ObservedObject private var sm = SalesMethods.shared
+    // PB-122 app-T16: the call's files on the server, downloaded only when opened and wiped when the page closes
+    @State private var remoteSession = RemoteOpen.newSession()
+    @State private var remotePicks: [RemoteOpen.Pick] = []
+    @State private var remoteFiles: [String: String] = [:]
+    @State private var remoteNote: String?
+    @State private var remoteDown = false
 
     /// PB-15 A17: the level the Team tab shows call analysis at here (nil: none).
     private var level: CallAnalysisTeamType.Policy? { TeamStore.analysisLevel(orgID) }
@@ -697,9 +717,49 @@ struct TeamCallPage: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(PN.C.bg)
-        .task { await load() }
+        .task { await load(); await remoteList() }
+        .onDisappear { remoteClose() }
         .onChange(of: section) { _, s in if s == "analysis" { Task { await loadAnalysis() } } }
         .trackScreen("team_call_page", sub: section, o: orgID)
+    }
+
+    /// PB-122 app-T16: list the call's files (metadata only, no "who viewed" row); with the server down say so.
+    private func remoteList() async {
+        guard let env = RemoteOpen.appEnv(), let project = RemoteOpen.project(ofCall: callID) else { return }
+        let target = RemoteOpen.Target.colleague(projectID: project, callID: callID)
+        remoteSession = RemoteOpen.newSession()          // a page shown again starts a new session (the old one was closed)
+        remoteDown = false; remoteNote = nil
+        RemoteOpen.activate(remoteSession)
+        switch await RemoteOpen.list(target, env: env) {
+        case .items(let items): remotePicks = RemoteOpen.picks(items, target: target)
+        case .offline: remoteDown = true; remoteNote = L("storage.serverDown"); RemoteOpen.serverDown(session: remoteSession, env: env)
+        case .refused: remotePicks = []
+        }
+    }
+
+    /// Opening one file downloads it into the workspace (purpose open: the owner sees it in "Who viewed my calls").
+    private func remoteOpen(_ pick: RemoteOpen.Pick) {
+        if let f = remoteFiles[pick.id] { NSWorkspace.shared.open(URL(fileURLWithPath: f)); return }
+        guard let env = RemoteOpen.appEnv(), let project = RemoteOpen.project(ofCall: callID) else { return }
+        let session = remoteSession
+        Task {
+            let out = await RemoteOpen.open(session: session, target: .colleague(projectID: project, callID: callID), picks: [pick], env: env)
+            switch out {
+            case .opened(let o):
+                remoteFiles.merge(o.files) { _, b in b }
+                remoteNote = o.failed.isEmpty ? nil : L("team.err.server", ["text": o.failed.values.sorted().joined(separator: ", ")])
+                if let f = o.files[pick.id] { NSWorkspace.shared.open(URL(fileURLWithPath: f)) }
+            case .serverDown: remoteFiles = [:]; remoteDown = true; remoteNote = L("storage.serverDown")
+            case .refused(let r), .failed(let r): remoteNote = L("team.err.server", ["text": r])
+            case .nothing: break
+            }
+        }
+    }
+
+    private func remoteClose() {
+        guard let env = RemoteOpen.appEnv() else { return }
+        RemoteOpen.close(session: remoteSession, env: env)
+        remoteFiles = [:]
     }
 
     private func load() async {
@@ -768,6 +828,12 @@ struct TeamCallPage: View {
             if d.recording != nil || d.transcript != nil {
                 Text(L("team.drive.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
+            if !remotePicks.isEmpty && !remoteDown {      // PB-122 app-T16: server down shows no file at all
+                HStack(spacing: 8) {
+                    ForEach(remotePicks) { pick in Button(pick.item.name) { remoteOpen(pick) }.buttonStyle(.pnSecondary) }
+                }
+            }
+            if let n = remoteNote { Text(n).font(PN.Font.caption).foregroundStyle(PN.C.danger) }
         }
     }
 

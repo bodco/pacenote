@@ -15,6 +15,7 @@ public struct SecretStore {
         case seriesSalt = "series_salt"             // 0.20.0 (B9): the salt of the series key sent with a call (TeamCalls)
         case notionOAuth = "notion_oauth"           // INT S2: the Notion OAuth pair and workspace (NotionOAuthRecord JSON)
         case signInLock = "signin_lock"             // PB-12: "1" asks Touch ID or the Mac password before the saved session is used; never sent
+        case sx3DedupKey = "sx3_dedup_key"          // PB-122 (SX3): the person's dedup key (32 bytes, base64) for hmac_plain; to the worker over stdin only
     }
 
     public let service: String

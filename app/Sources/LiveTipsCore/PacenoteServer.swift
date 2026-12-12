@@ -535,6 +535,18 @@ public enum PacenoteServer {
     /// After any plan or quota answer the app asks for its entitlements again (contract 2).
     public static func refreshesEntitlements(_ data: Data, status: Int) -> Bool { planProblem(data, status: status) != nil }
 
+    // MARK: PB-122 (SX3) app-T2: the token for the engine worker
+
+    /// Where the SX3 worker gets the server's access token: the app sets it to its account's token source
+    /// (PacenoteAccount.accessToken, which refreshes it); nil until then. The token goes to the worker over stdin only.
+    public static var accessTokenProvider: (() async throws -> String)?
+
+    /// A current access token for the SX3 worker; nil when signed out, unset, or not a Pacenote access token.
+    public static func workerAccessToken() async -> String? {
+        guard let p = accessTokenProvider, let t = try? await p(), t.hasPrefix("pna_"), t.count > 4 else { return nil }
+        return t
+    }
+
     /// What the app does after a failed refresh: 401 means the session ended on the server (signed out elsewhere,
     /// revoked, deleted): forget it here. Anything else (no network, 5xx, 429) keeps it and tries again later.
     public static func refreshEndsSession(status: Int) -> Bool { status == 401 }
