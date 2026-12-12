@@ -77,11 +77,22 @@ public final class ProjectFolderWatcher: @unchecked Sendable {
         guard stream == nil else { return true }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: root, isDirectory: &isDir), isDir.boolValue else { return false }
-        var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
-                                       retain: nil, release: nil, copyDescription: nil)
+        // The stream holds a retained box with a weak reference, not the watcher itself: a callback still in flight
+        // while the watcher is freed finds nil and does nothing, and the watcher's lifetime stays its owner's.
+        let box = WatcherBox(self)
+        var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(box).toOpaque(),
+                                       retain: { info in
+                                           guard let info else { return nil }
+                                           _ = Unmanaged<WatcherBox>.fromOpaque(info).retain()
+                                           return info
+                                       },
+                                       release: { info in
+                                           guard let info else { return }
+                                           Unmanaged<WatcherBox>.fromOpaque(info).release()
+                                       },
+                                       copyDescription: nil)
         let cb: FSEventStreamCallback = { _, info, n, pathsPtr, flagsPtr, _ in
-            guard let info else { return }
-            let me = Unmanaged<ProjectFolderWatcher>.fromOpaque(info).takeUnretainedValue()
+            guard let info, let me = Unmanaged<WatcherBox>.fromOpaque(info).takeUnretainedValue().watcher else { return }
             let arr = unsafeBitCast(pathsPtr, to: NSArray.self) as? [String] ?? []
             let flags = (0..<n).map { flagsPtr[$0] }
             me.received(Array(arr.prefix(n)), flags)
@@ -103,9 +114,15 @@ public final class ProjectFolderWatcher: @unchecked Sendable {
         FSEventStreamStop(s); FSEventStreamInvalidate(s); FSEventStreamRelease(s)
     }
 
-    private func received(_ paths: [String], _ flags: [UInt32]) {
+    fileprivate func received(_ paths: [String], _ flags: [UInt32]) {
         guard running else { return }
         let hits = Self.relevantPaths(paths, flags: flags, root: root)
         if !hits.isEmpty { onChange(hits) }
     }
+}
+
+/// The FSEvents context object: retained by the stream, released by it, and only weakly pointing at the watcher.
+private final class WatcherBox: @unchecked Sendable {
+    weak var watcher: ProjectFolderWatcher?
+    init(_ watcher: ProjectFolderWatcher) { self.watcher = watcher }
 }

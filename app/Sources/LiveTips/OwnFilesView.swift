@@ -114,7 +114,7 @@ struct OwnFilesView: View {
 
 // Appshots (`--render-sheet-shots`, prefix `sx3-own-files`): the copy with nothing to say, a restore notice, the synced
 // folder notice and the removed list (one long path). Demo data only; nothing is read from disk, nothing runs.
-// Drawn once `SheetShots.scenes()` adds `s += sx3OwnFilesScenes()` (that file is outside app-T8's row).
+// Registered in `SheetShots.scenes()`.
 extension SheetShots {
     func sx3OwnFilesScenes() -> [Scene] {
         let folder = "~/Library/Application Support/Pacenote/overwritten/northwind-sales/"

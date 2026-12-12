@@ -392,6 +392,7 @@ final class SheetShots: NSObject, NSApplicationDelegate {
         s += memoryScenes()        // PB-158: Settings > AI > Project memory (SheetShotsMemory.swift)
         s += deleteCallScenes()    // PB-6 T10a: the Delete call window (SheetShotsDelete.swift)
         s += d3Scenes()
+        s += sx3OwnFilesScenes()   // PB-237 (SX3 app-T8): own files list and notices (OwnFilesView.swift)
         return s
     }
 
