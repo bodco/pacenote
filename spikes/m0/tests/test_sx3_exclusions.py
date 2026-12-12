@@ -192,7 +192,7 @@ def test_matches_pattern_answers_for_already_uploaded_paths():
 
 # ------------------------------------------------------------------ cloud folders by path (home given explicitly)
 
-MAC = "/Users/mike"
+MAC = "/Users/you"   # the anonymization lint allows only /Users/you, me, example or Shared
 
 
 @pytest.mark.parametrize("path,provider", [
@@ -220,7 +220,7 @@ def test_cloud_folder_by_path(path, provider):
 
 
 @pytest.mark.parametrize("path", [
-    f"{MAC}/code/acme/project", f"{MAC}/Documents/Work", "/Users/mike/Library/Application Support/Pacenote",
+    f"{MAC}/code/acme/project", f"{MAC}/Documents/Work", f"{MAC}/Library/Application Support/Pacenote",
     "C:\\Users\\Emily\\code\\project", "/home/emily/code/x", f"{MAC}/Dropboxes/Work", f"{MAC}/OneDrivey/Work",
     f"{MAC}/code/Dropbox/Work",                       # a folder named like a provider deeper in the tree is not a mount
 ])
@@ -229,8 +229,8 @@ def test_local_paths_are_not_reported(path):
 
 
 def test_cloud_folder_home_is_inferred_from_the_path_when_not_given():
-    assert X.cloud_folder("/Users/emily/Dropbox/Work") == "dropbox"
-    assert X.cloud_folder("C:/Users/emily/OneDrive/Work") == "onedrive"
+    assert X.cloud_folder("/Users/you/Dropbox/Work") == "dropbox"
+    assert X.cloud_folder("C:/Users/me/OneDrive/Work") == "onedrive"
     assert X.cloud_folder("/home/emily/code") is None
 
 

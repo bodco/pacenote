@@ -8,7 +8,7 @@ import SwiftUI
 // a new exclusion matches files already on the server.
 extension SheetShots {
     func projectStorageScenes() -> [Scene] {
-        let demo = ProjectStoragePageData(slug: "orbit", name: "Orbit", root: "/Users/mike/Projects/Orbit", mode: .serverCopy,
+        let demo = ProjectStoragePageData(slug: "orbit", name: "Orbit", root: "/Users/you/Projects/Orbit", mode: .serverCopy,
                                           exclusions: SyncExclusions.defaults.adding(pattern: "aws-logs/").adding(pattern: "presentments/*.csv"),
                                           count: ExclusionCount(files: 214, bytes: 1_380_000_000),
                                           uploadedMatches: { _, _ in 3 })

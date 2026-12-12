@@ -86,12 +86,12 @@ func sx3CheckT5b() async {
     expect(defaults.adding(pattern: "LOGS/") == defaults && defaults.adding(pattern: "  ") == defaults && defaults.adding(pattern: "# note") == defaults,
            "SX3 T5b: a duplicate, an empty pattern or a comment is not added")
     // the folder picker: a folder inside the project becomes an anchored folder pattern; outside the project it is refused
-    expect(SyncExclusions.folderPattern("/Users/mike/Orbit/aws-logs", root: "/Users/mike/Orbit") == "/aws-logs/"
-           && SyncExclusions.folderPattern("/Users/mike/Orbit/data/raw/", root: "/Users/mike/Orbit/") == "/data/raw/",
+    expect(SyncExclusions.folderPattern("/Users/you/Orbit/aws-logs", root: "/Users/you/Orbit") == "/aws-logs/"
+           && SyncExclusions.folderPattern("/Users/you/Orbit/data/raw/", root: "/Users/you/Orbit/") == "/data/raw/",
            "SX3 T5b: a picked folder is stored relative to the project folder")
-    expect(SyncExclusions.folderPattern("/Users/mike/Other/logs", root: "/Users/mike/Orbit") == nil
-           && SyncExclusions.folderPattern("/Users/mike/Orbit", root: "/Users/mike/Orbit") == nil
-           && SyncExclusions.folderPattern("/Users/mike/Orbit2/x", root: "/Users/mike/Orbit") == nil,
+    expect(SyncExclusions.folderPattern("/Users/you/Other/logs", root: "/Users/you/Orbit") == nil
+           && SyncExclusions.folderPattern("/Users/you/Orbit", root: "/Users/you/Orbit") == nil
+           && SyncExclusions.folderPattern("/Users/you/Orbit2/x", root: "/Users/you/Orbit") == nil,
            "SX3 T5b: the project folder itself or a folder outside it is refused")
 
     // the count line: files and size, or nothing while the engine has not counted
