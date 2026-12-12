@@ -4957,9 +4957,12 @@ address", `references/sweep.md`, `references/presentation.md`).
    of the last 14 days that a quit app left waiting go back to the queue with their real end time
    (`quality_judge --leftover`), where those older than 24 h are skipped as `expired` and a run the quit cut off ends `partial` (with the
    scores so far) or `failed`, never sent.
-   **Every call of the owner's Mac (PB-257).** With the hidden defaults key `qualityEveryCall` on (no switch in the app),
+   **Every call of the owner's Mac (PB-257).** With the hidden defaults key `qualityEveryCall` on (no switch in the app;
+   turn it on with `defaults write io.github.example.livetips qualityEveryCall -bool YES`, the bundle id of
+   `app/variants/pacenote.json`),
    the app passes `--owner` and the rules of `rules/quality.yaml > owner` apply: every call of 5 minutes or more is
-   judged, with or without a brief (few tips, few lines, one-sided and muted calls are still skipped). A rehearsal (its
+   judged, with or without a brief, from 40 transcript lines (few tips, few lines, one-sided and muted calls are still
+   skipped). A rehearsal (its
    title starts or ends with "rehearsal") is never judged and never takes a cap slot, whatever call type the app sent.
    A call over the day or week cap is not skipped: it waits (`queued_for: night`, no cap slot), the app reads the queue
    again at 01:05 and the judge runs it between 01:00 and 06:00 local time, with $0.15 a call, $1.00 a night and $10.00
@@ -4968,7 +4971,8 @@ address", `references/sweep.md`, `references/presentation.md`).
    the cap) and one line to `logs/judge.log`, numbers only. After every call, `livetips_m0.quality --said` asks the
    built-in bge-m3 server on 127.0.0.1 which of the engine's tips the PM said within 60 s (cosine of the tip's phrase or
    gist with each line of the PM at or above `local.said.min_similarity`, a proposed 0.75 not measured yet) and writes
-   `local.said` and `local.used_any` (rated used or said); a server that is down writes `said_status: unavailable`,
+   `local.said` and `local.used_any` (the engine's tips rated used or said, each tip once, never more than
+   `local.tip_cards`); a server that is down writes `said_status: unavailable`,
    never a zero, and `local.used` stays the PM's own ratings. Each leftovers pass (at launch and at night) writes
    `state/quality-weekly.json`: per call type over 7 days the calls, the judged calls, the useful average (weighted by
    judged tips, the current rubric version only), the repeat share and the used share, plus a one-line text for the

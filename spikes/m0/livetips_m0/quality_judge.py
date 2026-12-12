@@ -114,8 +114,8 @@ def night_expired(ended, now: _dt.datetime, night: dict) -> bool:
 
 
 def owner_eligibility(el: dict, owner: dict) -> dict:
-    """The eligibility rules with the owner's minimum minutes and brief kinds (rules/quality.yaml > owner)."""
-    return dict(el, **{k: owner[k] for k in ("min_minutes", "brief_kinds") if k in owner})
+    """The eligibility rules with the owner's minimum minutes, brief kinds and lines (rules/quality.yaml > owner)."""
+    return dict(el, **{k: owner[k] for k in ("min_minutes", "brief_kinds", "min_lines") if k in owner})
 
 
 def night_spent(path: Path, night: str) -> float:
@@ -123,8 +123,9 @@ def night_spent(path: Path, night: str) -> float:
 
 
 def log_night(path: Path, row: dict) -> None:
-    """One row per night run in state/quality-night.jsonl (this Mac only) and one line in logs/judge.log: numbers and
-    codes, never a call title or transcript text."""
+    """One row per night run in state/quality-night.jsonl (this Mac only: night, stem, state, numbers, as
+    state/quality-slots.jsonl) and one line in logs/judge.log with numbers and codes only, no call name or transcript
+    text."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(row) + "\n")

@@ -301,35 +301,64 @@ def _card_key(kind, at) -> tuple:
     return (str(kind or ""), str(at or "")[:8])
 
 
+def rated_tips(recs: List[dict], verdicts: Dict[str, str]) -> set:
+    """PB-257 r1: indexes into tip_cards(recs) of the engine's tips the PM rated used. The window's key is
+    'card|t|gist' (tips.js cardKey): `card` is empty for the engine's tips, `t` is the row the window showed last
+    (the partial gist or the full tip, feed.js put), so a rating is joined to a tip card by any time its uid had, the
+    gist prefix breaking a tie. A rating on another card (an answer to a typed question, a risk) is not a tip card."""
+    cards = tip_cards(recs)
+    times: List[set] = []
+    for c in cards:
+        uid = c.get("uid")
+        rows = [r for r in recs if uid and r.get("uid") == uid] or [c]
+        times.append({str(r.get(k) or "")[:8] for r in rows for k in ("t", "at") if r.get(k)})
+    last: Dict[int, str] = {}                           # the last verdict per tip card wins (gist and full tip: 2 keys)
+    for key, verdict in verdicts.items():               # ratings() keeps the order of the last rating per key
+        parts = key.split("|", 2) + ["", ""]
+        t, gist = parts[1][:8], parts[2].strip()
+        hits = [i for i, ts in enumerate(times) if t and t in ts]
+        if len(hits) > 1 and gist:
+            hits = [i for i in hits if str(cards[i].get("gist") or "").strip()[:len(gist)] == gist] or hits[:1]
+        if hits:
+            last.pop(hits[0], None)
+            last[hits[0]] = verdict
+    return {i for i, v in last.items() if v == "used"}
+
+
 def said(recs: List[dict], lines, embed, cfg: dict) -> dict:
     """PB-257: the engine's own tips (tip_cards) the PM said: a line of the PM within window_s after the card was first
     shown whose bge-m3 cosine with the tip's phrase or gist is at least min_similarity. One batch request to `embed`
     (texts -> vectors, None when the server is down). said_keys: (kind, shown time) of each said card, no text."""
+    status, hits = _said_hits(recs, lines, embed, cfg)
+    cards = tip_cards(recs)
+    keys = [list(_card_key(cards[i].get("kind"), cards[i].get("at"))) for i in hits]
+    return {"said": None if status != "ok" else len(hits), "said_status": status, "said_keys": keys}
+
+
+def _said_hits(recs: List[dict], lines, embed, cfg: dict):
+    """(said_status, indexes into tip_cards(recs) of the said tips): the same identity as rated_tips."""
     from .topic_meaning import _cos                     # PB-139's cosine, the same vectors as the moved-on check
     window = float(cfg.get("window_s", 60))
     first = first_shown(recs)
     pm = [(ln.t_s, ln.text.strip()) for ln in lines if ln.speaker == "me" and ln.text.strip()]
-    pairs = []                                          # (card key, tip texts, PM lines in the window)
-    for c in tip_cards(recs):
+    pairs = []                                          # (tip card index, tip texts, PM lines in the window)
+    for i, c in enumerate(tip_cards(recs)):
         at = _secs(first.get(c.get("uid")) or c.get("at"))
         texts = [t for t in (str(c.get("phrase") or "").strip(), str(c.get("gist") or "").strip()) if t]
         if at is None or not texts:
             continue
         near = [t for s, t in pm if 0 <= (s - at) % DAY <= window]
         if near:
-            pairs.append((_card_key(c.get("kind"), c.get("at")), texts, near))
+            pairs.append((i, texts, near))
     if not pairs:
-        return {"said": 0, "said_status": "ok", "said_keys": []}
+        return "ok", []
     uniq = sorted({t for _, a, b in pairs for t in a + b})
     vecs = embed(uniq)
     if not vecs or len(vecs) != len(uniq):
-        return {"said": None, "said_status": "unavailable", "said_keys": []}
+        return "unavailable", []
     vec = dict(zip(uniq, vecs))
-    keys = []
-    for key, texts, near in pairs:
-        if max(_cos(vec[a], vec[b]) for a in texts for b in near) >= float(cfg.get("min_similarity", 0.75)):
-            keys.append(list(key))
-    return {"said": len(keys), "said_status": "ok", "said_keys": keys}
+    return "ok", [i for i, texts, near in pairs
+                  if max(_cos(vec[a], vec[b]) for a in texts for b in near) >= float(cfg.get("min_similarity", 0.75))]
 
 
 def loopback_embed(cfg: dict):
@@ -398,12 +427,14 @@ def compute(md: Path, tips: Optional[Path] = None, inbox: Optional[Path] = None,
     local.update(asks(recs))
     # PB-257: used_any = the engine's tips the PM rated used or said (local.used stays the ratings alone)
     local["tip_cards"] = len(tips_only)
-    s = {"said": None, "said_status": "not_checked", "said_keys": []}
+    status, hits = "not_checked", []
     if embed is not None and r["said"].get("enabled", True) and md.exists():
-        s = said(recs, load_call(md, me_label), embed, r["said"])
-    rated = {_card_key(*(k.split("|") + ["", ""])[:2]) for k, v in ratings(inbox_rows).items() if v == "used"}
-    local.update(said=s["said"], said_status=s["said_status"], said_keys=s["said_keys"],     # kind and shown time, no text
-                 used_any=len(rated | {tuple(k) for k in s["said_keys"]}))
+        status, hits = _said_hits(recs, load_call(md, me_label), embed, r["said"])
+    # one identity for both sides (the index of the tip card), so a tip rated used and said counts once and a rating
+    # on another card never counts: used_any <= tip_cards (review r1)
+    keys = [list(_card_key(tips_only[i].get("kind"), tips_only[i].get("at"))) for i in hits]
+    local.update(said=len(hits) if status == "ok" else None, said_status=status, said_keys=keys,  # kind and time, no text
+                 used_any=len(rated_tips(recs, ratings(inbox_rows)) | set(hits)))
     return {"call": call_numbers(md, me_label), "local": local}
 
 

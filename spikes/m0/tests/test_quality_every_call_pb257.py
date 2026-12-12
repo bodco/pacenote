@@ -107,6 +107,14 @@ def test_owner_call_of_six_minutes_without_a_brief_is_judged(tmp_path):
     assert qj.run(_a(md2, tmp_path / "u", minutes="6", brief="none"), FakeProvider(_answer), now=DAY)["why"] == "short"
 
 
+def test_owner_short_call_with_about_fifty_lines_is_judged(tmp_path):
+    """Review r1: a 5 to 6 minute call has about 55 to 65 lines; the owner's min_lines lets it through."""
+    md = _call(tmp_path, "2026-12-08-1000-standup.app", n_lines=50)
+    assert qj.run(_a(md, tmp_path, "--owner", minutes="6"), FakeProvider(_answer), now=DAY)["state"] == "done"
+    md2 = _call(tmp_path / "f", "2026-12-08-1100-standup.app", n_lines=30)
+    assert qj.run(_a(md2, tmp_path / "f", "--owner", minutes="6"), FakeProvider(_answer), now=DAY)["why"] == "few_lines"
+
+
 def test_owner_call_under_five_minutes_and_empty_calls_are_still_skipped(tmp_path):
     md = _call(tmp_path, "2026-12-08-1000-standup.app")
     assert qj.run(_a(md, tmp_path, "--owner", minutes="4"), FakeProvider(_answer), now=DAY)["why"] == "short"
@@ -249,6 +257,58 @@ def test_tip_said_by_the_pm_within_60_seconds_counts_as_used(tmp_path):
     loc = q.compute(md, embed=_embed_words)["local"]
     assert loc["said"] == 1 and loc["said_status"] == "ok" and loc["used_any"] == 1 and loc["tip_cards"] == 2
     assert loc["used"] == 0                                  # the PM's own ratings stay their own number
+
+
+def _rate(tmp_path, *values):
+    (tmp_path / "2026-12-08-1000-weekly.app.inbox.jsonl").write_text(
+        "".join(json.dumps({"t": "10:02:00", "kind": "setting", "key": "tip_feedback", "value": v}) + "\n"
+                for v in values), encoding="utf-8")
+
+
+def test_a_tip_rated_used_and_said_counts_once(tmp_path):
+    md, _ = _said_call(tmp_path)
+    _rate(tmp_path, "used||10:00:05|Invoice by Friday")        # the window's key: card is empty for the engine's tips
+    loc = q.compute(md, embed=_embed_words)["local"]
+    assert loc["used"] == 1 and loc["said"] == 1 and loc["used_any"] == 1
+
+
+def test_a_rating_on_a_card_that_is_not_a_tip_card_does_not_count(tmp_path):
+    md, recs = _said_call(tmp_path)
+    recs.append({"engine": "app", "kind": "answer", "uid": "a1", "q": "typed", "at": "10:02:30", "gist": "Answer"})
+    (tmp_path / "2026-12-08-1000-weekly.app.tips.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs),
+                                                                     encoding="utf-8")
+    _rate(tmp_path, "used||10:02:30|Answer", "used|risk|10:02:40|Risk")
+    loc = q.compute(md, embed=_embed_words)["local"]
+    assert loc["used"] == 2 and loc["tip_cards"] == 2 and loc["used_any"] == 1      # only the said tip
+    assert loc["used_any"] <= loc["tip_cards"]
+
+
+def test_a_streamed_tip_rated_on_its_gist_and_said_counts_once(tmp_path):
+    md, recs = _said_call(tmp_path)
+    recs.insert(0, {"engine": "app", "kind": "tip", "uid": "t1", "partial": True, "t": "10:00:03", "at": "10:00:03",
+                    "src": "10:00:00", "gist": "Invoice by Friday"})
+    (tmp_path / "2026-12-08-1000-weekly.app.tips.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs),
+                                                                     encoding="utf-8")
+    _rate(tmp_path, "used||10:00:03|Invoice by Friday")        # rated while the gist was on screen
+    loc = q.compute(md, embed=_embed_words)["local"]
+    assert loc["said"] == 1 and loc["used_any"] == 1
+
+
+def test_the_last_rating_of_a_streamed_tip_wins(tmp_path):
+    md, recs = _said_call(tmp_path)
+    recs.insert(0, {"engine": "app", "kind": "tip", "uid": "t1", "partial": True, "t": "10:00:03", "at": "10:00:03",
+                    "src": "10:00:00", "gist": "Invoice by Friday"})
+    (tmp_path / "2026-12-08-1000-weekly.app.tips.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs),
+                                                                     encoding="utf-8")
+    _rate(tmp_path, "used||10:00:03|Invoice by Friday", "not_useful||10:00:05|Invoice by Friday")
+    assert q.compute(md)["local"]["used_any"] == 0                  # taken back on the full tip, no said check
+
+
+def test_used_any_never_passes_tip_cards(tmp_path):          # so the weekly used_share stays at most 100%
+    md, _ = _said_call(tmp_path)
+    _rate(tmp_path, "used||10:00:05|Invoice by Friday", "used||10:01:10|Emily owns security", "used|risk|10:02:40|R")
+    loc = q.compute(md, embed=_embed_words)["local"]
+    assert loc["used_any"] == 2 and loc["used_any"] <= loc["tip_cards"]
 
 
 def test_said_threshold_and_window_come_from_rules():

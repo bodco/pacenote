@@ -68,6 +68,7 @@ eligibility:
 owner:
   min_minutes: 5
   brief_kinds: [none, chosen, auto, late]
+  min_lines: 40                    # PROPOSED: a 5 to 6 minute call has about 55 to 65 lines, 60 would drop some of them
   night:
     start_hour: 1                  # local time, the window is start_hour <= hour < end_hour
     end_hour: 6
