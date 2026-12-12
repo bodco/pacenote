@@ -288,6 +288,65 @@ final class PrepRunner: ObservableObject {
         var googleDone = false
         var googleRead: [String] = []       // "<link> -> <file>"
         var googleProblems: [String] = []
+        /// PB-122 app-T12: the server step (retrieve and download of the selection) is done or does not apply.
+        var serverDone = false
+    }
+
+    // MARK: PB-122 app-T12 (SX3, spec 5.2, decision 7b): preparation through the server for a project in M2 or M3
+
+    private var serverTask: Task<Void, Never>?
+
+    /// The registry's project for a slug, only when it is kept on the server and the flag `sx3` is on.
+    private enum ServerPrepRoot {
+        static func project(slug: String) -> Project? {
+            let p = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == slug }
+            return WorkspaceService.applies(p, flagOn: SX3Flag.on(AppConfig.load(from: AppPaths.config))) ? p : nil
+        }
+    }
+
+    /// The project of this preparation when it must go through the server first (flag on, M2 or M3, not during a live
+    /// call); nil for everything else, which keeps today's path with no server call.
+    private func serverProject(_ r: Request) -> Project? {
+        guard !r.serverDone else { return nil }
+        let proj = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == r.slug }
+        let on = SX3Flag.on(AppConfig.load(from: AppPaths.config))
+        return ServerPrep.applies(proj, flagOn: on, duringCall: SheetRunner.isLivePrep(r)) ? proj : nil
+    }
+
+    /// Retrieve and download first, then start the same preparation on the workspace. Nothing starts when the server step
+    /// fails: no partial brief, the previous one stays, and the text says the server is needed.
+    private func startServerStep(_ r: Request, project: Project, route forced: String?) -> String? {
+        failure = nil
+        running = true; callID = r.callID; set(0.02, L("prep.st.sources", ["n": "0"]), "")
+        let ev = CalendarService.shared.events.first {
+            abs($0.start.timeIntervalSince(r.date)) < 120 && StartCallModel.slugify($0.title) == StartCallModel.slugify(r.title)
+        }
+        let context = ServerPrep.Context(title: PrepSecurity.oneLine(r.title), date: r.date, series: StartCallModel.slugify(r.title),
+                                         attendees: ev?.attendees ?? [], companies: r.company.isEmpty ? [] : [r.company])
+        let support = AppPaths.support.path
+        let on = SX3Flag.on(AppConfig.load(from: AppPaths.config))
+        serverTask = Task { @MainActor in
+            let out = await ServerPrep.run(project: project, flagOn: on, duringCall: false, context: context,
+                                           call: nil, support: support, backend: ServerPrepBackend.current,
+                                           cancelled: { Task.isCancelled })
+            if Task.isCancelled { return }        // Stop already reported and a new preparation may be running
+            self.serverTask = nil
+            self.running = false
+            var err: String?
+            switch out {
+            case .needsServer: err = L(ServerPrep.needsServerKey)
+            case .notApplicable, .ready:
+                var r2 = r
+                r2.serverDone = true
+                err = self.start(r2, route: forced)
+            }
+            if let err {
+                self.result = err; self.failure = String(err.prefix(160))
+                UpNext.shared.prepFinished(id: r.callID, base: nil, ok: false, stopped: false)
+                UpNext.shared.noteFailReason(id: r.callID, String(err.prefix(160)))
+            }
+        }
+        return nil
     }
 
     /// 0.8.7 (H3, rules/sales.yaml > prep.sections): the sales part of the brief. The web search is the company's
@@ -338,6 +397,7 @@ final class PrepRunner: ObservableObject {
     var startQueued = false
 
     func cancel() {
+        serverTask?.cancel(); serverTask = nil     // PB-122 app-T12: Stop during the server step starts nothing afterwards
         SheetRunner.shared.cancel()            // 0.10.0 (Meeting Sheet, phase 3): a running sheet build stops too
         (process?.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil   // QA: no stage updates after Stop
         process?.terminate()
@@ -356,6 +416,12 @@ final class PrepRunner: ObservableObject {
         // PB-132 fix round 5: every preparation checks the AIs' credit (Get ready, the queue, Freshness, Live prep,
         // the sheet); the 30-minute and no-overlap guards make a repeat free
         AIRoute.checkCredit("preparation")
+        // PB-122 app-T12: a project kept on the server (M2, M3, flag on) is prepared in its workspace folder, also during a
+        // call, so one project has one root; M1 and the flag off keep the project folder
+        var r = r
+        if let wp = ServerPrepRoot.project(slug: r.slug) { r.root = WorkspaceService.projectDir(wp, support: AppPaths.support.path) }
+        // M2 and M3 first ask the server for the selection and download it; M1, the flag off and a live call skip this
+        if forced == nil, let proj = serverProject(r) { return startServerStep(r, project: proj, route: forced) }
         // 0.10.0 (Meeting Sheet, phase 3, PM 12.11): Prepare builds a Meeting Sheet for every call type except
         // Transcript (no old briefs any more; SheetRunner writes the live files from the sheet). The path below stays
         // 0.10.0 (Meeting Sheet, round 2, L5): Prepare again during the call refreshes the call's sheet too (the
