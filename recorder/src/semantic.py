@@ -231,12 +231,14 @@ def wake_builtin(url: str, root: "str | None" = None, wait_s: float = 12.0, spaw
 class SemanticError(Exception):
     """An embedding call failed. `reason` is a short human-readable cause for status.json."""
 
-    def __init__(self, reason: str, status: int | None = None, body: str = "", refused: bool = False):
+    def __init__(self, reason: str, status: int | None = None, body: str = "", refused: bool = False,
+                 timeout: bool = False):
         super().__init__(reason)
         self.reason = reason
         self.status = status
         self.body = body
         self.refused = refused          # nothing listens on the port (0.26.3: the built-in server may be asleep)
+        self.timeout = timeout or "timeout" in reason.lower()   # PB-258: the server is there but slow (busy), not gone
 
 
 # --------------------------------------------------------------------------- math helpers
@@ -362,7 +364,7 @@ class OllamaClient:
         except (TimeoutError, OSError, urllib.error.URLError) as e:
             r = getattr(e, "reason", e)
             if isinstance(r, (TimeoutError,)) or "timed out" in str(r):
-                raise SemanticError(f"Ollama timeout after {timeout:g} s ({path})") from None
+                raise SemanticError(f"Ollama timeout after {timeout:g} s ({path})", timeout=True) from None
             if isinstance(r, ConnectionRefusedError) or "refused" in str(r).lower():
                 if self._builtin():
                     # 0.24.1 (F1): the port of Pacenote's own bge-m3 server, not Ollama; say what is really wrong.
