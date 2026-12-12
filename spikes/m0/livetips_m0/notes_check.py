@@ -7,7 +7,8 @@
 - verify(): every item of ### Decisions and ### Action items of the Meeting notes is looked up in the transcript by the
   quote the model gave for it under ### Evidence (the same request); an item whose quote is not there leaves the lists
   for ### Unclear, a found one takes the time of its transcript line; one without an evidence line leaves for ### Unclear
-  too when the answer has ### Evidence (a cut answer), and is kept only when it has none (an older answer). Items then
+  too, also when the answer has no ### Evidence at all (fix round 5: fail-closed, make_meeting asks once more first).
+  clean() is the same clean-up without the quote check, only for notes already saved. Items then
   lose their duplicates (same owner, similar words and numbers), status statements ("the fix is live"), relative due dates (turned into
   YYYY-MM-DD from the call date, or left out) and owners that are no person ("Speaker 2", or a company the evidence
   marks so): those become "us" or "them". A name heard on the call stays.
@@ -226,13 +227,17 @@ def _same(a: str, b: str, share: float = 0.6) -> bool:
     return similar(a, b, share) and sorted(re.findall(r"\d+", a)) == sorted(re.findall(r"\d+", b))
 
 
+_EV_BOLD = re.compile(r"^\*\*\s*evidence\s*:?\s*\*\*\s*:?$", re.I)
+_EV_HEAD = re.compile(r"^(?:#{2,4}\s*evidence\s*:?|\*\*\s*evidence\s*:?\s*\*\*\s*:?)$", re.I)
+
+
 def take_evidence(section: str) -> Tuple[str, Dict[Tuple[str, int], dict], bool]:
     """(the section without ### Evidence, {(list, n): evidence}, whether the section had the heading)."""
     out, keep, on, seen = {}, [], False, False
     for l in section.split("\n"):
         s = l.strip()
-        if s.startswith("#"):
-            on = s.lower().rstrip(":") == EVIDENCE_HEAD.lower()
+        if s.startswith("#") or _EV_BOLD.match(s):     # fix round 5: "## Evidence", "**Evidence:**" too
+            on = bool(_EV_HEAD.match(s))
             if on:
                 seen = True
                 continue
@@ -329,7 +334,8 @@ TEXT_RELATIVE = re.compile(
     r"(?:цього|наступного) (?:тижня|місяця)|(?:наступн\w*|цей) (?:тиждень|місяць)|на наступному тижні)(?!\w)(?!['’]s)"
     r"|(?:,\s*)?(?<!\w)(?P<p2>" + _PREP + "|" + _START + r")\s+(?:the\s+)?(?:" + _NEXT + r"\s+)?" + _WD + _WD_TAIL +
     r"|(?:,\s*)?(?<!\w)" + _NEXT + r"\s+" + _WD + _WD_TAIL +
-    r"|(?:,\s*)?(?<![\w'’])" + _WD + r"(?!\w)(?!['’]s)(?!\.\w)(?=\s*(?:[,.;)]|$)|\s+" + _DAYPART + r"(?!\w))", re.I)
+    r"|(?:,\s*)?(?<![\w'’])" + _WD + r"(?:\s+(?:next week|наступного тижня))?"     # fix round 5: "Thursday next week"
+    r"(?!\w)(?!['’]s)(?!\.\w)(?=\s*(?:[,.;)]|$)|\s+" + _DAYPART + r"(?!\w))", re.I)
 _START_RX = re.compile(r"^\s*,?\s*" + _START + r"\s", re.I)
 # a day after these words is written in place, never cut out ("and Friday", "move it to Friday", "is Friday")
 _CONJ_RX = re.compile(r"(?<!\w)(?:and|or|to|is|was|than|the|this|і|й|та|або|чи|це)\s*$", re.I)
@@ -485,21 +491,46 @@ def _owner_ok(owner: str, e: dict) -> bool:
     return e.get("person") is not False
 
 
+def lacks_evidence(section: str) -> bool:
+    """Fix round 5: an answer with decisions or action items and no ### Evidence at all (skipped or cut before it):
+    make_meeting asks once more, and verify() keeps none of its items."""
+    from .call_lists import is_nothing
+    _, ev, _ = take_evidence(section)
+    ls = section.split("\n")
+    items = [i for h in ("### Decisions", "### Action items") for i in _item_lines(ls, h)
+             if not is_nothing(re.sub(r"^\s*[-*•]\s+", "", ls[i]))]
+    return bool(items) and not ev
+
+
 def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: List[str] = (),
            sheet: Optional[dict] = None) -> Tuple[str, dict]:
-    """The verification pass over one ## Meeting notes section (see the module text). Returns the section and the
-    counts {decisions, actions, not_found, no_quote, unchecked, duplicates, status, dates, owners} for notes.log
-    (numbers only)."""
-    from .commitments import notes_task, similar
+    """The verification pass over one ## Meeting notes section (see the module text), fail-closed (fix round 5): an
+    item reaches ### Decisions or ### Action items only when its quote is found in the transcript; an item with no
+    evidence line goes to ### Unclear, whether the answer has ### Evidence or not. Then clean() fixes what stays.
+    Returns the section and the counts {decisions, actions, not_found, no_quote, no_evidence, duplicates, status,
+    dates, owners} for notes.log (numbers only)."""
+    return _check(section, transcript, md, lang, aliases, gate=True)
+
+
+def clean(section: str, transcript: str, md=None, lang: str = "en", aliases: List[str] = ()) -> Tuple[str, dict]:
+    """Only the clean-up of verify(), no quote check: duplicates, status lines, relative dates and owners that are no
+    person. For notes that are already saved (their ### Evidence is gone), such as the criterion 6 replay; never the
+    path of a new answer."""
+    return _check(section, transcript, md, lang, aliases, gate=False)
+
+
+def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool) -> Tuple[str, dict]:
+    from .commitments import notes_task
     W = _w(lang)
-    section, ev, has_ev = take_evidence(section)
+    section, ev, _ = take_evidence(section)
+    no_ev = gate and not ev and lacks_evidence(section)
     ls_t = lines(transcript)
     day = call_date(md or "", transcript)
     pm = [a for a in aliases if a.strip()]
     pm_who = {"я", "me", "pm"} | {a.lower() for a in pm}
     ls = section.split("\n")
-    stats = {"decisions": 0, "actions": 0, "not_found": 0, "no_quote": 0, "unchecked": 0, "duplicates": 0, "status": 0,
-             "dates": 0, "owners": 0}
+    stats = {"decisions": 0, "actions": 0, "not_found": 0, "no_quote": 0, "no_evidence": int(no_ev), "duplicates": 0,
+             "status": 0, "dates": 0, "owners": 0}
     unclear: List[str] = []
     drop = set()
     seen_actions: List[Tuple[str, str, Optional[int]]] = []
@@ -525,16 +556,14 @@ def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: Li
                 near = _secs(m2.group(1), m2.group(2), m2.group(3) or "0")
                 if near < ls_t[0]["s"] - 12 * 3600:
                     near += 86400
-            at = find_quote(str(e.get("quote") or ""), ls_t, near) if e else None
-            if not e and has_ev:               # fix round 3: the answer has ### Evidence but no line for this item
-                stats["no_quote"] += 1         # (a cut answer): it is not checked, so it leaves the lists too
+            at = find_quote(str(e.get("quote") or ""), ls_t, near) if e and gate else None
+            if gate and not e:                 # fix round 5: no evidence line, with or without ### Evidence (skipped,
+                stats["no_quote"] += 1         # cut): the item is not checked, so it never stays as if it were
                 drop.add(i)
                 unclear.append(("[" + t + "] " if t else "") + W["no_quote"].format(
                     what=W["decisions" if kind == "decision" else "actions"], text=text))
                 continue
-            if not e:
-                stats["unchecked"] += 1        # no ### Evidence at all (an older answer): kept, not judged
-            elif at is None:
+            if gate and at is None:
                 stats["not_found"] += 1
                 drop.add(i)
                 unclear.append(("[" + t + "] " if t else "") + W["not_found"].format(
@@ -560,7 +589,7 @@ def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: Li
                 continue
             tk = notes_task(text)
             owner, what, due = tk["owner"], tk["what"], tk["due"]
-            if (owner or has_ev) and not _owner_ok(owner, e):   # no **Owner** in an answer without ### Evidence: kept as written
+            if (owner or gate) and not _owner_ok(owner, e):   # clean(): a line with no **Owner** is kept as written
                 side = str(e.get("side") or "").lower()
                 if side not in ("us", "them"):
                     line = ls_t[at] if at is not None else _line_at(ls_t, t)

@@ -208,6 +208,19 @@ without a number on where things stand overall (for example: no blockers, moving
   fact ("the fix is live", "the payments work now") is no action item. Owner: the named person who will do it, else
   "us" or "them" (in {LANG}); never "Speaker 2", never a company or anyone who was not on the call. A day said in
   words ("tomorrow", "Friday", "next week") is written as its date, read with the calendar below.
+### Evidence
+- {"list": "decision", "n": 1, "t": "HH:MM:SS", "quote": ""}
+- {"list": "action", "n": 1, "t": "HH:MM:SS", "quote": "", "side": "", "person": true, "status": false}
+  Right after ### Action items, never left out when there are decisions or action items (the app does not read it as
+  notes; without it no decision or action item is kept). One line per item of ### Decisions (list "decision") and of
+  ### Action items (list "action"), each in its order (n starts again at 1 in each list), each one JSON object on one
+  line; an item without its line is not kept. quote: the exact words of the transcript the item rests on, copied in
+  the transcript's own language, never translated or retold (one line, max 200 characters); t: the time of that
+  transcript line; side (action items only): "us" when the PM's side does it, "them" when the other side does;
+  person: false when the owner you wrote is a company, a team or a product, not a person; status: true when the item
+  is a state or a fact, not a task. The app checks every quote against the transcript: an item that no words of the
+  transcript back is no decision or action item, leave it out. Inside text values use « » for quotes, never a
+  straight double quote.
 ### Open questions
 - [HH:MM:SS] a question or blocker left open (a question to the PM asked while the PM's microphone was muted in
   Pacenote, between a "--- microphone muted HH:MM:SS ---" line and the next "--- microphone on" or "--- microphone muted
@@ -230,15 +243,6 @@ Outcome: one line.
   in what situation it was decided; replaces: the number of the ACTIVE DECISION below that this decision really
   replaces (contradicts or reverses it; not a related topic or a refinement), else 0. Leave the heading out when
   there are no decisions. Inside text values use « » for quotes, never a straight double quote.
-### Evidence
-- {"list": "decision", "n": 1, "t": "HH:MM:SS", "quote": ""}
-- {"list": "action", "n": 1, "t": "HH:MM:SS", "quote": "", "side": "", "person": true, "status": false}
-  One line per item of ### Decisions (list "decision") and of ### Action items (list "action"), each in its order (n
-  starts again at 1 in each list), each one JSON object on one line; an item without its line is not kept. quote: the exact words of the transcript the item rests on, copied, not
-  retold (one line, max 200 characters); t: the time of that transcript line; side (action items only): "us" when
-  the PM's side does it, "them" when the other side does; person: false when the owner you wrote is a company, a
-  team or a product, not a person; status: true when the item is a state or a fact, not a task. The app checks every quote against the transcript: an item that no words of the transcript back is no
-  decision or action item, leave it out. Inside text values use « » for quotes, never a straight double quote.
 {INTERNAL}{CAL}
 Example of one topic:
 #### Pilot readiness [10:06:12]
@@ -431,11 +435,23 @@ def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: s
             .replace("{INTERNAL}", CLIENT_RECAP_SYS if internal else ""))
     if agreements:
         sys_ = sys_.replace(MEETING_TAIL, TERMS_SYS.replace("{CAL}", "(the calendar is above)") + MEETING_TAIL)
-    sec = ask(PA.append(PA.append(sys_, "summary", store), "recap", store),   # PB-8
-              f"Call file: {md.name}.\n\n{register_input(active, area_options(md))}\n\n# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}", 8000)   # PB-256: room for ### Evidence
+    sys_ = PA.append(PA.append(sys_, "summary", store), "recap", store)   # PB-8
+    user = f"Call file: {md.name}.\n\n{register_input(active, area_options(md))}\n\n# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}"
+    sec = ask(sys_, user, 8000)   # PB-256: room for ### Evidence
+    retried = 0
+    if NC.lacks_evidence(sec):   # fix round 5: items but no ### Evidence (skipped or cut): asked once more; the
+        retried = 1              # second answer is taken only when it has evidence lines, else verify keeps none of
+        try:                     # the first one's items (its TL;DR, Recap and Topics stay)
+            again = ask(sys_, user + "\n\nThe previous answer had no ### Evidence: give it right after ### Action items.", 8000)
+        except Exception as e:  # noqa: BLE001
+            print("meeting notes: the second ask failed: " + type(e).__name__, file=sys.stderr)
+            again = ""
+        if NC.take_evidence(again or "")[1]:
+            sec = again
     i = sec.find(MEETING_HEAD)
     sec, stats = checked_meeting(sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec, transcript, md, lang, aliases,
                                  sheet, active, internal)
+    stats["retried"] = retried
     print("notes check: " + " ".join(f"{k}={v}" for k, v in stats.items()), file=sys.stderr)   # numbers only
     sec = with_muted(sec, muted_items(transcript, lang))
     return with_threads(sec, thread_items(md, lang))

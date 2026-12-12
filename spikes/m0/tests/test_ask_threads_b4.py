@@ -113,12 +113,14 @@ def test_make_meeting_adds_the_threads_without_asking_the_model_about_them(tmp_p
 
     def ask(system, user, n):
         seen.append(user)
-        return "## Meeting notes\n### TL;DR\nShort.\n### Action items\n- [10:45] Me: send the scope"
-    sec = callnotes.make_meeting(md, "notes", "[10:40:00] Me (en): hello", "en", ask)
+        return ("## Meeting notes\n### TL;DR\nShort.\n### Action items\n- [10:45] **Me**: send the scope\n### Evidence\n"
+                '- {"list": "action", "n": 1, "t": "10:45:00", "quote": "I will send the scope after the call", "side": "us"}')
+    sec = callnotes.make_meeting(md, "notes", "[10:40:00] Me (en): hello\n[10:45:00] Me (en): I will send the scope after the call",
+                                 "en", ask)
     assert "### Questions during the call" in sec and "Was Stripe in Phase 2?" in sec
     assert "Was Stripe in Phase 2?" not in seen[0], "no tokens spent on the threads"
     acts = callnotes.parse_meeting(callnotes.put_meeting("# N\n", sec))["actions"]
-    assert [a["text"] for a in acts] == ["Me: send the scope"], "On me / action items untouched by threads"
+    assert [a["text"] for a in acts] == ["**Me**: send the scope"], "On me / action items untouched by threads"
 
 
 def test_notion_page_has_the_questions_section():

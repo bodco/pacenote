@@ -37,10 +37,13 @@ check: |
   gives an owner that is no person ("Speaker 2", "Speaker A", "SPEAKER_01", "Unknown speaker", a channel name, empty, or
   marked person false) the side word
   "us"/"them" (ми/вони) from the evidence, else from the speaker of its line. A name heard on the call stays. The
-  Decision register and the Agreement terms follow the checked lists. An item without its own evidence line in an
-  answer that has ### Evidence (a cut answer) goes to ### Unclear too ("No quote from the transcript given"); an
-  evidence line JSON cannot read is read field by field. Only an answer with no ### Evidence at all (an older one)
-  keeps its items unjudged; owners and dates are still fixed. The Meeting notes list every action item (no
+  Decision register and the Agreement terms follow the checked lists. The check is fail-closed (fix round 5): an item
+  without its own evidence line goes to ### Unclear too ("No quote from the transcript given"), whether the answer has
+  ### Evidence or not; an answer with items and no ### Evidence at all is asked once more first, and when the second
+  answer has none either, no item of it stays. ### Evidence comes right after ### Action items (a cut answer keeps it),
+  "## Evidence" or "**Evidence**" is read too, and an evidence line JSON cannot read is read field by field.
+  notes_check.clean() is the same clean-up without the quote check, only for notes already saved (the replay of
+  criterion 6), never for a new answer. The Meeting notes list every action item (no
   cap), since they are the call's only task list. notes.log gets one line of counts ("notes check: ..."), never text.
   In the register (rules/commitments.yaml) "us" is on the PM, and a call window item owned by a speaker label takes
   the name of the notes' similar task instead of becoming a second item.

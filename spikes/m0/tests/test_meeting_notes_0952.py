@@ -79,7 +79,7 @@ def test_make_meeting_one_request():
 
     def ask(system, user, max_tokens):
         calls.append((system, user))
-        return "Here you go.\n" + SECTION
+        return "Here you go.\n" + SECTION + '### Evidence\n- {"list": "decision", "n": 1, "t": "10:00:21", "quote": "done"}\n'
     sec = make_meeting(Path("2026-11-05-1000-orbit.md"), FULL, "[10:00:21] Mike Johnson (en): done", "en", ask, "The PM is Mike.")
     assert len(calls) == 1 and sec.startswith("## Meeting notes") and "English" in calls[0][0] and "The PM is Mike." in calls[0][0]
     assert "# TRANSCRIPT\n[10:00:21]" in calls[0][1]
