@@ -292,7 +292,7 @@ public enum TeamCalls {
 
     /// The body of one project search: the project and the words. No organization, period or person (the server decides access).
     public static func projectSearchBody(project: String, q: String, limit: Int = 50, cursor: String? = nil) -> Data {
-        var o: [String: Any] = ["project_id": project, "query": q.trimmingCharacters(in: .whitespacesAndNewlines),
+        var o: [String: Any] = ["project_id": project, "query": String(q.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500)),   // contract maxLength 500
                                 "limit": min(max(limit, 1), 50)]
         if let cursor { o["cursor"] = cursor }
         return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data("{}".utf8)

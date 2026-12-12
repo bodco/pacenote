@@ -32,6 +32,8 @@ func sx3CheckT11() async {
     let body = (try? JSONSerialization.jsonObject(with: T.projectSearchBody(project: "p-1", q: "  budget Q1 ", limit: 500))) as? [String: Any] ?? [:]
     expect(T.projectSearchPath == "/v1/search" && body["project_id"] as? String == "p-1" && body["query"] as? String == "budget Q1"
            && body["limit"] as? Int == 50 && body["org_id"] == nil && body["cursor"] == nil, "SX3 T11: the request carries the project and the words only")
+    let long = (try? JSONSerialization.jsonObject(with: T.projectSearchBody(project: "p-1", q: String(repeating: "a", count: 900)))) as? [String: Any] ?? [:]
+    expect((long["query"] as? String)?.count == 500, "SX3 T11: the query is cut to the contract limit of 500 characters")
     let answer = #"{"hits":[{"object_id":"o1","call_id":"c1","kind":"transcript","owner":{"user_id":"u-emily","name":"Emily"},"snippet":"the budget","rank":0.9,"said_at":"2026-12-01T10:00:00Z"},{"object_id":"o2","call_id":"c1","kind":"notes","owner":{"user_id":"u-emily","name":"Emily"},"snippet":"budget notes","rank":0.5},{"object_id":"o3","call_id":null,"kind":"project_file","owner":{"user_id":"u-mike","name":"Mike"},"snippet":"file","rank":0.4},{"object_id":"o4","call_id":"c2","kind":"notes","owner":{"user_id":"u-mike","name":"Mike"},"snippet":"plan","rank":0.3}],"next_cursor":"n1","m1_note":true}"#
     let r = T.projectSearch(Data(answer.utf8), projectID: "p-1", projectName: "Orbit")
     expect(r?.m1Note == true && r?.next == "n1", "SX3 T11: m1_note and the cursor are read")
