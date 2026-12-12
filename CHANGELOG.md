@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **A fact card for every agenda point.** The Meeting Sheet now asks, per agenda point, for the options, what exists and what to decide, and the call shows one card with those lines when the point comes up (once; the agenda strip is unchanged).
 - **A prepared fact the client contradicts is no longer repeated.** When someone on the call says the opposite of a Meeting Sheet fact or prepared answer ("today in live it is the same" against "fixed on Dec 5"), one orange tip says at once that the prepared answer no longer holds, with an honest sentence to say, and for the rest of the call (part 2 too) no tip, answer, card or risk states that fact again; an answer you asked for (HELP NOW, a typed question, a folder search) and the "still open" checkpoint card are still shown, without it. When you say the opposite of what the project search just found ("the templates are hardcoded" against "editable in the Admin Panel"), one tip shows it once. Who said it comes from the transcript, and a participant disagreeing with your proposal (scope, plan, estimate) contests nothing. A prepared HELP NOW answer card that states the claim is not shown; the model answers instead (PB-251).
 - **The Meeting Sheet catches up with the day before the call.** In the hour before a prepared call, a call of the same
   project held after the sheet was built (an internal sync, a rehearsal's coach lessons, which change only the speech) is laid into the sheet: changed

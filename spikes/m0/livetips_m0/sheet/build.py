@@ -313,6 +313,10 @@ def digest_text(req: dict) -> str:
 
 # ---------------------------------------------------------------- facts
 
+# PB-258 T3: per agenda point: the options, what exists, what to decide (the fact card of the point)
+AGENDA_FIELDS = ("options", "exists", "decide")
+
+
 def facts_from(answer: dict, blocks: List[dict], source_ids: set, checked_at: str, pass_n: int = 0,
                from_web: bool = False) -> Dict[str, List[dict]]:
     """The model's facts per block type, cleaned: unknown blocks and source ids dropped, a "found" fact without a
@@ -346,7 +350,10 @@ def facts_from(answer: dict, blocks: List[dict], source_ids: set, checked_at: st
             if kw:
                 g["keywords"] = kw[:6]
             v = f.get("value") if isinstance(f.get("value"), dict) else {}
-            v = {k: v[k] for k in ("key", "level", "owner", "due") if v.get(k)}
+            if isinstance(v.get("options"), list):
+                v = dict(v, options="; ".join(str(x).strip() for x in v["options"] if str(x).strip()))     # PB-258 T3
+            v = {k: v[k] if k not in AGENDA_FIELDS else str(v[k]).strip()
+                 for k in ("key", "level", "owner", "due") + AGENDA_FIELDS if v.get(k) and (k not in AGENDA_FIELDS or t == "agenda")}
             if v.get("level") and v["level"] not in ("green", "yellow", "red", "unknown"):
                 v.pop("level")
             if v:

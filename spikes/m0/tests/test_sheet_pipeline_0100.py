@@ -545,3 +545,29 @@ def test_diff_ignores_rewording_and_relabelling():
     assert d["new"] == [] and d["gone"] == [] and d["changed"] == ["d"]
     assert B.similar("Budget is $70k", "The budget is $70k") and not B.similar("Budget is $70k", "Budget is $50k")
     assert "Team size" in PR.previous_labels(old) and PR.previous_labels(None) == ""
+
+
+
+def test_the_agenda_fields_survive_the_build_and_reach_the_prompt(tmp_path):
+    """PB-258 T3: options, what exists and what to decide: asked for in the prompt, kept by the build, one card each."""
+    root, a, b = _project(tmp_path)
+    req = _req(root, a, b)
+    ans = json.loads(json.dumps(ANSWER))
+    ans["blocks"]["agenda"] = [
+        {"label": "Hosting", "text": "Pick the hosting", "source_ids": ["s1"], "keywords": ["hosting"],
+         "value": {"owner": "Mike Carter", "options": ["Cloud", "On premises"], "exists": "One rented server",
+                   "decide": "Which hosting", "junk": "x"}}]
+    seen = {}
+
+    def responder(system, user):
+        seen["system"] = system
+        return json.dumps(ans)
+    res = B.build(req, emit=lambda **k: None, responder=responder)
+    assert "options" in seen["system"] and "what exists" in seen["system"] and "what to decide" in seen["system"]
+    sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
+    assert S.validate(sheet) == []
+    f = next(x for x in sheet["blocks"] if x["type"] == "agenda")["facts"][0]
+    assert f["value"] == {"owner": "Mike Carter", "options": "Cloud; On premises", "exists": "One rented server", "decide": "Which hosting"}
+    cards = json.loads(Path(req["base"] + ".cards.json").read_text(encoding="utf-8"))
+    ag = [c for c in cards if c["id"].startswith("sh-ag-")]
+    assert len(ag) == 1 and ag[0]["items"] == ["Options: Cloud; On premises", "What exists: One rented server", "To decide: Which hosting"]

@@ -68,10 +68,12 @@ def _when(sheet: dict) -> str:
 
 WORDS = {"en": {"conflict": "sources disagree", "stale": "old", "needs_check": "check", "not_found": "Not found",
                 "goal": "Goal", "sources": "Sources", "owner": "owner", "lead": "lead", "none": "Not found yet.", "was": "was",
-                "questions": "Questions to ask", "verbatimFailed": "Not copied", "ask_on_call": "Unknown, ask on the call"},
+                "questions": "Questions to ask", "options": "Options", "exists": "What exists", "decide": "To decide",
+                "verbatimFailed": "Not copied", "ask_on_call": "Unknown, ask on the call"},
          "uk": {"conflict": "джерела розходяться", "stale": "застаріло", "needs_check": "перевірити", "not_found": "Не знайдено",
                 "goal": "Мета", "sources": "Джерела", "owner": "відповідальний", "lead": "веде", "none": "Поки нічого не знайдено.", "was": "було",
-                "questions": "Питання", "verbatimFailed": "Не скопійовано", "ask_on_call": "Невідомо, спитайте на дзвінку"}}
+                "questions": "Питання", "options": "Варіанти", "exists": "Що є", "decide": "Що вирішити",
+                "verbatimFailed": "Не скопійовано", "ask_on_call": "Невідомо, спитайте на дзвінку"}}
 _LANG = ["en"]
 
 
@@ -230,8 +232,33 @@ def _keywords(f: dict) -> List[str]:
     return kw[:6]
 
 
-def cards(sheet: dict) -> List[dict]:
+def agenda_items(f: dict) -> List[str]:
+    """PB-258 T3: the lines of an agenda point's fact card: options, what exists, what to decide (those the sheet has)."""
+    v = f.get("value") or {}
+    return [f"{_w(k)}: {v[k]}" for k in ("options", "exists", "decide") if str(v.get(k) or "").strip()]
+
+
+def agenda_cards(sheet: dict) -> List[dict]:
+    """PB-258 T3: one fact card per agenda point, not for the questions that stand in for a missing agenda block and not
+    for a point without the three fields or without anything to match on (the checklist strip already says it).
+    `sheet_fact` is the point's id: with a sheet the recorder drops this copy and makes its own (transcriber.sheet_cards)."""
     out = []
+    _LANG[0] = "uk" if str(sheet.get("language") or "en").startswith("uk") else "en"
+    for b in sheet.get("blocks") or []:
+        if b.get("type") != "agenda" or agenda_type(sheet) != "agenda" or not b.get("visible", True):
+            continue
+        for f in b.get("facts") or []:
+            trig, items = _keywords(f), agenda_items(f)
+            if not _live(f) or not trig or not items:
+                continue
+            out.append({"id": "sh-ag-" + agenda_id(f), "triggers": trig, "on": "any", "level": "yellow",
+                        "gist": f.get("label") or f["text"][:80], "items": items,
+                        "note": _src_label(sheet, f.get("source_ids") or []), "cooldown_s": 3600, "sheet_fact": f["id"]})
+    return out
+
+
+def cards(sheet: dict) -> List[dict]:
+    out = agenda_cards(sheet)
     for b in sheet.get("blocks") or []:
         lvl = CARD_BLOCKS.get(b["type"])
         if not lvl:
