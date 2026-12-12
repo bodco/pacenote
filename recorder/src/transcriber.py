@@ -42,6 +42,7 @@ import numpy as np
 # Optional semantic layer (Ollama embeddings). Without it everything works on keywords as before.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import call_layout
+import rehearsal_memory
 import translate as TR
 try:
     import semantic as SEM
@@ -2539,6 +2540,8 @@ def tracker_on_me(sheet: dict, live_dir: Path | None = None, limit: int = 5) -> 
                     continue
                 op, cid = e.get("op"), e.get("id")
                 if op == "add" and cid not in items:
+                    if rehearsal_memory.is_rehearsal(_s(e.get("call"))):    # PB-247: not a real promise
+                        continue
                     items[cid] = {"text": _s(e.get("text")), "owner": _s(e.get("owner")) or "me", "open": True}
                 elif cid in items and op in ("done", "drop"):
                     items[cid]["open"] = False

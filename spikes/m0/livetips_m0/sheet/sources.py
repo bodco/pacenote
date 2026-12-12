@@ -815,13 +815,14 @@ def candidates(req: dict, limit: int = 40) -> dict:
 
 def _walk(folders: List[str], skip: set) -> Tuple[List[dict], Dict[str, list]]:
     from .. import prepcontext as PC
+    from .. import rehearsal_memory as RM
     today = _dt.date.today()
     cands, excluded = [], {}
     for d in folders:
         for rootd, dirs, files in os.walk(d):
             keep = []
             for x in sorted(dirs):
-                why = PC._excluded_reason(rootd, x, True)
+                why = PC._excluded_reason(rootd, x, True)     # PB-247: a rehearsal folder too
                 if why or x in ("live", "_notion", "meeting-sheet"):
                     if why:
                         excluded.setdefault(why, []).append(os.path.join(rootd, x) + "/")
@@ -831,6 +832,9 @@ def _walk(folders: List[str], skip: set) -> Tuple[List[dict], Dict[str, list]]:
             for f in sorted(files):
                 p = os.path.join(rootd, f)
                 if p in skip or f.startswith("."):
+                    continue
+                if RM.is_rehearsal(p):        # PB-247: a rehearsal's file is a role play, never a source
+                    excluded.setdefault("rehearsal", []).append(p)
                     continue
                 if PC.GENERATED.search(f) or f.endswith((".sheet.json", ".jsonl", ".log")):
                     excluded.setdefault("generated call file", []).append(p)

@@ -678,8 +678,8 @@ def false_access_claim(text: str) -> bool:
 
 def drop_false_access_claims(blocks: List[dict], srcs: List[dict]) -> int:
     """Drops the model's facts that say files or sources could not be read, when no source of the sheet was denied
-    or unsupported. Facts the person wrote or edited stay. Returns how many were dropped."""
-    if any(s.get("access") in ("denied", "unsupported") for s in srcs or []):
+    or unsupported or still pending. Facts the person wrote or edited stay. Returns how many were dropped."""
+    if any(s.get("access") in ("denied", "unsupported", "pending") for s in srcs or []):
         return 0
     n = 0
     for b in blocks or []:

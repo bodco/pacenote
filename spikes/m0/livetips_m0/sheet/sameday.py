@@ -10,7 +10,9 @@ a role play (PB-247): its notes are never read here; only its coach's lessons (r
 
   python -m livetips_m0.sheet sameday --request <req.json>
     req: {base, now?, route?, model?, live?, force?}; the rest comes from <base>.sheet.request.json.
-    {"done": false, "skipped": why} when nothing is due; {"done": true, "sheet", "version", ...} after an update.
+    {"done": false, "skipped": why} when nothing is due; {"done": true, "sheet", "version", ...} after an update;
+    {"done": false, "error", "cost_usd"} when the answer was cut off or not a patch (nothing written; after MAX_FAILS
+    such answers for the same calls the update stops trying until force).
 
 Idempotent: the app asks every few minutes in the hour before the call; a call already applied is never applied
 again. One model request, capped so its worst case stays under MAX_USD on Sonnet; the cost goes into the result, the
@@ -39,24 +41,16 @@ PRICE_MODEL = "claude-sonnet-5-5"
 CHARS_PER_TOKEN = 2.5           # conservative (Ukrainian text counts more tokens per character)
 SKIP_BLOCKS = ("header", "gaps", "verbatim")
 _CALL = re.compile(r"^(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})-([^.]+?)(?:\.app)?\.md$")
-_REH = ("rehears", "репетиц")
 
 
 def _rm():
-    """PB-247's lessons store, when this build has it (None otherwise: no lessons, rehearsals left out)."""
-    try:
-        from .. import rehearsal_memory as RM
-        return RM
-    except ImportError:
-        return None
+    """PB-247's lessons store (merged into this branch: a missing module is a broken build, never a silent skip)."""
+    from .. import rehearsal_memory as RM
+    return RM
 
 
 def is_rehearsal(path) -> bool:
-    rm = _rm()
-    if rm is not None:
-        return rm.is_rehearsal(path)
-    p = Path(str(path))
-    return any(w in (p.name + " " + p.parent.name).lower() for w in _REH)   # without PB-247: anything named so
+    return _rm().is_rehearsal(path)
 
 
 def wall(s) -> Optional[_dt.datetime]:
@@ -127,15 +121,32 @@ def newer_calls(sheet: dict, live, scope=None) -> List[dict]:
     return out
 
 
-def lessons_for(live, sheet: dict, rehearsals: List[dict], now: _dt.datetime) -> List[dict]:
-    """The coach's lessons of today's rehearsals of this call (PB-247 store), [] without the store."""
+def meeting_titles(r: dict, base: str, sheet: dict) -> List[str]:
+    """The meeting's own names (the sheet's title names the contact): the request's title and the base file's slug
+    (the calendar may spell it differently from the slug); the sheet's title only when neither is known."""
+    out = []
+    t = str(((r or {}).get("meeting") or {}).get("title") or "").strip()
+    if t:
+        out.append(t)
+    m = re.match(r"^prep-\d{4}-\d{2}-\d{2}-\d{4}-(.+)$", Path(str(base or "")).name)
+    if m:
+        out.append(m.group(1).replace("-", " "))
+    return out or [re.sub(r"^Meeting Sheet:\s*", "", sheet.get("title") or "")]
+
+
+def lessons_for(live, sheet: dict, rehearsals: List[dict], now: _dt.datetime, titles: List[str] = ()) -> List[dict]:
+    """The coach's lessons of today's rehearsals of this call (PB-247 store). Only a rehearsal whose title names this
+    call (`titles`: the meeting's names, any of them) counts, never a sibling meeting's."""
     rm = _rm()
-    if rm is None or not rehearsals:
+    if not rehearsals:
+        return []
+    titles = [t for t in titles or () if t] or [re.sub(r"^Meeting Sheet:\s*", "", sheet.get("title") or "")]
+    rehearsals = [c for c in rehearsals if any(rm.same_call(c["title"], t) for t in titles)]
+    if not rehearsals:
         return []
     keys = {c["key"] for c in rehearsals}
-    title = re.sub(r"^Meeting Sheet:\s*", "", sheet.get("title") or "")
     try:
-        got = rm.for_call(str(live), title, now=time.mktime(now.timetuple()),
+        got = rm.for_call(str(live), titles[0], now=time.mktime(now.timetuple()),
                           calls=[Path(c["path"]).name for c in rehearsals])
     except Exception:  # noqa: BLE001  lessons never fail an update
         return []
@@ -216,7 +227,7 @@ def prompt(sheet: dict, calls: List[dict], lessons: List[dict], notes: Dict[str,
         parts.append("## Newer calls of the same project today\n" + "".join(
             UT.fence(f"call {c['key']} | {c['title']} | {c['start']:%H:%M}", notes[c["key"]]) for c in real))
     rm = _rm()
-    if lessons and rm is not None:
+    if lessons:
         parts.append("## " + rm.prompt_block(lessons))
     return "\n\n".join(parts)
 
@@ -326,7 +337,7 @@ def scrub_drops(sheet: dict, phrases: List[str], checked: str) -> tuple:
     """PB-247's dropped phrases out of every fact the person did not write (the speech lives in the facts here).
     Returns (changed ids, gone ids): a fact left with nothing is gone."""
     rm = _rm()
-    if rm is None or not phrases:
+    if not phrases:
         return [], []
     out, gone = [], []
     for b in sheet.get("blocks") or []:
@@ -399,7 +410,52 @@ def mark_updated(sheet: dict, at: _dt.datetime, titles: List[str], src_ids: List
 UPDATED_ID = "f-header-updated"
 
 
-def _ledger(route: str, model: str, tokens: dict, usd: float) -> None:
+ANSWER_KEYS = ("changed", "added", "dropped")
+MAX_FAILS = 2                   # broken answers for one set of calls before the update stops trying (force retries)
+
+
+def answer_of(text: str) -> Optional[dict]:
+    """The model's patch, or None when the answer is not one (prose, or a JSON object cut off by the token limit: then
+    the first object found is a nested fact without the patch's keys). A non-list value of a key counts as empty."""
+    from . import prompt as PR
+    ans = PR.as_json(text, want="changed")
+    if not isinstance(ans, dict) or not any(k in ans for k in ANSWER_KEYS):
+        return None
+    for k in ANSWER_KEYS:
+        if not isinstance(ans.get(k), list):
+            ans[k] = []
+    return ans
+
+
+def _fails_path(base: str) -> Path:
+    return CL.sidecar(base, ".sheet.sameday-fails.json")
+
+
+def _fails(base: str, key: str) -> int:
+    try:
+        d = json.loads(_fails_path(base).read_text(encoding="utf-8"))
+        return int(d.get("n") or 0) if d.get("key") == key else 0
+    except (OSError, ValueError, AttributeError, TypeError):
+        return 0
+
+
+def _note_fail(base: str, key: str) -> None:
+    try:
+        p = _fails_path(base)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"key": key, "n": _fails(base, key) + 1}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _clear_fails(base: str) -> None:
+    try:
+        _fails_path(base).unlink()
+    except OSError:
+        pass
+
+
+def _ledger(route: str, model: str, tokens: dict, usd: float, error: bool = False) -> None:
     """One line in <state>/spend-ledger.jsonl (job sheet-sameday): Settings > Usage counts it. No text."""
     st = os.environ.get("LT_AI_STATE")
     if not st:
@@ -407,7 +463,7 @@ def _ledger(route: str, model: str, tokens: dict, usd: float) -> None:
     try:
         row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "job": "sheet-sameday", "route": route, "model": model,
                "input": int(tokens.get("input") or 0), "output": int(tokens.get("output") or 0), "cache_read": 0,
-               "cache_write": 0, "usd": round(usd, 6), "error": False}
+               "cache_write": 0, "usd": round(usd, 6), "error": bool(error)}
         if os.environ.get("LT_CALL"):
             row["call"] = os.environ["LT_CALL"]
         with open(Path(st).with_name("spend-ledger.jsonl"), "a", encoding="utf-8") as f:
@@ -420,7 +476,6 @@ def run(req: dict, emit=None, responder: Optional[Callable[[str, str], str]] = N
     from . import build as B
     from . import derive as D
     from . import presets as P
-    from . import prompt as PR
     from . import readiness as R
     from . import schema as S
     from . import size as Z
@@ -452,7 +507,7 @@ def run(req: dict, emit=None, responder: Optional[Callable[[str, str], str]] = N
     from .. import client_scope as CS
     r = CS.with_scope(r)                  # PB-70: another client's calls never reach this client's sheet
     calls = newer_calls(sheet, live, r.get("_client_scope"))
-    lessons = lessons_for(live, sheet, [c for c in calls if c["rehearsal"]], now)
+    lessons = lessons_for(live, sheet, [c for c in calls if c["rehearsal"]], now, meeting_titles(r, base, sheet))
     lesson_keys = {str(e.get("call") or "").split(".")[0] for e in lessons}
     calls = [c for c in calls if not c["rehearsal"] or c["key"] in lesson_keys]   # a rehearsal brings its lessons only
     if not calls:
@@ -465,17 +520,37 @@ def run(req: dict, emit=None, responder: Optional[Callable[[str, str], str]] = N
     system = SYSTEM.replace("{LANG}", lang)
     user = fit_budget(sheet, calls, lessons, notes, system)
     calls = [c for c in calls if c["rehearsal"] or c["key"] in notes]
+    # the broken-answer count is per set of calls and per sheet state: a Refresh (new refreshed_at) starts it again
+    fail_key = ",".join(sorted(c["key"] for c in calls)) + "|" + str(sheet.get("refreshed_at") or sheet.get("built_at") or "")
+    if not req.get("force") and _fails(base, fail_key) >= MAX_FAILS:
+        return {"done": False, "skipped": "the model's answer was broken twice for these calls; a Refresh or force retries"}
     emit(progress=0.2, stage="model", calls=len(calls))
     route = r.get("route") or sheet.get("route") or "code"
-    # Claude: Sonnet, whatever model built the sheet (the update is small; the cap is set for Sonnet)
+    # Claude: Sonnet, whatever model built the sheet (the update is small; the cap is set for Sonnet), on the chosen
+    # route and on a Claude route the chain falls back to
     sonnet = {"code": "sonnet", "api": PRICE_MODEL}.get(Z.route_key(route))
     if sonnet:
         r["model"] = req.get("model") or sonnet
+    r["models"] = dict(r.get("models") or {}, code="sonnet", api=PRICE_MODEL)
     asker = B.Asker(route, r, responder)
     try:
-        ans = PR.as_json(asker.ask(system, user, OUT_TOKENS), want="changed") or {}
+        text = asker.ask(system, user, OUT_TOKENS)
     except Exception as e:  # noqa: BLE001
         return {"done": False, "error": str(e)[:300], "code": 5, "route": asker.route}
+    tokens = dict(asker.tokens)
+    usd = float(asker.usd or 0.0)
+    if not usd and (tokens.get("input") or tokens.get("output")):
+        from ..cost import cost_usd           # an account route reports no price: its API equivalent on Sonnet
+        usd = cost_usd(PRICE_MODEL, int(tokens.get("input") or 0), 0, 0, 0, int(tokens.get("output") or 0)) or 0.0
+    if not usd and responder is None:
+        usd = worst_cost(len(system) + len(user))          # nothing reported at all: the cap's estimate, never 0
+    ans = answer_of(text)
+    if ans is None:
+        # a cut-off or non-JSON answer is never an update: nothing is written, the calls stay to be applied
+        _ledger(asker.route, asker.model or "", tokens, usd, error=True)
+        _note_fail(base, fail_key)
+        return {"done": False, "error": "the model's answer was not a sheet update (cut off or not JSON)", "code": 5,
+                "route": asker.route, "cost_usd": round(usd, 4)}
     old = copy.deepcopy(sheet)
     checked = B.now_iso()
     # the newer calls as sources of the sheet
@@ -501,7 +576,7 @@ def run(req: dict, emit=None, responder: Optional[Callable[[str, str], str]] = N
     planned_from = titles.get(str(ans.get("planned_from") or "")) or next((c["title"] for c in calls if not c["rehearsal"]), "")
     minutes = set_planned(sheet, ans.get("planned_minutes"), planned_from, checked) if ans.get("planned_minutes") else None
     rm = _rm()
-    scrubbed, scrub_gone = scrub_drops(sheet, rm.drops(lessons) if rm is not None else [], checked)
+    scrubbed, scrub_gone = scrub_drops(sheet, rm.drops(lessons), checked)
     for fid in scrubbed:
         if fid not in d["changed"] and fid not in d["new"]:
             d["changed"].append(fid)
@@ -512,13 +587,6 @@ def run(req: dict, emit=None, responder: Optional[Callable[[str, str], str]] = N
         d["gone"].append(fid)
     n_false = B.drop_false_access_claims(sheet.get("blocks") or [], sheet.get("sources") or [])
     mark_updated(sheet, now, [c["title"] for c in calls], list(src_of.values()), checked)
-    tokens = dict(asker.tokens)
-    usd = float(asker.usd or 0.0)
-    if not usd and (tokens.get("input") or tokens.get("output")):
-        from ..cost import cost_usd           # an account route reports no price: its API equivalent on Sonnet
-        usd = cost_usd(PRICE_MODEL, int(tokens.get("input") or 0), 0, 0, 0, int(tokens.get("output") or 0)) or 0.0
-    if not usd and responder is None:
-        usd = worst_cost(len(system) + len(user))          # nothing reported at all: the cap's estimate, never 0
     sheet["refreshed_at"] = checked
     sheet["same_day"] = {"at": checked, "calls": [{"key": c["key"], "title": c["title"], "rehearsal": c["rehearsal"]}
                                                  for c in calls] + list((old.get("same_day") or {}).get("calls") or []),
@@ -535,7 +603,10 @@ def run(req: dict, emit=None, responder: Optional[Callable[[str, str], str]] = N
     R.apply(sheet, rules, now.date().isoformat(), r.get("settings") or {}, r.get("app_root"))
     errs = S.validate(sheet, P.method_names(rules))
     if errs:
-        return {"done": False, "error": "the updated sheet is invalid", "errors": errs[:20], "code": 1}
+        _ledger(asker.route, asker.model or "", tokens, usd, error=True)
+        _note_fail(base, fail_key)
+        return {"done": False, "error": "the updated sheet is invalid", "errors": errs[:20], "code": 1,
+                "cost_usd": round(usd, 4)}
     try:
         changed_meanwhile = p_sheet.read_text(encoding="utf-8") != raw0
     except OSError:
@@ -566,6 +637,7 @@ def run(req: dict, emit=None, responder: Optional[Callable[[str, str], str]] = N
     except (OSError, ValueError):
         pass
     _ledger(asker.route, asker.model or "", tokens, usd)
+    _clear_fails(base)
     res = {"done": True, "sheet": str(p_sheet), "version": n, "readiness": sheet["readiness"]["state"],
            "updated_from": [c["title"] for c in calls], "changed": len(d["changed"]), "new": len(d["new"]),
            "gone": len(d["gone"]), "planned_minutes": minutes, "route": asker.route, "model": asker.model or "",

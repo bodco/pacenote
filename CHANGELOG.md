@@ -11,6 +11,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   <call>"; it reuses the sheet and costs a few cents. A stand-up's My update starts from yesterday's calls with the
   overdue Tracker items on one line, a sheet no longer says files could not be read when they were readable, and a key
   document (SOW, annex, change log) that was not opened keeps the sheet at Almost (PB-249).
+- **A recorded rehearsal no longer pollutes the project's memory.** A call titled "Rehearsal ..." (or "... rehearsal") adds nothing to the commitments and decision registers, project memory, What changed, the live project search or the next preparation's sources; the coach's debrief is kept as lessons that the next preparation of the rehearsed call applies, and a phrase the coach asked to drop is removed from the speech. Older rehearsal records are listed by `livetips_m0.rehearsal_cleanup` and removed only with `--apply --owner-ok`; until then the tips' open items, the Tracker and a series' open commitments already skip them (PB-247).
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).

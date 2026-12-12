@@ -239,11 +239,16 @@ def test_the_prompt_stays_under_the_cost_cap(prepared):
 
 
 def test_rehearsal_lessons_reach_the_update(prepared):
-    RM = pytest.importorskip("livetips_m0.rehearsal_memory")        # PB-247's lessons store
+    from livetips_m0 import rehearsal_memory as RM                  # PB-247's lessons store (merged in, never skipped)
     root, sheet_path = prepared
     RM.record(root / "live", call=f"{DAY}-1610-rehearsal-acme-rollout-review.app.md",
               title="Rehearsal Acme rollout review", lessons=["Lead with the plan, not the excuse"],
               drop=["it was only a config tweak"], at=f"{DAY}T16:40:00+0200")
+    # a rehearsal of a sibling meeting of the same project the same day: its lessons are not this call's
+    _call(root / "live", f"{DAY}-1620", "rehearsal-acme-budget-talk", "# Rehearsal notes\n- role play\n")
+    RM.record(root / "live", call=f"{DAY}-1620-rehearsal-acme-budget-talk.app.md",
+              title="Rehearsal Acme budget talk", lessons=["Ask Emily Parker for the budget sheet first"],
+              at=f"{DAY}T16:50:00+0200")
     seen = {}
 
     def responder(system, user):
@@ -251,9 +256,90 @@ def test_rehearsal_lessons_reach_the_update(prepared):
         return json.dumps({"changed": [], "added": [], "dropped": []})
     res, _ = _run(root, sheet_path, responder)
     assert res["done"] is True and "Lead with the plan" in seen["user"]
+    assert "budget sheet first" not in seen["user"]
     sheet = json.loads(sheet_path.read_text(encoding="utf-8"))
     frame = _fact(sheet, "my_focus", "Frame")
     assert frame is None or "only a config tweak" not in frame["text"]
+    assert not any("budget" in c["key"] for c in sheet["same_day"]["calls"])
+
+
+def test_a_rehearsal_named_unlike_the_calendar_still_counts():
+    titles = SD.meeting_titles({"meeting": {"title": "Acme: scope for phase 3"}},
+                               "/x/.work/prep-2026-10-14-1800-acme-scope-for-phase-3", {"title": "Meeting Sheet: Mike Carter"})
+    assert titles == ["Acme: scope for phase 3", "acme scope for phase 3"]
+    from livetips_m0 import rehearsal_memory as RM
+    assert any(RM.same_call("rehearsal acme phase 3 call with mike", t) for t in titles)
+    assert not any(RM.same_call("rehearsal acme budget talk", t) for t in titles)
+
+
+# ------------------------------------------------------------------ a cut-off or non-JSON answer is never an update
+
+CUT = ('{"changed": [{"id": "f-x", "text": "Open with the plan", "call": "k"}, '
+       '{"id": "f-y", "text": "Mention the out')
+
+
+@pytest.mark.parametrize("answer", [CUT, "Sorry, I cannot help with that.", "[]"])
+def test_a_broken_answer_is_not_an_update(prepared, tmp_path, monkeypatch, answer):
+    root, sheet_path = prepared
+    state = tmp_path / "state" / "routes.json"
+    state.parent.mkdir()
+    monkeypatch.setenv("LT_AI_STATE", str(state))
+    before = sheet_path.read_text(encoding="utf-8")
+    res, _ = _run(root, sheet_path, lambda s, u: answer)
+    assert res["done"] is False and res.get("error") and "cost_usd" in res
+    assert sheet_path.read_text(encoding="utf-8") == before            # nothing written: no Updated line, no same_day
+    sheet = json.loads(before)
+    assert _fact(sheet, "header", "Updated") is None and "same_day" not in sheet
+    rows = [json.loads(x) for x in state.with_name("spend-ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows and rows[-1]["job"] == "sheet-sameday" and rows[-1]["error"] is True
+    # the calls stay to be applied: the next tick asks the model again and a good answer goes in
+    calls = []
+
+    def good(s, u):
+        calls.append(1)
+        return json.dumps({"changed": [], "added": [], "dropped": []})
+    res2, _ = _run(root, sheet_path, good, now=f"{DAY}T17:20:00")
+    assert calls and res2["done"] is True
+
+
+def test_broken_answers_stop_after_two_tries(prepared):
+    root, sheet_path = prepared
+    calls = []
+
+    def broken(s, u):
+        calls.append(1)
+        return CUT
+    for minute in ("15", "20"):
+        assert _run(root, sheet_path, broken, now=f"{DAY}T17:{minute}:00")[0]["done"] is False
+    res, _ = _run(root, sheet_path, broken, now=f"{DAY}T17:25:00")
+    assert len(calls) == 2 and res["done"] is False and "twice" in res["skipped"]
+    s = json.loads(sheet_path.read_text(encoding="utf-8"))
+    s["refreshed_at"] = f"{DAY}T17:26:00+02:00"                           # a Refresh: the update tries again
+    sheet_path.write_text(json.dumps(s), encoding="utf-8")
+    assert _run(root, sheet_path, broken, now=f"{DAY}T17:27:00")[0]["done"] is False and len(calls) == 3
+    res, _ = _run(root, sheet_path, lambda s, u: json.dumps({"changed": [], "added": [], "dropped": []}),
+                  now=f"{DAY}T17:30:00", force=True)
+    assert res["done"] is True                                         # force retries
+
+
+def test_a_patch_key_that_is_not_a_list_counts_as_empty(prepared):
+    root, sheet_path = prepared
+    res, _ = _run(root, sheet_path, lambda s, u: json.dumps({"changed": "none", "added": None, "dropped": []}))
+    assert res["done"] is True and res["changed"] == 0 and res["new"] == 0
+
+
+def test_a_fallback_claude_route_stays_on_sonnet(prepared, monkeypatch):
+    root, sheet_path = prepared
+    seen = {}
+    real = B.Asker.__init__
+
+    def spy(self, route, req, responder=None):
+        seen["models"] = dict(req.get("models") or {})
+        return real(self, route, req, responder)
+    monkeypatch.setattr(B.Asker, "__init__", spy)
+    _run(root, sheet_path, lambda s, u: json.dumps({"changed": [], "added": [], "dropped": []}),
+         models={"code": "opus", "api": "claude-opus-5-5"})
+    assert seen["models"]["code"] == "sonnet" and seen["models"]["api"] == SD.PRICE_MODEL
 
 
 # ------------------------------------------------------------------ criterion 4: honest sources and readiness
@@ -269,6 +355,7 @@ def test_a_false_could_not_read_claim_is_dropped_when_every_source_was_readable(
     assert [f["id"] for f in blocks[0]["facts"]] == ["f2"]
     blocks[0]["facts"].append({"id": "f4", "text": "The SOW file could not be read", "status": "found"})
     assert B.drop_false_access_claims(blocks, srcs + [{"id": "s3", "access": "denied"}]) == 0
+    assert B.drop_false_access_claims(blocks, srcs + [{"id": "s3", "access": "pending"}]) == 0   # not read yet: true
 
 
 def _sheet_with_sources(used):
