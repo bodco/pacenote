@@ -2500,6 +2500,7 @@
 "tip_done": 36380.0,
 "tip_start": 36380.0,
 "to_pm": true,
+"topic_reask": true,
 "written": 36380.0
 },
 {
@@ -2923,6 +2924,7 @@
 "tip_done": 36654.0,
 "tip_start": 36654.0,
 "to_pm": false,
+"topic_reask": true,
 "written": 36654.0
 },
 {
@@ -2977,6 +2979,7 @@
 "tip_done": 36684.0,
 "tip_start": 36684.0,
 "to_pm": true,
+"topic_reask": true,
 "written": 36684.0
 },
 {
@@ -3519,7 +3522,7 @@
 "engine": "app",
 "gist": "Tip 51",
 "kind": "tip",
-"level": "red",
+"level": "orange",
 "partial": true,
 "schema_version": 1,
 "src": "10:10:50",

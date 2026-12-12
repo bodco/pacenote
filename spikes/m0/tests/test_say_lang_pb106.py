@@ -259,7 +259,8 @@ def test_replay_193951_question_cards_keep_a_ukrainian_gist(tmp_path):
     tips = [t for t in rows(tmp_path, "tips") if t.get("kind") == "tip"]
     assert tips and all(not say_lang.off_line(t.get("gist") or "", "uk") for t in tips)
     final = [t for t in tips if t.get("src") == "19:39:51" and not t.get("partial")]
-    assert final and final[-1]["gist"] == "🎯 Other [S2] питає: «Alex, what blocks the rollout?»"
+    # PB-248: a cluster tag on a card becomes "the client" (names only from the speaker map)
+    assert final and final[-1]["gist"] == "🎯 Клієнт питає: «Alex, what blocks the rollout?»"
     assert final[-1]["phrase"].startswith("The rollout waits") and "detail" not in final[-1]
 
 
