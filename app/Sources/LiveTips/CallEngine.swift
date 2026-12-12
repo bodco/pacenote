@@ -1490,6 +1490,19 @@ final class CallEngine {
         }
     }
 
+    /// PB-257: on the owner's Mac (QualityJudge.ownerKey) the calls a day or week cap sent to the night are read again
+    /// at 01:05 local time (queueJudgeLeftovers lists them only inside the night window, or when over 72 h old to close
+    /// them as expired) and judged one by one while no call is on. A wall-clock deadline: a Mac asleep at 01:05 does it
+    /// on a wake before 06:00, otherwise the next night. Started once at launch.
+    func scheduleNightJudge() {
+        guard UserDefaults.standard.bool(forKey: QualityJudge.ownerKey) else { return }
+        let wait = max(60, QualityJudge.nextNight(after: Date()).timeIntervalSinceNow)
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + wait) { [weak self] in
+            self?.queueJudgeLeftovers()
+            self?.scheduleNightJudge()
+        }
+    }
+
     /// Starts the judge for the first waiting call, unless one runs or a call is on.
     func pumpJudge() {
         guard judgeRunning?.isRunning != true, !isRunning, !judgeQueue.isEmpty else { return }
@@ -1504,7 +1517,8 @@ final class CallEngine {
         let core = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (appRoot as NSString).appendingPathComponent("config.json"))))) as? [String: Any] ?? [:]
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
-        p.arguments = QualityJudge.args(job, appWhy: why, meLabel: (core["me_label"] as? String) ?? "Me", stateDir: stateDir)
+        p.arguments = QualityJudge.args(job, appWhy: why, meLabel: (core["me_label"] as? String) ?? "Me", stateDir: stateDir,
+                                        owner: UserDefaults.standard.bool(forKey: QualityJudge.ownerKey))     // PB-257
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         p.qualityOfService = .background
         // the keys go to the child only when the judge may send a request; a skip only writes the reason
@@ -1560,7 +1574,8 @@ final class CallEngine {
     }
 
     /// PB-91 (CQ2, rules/quality.yaml > local): the call's quality numbers (tip lag, repeated topics, ratings, pins and
-    /// hides, questions to the PM) into <stem>.quality.json, from the call's own files: no AI, no network, every call.
+    /// hides, questions to the PM) into <stem>.quality.json, from the call's own files: no AI, every call; PB-257: the
+    /// said check only talks to the built-in embedding server on 127.0.0.1, nothing leaves the Mac.
     /// Starts once the tips engine has ended (it writes its last cards then, 25 s at most), in the background; the notes
     /// and Notion never wait for it. Any failure only leaves a line in logs/quality.log.
     func writeQuality(file: String, after engine: Process?, facts: [String]) {
@@ -1568,7 +1583,8 @@ final class CallEngine {
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
         let core = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (appRoot as NSString).appendingPathComponent("config.json"))))) as? [String: Any] ?? [:]
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        var args = ["-m", "livetips_m0.quality", "--md", file, "--write", "--me-label", (core["me_label"] as? String) ?? "Me"] + facts
+        // PB-257: --said asks the built-in bge-m3 server on 127.0.0.1 which tips the PM said (nothing leaves the Mac)
+        var args = ["-m", "livetips_m0.quality", "--md", file, "--write", "--said", "--me-label", (core["me_label"] as? String) ?? "Me"] + facts
         if !version.isEmpty { args += ["--app-version", version] }
         let python = c.engine.sidecarPython, dir = c.engine.sidecarDir
         let logPath = (appRoot as NSString).appendingPathComponent("logs/quality.log")
