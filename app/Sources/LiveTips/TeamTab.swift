@@ -169,10 +169,13 @@ final class TeamStore: ObservableObject {
         if sx3On, !(project.isEmpty && projects.isEmpty) { await runProjectSearch(t0); return }
         m1Note = false
         guard let r = await get(TeamCalls.searchPath(org: orgID, q: query, filter: filter)) else { return }
-        AnalyticsTracker.shared.perf("team_search", ms: Int(Date().timeIntervalSince(t0) * 1000), ok: r.1 == 200, o: orgID)
+        AnalyticsTracker.shared.perf("team_search", ms: elapsedMs(t0), ok: r.1 == 200, o: orgID)
         guard r.1 == 200, let s = TeamCalls.search(r.0) else { failed(r.0, r.1); return }
         hits = s.hits; truncated = s.truncated
     }
+
+    /// Milliseconds since `t0` for a search perf event (a request duration, never drawn): one real-clock read for both search paths.
+    private func elapsedMs(_ t0: Date) -> Int { Int(Date().timeIntervalSince(t0) * 1000) }
 
     private var sx3On: Bool { SX3Flag.on(AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config)) }
 
@@ -203,7 +206,7 @@ final class TeamStore: ObservableObject {
                 cursor = n
             }
         }
-        AnalyticsTracker.shared.perf("team_search", ms: Int(-t0.timeIntervalSinceNow * 1000), ok: !parts.isEmpty, o: orgID)
+        AnalyticsTracker.shared.perf("team_search", ms: elapsedMs(t0), ok: !parts.isEmpty, o: orgID)
         if parts.isEmpty, let r = refused { failedSearch(r.0, r.1); return }
         let f = filter
         let all = TeamCalls.mergeProjectSearch(parts, person: person, from: f.from, to: f.to)
