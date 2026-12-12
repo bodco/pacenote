@@ -2149,6 +2149,20 @@ text) stays as it is and only takes the due date from the notes when it had none
 brought back. A call without register items shows the tasks of its notes, else what was caught live. The Pacenote
 server gets the register's tasks with owner, status and due day.
 
+**Notes checked against the transcript (PB-256).** Every decision and action item of the Meeting notes carries a quote
+from the transcript; Pacenote looks each one up there and moves an item it cannot find to Unclear ("Not found in the
+transcript"), so it never becomes a task; an item the AI gave no quote for goes there too ("No quote from the
+transcript given"). When the AI's answer has no quotes at all, Pacenote asks once more; an answer still without them
+keeps no decision or action item. A found item takes the time of its transcript line. Action items lose their
+repeats and status lines ("the fix is live"), a day said in words ("tomorrow", "Friday", "ASAP" for the call day), in the due date or in the item text, becomes its date (YYYY-MM-DD,
+from the call day); a due that is still no date ("within two weeks", "next sprint") leaves the item for Unclear
+("Due ... is no date") while the item stays, and an owner that is no person ("Speaker 2", a company) becomes "us" or "them". The notes file has
+one Decisions and one Action items (those of the Meeting notes; a list the AI wrote twice is joined and checked
+whole), and its first lines (date, start and end time, length,
+participants) are written by Pacenote from the transcript and the Meeting Sheet, not by the AI. The notes of an
+internal call (an invite with nobody from outside, or the audience set to team) are in Ukrainian unless you choose
+another language for the call; such a call can have a separate English Client recap.
+
 **Tasks of older calls (0.13.3).** Those notes or live tasks have the same menu as the register's (Mark done, Move to On
 you or On them, Change owner, Set due, Delete) and a checkbox. The first change adds that task to the register (marked
 as added on the call page) and applies it there, so a deleted task stays deleted. The call's other older tasks stay on

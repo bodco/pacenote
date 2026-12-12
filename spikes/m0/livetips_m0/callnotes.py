@@ -49,7 +49,25 @@ def notes_lang(md: Path, text: str, lang: str = "auto", meta: dict = None) -> st
     c = call_language.normalize(lang)
     if c:
         return c
-    return call_language.output_language(md.parent / md.name.replace(".named.md", ".md"), text, meta)
+    tr = md.parent / md.name.replace(".named.md", ".md")
+    out = call_language.output_language(tr, text, meta)
+    return internal_language(md, tr, out)
+
+
+def internal_language(md: Path, tr: Path, resolved: str) -> str:
+    """PB-256 (owner rule): the notes of an internal call (notes_check.is_internal) are in INTERNAL_LANGUAGE unless the
+    PM chose a language for this call. When that differs from the PB-32 language, it is kept as the call's choice
+    (set_by "internal"), so the rest of the call follows and no artifact shows as out of date; the toggle changes it."""
+    from . import notes_check as NC
+    try:
+        if call_language.read_sidecar(tr)["output_language"] or not NC.is_internal(NC.sheet_of(md)):
+            return resolved
+        if resolved != NC.INTERNAL_LANGUAGE:
+            call_language.write_sidecar(tr, output_language=NC.INTERNAL_LANGUAGE, set_by="internal")
+        return NC.INTERNAL_LANGUAGE
+    except Exception as e:  # noqa: BLE001  the notes are written whatever happens
+        print("internal language: " + str(e)[:200], file=sys.stderr)
+        return resolved
 
 
 def _written_in(md: Path, artifact: str, lang: str) -> None:
@@ -88,9 +106,8 @@ with what it refers to."""
 
 MERGE_SYS = """You merge the notes of the parts of one work call into the call's full notes. Keep every detail of every
 part (numbers, dates, names, quotes, questions and their answers): merging means grouping by topic and removing
-exact repeats, never shortening. Write in {LANG}. No long dashes. Start with:
-# Call notes: {TITLE}
-Date and time, length, participants (with sides when known).
+exact repeats, never shortening. Write in {LANG}. No long dashes. Start with ## Summary: the title, date, time, length
+and participants above it are written by the app (PB-256), never by you.
 ## Summary
 5-8 lines: what the call was about and what came out of it.
 Then these sections: ## Topics, ## Questions, ## Decisions, ## Action items, ## Promises, ## Concerns and mood,
@@ -164,7 +181,7 @@ notes (they keep every detail) and its transcript with times. Write in {LANG}. N
 Rules:
 - Short, plain sentences. Group by topic, not by the order of speaking. Merge repeats.
 - Keep what a reader needs: who, numbers, dates, decisions, owners. Leave out small talk and filler.
-- Not overloaded: at most 8 action items (merge the small ones of one owner into one line), at most 5 open questions,
+- Not overloaded: every action item said (PB-256: they are the call's only task list, one task a line), at most 5 open questions,
   at most 5 risks, 2-4 points per topic, one line each. A detail that does not change what a reader does or knows stays in the full notes.
 - Never write "heard", "unclear", "(heard ...)" or "inaudible" inside the notes. Speech recognition garbles names: write
   the real name (use the names below and the full notes); what stays doubtful goes once into ### Unclear at the end.
@@ -186,7 +203,24 @@ without a number on where things stand overall (for example: no blockers, moving
 - [HH:MM:SS] **Who decided**: the decision (the person who made or confirmed it, several names joined with ", "; when
   nobody is clear, write the decision alone, without a name)
 ### Action items
-- [HH:MM:SS] **Owner**: what (due: when, only if said)
+- [HH:MM:SS] **Owner**: what (due: YYYY-MM-DD, only if a day was said)
+  One line per commitment: a task someone will do after the call; the same task said twice is one line. A status or a
+  fact ("the fix is live", "the payments work now") is no action item. Owner: the named person who will do it, else
+  "us" or "them" (in {LANG}); never "Speaker 2", never a company or anyone who was not on the call. A day said in
+  words ("tomorrow", "Friday", "next week") is written as its date, read with the calendar below.
+### Evidence
+- {"list": "decision", "n": 1, "t": "HH:MM:SS", "quote": ""}
+- {"list": "action", "n": 1, "t": "HH:MM:SS", "quote": "", "side": "", "person": true, "status": false}
+  Right after ### Action items, never left out when there are decisions or action items (the app does not read it as
+  notes; without it no decision or action item is kept). One line per item of ### Decisions (list "decision") and of
+  ### Action items (list "action"), each in its order (n starts again at 1 in each list), each one JSON object on one
+  line; an item without its line is not kept. quote: the exact words of the transcript the item rests on, copied in
+  the transcript's own language, never translated or retold (one line, max 200 characters); t: the time of that
+  transcript line; side (action items only): "us" when the PM's side does it, "them" when the other side does;
+  person: false when the owner you wrote is a company, a team or a product, not a person; status: true when the item
+  is a state or a fact, not a task. The app checks every quote against the transcript: an item that no words of the
+  transcript back is no decision or action item, leave it out. Inside text values use « » for quotes, never a
+  straight double quote.
 ### Open questions
 - [HH:MM:SS] a question or blocker left open (a question to the PM asked while the PM's microphone was muted in
   Pacenote, between a "--- microphone muted HH:MM:SS ---" line and the next "--- microphone on" or "--- microphone muted
@@ -209,6 +243,7 @@ Outcome: one line.
   in what situation it was decided; replaces: the number of the ACTIVE DECISION below that this decision really
   replaces (contradicts or reverses it; not a related topic or a refinement), else 0. Leave the heading out when
   there are no decisions. Inside text values use « » for quotes, never a straight double quote.
+{INTERNAL}{CAL}
 Example of one topic:
 #### Pilot readiness [10:06:12]
 Outcome: the pilot starts November 10 if the test accounts come by Friday.
@@ -336,8 +371,9 @@ def parse_meeting(notes: str) -> dict:
     """The section as data: tldr, decisions, actions, open, risks (schema 3), topics [{title, t, outcome, points}],
     unclear, changed (PB-55 G5: ### What changed). The same reading as the app's MeetingNotes.parse (LiveTipsCore)."""
     out = {"tldr": "", "recap": [], "recap_note": "", "decisions": [], "actions": [], "open": [], "risks": [], "topics": [], "unclear": [],
-           "changed": [], "threads": []}
-    keys = {"tl;dr": "tldr", "recap": "recap", "decisions": "decisions", "action items": "actions", "open questions": "open",
+           "changed": [], "threads": [], "client_recap": []}
+    keys = {"tl;dr": "tldr", "recap": "recap", "client recap": "client_recap",     # PB-256: internal calls, in English
+            "decisions": "decisions", "action items": "actions", "open questions": "open",
             "risks": "risks", "ризики": "risks", "topics": "topics", "unclear": "unclear", "what changed": "changed",
             "questions during the call": "threads", "питання під час дзвінка": "threads"}
     cur = None
@@ -373,23 +409,66 @@ def parse_meeting(notes: str) -> dict:
                 tp["points"].append(_item(body))
         elif cur in ("decisions", "actions", "open", "risks", "unclear", "changed", "threads"):
             out[cur].append(_item(body))
+        elif cur == "client_recap":
+            out[cur].append(body)
     return out
 
 
+CLIENT_RECAP_SYS = """### Client recap
+  Internal call only: when the team agreed what to tell the client, 3-6 lines in English ready to send to the client
+  (no internal names, prices or opinions that were not agreed for the client). Leave the heading out otherwise.
+"""
+
+
 def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: str = "", store: dict = None,
-                 agreements: bool = False) -> str:
+                 agreements: bool = False, aliases: List[str] = ()) -> str:
     """One request: the readable ## Meeting notes from the full notes and the transcript with times. PB-153: with the
-    Agreement check on, the same request also gives ### Agreement terms (take_terms reads it)."""
+    Agreement check on, the same request also gives ### Agreement terms (take_terms reads it). PB-256: the same
+    request gives ### Evidence (a quote per decision and action item), and the code checks the lists against the
+    transcript (notes_check.verify); an internal call may add the English ### Client recap."""
+    from . import notes_check as NC
     L = call_language.language_name(lang)
     active = active_decisions(md)
-    sys_ = MEETING_SYS.replace("{LANG}", L).replace("{NAMES}", names)
+    sheet = NC.sheet_of(md)
+    internal = NC.is_internal(sheet)
+    sys_ = (MEETING_SYS.replace("{LANG}", L).replace("{NAMES}", names).replace("{CAL}", calendar_of(md.name))
+            .replace("{INTERNAL}", CLIENT_RECAP_SYS if internal else ""))
     if agreements:
-        sys_ = sys_.replace(MEETING_TAIL, TERMS_SYS.replace("{CAL}", calendar_of(md.name)) + MEETING_TAIL)
-    sec = ask(PA.append(PA.append(sys_, "summary", store), "recap", store),   # PB-8
-              f"Call file: {md.name}.\n\n{register_input(active, area_options(md))}\n\n# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}", 5000)
+        sys_ = sys_.replace(MEETING_TAIL, TERMS_SYS.replace("{CAL}", "(the calendar is above)") + MEETING_TAIL)
+    sys_ = PA.append(PA.append(sys_, "summary", store), "recap", store)   # PB-8
+    user = f"Call file: {md.name}.\n\n{register_input(active, area_options(md))}\n\n# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}"
+    sec = ask(sys_, user, 8000)   # PB-256: room for ### Evidence
+    retried = 0
+    if NC.lacks_evidence(sec):   # fix round 5: items but no ### Evidence (skipped or cut): asked once more; the
+        retried = 1              # second answer is taken only when it has evidence lines, else verify keeps none of
+        try:                     # the first one's items (its TL;DR, Recap and Topics stay)
+            again = ask(sys_, user + "\n\nThe previous answer had no ### Evidence: give it right after ### Action items.", 8000)
+        except Exception as e:  # noqa: BLE001
+            print("meeting notes: the second ask failed: " + type(e).__name__, file=sys.stderr)
+            again = ""
+        if NC.take_evidence(again or "")[1]:
+            sec = again
     i = sec.find(MEETING_HEAD)
-    sec = with_muted(with_register(sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec, active), muted_items(transcript, lang))
+    sec, stats = checked_meeting(sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec, transcript, md, lang, aliases,
+                                 sheet, active, internal)
+    stats["retried"] = retried
+    print("notes check: " + " ".join(f"{k}={v}" for k, v in stats.items()), file=sys.stderr)   # numbers only
+    sec = with_muted(sec, muted_items(transcript, lang))
     return with_threads(sec, thread_items(md, lang))
+
+
+def checked_meeting(sec: str, transcript: str, md, lang: str, aliases, sheet, active: List[dict],
+                    internal: bool):
+    """PB-256: the model's ## Meeting notes after the check, one sequence for make_meeting and the tests. Fix round 4:
+    the check runs first and renumbers the ### Decision register rows by the model's decision numbers (a dropped or
+    repeated decision's row goes); only then the rows take the decisions' final words (with_register), so a decision
+    whose text the check rewrote ("next week" -> its date) keeps its row."""
+    from . import notes_check as NC
+    sec, stats = NC.verify(sec, transcript, md, lang, aliases, sheet)
+    sec = with_register(sec, active)
+    if not internal:                     # fix round 2: a Client recap only on an internal call
+        sec = NC.drop_block(sec, NC.CLIENT_RECAP_HEAD)
+    return sec, stats
 
 
 # ---------------------------------------------------------------- PB-127: the Decisions register's fields
@@ -794,8 +873,10 @@ def make_meeting_only(md: Path, model: str, lang: str, provider=None, aliases: L
     lang = notes_lang(md, text, lang, meta)
     notes = out.read_text(encoding="utf-8")
     store = PA.load()      # PB-8: the additions this run starts with go into the prompt and the stamp
+    from . import notes_check as NC
     notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names_block(aliases or [], config), store,
-                                                              agreements)))
+                                                              agreements, aliases or [])))
+    notes = NC.drop_full_lists(notes)              # PB-256: one Decisions and one Action items
     notes, terms = take_terms(notes, text) if agreements else (notes, None)     # PB-153: never into the notes file
     checked = _write_then_check(out, md, notes, text, lang, ask)
     _written_in(md, "meeting_notes", lang)
@@ -1159,15 +1240,20 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
             else:
                 notes = steps.timed("fix_full", ask, PA.append(FIX_SYS.format(LANG=L), "notes", store), fix_user, 12000)
                 c = covered(notes, d)
+        from . import notes_check as NC
+        notes = NC.with_header(notes, NC.header(md, text, title, lang, NC.sheet_of(md), aliases or []))     # PB-256: by code
         notes = notes.rstrip() + "\n\n" + coverage_line(c) + ". " + made_line(model, used) + "\n"
         failed: list = []
         terms = None
         try:   # 0.9.5.2 (rules/notes.yaml schema 2): the readable meeting notes; the full notes are kept whatever happens
-            notes = take_register(md, put_meeting(notes, steps.timed("meeting", make_meeting, md, notes, text, lang, ask, names, store, agreements)))   # PB-127: register to its file
+            notes = take_register(md, put_meeting(notes, steps.timed("meeting", make_meeting, md, notes, text, lang, ask, names, store, agreements,
+                                                                     aliases or [])))   # PB-127: register to its file
+            notes = NC.drop_full_lists(notes)            # PB-256: one Decisions and one Action items
             if agreements:
                 notes, terms = take_terms(notes, text)          # PB-153: the terms go to the register, never into the notes
         except Exception as e:  # noqa: BLE001
             print("meeting notes: " + str(e)[:200], file=sys.stderr)
+            print("notes check: skipped, the full Decisions and Action items stay unchecked", file=sys.stderr)   # PB-256
             failed.append("meeting_notes")
         out = call_layout.place(md.name[:-3].replace(".named", "") + ".notes.md", md.parent)
         checked = steps.timed("write_and_sheet_wait", _write_then_check, out, md, notes, text, lang, ask_sheet, sheet)

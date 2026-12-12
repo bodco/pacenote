@@ -77,7 +77,9 @@ write_when: >-
   ### Action items complete the register (commitments.record_notes, add with "source":"notes"). An item with the same
   owner (the same first name counts) and a similar text as one this call already has, open, done, dropped or edited
   by the PM, is the same commitment: the register keeps its item and only takes the notes' due date when it had none
-  (op edit). Owner me when the notes name the PM (his name aliases) or nobody, else the name.
+  (op edit). Owner me when the notes name the PM (his name aliases), "us" (ми, PB-256) or nobody, else the name.
+  PB-256: an open item the call window kept for this call, owned by a speaker label ("Speaker 2", S1, the channel name) with a similar text
+  is the same commitment too: it takes the notes' owner (op edit, source notes) instead of a second item.
 open_on_call: >-
   At the start, read the open items of this project (up to 15, this series first). Give them to the model
   that keeps the call picture as OPEN COMMITMENTS with their ids.

@@ -415,6 +415,10 @@ def notes_task(text: str) -> dict:
     return {"owner": owner, "what": s.replace("**", "").strip(), "due": due}
 
 
+US = {"us", "ми", "we"}     # PB-256: the notes' owner for the PM's side when no name is clear: on the PM, as "me"
+# a label, no person: "Speaker 2", "Speaker Two", "Speaker A", "SPEAKER_01", "Unknown speaker", "S1" (fix round 2, PB-256)
+SPEAKER_OWNER = re.compile(r"^(?:(?:unknown\s+|невідомий\s+)?(?:speaker|спікер|мовець|співрозмовник)(?:[\s_-]*(?:\d+|[a-z]|one|two|"
+                           r"three|four|five|six|seven|eight|nine|ten))?|(?:other|інший|s)\s*\d*|unknown|невідомий)$", re.I)
 NOTHING = re.compile(r"^(немає|нема|нічого|відсутні|none|nothing|no|n/a|na|-|жодних .*|no action items.*|no tasks.*)$", re.I)
 
 
@@ -441,7 +445,7 @@ def record_notes(folder, *, call: str, notes: str, aliases: Optional[List[str]] 
     acts = parse_meeting(notes or "").get("actions") or []
     if not acts:
         return []
-    names = {x.strip().lower() for x in (aliases or []) if x.strip()} | {"me", "я", "pm"}
+    names = {x.strip().lower() for x in (aliases or []) if x.strip()} | {"me", "я", "pm"} | US
     first = {n.split()[0] for n in names if n.split()}
     people = ID.voice_aliases() if people is None else people
     ensure_migrated(folder, people)
@@ -464,8 +468,17 @@ def record_notes(folder, *, call: str, notes: str, aliases: Optional[List[str]] 
             continue
         o = tk["owner"].strip()
         owner = "me" if not o or o.lower() in names or o.lower().split()[0] in first else o[:40]
-        twin = next((i for i in rec.have if ID.same_person(i.get("owner") or "me", owner, people)
-                     and (similar(i.get("text", ""), what) or any(similar(added.get(x, ""), what) for x in i.get("ids") or [i.get("id")]))), None)
+        def like(i: dict) -> bool:
+            return similar(i.get("text", ""), what) or any(similar(added.get(x, ""), what) for x in i.get("ids") or [i.get("id")])
+        twin = next((i for i in rec.have if ID.same_person(i.get("owner") or "me", owner, people) and like(i)), None)
+        if not twin:
+            # PB-256: the call window's item of a "Speaker 2" is the same task as the notes' named one: it takes the name.
+            # Items of earlier notes are left alone: renaming those is Rewrite notes' job (migrate_owners, 0.26.2).
+            twin = next((i for i in rec.have if SPEAKER_OWNER.match(str(i.get("owner") or "").strip()) and like(i)
+                         and i.get("status", "open") in LIVE and i.get("source") not in ("notes", "rewrite")), None)
+            if twin:
+                out.append({"op": "edit", "id": twin["id"], "at": rec.created, "owner": owner, "source": "notes"})
+                twin["owner"] = owner
         if twin:
             if tk["due"] and not twin.get("due") and twin.get("status", "open") in LIVE:
                 out.append({"op": "edit", "id": twin["id"], "at": rec.created, "due": tk["due"][:40], "source": "notes"})
@@ -504,7 +517,7 @@ def migrate_owners(folder, *, call: str, notes: str, aliases: Optional[List[str]
     acts = parse_meeting(notes or "").get("actions") or []
     if not acts:
         return []
-    names = {x.strip().lower() for x in (aliases or []) if x.strip()} | {"me", "я", "pm"}
+    names = {x.strip().lower() for x in (aliases or []) if x.strip()} | {"me", "я", "pm"} | US
     first = {n.split()[0] for n in names if n.split()}
     events = read_events(folder)
     mine = [e for e in events if call_key(e.get("call")) == call_key(call) or e.get("op") != "add"]
