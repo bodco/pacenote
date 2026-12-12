@@ -449,9 +449,10 @@ def record_notes(folder, *, call: str, notes: str, aliases: Optional[List[str]] 
             return similar(i.get("text", ""), what) or any(similar(added.get(x, ""), what) for x in i.get("ids") or [i.get("id")])
         twin = next((i for i in rec.have if ID.same_person(i.get("owner") or "me", owner, people) and like(i)), None)
         if not twin:
-            # PB-256: the call window's item of a "Speaker 2" is the same task as the notes' named one: it takes the name
+            # PB-256: the call window's item of a "Speaker 2" is the same task as the notes' named one: it takes the name.
+            # Items of earlier notes are left alone: renaming those is Rewrite notes' job (migrate_owners, 0.26.2).
             twin = next((i for i in rec.have if SPEAKER_OWNER.match(str(i.get("owner") or "").strip()) and like(i)
-                         and i.get("status", "open") in LIVE), None)
+                         and i.get("status", "open") in LIVE and i.get("source") not in ("notes", "rewrite")), None)
             if twin:
                 out.append({"op": "edit", "id": twin["id"], "at": rec.created, "owner": owner, "source": "notes"})
                 twin["owner"] = owner

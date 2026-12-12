@@ -123,6 +123,21 @@ def test_without_evidence_nothing_is_dropped_but_owners_and_dates_are_fixed():
     assert any(a["text"].startswith("**them**: review the contract") for a in m["actions"])   # by the line's speaker
 
 
+def test_an_ownerless_line_is_kept_only_when_the_answer_has_no_evidence():
+    """Fix round 1: an older answer (no ### Evidence) keeps "Me: send" as written; an answer with Evidence that lost
+    the line of one item (cut at the end) still gets us/them for it from the transcript's speaker."""
+    old = "## Meeting notes\n### Action items\n- [10:06:00] Me: review the contract\n"
+    out, stats = NC.verify(old, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    assert CN.parse_meeting(out)["actions"][0]["text"] == "Me: review the contract" and stats["owners"] == 0
+    cut = ("## Meeting notes\n### Action items\n- [10:06:00] review the contract\n"
+           "- [10:08:00] confirm the business account\n### Evidence\n"
+           '- {"list": "action", "n": 2, "t": "10:08:00", "quote": "PayPal still has to confirm the business account"}\n')
+    out, stats = NC.verify(cut, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    acts = [a["text"] for a in CN.parse_meeting(out)["actions"]]
+    assert acts == ["**them**: review the contract", "**them**: confirm the business account"]   # by the line's speaker
+    assert stats["owners"] == 2 and stats["unchecked"] == 1
+
+
 def test_a_named_person_who_did_not_speak_keeps_the_task():
     sec = ("## Meeting notes\n### Action items\n- [10:08:00] **Emily**: confirm the business account\n### Evidence\n"
            '- {"list": "action", "n": 1, "t": "10:08:00", "quote": "PayPal still has to confirm the business account"}\n')

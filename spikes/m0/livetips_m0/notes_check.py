@@ -387,7 +387,7 @@ def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: Li
                 continue
             tk = notes_task(text)
             owner, what, due = tk["owner"], tk["what"], tk["due"]
-            if not _owner_ok(owner, e):
+            if (owner or has_ev) and not _owner_ok(owner, e):   # no **Owner** in an answer without ### Evidence: kept as written
                 side = str(e.get("side") or "").lower()
                 if side not in ("us", "them"):
                     line = ls_t[at] if at is not None else _line_at(ls_t, t)
