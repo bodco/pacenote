@@ -387,6 +387,22 @@ public enum TeamCalls {
         public var title: String
         public var viewer: String
         public var at: Date?
+        /// Why the call was opened: "lead", "member" or "prep". Empty when an older server sends none.
+        public var reason: String = ""
+        /// The i18n key of the reason line; nil for an old server or an unknown value (no text, as before).
+        public var reasonKey: String? { TeamCalls.viewReasonKey(reason) }
+    }
+
+    /// Wire value to text key. Server-T14 names `open` (a project member opened the call), `prep` and "the existing
+    /// manager view" (value not fixed in the breakdown, so `lead` and `manager` are both read as a lead; the
+    /// contract may rename it). Anything else, and a missing value, gives no line (as before).
+    public static func viewReasonKey(_ reason: String) -> String? {
+        switch reason {
+        case "prep": return "views.reason.prep"
+        case "open", "member": return "views.reason.member"
+        case "lead", "manager": return "views.reason.lead"
+        default: return nil
+        }
     }
 
     public static func views(_ d: Data) -> [View]? {
@@ -394,7 +410,8 @@ public enum TeamCalls {
         return items.map { v in
             let name = (v["viewer_name"] as? String) ?? "", mail = (v["viewer_email"] as? String) ?? ""
             return View(callID: (v["call_id"] as? String) ?? "", title: (v["title"] as? String) ?? "",
-                        viewer: name.isEmpty ? mail : name, at: date(v["at"]))
+                        viewer: name.isEmpty ? mail : name, at: date(v["at"]),
+                        reason: (v["reason"] as? String) ?? "")
         }
     }
 

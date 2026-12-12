@@ -976,11 +976,14 @@ struct AccountCallViewsSection: View {
                     if let v = views {
                         if v.isEmpty { Text(L("views.none")).foregroundStyle(PN.C.text2) }
                         ForEach(v) { x in
-                            HStack {
-                                Text(x.viewer).lineLimit(1)
-                                Text(x.title.isEmpty ? L("team.untitled") : x.title).foregroundStyle(PN.C.text2).lineLimit(1)
-                                Spacer()
-                                if let at = x.at { Text(at.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(PN.C.text3) }
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(x.viewer).lineLimit(1)
+                                    Text(x.title.isEmpty ? L("team.untitled") : x.title).foregroundStyle(PN.C.text2).lineLimit(1)
+                                    Spacer()
+                                    if let at = x.at { Text(at.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(PN.C.text3) }
+                                }
+                                if let k = x.reasonKey { Text(L(k)).foregroundStyle(PN.C.text3).lineLimit(1) }
                             }
                             .font(PN.Font.caption)
                         }
