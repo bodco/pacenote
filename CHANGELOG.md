@@ -6,6 +6,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **Copy diagnostics is easy to find.** It is now in Settings > About and Settings > Components, next to Retry on every failed component, next to Fix on the cards that say a call cannot start, and under the audio helper error when a call does not start (the helper messages now point to Settings > About instead of the Help menu); after a click it says what was copied and that it can be pasted into the bug report (PB-243).
+- **The disk image shows how to install.** Opening the DMG shows a window with Pacenote on the left, Applications on the right, an arrow and "Drag Pacenote to Applications" (Ukrainian under it), instead of a plain folder. It is made by `tools/make_dmg.py` without Finder and checked by `tools/check_dmg.py` (PB-244).
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).
