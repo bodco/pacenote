@@ -256,7 +256,7 @@ def facts(sheet: dict) -> List[dict]:
         if b["type"] not in LIVE_FACTS:
             continue
         for f in b.get("facts") or []:
-            if not _live(f):
+            if not _live(f) or f.get("id") == "f-header-updated":     # PB-249: "Updated at" is for the person, not a tip
                 continue
             g = {"id": "sh-" + f["id"][2:], "title": f.get("label") or b.get("title", b["type"]), "text": f["text"],
                  "keywords": _keywords(f), "source": _src_label(sheet, f.get("source_ids") or []) or "Meeting Sheet",

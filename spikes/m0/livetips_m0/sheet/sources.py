@@ -290,7 +290,7 @@ def check(s: dict, req: dict, texts: Dict[str, str], route: str, windows: dict) 
                 from . import tracker as TR
                 _d = _dt.date.fromisoformat(req["today"]) if req.get("today") else _dt.date.today()
                 tr = TR.collect(req, _d)
-                text = TR.text(tr) if (tr["on_me"] or tr["waiting"]) else ""
+                text = TR.text(tr, is_standup(req)) if (tr["on_me"] or tr["waiting"]) else ""
             except Exception:  # noqa: BLE001
                 text = ""
             if text.strip():
@@ -534,6 +534,28 @@ def _stamp(meeting: dict) -> Optional[str]:
     return meeting["start"][:16].replace("T", "-").replace(":", "") if meeting.get("start") else None
 
 
+def is_standup(req: dict) -> bool:
+    """PB-249: a stand-up preparation: the preset, or a block list of stand-up blocks only (besides header and gaps)."""
+    from . import standup as SU
+    blocks = [b if isinstance(b, str) else (b or {}).get("type") for b in req.get("blocks") or []]
+    rest = [b for b in blocks if b not in ("header", "gaps")]
+    return req.get("preset") == "standup" or (bool(rest) and all(b in SU.BLOCKS for b in rest))
+
+
+def yesterdays_calls(live: str, stamp: str, n: int = 4) -> List[dict]:
+    """PB-249: the calls of the last day with calls before `stamp`'s day (YYYY-MM-DD-HHMM), any meeting of the
+    project, with their notes written, rehearsals left out; newest first, at most n."""
+    from . import sameday as SD
+    day = (stamp or "")[:10]
+    days = sorted({p.name[:10] for p in CL.files(live) if re.match(r"^\d{4}-\d{2}-\d{2}-\d{4}-", p.name) and p.name[:10] < day},
+                  reverse=True)
+    for d in days[:14]:
+        got = [c for c in SD.calls_on(live, d) if c["notes"] and not c["rehearsal"]]
+        if got:
+            return sorted(got, key=lambda c: c["start"], reverse=True)[:n]
+    return []
+
+
 def _folder_roots(req: dict) -> List[str]:
     """The project root and every folder added to the call (sources of type folder, or a folder saved as a file)."""
     project = req.get("project") or {}
@@ -648,6 +670,21 @@ def auto_sources(req: dict) -> List[dict]:
             why = ["same meeting series", ("notes of " if use == notes else "transcript of (no notes) ") + day]
             out.append(_candidate("prev_call", "Earlier call: " + os.path.basename(stem), why, True,
                                   path=use, modified_at=_mtime(use)))
+        if is_standup(req):
+            # PB-249 (call review 11.12): a stand-up's My update starts from yesterday's calls of the project (any
+            # meeting, the last day with calls before this one), their notes first in the list
+            have = {re.sub(r"(\.named)?\.md$", "", os.path.basename(p)) for p in calls}
+            ys = [y for y in yesterdays_calls(live, stamp or today.strftime("%Y-%m-%d-2359"))
+                  if CS.side(req["_client_scope"], y["path"]) != "other"]
+            first = []
+            for y in ys:
+                key = os.path.basename(y["path"])[:-3]
+                if key in have:
+                    out = [dict(c, why=c["why"] + ["yesterday's call"]) if c.get("path") == y["notes"] else c for c in out]
+                    continue
+                first.append(_candidate("prev_call", "Yesterday's call: " + key, ["yesterday's call",
+                                        "notes of " + y["key"][:10]], True, path=y["notes"], modified_at=_mtime(y["notes"])))
+            out = first + out
         if not calls:
             prev_sheets = previous_sheets(live, title, stamp)
             if prev_sheets:
@@ -663,7 +700,7 @@ def auto_sources(req: dict) -> List[dict]:
     if tr["on_me"] or tr["waiting"]:
         c = _candidate("tracker", TR.title(tr), ["open items on you and waiting on others",
                                                  f"from {tr['folders']} project register{'s' if tr['folders'] != 1 else ''}"],
-                       True, text=TR.text(tr))
+                       True, text=TR.text(tr, is_standup(req)))
         c["_tracker"] = tr
         out.append(c)
     # the project state (the project and every folder added)

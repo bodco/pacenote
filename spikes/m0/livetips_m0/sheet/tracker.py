@@ -155,11 +155,19 @@ def _due_note(x: dict) -> str:
     return "no due date"
 
 
-def text(tr: dict) -> str:
-    """The source text the model reads (plain lines; the item texts as the PM's register holds them)."""
+def text(tr: dict, collapse_overdue: bool = False) -> str:
+    """The source text the model reads (plain lines; the item texts as the PM's register holds them). PB-249: a
+    stand-up (collapse_overdue) gets two or more overdue items on me as one line."""
     lines = ["Pacenote Tracker: the PM's open commitments (on me) and what others owe the PM (waiting on others).",
              "", f"## On me ({len(tr['on_me'])} open)"]
+    overdue = [x for x in tr["on_me"] if x["state"] == "overdue"]
+    if collapse_overdue and len(overdue) >= 2:
+        oldest = min((x["due_date"] for x in overdue if x["due_date"]), default="")
+        lines.append(f"- [OVERDUE, one line on a stand-up] {len(overdue)} overdue items"
+                     + (f" (oldest since {oldest})" if oldest else "") + ": " + "; ".join(x["text"] for x in overdue))
     for x in tr["on_me"]:
+        if collapse_overdue and len(overdue) >= 2 and x["state"] == "overdue":
+            continue
         lines.append(f"- [{_due_note(x)}] {x['text']} (project {x['project']}; since {x['created'] or 'unknown'})")
     if not tr["on_me"]:
         lines.append("- (none)")
@@ -175,7 +183,15 @@ def title(tr: dict) -> str:
     return f"Tracker: {len(tr['on_me'])} on me, {len(tr['waiting'])} waiting on others"
 
 
-def for_sheet(tr: dict) -> dict:
-    """The part the live window needs when the sheet's stand-up blocks are empty (recorder: sheet_standup)."""
-    return {"on_me": [{"text": x["text"], "state": x["state"], "due": x["due_date"]} for x in tr["on_me"][:10]],
+def for_sheet(tr: dict, lang: str = "en") -> dict:
+    """The part the live window needs when the sheet's stand-up blocks are empty (recorder: sheet_standup). PB-249: two
+    or more overdue items are one line, first."""
+    from .standup import overdue_line
+    overdue = [x for x in tr["on_me"] if x["state"] == "overdue"]
+    on_me = [{"text": x["text"], "state": x["state"], "due": x["due_date"]} for x in tr["on_me"]
+             if len(overdue) < 2 or x["state"] != "overdue"]
+    if len(overdue) >= 2:
+        on_me.insert(0, {"text": overdue_line(overdue, lang), "state": "overdue",
+                         "due": min((x["due_date"] for x in overdue if x["due_date"]), default="")})
+    return {"on_me": on_me[:10],
             "waiting": [{"who": x["owner"], "what": x["text"]} for x in tr["waiting"][:10]]}

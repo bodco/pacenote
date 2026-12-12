@@ -8,6 +8,7 @@ checks the user dropped for this meeting: they count as passed.
 """
 import calendar
 import datetime as _dt
+import re
 from typing import Dict, Iterable, List, Optional, Set, Tuple, Union
 
 from .presets import get_preset
@@ -202,6 +203,34 @@ def _run_rule(sheet: dict, rules: dict, rule_id: str, rule: dict, today, sett) -
     raise ValueError(f"unknown readiness check {kind!r} in rule {rule_id!r}")
 
 
+# PB-249 (call review 11.12): the sheet was "ready" although the SOW, its annex and the change log were never opened
+# (access ok, "Claude did not open it"). A key document of the call that was not read is a warning on every preset,
+# so the sheet is at best Almost; the PM can drop it for this meeting like any other gap.
+KEY_RULE = "key_sources_opened"
+KEY_TITLE = re.compile(r"(?<![^\W\d_])(?:sow|msa|annex|appendix|addendum|statement of work|change\s*log|changelog|"
+                       r"contract|agreement|договір|договору|контракт\w*|додаток\w*)(?![^\W\d_])", re.I | re.U)
+KEY_TYPES = ("file", "folder_file", "gdoc", "gsheet", "gslides", "drive_file", "notion", "web", "web_page")
+
+
+def key_source_gaps(sheet: dict, dropped: Iterable[str]) -> Optional[List[dict]]:
+    """None when the sheet has no key source (no check listed); else the gaps of those not read."""
+    dropped = set(dropped or ())
+    keys = [s for s in sheet.get("sources") or [] if s.get("type") in KEY_TYPES and KEY_TITLE.search(str(s.get("title") or ""))]
+    if not keys:
+        return None
+    if KEY_RULE in dropped:
+        return []
+    out = []
+    for s in keys:
+        unread = s.get("used") == "not_used" or (s.get("used") == "skipped" and s.get("reason") != "skipped by you") \
+            or s.get("access") in ("denied", "unsupported")
+        gid = f"gap-{KEY_RULE}-{s.get('id')}"
+        if unread and gid not in dropped:
+            out.append({"id": gid, "rule": KEY_RULE, "text": f"Key source not opened: {s.get('title')}",
+                        "action": "drop_check", "severity": "warning"})
+    return out
+
+
 def rule_ids(sheet: dict, rules: dict, app_root=None) -> List[str]:
     p = get_preset(rules, sheet.get("preset", ""), app_root)
     return list((p or {}).get("readiness") or [])
@@ -239,6 +268,10 @@ def evaluate(sheet: dict, rules: dict, today: DateLike = None, settings: Optiona
                 c["reason"] = skipped
         checks.append(c)
         gaps.extend(kept)
+    ks = key_source_gaps(sheet, dropped)
+    if ks is not None:
+        checks.append({"rule": KEY_RULE, "ok": not ks} | ({"dropped": True} if KEY_RULE in dropped else {}))
+        gaps.extend(ks)
     if any(g["severity"] == "blocker" for g in gaps):
         state = "not_ready"
     elif gaps:

@@ -645,6 +645,9 @@ def tidy(blocks: List[dict], only: Optional[List[dict]] = None) -> int:
         for f in b.get("facts") or []:
             t = (f.get("label") or "") + " " + (f.get("text") or "")
             real = f.get("status") != "not_found"
+            if f.get("tracker_overdue"):
+                keep.append(f)      # PB-249: the one-line list of overdue items neither repeats nor swallows a fact
+                continue
             if change and real and not _kept(f) and any(same_fact(t, x) for x in seen):
                 dropped += 1
                 continue
@@ -655,6 +658,39 @@ def tidy(blocks: List[dict], only: Optional[List[dict]] = None) -> int:
             keep = [f for f in keep if f.get("status") != "not_found" or _kept(f)]
         b["facts"] = keep
     return dropped
+
+
+# PB-249 (call review 11.12): the sheet said "files could not be read: access denied" while every source was readable
+# (the model had not opened some of them). Such a claim is dropped unless a source really failed; the Sources tab and
+# the readiness check (key_sources_opened) say which files were not opened.
+_READ_FAIL = re.compile(
+    r"\b(?:could\s*n[o']t|couldn't|can\s*n[o']t|cannot|can't|unable to|failed to)\s+(?:be\s+)?(?:read|opened|open|accessed|access)\b"
+    r"|\baccess\s+(?:was\s+|is\s+)?(?:denied|forbidden|refused)|\bpermission denied"
+    r"|не\s+вдалося\s+(?:прочитати|відкрити|отримати\s+доступ)"
+    r"|доступ\w*\s+(?:заборонен|відхилен)|немає\s+доступу\s+до\s+(?:файл|документ|джерел)", re.I | re.U)
+_FILES = re.compile(r"\b(?:files?|documents?|sources?|attachments?|sow|annex|spreadsheets?|pdfs?)\b"
+                    r"|файл|документ|джерел|додат|таблиц", re.I | re.U)
+
+
+def false_access_claim(text: str) -> bool:
+    return bool(_READ_FAIL.search(text or "") and _FILES.search(text or ""))
+
+
+def drop_false_access_claims(blocks: List[dict], srcs: List[dict]) -> int:
+    """Drops the model's facts that say files or sources could not be read, when no source of the sheet was denied
+    or unsupported. Facts the person wrote or edited stay. Returns how many were dropped."""
+    if any(s.get("access") in ("denied", "unsupported") for s in srcs or []):
+        return 0
+    n = 0
+    for b in blocks or []:
+        keep = []
+        for f in b.get("facts") or []:
+            if not M.is_protected(f) and false_access_claim((f.get("label") or "") + " " + (f.get("text") or "")):
+                n += 1
+                continue
+            keep.append(f)
+        b["facts"] = keep
+    return n
 
 
 def gap_facts(facts: Dict[str, List[dict]], blocks: List[dict], checked_at: str, skip: tuple = ()) -> List[dict]:
@@ -1629,6 +1665,9 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             notes.append(f"Stand-up: {n_meta} line(s) about the sources instead of the work were dropped.")
         if n_tr:
             notes.append(f"Stand-up: {n_tr} line(s) taken from the Tracker.")
+        n_od = SU.collapse_overdue(facts, tracker, lang, checked, wanted)       # PB-249: overdue items as one line
+        if n_od:
+            notes.append(f"Stand-up: {n_od} overdue Tracker item(s) put on one line.")
     srcmap = {s["id"]: s for s in srcs}
     try:
         year = int(str((req.get("meeting") or {}).get("start") or req.get("today") or "")[:4])
@@ -1675,6 +1714,10 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         if b.get("only_if_data") and b in ask_blocks and t not in ("header", "gaps"):
             if not any(f.get("status") != "not_found" for f in b["facts"]):
                 b["facts"] = []           # "Only if there is data": an empty block stays empty and is not shown
+    n_false = drop_false_access_claims([b for b in sheet["blocks"] if b in ask_blocks], srcs)   # PB-249
+    if n_false:
+        notes.append(f"{n_false} fact(s) said files could not be read while every source was readable: dropped "
+                     "(Sources says which files were not opened).")
     n_rep = tidy(sheet["blocks"], ask_blocks)
     if n_rep:
         notes.append(f"Clean-up: {n_rep} fact(s) that repeated another block were dropped.")
@@ -1705,7 +1748,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     sheet["client_scope"] = CS.for_sheet(req)       # the search during the call keeps to it, "hide nothing" included
     if tracker and SU.has_blocks(sheet["blocks"]):
         from . import tracker as TR
-        sheet["tracker"] = TR.for_sheet(tracker)    # the live window's fallback for the My update card
+        sheet["tracker"] = TR.for_sheet(tracker, "uk" if str(lang).startswith("uk") else "en")   # the My update card's fallback
     sr = Z.report(srcs, asker.route, (req.get("model") or None) if asker.route == route else None, windows, plan_mode)
     sheet["size_report"] = {k: sr[k] for k in ("route", "model", "window", "reserve", "total_tokens", "state", "plan")}
     sheet["route"] = asker.route

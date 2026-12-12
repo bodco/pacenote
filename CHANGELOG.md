@@ -5,6 +5,12 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The Meeting Sheet catches up with the day before the call.** In the hour before a prepared call, a call of the same
+  project held after the sheet was built (an internal sync, a rehearsal's coach lessons) is laid into the sheet: changed
+  facts are marked, the team's decisions and the planned length are applied, and the header says "Updated at hh:mm from
+  <call>"; it reuses the sheet and costs a few cents. A stand-up's My update starts from yesterday's calls with the
+  overdue Tracker items on one line, a sheet no longer says files could not be read when they were readable, and a key
+  document (SOW, annex, change log) that was not opened keeps the sheet at Almost (PB-249).
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).
