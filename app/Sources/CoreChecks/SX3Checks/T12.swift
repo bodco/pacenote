@@ -17,9 +17,9 @@ private final class Counter: @unchecked Sendable {
 
 private struct Down: Error {}
 
-private let t12A = "11111111-1111-4111-8111-111111111111"
-private let t12B = "22222222-2222-4222-8222-222222222222"
-private let t12Project = "33333333-3333-4333-8333-333333333333"
+private let t12A = "11111111-1111-1111-1111-111111111111"
+private let t12B = "22222222-2222-2222-2222-222222222222"
+private let t12Project = "33333333-3333-3333-3333-333333333333"
 
 private func t12Answer(_ ids: [String], truncated: Bool = false) -> Data {
     let objs = ids.map { ["object_id": $0, "rev": 1, "kind": "transcript", "reason": "series", "owner": "Emily", "bytes": 120] as [String: Any] }
