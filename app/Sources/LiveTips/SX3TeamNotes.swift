@@ -23,7 +23,7 @@ struct SX3CallNote: View {
     }
 
     private var key: String? {
-        let on = SX3Flag.on(AppConfig.load(from: AppPaths.config))
+        let on = SX3Flag.on(AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config))
         guard on, let p = PyTool.project(of: file).project else { return nil }
         return SX3TeamNotes.callNote(mode: sync.mode(of: p), linkedToOrg: p.linkedToOrgProject, flagOn: on)
     }

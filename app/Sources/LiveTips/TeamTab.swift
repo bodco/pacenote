@@ -33,6 +33,9 @@ final class TeamStore: ObservableObject {
     @Published private(set) var truncated = false
     /// PB-122 app-T11: the server says a member keeps a searched project in M1 (the footer never names them).
     @Published private(set) var m1Note = false
+    /// PB-122 app-T11: the SX3 storage policy of `orgID` (from GET /v1/me); unknown is the conservative reading (M1 allowed).
+    @Published private(set) var storagePolicy = OrgStoragePolicy()
+    private var storagePolicyOrg = ""
     @Published private(set) var loading = false
     @Published private(set) var problem: String?
     /// Projects and call types seen in the loaded calls, for their filters (the server has no list of the team's projects).
@@ -77,6 +80,7 @@ final class TeamStore: ObservableObject {
     /// Signed out or the organizations changed: nothing of the team's stays in memory.
     func clear() {
         people = nil; items = []; next = nil; overview = nil; averages = nil; hits = nil; problem = nil; projects = []; types = []
+        storagePolicy = OrgStoragePolicy(); storagePolicyOrg = ""
         if !Self.orgs.contains(where: { $0.id == orgID }) { orgID = Self.orgs.first?.id ?? "" }
     }
 
@@ -85,12 +89,22 @@ final class TeamStore: ObservableObject {
         guard !orgID.isEmpty else { return }
         if analysisRules == nil { analysisRules = await Task.detached { callAnalysisRules }.value }
         if people == nil { await loadPeople() }
+        await loadStoragePolicy()
         await reload()
+    }
+
+    /// PB-122 app-T11: the organization's `allow_local_only` for the list note. Quiet: a failed read never shows a
+    /// problem on the Team tab, it keeps the conservative reading. Only with the flag on.
+    private func loadStoragePolicy() async {
+        let org = orgID
+        guard sx3On, storagePolicyOrg != org else { return }
+        guard let r = try? await PacenoteAccount.shared.api("GET", "/v1/me"), r.1 == 200, org == orgID else { return }
+        storagePolicy = TeamCalls.storagePolicy(me: r.0, org: org); storagePolicyOrg = org
     }
 
     func switchOrg(_ id: String) async {
         orgID = id; person = ""; team = ""; project = ""; type = ""; series = ""; query = ""
-        people = nil; hits = nil; averages = nil
+        people = nil; hits = nil; averages = nil; storagePolicy = OrgStoragePolicy(); storagePolicyOrg = ""
         await start()
     }
 
@@ -160,7 +174,7 @@ final class TeamStore: ObservableObject {
         hits = s.hits; truncated = s.truncated
     }
 
-    private var sx3On: Bool { SX3Flag.on(AppConfig.load(from: AppPaths.config)) }
+    private var sx3On: Bool { SX3Flag.on(AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config)) }
 
     /// PB-122 app-T11: one POST per project (the chosen one, else every project the list shows), merged. The server
     /// decides access; the answer carries `m1_note` and no organization, period or person filter (the person is kept here).
@@ -170,18 +184,29 @@ final class TeamStore: ObservableObject {
         var parts: [TeamCalls.ProjectSearch] = []
         var refused: (Data, Int)?
         for p in targets {
-            let body = TeamCalls.projectSearchBody(project: p.id, q: query)
-            let r: (Data, Int)
-            do { r = try await PacenoteAccount.shared.api("POST", TeamCalls.projectSearchPath, body: body) } catch {
-                problem = L("team.err.network"); return
+            // the period is applied after the answer, so later pages are followed (a few) for the matches of a short period
+            var cursor: String?
+            for page in 0..<TeamCalls.projectSearchPages {
+                let body = TeamCalls.projectSearchBody(project: p.id, q: query, cursor: cursor)
+                let r: (Data, Int)
+                do { r = try await PacenoteAccount.shared.api("POST", TeamCalls.projectSearchPath, body: body) } catch {
+                    if page > 0 { break }                            // a later page is extra: keep what came
+                    problem = L("team.err.network"); return
+                }
+                if r.1 == 403 && page == 0 { refused = r; break }   // a project this person may not search: the others still answer
+                guard r.1 == 200, let s = TeamCalls.projectSearch(r.0, projectID: p.id, projectName: p.name) else {
+                    if page > 0 { break }
+                    failedSearch(r.0, r.1); return
+                }
+                parts.append(s)
+                guard let n = s.next, !n.isEmpty, n != cursor else { break }
+                cursor = n
             }
-            if r.1 == 403 { refused = r; continue }                 // a project this person may not search: the others still answer
-            guard r.1 == 200, let s = TeamCalls.projectSearch(r.0, projectID: p.id, projectName: p.name) else { failedSearch(r.0, r.1); return }
-            parts.append(s)
         }
         AnalyticsTracker.shared.perf("team_search", ms: Int(Date().timeIntervalSince(t0) * 1000), ok: !parts.isEmpty, o: orgID)
         if parts.isEmpty, let r = refused { failedSearch(r.0, r.1); return }
-        let all = TeamCalls.mergeProjectSearch(parts, person: person)
+        let f = filter
+        let all = TeamCalls.mergeProjectSearch(parts, person: person, from: f.from, to: f.to)
         hits = all.hits; m1Note = all.m1Note; truncated = false
     }
 
@@ -359,9 +384,12 @@ struct TeamView: View {
                 .listStyle(.inset)
             }
             // PB-122 app-T11: some calls may be kept on a member's Mac only (spec 1A.6)
-            SX3NoteLine(key: SX3TeamNotes.listNote(flagOn: SX3Flag.on(AppConfig.load(from: AppPaths.config))))
+            SX3NoteLine(key: SX3TeamNotes.listNote(flagOn: sx3Config, person: store.person, allowLocalOnly: store.storagePolicy.allowLocalOnly))
         }
     }
+
+    /// PB-122 app-T11: the flag `sx3` for the note lines (the cached config, not a disk read on every render).
+    private var sx3Config: Bool { SX3Flag.on(AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config)) }
 
     private func searchResults(_ hits: [TeamCalls.Hit]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -386,7 +414,7 @@ struct TeamView: View {
                 .listStyle(.inset)
             }
             // PB-122 app-T11: a member keeps a searched project in M1; the footer never names them
-            SX3NoteLine(key: SX3TeamNotes.searchNote(m1Note: store.m1Note, flagOn: SX3Flag.on(AppConfig.load(from: AppPaths.config))))
+            SX3NoteLine(key: SX3TeamNotes.searchNote(m1Note: store.m1Note, flagOn: sx3Config))
         }
     }
 

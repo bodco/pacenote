@@ -310,9 +310,12 @@ public enum TeamCalls {
     /// hits of one call (transcript and notes) become one row, the first as the server ranked them.
     public static func projectSearch(_ d: Data, projectID: String, projectName: String) -> ProjectSearch? {
         guard let o = obj(d), let items = o["hits"] as? [[String: Any]] else { return nil }
-        var seen = Set<String>(), out: [Hit] = []
+        var at: [String: Int] = [:], out: [Hit] = []
         for h in items {
-            guard let cid = h["call_id"] as? String, !cid.isEmpty, seen.insert(cid).inserted else { continue }
+            guard let cid = h["call_id"] as? String, !cid.isEmpty else { continue }
+            // a later hit of the same call (notes after transcript) may carry the date the first one lacks
+            if let i = at[cid] { if out[i].call.start == nil { out[i].call.start = date(h["said_at"]) }; continue }
+            at[cid] = out.count
             let owner = h["owner"] as? [String: Any]
             let call = Item(id: cid, ownerID: (owner?["user_id"] as? String) ?? "", ownerName: (owner?["name"] as? String) ?? "",
                             projectID: projectID, projectName: projectName, title: nil, start: date(h["said_at"]), durationS: 0,
@@ -323,11 +326,35 @@ public enum TeamCalls {
         return ProjectSearch(hits: out, next: o["next_cursor"] as? String, m1Note: (o["m1_note"] as? Bool) == true)
     }
 
-    /// Several project answers as one list: no call twice, and a chosen person keeps only their own hits.
-    public static func mergeProjectSearch(_ parts: [ProjectSearch], person: String) -> ProjectSearch {
+    /// Several project answers as one list: no call twice, a chosen person keeps only their own hits, and the chosen
+    /// period (`from` ... `to`, both ends included) keeps only the calls said in it. The request carries no period, so
+    /// it is applied here. A call whose hits carry no `said_at` is kept: nothing says it is outside the period.
+    public static func mergeProjectSearch(_ parts: [ProjectSearch], person: String, from: Date? = nil, to: Date? = nil) -> ProjectSearch {
+        func inPeriod(_ d: Date?) -> Bool {
+            guard let d else { return true }
+            return (from.map { d >= $0 } ?? true) && (to.map { d <= $0 } ?? true)
+        }
+        // one date per call over every page and project (the first known), so an undated copy of a call said outside
+        // the period cannot bring it back
+        var when: [String: Date] = [:]
+        for h in parts.flatMap(\.hits) { if when[h.call.id] == nil, let d = h.call.start { when[h.call.id] = d } }
         var seen = Set<String>(), hits: [Hit] = []
-        for h in parts.flatMap(\.hits) where (person.isEmpty || h.call.ownerID == person) && seen.insert(h.call.id).inserted { hits.append(h) }
+        for var h in parts.flatMap(\.hits) where (person.isEmpty || h.call.ownerID == person) && seen.insert(h.call.id).inserted {
+            h.call.start = when[h.call.id]
+            if inPeriod(h.call.start) { hits.append(h) }
+        }
         return ProjectSearch(hits: hits, next: parts.compactMap(\.next).first, m1Note: parts.contains { $0.m1Note })
+    }
+
+    /// How many pages (of 50 hits) one project search follows `next_cursor` for. The period is applied after the
+    /// answer, so the first page alone could hold no match of a short period while later pages do.
+    public static let projectSearchPages = 4
+
+    /// The SX3 storage policy of one organization from the raw GET /v1/me answer (`organizations[].policy`).
+    /// An organization or a policy the answer does not carry is the conservative reading of `OrgStoragePolicy`.
+    public static func storagePolicy(me d: Data, org: String) -> OrgStoragePolicy {
+        let orgs = (obj(d)?["organizations"] as? [[String: Any]]) ?? []
+        return OrgStoragePolicy(orgs.first { ($0["id"] as? String) == org }?["policy"] as? [String: Any])
     }
 
     public struct Hit: Identifiable, Equatable {
@@ -510,8 +537,12 @@ public enum SX3TeamNotes {
     /// The footer of a team search: the server says (`m1_note`) that a member keeps this project in M1.
     public static func searchNote(m1Note: Bool, flagOn: Bool) -> String? { flagOn && m1Note ? searchKey : nil }
 
-    /// The note on the lead's team list (spec 1A.6): the list carries no per-call place, so it shows whenever the flag is on.
-    public static func listNote(flagOn: Bool) -> String? { flagOn ? listKey : nil }
+    /// The note on the lead's team list (spec 1A.6): it speaks of "this person", so it shows only while one person is
+    /// chosen, and only where the organization allows M1 (`allow_local_only`); else no member can keep a call local.
+    /// The list carries no per-call place, so it does not say which calls.
+    public static func listNote(flagOn: Bool, person: String, allowLocalOnly: Bool) -> String? {
+        flagOn && !person.isEmpty && allowLocalOnly ? listKey : nil
+    }
 
     /// The note on the call page: the project is kept on this Mac only (M1) and is shared with an organization's project.
     public static func callNote(mode: StorageMode, linkedToOrg: Bool, flagOn: Bool) -> String? {
