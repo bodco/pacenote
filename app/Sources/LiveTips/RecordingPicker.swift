@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import SwiftUI
 import LiveTipsCore
 
@@ -28,7 +29,28 @@ enum RecordingPicker {
         AnalyticsTracker.shared.screen("recording_picker", o: AnalyticsTracker.shared.callOrg)      // S5: an AppKit panel
     }
 
+    /// PB-186: the front door for "One window". The system picker (hover a window, one click) when it can be used;
+    /// the list (`show`) when asked for (Option held, a menu item), when VoiceOver is on, when the system picker is
+    /// unavailable or fails, or when it cannot say which window was clicked. Cancel calls `done(nil)`: callers keep the old state.
+    @MainActor static func choose(windows: [RecTargets.Window], preselect: CGWindowID?, previous: CGWindowID? = nil, forceList: Bool = false,
+                                  done: @escaping ((RecSource, String)?) -> Void) {
+        if forceList || NSWorkspace.shared.isVoiceOverEnabled { show(windows: windows, preselect: preselect, done: done); return }
+        close(nil)
+        onPick = done
+        SystemWindowPicker.shared.present(previous: previous) { result in
+            switch result {
+            case .choice(let c): close(c)
+            case .cancelled: close(nil)
+            case .list:
+                guard let f = onPick else { return }
+                onPick = nil
+                show(windows: windows, preselect: preselect, done: f)
+            }
+        }
+    }
+
     @MainActor static func close(_ choice: (RecSource, String)?) {
+        SystemWindowPicker.shared.dismiss()
         let f = onPick; onPick = nil
         let p = panel; panel = nil
         p?.close()
@@ -223,5 +245,85 @@ struct RecordingPickerView: View {
         if selected.hasPrefix("w"), let id = UInt32(selected.dropFirst()), let w = windows.first(where: { $0.id == id }) { return (.window(id), w.label) }
         if selected.hasPrefix("d"), let id = UInt32(selected.dropFirst()), let d = displays.first(where: { $0.id == id }) { return (.display(id), d.name) }
         return nil
+    }
+}
+
+/// PB-186: the system window picker (SCContentSharingPicker, one window, Pacenote's own windows left out). The window
+/// ID comes from the picker's filter (macOS 15.2 and later); before that the filter's rectangle must fit exactly one
+/// window, otherwise the list is shown. The decision itself is `WindowPick` in LiveTipsCore (CoreChecks).
+@MainActor final class SystemWindowPicker: NSObject, SCContentSharingPickerObserver {
+    static let shared = SystemWindowPicker()
+    enum Result { case choice((RecSource, String)), cancelled, list }
+    private var finish: ((Result) -> Void)?
+    private var previous: UInt32?
+
+    func present(previous prev: UInt32?, _ done: @escaping (Result) -> Void) {
+        dismiss()
+        finish = done; previous = prev
+        let picker = SCContentSharingPicker.shared
+        var cfg = SCContentSharingPickerConfiguration()
+        cfg.allowedPickerModes = [.singleWindow]
+        cfg.allowsChangingSelectedContent = false
+        if let id = Bundle.main.bundleIdentifier { cfg.excludedBundleIDs = [id] }
+        picker.defaultConfiguration = cfg
+        picker.maximumStreamCount = 1
+        picker.add(self)
+        picker.isActive = true
+        NSApp.activate(ignoringOtherApps: true)
+        picker.present(using: .window)
+    }
+
+    /// Stops listening; a pending answer is dropped (the call ended, or another picker opened).
+    func dismiss() {
+        guard finish != nil else { return }
+        finish = nil
+        SCContentSharingPicker.shared.remove(self)
+        SCContentSharingPicker.shared.isActive = false
+    }
+
+    /// The one funnel: what the picker said goes through `WindowPick.apply` (cancel keeps the old window, a failure or an
+    /// unclear click opens the list), so the tested logic is the logic that runs.
+    private func answer(_ o: WindowPick.Outcome, label: String = "") {
+        guard let f = finish else { return }
+        let prev = previous
+        finish = nil; previous = nil
+        SCContentSharingPicker.shared.remove(self)
+        SCContentSharingPicker.shared.isActive = false
+        let a = WindowPick.apply(o, previous: prev)
+        if a.openList { f(.list); return }
+        if case .picked(let id) = o, a.selection == id { f(.choice((.window(id), label))) } else { f(.cancelled) }
+    }
+
+    nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
+        Task { @MainActor in self.answer(.cancelled) }
+    }
+
+    nonisolated func contentSharingPickerStartDidFailWithError(_ error: Error) {
+        Task { @MainActor in self.answer(.failed) }
+    }
+
+    nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
+        var ids: [UInt32] = []
+        if #available(macOS 15.2, *) { ids = filter.includedWindows.map { $0.windowID } }
+        let r = SCShareableContent.info(for: filter).contentRect
+        Task { @MainActor in
+            guard self.finish != nil else { return }
+            let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let list = (content?.windows ?? []).compactMap { w -> WindowPick.Window? in
+                guard let a = w.owningApplication, w.windowLayer == 0 else { return nil }
+                return WindowPick.Window(id: w.windowID, pid: a.processID, x: w.frame.minX, y: w.frame.minY, width: w.frame.width, height: w.frame.height)
+            }
+            let rect = r.isEmpty ? nil : WindowPick.Rect(x: r.minX, y: r.minY, width: r.width, height: r.height)
+            let own = ProcessInfo.processInfo.processIdentifier
+            switch WindowPick.resolve(ids: ids, rect: rect, windows: list, ownPid: own) {
+            case .list: self.answer(.unresolved)
+            case .window(let id):
+                let w = content?.windows.first { $0.windowID == id }
+                let app = w?.owningApplication?.applicationName ?? ""
+                let title = w?.title ?? ""
+                let label = title.isEmpty ? app : app + " - " + title
+                self.answer(.picked(id), label: label.isEmpty ? L("rec.pick.title") : label)
+            }
+        }
     }
 }

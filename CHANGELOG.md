@@ -16,6 +16,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   stand-ups), "❓" only on real questions, no project search card for small talk or with no answer, "the client"
   instead of "Speaker 4" on cards (PB-248).
 
+- **One window is picked by pointing at it.** Choosing One window opens the macOS window picker: hover a window, click it, and exactly that window is recorded (not another window of the same app); Cancel changes nothing. The list stays for VoiceOver, Option on Change, Choose from a list in the recording menu, and when the system picker fails (PB-186).
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).

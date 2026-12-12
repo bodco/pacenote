@@ -248,3 +248,48 @@ public enum MeetingWindow {
         }
     }
 }
+
+/// PB-186: the system window picker (hover over a window, one click). Turns what the picker says into the window ID
+/// that is recorded, and keeps the old choice when the person cancels. Pure logic, so CoreChecks can test it.
+public enum WindowPick {
+    public struct Rect: Equatable {
+        public var x: Double, y: Double, width: Double, height: Double
+        public init(x: Double, y: Double, width: Double, height: Double) { self.x = x; self.y = y; self.width = width; self.height = height }
+    }
+    public struct Window: Equatable {
+        public var id: UInt32; public var pid: Int32; public var frame: Rect
+        public init(id: UInt32, pid: Int32, x: Double, y: Double, width: Double, height: Double) {
+            self.id = id; self.pid = pid; frame = Rect(x: x, y: y, width: width, height: height)
+        }
+    }
+    public enum Resolution: Equatable { case window(UInt32), list }
+    public enum Outcome: Equatable { case picked(UInt32), cancelled, failed, unresolved }
+    public struct Applied: Equatable {
+        public var selection: UInt32?; public var openList: Bool
+        public init(selection: UInt32?, openList: Bool) { self.selection = selection; self.openList = openList }
+    }
+
+    /// `ids`: the window IDs of the picker's filter (macOS 15.2 and later); `rect`: its content rectangle (all versions).
+    /// The ID wins. Without one, a rectangle that fits exactly one window of another app is that window; two twins, or
+    /// none, mean the list (never a guess: that would record another window of the same app).
+    public static func resolve(ids: [UInt32], rect: Rect?, windows: [Window], ownPid: Int32) -> Resolution {
+        if let id = ids.first {
+            if windows.contains(where: { $0.id == id && $0.pid == ownPid }) { return .list }
+            return .window(id)
+        }
+        guard let r = rect else { return .list }
+        func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) <= 1 }
+        let fit = windows.filter { $0.pid != ownPid && near($0.frame.x, r.x) && near($0.frame.y, r.y)
+                                   && near($0.frame.width, r.width) && near($0.frame.height, r.height) }
+        return fit.count == 1 ? .window(fit[0].id) : .list
+    }
+
+    /// What the choice is after the picker answered. Cancel changes nothing; a failure or an unclear click opens the list.
+    public static func apply(_ o: Outcome, previous: UInt32?) -> Applied {
+        switch o {
+        case .picked(let id): return Applied(selection: id, openList: false)
+        case .cancelled: return Applied(selection: previous, openList: false)
+        case .failed, .unresolved: return Applied(selection: previous, openList: true)
+        }
+    }
+}
