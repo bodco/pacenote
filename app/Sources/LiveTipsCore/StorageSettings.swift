@@ -150,7 +150,12 @@ public enum StorageLocalStores {
         return total
     }
 
-    /// Deletes the whole voice store (spec 4.4). Only the `voices` folder under `support`; false when `dir` is not that folder.
+    /// The voice store can be deleted only when it holds something and no call is recording or finishing: the recorder
+    /// keeps the library in memory during a call and writes every voice print back on its next save.
+    public static func canDeleteVoices(callRunning: Bool, bytes: Int64?) -> Bool { !callRunning && (bytes ?? 0) > 0 }
+
+    /// Deletes the whole voice store (spec 4.4). Only the `voices` folder under `support` (the app folder that holds
+    /// `voices/voices.json`); false when `dir` is not that folder.
     @discardableResult
     public static func deleteVoices(in support: URL, fm: FileManager = .default) -> Bool {
         let dir = voices(in: support)

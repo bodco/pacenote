@@ -108,6 +108,21 @@ func sx3CheckT5a() async {
     expect(fm.fileExists(atPath: over.appendingPathComponent("old.md").path) && fm.fileExists(atPath: support.appendingPathComponent("config.json").path),
            "SX3 T5a: nothing but the voice store is deleted")
     expect(StorageLocalStores.deleteVoices(in: support), "SX3 T5a: deleting an already empty store is fine")
+    // fix 1: never during a call (the recorder writes the library back), the Settings voice list reloads, the real folder is used
+    expect(!StorageLocalStores.canDeleteVoices(callRunning: true, bytes: 2000) && StorageLocalStores.canDeleteVoices(callRunning: false, bytes: 2000)
+           && !StorageLocalStores.canDeleteVoices(callRunning: false, bytes: 0) && !StorageLocalStores.canDeleteVoices(callRunning: false, bytes: nil),
+           "SX3 T5a: the voice store is deleted only with something in it and no call running")
+    let pane = (try? String(contentsOf: src.appendingPathComponent("StorageSettingsPane.swift"), encoding: .utf8)) ?? ""
+    let del = pane.range(of: "private func deleteVoices()").map { String(pane[$0.lowerBound...].prefix(600)) } ?? ""
+    expect(del.contains("guard !Self.callBusy") && del.contains("model.loadVoices()"),
+           "SX3 T5a: the delete refuses during a call (checked when it runs) and reloads the Settings voice list")
+    expect(pane.contains("canDeleteVoices(callRunning: Self.callBusy") && pane.contains("CallEngine.shared.isRunning || CallEngine.shared.isFinalizing"),
+           "SX3 T5a: the delete button is off while a call records or finishes")
+    expect(pane.contains("CallEngine.shared.appRoot") && !pane.contains("StorageLocalStores.voices(in: support)") && !del.contains("AppPaths.support"),
+           "SX3 T5a: the voice store is the app folder's voices (as SettingsModel.voicesPath), not always Application Support")
+    let setDef = pane.range(of: "private func setDefault(").map { String(pane[$0.lowerBound...].prefix(500)) } ?? ""
+    expect(setDef.contains("removeObject(forKey: StorageFirstRunWindow.pendingMoveKey)"),
+           "SX3 T5a: a new default drops the saved move list of the old one")
     expect(StorageLocalStores.overwrittenKeepDays == 30 && StorageLocalStores.voicesFolder == "voices" && StorageLocalStores.overwrittenFolder == "overwritten",
            "SX3 T5a: the folder names and the 30 days of the spec")
 }

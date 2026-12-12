@@ -7,7 +7,8 @@ import LiveTipsCore
 // The logic is in LiveTipsCore/StorageSettings.swift (checked by CoreChecks). Nothing here moves or writes a project:
 // the dialog hands a decision on (it is kept for the migration, app-T7). The pane shows only with the flag `sx3` on.
 // What the engine and the server will count (copy sizes, the flagged list, the organization policy) is not wired yet:
-// those rows say "-" or stay hidden until their tasks land. Folder sizes are read off the main thread.
+// those rows say "-" or stay hidden until their tasks land. Folder sizes are read off the main thread. The voice store is
+// `<app folder>/voices` (as SettingsModel.voicesPath) and is never deleted while a call records or finishes.
 
 /// What the pane draws. The appshots give it fixed demo data; the app fills it from the registry and the disk.
 struct StorageSettingsData {
@@ -75,7 +76,7 @@ struct StorageSettingsPane: View {
                     Text(L("storage.voices.sub", ["size": data.voiceBytes.map(Self.size) ?? "-"]))
                         .font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
                     Button(L("storage.voices.delete")) { askDeleteVoices = true }
-                        .buttonStyle(.pnSecondary).disabled((data.voiceBytes ?? 0) == 0)
+                        .buttonStyle(.pnSecondary).disabled(!StorageLocalStores.canDeleteVoices(callRunning: Self.callBusy, bytes: data.voiceBytes))
                 }
             }
             Section {
@@ -126,9 +127,13 @@ struct StorageSettingsPane: View {
     }
 
     /// The default is kept on this Mac until the server keeps it (app-T4 key); no project changes.
+    /// A new default drops the saved move list: it was "move these to the old default" and the migration must not read it as the new one.
     private func setDefault(_ m: StorageMode) {
+        let changed = m != accountDefault
         accountDefault = m
-        if preview == nil { UserDefaults.standard.set(m.rawValue, forKey: StorageFirstRunWindow.defaultKey) }
+        guard preview == nil else { return }
+        UserDefaults.standard.set(m.rawValue, forKey: StorageFirstRunWindow.defaultKey)
+        if changed { UserDefaults.standard.removeObject(forKey: StorageFirstRunWindow.pendingMoveKey) }
     }
 
     /// "Use this for all my projects": the dialog (the button is off when nothing would move or be skipped).
@@ -145,10 +150,19 @@ struct StorageSettingsPane: View {
         AppLog.app("sx3 storage settings: all projects to \(d.defaultMode.rawValue), \(d.moveSlugs.count) to move, \(d.skippedSlugs.count) skipped")
     }
 
+    /// A call recording or finishing: the recorder would write the voice library back (checked again when the delete runs).
+    static var callBusy: Bool { CallEngine.shared.isRunning || CallEngine.shared.isFinalizing }
+    /// The folder that holds `voices/voices.json`, the same as `SettingsModel.voicesPath` (the app folder, not always Application Support).
+    static var voicesRoot: URL { URL(fileURLWithPath: CallEngine.shared.appRoot, isDirectory: true) }
+
     private func deleteVoices() {
-        let support = AppPaths.support
+        guard preview == nil else { return }
+        guard !Self.callBusy else { AppLog.app("sx3 storage settings: voice store not deleted, a call is running"); return }
+        let root = Self.voicesRoot
         Task {
-            await Task.detached { _ = StorageLocalStores.deleteVoices(in: support) }.value
+            let ok = await Task.detached { StorageLocalStores.deleteVoices(in: root) }.value
+            if !ok { AppLog.app("sx3 storage settings: the voice store could not be deleted") }
+            model.loadVoices()
             await load()
         }
     }
@@ -158,10 +172,10 @@ struct StorageSettingsPane: View {
     /// Registry rows now, folder sizes off the main thread.
     private func load() async {
         data.projects = Self.rows(model)
-        let support = AppPaths.support
+        let support = AppPaths.support, root = Self.voicesRoot
         let folder = (StorageLocalStores.overwritten(in: support).path as NSString).abbreviatingWithTildeInPath
         let sizes = await Task.detached(priority: .utility) {
-            (StorageLocalStores.size(of: StorageLocalStores.voices(in: support)), StorageLocalStores.size(of: StorageLocalStores.overwritten(in: support)))
+            (StorageLocalStores.size(of: StorageLocalStores.voices(in: root)), StorageLocalStores.size(of: StorageLocalStores.overwritten(in: support)))
         }.value
         data.voiceBytes = sizes.0; data.overwrittenBytes = sizes.1; data.overwrittenFolder = folder
     }
