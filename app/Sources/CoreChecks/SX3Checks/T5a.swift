@@ -23,6 +23,17 @@ func sx3CheckT5a() async {
     expect(!StorageSettingsNav.visible(flagOn: false) && StorageSettingsNav.visible(flagOn: true), "SX3 T5a: the pane shows only with the flag on")
     expect(settings.contains("SX3Flag.on(model.config)"), "SX3 T5a: the sidebar and the switch read the flag")
 
+    // search: the pane is found with the flag on (by its title, in English and Ukrainian words), never with it off
+    let byTitle: (SettingsSearchEntry) -> [String] = { _ in ["Storage"] }
+    expect(SettingsSearch.find("storage", in: SettingsSearch.entries(sx3: true), titles: byTitle).contains { $0.pane == "storage" },
+           "SX3 T5a: search finds the Storage pane with the flag on")
+    expect(SettingsSearch.find("сховище", in: SettingsSearch.entries(sx3: true), titles: byTitle).contains { $0.pane == "storage" },
+           "SX3 T5a: search finds the Storage pane by a Ukrainian word")
+    expect(!SettingsSearch.entries(sx3: false).contains { $0.pane == "storage" } && !SettingsSearch.entries.contains { $0.pane == "storage" },
+           "SX3 T5a: search never lists the Storage pane with the flag off")
+    expect(SettingsSearch.entries(sx3: true).filter { $0.pane == "storage" }.count == 1 && SettingsSearch.storageEntry.titleKey == "storage.pane.title",
+           "SX3 T5a: one search entry, titled storage.pane.title")
+
     // all my projects to M2: the projects elsewhere move, the M1 ones upload, M3 only drops its copy
     let toServer = StorageApplyAllPlan.make(target: .server, projects: all)
     expect(toServer.moves.map(\.slug) == ["orbit", "beta", "delta"] && toServer.count == 3 && toServer.skipped.isEmpty,

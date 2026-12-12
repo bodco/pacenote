@@ -41,6 +41,7 @@ struct StorageSettingsPane: View {
 
     static func size(_ b: Int64) -> String {
         let f = ByteCountFormatter(); f.countStyle = .file
+        f.allowsNonnumericFormatting = false      // 0 reads "0 KB", not "Zero KB"
         return f.string(fromByteCount: b)
     }
 
