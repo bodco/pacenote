@@ -70,6 +70,12 @@ DEFAULTS = {
     "lang_foreign_min": 0.5,    # PB-30: a language outside the set is recognised from this detector probability
     "silence_max_s": 2.5,       # PB-30 (rules/asr_filters.yaml > silence_stop_phrases): only lines this short ...
     "silence_rms": 0.0035,      # ... whose speech frames are this quiet (well under the VAD floor) are dropped
+    # PB-246: the segmenter already drops anything under min_rms (0.003), so the band above is almost empty. A closing
+    # phrase (a family, see SILENCE_STOP_FAMILIES) on a line quieter than silence_family_rms is also dropped when
+    # Whisper says no speech (>= silence_nsp), or decoded it unsure while the speech is under silence_share of the line.
+    "silence_family_rms": 0.012,
+    "silence_nsp": 0.6,         # = the no_speech_threshold the decode already uses
+    "silence_share": 0.4,
     "translate": True,          # PB-30: a line Whisper wrote in another language is translated in the background
     "translate_timeout_s": 15.0,  # ... each request (local model, then the PM's AI route) has this deadline
     "translate_queue": 16,      # ... lines waiting for a translation; when behind the oldest stays marked
@@ -190,10 +196,11 @@ DICT_RULES: list = []         # 0.10.0: the PM's dictionary, "heard as" variants
 def clean_text(text: str, prompt_words: set[str]) -> str:
     """Remove Whisper artefacts. Returns "" when nothing real is left."""
     text = (text or "").strip()
-    if norm(text) not in SILENCE_STOP_PHRASES:     # PB-30: a listed stop-phrase is judged by loudness in asr_segment()
+    stop = stop_kind(text) is not None             # PB-30/PB-246: a stop-phrase is judged by loudness in asr_segment()
+    if not stop:
         parts = re.split(r"(?<=[.!?…])\s+", text)
         text = " ".join(p for p in parts if p and not any(rx.search(p) for rx in HALLUCINATION_PATTERNS)).strip()
-    if not text or norm(text) in HALLUCINATIONS:
+    if not text or (norm(text) in HALLUCINATIONS and not stop):
         return ""
     # Repetition loop ("Маша, Льоша, Маша, Льоша, ..." or "сьому сьому сьому"): collapse repeats;
     # if the repeats were most of the line, the whole line is noise.
@@ -354,19 +361,85 @@ SILENCE_STOP_PHRASES = {
 }
 
 
-def silence_stop(text: str, speech_s: float, rms: float, cfg: dict) -> bool:
+# PB-246: the closing and credit phrases Whisper writes on silence or noise, as families (matched on the whole line
+# after norm()), in uk, en, ru, de, es, it. Mirrored in rules/asr_filters.yaml > silence_stop_families (a test keeps
+# the two in step). A word list is never enough: Whisper varies the object ("за увагу", "за перегляд", "fürs Zuschauen").
+_THANKS = (r"(?:дякую|дякуємо|спасибо|благодарю|thank you|thanks|danke|vielen dank|gracias|muchas gracias|grazie|"
+           r"molte grazie|merci)")
+SILENCE_STOP_FAMILIES = (
+    # thanks for the attention / viewing / listening
+    r"(?:всім |всем |to everyone )?" + _THANKS + r"(?: \w+){0,2} (?:за|for|fürs|für|por|per|pour)(?: \w+){0,3} "
+    r"(?:увагу|уважність|перегляд\w*|слухання|просмотр\w*|внимание|watching|listening|attention|viewing|"
+    r"zuschauen|zuhören|aufmerksamkeit|atención|atencion|ver|visione|ascolto|l?attenzione|guardare|ascoltare)"
+    r"(?: \w+){0,3}",
+    # goodbyes and good wishes
+    r"(?:до зустрічі|до побачення|до наступного (?:разу|відео)|до скорої зустрічі|до нових зустрічей|"
+    r"всього найкращого|усього найкращого|всього доброго|усього доброго|гарного дня|на все добре|бувайте|"
+    r"до свидания|до встречи|до скорой встречи|всего доброго|всего хорошего|всего наилучшего|"
+    r"see you(?: (?:next time|soon|later|in the next (?:video|one)))?|goodbye|bye bye|"
+    r"have a (?:nice|good|great) day|all the best|auf wiedersehen|bis (?:bald|später|zum nächsten mal)|tschüss|"
+    r"alles gute|hasta (?:luego|pronto|la próxima)|adiós|adios|nos vemos(?: pronto)?|a la próxima|arrivederci|"
+    r"a presto|alla prossima|ciao a tutti|buona giornata)(?: a todos| allen| a tutti| всім| всем)?",
+    # "that is all for today"
+    r"(?:на цьому все|це все(?: на сьогодні)?|на этом вс[её]|это вс[её](?: на сегодня)?|thats all(?: for today)?|"
+    r"thats it for today|that is all(?: for today)?|das wars für heute|eso es todo|è tutto per oggi|questo è tutto)",
+)
+_STOP_FAMILY_RX = [re.compile(p) for p in SILENCE_STOP_FAMILIES]
+_SENTENCES = re.compile(r"(?<=[.!?…])\s+")
+STOP_DROPPED = {"me": 0, "them": 0}   # PB-246: stop-phrases dropped in this call, per channel (status.json, diagnostics)
+
+
+def stop_kind(text: str) -> str | None:
+    """"family" (a closing phrase of SILENCE_STOP_FAMILIES), "plain" (an exact SILENCE_STOP_PHRASES reply such as
+    "Thank you.") or None. A line counts only when every sentence of it is a stop-phrase."""
+    parts = [p for p in (norm(s) for s in _SENTENCES.split((text or "").strip())) if p]
+    if not parts:
+        return None
+    kinds = set()
+    for p in parts:
+        if any(rx.fullmatch(p) for rx in _STOP_FAMILY_RX):
+            kinds.add("family")
+        elif p in SILENCE_STOP_PHRASES:
+            kinds.add("plain")
+        else:
+            return None
+    return "family" if "family" in kinds else "plain"
+
+
+def silence_stop(text: str, speech_s: float, rms: float, cfg: dict, no_speech: float | None = None,
+                 low_conf: bool = False, share: float | None = None) -> bool:
     """PB-30 (D56 point 5): a Whisper stop-phrase ("Дякую за перегляд!") on a short line in near-silence is not speech.
-    `rms` is the loudness of the speech frames only. The same words in a normal voice are kept."""
-    return (norm(text) in SILENCE_STOP_PHRASES and speech_s <= float(cfg.get("silence_max_s", 2.5))
-            and rms < float(cfg.get("silence_rms", 0.0035)))
+    `rms` is the loudness of the speech frames only. The same words in a normal voice are kept.
+    PB-246: a closing phrase of a family is also dropped on a short line quieter than `silence_family_rms` when Whisper
+    says no speech (`no_speech` >= silence_nsp), or decoded it unsure (`low_conf`) while the speech is a small `share`
+    of the line. A missing signal (None) counts for nothing. Plain replies ("Thank you.") stay judged by loudness alone."""
+    kind = stop_kind(text)
+    if kind is None or speech_s > float(cfg.get("silence_max_s", 2.5)):
+        return False
+    if rms < float(cfg.get("silence_rms", 0.0035)):
+        return True
+    if kind != "family" or rms >= float(cfg.get("silence_family_rms", 0.012)):
+        return False
+    if no_speech is not None and no_speech >= float(cfg.get("silence_nsp", 0.6)):
+        return True
+    # a small share of speech or an unsure decode is not enough alone: a quick real "Goodbye." has a small share too
+    # (the segmenter pads every line by about 1 s), so the two must come together
+    return bool(low_conf) and share is not None and share < float(cfg.get("silence_share", 0.4))
 
 
-def drop_silence_stop(seg: "Segment", text: str, cfg: dict) -> bool:
-    """True when `text` decoded from `seg` is a stop-phrase hallucination on near-silence (logged at debug level)."""
+def drop_silence_stop(seg: "Segment", text: str, cfg: dict, no_speech: float | None = None,
+                      low_conf: bool = False) -> bool:
+    """True when `text` decoded from `seg` is a stop-phrase hallucination on near-silence or noise (logged at debug
+    level, counted per channel for the call)."""
     rms = seg.voiced_rms if seg.voiced_rms >= 0 else (
         float(np.sqrt(np.mean(np.square(seg.audio)))) if len(seg.audio) else 0.0)
-    if silence_stop(text, seg.speech_s, rms, cfg):
-        log(f"debug: dropped stop-phrase {text!r} ({seg.speech_s:.1f} s, rms {rms:.4f})")
+    share = seg.speech_s / seg.duration if seg.duration > 0 else None
+    if silence_stop(text, seg.speech_s, rms, cfg, no_speech, low_conf, share):
+        STOP_DROPPED[seg.channel] = STOP_DROPPED.get(seg.channel, 0) + 1
+        n = sum(STOP_DROPPED.values())
+        log(f"debug: dropped stop-phrase {text!r} ({seg.speech_s:.1f} s, rms {rms:.4f}, no_speech {no_speech})")
+        if n in (5, 20) or n % 50 == 0:
+            log(f"{n} stop-phrases dropped in this call so far ({STOP_DROPPED['me']} mic, {STOP_DROPPED['them']} system)")
         return True
     return False
 
@@ -376,10 +449,12 @@ class Decoded(tuple):
     (`low_conf`). It compares equal to the plain tuple."""
     low_conf = False
     credit = (None, 0.0)      # PB-72: (language, seconds) the line adds to the call's language totals once written
+    no_speech = None          # PB-246: Whisper's lowest no_speech_prob over the segments (None = unknown)
 
-    def __new__(cls, items, low_conf: bool = False):
+    def __new__(cls, items, low_conf: bool = False, no_speech: float | None = None):
         self = super().__new__(cls, items)
         self.low_conf = low_conf
+        self.no_speech = no_speech
         return self
 
 
@@ -411,10 +486,10 @@ def asr_segment(whisper, seg: "Segment", cfg: dict, lang_share: LangShare, last_
     text = clean_text(text, prompt_words)
     if not text or not norm(text):
         return None
-    if drop_silence_stop(seg, text, cfg):
-        return None                                 # "Дякую за перегляд!", "Bye." on near-silence
+    if drop_silence_stop(seg, text, cfg, getattr(dec, "no_speech", None), low_conf):
+        return None                                 # "Дякую за увагу!", "Bye." on near-silence or noise
     credit_lang = None if translated_from else (heard or (lang if auto else None))
-    res = Decoded((text, lang, translated_from), low_conf)
+    res = Decoded((text, lang, translated_from), low_conf, getattr(dec, "no_speech", None))
     res.credit = (credit_lang, lang_share.add(credit_lang, seg.speech_s))    # PB-72: counted when the line is written
     return res
 
@@ -861,6 +936,7 @@ class Whisper:
         parts = []
         low_conf = False
         segs = res.get("segments", [])
+        nsp_min = min((x.get("no_speech_prob", 0) for x in segs), default=None)   # PB-246: carried to the stop-phrase gate
         if segs and min(x.get("no_speech_prob", 0) for x in segs) > self.max_no_speech:
             return "", lang, None   # Whisper itself is sure there is no speech
         for s in segs:
@@ -885,7 +961,7 @@ class Whisper:
         if russian:
             foreign = foreign or "ru"
         elif not (foreign or script_mismatch(text, lang)):
-            return text, lang, None
+            return Decoded((text, lang, None), low_conf, nsp_min)
         if russian or foreign not in ("ru", None):
             # the line is meant to be in the language it was decoded in (the main one), whatever script Whisper wrote:
             # French or Belarusian heard with English dominant can come out in Ukrainian letters; it is tagged and
@@ -894,7 +970,7 @@ class Whisper:
             lang = language if language in self.langs else main
         # a line still in a foreign script after the redo stays as Whisper wrote it and is marked (translated_from,
         # "und" when the language is unknown); the background translation then writes it in the tagged language
-        return Decoded((text, lang, foreign or "und"), low_conf)
+        return Decoded((text, lang, foreign or "und"), low_conf, nsp_min)
 
 
 class FakeWhisper:
@@ -5749,6 +5825,7 @@ def main() -> int:
     segq: "queue.Queue[Segment]" = queue.Queue()
     stop_ev = threading.Event()
     flushed = threading.Event()
+    STOP_DROPPED.update(me=0, them=0)       # PB-246: the count is per call
     segs = {"me": Segmenter("me", cfg, segq), "them": Segmenter("them", cfg, segq)}
     writer = Writer(out, cfg, "" if resume is not None else header, them_speech=lambda: segs["them"].last_speech_at)
     caps = [Capture("mic", segs["me"], stop_ev, cfg["mic_device"]), Capture("system", segs["them"], stop_ev)]
@@ -6465,6 +6542,7 @@ def main() -> int:
                           **audio_levels(segs, heard_at, now()),
                           listener_age_s=listener_age(),
                           noise_dropped={k: v.noise_dropped for k, v in segs.items()},
+                          stop_phrases_dropped=dict(STOP_DROPPED),
                           talk_me_pct=(round(100 * talk["me"] / (talk["me"] + talk["them"]))
                                        if talk["me"] + talk["them"] > 30 else None),
                           monologue_s=(round(talk["mono"]) if talk["last_ch"] == "me"
