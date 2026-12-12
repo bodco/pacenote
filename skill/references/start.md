@@ -148,7 +148,7 @@ prep check, state, wrap-up numbers). Call it inside device_bash as `python3 <too
    заздалегідь", "the call starts at 15:00", or more than 2 min before the calendar time), add it.
    The window opens at once, nothing is recorded and no mic or silence warnings show; recording
    starts when the other side speaks for about 5 s (`standby_auto_s`) or the PM presses the green
-   Start in the window (or `touch <tool_root>/control/go`). The last 20 s before the start are kept.
+   Start in the window (or `touch <tool_root>/control/go`). The last 30 s before the start are kept.
    `lt start` then returns `result` = `standby`: tell the PM one line ("Window is ready, recording
    starts when the call begins") and begin polling as usual; nothing arrives until the start.
    The LaunchAgent opens a Terminal window "Live transcriber" with the recording by itself;
