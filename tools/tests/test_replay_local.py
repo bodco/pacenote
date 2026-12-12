@@ -272,9 +272,18 @@ def test_sheet_card_without_triggers_fires_by_meaning_once(tmp_path):
 
 
 def test_sheet_card_exact_words_first_then_meaning_does_not_repeat(tmp_path):
-    lines = SHEET_MD.splitlines(keepends=True)
-    shown, _ = _sheet_run(tmp_path, "".join(lines[:3] + [lines[5], lines[3]]))
-    assert shown == [("ms-q-q1", "10:01:00", "keyword")]
+    # the exact words come first in time (10:00:00), the paraphrase a minute later (10:01:00): the replay orders lines by
+    # time (load_lines sorts by time), so the timestamps decide which comes first, not the line order in the file.
+    # The paraphrase alone fires the card (test above); here the meaning path matches it but holds it back.
+    md = "".join(SHEET_MD.splitlines(keepends=True)[:3]) + (
+        "[10:00:00] Other side [S1] (en): Which invoice export formats launch for enterprise customers, exactly?\n"
+        "[10:00:30] Other side [S1] (en): Lunch was good today, the weather is nice.\n"
+        "[10:01:00] Other side [S1] (en): Can you tell me what invoice export files exist today?\n")
+    shown, paths = _sheet_run(tmp_path, md)
+    assert shown == [("ms-q-q1", "10:00:00", "keyword")]
+    log = [json.loads(x) for x in paths["semantic"].read_text(encoding="utf-8").splitlines() if x.strip()]
+    later = [r for r in log if r.get("kind") == "card" and r.get("id") == "ms-q-q1" and r.get("t") == "10:01:00"]
+    assert later and all(not r["shown"] and r["why"] in ("cooldown", "shown before") for r in later)
 
 
 def test_card_texts_for_prepared_cards_without_trigger_phrases():
