@@ -8,11 +8,11 @@ import Foundation
 //   4. the existing AI step then runs on the workspace (PrepRunner starts it; nothing here calls a model).
 //
 // This file is pure and injectable: the gate, the request body, the answer parser and the runner take their network and
-// download steps as closures (`Backend`), so CoreChecks drives them with counting fakes. NOT BUILT HERE: the real backend.
-// The retrieve call needs the signed-in token (PacenoteAccount, in the app target) and the download needs the core's
-// `transfer.download` (encrypted object, manifest entry, `prep` purpose) behind a worker op that does not exist yet.
-// Until a backend is set in `ServerPrepBackend.current`, an M2 or M3 preparation says "needs the server" (it never falls
-// back to a folder walk, because the folder is not the source of truth any more).
+// download steps as closures (`Backend`), so CoreChecks drives them with counting fakes. `liveRetrieve` is the real
+// `retrieve` (the signed-in token and the server address come from the app). NOT BUILT HERE: the real download. It needs
+// the core's `transfer.download` (encrypted object, manifest entry, `prep` purpose) behind a worker op that does not exist
+// yet (a follow-up of app-T12). Until then `fetch` is nil and a non-empty selection says "needs the server"
+// (`.noDownload`); it never falls back to a folder walk, because the folder is not the source of truth any more.
 //
 // Rules this file keeps:
 //   - M1, a project the app does not know and the flag `sx3` off never reach the server: `applies` is false, no call.
@@ -27,8 +27,15 @@ public enum ServerPrep {
         !duringCall && WorkspaceService.applies(p, flagOn: flagOn)
     }
 
+    /// Whether `PrepRunner.start` runs the server step first: it applies, no model is forced (the model comparison tool
+    /// works on what is there) and the step has not run for this request yet.
+    public static func goesThroughServer(_ p: Project?, flagOn: Bool, duringCall: Bool, forcedRoute: String?, serverDone: Bool) -> Bool {
+        forcedRoute == nil && !serverDone && applies(p, flagOn: flagOn, duringCall: duringCall)
+    }
+
     /// The server's id of the project (`project_id`, a UUID): the organization project's id, else the project's store id
-    /// when that one is a UUID. nil = this project has no server id yet (the person is asked to wait for the first sync).
+    /// when that one is a UUID. nil = this project has no server id yet (it has not synced; the text is the same
+    /// "needs the server" one, a separate text is not in this task).
     public static func serverProjectID(_ p: Project) -> String? {
         for raw in [p.orgProjectID, p.evidenceUid ?? ""] {
             if let u = UUID(uuidString: raw.trimmingCharacters(in: .whitespaces)) { return u.uuidString.lowercased() }
@@ -54,6 +61,21 @@ public enum ServerPrep {
             self.title = title; self.date = date; self.series = series; self.attendees = attendees
             self.companies = companies; self.terms = terms; self.windowDays = windowDays
         }
+    }
+
+    /// Spec 5.2 item 1, "the agenda and sheet terms": the project's glossary (its terms for transcription and
+    /// preparation; the Meeting Sheet has no terms field of its own) first, then the agenda parts of the call's context,
+    /// split on new lines, commas and semicolons. Each at most 80 characters, each once (case does not matter), at most 50,
+    /// so a long agenda never pushes the glossary out.
+    public static func terms(agenda: String, glossary: [String]) -> [String] {
+        var seen = Set<String>(), out: [String] = []
+        let parts = glossary + agenda.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
+        for t in parts {
+            let s = String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+            if !s.isEmpty, seen.insert(s.lowercased()).inserted { out.append(s) }
+            if out.count == 50 { break }
+        }
+        return out
     }
 
     static func iso(_ d: Date) -> String {
@@ -115,7 +137,9 @@ public enum ServerPrep {
     // MARK: the run
 
     public enum Failure: String, Equatable {
-        case noBackend = "no_backend"        // the worker op is not wired (or the person is signed out)
+        case noBackend = "no_backend"        // no backend at all
+        case signedOut = "signed_out"        // no Pacenote access token
+        case noDownload = "no_download"      // the selection is not empty and the download is not wired yet
         case noProjectID = "no_project_id"   // the project has no server id yet
         case retrieve                        // the server did not answer, or refused
         case badAnswer = "bad_answer"        // an answer outside the contract
@@ -132,10 +156,10 @@ public enum ServerPrep {
     public struct Backend {
         /// `POST /v1/retrieve`; the raw answer. Throws when the server is down or refuses.
         public var retrieve: ([String: Any]) async throws -> Data
-        /// Downloads one object of the selection into the project's workspace folder (purpose `prep`).
-        public var fetch: (Item, _ projectDir: String) async -> Fetch
+        /// Downloads one object of the selection into the project's workspace folder (purpose `prep`). nil = not wired.
+        public var fetch: ((Item, _ projectDir: String) async -> Fetch)?
         public init(retrieve: @escaping ([String: Any]) async throws -> Data,
-                    fetch: @escaping (Item, String) async -> Fetch) {
+                    fetch: ((Item, String) async -> Fetch)?) {
             self.retrieve = retrieve; self.fetch = fetch
         }
     }
@@ -170,16 +194,51 @@ public enum ServerPrep {
         if cancelled() { return .needsServer(.stopped) }
         let answer: Data
         do { answer = try await backend.retrieve(retrieveBody(projectID: pid, call: call, context: context)) }
+        catch is SignedOut { return .needsServer(.signedOut) }
         catch { return .needsServer(.retrieve) }
         guard let sel = parse(answer) else { return .needsServer(.badAnswer) }
+        if !sel.objects.isEmpty, backend.fetch == nil { return .needsServer(.noDownload) }
         let dir = WorkspaceService.projectDir(p, support: support)
         var rep = Report(truncated: sel.truncated, capApplied: sel.capApplied)
         for item in sel.objects {
             if cancelled() { return .needsServer(.stopped) }
-            guard case .ok = await backend.fetch(item, dir) else { return .needsServer(.download) }
+            guard let fetch = backend.fetch, case .ok = await fetch(item, dir) else { return .needsServer(.download) }
             rep.downloaded += 1
         }
         return .ready(rep)
+    }
+
+    // MARK: the real retrieve
+
+    /// No Pacenote access token (signed out): `run` answers `.needsServer(.signedOut)`.
+    public struct SignedOut: Error { public init() {} }
+    /// The server answered with a status other than 200 (the body is not kept, it may hold text of the call).
+    public struct Refused: Error { public let status: Int }
+
+    /// `POST <base>/v1/retrieve` with the body as JSON and the access token as Bearer. The token is never logged.
+    public static func retrieveRequest(base: URL, token: String, body: [String: Any]) -> URLRequest? {
+        guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return nil }
+        var r = URLRequest(url: base.appendingPathComponent("v1").appendingPathComponent("retrieve"))
+        r.httpMethod = "POST"
+        r.timeoutInterval = 30
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        r.httpBody = data
+        return r
+    }
+
+    /// The real `retrieve` step: a token (nil = signed out), the request, the transport (URLSession in the app, a fake in
+    /// the checks). Anything but 200 throws, so the run is "needs the server".
+    public static func liveRetrieve(base: URL, token: @escaping () async -> String?,
+                                    transport: @escaping (URLRequest) async throws -> (Data, Int)) -> ([String: Any]) async throws -> Data {
+        return { body in
+            guard let t = await token() else { throw SignedOut() }
+            guard let req = retrieveRequest(base: base, token: t, body: body) else { throw Refused(status: 0) }
+            let (data, status) = try await transport(req)
+            guard status == 200 else { throw Refused(status: status) }
+            return data
+        }
     }
 }
 

@@ -3,7 +3,7 @@
  "verified": false,
  "steps": {},
  "sha": "34d05bf9ac3c",
- "note": "Mac unreachable over SSH (pacenote-mac): ssh: connect to host 192.168.50.122 port 22: Unknown error. NOT VERIFIED on the Mac: Swift changes may not be merged.",
+ "note": "Mac unreachable over SSH.NOT VERIFIED on the Mac: Swift changes may not be merged.",
  "log": "",
  "queued_s": 450
 }

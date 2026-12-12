@@ -296,38 +296,45 @@ final class PrepRunner: ObservableObject {
 
     private var serverTask: Task<Void, Never>?
 
-    /// The registry's project for a slug, only when it is kept on the server and the flag `sx3` is on.
-    private enum ServerPrepRoot {
-        static func project(slug: String) -> Project? {
-            let p = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == slug }
-            return WorkspaceService.applies(p, flagOn: SX3Flag.on(AppConfig.load(from: AppPaths.config))) ? p : nil
-        }
+    /// The registry's project for a slug and the flag `sx3`, read once per start.
+    private static func sx3Project(slug: String) -> (project: Project?, flagOn: Bool) {
+        (ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == slug }, SX3Flag.on(AppConfig.load(from: AppPaths.config)))
     }
 
-    /// The project of this preparation when it must go through the server first (flag on, M2 or M3, not during a live
-    /// call); nil for everything else, which keeps today's path with no server call.
-    private func serverProject(_ r: Request) -> Project? {
-        guard !r.serverDone else { return nil }
-        let proj = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == r.slug }
-        let on = SX3Flag.on(AppConfig.load(from: AppPaths.config))
-        return ServerPrep.applies(proj, flagOn: on, duringCall: SheetRunner.isLivePrep(r)) ? proj : nil
+    /// The real backend: `retrieve` with the signed-in token at this Mac's server address. The download is not wired yet
+    /// (needs a worker op for the core's `transfer.download`), so a non-empty selection still needs the server.
+    private static func liveServerPrep() -> ServerPrep.Backend {
+        let base = PacenoteAccount.shared.base
+        let retrieve = ServerPrep.liveRetrieve(
+            base: base,
+            token: { @MainActor in try? await PacenoteAccount.shared.accessToken() },
+            transport: { req in
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
+            })
+        return ServerPrep.Backend(retrieve: retrieve, fetch: nil)
     }
 
     /// Retrieve and download first, then start the same preparation on the workspace. Nothing starts when the server step
     /// fails: no partial brief, the previous one stays, and the text says the server is needed.
-    private func startServerStep(_ r: Request, project: Project, route forced: String?) -> String? {
+    private func startServerStep(_ r: Request, project: Project, flagOn on: Bool, route forced: String?) -> String? {
+        // the Up next mark is for the real start after this step; a failure or a Stop must not leave it set
+        let queued = startQueued
+        startQueued = false
         failure = nil
         running = true; callID = r.callID; set(0.02, L("prep.st.sources", ["n": "0"]), "")
         let ev = CalendarService.shared.events.first {
             abs($0.start.timeIntervalSince(r.date)) < 120 && StartCallModel.slugify($0.title) == StartCallModel.slugify(r.title)
         }
         let context = ServerPrep.Context(title: PrepSecurity.oneLine(r.title), date: r.date, series: StartCallModel.slugify(r.title),
-                                         attendees: ev?.attendees ?? [], companies: r.company.isEmpty ? [] : [r.company])
+                                         attendees: ev?.attendees ?? [], companies: r.company.isEmpty ? [] : [r.company],
+                                         terms: ServerPrep.terms(agenda: r.context, glossary: project.glossary))
         let support = AppPaths.support.path
-        let on = SX3Flag.on(AppConfig.load(from: AppPaths.config))
+        let backend = ServerPrepBackend.current ?? Self.liveServerPrep()
         serverTask = Task { @MainActor in
+            // call_id stays nil: r.callID is the Up next id of this Mac, not the server's call id
             let out = await ServerPrep.run(project: project, flagOn: on, duringCall: false, context: context,
-                                           call: nil, support: support, backend: ServerPrepBackend.current,
+                                           call: nil, support: support, backend: backend,
                                            cancelled: { Task.isCancelled })
             if Task.isCancelled { return }        // Stop already reported and a new preparation may be running
             self.serverTask = nil
@@ -338,6 +345,7 @@ final class PrepRunner: ObservableObject {
             case .notApplicable, .ready:
                 var r2 = r
                 r2.serverDone = true
+                self.startQueued = queued
                 err = self.start(r2, route: forced)
             }
             if let err {
@@ -419,9 +427,16 @@ final class PrepRunner: ObservableObject {
         // PB-122 app-T12: a project kept on the server (M2, M3, flag on) is prepared in its workspace folder, also during a
         // call, so one project has one root; M1 and the flag off keep the project folder
         var r = r
-        if let wp = ServerPrepRoot.project(slug: r.slug) { r.root = WorkspaceService.projectDir(wp, support: AppPaths.support.path) }
-        // M2 and M3 first ask the server for the selection and download it; M1, the flag off and a live call skip this
-        if forced == nil, let proj = serverProject(r) { return startServerStep(r, project: proj, route: forced) }
+        let sx3 = Self.sx3Project(slug: r.slug)
+        if WorkspaceService.applies(sx3.project, flagOn: sx3.flagOn), let wp = sx3.project {
+            r.root = WorkspaceService.projectDir(wp, support: AppPaths.support.path)
+        }
+        // M2 and M3 first ask the server for the selection and download it; M1, the flag off, a live call and a forced
+        // model (the comparison tool) skip this
+        if let proj = sx3.project, ServerPrep.goesThroughServer(proj, flagOn: sx3.flagOn, duringCall: SheetRunner.isLivePrep(r),
+                                                                 forcedRoute: forced, serverDone: r.serverDone) {
+            return startServerStep(r, project: proj, flagOn: sx3.flagOn, route: forced)
+        }
         // 0.10.0 (Meeting Sheet, phase 3, PM 12.11): Prepare builds a Meeting Sheet for every call type except
         // Transcript (no old briefs any more; SheetRunner writes the live files from the sheet). The path below stays
         // 0.10.0 (Meeting Sheet, round 2, L5): Prepare again during the call refreshes the call's sheet too (the

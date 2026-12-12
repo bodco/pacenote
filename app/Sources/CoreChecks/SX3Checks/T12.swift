@@ -103,4 +103,60 @@ func sx3CheckT12() async {
     expect(cx["title"] as? String == "Weekly sync" && cx["series"] as? String == "weekly-sync" && cx["terms"] == nil && cx["window"] != nil,
            "SX3 T12: the context carries the title, the series and the window, not empty lists")
     expect(ServerPrep.retrieveBody(projectID: t12Project, call: t12A.uppercased(), context: ctx)["call_id"] as? String == t12A, "SX3 T12: a call id is sent as a lower-case UUID")
+
+    // fix round 1: the agenda and the sheet terms go into the context (spec 5.2 item 1)
+    let terms = ServerPrep.terms(agenda: "Renewal pricing\nSecurity review, renewal PRICING; ", glossary: ["SSO", "Security review"])
+    expect(terms == ["SSO", "Security review", "Renewal pricing"], "SX3 T12: terms are the glossary, then the agenda parts, each once")
+    let long = ServerPrep.terms(agenda: (1...80).map { "t\($0)" }.joined(separator: ","), glossary: ["SSO"])
+    expect(long.count == 50 && long.first == "SSO", "SX3 T12: a long agenda keeps the glossary")
+    expect(ServerPrep.terms(agenda: (1...80).map { "t\($0)" }.joined(separator: ","), glossary: []).count == 50
+           && ServerPrep.terms(agenda: String(repeating: "x", count: 200), glossary: []).first?.count == 80, "SX3 T12: terms are capped")
+    var tctx = ctx; tctx.terms = terms
+    let tcx = ServerPrep.retrieveBody(projectID: t12Project, call: nil, context: tctx)["context"] as? [String: Any] ?? [:]
+    expect(tcx["terms"] as? [String] == terms, "SX3 T12: the request carries the terms")
+
+    // fix round 1: the PrepRunner decision (forced model, the step already done, a live call, M1, the flag off)
+    expect(ServerPrep.goesThroughServer(m2, flagOn: true, duringCall: false, forcedRoute: nil, serverDone: false)
+           && ServerPrep.goesThroughServer(m3, flagOn: true, duringCall: false, forcedRoute: nil, serverDone: false), "SX3 T12: M2 and M3 go through the server")
+    expect(!ServerPrep.goesThroughServer(m1, flagOn: true, duringCall: false, forcedRoute: nil, serverDone: false)
+           && !ServerPrep.goesThroughServer(m2, flagOn: false, duringCall: false, forcedRoute: nil, serverDone: false)
+           && !ServerPrep.goesThroughServer(m2, flagOn: true, duringCall: true, forcedRoute: nil, serverDone: false)
+           && !ServerPrep.goesThroughServer(m2, flagOn: true, duringCall: false, forcedRoute: "codex", serverDone: false)
+           && !ServerPrep.goesThroughServer(m2, flagOn: true, duringCall: false, forcedRoute: nil, serverDone: true),
+           "SX3 T12: M1, the flag off, a live call, a forced model and a second pass skip the server step")
+
+    // fix round 1: the download is not wired yet, so a non-empty selection needs the server and an empty one is ready
+    let cnd = Counter()
+    let nd = ServerPrep.Backend(retrieve: { _ in cnd.retrieve(); return t12Answer([t12A]) }, fetch: nil)
+    let ond = await run(m2, nd)
+    expect(ond == .needsServer(.noDownload) && cnd.retrieves == 1, "SX3 T12: no download step means no partial brief")
+    let ondEmpty = await run(m2, ServerPrep.Backend(retrieve: { _ in t12Answer([]) }, fetch: nil))
+    expect(ondEmpty == .ready(ServerPrep.Report()), "SX3 T12: an empty selection needs no download")
+
+    // fix round 1: the real retrieve (a fake transport): the path, the method, the Bearer token, non-200 and signed out
+    let base = URL(string: "https://server.invalid")!
+    let seen = RequestBox()
+    let live = ServerPrep.liveRetrieve(base: base, token: { "pna_TEST-ONLY" }, transport: { req in
+        seen.set(req); return (t12Answer([]), 200)
+    })
+    let olive = await run(m2, ServerPrep.Backend(retrieve: live, fetch: nil))
+    let req = seen.get()
+    let sent = req?.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
+    expect(olive == .ready(ServerPrep.Report()) && req?.url?.absoluteString == "https://server.invalid/v1/retrieve" && req?.httpMethod == "POST"
+           && req?.value(forHTTPHeaderField: "Authorization") == "Bearer pna_TEST-ONLY" && sent["mode"] as? String == "prep"
+           && sent["project_id"] as? String == t12Project, "SX3 T12: the real retrieve posts the prep body with the token")
+    let refused = ServerPrep.liveRetrieve(base: base, token: { "pna_TEST-ONLY" }, transport: { _ in (Data("{}".utf8), 503) })
+    let oref = await run(m2, ServerPrep.Backend(retrieve: refused, fetch: nil))
+    expect(oref == .needsServer(.retrieve), "SX3 T12: a refused retrieve needs the server")
+    let cso = Counter()
+    let out = ServerPrep.liveRetrieve(base: base, token: { nil }, transport: { _ in cso.retrieve(); return (Data(), 200) })
+    let oso = await run(m2, ServerPrep.Backend(retrieve: out, fetch: nil))
+    expect(oso == .needsServer(.signedOut) && cso.retrieves == 0, "SX3 T12: signed out sends nothing")
+}
+
+private final class RequestBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var r: URLRequest?
+    func set(_ v: URLRequest) { lock.lock(); r = v; lock.unlock() }
+    func get() -> URLRequest? { lock.lock(); defer { lock.unlock() }; return r }
 }
