@@ -8,9 +8,11 @@
   quote the model gave for it under ### Evidence (the same request); an item whose quote is not there leaves the lists
   for ### Unclear, a found one takes the time of its transcript line; one without an evidence line leaves for ### Unclear
   too, also when the answer has no ### Evidence at all (fix round 5: fail-closed, make_meeting asks once more first).
+  Fix round 6: a repeated list heading joins the first one before the check (merge_lists), as parse_meeting reads it.
   clean() is the same clean-up without the quote check, only for notes already saved. Items then
   lose their duplicates (same owner, similar words and numbers), status statements ("the fix is live"), relative due dates (turned into
-  YYYY-MM-DD from the call date, or left out) and owners that are no person ("Speaker 2", or a company the evidence
+  YYYY-MM-DD from the call date; fix round 6: a due that is then no date by itself leaves the item for ### Unclear,
+  whatever its words) and owners that are no person ("Speaker 2", or a company the evidence
   marks so): those become "us" or "them". A name heard on the call stays.
 - drop_full_lists(): once the Meeting notes are written, the full notes lose their own ## Decisions and ## Action items,
   so the notes file has one of each (also when the check left a Meeting list empty: the unchecked full list never
@@ -39,11 +41,13 @@ WORDS = {
            "h": "h", "min": "min", "us": "us", "them": "them", "unclear_head": "### Unclear",
            "not_found": "Not found in the transcript, left out of {what}: {text}",
            "no_quote": "No quote from the transcript given, left out of {what}: {text}",
+           "undated": "Due \"{due}\" is no date, left out of the item: {text}",
            "decisions": "Decisions", "actions": "Action items"},
     "uk": {"date": "Дата і час", "length": "тривалість", "people": "Учасники", "ours": "наші", "theirs": "їхні",
            "h": "год", "min": "хв", "us": "ми", "them": "вони", "unclear_head": "### Unclear",
            "not_found": "Не знайдено в транскрипті, прибрано з {what}: {text}",
            "no_quote": "Немає цитати з транскрипту, прибрано з {what}: {text}",
+           "undated": "Термін без дати \"{due}\", прибрано з пункту: {text}",
            "decisions": "Decisions", "actions": "Action items"},
 }
 
@@ -254,7 +258,9 @@ def take_evidence(section: str) -> Tuple[str, Dict[Tuple[str, int], dict], bool]
         except (ValueError, TypeError, AttributeError):
             continue
         if k[0] in ("decisi", "action") and k[1] >= 1:
-            out[("decision" if k[0] == "decisi" else "action", k[1])] = o
+            # fix round 6: the first line for a number wins; a second one (a restarted numbering under a repeated
+            # heading) never gives another item's quote
+            out.setdefault(("decision" if k[0] == "decisi" else "action", k[1]), o)
     return "\n".join(keep), out, seen
 
 
@@ -406,11 +412,48 @@ def _loose_relative(text: str) -> bool:
     return False
 
 
+# fix round 6: weekday abbreviations, read in a due only (to_iso), never in free text where "sat" or "wed" are words
+_ABBR = {"mon": "monday", "tue": "tuesday", "tues": "tuesday", "wed": "wednesday", "thu": "thursday",
+         "thur": "thursday", "thurs": "thursday", "fri": "friday", "sat": "saturday", "sun": "sunday",
+         "пн": "понеділок", "вт": "вівторок", "ср": "середа", "чт": "четвер", "пт": "пятниця", "сб": "субота",
+         "нд": "неділя"}
+_ABBR_RX = re.compile(r"(?<!\w)(" + "|".join(sorted(_ABBR, key=len, reverse=True)) + r")(?!\w)\.?")
+# fix round 6: a due that names its date without the call day: a month (EN, or UK in closed forms as agreement.py
+# keeps weekdays: "січня", "у січні", never a prefix such as "червоний"), a numeric date of a real day and month
+# ("15.01" day first, "1/15" month first; "1.5 weeks" and "24/7" are none), a year or a quarter. "May" only next to a
+# day number.
+_UK_MONTHS = ("січень січня січні лютий лютого лютому березень березня березні квітень квітня квітні травень травня "
+              "травні червень червня червні липень липня липні серпень серпня серпні вересень вересня вересні жовтень "
+              "жовтня жовтні листопад листопада листопаді грудень грудня грудні").split()
+_UNIT = r"(?!\s*(?:weeks?|days?|months?|hours?|hrs?|h|тиж\w*|дн\w*|місяц\w*|год\w*)(?!\w))"
+_ABSOLUTE = re.compile(
+    r"(?<!\w)(?:january|february|march|april|june|july|august|september|october|november|december|jan|feb|mar|apr|"
+    r"jun|jul|aug|sep|sept|oct|nov|dec|" + "|".join(_UK_MONTHS) + r")(?!\w)|(?<!\w)may\s+\d|\d(?:st|nd|rd|th)?\s+(?:of\s+)?may(?!\w)"
+    r"|(?<![\d.,/])(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])(?:\.(?:\d{4}|\d{2}))?(?![\d.,/])" + _UNIT +
+    r"|(?<![\d.,/])(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01])(?:/(?:\d{4}|\d{2}))?(?![\d.,/])" + _UNIT +
+    r"|(?<!\d)20\d\d(?!\d)|(?<!\w)q[1-4](?!\w)", re.I)
+# a due that says there is none yet: left out quietly, never an Unclear line
+_PLACEHOLDER = re.compile(r"^(?:tbd|tba|tbc|n/?a|none|unknown|not set|\?+|[-–]+|невідомо|не визначено|немає|нема)\.?$", re.I)
+
+
+def is_absolute(due: str) -> bool:
+    """A due that is a date by itself: YYYY-MM-DD, a month, a numeric date, a year or a quarter."""
+    s = str(due or "").strip()
+    return bool(re.search(r"\d{4}-\d\d-\d\d", s) or _ABSOLUTE.search(s))
+
+
+def undated(due: str) -> bool:
+    """Fix round 6 (fail-closed): a due the check cannot keep: said, but no date by itself ("within two weeks",
+    "протягом тижня", "до наступної зустрічі", "next sprint"), whatever its words. Not a list of relative words."""
+    s = str(due or "").strip()
+    return bool(s) and not is_absolute(s)
+
+
 def to_iso(due: str, day: Optional[_dt.date]) -> str:
     """A said due as YYYY-MM-DD from the call day: an ISO date as it is, today, tomorrow, the day after tomorrow, a
     weekday (its next one after the call day, the same day counts only as "today"), next week (its Monday), the end of
     the week (Friday) or of the month; "" when it is none of these."""
-    s = str(due or "").strip().lower()
+    s = _ABBR_RX.sub(lambda a: _ABBR[a.group(1)], str(due or "").strip().lower())   # fix round 6: "Tue next week"
     m = re.search(r"\b(\d{4}-\d\d-\d\d)\b", s)
     if m:
         try:
@@ -461,12 +504,68 @@ def is_relative(due: str) -> bool:
     return bool(s) and not re.fullmatch(r"\d{4}-\d\d-\d\d", s) and bool(RELATIVE.search(s) or SAME_DAY.search(s.lower()))
 
 
+def _head_key(l: str) -> str:
+    """A heading as parse_meeting reads it: "###  Decisions:" is "### decisions"."""
+    s = l.strip()
+    return "### " + s[4:].strip().lower().rstrip(":") if s.startswith("### ") else s.lower().rstrip(":")
+
+
+def _end(ls: List[str], at: int) -> int:
+    """Where the block of the heading at `at` ends: the next heading of level 1-3 (a "#### " line is in the block, as
+    parse_meeting reads it)."""
+    return next((i for i in range(at + 1, len(ls)) if ls[i].lstrip().startswith("#")
+                 and not ls[i].lstrip().startswith("####")), len(ls))
+
+
 def _bounds(ls: List[str], head: str) -> Tuple[Optional[int], int]:
-    at = next((i for i, l in enumerate(ls) if l.strip().lower().rstrip(":") == head.lower()), None)
+    key = _head_key(head)
+    at = next((i for i, l in enumerate(ls) if _head_key(l) == key), None)
     if at is None:
-        return None, at or 0
-    end = next((i for i in range(at + 1, len(ls)) if ls[i].lstrip().startswith("#")), len(ls))
-    return at, end
+        return None, 0
+    return at, _end(ls, at)
+
+
+LIST_HEADS = ("### Decisions", "### Action items")
+
+
+def merge_lists(section: str) -> str:
+    """Fix round 6: the check reads what parse_meeting reads. A repeated ### Decisions, ### Action items, ### Agreement
+    terms, ### Decision register or ### Unclear joins the first one (in order, so the numbers go on), and a line under
+    the two lists that is no bullet ("1. ...", a plain line) becomes one, so no item reaches the notes unchecked."""
+    ls = section.split("\n")
+    for head in LIST_HEADS + (TERMS_HEAD, REGISTER_HEAD, "### Unclear"):
+        at, end = _bounds(ls, head)
+        if at is None:
+            continue
+        key = _head_key(head)
+        while True:
+            nxt = next((i for i in range(end, len(ls)) if _head_key(ls[i]) == key), None)
+            if nxt is None:
+                break
+            nend = _end(ls, nxt)
+            body = [l for l in ls[nxt + 1:nend] if l.strip()]
+            del ls[nxt:nend]
+            ins = end
+            while ins > at + 1 and not ls[ins - 1].strip():
+                ins -= 1
+            ls[ins:ins] = body
+            at, end = _bounds(ls, head)
+        if head in LIST_HEADS:
+            keep, last = [], None
+            for l in ls[at + 1:end]:
+                s = l.strip()
+                if not s:
+                    keep.append(l)
+                elif re.match(r"^[-*•]\s+", s):
+                    keep.append(l)
+                    last = len(keep) - 1
+                elif l[:1] in (" ", "\t") and last is not None and not re.match(r"^\d{1,2}[.)]\s+", s):
+                    keep[last] = keep[last].rstrip() + " " + s       # a wrapped line joins its item
+                else:
+                    keep.append("- " + re.sub(r"^(?:#+\s*|\d{1,2}[.)]\s+)", "", s))
+                    last = len(keep) - 1
+            ls[at + 1:end] = keep
+    return "\n".join(ls)
 
 
 def _item_lines(ls: List[str], head: str) -> List[int]:
@@ -495,9 +594,9 @@ def lacks_evidence(section: str) -> bool:
     """Fix round 5: an answer with decisions or action items and no ### Evidence at all (skipped or cut before it):
     make_meeting asks once more, and verify() keeps none of its items."""
     from .call_lists import is_nothing
-    _, ev, _ = take_evidence(section)
-    ls = section.split("\n")
-    items = [i for h in ("### Decisions", "### Action items") for i in _item_lines(ls, h)
+    rest, ev, _ = take_evidence(section)
+    ls = merge_lists(rest).split("\n")
+    items = [i for h in LIST_HEADS for i in _item_lines(ls, h)
              if not is_nothing(re.sub(r"^\s*[-*•]\s+", "", ls[i]))]
     return bool(items) and not ev
 
@@ -523,6 +622,7 @@ def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool) ->
     from .commitments import notes_task
     W = _w(lang)
     section, ev, _ = take_evidence(section)
+    section = merge_lists(section)          # fix round 6: every list heading, as parse_meeting reads them
     no_ev = gate and not ev and lacks_evidence(section)
     ls_t = lines(transcript)
     day = call_date(md or "", transcript)
@@ -596,13 +696,19 @@ def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool) ->
                     side = "us" if line and (line["who"].lower() in pm_who or any(_same_name(line["who"], a) for a in pm)) else "them"
                 owner = W[side]
                 stats["owners"] += 1
-            iso = to_iso(due, day) or (str(e.get("due") or "") if re.fullmatch(r"\d{4}-\d\d-\d\d", str(e.get("due") or "")) else "")
+            said = ""
+            if not re.search(r"\d{4}-\d\d-\d\d", due) and is_absolute(due):
+                iso = ""                       # fix round 6: "Fri, Dec 18" is its own date, never re-dated as a weekday
+            else:
+                iso = to_iso(due, day) or (str(e.get("due") or "") if re.fullmatch(r"\d{4}-\d\d-\d\d", str(e.get("due") or "")) else "")
             if iso:
                 stats["dates"] += int(iso != due.strip())
                 due = iso
-            elif is_relative(due):
+            elif _PLACEHOLDER.match(due.strip()):
+                due = ""                       # "TBD", "-": no due said
+            elif undated(due):                 # fix round 6: fail-closed, any due that is no date leaves the field
                 stats["dates"] += 1
-                due = ""
+                said, due = due.strip(), ""
             what, due, k = dates_in_text(what, due, day)    # fix round 2: "send it tomorrow" -> "(due: <its date>)"
             stats["dates"] += k
             dup = next((k for k, (o, w, a) in enumerate(seen_actions) if o.lower() == owner.lower() and _same(w, what)), None)
@@ -614,6 +720,9 @@ def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool) ->
             stats["actions"] += 1
             amap[n] = stats["actions"]
             ls[i] = (f"- [{t}] " if t else "- ") + (f"**{owner}**: " if owner else "") + what + (f" (due: {due})" if due else "")
+            if said and not due:               # the item stays; what was said for its due is kept in ### Unclear
+                unclear.append(("[" + t + "] " if t else "") + W["undated"].format(
+                    due=said, text=(f"{owner}: " if owner else "") + what))
     t_at, t_end = _bounds(ls, TERMS_HEAD)
     if t_at is not None and drop:
         for k in range(t_at + 1, t_end):
@@ -664,12 +773,14 @@ def counts(section: str, md=None, transcript: str = "") -> dict:
     """For the replay of the review: duplicates (same owner, similar words), relative dates and "Speaker N" owners in
     the Action items of one Meeting notes section. Numbers only."""
     from .commitments import notes_task, similar
-    ls = section.split("\n")
+    ls = merge_lists(section).split("\n")
     acts = [notes_task(_TIME.sub("", re.sub(r"^\s*[-*•]\s+", "", ls[i]).strip())) for i in _item_lines(ls, "### Action items")]
     dup = sum(1 for k, a in enumerate(acts) if any(b["owner"].lower() == a["owner"].lower() and similar(a["what"], b["what"])
                                                     for b in acts[:k]))
     # fix round 3: the wide RELATIVE, so a form the text pass does not date still counts (an honest replay number)
-    rel = sum(1 for a in acts if is_relative(a["due"]) or _loose_relative(a["what"]))
+    # fix round 6: every due that is no date counts, whatever its words (undated), not only the known relative ones
+    rel = sum(1 for a in acts if (undated(a["due"]) and not _PLACEHOLDER.match(a["due"].strip()))
+              or _loose_relative(a["what"]))
     # a relative day in the text the check cannot date ("in a few days", "через кілька днів"), counted apart
     left = sum(1 for a in acts if not _loose_relative(a["what"]) and _UNDATED.search(a["what"]))
     other = sum(1 for a in acts if a["due"].strip() and not re.fullmatch(r"\d{4}-\d\d-\d\d", a["due"].strip()))

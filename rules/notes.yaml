@@ -23,17 +23,22 @@ check: |
   moves an item it cannot find to ### Unclear ("Not found in the transcript"), never into the register; gives a found
   item the time of its line; drops a repeated item (same owner, similar words and the same numbers) and an action
   item marked status; writes a due said in words as YYYY-MM-DD from the call day (today, tomorrow, a weekday, next
-  week, the end of the week or month), else leaves a relative due out ("end of January" is no relative due); a day
+  week, the end of the week or month; a weekday abbreviation such as "Fri" or "Tue next week" too); a due that is
+  then neither YYYY-MM-DD nor a date by itself (a month: "end of January", "15 січня"; "15.01"; a year; a quarter)
+  leaves the due whatever its words ("within two weeks", "протягом тижня", "до наступної зустрічі", "next sprint"):
+  the item stays without it and the words go to ### Unclear ("Due ... is no date"), fail-closed (fix round 6); a day
   said in the item text ("send it tomorrow", "до п'ятниці", "next Tuesday", "на наступний тиждень", and a bare
   weekday that ends a clause or comes before a part of the day: "send it Monday", "Friday morning") becomes the due
   when it ends a clause, else its date is written in place (mid-sentence, another day than the due, a past day such
   as "yesterday", a start such as "з понеділка" or "from Monday", or a day after "and", "to", "is" or "than");
   "next Friday" is the nearest Friday after the call day; a day after "every" or "last" ("every Friday", "минулої
-  п'ятниці") is no date and stays; abbreviations ("Fri") and "next quarter" are not read; "in two weeks", "через
+  п'ятниці") is no date and stays; an abbreviation in the item text is not read; "in two weeks", "через
   тиждень", "this week" and "next month" are dated too, "in a few days" is only counted (undated_relative); a day in
   a decision's text is written in place as a date; a day word that is part of a name stays ("the Friday release
   notes", "tomorrow's demo", "Monday.com"); the replay counts (counts()) see every relative word the wide pattern
-  finds; weekdays are whole words, never a prefix ("серед", "четвертий"); and
+  finds and every due that is no date; a repeated ### Decisions or ### Action items heading (also "###  Decisions:")
+  joins the first before the check, and a line under them that is no bullet is checked as an item, so the check reads
+  what the notes parser reads (fix round 6); weekdays are whole words, never a prefix ("серед", "четвертий"); and
   gives an owner that is no person ("Speaker 2", "Speaker A", "SPEAKER_01", "Unknown speaker", a channel name, empty, or
   marked person false) the side word
   "us"/"them" (ми/вони) from the evidence, else from the speaker of its line. A name heard on the call stays. The

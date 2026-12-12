@@ -607,3 +607,134 @@ def test_an_evidence_line_json_cannot_read_still_counts():
     out, stats = NC.verify(sec, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
     assert [a["text"] for a in CN.parse_meeting(out)["actions"]] == ["**Me**: send the updated estimate"]
     assert stats["no_quote"] == 0 and stats["not_found"] == 0 and stats["actions"] == 1
+
+
+# ---------------------------------------------------------------- fix round 6
+_D6 = "2026-12-08-1000-pilot-sync.md"
+UNDATED_DUES = [("within two weeks", "en"), ("within a week", "en"), ("in a couple of days", "en"),
+                ("next sprint", "en"), ("before the meeting, in ~2 h", "en"), ("after the estimate", "en"),
+                ("на цьому тижні", "uk"), ("протягом тижня", "uk"), ("за тиждень", "uk"),
+                ("до наступної зустрічі", "uk"), ("до зустрічі, через ~2 год", "uk")]
+
+
+def test_a_due_that_is_no_date_never_stays_in_the_due():
+    """Review r6 blocker 1: to_iso and is_relative knew a list of words, so every other form ("within two weeks",
+    "протягом тижня", "до наступної зустрічі") stayed in (due: ...) and counts() said 0. Fail-closed: a due that is not
+    YYYY-MM-DD after the check and names no month or numeric date leaves the due; the item stays, the words go to
+    ### Unclear, and counts() counts every such due as relative."""
+    for due, lang in UNDATED_DUES:
+        sec = "## Meeting notes\n### Action items\n- **Mike**: send the deck (due: " + due + ")\n"
+        assert NC.counts(sec)["relative_dates"] == 1, due
+        out, stats = NC.clean(sec, TRANSCRIPT, Path(_D6), lang, [])
+        m = CN.parse_meeting(out)
+        assert [a["text"] for a in m["actions"]] == ["**Mike**: send the deck"], due
+        assert any(due in u["text"] for u in m["unclear"]), due
+        c = NC.counts(out)
+        assert c["relative_dates"] == 0 and c["non_iso_dues"] == 0, due
+
+
+def test_an_absolute_due_stays_and_is_not_counted():
+    for due in ("end of January", "January 15", "15 січня", "до середини лютого", "15.01", "Q1 2027", "May 5"):
+        sec = "## Meeting notes\n### Action items\n- **Mike**: send the deck (due: " + due + ")\n"
+        assert NC.counts(sec)["relative_dates"] == 0, due
+        out, _ = NC.clean(sec, TRANSCRIPT, Path(_D6), "en", [])
+        assert CN.parse_meeting(out)["actions"][0]["text"] == "**Mike**: send the deck (due: " + due + ")", due
+
+
+def test_weekday_abbreviations_in_a_due_are_dated():
+    """Review r6: "Tue next week" gave the Monday 2026-12-14; "Fri" and "by Thu" stayed as words."""
+    d = NC.call_date(_D6)
+    assert NC.to_iso("Tue next week", d) == "2026-12-15"
+    assert NC.to_iso("Fri", d) == "2026-12-11" and NC.to_iso("by Thu", d) == "2026-12-10"
+    assert NC.to_iso("Thurs.", d) == "2026-12-10" and NC.to_iso("до пт", d) == "2026-12-11"
+    assert NC.to_iso("a month", d) == "" and NC.to_iso("Sunday", d) == "2026-12-13"
+
+
+def test_the_gate_keeps_a_found_item_and_moves_only_its_undated_due():
+    sec = ("## Meeting notes\n### Action items\n- [10:05:30] **Me**: send the updated estimate (due: within a week)\n"
+           "### Evidence\n"
+           '- {"list": "action", "n": 1, "t": "10:05:30", "quote": "I will send the updated estimate tomorrow", "side": "us"}\n')
+    out, stats = NC.verify(sec, TRANSCRIPT, Path(_D6), "en", [], None)
+    m = CN.parse_meeting(out)
+    assert [a["text"] for a in m["actions"]] == ["**Me**: send the updated estimate"]
+    assert stats["actions"] == 1 and any("within a week" in u["text"] for u in m["unclear"])
+    uk, _ = NC.verify(sec, TRANSCRIPT, Path(_D6), "uk", [], None)
+    assert "Термін без дати" in uk
+
+
+REPEATED = """## Meeting notes
+### Decisions
+- [10:02:00] **Mike**: start the pilot on February 1 with ten accounts
+### Action items
+- [10:05:00] **Me**: send the updated estimate (due: tomorrow)
+### Topics
+#### Pilot [10:02:10]
+- [10:02:10] Mike: ten accounts.
+###  Decisions
+- [10:09:00] we move everything to the cloud
+### Action items:
+- [10:09:30] **Speaker 3**: deploy the hotfix (due: tomorrow)
+1. [10:09:40] **Mike**: rewrite the docs
+### Evidence
+- {"list": "decision", "n": 1, "t": "10:02:10", "quote": "start the pilot on the first of February with ten accounts"}
+- {"list": "action", "n": 1, "t": "10:05:30", "quote": "I will send the updated estimate tomorrow", "side": "us"}
+- {"list": "action", "n": 1, "t": "10:08:00", "quote": "PayPal still has to confirm the business account", "side": "them"}
+"""
+
+
+def test_a_repeated_list_heading_is_checked_too():
+    """Review r6 blocker 2: _bounds read only the first ### Decisions and ### Action items, while parse_meeting reads
+    every one, so items under a second heading (or a numbered line, or "###  Decisions") reached Notion unchecked.
+    The blocks are merged into the first before the check; a second evidence line for the same number (a restarted
+    numbering) never replaces the first."""
+    out, stats = CN.checked_meeting(REPEATED, TRANSCRIPT, Path(_D6), "en", [], None, [], False)
+    m = CN.parse_meeting(out)
+    assert [d["text"] for d in m["decisions"]] == ["**Mike**: start the pilot on February 1 with ten accounts"]
+    assert [a["text"] for a in m["actions"]] == ["**Me**: send the updated estimate (due: 2026-12-09)"]
+    un = " ".join(u["text"] for u in m["unclear"])
+    for s in ("move everything to the cloud", "deploy the hotfix", "rewrite the docs"):
+        assert s in un, s
+    c = NC.counts(out)
+    assert c["decisions_sections"] == 1 and c["actions_sections"] == 1 and c["speaker_owners"] == 0
+    assert m["topics"] and m["topics"][0]["title"] == "Pilot"
+    assert NC.lacks_evidence(REPEATED.split("### Evidence")[0])
+
+
+def test_a_due_with_its_own_date_is_never_re_dated():
+    """Advisor r6: to_iso read a weekday or "EOD" anywhere in the due, so "Fri, Dec 18" became the Friday after the call."""
+    for due in ("Fri, Dec 18", "Friday, December 18", "15.12 EOD", "15 січня ввечері"):
+        sec = "## Meeting notes\n### Action items\n- **Mike**: send the deck (due: " + due + ")\n"
+        out, _ = NC.clean(sec, TRANSCRIPT, Path(_D6), "en", [])
+        assert CN.parse_meeting(out)["actions"][0]["text"] == "**Mike**: send the deck (due: " + due + ")", due
+        assert NC.counts(out)["relative_dates"] == 0, due
+
+
+def test_number_and_word_shapes_that_are_no_date():
+    for due in ("within 1.5 weeks", "за 1.5 тижня", "24/7", "червоний етап", "in 2 h", "by the 15th"):
+        assert NC.undated(due), due
+        sec = "## Meeting notes\n### Action items\n- **Mike**: send the deck (due: " + due + ")\n"
+        out, _ = NC.clean(sec, TRANSCRIPT, Path(_D6), "en", [])
+        assert CN.parse_meeting(out)["actions"][0]["text"] == "**Mike**: send the deck", due
+
+
+def test_a_placeholder_due_leaves_quietly():
+    for due in ("TBD", "-", "n/a", "невідомо"):
+        sec = "## Meeting notes\n### Action items\n- **Mike**: send the deck (due: " + due + ")\n"
+        out, _ = NC.clean(sec, TRANSCRIPT, Path(_D6), "en", [])
+        m = CN.parse_meeting(out)
+        assert m["actions"][0]["text"] == "**Mike**: send the deck" and m["unclear"] == [], due
+
+
+def test_a_wrapped_line_stays_with_its_item_and_keeps_the_numbers():
+    sec = ("## Meeting notes\n### Action items\n- [10:05:30] **Me**: send the updated estimate\n"
+           "- [10:06:00] **Speaker 2**: review the contract\n  on their side\n"
+           "- [10:08:00] **Mike**: confirm the business account\n### Decisions\nNo decisions.\n### Evidence\n"
+           '- {"list": "action", "n": 1, "t": "10:05:30", "quote": "I will send the updated estimate tomorrow", "side": "us"}\n'
+           '- {"list": "action", "n": 2, "t": "10:06:00", "quote": "we will review the contract by Friday on our side", "side": "them"}\n'
+           '- {"list": "action", "n": 3, "t": "10:08:00", "quote": "PayPal still has to confirm the business account", "side": "them"}\n')
+    out, stats = NC.verify(sec, TRANSCRIPT, Path(_D6), "en", [], None)
+    m = CN.parse_meeting(out)
+    assert [a["text"] for a in m["actions"]] == ["**Me**: send the updated estimate",
+                                                 "**them**: review the contract on their side",
+                                                 "**Mike**: confirm the business account"]
+    assert stats["actions"] == 3 and stats["no_quote"] == 0 and m["unclear"] == []
