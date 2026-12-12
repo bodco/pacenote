@@ -248,9 +248,13 @@ class PhraseLangWriter(JsonlWriter):
         self.check = check
 
     def write(self, obj: dict) -> None:
-        # PB-251: a card with items or a detail passes too (a contested fact is taken out of them, _phrase_backstop)
-        if isinstance(obj, dict) and (obj.get("phrase") or obj.get("items") or obj.get("detail") or obj.get("details")):
+        # PB-251: a card with items or a detail passes too (a contested fact is taken out of them, _phrase_backstop);
+        # r6: a gist too, so no path can write a card whose gist states a contested fact
+        if isinstance(obj, dict) and (obj.get("phrase") or obj.get("items") or obj.get("detail") or obj.get("details")
+                                      or obj.get("gist")):
             obj = self.check(obj)
+            if obj is None:          # PB-251 r6: a card whose gist states a contested fact (_phrase_backstop final)
+                return
         super().write(obj)
 
 
@@ -1070,7 +1074,8 @@ class Engine:
         self.classify_pending: Optional[Line] = None
         self.tipped_lines = set()
         self.out_tips = PhraseLangWriter(Path(cfg["tips_out"]) if cfg.get("tips_out") else
-                                         call_layout.sidecar(out_dir / stem, ".app.tips.jsonl"), self._phrase_backstop)
+                                         call_layout.sidecar(out_dir / stem, ".app.tips.jsonl"),
+                                         lambda o: self._phrase_backstop(o, final=True))
         self.out_llm = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.llm.jsonl"))
         self.out_timing = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.timing.jsonl"))
         self.tip_validator = jsonschema.Draft202012Validator(rules.model_tip_schema)
@@ -1319,11 +1324,22 @@ class Engine:
         say = call_language.language_name(self._say_lang())
         return tips if say == tips else "{} (the phrase, said aloud to the other side: {})".format(tips, say)
 
-    def _phrase_backstop(self, obj: dict) -> dict:
+    def _phrase_backstop(self, obj: dict, final: bool = False) -> dict:
         """The last check before a card is written: a phrase in the other script than the call's output language
         is never shown, the card goes on without it. The PM's own speech card and a phrase labelled for a teammate
         ("→ Emily: ...") are left as they are. Logged to the timing file.
-        PB-251: first a contested fact is taken out of its items and sentences, whichever path made the card."""
+        PB-251: first a contested fact is taken out of its items and sentences, whichever path made the card.
+        r6: final (the tips file writer, every card passes it) also checks the gist, so no path can forget it. A
+        card the PM asked for got its honest gist at the source (_contested_answer: HELP NOW, a typed question, the
+        folder search, the wrap checkpoint, an asked search in _answer_held), and an automatic tip, answer or risk
+        was dropped by its own gate; a gist that still states a contested fact here is a path that skipped both, and
+        its card is not written (None, a timing row with late=True), never a second "no longer holds" card.
+        The call at the source (final=False) leaves the gist to those gates."""
+        if final and obj.get("kind") in self.CONTESTED_KINDS and self._contested_gist(obj):
+            self.out_timing.write({"outcome": "contested_fact", "late": True, "uid": obj.get("uid"),
+                                   "kind": obj.get("kind"), "trigger": obj.get("trigger"), "src": obj.get("src"),
+                                   "emit_at": self.clock()})
+            return None
         self._contested_scrub(obj)
         phrase = obj.get("phrase")
         if obj.get("kind") == "speech" or not isinstance(phrase, str) or phrase.startswith(say_lang.TEAM_MARK):
@@ -3580,7 +3596,8 @@ class Engine:
         self._helper_lang(obj, True, q=text)                            # PB-106: the PM's own search
         item = find_item(obj, unique_sources(snips), text, span["src"], done, uk=uk)
         self.guard_phrase(item, span)          # PB-107: the PM's own search keeps its card, a breaking sentence goes
-        self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
+        self._contested_answer(item)           # PB-251 r6: the PM's own search keeps a gist, never the contested fact
+        self._phrase_backstop(item)          # PB-106 r2: at the source, before tips, ask log and gate read it
         with self.lock:
             self.tips.append(item)
         self.out_tips.write(item)
@@ -3760,7 +3777,8 @@ class Engine:
         item = request_item(obj, "wrap", "", span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         item.update(kind="tip", level="red", trigger="timer_checkpoint", uid="wrap" + span["src"].replace(":", ""))
         self.guard_phrase(item, span)          # PB-107: the open items stay, a sentence that breaks the brief goes
-        self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
+        self._contested_answer(item)           # PB-251 r6: what is still open, without the contested fact's sentence
+        self._phrase_backstop(item)          # PB-106 r2: at the source, before tips, ask log and gate read it
         with self.lock:
             self.tips.append(item)
         self.out_tips.write(item)
@@ -4891,7 +4909,7 @@ class Engine:
             return "", ""
         with self.lock:
             answers = [t for t in self.tips if t.get("kind") == "answer" and not t.get("partial")
-                       and t.get("trigger") != "heard" and t.get("gist")]
+                       and t.get("trigger") != "heard" and t.get("gist") and not contested.is_honest(t["gist"])]
             key = (self.sit_last_line, len(answers), self.context_revision)
             if getattr(self, "_cpool_key", None) == key:
                 return self._cpool
@@ -5101,9 +5119,12 @@ class Engine:
         if n:
             self.out_timing.write({"outcome": "contested_cut", "kind": "thread", "cut": n, "emit_at": self.clock()})
 
+    # the cards a contested fact is kept out of; the PM's own speech, the agenda and the call summary are his own text
+    CONTESTED_KINDS = ("tip", "answer", "card", "fact", "risk")
+
     def _contested_scrub(self, obj: dict) -> int:
         ents = self._contested_live()
-        if not ents or not isinstance(obj, dict) or obj.get("kind") not in ("tip", "answer", "card", "fact", "risk"):
+        if not ents or not isinstance(obj, dict) or obj.get("kind") not in self.CONTESTED_KINDS:
             return 0
         n = contested.scrub(obj, ents, _contested_cfg_of(self))
         if n:

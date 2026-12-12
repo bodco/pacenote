@@ -343,6 +343,14 @@ def drop_snippets(snips: List[dict], entries: List[dict], c: Optional[dict] = No
     return out
 
 
+HONEST_HEADS = ("Підготовлене вже не тримається: ", "The prepared answer no longer holds: ")
+
+
+def is_honest(gist: str) -> bool:
+    """r6: a gist honest_gist wrote (no search answer of its own: never in the found pool, so it is never contested)."""
+    return any(h in str(gist or "") for h in HONEST_HEADS)
+
+
 def honest_gist(obj: dict, entries: List[dict], uk: bool, c: Optional[dict] = None) -> Optional[dict]:
     """An answer the PM asked for (HELP NOW, a typed question, its search) is never dropped: its gist loses the
     sentences that state a contested claim, and a gist with nothing left says the prepared version does not hold
@@ -359,7 +367,7 @@ def honest_gist(obj: dict, entries: List[dict], uk: bool, c: Optional[dict] = No
     lead = re.match(r"^[^\w\"'(]*", gist).group(0)        # the gist's emoji ("🆘 ", "🔎 "): kept
     new, _ = _cut(gist[len(lead):], live, c)
     if not new.strip() or restates_any(new, live, c):
-        head = "Підготовлене вже не тримається: " if uk else "The prepared answer no longer holds: "
+        head = HONEST_HEADS[0] if uk else HONEST_HEADS[1]
         new = head + (hit.get("what") or hit.get("fact") or "")
         phrase = str(obj.get("phrase") or "")
         if hit.get("say") and (not phrase.strip() or restates_any(phrase, live, c)):

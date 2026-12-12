@@ -2508,11 +2508,13 @@ line of yours alone is a correction you know about and contests nothing, and a p
 propose (a scope, a plan, an estimate) is a negotiation, not a contested fact. From then on the fact is contested for the rest
 of the call, part 2 included: no later tip, answer, card or risk states it (the sentence or item that does is taken
 out; a card that is only about it is not shown), and a sentence that says it does not hold is kept. An answer you
-asked for (HELP NOW, a typed question, the Questions tab) is always shown: its headline loses that sentence, or says
+asked for (HELP NOW, a typed question, a folder search, the Questions tab) and the "still open" checkpoint card are
+always shown: the headline loses that sentence, or says
 "The prepared answer no longer holds: ...", and the project search no longer hands the claim to the answer. A prepared
 HELP NOW answer card that states the claim is not shown; the model's answer comes instead. When you say the
 opposite of what the search just found ("the templates are hardcoded" against "editable in the Admin Panel"), one tip
 "The search found otherwise: ..." shows it once, and the search's answer stays. Each fact gets its tip once a call.
+Your own text is left as it is: the agenda lines, your speech and the call summary still read as you prepared them.
 The rules are in `rules/diet.yaml > contested`.
 
 ### 14.1k Pushbacks and "why do we need this" (any call, not only sales)

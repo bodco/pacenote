@@ -569,3 +569,101 @@ def test_a_participant_disagreeing_with_the_pms_scope_is_no_contested_fact():
     for rule in (diet["contested"]["model_rule"], C.DEFAULTS["model_rule"]):
         assert "never a participant disagreeing with a position, plan, estimate or scope the PM proposes" in " ".join(rule.split())
     assert diet["contested"]["speaker_window_s"] == C.DEFAULTS["speaker_window_s"]
+
+
+# ---------- review PB-251 r6 ----------
+CLAIM_GIST = "Card issue was fixed December 5 and verified on QA"
+
+
+def _contested_after_line(tmp_path, gist=CLAIM_GIST):
+    from test_engine import _feed
+    eng, clock, seen = _engine(tmp_path, [[RAW], [RAW]], gist=gist)
+    _feed(eng, clock, "[10:00:05] Other (en): In production it is the same as before, today too.", 1, 36005.0)
+    assert eng.contested
+    clock["t"] = 36030.0
+    return eng, clock, seen
+
+
+def _no_claim_in(rows, e):
+    for t in rows:
+        for text in [t.get("gist", ""), t.get("phrase", ""), t.get("detail", "")] + [str(x) for x in t.get("items") or []]:
+            assert not C.restates(text, e), (t.get("kind"), t.get("trigger"), text)
+
+
+def test_the_pms_folder_search_never_says_the_contested_claim(tmp_path):
+    """r6 blocker 1: _run_find wrote an answer whose gist was "fixed December 5" (only items and sentences were
+    scrubbed). The PM asked for it, so it is shown, with the honest gist."""
+    from test_engine import _out
+    eng, _, _ = _contested_after_line(tmp_path)
+    eng._run_find("find the card issue status", eng.history[-1], {"src": "10:00:30"})
+    tips, timing = _out(tmp_path)
+    found = [t for t in tips if str(t.get("q", "")).startswith("find: ")]
+    assert found and found[-1]["gist"].startswith("🔎 The prepared answer no longer holds: ")
+    _no_claim_in(found, eng.contested[0])
+    assert any(s.get("outcome") == "contested_gist" and s.get("kind") == "answer" for s in timing)
+
+
+def test_the_wrap_checkpoint_never_says_the_contested_claim(tmp_path):
+    """r6 blocker 2: _run_wrap (timer_checkpoint) wrote its gist with "fixed December 5" (the agenda holds it)."""
+    from test_engine import _out
+    eng, _, _ = _contested_after_line(tmp_path, gist="🔴 Still open: " + CLAIM_GIST + ". Renewals run on Jan 3.")
+    eng._run_wrap(eng.history[-1], {"src": "10:00:30"})
+    tips, _ = _out(tmp_path)
+    wrap = [t for t in tips if t.get("trigger") == "timer_checkpoint"]
+    assert wrap and wrap[-1]["gist"] == "🔴 Renewals run on Jan 3."
+    _no_claim_in(wrap, eng.contested[0])
+
+
+def test_no_card_reaches_the_tips_file_with_the_claim_in_its_gist(tmp_path):
+    """r6 root cause: each path opted into the gist check on its own, and two forgot. The tips file writer (the one
+    place every card passes) now holds the last check, so a path added later cannot forget it: its card is not
+    written (never a second "no longer holds" card, criterion 2) and a timing row counts it; the contested card itself
+    and the PM's speech are left as they are."""
+    from test_engine import _out
+    eng, _, _ = _contested_after_line(tmp_path)
+    eng.out_tips.write({"schema_version": 1, "engine": "app", "kind": "tip", "level": "orange", "uid": "x1",
+                        "t": "10:00:31", "src": "10:00:31", "gist": "🟠 " + CLAIM_GIST})
+    eng.out_tips.write({"schema_version": 1, "engine": "app", "kind": "tip", "level": "orange", "uid": "x2",
+                        "t": "10:00:31", "src": "10:00:31", "gist": "🟠 Renewals run on Jan 3",
+                        "items": [CLAIM_GIST, "Next update to Mike: tomorrow"]})
+    eng.out_tips.write({"schema_version": 1, "engine": "app", "kind": "speech", "uid": "sp1", "t": "10:00:32",
+                        "gist": "🟢 " + CLAIM_GIST, "items": [CLAIM_GIST]})
+    tips, timing = _out(tmp_path)
+    assert not any(t.get("uid") == "x1" for t in tips)
+    assert any(s.get("outcome") == "contested_fact" and s.get("late") is True and s.get("uid") == "x1" for s in timing)
+    assert [t for t in tips if t.get("uid") == "x2"][-1]["items"] == ["Next update to Mike: tomorrow"]
+    assert [t for t in tips if t.get("uid") == "sp1"][-1]["gist"] == "🟢 " + CLAIM_GIST
+    cards = [t for t in tips if t.get("trigger") == "contested_fact"]
+    assert len(cards) == 1 and cards[0]["gist"].startswith("⚠️ The prepared answer no longer holds: ")
+
+
+def test_a_wrap_that_is_only_the_claim_is_still_shown_honestly(tmp_path):
+    """r6: the checkpoint the PM may have asked for is always shown; with nothing else in its gist it says the
+    prepared version does not hold."""
+    from test_engine import _out
+    eng, _, _ = _contested_after_line(tmp_path)
+    eng._run_wrap(eng.history[-1], {"src": "10:00:30"})
+    tips, _ = _out(tmp_path)
+    wrap = [t for t in tips if t.get("trigger") == "timer_checkpoint"]
+    assert wrap and wrap[-1]["gist"] == "The prepared answer no longer holds: card issue fixed on Dec 5, verified on QA"
+    _no_claim_in(wrap, eng.contested[0])
+
+
+def test_an_honest_headline_never_enters_the_found_pool(tmp_path):
+    """r6: the folder search's rewritten answer is in self.tips; it found nothing of its own, so the call picture
+    never gets it as a search answer the PM could contest again."""
+    eng, _, _ = _contested_after_line(tmp_path)
+    eng._run_find("find the card issue status", eng.history[-1], {"src": "10:00:30"})
+    assert any(C.is_honest(t.get("gist", "")) for t in eng.tips if t.get("kind") == "answer")
+    eng.sit_last_line = -1          # a fresh pool
+    assert "no longer holds" not in eng._contested_pool()[1]
+
+
+def test_a_search_answer_nobody_asked_for_is_still_dropped_not_rewritten(tmp_path):
+    """r6: the last check in the writer must not turn a held automatic answer into a second "no longer holds" card
+    (criterion 2): the source backstop leaves the gist to _answer_held, which drops it before anything is written."""
+    eng, _, _ = _contested_after_line(tmp_path)
+    out = {"kind": "answer", "gist": "🔎 " + CLAIM_GIST, "q": "is it fixed", "auto": True, "t": "10:00:33"}
+    eng._phrase_backstop(out)
+    assert out["gist"] == "🔎 " + CLAIM_GIST
+    assert eng._answer_held(out, "is it fixed", "proactive", 36033.0) is True
