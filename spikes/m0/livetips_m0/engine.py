@@ -4953,6 +4953,38 @@ class Engine:
         self.contested.append(e)
         return e, ""
 
+    def _contested_who(self, c: dict, cid: str) -> str:
+        """Under self.lock. review PB-251 r4 (08.12 replay, 2 of 6 runs): the call picture named the PM as the speaker
+        of a client's "today in live it is the same", and the Dec 5 fact was dropped as the PM's own. The speaker is
+        taken from the transcript: the lines within speaker_window_s of the record's t; of a PM line and a
+        participant's line there, the one sharing more words with `said` (a tie: the participant, a fact someone else
+        denied is denied even when the PM agrees; with a PM line near, a participant's line with no word of `said`
+        never wins; no PM line near: the participant's line). Sets c["who"] to that participant's label and
+        writes a timing row (id only). No line near t: the model's `who`."""
+        who = str(c.get("who") or "")
+        if not self._is_pm(who):
+            return who
+        try:
+            t = hms_to_s(str(c.get("t") or ""))
+        except (TypeError, ValueError):
+            return who
+        w = float(_contested_cfg_of(self).get("speaker_window_s", 20))
+        near = [h for h in getattr(self, "history", None) or [] if abs(h.t_s - t) <= w]
+        if not near:
+            return who
+        said = contested.words(str(c.get("said") or ""))
+
+        def best(lines):
+            return max(((len(contested.words(h.text) & said), -abs(h.t_s - t), h) for h in lines),
+                       key=lambda x: (x[0], x[1]), default=None)
+        them = best([h for h in near if h.speaker != "me"])
+        me = best([h for h in near if h.speaker == "me"])
+        if them is None or (me is not None and (me[0] > them[0] or not them[0])):
+            return who              # with a PM line near, the participant's line must share a word with `said`
+        c["who"] = str(them[2].label or "")[:60]
+        self._contested_skip(cid, "who_from_transcript")
+        return c["who"]
+
     def _contested_skip(self, cid: str, why: str) -> None:
         """review PB-251 r3: a timing row for every contested record that adds no card (its id and the reason, never
         its text), once per id and reason a call, so a replay shows what the call picture returned and why it went."""
@@ -4980,8 +5012,9 @@ class Engine:
                 if cid in found:            # the PM against the search: the tip only, nothing is kept out
                     # its id is the answer's text, not A<n>: part 2 numbers its answers from A1 again (review r1)
                     rec = dict(c, id=contested.found_key(found[cid]), fact=str(found[cid].get("gist") or ""), filter=not self._is_pm(c.get("who", "")))
-                elif cid in facts and not self._is_pm(c.get("who", "")):
-                    # the PM against his own Sheet: a slip or a correction he knows, never a fact kept out of the tips
+                elif cid in facts and not self._is_pm(self._contested_who(c, cid)):
+                    # the PM against his own Sheet: a slip or a correction he knows, never a fact kept out of the tips.
+                    # review PB-251 r4: the speaker is the transcript's, not the model's `who` (_contested_who)
                     what = str(c.get("what") or "")
                     if what and contested.unbound(what, facts[cid]):
                         # review r3 (08.12 replay): the right claim under another fact's id; the fact it comes from

@@ -29,6 +29,7 @@ DEFAULTS = {
     "share_min": 0.6,             # a sentence without the claim's date states it with this share of its words
     "words_min": 2,
     "extra_tokens": 400,          # the call picture's max_tokens grow by this when "contested" is asked (review r2)
+    "speaker_window_s": 20,       # the speaker comes from the transcript lines this close to the record's t (review r4)
     "model_rule": (
         "contested = a participant says something that contradicts one PREPARED FACT (a Sheet fact or a prepared "
         "answer), or the PM says the opposite of what the project search FOUND on this call (\"the templates are "
@@ -41,8 +42,9 @@ DEFAULTS = {
         "fact's own claim that no longer holds, as it was prepared, with its date when it has one, never with what "
         "was said against it (max 12 words, in {lang}), said = what was said against it (max 12 words), say = one "
         "honest sentence the PM can say now (in the call's language; for a PM-vs-search contest, the correction). "
-        "Only a real contradiction, never a related topic, a question or a refinement; a fact already contested "
-        "stays as it is."),
+        "Only a real contradiction of how things are or were, never a related topic, a question or a refinement, and "
+        "never a participant disagreeing with a position, plan, estimate or scope the PM proposes (that is a "
+        "negotiation, not a contradicted fact); a fact already contested stays as it is."),
 }
 
 # Only phrases that deny the claim itself ("the Dec 5 fix did not hold", "it is not fixed", "still the same"). Generic

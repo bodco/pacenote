@@ -455,7 +455,7 @@ def test_every_dropped_contested_record_leaves_a_timing_row_without_text(tmp_pat
     """r3: the call picture's records that add no card are visible in the timing file (id and reason, once each)."""
     from test_engine import _feed, _out
     unknown = dict(RAW, id="f-nowhere-9")
-    pm_own = dict(RAW, id="f-history-2", who="PM")
+    pm_own = dict(RAW, id="f-history-2", who="PM", t="09:58:00")    # r4: no line near t, the model's `who` holds
     eng, clock, _ = _engine(tmp_path, [[RAW, unknown, pm_own], [RAW, unknown], [RAW]])
     _feed(eng, clock, "[10:00:05] Other (en): In production it is the same as before, today too.", 1, 36005.0)
     _feed(eng, clock, "[10:00:20] Other (en): So nothing changed for the renewals, Alex?", 2, 36020.0)
@@ -490,3 +490,48 @@ def test_the_model_rule_binds_a_still_the_same_line_to_the_fix_it_is_about(tmp_p
     for part in ("still happens or came back", "the very problem the line is about", "with its date when it has one",
                  "when no prepared fact is about it, return nothing"):
         assert part in prompt, part
+
+
+def test_the_speaker_comes_from_the_transcript_not_from_the_models_who(tmp_path):
+    """r4 blocker 2 (08.12 replay, 2 of 6 runs): the call picture said who=PM for a client's "it is the same today",
+    and the Sheet fact was dropped as the PM's own. The line at t is the client's: the fact is contested, the card
+    names the client, and the timing row says why (id and reason only)."""
+    from test_engine import _feed, _out
+    eng, clock, _ = _engine(tmp_path, [[dict(RAW, who="PM")]])
+    _feed(eng, clock, "[10:00:05] Other (en): In production it is the same as before, today too.", 1, 36005.0)
+    tips, timing = _out(tmp_path)
+    assert [e["id"] for e in eng.contested] == ["f-my_focus-1"]
+    cards = [t for t in tips if t.get("trigger") == "contested_fact"]
+    assert len(cards) == 1 and cards[0]["who"] == "Other" and cards[0]["items"][0].startswith("Other: ")
+    skips = [(s["id"], s["why"]) for s in timing if s.get("outcome") == "contested_skip"]
+    assert ("f-my_focus-1", "who_from_transcript") in skips and not any(w == "pm_own_sheet" for _, w in skips)
+
+
+def test_a_pm_line_and_a_client_line_at_one_time_go_to_the_one_that_said_it(tmp_path):
+    """r4 blocker 2 (19:33:56 had a PM line and a client line): `said` matches the client's line, so the speaker is
+    the client; when it matches the PM's own line better, the PM corrected himself and stays the speaker."""
+    from test_engine import _feed
+    eng, clock, _ = _engine(tmp_path, [[]])
+    _feed(eng, clock, "[10:00:05] Me (en): Let me check the board for a second.", 1, 36005.0)
+    _feed(eng, clock, "[10:00:05] Other (en): Today in live it is the same, nothing changed.", 2, 36006.0)
+    with eng.lock:
+        assert eng._contested_who(dict(RAW, who="PM"), "f-my_focus-1") == "Other"
+    eng2, clock2, _ = _engine(tmp_path / "b", [[]])
+    _feed(eng2, clock2, "[10:00:05] Other (en): Hi, can you hear me?", 1, 36005.0)
+    _feed(eng2, clock2, "[10:00:05] Me (en): Sorry, today in live it is the same, my note is old.", 2, 36006.0)
+    with eng2.lock:
+        assert eng2._is_pm(eng2._contested_who(dict(RAW, who="PM"), "f-my_focus-1"))
+        assert eng2._is_pm(eng2._contested_who(dict(RAW, who="PM", t="09:50:00"), "f-my_focus-1"))   # no line near
+        # a PM line near and a participant line with no word of `said`: the PM's own line, nothing is contested
+        assert eng2._is_pm(eng2._contested_who(dict(RAW, who="PM", said="zzz qqq"), "f-my_focus-1"))
+
+
+def test_a_participant_disagreeing_with_the_pms_scope_is_no_contested_fact():
+    """r4 (Phase 2 scope was contested in 5 of 6 runs): the rule keeps negotiation out, in the code and in the
+    shipped rules/diet.yaml alike."""
+    from pathlib import Path
+    import yaml
+    diet = yaml.safe_load((Path(__file__).resolve().parents[3] / "rules" / "diet.yaml").read_text(encoding="utf-8"))
+    for rule in (diet["contested"]["model_rule"], C.DEFAULTS["model_rule"]):
+        assert "never a participant disagreeing with a position, plan, estimate or scope the PM proposes" in " ".join(rule.split())
+    assert diet["contested"]["speaker_window_s"] == C.DEFAULTS["speaker_window_s"]

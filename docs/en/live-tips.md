@@ -2503,7 +2503,9 @@ are in `rules/decisions.yaml`.
 **A prepared fact someone contradicts (PB-251).** The call picture also sees the Meeting Sheet's facts and what the
 project search found on this call. When a participant says the opposite of a prepared fact or answer (Mike: "today
 in live it is the same" against the Sheet's "fixed on Dec 5"), one orange tip comes at once: "The prepared answer no
-longer holds: ..." with what Mike said and an honest sentence to say. From then on the fact is contested for the rest
+longer holds: ..." with what Mike said and an honest sentence to say. Who said it is read from the transcript: a
+line of yours alone is a correction you know about and contests nothing, and a participant disagreeing with what you
+propose (a scope, a plan, an estimate) is a negotiation, not a contested fact. From then on the fact is contested for the rest
 of the call, part 2 included: no later tip, answer, card or risk states it (the sentence or item that does is taken
 out; a card that is only about it is not shown), and a sentence that says it does not hold is kept. An answer you
 asked for (HELP NOW, a typed question, the Questions tab) is always shown: its headline loses that sentence, or says
