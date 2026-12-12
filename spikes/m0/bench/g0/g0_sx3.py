@@ -72,6 +72,13 @@ def sha256_of(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def commit_of(bench) -> Optional[str]:
+    """The commit a report names: PN_BENCH_COMMIT when the caller sets it (a copy of the tree, for example in WSL, where git
+    cannot follow a worktree's .git file), else git HEAD, else null. Never an empty string: null says unknown. The tree may be
+    dirty, so code_sha stays the identity of the code that ran."""
+    return (os.environ.get("PN_BENCH_COMMIT") or "").strip() or bench.git_head() or None
+
+
 def code_sha(bench) -> str:
     """The bench's own code hash (run.py's, which covers the golds, the fixtures and the engine) joined with this module and
     gold v3, which run.py's hash does not cover: the one number a report names its code by."""
@@ -520,7 +527,7 @@ def run_stores(bench, stores=STORES, gold3_path: Path = GOLD3) -> dict:
     g2_sha = sha256_of(bench.GOLD2)
     size = int(g3["retrieval"]["selection_size"])
     out = {"schema": "pacenote.bench.g0.sx3/1", "variant": "SX3", "date": dt.date.today().isoformat(),
-           "commit": bench.git_head(), "gold_v2_sha256": g2_sha, "gold_v3_sha256": g3_sha,
+           "commit": commit_of(bench), "gold_v2_sha256": g2_sha, "gold_v3_sha256": g3_sha,
            "stores": list(stores), "transport": FakeServer.transport, "fake": True, "variants": {}, "team": {},
            "code_sha": code_sha(bench),
            "assumptions": {"slice_max_items": SLICE_MAX_ITEMS, "selection_size": size, "live_slice_ms": g3["live_slice_ms"],

@@ -317,3 +317,14 @@ def test_the_report_names_its_code_and_its_assumptions(result):
     assert len(result["code_sha"]) == 16
     a = result["assumptions"]
     assert a["live_slice_ms"] == 150 and a["selection_size"] >= 1 and a["slice_max_items"] > 0
+    assert result["commit"] is None or result["commit"]                                  # never an empty string
+
+
+def test_the_commit_is_null_when_unknown_and_taken_from_the_caller_first(bench, sx3, monkeypatch):
+    monkeypatch.delenv("PN_BENCH_COMMIT", raising=False)
+    monkeypatch.setattr(bench, "git_head", lambda: "")
+    assert sx3.commit_of(bench) is None                    # a copy of the tree with no readable git: unknown, not ""
+    monkeypatch.setattr(bench, "git_head", lambda: "abc1234")
+    assert sx3.commit_of(bench) == "abc1234"
+    monkeypatch.setenv("PN_BENCH_COMMIT", " 5c3e21a ")
+    assert sx3.commit_of(bench) == "5c3e21a"               # the caller's value wins and is trimmed
