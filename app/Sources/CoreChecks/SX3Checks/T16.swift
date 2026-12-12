@@ -71,13 +71,13 @@ private func t16Fetch(_ reason: String? = nil, body: String = "opened\n", during
     }
 }
 
-private let t16Call = "c0ffee00-0000-4000-8000-000000000016"
-private let t16Project = "ab12cd34-0000-4000-8000-000000000001"
+private let t16Call = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+private let t16Project = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
 
 private func t16ColleaguePicks() -> [RemoteOpen.Pick] {
     RemoteOpen.picks([
-        .init(objectID: "0b000000-0000-4000-8000-000000000001", kind: "transcript", relPath: "live/2026-12-01-weekly-sync/weekly-sync.app.md", callID: t16Call),
-        .init(objectID: "0b000000-0000-4000-8000-000000000002", kind: "recording", relPath: "video/weekly-sync.recording.m4a", callID: t16Call),
+        .init(objectID: "11111111-1111-1111-1111-111111111111", kind: "transcript", relPath: "live/2026-12-01-weekly-sync/weekly-sync.app.md", callID: t16Call),
+        .init(objectID: "22222222-2222-2222-2222-222222222222", kind: "recording", relPath: "video/weekly-sync.recording.m4a", callID: t16Call),
     ], target: .colleague(projectID: t16Project, callID: t16Call))
 }
 
@@ -93,9 +93,9 @@ func sx3T16Paths() {
     expect(RemoteOpen.listPath(col, cursor: "n+2")?.hasSuffix("&cursor=n%2B2") == true, "SX3 T16: the cursor is sent encoded")
     expect(RemoteOpen.purpose(col) == "open" && RemoteOpen.purpose(.own(projectID: t16Project, folder: "orbit", prefixes: ["live/a/"])) == "own",
            "SX3 T16: another person's file opens with purpose open (a who-viewed row), one's own with purpose own")
-    let body = #"{"items":[{"object_id":"0b000000-0000-4000-8000-000000000001","kind":"transcript","rel_path":"live/a/a.app.md","call_id":"c1","current":true},{"object_id":"0b000000-0000-4000-8000-000000000003","kind":"notes","current":false},{"object_id":"../../x","kind":"notes"}],"next_cursor":"p2"}"#
+    let body = #"{"items":[{"object_id":"11111111-1111-1111-1111-111111111111","kind":"transcript","rel_path":"live/a/a.app.md","call_id":"c1","current":true},{"object_id":"33333333-3333-3333-3333-333333333333","kind":"notes","current":false},{"object_id":"../../x","kind":"notes"}],"next_cursor":"p2"}"#
     let p = RemoteOpen.page(Data(body.utf8))
-    expect(p?.items.map(\.objectID) == ["0b000000-0000-4000-8000-000000000001"] && p?.next == "p2",
+    expect(p?.items.map(\.objectID) == ["11111111-1111-1111-1111-111111111111"] && p?.next == "p2",
            "SX3 T16: the list keeps current objects with a safe id and the next cursor")
     expect(RemoteOpen.page(Data(#"{"detail":"x"}"#.utf8)) == nil, "SX3 T16: a body that is not a list is not read as an empty one")
     expect(RemoteOpen.noteKey(.serverDown) == "storage.serverDown" && RemoteOpen.noteKey(.nothing) == nil && RemoteOpen.noteKey(nil) == nil,
@@ -114,19 +114,19 @@ func sx3T16Picks() {
     let ps = t16ColleaguePicks()
     expect(ps.map(\.rel) == [".open/\(t16Call)/weekly-sync.app.md", ".open/\(t16Call)/weekly-sync.recording.m4a"],
            "SX3 T16: a colleague's files open under .open/<call>/, never next to the person's own calls")
-    let other = RemoteOpen.picks([.init(objectID: "0b000000-0000-4000-8000-000000000009", kind: "notes", relPath: "x.md", callID: "another")],
+    let other = RemoteOpen.picks([.init(objectID: "99999999-9999-9999-9999-999999999999", kind: "notes", relPath: "x.md", callID: "another")],
                                  target: .colleague(projectID: t16Project, callID: t16Call))
     expect(other.isEmpty, "SX3 T16: an object of another call is not opened on this page")
-    let hidden = RemoteOpen.picks([.init(objectID: "0b000000-0000-4000-8000-00000000000a", kind: "file", relPath: "../.ssh", callID: nil)],
+    let hidden = RemoteOpen.picks([.init(objectID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", kind: "file", relPath: "../.ssh", callID: nil)],
                                   target: .colleague(projectID: t16Project, callID: t16Call))
-    expect(hidden.map(\.rel) == [".open/\(t16Call)/file-0b000000"], "SX3 T16: a hidden or odd file name gets a plain one")
+    expect(hidden.map(\.rel) == [".open/\(t16Call)/file-aaaaaaaa"], "SX3 T16: a hidden or odd file name gets a plain one")
     let own = RemoteOpen.Target.own(projectID: t16Project, folder: "orbit", prefixes: ["live/2026-12-01-weekly-sync/", "video/weekly-sync.recording"])
     let mine = RemoteOpen.picks([
-        .init(objectID: "0c000000-0000-4000-8000-000000000001", kind: "transcript", relPath: "live/2026-12-01-weekly-sync/weekly-sync.app.md"),
-        .init(objectID: "0c000000-0000-4000-8000-000000000002", kind: "recording", relPath: "video/weekly-sync.recording.m4a"),
-        .init(objectID: "0c000000-0000-4000-8000-000000000003", kind: "transcript", relPath: "live/2026-12-02-intro/intro.app.md"),
-        .init(objectID: "0c000000-0000-4000-8000-000000000004", kind: "notes", relPath: "live/2026-12-01-weekly-sync/../../../x"),
-        .init(objectID: "0c000000-0000-4000-8000-000000000005", kind: "notes", relPath: "/etc/x"),
+        .init(objectID: "44444444-4444-4444-4444-444444444444", kind: "transcript", relPath: "live/2026-12-01-weekly-sync/weekly-sync.app.md"),
+        .init(objectID: "55555555-5555-5555-5555-555555555555", kind: "recording", relPath: "video/weekly-sync.recording.m4a"),
+        .init(objectID: "66666666-6666-6666-6666-666666666666", kind: "transcript", relPath: "live/2026-12-02-intro/intro.app.md"),
+        .init(objectID: "77777777-7777-7777-7777-777777777777", kind: "notes", relPath: "live/2026-12-01-weekly-sync/../../../x"),
+        .init(objectID: "88888888-8888-8888-8888-888888888888", kind: "notes", relPath: "/etc/x"),
     ], target: own)
     expect(mine.map(\.rel) == ["orbit/live/2026-12-01-weekly-sync/weekly-sync.app.md", "orbit/video/weekly-sync.recording.m4a"],
            "SX3 T16: one's own call goes back to its own path; another call and a path that leaves the folder are not opened")
@@ -139,11 +139,11 @@ func sx3T16List() async {
         RemoteOpen.Env(root: "/nonexistent", runner: RemoteOpen.Runner(python: "/nonexistent", coreDir: "/nonexistent"), api: "https://api.example.invalid",
                        get: { answer($0) }, token: { nil })
     }
-    let one = #"{"items":[{"object_id":"0b000000-0000-4000-8000-000000000001","kind":"transcript","call_id":"\#(t16Call)"}],"next_cursor":"p2"}"#
-    let two = #"{"items":[{"object_id":"0b000000-0000-4000-8000-000000000002","kind":"recording","call_id":"\#(t16Call)"}]}"#
+    let one = #"{"items":[{"object_id":"11111111-1111-1111-1111-111111111111","kind":"transcript","call_id":"\#(t16Call)"}],"next_cursor":"p2"}"#
+    let two = #"{"items":[{"object_id":"22222222-2222-2222-2222-222222222222","kind":"recording","call_id":"\#(t16Call)"}]}"#
     let paged = await RemoteOpen.list(col, env: env { $0.contains("cursor=p2") ? (Data(two.utf8), 200) : (Data(one.utf8), 200) })
-    expect(paged == .items([.init(objectID: "0b000000-0000-4000-8000-000000000001", kind: "transcript", callID: t16Call),
-                            .init(objectID: "0b000000-0000-4000-8000-000000000002", kind: "recording", callID: t16Call)]),
+    expect(paged == .items([.init(objectID: "11111111-1111-1111-1111-111111111111", kind: "transcript", callID: t16Call),
+                            .init(objectID: "22222222-2222-2222-2222-222222222222", kind: "recording", callID: t16Call)]),
            "SX3 T16: the list follows the next cursor")
     let none = await RemoteOpen.list(col, env: env { _ in nil })
     expect(none == .offline, "SX3 T16: no answer from the server is the server down")
@@ -202,8 +202,8 @@ func sx3T16PendingNeverWiped(_ runner: RemoteOpen.Runner, _ bridge: WorkspaceSer
     expect(reg.entries["orbit/live/2026-12-01-weekly-sync/weekly-sync.app.notes.md"]?.state == "pending", "SX3 T16: the own edit is pending")
     let own = RemoteOpen.Target.own(projectID: t16Project, folder: "orbit", prefixes: ["live/2026-12-01-weekly-sync/"])
     let ps = RemoteOpen.picks([
-        .init(objectID: "0c000000-0000-4000-8000-000000000001", kind: "transcript", relPath: "live/2026-12-01-weekly-sync/weekly-sync.app.md"),
-        .init(objectID: "0c000000-0000-4000-8000-000000000002", kind: "notes", relPath: "live/2026-12-01-weekly-sync/weekly-sync.app.notes.md"),
+        .init(objectID: "44444444-4444-4444-4444-444444444444", kind: "transcript", relPath: "live/2026-12-01-weekly-sync/weekly-sync.app.md"),
+        .init(objectID: "55555555-5555-5555-5555-555555555555", kind: "notes", relPath: "live/2026-12-01-weekly-sync/weekly-sync.app.notes.md"),
     ], target: own)
     let s = RemoteOpen.newSession()
     RemoteOpen.activate(s)
@@ -226,7 +226,7 @@ func sx3T16EditedWhileOpen(_ runner: RemoteOpen.Runner) {
     let s = RemoteOpen.newSession()
     RemoteOpen.activate(s)
     guard case .opened(let o) = RemoteOpen.openSync(session: s, picks: t16ColleaguePicks(), root: root, runner: runner, fetch: t16Fetch()),
-          let edited = o.files["0b000000-0000-4000-8000-000000000001"], let other = o.files["0b000000-0000-4000-8000-000000000002"] else {
+          let edited = o.files["11111111-1111-1111-1111-111111111111"], let other = o.files["22222222-2222-2222-2222-222222222222"] else {
         expect(false, "SX3 T16: the files open before the edit"); RemoteOpen.deactivate(s); return
     }
     Thread.sleep(forTimeInterval: 0.05)

@@ -203,7 +203,7 @@ final class TeamStore: ObservableObject {
                 cursor = n
             }
         }
-        AnalyticsTracker.shared.perf("team_search", ms: Int(Date().timeIntervalSince(t0) * 1000), ok: !parts.isEmpty, o: orgID)
+        AnalyticsTracker.shared.perf("team_search", ms: Int(-t0.timeIntervalSinceNow * 1000), ok: !parts.isEmpty, o: orgID)
         if parts.isEmpty, let r = refused { failedSearch(r.0, r.1); return }
         let f = filter
         let all = TeamCalls.mergeProjectSearch(parts, person: person, from: f.from, to: f.to)
