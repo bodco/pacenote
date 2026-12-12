@@ -2163,6 +2163,15 @@ participants) are written by Pacenote from the transcript and the Meeting Sheet,
 internal call (an invite with nobody from outside, or the audience set to team) are in Ukrainian unless you choose
 another language for the call; such a call can have a separate English Client recap.
 
+**Promises are checked too (PB-259).** Every promise in the Promises section of the full notes goes through the same
+check: Pacenote looks its quote up in the transcript, and a promise without a quote, or with one the transcript does
+not hold, goes to the Meeting notes' Unclear; a found one takes the time of its line. Repeats (also of an item already
+in Action items) and status lines go, "tomorrow", "next week" or "on Tuesday" become a date from the call day (a quote
+stays as it was said, with the date after it), and a promise's owner is a person of the call or "us"/"them". An owner
+who is not in the Meeting Sheet, the transcript or your names becomes "us" or "them" in Action items too. When the
+Meeting notes step fails, the full Decisions, Action items and Promises still get this clean-up (without the quote
+check).
+
 **Tasks of older calls (0.13.3).** Those notes or live tasks have the same menu as the register's (Mark done, Move to On
 you or On them, Change owner, Set due, Delete) and a checkbox. The first change adds that task to the register (marked
 as added on the call page) and applies it there, so a deleted task stays deleted. The call's other older tasks stay on
