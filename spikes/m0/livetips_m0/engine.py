@@ -4928,9 +4928,15 @@ class Engine:
     def _contested_add(self, rec: dict, pm_vs_search: bool = False) -> Optional[dict]:
         """Under self.lock: one contested fact for the rest of the call (its card's "contested" record, or the call
         picture's entry); None when it is already there."""
+        return self._contested_add_why(rec)[0]
+
+    def _contested_add_why(self, rec: dict) -> Tuple[Optional[dict], str]:
+        """_contested_add with the reason a record adds nothing ("no_id", "already", "twin"), for the timing row."""
         cid = str(rec.get("id") or "").strip()
-        if not cid or cid in self.contested_shown:
-            return None
+        if not cid:
+            return None, "no_id"
+        if cid in self.contested_shown:
+            return None, "already"
         self.contested_shown.add(cid)
         e = contested.entry(rec, str(rec.get("fact") or ""), rec.get("filter", True) is not False)
         c = _contested_cfg_of(self)
@@ -4938,13 +4944,26 @@ class Engine:
         for fid, text in (getattr(self, "_cfacts", None) or {}).items():
             if fid not in self.contested_shown and contested.twin_sentence(text, e, c):
                 self.contested_shown.add(fid)
+                self._contested_skip(fid, "twin_sheet")
         twin = contested.same_claim(e, self.contested, c)
         if twin is not None:            # the same claim under another id: one card a call
             if e["filter"] and not twin.get("filter", True):
                 twin["filter"] = True   # a participant now contradicts what the PM-vs-search card showed: kept out too
-            return None
+            return None, "twin"
         self.contested.append(e)
-        return e
+        return e, ""
+
+    def _contested_skip(self, cid: str, why: str) -> None:
+        """review PB-251 r3: a timing row for every contested record that adds no card (its id and the reason, never
+        its text), once per id and reason a call, so a replay shows what the call picture returned and why it went."""
+        seen = getattr(self, "_contested_skips", None)
+        if seen is None:
+            seen = self._contested_skips = set()
+        key = (str(cid)[:80], why)
+        if key in seen or not hasattr(self, "out_timing"):
+            return
+        seen.add(key)
+        self.out_timing.write({"outcome": "contested_skip", "id": key[0], "why": why, "emit_at": self.clock()})
 
     def _contested_cards(self, obj: dict) -> None:
         """PB-251: the call picture's "contested": a participant contradicted a Sheet fact or a found answer (one tip at
@@ -4963,18 +4982,33 @@ class Engine:
                     rec = dict(c, id=contested.found_key(found[cid]), fact=str(found[cid].get("gist") or ""), filter=not self._is_pm(c.get("who", "")))
                 elif cid in facts and not self._is_pm(c.get("who", "")):
                     # the PM against his own Sheet: a slip or a correction he knows, never a fact kept out of the tips
+                    what = str(c.get("what") or "")
+                    if what and contested.unbound(what, facts[cid]):
+                        # review r3 (08.12 replay): the right claim under another fact's id; the fact it comes from
+                        to = contested.rebind(what, facts, _contested_cfg_of(self))
+                        if to and to != cid:
+                            self._contested_skip(cid, "rebound")
+                            cid = to
                     rec = dict(c, id=cid, fact=facts[cid], filter=True)
                 else:
+                    # review r3: every record that adds nothing gets a timing row (id and reason, never its text)
+                    self._contested_skip(cid or "-", "pm_own_sheet" if cid in facts else ("unknown_id" if cid else "no_id"))
                     continue
                 if self._in_context_time(c.get("t")):
+                    self._contested_skip(cid, "context_time")
                     continue
-                e = self._contested_add(rec)
+                if rec.get("what") and rec.get("fact") and contested.unbound(str(rec["what"]), str(rec["fact"])):
+                    self._contested_skip(cid, "what_unbound")    # kept, the prepared text is its claim (entry)
+                e, why = self._contested_add_why(rec)
+                if e is None:
+                    self._contested_skip(cid, why)
             if e is None:
                 continue
             now = self.clock()
             self.out_timing.write({"outcome": "contested", "id": cid, "filter": e["filter"], "src": e.get("t"),
                                    "emit_at": now})
             if self.paused or self.tips_off():
+                self._contested_skip(cid, "paused")     # contested, no card (review r3: visible in the replay)
                 continue
             t = s_to_hms(now)
             card = contested.card(e, "cf{}".format(zlib.crc32(e["id"].encode("utf-8")) % 1000000), t, self._ui_uk(),

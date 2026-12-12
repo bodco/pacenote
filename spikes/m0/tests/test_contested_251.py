@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from livetips_m0 import contested as C
 
-FACT_UK = "Проблема з карткою сталася вдруге (4 листопада і 4 грудня). Виправлено 5 грудня, перевірено на QA."
+FACT_UK = "Збій оплати повторився двічі (10 листопада і 2 грудня). Виправлено 5 грудня, QA це підтвердив."
 RAW = {"id": "f-my_focus-1", "who": "Mike Johnson", "t": "10:00:05", "what": "card issue fixed on Dec 5, verified on QA",
        "said": "today in live it is the same",
        "say": "You are right, Mike: the Dec 5 fix did not hold in live, we will check it today and come back."}
@@ -18,7 +18,7 @@ def test_the_matcher_finds_the_claim_across_languages_and_keeps_what_says_it_doe
     e = C.entry(RAW, FACT_UK)
     assert C.dates("Dec 5") == C.dates("December 5th") == C.dates("5 грудня") == C.dates("05.12") == {"m12d5"}
     assert C.restates("Card issue was fixed December 5 and verified on QA", e)
-    assert C.restates("Виправлено 5 грудня, перевірено на QA.", e)
+    assert C.restates("Виправлено 5 грудня, QA підтвердив.", e)
     assert C.restates("We fixed it on 05.12.", e)
     # says the claim does not hold, another date, another subject: kept
     assert not C.restates("The Dec 5 fix did not hold in live", e)
@@ -28,7 +28,7 @@ def test_the_matcher_finds_the_claim_across_languages_and_keeps_what_says_it_doe
     # another fact on the claim's date: a name of the honest phrase is no shared word
     assert not C.restates("Mike paid the Phase 2 invoice on Dec 5", e)
     # the claim in Ukrainian, the tip in English: the Sheet's date and a word of the honest phrase
-    uk = C.entry(dict(RAW, what="виправлено 5 грудня, перевірено на QA"), FACT_UK)
+    uk = C.entry(dict(RAW, what="виправлено 5 грудня, QA підтвердив"), FACT_UK)
     assert C.restates("Card issue was fixed December 5 and verified on QA", uk)
     assert not C.restates("Mike paid the Phase 2 invoice on Dec 5", uk)
     # a PM-vs-search contest keeps nothing out
@@ -95,7 +95,7 @@ def test_a_contested_fact_gets_one_tip_and_no_later_tip_or_risk_uses_it(tmp_path
     said the prepared answer no longer holds, and the later answer tip still said "fixed December 5"."""
     from test_engine import _feed, _out
     eng, clock, seen = _engine(tmp_path, [[RAW], [RAW], [RAW]])
-    _feed(eng, clock, "[10:00:05] Other (en): Today in the live environment it is the same.", 1, 36005.0)
+    _feed(eng, clock, "[10:00:05] Other (en): In production it is the same as before, today too.", 1, 36005.0)
     _feed(eng, clock, "[10:00:20] Other (en): So nothing changed for the renewals, Alex?", 2, 36020.0)
     _feed(eng, clock, "[10:00:40] Other (en): Alex, is the card issue fixed now?", 3, 36040.0)
     tips, timing = _out(tmp_path)
@@ -121,9 +121,9 @@ def test_a_contested_fact_gets_one_tip_and_no_later_tip_or_risk_uses_it(tmp_path
 
 def test_part_two_keeps_the_fact_contested(tmp_path):
     from test_engine import _feed, _out
-    uk = dict(RAW, what="виправлено 5 грудня, перевірено на QA")
+    uk = dict(RAW, what="виправлено 5 грудня, QA підтвердив")
     eng, clock, _ = _engine(tmp_path, [[uk]])
-    _feed(eng, clock, "[10:00:05] Other (en): Today in the live environment it is the same.", 1, 36005.0)
+    _feed(eng, clock, "[10:00:05] Other (en): In production it is the same as before, today too.", 1, 36005.0)
     tips_file = tmp_path / "o" / "demo-call.app.tips.jsonl"
     eng2, _, _ = _engine(tmp_path / "p2", [[]])
     eng2.seed_from_tips(tips_file)
@@ -194,7 +194,7 @@ def test_a_sentence_that_states_the_claim_is_never_taken_for_an_acknowledgement(
 def test_a_claim_without_its_date_takes_the_prepared_texts_date():
     """r1 finding 4: the call picture wrote the claim in Ukrainian without the date; an English tip with the date is
     still caught (the Sheet text has it), and another fact on another day is not."""
-    e = C.entry(dict(RAW, what="виправлено, перевірено на QA"), FACT_UK)
+    e = C.entry(dict(RAW, what="виправлено, QA підтвердив"), FACT_UK)
     assert C.restates("Card issue was fixed December 5 and verified on QA", e)
     assert not C.restates("Mike paid the Phase 2 invoice on Dec 12", e)
     # a claim with its own date keeps only it: the Sheet's other dates (Nov 4, Dec 4) are no claim
@@ -235,7 +235,7 @@ def test_help_now_after_the_contest_never_says_the_prepared_version(tmp_path):
     import time
     from test_engine import _feed, _out
     eng, clock, seen = _engine(tmp_path, [[RAW], [RAW]], gist="Card issue was fixed December 5 and verified on QA")
-    _feed(eng, clock, "[10:00:05] Other (en): Today in the live environment it is the same.", 1, 36005.0)
+    _feed(eng, clock, "[10:00:05] Other (en): In production it is the same as before, today too.", 1, 36005.0)
     assert eng.contested
     n = len(seen["tips"])
     clock["t"] = 36030.0
@@ -257,7 +257,7 @@ def test_a_questions_tab_answer_never_states_the_claim(tmp_path):
     """r1 finding 2: the Questions tab's quick answer (gist) and the search's answer (short, details, facts)."""
     from test_engine import _feed
     eng, clock, _ = _engine(tmp_path, [[RAW]])
-    _feed(eng, clock, "[10:00:05] Other (en): Today in the live environment it is the same.", 1, 36005.0)
+    _feed(eng, clock, "[10:00:05] Other (en): In production it is the same as before, today too.", 1, 36005.0)
     assert eng.contested
     eng._thread_event("t1", "s1", "preliminary", preliminary=True, gist="Card issue was fixed December 5 and verified on QA",
                       phrase="We fixed it on Dec 5.", items=["Card issue fixed Dec 5, verified on QA", "Renewals run on Jan 3"])
@@ -308,7 +308,8 @@ def test_a_one_word_claim_without_its_date_cuts_no_unrelated_sentence():
     two = C.entry({"id": "A1", "what": "email templates hardcoded"}, "")
     assert C.restates("The email templates are hardcoded in the backend", two)
     # a claim without a date lends none from a sentence with two dates: a Jan 4 sentence is no restatement
-    promise = C.entry({"id": "f2", "what": "payment issues resolved in Phase 2"},
+    # (r3: the claim shares a word with its fact, "fix"; a claim with none is the fact itself, test below)
+    promise = C.entry({"id": "f2", "what": "payment fix promised for Phase 2"},
                       "Say it: fixed on Dec 5, renewals on Jan 4 checked by the PM.")
     assert promise["_dates"] == set()
     assert not C.restates("Renewals on Jan 4 are checked by the PM in Phase 2.", promise)
@@ -327,7 +328,7 @@ def test_two_sheet_facts_with_one_claim_give_one_card_in_one_round_and_in_two(tm
     for rounds, sub in (([[RAW, twin]], "one"), ([[RAW], [twin], [twin]], "two")):
         eng, clock, seen = _engine(tmp_path / sub, rounds)
         eng._sheet = lambda: SHEET_TWINS
-        _feed(eng, clock, "[10:00:05] Other (en): Today in the live environment it is the same.", 1, 36005.0)
+        _feed(eng, clock, "[10:00:05] Other (en): In production it is the same as before, today too.", 1, 36005.0)
         _feed(eng, clock, "[10:00:20] Other (en): So nothing changed for the renewals, Alex?", 2, 36020.0)
         _feed(eng, clock, "[10:00:40] Other (en): Alex, is the card issue fixed now?", 3, 36040.0)
         tips, _ = _out(tmp_path / sub)
@@ -350,7 +351,7 @@ def test_two_different_facts_on_one_date_are_no_twins(tmp_path):
     from test_engine import _feed, _out
     eng, clock, _ = _engine(tmp_path, [[RAW], [other], [other]])
     eng._sheet = lambda: sheet
-    _feed(eng, clock, "[10:00:05] Other (en): Today in the live environment it is the same.", 1, 36005.0)
+    _feed(eng, clock, "[10:00:05] Other (en): In production it is the same as before, today too.", 1, 36005.0)
     _feed(eng, clock, "[10:00:21] Other (en): And the export still fails for us.", 2, 36021.0)
     tips, _ = _out(tmp_path)
     assert len([t for t in tips if t.get("trigger") == "contested_fact"]) == 2
@@ -378,7 +379,7 @@ def test_the_call_picture_gets_room_for_the_contested_key(tmp_path):
             caps.append(kw["max_tokens"])
         return real(**kw)
     eng.provider.complete = spy
-    _feed(eng, clock, "[10:00:05] Other (en): Today in the live environment it is the same.", 1, 36005.0)
+    _feed(eng, clock, "[10:00:05] Other (en): In production it is the same as before, today too.", 1, 36005.0)
     assert caps and caps[0] == 900 + 400
     eng2, clock2, _ = _engine(tmp_path / "none", [[]])
     eng2._sheet = lambda: None
@@ -406,3 +407,86 @@ def test_two_found_answers_with_one_claim_give_one_card(tmp_path):
     tips, _ = _out(tmp_path)
     assert len([t for t in tips if t.get("trigger") == "contested_fact"]) == 1
     assert len(eng.contested) == 1 and len(eng.contested_shown) == 2
+
+
+# ---------- review PB-251 r3 ----------
+def test_a_claim_with_no_word_of_its_fact_in_the_same_script_takes_the_fact():
+    """r3 (the 08.12 replay, a card whose claim had no word of the found answer it pointed at): the prepared text is
+    the claim. A claim in the other script (an English claim of a Ukrainian Sheet) is never judged."""
+    found = "Weekly reports go to Emily by email every Monday since Oct 14."
+    e = C.entry({"id": "A:1", "what": "the mobile app crashes at login"}, found)
+    assert e["what"] == "" and C.card(e, "cf1", "t", uk=False)["gist"].endswith(found)
+    assert e["_dates"] == {"m10d14"}                                # the fact's one date
+    two = C.entry({"id": "f2", "what": "renewals"}, "Fixed on Dec 5. Renewals on Jan 4 and Jan 5.")
+    assert two["what"] == "renewals" and two["_dates"] == set()
+    assert C.unbound("the mobile app crashes at login", found)
+    assert not C.unbound(RAW["what"], FACT_UK)                      # English claim, Ukrainian Sheet: kept as written
+    assert C.entry(RAW, FACT_UK)["what"] == RAW["what"]
+    assert not C.unbound("weekly reports to Emily", found)
+    assert C.script("Виправлено 5 грудня") == "cyrillic" and C.script("fixed on Dec 5") == "latin"
+    assert C.script("5.12") == ""
+
+
+def test_the_right_claim_under_another_facts_id_is_bound_to_its_own_fact(tmp_path):
+    """r3 (a later 08.12 replay): the call picture wrote the Dec 5 claim in the Sheet's language but gave the id of
+    another fact (a Dec 7 one). The claim comes from the card fact: that one is contested, the Dec 7 fact is not."""
+    from test_engine import _feed, _out
+    sheet = {"blocks": [
+        {"type": "my_focus", "facts": [{"id": "f-my_focus-1", "label": "Card incident", "text": FACT_UK}]},
+        {"type": "history", "facts": [{"id": "f-history-7", "label": "Budget",
+                                       "text": "Mike сказав 7 грудня, що бюджет на Phase 3 вже погоджено."}]}]}
+    wrong = dict(RAW, id="f-history-7", what="Збій оплати виправлено 5 грудня, QA підтвердив")
+    eng, clock, _ = _engine(tmp_path, [[wrong], [wrong]])
+    eng._sheet = lambda: sheet
+    _feed(eng, clock, "[10:00:05] Other (en): In production it is the same as before, today too.", 1, 36005.0)
+    _feed(eng, clock, "[10:00:20] Other (en): So nothing changed for the renewals, Alex?", 2, 36020.0)
+    tips, timing = _out(tmp_path)
+    assert [e["id"] for e in eng.contested] == ["f-my_focus-1"] and eng.contested[0]["_dates"] == {"m12d5"}
+    assert "f-history-7" not in eng.contested_shown
+    assert any(s.get("outcome") == "contested_skip" and s.get("why") == "rebound" for s in timing)
+    assert len([t for t in tips if t.get("trigger") == "contested_fact"]) == 1
+    assert C.rebind("бюджет погоджено", {"a": FACT_UK}) is None       # nothing that close: no rebinding
+    # nothing in the Sheet is that close: the pointed fact itself is the claim (entry)
+    lone = C.entry(dict(RAW, id="f-history-7", what="Збій експорту звітів"), sheet["blocks"][1]["facts"][0]["text"])
+    assert lone["what"] == "" and lone["_dates"] == {"m12d7"}
+
+
+def test_every_dropped_contested_record_leaves_a_timing_row_without_text(tmp_path):
+    """r3: the call picture's records that add no card are visible in the timing file (id and reason, once each)."""
+    from test_engine import _feed, _out
+    unknown = dict(RAW, id="f-nowhere-9")
+    pm_own = dict(RAW, id="f-history-2", who="PM")
+    eng, clock, _ = _engine(tmp_path, [[RAW, unknown, pm_own], [RAW, unknown], [RAW]])
+    _feed(eng, clock, "[10:00:05] Other (en): In production it is the same as before, today too.", 1, 36005.0)
+    _feed(eng, clock, "[10:00:20] Other (en): So nothing changed for the renewals, Alex?", 2, 36020.0)
+    _feed(eng, clock, "[10:00:40] Other (en): Alex, is the card issue fixed now?", 3, 36040.0)
+    tips, timing = _out(tmp_path)
+    skips = [(s["id"], s["why"]) for s in timing if s.get("outcome") == "contested_skip"]
+    assert ("f-nowhere-9", "unknown_id") in skips and ("f-history-2", "pm_own_sheet") in skips
+    assert ("f-my_focus-1", "already") in skips
+    assert len(skips) == len(set(skips))                          # once per id and reason a call
+    assert len([t for t in tips if t.get("trigger") == "contested_fact"]) == 1
+    for s in timing:
+        if str(s.get("outcome", "")).startswith("contested"):
+            blob = json.dumps(s, ensure_ascii=False).lower()
+            assert "today in live" not in blob and "fixed" not in blob and "грудня" not in blob, s
+
+
+def test_the_model_rule_binds_a_still_the_same_line_to_the_fix_it_is_about(tmp_path):
+    """r3 (08.12 replay: "it is still the same" was bound to another fact that only mentioned a fix): the rule says a
+    fixed-on-a-date fact is contradicted by "still the same / still happens / came back" and names the fact about that
+    very problem; the shipped rule (rules/diet.yaml) says the same as the code's default."""
+    from pathlib import Path
+    import yaml
+    diet = yaml.safe_load((Path(__file__).resolve().parents[3] / "rules" / "diet.yaml").read_text(encoding="utf-8"))
+
+    def norm(s):
+        return " ".join(str(s).split())
+    assert norm(diet["contested"]["model_rule"]) == norm(C.DEFAULTS["model_rule"])
+    eng, clock, seen = _engine(tmp_path, [[]])
+    from test_engine import _feed
+    _feed(eng, clock, "[10:00:05] Other (en): Hello everyone.", 1, 36005.0)
+    prompt = norm(eng._situation_system() + " ".join(seen["sit"]))
+    for part in ("still happens or came back", "the very problem the line is about", "with its date when it has one",
+                 "when no prepared fact is about it, return nothing"):
+        assert part in prompt, part

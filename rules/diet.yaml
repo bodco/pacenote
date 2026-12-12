@@ -209,13 +209,18 @@ contested:
   words_min: 2                  # and at least 2 of them, however short the claim (review r2)
   extra_tokens: 400             # the call picture's max_tokens grow by this when "contested" is asked (08.12: 5 of 59 at 900)
   model_rule: >-
-    contested =a participant says something that contradicts one PREPARED FACT (a Sheet fact or a prepared answer:
-    "today in live it is the same" against "fixed on Dec 5"), or the PM says the opposite of what the project search
-    FOUND on this call ("the templates are hardcoded" against "editable in the Admin Panel"). id = the fact's id (A<n>
-    for a found answer), who = the speaker, t = the time of the line, what = the claim that no longer holds, as it was
-    prepared and never with what was said against it (max 12 words, in {lang}), said = what was said against it (max 12 words), say = one honest sentence the PM can say now
-    (in the call's language; for a PM-vs-search contest, the correction). Only a real contradiction, never a related
-    topic, a question or a refinement; a fact already contested stays as it is.
+    contested = a participant says something that contradicts one PREPARED FACT (a Sheet fact or a prepared answer),
+    or the PM says the opposite of what the project search FOUND on this call ("the templates are hardcoded" against
+    "editable in the Admin Panel"). A fact that says a problem was fixed, resolved or changed (often with a date:
+    "fixed on Dec 5") is contradicted by a line saying that problem is still there, is the same today, still happens
+    or came back ("today in live it is the same"), even when nobody repeats the fix. id = the id of the fact about the
+    very problem the line is about (the incident, feature or number under discussion), never a fact that only shares
+    a word such as "fix" or "same"; when no prepared fact is about it, return nothing; A<n> for a found answer. who =
+    the speaker, t = the time of the line, what = that fact's own claim that no longer holds, as it was prepared, with
+    its date when it has one, never with what was said against it (max 12 words, in {lang}), said = what was said
+    against it (max 12 words), say = one honest sentence the PM can say now (in the call's language; for a
+    PM-vs-search contest, the correction). Only a real contradiction, never a related topic, a question or a
+    refinement; a fact already contested stays as it is.
 long_kinds: [speech, agenda, sos, catch_up, your_turn]   # may exceed the length limits
 forbidden:
   - long_dash                 # never the em dash

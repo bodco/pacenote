@@ -31,14 +31,18 @@ DEFAULTS = {
     "extra_tokens": 400,          # the call picture's max_tokens grow by this when "contested" is asked (review r2)
     "model_rule": (
         "contested = a participant says something that contradicts one PREPARED FACT (a Sheet fact or a prepared "
-        "answer: \"today in live it is the same\" against \"fixed on Dec 5\"), or the PM says the opposite of what "
-        "the project search FOUND on this call (\"the templates are hardcoded\" against \"editable in the Admin "
-        "Panel\"). id = the fact's id (A<n> for a found answer), who = the speaker, t = the time of the line, "
-        "what = the claim that no longer holds, as it was prepared and never with what was said against it (max 12 "
-        "words, in {lang}), said = what was said against it (max 12 "
-        "words), say = one honest sentence the PM can say now (in the call's language; for a PM-vs-search contest, "
-        "the correction). Only a real contradiction, never a related topic, a question or a refinement; a fact "
-        "already contested stays as it is."),
+        "answer), or the PM says the opposite of what the project search FOUND on this call (\"the templates are "
+        "hardcoded\" against \"editable in the Admin Panel\"). A fact that says a problem was fixed, resolved or "
+        "changed (often with a date: \"fixed on Dec 5\") is contradicted by a line saying that problem is still there, "
+        "is the same today, still happens or came back (\"today in live it is the same\"), even when nobody repeats "
+        "the fix. id = the id of the fact about the very problem the line is about (the incident, feature or number "
+        "under discussion), never a fact that only shares a word such as \"fix\" or \"same\"; when no prepared fact is "
+        "about it, return nothing; A<n> for a found answer. who = the speaker, t = the time of the line, what = that "
+        "fact's own claim that no longer holds, as it was prepared, with its date when it has one, never with what "
+        "was said against it (max 12 words, in {lang}), said = what was said against it (max 12 words), say = one "
+        "honest sentence the PM can say now (in the call's language; for a PM-vs-search contest, the correction). "
+        "Only a real contradiction, never a related topic, a question or a refinement; a fact already contested "
+        "stays as it is."),
 }
 
 # Only phrases that deny the claim itself ("the Dec 5 fix did not hold", "it is not fixed", "still the same"). Generic
@@ -108,6 +112,10 @@ def entry(raw: dict, fact_text: str, filter_on: bool = True) -> dict:
     """A contested fact as the engine keeps it: what the call picture returned plus the prepared text it points at."""
     what = " ".join(str(raw.get("what") or "").split())[:200]
     fact = " ".join(str(fact_text or "").split())[:400]
+    if what and fact and unbound(what, fact):
+        # review PB-251 r3 (08.12 replay, the 19:39 card): a claim in the fact's own script with no word of it is no
+        # restatement of that fact; the prepared text itself is the claim
+        what = ""
     claim = what or fact
     say = " ".join(str(raw.get("say") or "").split())[:300]
     return {"id": str(raw.get("id") or "").strip()[:80], "what": what, "fact": fact,
@@ -118,7 +126,9 @@ def entry(raw: dict, fact_text: str, filter_on: bool = True) -> dict:
             # out) takes the prepared text's (review PB-251 r1). Never both: the Sheet text names other dates too.
             # review r2 (08.12 replay): only a fact with one date lends it; with two ("Dec 5" and "Jan 4") the claim's
             # date is unknown and a Jan 4 sentence was cut
-            "filter": bool(filter_on), "_dates": dates(claim) or _lent_date(claim, fact),
+            # review r3: a claim that is the fact itself (no `what`, or an unbound one) has the date of one of its
+            # sentences only, never all the Sheet text's dates
+            "filter": bool(filter_on), "_dates": (dates(what) if what else set()) or _lent_date(claim, fact),
             # a sentence with the claim's date needs one word of the claim, the prepared text or the honest phrase (the
             # phrase is in the call's language, the Sheet in its own: "fixed December 5" against "виправлено 5 грудня")
             # the phrase's names ("Mike") are no word of the claim: "Mike paid on Dec 5" states another fact
@@ -141,6 +151,40 @@ def _lent_date(claim: str, fact: str) -> set:
 
 
 _LATIN = re.compile(r"[a-z]", re.I)
+_CYR = re.compile(r"[а-яіїєґё]", re.I)
+
+
+def script(text: str) -> str:
+    """"latin" or "cyrillic", by the letters most of the text is written in ("" without letters)."""
+    t = _no_dates(text)
+    la, cy = len(_LATIN.findall(t)), len(_CYR.findall(t))
+    return "" if not (la or cy) else ("latin" if la >= cy else "cyrillic")
+
+
+def unbound(what: str, fact: str) -> bool:
+    """The claim and its prepared text are in one script and share no content word: the claim does not come from
+    this fact (review PB-251 r3). A claim in the other script (an English claim of a Ukrainian Sheet) is never judged."""
+    s = script(what)
+    return bool(s) and s == script(fact) and bool(words(what)) and not (words(what) & words(fact))
+
+
+def rebind(what: str, facts: Dict[str, str], c: Optional[dict] = None) -> Optional[str]:
+    """The Sheet fact an unbound claim comes from: the one in its script that shares the most of its words (at least
+    words_min and half of them; a shared date counts as one more). None when no fact is that close (review PB-251 r3,
+    the 08.12 replay: the right Dec 5 claim came with the id of a Dec 7 fact)."""
+    c = c or DEFAULTS
+    cw, cd, s = words(what), dates(what), script(what)
+    best, score = None, 0
+    for fid, text in (facts or {}).items():
+        if script(text) != s:
+            continue
+        n = len(cw & words(text))
+        if n < max(int(c.get("words_min", 2)), 0.5 * len(cw)):
+            continue
+        n += 1 if cd & dates(text) else 0
+        if n > score:
+            best, score = fid, n
+    return best
 
 
 def _no_names(text: str) -> str:
