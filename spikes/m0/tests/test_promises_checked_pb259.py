@@ -248,3 +248,116 @@ def test_the_fallback_path_cleans_the_full_lists(tmp_path, monkeypatch):
     saved = Path(res["path"]).read_text(encoding="utf-8")
     assert "**them**: share the test accounts (due: 2026-12-14)" in saved
     assert NC.promise_counts(saved)["relative_dates"] == 0
+
+
+# ---------------------------------------------------------------- fix round 1
+SPK = """# Live transcript: Pilot sync
+- Start: 2026-12-08 10:00
+[10:06:00] Me (en): Let us check the open items.
+[10:09:30] Speaker 2 (en): I will send the deck by Friday.
+"""
+SPK_SEC = ("## Meeting notes\n### Action items\n- [10:09:30] **Emily**: send the deck\n### Evidence\n"
+           '- {"list": "action", "n": 1, "t": "10:09:30", "quote": "I will send the deck by Friday", "side": "SIDE"}\n')
+SPK_FULL = "## Promises\n- **Emily**: send the deck\n"
+SPK_EV = ('### Evidence\n- {"list": "promise", "n": 1, "t": "10:09:30", "quote": "I will send the deck by Friday", '
+          '"side": "them"}\n')
+
+
+def _spk(sheet=None, names="", side="them", gate=True):
+    sec = SPK_SEC.replace("SIDE", side)
+    kw = {"names": names} if names else {}
+    out, _ = (NC.verify if gate else NC.clean)(sec, SPK, MD, "en", [], sheet, **kw)
+    return CN.parse_meeting(out)["actions"][0]["text"]
+
+
+def _spk_promise(sheet=None, names="", gate=True):
+    kw = {"names": names} if names else {}
+    out, _, _ = NC.check_promises(SPK_FULL, SPK, MD, "en", [], ev=NC.take_evidence(SPK_EV)[1], actions_sec="",
+                                  gate=gate, sheet=sheet, **kw)
+    return _promises(out)[0]
+
+
+WAITING = {"tracker": {"waiting": [{"who": "Emily", "what": "the deck"}]}}
+FACT = {"blocks": [{"facts": [{"text": "deck", "value": {"owner": "Emily Clark"}}]}]}
+NAMES = "Names and terms of the project (from its config): use them to correct garbled words.\n| Emily | designer |"
+
+
+def test_a_name_from_any_person_field_of_the_sheet_stays_an_owner():
+    """Review r1: Emily is only in the Sheet's Tracker (waiting) or a fact's owner, not a participant nor a speaker."""
+    assert _spk() == "**them**: send the deck"                       # no source: still us/them (criterion 4)
+    assert _spk(side="us") == "**us**: send the deck"
+    for sheet in (WAITING, FACT):
+        assert _spk(sheet) == "**Emily**: send the deck"
+        assert _spk(sheet, side="us") == "**Emily**: send the deck"
+        assert _spk(sheet, gate=False) == "**Emily**: send the deck"
+        assert _spk_promise(sheet) == "[10:09:30] **Emily**: send the deck"
+        assert _spk_promise(sheet, gate=False) == "**Emily**: send the deck"
+
+
+def test_a_name_from_the_project_names_stays_an_owner():
+    """Review r1: the names_block text the meeting request gets is a source of names too."""
+    assert _spk(names=NAMES) == "**Emily**: send the deck"
+    assert _spk(names=NAMES, gate=False) == "**Emily**: send the deck"
+    assert _spk_promise(names=NAMES) == "[10:09:30] **Emily**: send the deck"
+    assert _spk_promise() == "[10:09:30] **them**: send the deck"
+
+
+def test_a_name_from_the_notes_participants_line_stays_an_owner():
+    """Review r1: the header's participants line (written by code when the notes were made) is a source too."""
+    head = "# Call notes: pilot sync\n**Participants:** ours: Emily; theirs: Mike\n\n"
+    assert NC.people_of(head + SPK_FULL).replace(";", " ").split() == ["Emily", "Mike"]
+    assert NC.people_of(SPK_FULL) == ""
+    out, _, _ = NC.check_promises(head + SPK_FULL, SPK, MD, "en", [], gate=False)
+    assert _promises(out) == ["**Emily**: send the deck"]
+    out = NC.clean_full(head + "## Action items\n- **Emily**: send the deck\n", SPK, MD, "en", [])
+    assert "- **Emily**: send the deck" in out
+    assert NC.clean_full("## Action items\n- **Emily**: send the deck\n", SPK, MD, "en", []).count("**them**") == 1
+
+
+def test_make_meeting_passes_the_project_names_to_the_check(tmp_path):
+    md = tmp_path / MD.name
+    ans = SPK_SEC.replace("SIDE", "them") + SPK_EV.split("\n", 1)[1]
+    box = {}
+    sec = CN.make_meeting(md, SPK_FULL, SPK, "en", lambda s, u, n: ans, NAMES, box=box)
+    assert CN.parse_meeting(sec)["actions"][0]["text"].endswith("**Emily**: send the deck")
+    # the promise keeps Emily, so it is a repeat of her action item and goes (as "them" it would stay)
+    assert not [l for l in box["promises"] if l.startswith("- ")]
+
+
+def test_a_long_side_label_with_a_speaker_is_no_owner():
+    """Review r1: a plain label of 5+ words, a side and a speaker label in brackets."""
+    notes = "## Promises\n- Theirs (Speaker 2 and QA): copy the doc\n- Speaker 2, QA and Emily: copy the doc\n"
+    assert NC.promise_counts(notes)["speaker_owners"] == 2
+    out, _, _ = NC.check_promises(notes, TRANSCRIPT, MD, "en", [], gate=False)
+    assert _promises(out) == ["**them**: copy the doc"]                  # the second is a repeat of the first
+    assert NC.promise_counts(out)["speaker_owners"] == 0
+    ev = NC.take_evidence('### Evidence\n- {"list": "promise", "n": 1, "t": "10:09:00", '
+                          '"quote": "I can share the test accounts on Monday"}\n')[1]
+    out, _, _ = NC.check_promises(notes.split("\n- Speaker")[0] + "\n", TRANSCRIPT, MD, "en", [], ev=ev,
+                                  actions_sec="", gate=True)
+    assert _promises(out) == ["[10:09:00] **them**: copy the doc"]
+
+
+def test_the_count_sees_a_speaker_lead_the_parser_does_not_read():
+    notes = "## Promises\n- Speaker 2 together with QA and the design team: copy the doc\n"
+    assert NC.promise_counts(notes)["speaker_owners"] == 1
+    out, _, _ = NC.check_promises(notes, TRANSCRIPT, MD, "en", [], gate=False)
+    assert _promises(out) == ["**them**: copy the doc"] and NC.promise_counts(out)["speaker_owners"] == 0
+    # the count reads the lead apart from the parser: a speaker label before a colon the cleaner does not read
+    assert NC.promise_counts("## Promises\n- Copy it, says Speaker 2: the doc\n")["speaker_owners"] == 1
+
+
+def test_a_clause_with_a_side_word_is_still_no_label():
+    notes = "## Promises\n- We agreed with the whole client team that: Mike sends the deck\n"
+    out, _, _ = NC.check_promises(notes, TRANSCRIPT, MD, "en", [], gate=False)
+    assert _promises(out) == ["We agreed with the whole client team that: Mike sends the deck"]
+    notes = "## Promises\n- We, as agreed with the client last week, will send: the deck\n"
+    out, _, _ = NC.check_promises(notes, TRANSCRIPT, MD, "en", [], gate=False)
+    assert _promises(out) == ["We, as agreed with the client last week, will send: the deck"]
+
+
+def test_the_names_block_instructions_are_no_names():
+    sec = SPK_SEC.replace("SIDE", "them").replace("**Emily**", "**Project**")
+    out, _ = NC.verify(sec, SPK, MD, "en", [], None, names=NAMES)
+    assert CN.parse_meeting(out)["actions"][0]["text"] == "**them**: send the deck"
+

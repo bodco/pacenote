@@ -467,11 +467,12 @@ def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: s
     i = sec.find(MEETING_HEAD)
     sec = sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec
     ev = NC.take_evidence(sec)[1]
-    sec, stats = checked_meeting(sec, transcript, md, lang, aliases, sheet, active, internal)
+    sec, stats = checked_meeting(sec, transcript, md, lang, aliases, sheet, active, internal,
+                                 names + "\n" + NC.people_of(notes))     # PB-259 r1: the header's names too
     stats["retried"] = retried
     if NC.promise_block(notes) is not None:      # PB-259: the full notes' promises, checked like the lists
         checked, unclear, pst = NC.check_promises(notes, transcript, md, lang, aliases, ev=ev, actions_sec=sec,
-                                                  gate=True, sheet=sheet)
+                                                  gate=True, sheet=sheet, names=names)
         sec = NC.with_unclear(sec, unclear, lang)
         stats.update({"promise_" + k: v for k, v in pst.items()})
         if box is not None:
@@ -482,13 +483,13 @@ def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: s
 
 
 def checked_meeting(sec: str, transcript: str, md, lang: str, aliases, sheet, active: List[dict],
-                    internal: bool):
+                    internal: bool, names: str = ""):
     """PB-256: the model's ## Meeting notes after the check, one sequence for make_meeting and the tests. Fix round 4:
     the check runs first and renumbers the ### Decision register rows by the model's decision numbers (a dropped or
     repeated decision's row goes); only then the rows take the decisions' final words (with_register), so a decision
     whose text the check rewrote ("next week" -> its date) keeps its row."""
     from . import notes_check as NC
-    sec, stats = NC.verify(sec, transcript, md, lang, aliases, sheet)
+    sec, stats = NC.verify(sec, transcript, md, lang, aliases, sheet, names)
     sec = with_register(sec, active)
     if not internal:                     # fix round 2: a Client recap only on an internal call
         sec = NC.drop_block(sec, NC.CLIENT_RECAP_HEAD)
@@ -1284,7 +1285,7 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
             print("meeting notes: " + str(e)[:200], file=sys.stderr)
             failed.append("meeting_notes")
             try:   # PB-259 (PB-256 review): the full lists still get the clean-up, without the quote check
-                notes = NC.clean_full(notes, text, md, lang, aliases or [], NC.sheet_of(md))
+                notes = NC.clean_full(notes, text, md, lang, aliases or [], NC.sheet_of(md), names)
                 print("notes check: the Meeting notes failed, the full lists cleaned without the quote check", file=sys.stderr)
             except Exception as e2:  # noqa: BLE001
                 print("notes check: skipped, the full lists stay unchecked: " + type(e2).__name__, file=sys.stderr)

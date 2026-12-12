@@ -2168,7 +2168,8 @@ check: Pacenote looks its quote up in the transcript, and a promise without a qu
 not hold, goes to the Meeting notes' Unclear; a found one takes the time of its line. Repeats (also of an item already
 in Action items) and status lines go, "tomorrow", "next week" or "on Tuesday" become a date from the call day (a quote
 stays as it was said, with the date after it), and a promise's owner is a person of the call or "us"/"them". An owner
-who is not in the Meeting Sheet, the transcript or your names becomes "us" or "them" in Action items too. When the
+who is nowhere in the call (not among the people of the Meeting Sheet, including its tracker and facts, not on the notes'
+participants line, in the transcript, your names or the project names) becomes "us" or "them" in Action items too. When the
 Meeting notes step fails, the full Decisions, Action items and Promises still get this clean-up (without the quote
 check).
 

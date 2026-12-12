@@ -179,6 +179,20 @@ def header(md, text: str, title: str, lang: str, sheet: Optional[dict] = None, a
     return "\n".join(out) + "\n"
 
 
+def people_of(notes: str) -> str:
+    """PB-259 fix round 1: the participants line of the notes' header (header() above, "**Participants:** ours: ...;
+    theirs: ..."), "" without one. The names of the call as the notes were made, a source of owners for known_names."""
+    heads = "|".join(re.escape(w["people"]) for w in (_w("en"), _w("uk")))
+    for l in (notes or "").split("\n"):
+        if l.startswith("## "):
+            break
+        m = re.match(r"^\*\*(?:" + heads + r"):\*\*", l)
+        if m:              # the names only: no "Participants", "ours:", "theirs:" as names
+            sides = "|".join(re.escape(w[k]) for w in (_w("en"), _w("uk")) for k in ("ours", "theirs"))
+            return re.sub(r"(?i)(?<!\w)(?:" + sides + r")\s*:", " ", l[m.end():]).strip()
+    return ""
+
+
 def with_header(notes: str, head: str) -> str:
     """The model's answer without anything above its first "## " heading, under the code's header."""
     ls = notes.split("\n")
@@ -591,12 +605,45 @@ def _owner_ok(owner: str, e: dict) -> bool:
     return e.get("person") is not False
 
 
-def known_names(transcript: str, sheet: Optional[dict], aliases) -> Tuple[List[str], set]:
-    """PB-259 (PB-256 review): the names an owner may have: the Sheet's participants, the named speakers and the PM's
-    aliases, and the words said in the transcript (a name said on the call, "hi Emily")."""
-    p = participants(sheet)
-    names = p["ours"] + p["theirs"] + speakers(transcript) + [a for a in aliases or [] if str(a).strip()]
-    return names, set(_norm(" ".join(x["text"] for x in lines(transcript))).split())
+_PERSON_KEYS = ("name", "who", "owner", "lead", "speaker", "assignee", "person")
+
+
+def sheet_people(sheet: Optional[dict]) -> List[str]:
+    """PB-259 fix round 1: every person the Sheet names, not only its participants: the Tracker's waiting items
+    ({"who"}), the facts' owners ({"value": {"owner"}}), the agenda leads and speakers. Read only."""
+    out: List[str] = []
+
+    def walk(x, depth: int = 0) -> None:
+        if depth > 10:
+            return
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k in _PERSON_KEYS and isinstance(v, str):
+                    for s in re.split(r",|/|&|\band\b|\bі\b|\bта\b", v):
+                        s = s.strip()
+                        if s and len(s) <= 60 and s.lower() not in ("me", "you", "я", "ви", "pm") and s not in out:
+                            out.append(s)
+                else:
+                    walk(v, depth + 1)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, depth + 1)
+    walk(sheet or {})
+    return out
+
+
+def known_names(transcript: str, sheet: Optional[dict], aliases, names: str = "") -> Tuple[List[str], set]:
+    """PB-259 (PB-256 review): the names an owner may have: every person of the Sheet (sheet_people), the named
+    speakers and the PM's aliases, and the words said in the transcript (a name said on the call, "hi Emily").
+    Fix round 1: also the words of the project's names and terms (callnotes.names_block, the same text the meeting
+    request gets), so a colleague the model took from there keeps their name."""
+    names_ = sheet_people(sheet) + speakers(transcript) + [a for a in aliases or [] if str(a).strip()]
+    words = set(_norm(" ".join(x["text"] for x in lines(transcript))).split())
+    # the names, not names_block's own instruction sentences
+    own = "\n".join(l for l in (names or "").split("\n")
+                    if not re.match(r"^(?:The PM is |Names and terms of the project)", l))
+    words |= {w for w in _norm(own).split() if len(w) > 1}
+    return names_, words
 
 
 def _known(owner: str, known: Tuple[List[str], set]) -> bool:
@@ -649,25 +696,25 @@ def lacks_evidence(section: str) -> bool:
 
 
 def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: List[str] = (),
-           sheet: Optional[dict] = None) -> Tuple[str, dict]:
+           sheet: Optional[dict] = None, names: str = "") -> Tuple[str, dict]:
     """The verification pass over one ## Meeting notes section (see the module text), fail-closed (fix round 5): an
     item reaches ### Decisions or ### Action items only when its quote is found in the transcript; an item with no
     evidence line goes to ### Unclear, whether the answer has ### Evidence or not. Then clean() fixes what stays.
     Returns the section and the counts {decisions, actions, not_found, no_quote, no_evidence, duplicates, status,
     dates, owners} for notes.log (numbers only)."""
-    return _check(section, transcript, md, lang, aliases, gate=True, sheet=sheet)
+    return _check(section, transcript, md, lang, aliases, gate=True, sheet=sheet, names=names)
 
 
 def clean(section: str, transcript: str, md=None, lang: str = "en", aliases: List[str] = (),
-          sheet: Optional[dict] = None) -> Tuple[str, dict]:
+          sheet: Optional[dict] = None, names: str = "") -> Tuple[str, dict]:
     """Only the clean-up of verify(), no quote check: duplicates, status lines, relative dates and owners that are no
     person. For notes that are already saved (their ### Evidence is gone), such as the criterion 6 replay, and (PB-259)
     the full notes when the Meeting notes step failed (clean_full); never the path of a new answer."""
-    return _check(section, transcript, md, lang, aliases, gate=False, sheet=sheet)
+    return _check(section, transcript, md, lang, aliases, gate=False, sheet=sheet, names=names)
 
 
 def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool,
-           sheet: Optional[dict] = None) -> Tuple[str, dict]:
+           sheet: Optional[dict] = None, names: str = "") -> Tuple[str, dict]:
     from .commitments import notes_task
     W = _w(lang)
     section, ev, _ = take_evidence(section)
@@ -677,7 +724,7 @@ def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool,
     day = call_date(md or "", transcript)
     pm = [a for a in aliases if a.strip()]
     pm_who = {"я", "me", "pm"} | {a.lower() for a in pm}
-    known = known_names(transcript, sheet, pm)
+    known = known_names(transcript, sheet, pm, names)
     ls = section.split("\n")
     stats = {"decisions": 0, "actions": 0, "not_found": 0, "no_quote": 0, "no_evidence": int(no_ev), "duplicates": 0,
              "status": 0, "dates": 0, "owners": 0}
@@ -915,8 +962,18 @@ def _lead(label: str, plain: bool) -> Optional[dict]:
     """A promise's label as {side, owner, speaker}: the side its words name, the person in brackets, after a comma
     or the label itself, and whether it is a speaker label ("Speaker 2"); None when it is no label (a clause)."""
     s = label.strip().strip(".:").strip()
-    if not s or len(s.split()) > (4 if plain else 8):
+    if not s:
         return None
+    if len(s.split()) > (4 if plain else 8):
+        # fix round 1: a side word or a speaker label, then brackets to the end or a speaker label, is a label at any
+        # length ("Theirs (Speaker 2 and QA)", "Speaker 2, QA and Emily"); a longer clause ("We, as agreed, will send")
+        # still is none
+        head = re.split(r"[(,]", s, 1)[0].strip()
+        if re.match(r"^(?:speaker|спікер|мовець)[\s_-]*(?:\d+|[a-z])(?!\w)", s, re.I):
+            pass           # "Speaker 2 together with QA and the design team": a speaker lead at any length
+        elif (head == s or not (_US_SIDE.fullmatch(head) or _THEM_SIDE.fullmatch(head) or _label(head))
+                or not (re.fullmatch(r"[^()]+\([^()]*\)", s) or _label(s))):
+            return None
     us, them = bool(_US_SIDE.search(s)), bool(_THEM_SIDE.search(s))
     side = "us" if us and not them else "them" if them and not us else ""
     cands = [m.group(1) for m in re.finditer(r"\(([^()]{1,40})\)", s)]
@@ -1054,7 +1111,7 @@ def _covered(a: str, b: str) -> bool:
 
 def check_promises(notes: str, transcript: str, md=None, lang: str = "en", aliases=(), ev: Optional[dict] = None,
                    actions_sec: Optional[str] = None, gate: bool = True,
-                   sheet: Optional[dict] = None) -> Tuple[str, List[str], dict]:
+                   sheet: Optional[dict] = None, names: str = "") -> Tuple[str, List[str], dict]:
     """PB-259: the full notes' ## Promises through the check of the Meeting notes lists. gate (a new answer): a promise
     stays only when its evidence line (list "promise", n its number in promise_items) quotes the transcript, and takes
     that line's time; one without a line or whose quote is not there goes to ### Unclear (the returned lines), one
@@ -1073,7 +1130,7 @@ def check_promises(notes: str, transcript: str, md=None, lang: str = "en", alias
     day = call_date(md or "", transcript)
     pm = [a for a in aliases or [] if str(a).strip()]
     pm_who = {"я", "me", "pm"} | {a.lower() for a in pm}
-    known = known_names(transcript, sheet, pm)
+    known = known_names(transcript, sheet, pm, names + "\n" + people_of(notes))
     if actions_sec is None:
         from .callnotes import meeting_text
         actions_sec = meeting_text(notes)
@@ -1139,9 +1196,11 @@ def check_promises(notes: str, transcript: str, md=None, lang: str = "en", alias
     return "\n".join(l for k, l in enumerate(ls) if k not in drop), unclear, st
 
 
-def clean_full(notes: str, transcript: str, md=None, lang: str = "en", aliases=(), sheet: Optional[dict] = None) -> str:
+def clean_full(notes: str, transcript: str, md=None, lang: str = "en", aliases=(), sheet: Optional[dict] = None,
+               names: str = "") -> str:
     """PB-259 (PB-256 review): when the Meeting notes step failed, the full notes' own ## Decisions, ## Action items
     and ## Promises still get clean() (repeats, relative days, owners; no quote check, there is no evidence)."""
+    names = names + "\n" + people_of(notes)
     for head in ("## Decisions", "## Action items"):
         ls = notes.split("\n")
         at = next((i for i, l in enumerate(ls) if l.strip().lower().rstrip(":") == head.lower()), None)
@@ -1149,12 +1208,12 @@ def clean_full(notes: str, transcript: str, md=None, lang: str = "en", aliases=(
             continue
         end = next((i for i in range(at + 1, len(ls)) if ls[i].startswith("## ") or ls[i].startswith("Coverage: ")),
                    len(ls))
-        out, _ = clean("#" + head + "\n" + "\n".join(ls[at + 1:end]), transcript, md, lang, aliases, sheet)
+        out, _ = clean("#" + head + "\n" + "\n".join(ls[at + 1:end]), transcript, md, lang, aliases, sheet, names)
         body = out.split("\n")[1:]
         while body and not body[-1].strip():
             body.pop()
         notes = "\n".join(ls[:at + 1] + body + ([""] if end < len(ls) else []) + ls[end:])
-    notes, _, _ = check_promises(notes, transcript, md, lang, aliases, gate=False, sheet=sheet)
+    notes, _, _ = check_promises(notes, transcript, md, lang, aliases, gate=False, sheet=sheet, names=names)
     return notes
 
 
@@ -1167,6 +1226,14 @@ def promise_counts(notes: str) -> dict:
         s = _GLOSS.sub(" ", _QUOTED_DATED.sub(" ", s))        # "Thursday (2026-12-03)" names its date
         return _loose_relative(s) or any(not _ISO_AFTER.match(s[m.end():]) and not re.search(_NOT_NOW, s[:m.start()], re.I)
                                          for m in _SAME_DAY_I.finditer(s))
+    def spk_lead(raw: str) -> bool:     # fix round 1: the owner position read apart from the parser's labels
+        m = _RAW_LEAD.match(raw)
+        return bool(m and _label(m.group(0).strip("*:. ")))
     return {"promises": len(items),
             "relative_dates": sum(1 for p in items if rel(p["text"])),
-            "speaker_owners": sum(1 for p in items if p["speaker"] or (p["owner"] and _label(p["owner"])))}
+            "speaker_owners": sum(1 for p in items if p["speaker"] or (p["owner"] and _label(p["owner"]))
+                                  or spk_lead(p["raw"]))}
+
+
+# the lead of a promise line, whatever the parser takes for a label: its bold part or the text before the first colon
+_RAW_LEAD = re.compile(r"^(?:\*\*[^*]{1,120}\*\*|[^:«»\"“”\n]{1,120}?:)")

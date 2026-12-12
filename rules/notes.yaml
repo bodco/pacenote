@@ -63,7 +63,8 @@ check: |
   weekday mid-sentence too; a quote stays as said, with its date after it), and it is written "- [HH:MM:SS] **Owner**:
   text" with the label's person, else "us"/"them" from the label's side, the evidence or the line's speaker. The
   section stays in the full notes. Owners (action items and promises) are limited to the names of the call: the
-  Meeting Sheet's participants, the named speakers, the PM's aliases and the words said in the transcript; another
+  people of the Meeting Sheet (every person field: participants, tracker, facts' owners, leads), the notes' participants line, the named speakers,
+  the PM's aliases, the words said in the transcript and the project's names and terms (names_block); another
   name becomes "us"/"them". When the Meeting notes step fails, notes_check.clean_full gives the full ## Decisions,
   ## Action items and ## Promises the clean-up without the quote check.
 internal: |
