@@ -65,7 +65,7 @@ def test_the_card_is_one_orange_tip_with_the_honest_phrase():
     assert not list(jsonschema.Draft202012Validator(Rules().tip_schema).iter_errors(card))
 
 
-def _engine(tmp_path, contested_rounds):
+def _engine(tmp_path, contested_rounds, gist="🎯 Card issue status"):
     """The engine with the synthetic sheet; the call picture returns `contested_rounds[i]` on its i-th round."""
     from test_engine import _meeting_engine
     seen = {"sit": [], "tips": []}
@@ -82,7 +82,7 @@ def _engine(tmp_path, contested_rounds):
         if "ROLE classify" in user:
             return json.dumps({"need_tip": False, "level": "none", "trigger": "none", "topic": "x"})
         seen["tips"].append(user)
-        return json.dumps({"gist": "🎯 Card issue status", "level": "red", "topic": "card issue",
+        return json.dumps({"gist": gist, "level": "red", "topic": "card issue",
                            "items": ["Card issue was fixed December 5 and verified on QA", "Next update to Mike: tomorrow"],
                            "phrase": "We fixed it on December 5 and verified it on QA. I will check renewals myself."})
     eng, clock = _meeting_engine(tmp_path, resp, situation=True, proactive=False)
@@ -171,3 +171,127 @@ def test_no_sheet_and_no_answers_add_nothing_to_the_call_picture(tmp_path):
     eng._sheet = lambda: None
     _feed(eng, clock, "[10:00:05] Other (en): Hello everyone, Emily joins in a minute.", 1, 36005.0)
     assert seen["sit"] and "PREPARED FACTS" not in seen["sit"][0] and '"contested"' not in eng._situation_system()
+
+
+# ---------- review PB-251 r1 ----------
+def test_a_sentence_that_states_the_claim_is_never_taken_for_an_acknowledgement():
+    """r1 finding 3: generic words ("no longer happens", "came back", "still has", "вже не") also appear in sentences
+    that state the claim; only a phrase that denies the claim keeps a sentence."""
+    e = C.entry(RAW, FACT_UK)
+    for s in ("Fixed on Dec 5, the double charge no longer happens.",
+              "Since the Dec 5 fix the card still has no errors.",
+              "The card issue fixed on Dec 5 is back to normal.",
+              "Card issue fixed Dec 5, the duplicate charges returned to zero.",
+              "Виправлено 5 грудня, помилка вже не з'являється.",
+              "Виправлено 5 грудня, досі все стабільно."):
+        assert C.restates(s, e), s
+    assert not C.restates("The Dec 5 fix did not hold in live", e)
+    assert not C.restates("Mike says it is still the same in live", e)
+    assert not C.restates("The Dec 5 fix no longer holds.", e)
+    assert not C.restates("Виправлення 5 грудня не тримається.", e)
+
+
+def test_a_claim_without_its_date_takes_the_prepared_texts_date():
+    """r1 finding 4: the call picture wrote the claim in Ukrainian without the date; an English tip with the date is
+    still caught (the Sheet text has it), and another fact on another day is not."""
+    e = C.entry(dict(RAW, what="виправлено, перевірено на QA"), FACT_UK)
+    assert C.restates("Card issue was fixed December 5 and verified on QA", e)
+    assert not C.restates("Mike paid the Phase 2 invoice on Dec 12", e)
+    # a claim with its own date keeps only it: the Sheet's other dates (Nov 4, Dec 4) are no claim
+    assert C.entry(RAW, FACT_UK)["_dates"] == {"m12d5"}
+    # all Ukrainian (claim, Sheet, no honest phrase), the tip English: no word can be shared, the date decides
+    cyr = C.entry({"id": "f1", "what": "проблему з карткою виправлено"}, "Проблему з карткою виправлено 5 грудня.")
+    assert C.restates("Card issue was fixed December 5", cyr)
+    assert not C.restates("Renewals run on Jan 3", cyr)
+    assert not C.restates("Мітинг 5 грудня перенесли на п'ятницю", cyr)     # the same script: a word must be shared
+
+
+def test_search_passages_lose_the_sentences_that_restate_the_claim():
+    """r1 finding 2: a copy of the claim in another block (the agenda) never reaches the answer's passages."""
+    e = C.entry(RAW, FACT_UK)
+    other = {"src": "S2", "text": "Agenda: card issue fixed Dec 5, verified on QA.\nRenewals run on Jan 3."}
+    whole = {"src": "S3", "text": "Card issue fixed Dec 5, verified on QA."}
+    clean = {"src": "S4", "text": "Mike pays for Phase 2 after the demo on Friday."}
+    exact = {"src": "S1", "text": "Sheet: " + FACT_UK}
+    out = C.drop_snippets([exact, other, whole, clean], [e])
+    assert [s["src"] for s in out] == ["S2", "S4"]
+    assert out[0]["text"] == "Renewals run on Jan 3." and out[1] is clean
+    assert C.drop_snippets([other], [C.entry(RAW, FACT_UK, filter_on=False)]) == [other]
+
+
+def test_an_answer_the_pm_asked_for_keeps_a_gist_without_the_claim():
+    e = C.entry(RAW, FACT_UK)
+    two = {"kind": "answer", "gist": "🆘 Card issue fixed Dec 5, verified on QA. Renewals run on Jan 3."}
+    assert C.honest_gist(two, [e], uk=False) is e and two["gist"] == "🆘 Renewals run on Jan 3." and "phrase" not in two
+    one = {"kind": "answer", "gist": "🔎 Card issue was fixed December 5 and verified on QA"}
+    assert C.honest_gist(one, [e], uk=False) is e
+    assert one["gist"] == "🔎 The prepared answer no longer holds: card issue fixed on Dec 5, verified on QA"
+    assert one["phrase"] == RAW["say"] and not C.restates(one["gist"], e)
+    assert C.honest_gist({"gist": "🔎 Renewals run on Jan 3"}, [e], uk=False) is None
+
+
+def test_help_now_after_the_contest_never_says_the_prepared_version(tmp_path):
+    """r1 finding 2: HELP NOW gets STATE.contested, and its gist (never dropped) does not say "fixed December 5"."""
+    import time
+    from test_engine import _feed, _out
+    eng, clock, seen = _engine(tmp_path, [[RAW], [RAW]], gist="Card issue was fixed December 5 and verified on QA")
+    _feed(eng, clock, "[10:00:05] Other (en): Today in the live environment it is the same.", 1, 36005.0)
+    assert eng.contested
+    n = len(seen["tips"])
+    clock["t"] = 36030.0
+    eng.on_request("sos")
+    end = time.monotonic() + 5
+    while time.monotonic() < end and any(not f.done() for f in eng.futures):
+        time.sleep(0.01)
+    tips, timing = _out(tmp_path)
+    assert len(seen["tips"]) > n and "STATE.contested are prepared facts" in seen["tips"][-1]
+    sos = [t for t in tips if t.get("level") == "red" and t.get("kind") == "tip" and t.get("t", "") >= "10:00:30"]
+    assert sos and sos[-1]["gist"].endswith("The prepared answer no longer holds: card issue fixed on Dec 5, verified on QA")
+    for t in sos:
+        for text in [t.get("gist", ""), t.get("phrase", "")] + [str(x) for x in t.get("items") or []]:
+            assert not C.restates(text, eng.contested[0]), text
+    assert any(s.get("outcome") == "contested_gist" for s in timing)
+
+
+def test_a_questions_tab_answer_never_states_the_claim(tmp_path):
+    """r1 finding 2: the Questions tab's quick answer (gist) and the search's answer (short, details, facts)."""
+    from test_engine import _feed
+    eng, clock, _ = _engine(tmp_path, [[RAW]])
+    _feed(eng, clock, "[10:00:05] Other (en): Today in the live environment it is the same.", 1, 36005.0)
+    assert eng.contested
+    eng._thread_event("t1", "s1", "preliminary", preliminary=True, gist="Card issue was fixed December 5 and verified on QA",
+                      phrase="We fixed it on Dec 5.", items=["Card issue fixed Dec 5, verified on QA", "Renewals run on Jan 3"])
+    eng._thread_event("t1", "s1", "final", short="Card issue fixed Dec 5, verified on QA. Renewals run on Jan 3.",
+                      details="We fixed it on Dec 5 and verified on QA. Mike pays after the demo.",
+                      facts=[{"text": "Card issue fixed Dec 5, verified on QA", "source": "S1"}, {"text": "Renewals on Jan 3"}],
+                      answered=True)
+    rows = [json.loads(x) for x in (tmp_path / "o" / "demo-call.app.threads.jsonl").read_text(encoding="utf-8").splitlines()]
+    pre, fin = rows[-2], rows[-1]
+    assert pre["gist"] == "The prepared answer no longer holds: card issue fixed on Dec 5, verified on QA"
+    assert pre["phrase"] == RAW["say"] and pre["items"] == ["Renewals run on Jan 3"]
+    assert fin["short"] == "Renewals run on Jan 3." and fin["details"] == "Mike pays after the demo."
+    assert fin["facts"] == [{"text": "Renewals on Jan 3"}]
+
+
+def test_part_two_numbers_its_found_answers_again_without_losing_a_new_contest(tmp_path):
+    """r1: a PM-vs-search contest is kept by the answer's text, so part 2's A1 (another answer) is not taken for it."""
+    from test_engine import _feed
+    pm = {"id": "A1", "who": "PM", "t": "10:00:10", "what": "email templates are editable in the Admin Panel",
+          "said": "the templates are hardcoded", "say": "A correction: the templates are editable in the Admin Panel."}
+    eng, clock, _ = _engine(tmp_path, [[pm]])
+    eng._sheet = lambda: None
+    clock["t"] = 36012.0
+    eng.tips.append({"kind": "answer", "gist": "🔎 Email templates are editable in the Admin Panel", "q": "templates",
+                     "src": "10:00:11", "at": "10:00:12", "_at": 36012.0})
+    _feed(eng, clock, "[10:00:10] Me (en): The email templates are hardcoded for now.", 1, 36013.0)
+    assert [e["id"][:2] for e in eng.contested] == ["A:"]
+    pm2 = dict(pm, t="10:01:38", what="reports export to PDF only", said="reports export to Excel",
+               say="A correction: reports export to PDF only.")
+    eng2, clock2, _ = _engine(tmp_path / "p2", [[pm2]])
+    eng2._sheet = lambda: None
+    eng2.seed_from_tips(tmp_path / "o" / "demo-call.app.tips.jsonl")
+    clock2["t"] = 36100.0
+    eng2.tips.append({"kind": "answer", "gist": "🔎 Reports export to PDF only", "q": "reports", "src": "10:01:39",
+                      "at": "10:01:40", "_at": 36100.0})
+    _feed(eng2, clock2, "[10:01:38] Me (en): Reports export to Excel as well.", 1, 36101.0)
+    assert len(eng2.contested) == 2 and eng2.contested[0]["id"] != eng2.contested[1]["id"]

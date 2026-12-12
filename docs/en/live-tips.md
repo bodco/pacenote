@@ -2505,7 +2505,9 @@ project search found on this call. When a participant says the opposite of a pre
 in live it is the same" against the Sheet's "fixed on Dec 5"), one orange tip comes at once: "The prepared answer no
 longer holds: ..." with what Mike said and an honest sentence to say. From then on the fact is contested for the rest
 of the call, part 2 included: no later tip, answer, card or risk states it (the sentence or item that does is taken
-out; a card that is only about it is not shown), and a sentence that says it does not hold is kept. When you say the
+out; a card that is only about it is not shown), and a sentence that says it does not hold is kept. An answer you
+asked for (HELP NOW, a typed question, the Questions tab) is always shown: its headline loses that sentence, or says
+"The prepared answer no longer holds: ...", and the project search no longer hands the claim to the answer. When you say the
 opposite of what the search just found ("the templates are hardcoded" against "editable in the Admin Panel"), one tip
 "The search found otherwise: ..." shows it once, and the search's answer stays. Each fact gets its tip once a call.
 The rules are in `rules/diet.yaml > contested`.

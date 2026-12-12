@@ -15,6 +15,7 @@ most of the claim's words. A sentence that says the claim does not hold ("the De
 same") states no claim and is kept.
 """
 import re
+import zlib
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from . import topic_gate as TG
@@ -38,11 +39,13 @@ DEFAULTS = {
         "already contested stays as it is."),
 }
 
+# Only phrases that deny the claim itself ("the Dec 5 fix did not hold", "it is not fixed", "still the same"). Generic
+# words ("no longer happens", "came back", "still has", "досі", "знову", "вже не") also appear in sentences that state
+# the claim ("Fixed on Dec 5, the double charge no longer happens"), so they exempt nothing (review PB-251 r1).
 ACK = re.compile(
-    r"\bno longer\b|\b(?:did|does|do|has|have)\s?n[o']?t\s+(?:hold|work|stick|last)|\bnot\s+(?:hold|holding|work(?:ing)?|"
-    r"fixed|resolved)\b|\bstill\s+(?:the same|there|happen|broken|see|has|have|occur)|\b(?:came|comes|is|are|was|were)\s+"
-    r"back\b|\brecurr|\breturned\b|\bcontested\b|\bdisputed\b|\bcontradict|\bне\s+(?:тримає|працює|спрацюв|виправ)|"
-    r"\bдосі\b|\bзнову\b|\bповернул|\bоскарж|\bсуперечит|\bвже не\b", re.I)
+    r"\bno longer\s+(?:holds?|true|valid|stands?|accurate|correct)\b|\b(?:did|does|do)\s?n[o']?t\s+(?:hold|work|stick)\b|"
+    r"\bnot\s+(?:hold|holding|fixed|resolved)\b|\bstill\s+(?:the same|broken)\b|\bcontested\b|\bdisputed\b|"
+    r"\bcontradict|\bне\s+(?:тримає|спрацюв|виправ)|\bоскарж|\bсуперечит", re.I)
 
 _EN_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 _UK_MONTHS = ["січ", "лют", "берез", "квіт", "трав", "черв", "лип", "серп", "верес", "жовт", "листоп", "груд"]
@@ -109,11 +112,16 @@ def entry(raw: dict, fact_text: str, filter_on: bool = True) -> dict:
             "who": str(raw.get("who") or "")[:60], "t": str(raw.get("t") or "")[:8],
             "said": " ".join(str(raw.get("said") or "").split())[:200],
             "say": say.replace(chr(0x2014), "-"),
-            "filter": bool(filter_on), "_dates": dates(claim),
+            # the claim's dates; a claim without one (the call picture wrote it in the tips language and left the date
+            # out) takes the prepared text's (review PB-251 r1). Never both: the Sheet text names other dates too.
+            "filter": bool(filter_on), "_dates": dates(claim) or dates(fact),
             # a sentence with the claim's date needs one word of the claim, the prepared text or the honest phrase (the
             # phrase is in the call's language, the Sheet in its own: "fixed December 5" against "виправлено 5 грудня")
             # the phrase's names ("Mike") are no word of the claim: "Mike paid on Dec 5" states another fact
             "_need": words(claim), "_all": words(claim + " " + fact) | words(_no_names(say))}
+
+
+_LATIN = re.compile(r"[a-z]", re.I)
 
 
 def _no_names(text: str) -> str:
@@ -130,7 +138,13 @@ def restates(text: str, e: dict, share_min: float = 0.6, words_min: int = 2) -> 
     tw = words(t)
     ds = e.get("_dates") or set()
     if ds and dates(t) & ds:
-        return bool(tw & (e.get("_all") or set()))
+        allw = e.get("_all") or set()
+        if tw & allw:
+            return True
+        # the claim, the Sheet and the honest phrase are all in the other script (a Ukrainian claim, an English tip):
+        # no word can be shared, the claim's date alone states it (review PB-251 r1, the 08.12 replay)
+        latin = any(_LATIN.search(w) for w in tw)
+        return bool(tw) and not any(bool(_LATIN.search(w)) == latin for w in allw)
     need = e.get("_need") or set()
     shared = tw & need
     return bool(need) and len(shared) >= min(words_min, len(need)) and len(shared) >= share_min * len(need)
@@ -193,12 +207,64 @@ def empty(obj: dict) -> bool:
     return not any(obj.get(k) for k in ("phrase", "detail", "details", "items", "facts", "say", "short"))
 
 
-def drop_snippets(snips: List[dict], entries: List[dict]) -> List[dict]:
-    """The search passages without the ones that are a contested Sheet fact itself (its exact text)."""
-    facts = [" ".join(e["fact"].lower().split()) for e in entries if e.get("filter", True) and len(e.get("fact") or "") >= 12]
-    if not facts:
+def _cut_lines(text: str, entries: List[dict], c: dict) -> Tuple[str, int]:
+    """_cut line by line: a passage keeps its lines (a Sheet block, a table row) and loses only the sentences that
+    state a contested claim."""
+    out, n = [], 0
+    for ln in str(text or "").split("\n"):
+        new, cut = _cut(ln, entries, c) if ln.strip() else (ln, 0)
+        n += cut
+        if new.strip() or not cut:
+            out.append(new if cut else ln)
+    return "\n".join(out), n
+
+
+def drop_snippets(snips: List[dict], entries: List[dict], c: Optional[dict] = None) -> List[dict]:
+    """The search passages without a contested claim: the passage that is a contested Sheet fact itself (its exact
+    text) goes, and every other passage loses the sentences that restate it (the same claim in the agenda block or in
+    a note); a passage with nothing left goes too (review PB-251 r1)."""
+    c = c or DEFAULTS
+    live = [e for e in entries if e.get("filter", True)]
+    if not live:
         return snips
-    return [s for s in snips if not any(f in " ".join(str(s.get("text") or "").lower().split()) for f in facts)]
+    facts = [" ".join(e["fact"].lower().split()) for e in live if len(e.get("fact") or "") >= 12]
+    out = []
+    for s in snips:
+        text = str(s.get("text") or "")
+        flat = " ".join(text.lower().split())
+        if any(f in flat for f in facts):
+            continue
+        new, cut = _cut_lines(text, live, c)
+        if not cut:
+            out.append(s)
+        elif new.strip():
+            out.append(dict(s, text=new))
+    return out
+
+
+def honest_gist(obj: dict, entries: List[dict], uk: bool, c: Optional[dict] = None) -> Optional[dict]:
+    """An answer the PM asked for (HELP NOW, a typed question, its search) is never dropped: its gist loses the
+    sentences that state a contested claim, and a gist with nothing left says the prepared version does not hold
+    (the card's line), with the honest phrase when the answer's own phrase is missing or states the claim. Returns the entry it
+    matched, or None when the gist states no contested claim (review PB-251 r1)."""
+    c = c or DEFAULTS
+    live = [e for e in entries if e.get("filter", True)]
+    gist = str(obj.get("gist") or "")
+    if not live or not gist.strip() or obj.get("trigger") == "contested_fact":
+        return None
+    hit = restates_any(gist, live, c)
+    if hit is None:
+        return None
+    lead = re.match(r"^[^\w\"'(]*", gist).group(0)        # the gist's emoji ("🆘 ", "🔎 "): kept
+    new, _ = _cut(gist[len(lead):], live, c)
+    if not new.strip() or restates_any(new, live, c):
+        head = "Підготовлене вже не тримається: " if uk else "The prepared answer no longer holds: "
+        new = head + (hit.get("what") or hit.get("fact") or "")
+        phrase = str(obj.get("phrase") or "")
+        if hit.get("say") and (not phrase.strip() or restates_any(phrase, live, c)):
+            obj["phrase"] = hit["say"]
+    obj["gist"] = (lead + new)[:200]
+    return hit
 
 
 def state_rows(entries: List[dict]) -> List[dict]:
@@ -231,6 +297,12 @@ def card(e: dict, uid: str, t: str, uk: bool, pm_vs_search: bool = False) -> dic
     if e.get("who"):
         out["who"] = e["who"]
     return out
+
+
+def found_key(answer: dict) -> str:
+    """A found answer's id kept for the call: "A:" + a checksum of its text (A<n> restarts at A1 in part 2)."""
+    text = " ".join(str((answer or {}).get("gist") or "").lower().split())
+    return "A:{}".format(zlib.crc32(text.encode("utf-8")) % 100000000)
 
 
 def found_block(answers: List[dict], pm_lines: Dict[int, List[str]]) -> str:

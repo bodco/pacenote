@@ -3154,8 +3154,14 @@ class Engine:
             extra = mem.passages(question) or mem.cached(question) or mem.search(question)
         except Exception:  # noqa: BLE001
             extra = []
+        extra = self._no_contested(extra)     # PB-251 r1: project memory may hold the contested claim too
         seen = {(x.get("src"), (x.get("text") or "")[:60]) for x in snips}
         return [x for x in extra if (x.get("src"), (x.get("text") or "")[:60]) not in seen] + snips
+
+    def _no_contested(self, snips: List[dict]) -> List[dict]:
+        """PB-251: search passages without a contested claim (livetips_m0.contested.drop_snippets)."""
+        ents = list(getattr(self, "contested", None) or [])
+        return contested.drop_snippets(list(snips or []), ents, _contested_cfg_of(self)) if ents and snips else snips
 
     def _project_snippets(self, text: str, budget_chars: int = 14000, k: int = 6, max_s: Optional[float] = None) -> List[dict]:
         roots, lt = self._search_roots(), self.cfg.get("lt_cmd")
@@ -3177,11 +3183,9 @@ class Engine:
             try:
                 from .sheet import lookup
                 fidx = self._folder_index(roots)
-                snips = lookup.snippets(text, sheet=sheet, roots=roots[:4], k=max(k, 6), queries=qs[1:],
-                                        budget_chars=budget_chars, max_seconds=budget_s,
-                                        exclude_prefix=self._call_prefix(), index=fidx, scope=scope)
-                return contested.drop_snippets(snips, list(self.contested))   # PB-251: never a contested Sheet fact
-
+                return lookup.snippets(text, sheet=sheet, roots=roots[:4], k=max(k, 6), queries=qs[1:],
+                                       budget_chars=budget_chars, max_seconds=budget_s,
+                                       exclude_prefix=self._call_prefix(), index=fidx, scope=scope)
             except Exception:  # noqa: BLE001  (the index search below still runs)
                 return []
         own_ex = _TP(max_workers=1)
@@ -3202,6 +3206,8 @@ class Engine:
         except Exception:  # noqa: BLE001  (over the budget: the answer goes without the folders)
             own = []
         own_ex.shutdown(wait=False)
+        # PB-251: never a contested Sheet fact, nor a sentence that restates it (the Mac search and the index alike)
+        own, idx = self._no_contested(own), self._no_contested(idx)
         if not own:
             return idx
         out, used, seen = [], 0, set()
@@ -3314,6 +3320,8 @@ class Engine:
         row = {"schema_version": 1, "engine": "app", "kind": "thread", "thread": tid, "step": sid, "event": event,
                "at": s_to_hms(self.clock())}
         row.update({k: v for k, v in fields.items() if v not in ("", [], None)})
+        if event in ("preliminary", "final"):
+            self._contested_thread(row)       # PB-251 r1: a thread's answer never states a contested fact either
         self.out_threads.write(row)
 
     def _thread_status(self, tid: str, sid: str, status: str, **fields) -> None:
@@ -3675,6 +3683,7 @@ class Engine:
             item["uid"] = hold_uid
         said = bool(str(item.get("phrase") or "").strip())
         self.guard_phrase(item, span)          # PB-107: never held, only the sentence that breaks the brief goes
+        self._contested_answer(item)           # PB-251 r1: the gist too, as the PM asked (never dropped)
         self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
         if card_uid and said and not str(item.get("phrase") or "").strip():
             # merge with PB-107: the guard cut the model's whole answer; the prepared card stays, no empty "updated"
@@ -3841,7 +3850,7 @@ class Engine:
                                     scope=self._client_scope(sheet))
         except Exception:  # noqa: BLE001
             return ""
-        return codriver.passages_text(contested.drop_snippets(snips, list(self.contested)), budget_chars)   # PB-251
+        return codriver.passages_text(self._no_contested(snips), budget_chars)   # PB-251
 
     def _codriver_gate(self, line: Line, span: dict, obj: dict) -> Optional[str]:
         """question_any: every real question of the others, with passages; reflect: at most one per
@@ -4224,6 +4233,8 @@ class Engine:
         gone: List[str] = []
         # PB-107: the brief's rules first; an answer keeps its gist (the answer itself) when its phrase goes
         self.guard_phrase(out)
+        if kind in ("ask", "sos", "typed") or meeting_role(self.meta()):
+            self._contested_answer(out)     # PB-251 r1: an answer the PM asked for keeps a gist, never the contested fact
         self._contested_scrub(out)          # PB-251: the answer without the items and sentences of a contested fact
         with self.diet_lock, self.lock:
             why, rep = None, False
@@ -4664,7 +4675,10 @@ class Engine:
         if found:                   # PB-251: what the search found on this call; the PM may have said the opposite
             parts.append("FOUND BY THE PROJECT SEARCH ON THIS CALL (id | found at | what it says):\n" + found)
         if getattr(self, "contested", None):
-            parts.append("ALREADY CONTESTED (never return these again): " + ", ".join(e["id"] for e in self.contested))
+            amap = {contested.found_key(a): aid for aid, a in (getattr(self, "_cfound_ids", None) or {}).items()}
+            ids = [amap.get(e["id"], "") if e["id"].startswith("A:") else e["id"] for e in self.contested]
+            if any(ids):
+                parts.append("ALREADY CONTESTED (never return these again): " + ", ".join(i for i in ids if i))
         if self.onme_fixed:          # 0.8.5: the PM's own On me corrections in this call
             parts.append("THE PM CORRECTED HIS ON-ME LIST (never put lines like the removed ones on him again; use his wording):\n" + "\n".join(
                 ("removed: " + k) if not v else ("reworded: {} -> {}".format(k, v)) for k, v in list(self.onme_fixed.items())[-12:]))
@@ -4926,7 +4940,8 @@ class Engine:
             with self.lock:
                 facts, found = getattr(self, "_cfacts", {}) or {}, getattr(self, "_cfound_ids", {}) or {}
                 if cid in found:            # the PM against the search: the tip only, nothing is kept out
-                    rec = dict(c, id=cid, fact=str(found[cid].get("gist") or ""), filter=not self._is_pm(c.get("who", "")))
+                    # its id is the answer's text, not A<n>: part 2 numbers its answers from A1 again (review r1)
+                    rec = dict(c, id=contested.found_key(found[cid]), fact=str(found[cid].get("gist") or ""), filter=not self._is_pm(c.get("who", "")))
                 elif cid in facts and not self._is_pm(c.get("who", "")):
                     # the PM against his own Sheet: a slip or a correction he knows, never a fact kept out of the tips
                     rec = dict(c, id=cid, fact=facts[cid], filter=True)
@@ -4943,7 +4958,7 @@ class Engine:
             if self.paused or self.tips_off():
                 continue
             t = s_to_hms(now)
-            card = contested.card(e, "cf{}".format(zlib.crc32(cid.encode("utf-8")) % 1000000), t, self._ui_uk(),
+            card = contested.card(e, "cf{}".format(zlib.crc32(e["id"].encode("utf-8")) % 1000000), t, self._ui_uk(),
                                   pm_vs_search=cid in found and not e["filter"])
             with self.lock:
                 self.tips.append(dict(card, _at=now))
@@ -4959,6 +4974,39 @@ class Engine:
         if not ents or obj.get("trigger") == "contested_fact":
             return False
         return contested.restates_any(str(obj.get("gist") or ""), ents, _contested_cfg_of(self)) is not None
+
+    def _contested_answer(self, obj: dict) -> None:
+        """PB-251 r1: an answer the PM asked for (HELP NOW, a typed question, its search, a thread) is never dropped:
+        a gist that states a contested fact loses that sentence, or says the prepared version does not hold."""
+        ents = self._contested_live()
+        if not ents or not isinstance(obj, dict):
+            return
+        hit = contested.honest_gist(obj, ents, self._ui_uk(), _contested_cfg_of(self))
+        if hit is not None:
+            self.out_timing.write({"outcome": "contested_gist", "uid": obj.get("uid"), "kind": obj.get("kind"),
+                                   "id": hit.get("id"), "src": obj.get("src"), "emit_at": self.clock()})
+
+    def _contested_thread(self, row: dict) -> None:
+        """PB-251 r1: a Questions tab answer (the quick one: gist, phrase, items; the search's: short, say, details,
+        facts) is shown as asked, without the contested claim: its headline as _contested_answer, the rest scrubbed."""
+        ents = self._contested_live()
+        if not ents:
+            return
+        c = _contested_cfg_of(self)
+        for head, phrase in (("gist", "phrase"), ("short", "say")):
+            if not row.get(head):
+                continue
+            tmp = {"gist": row[head], "phrase": row.get(phrase) or ""}
+            hit = contested.honest_gist(tmp, ents, self._ui_uk(), c)
+            if hit is not None:
+                row[head] = tmp["gist"]
+                if tmp.get("phrase") and tmp["phrase"] != (row.get(phrase) or ""):
+                    row[phrase] = tmp["phrase"]       # the honest phrase in place of one that states the claim
+                self.out_timing.write({"outcome": "contested_gist", "kind": "thread", "id": hit.get("id"),
+                                       "emit_at": self.clock()})
+        n = contested.scrub(row, ents, c)
+        if n:
+            self.out_timing.write({"outcome": "contested_cut", "kind": "thread", "cut": n, "emit_at": self.clock()})
 
     def _contested_scrub(self, obj: dict) -> int:
         ents = self._contested_live()
