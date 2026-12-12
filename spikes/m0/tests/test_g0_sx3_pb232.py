@@ -313,6 +313,15 @@ def test_the_cli_wires_the_gate_into_the_exit_code(bench, sx3, result, monkeypat
     assert "SX3 gate: FAIL" in capsys.readouterr().out
 
 
+def test_without_store_the_bench_never_reaches_the_store_axis(bench, sx3, monkeypatch, capsys):
+    # merged dark (breakdown 7.2 item 4): a run without --store is the old bench, the fake server is never touched
+    def boom(*a, **k):
+        raise AssertionError("the store axis ran without --store")
+    monkeypatch.setattr(sx3, "run_stores", boom)
+    assert bench.main(["--code-sha"]) == 0
+    assert "SX3" not in capsys.readouterr().out
+
+
 def test_the_report_names_its_code_and_its_assumptions(result):
     assert len(result["code_sha"]) == 16
     a = result["assumptions"]
