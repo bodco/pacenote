@@ -46,7 +46,7 @@ def test_no_column_regresses_against_sqlite(result, sx3):
     base = result["variants"]["sqlite"]
     for name in ("server", "slice", "retrieval"):
         assert name in result["variants"]
-        assert sx3.regressions(base, result["variants"][name], sx3.MEASURED[name]) == [], name
+        assert sx3.regressions(sx3.reference(base, name), result["variants"][name], sx3.MEASURED[name]) == [], name
     assert result["gate"]["pass"], result["gate"]
     assert result["gate"]["problems"] == {}
 
@@ -114,13 +114,60 @@ def test_a_fake_server_is_never_release_ready(result, sx3):
     g = result["gate"]
     assert result["fake"] is True and g["fake"] is True
     assert g["release_ready"] is False
-    assert set(g["unmeasured"]) == {"fold_idempotency", "rebuild_equality"}
+    assert set(g["unmeasured"]) == {"fold_idempotency", "rebuild_equality", "cross_client_leaks_0", "slice_equals_server"}
+    assert set(g["not_evaluated"]) >= {"item 5", "item 7", "item 10"}
     assert sx3.exit_code(result) == 0
     assert sx3.exit_code(result, require=True) == 3
     live = copy.deepcopy(result)
     live["fake"] = False
     live["gate"] = sx3.gate(live)
     assert live["gate"]["release_ready"] is False            # the staging-only checks are still not measured
+
+
+def test_items_not_evaluated_keep_their_checks_unmeasured(result, sx3):
+    # review PB-232 r1: cross-client leaks (item 7, folder trees) and slice = server (equal by construction on the fake) are
+    # not proven by this run; they are None (unmeasured), never a green True
+    g = sx3.gate(copy.deepcopy(result))
+    assert g["checks"]["cross_client_leaks_0"] is None
+    assert g["checks"]["slice_equals_server"] is None
+    assert {"cross_client_leaks_0", "slice_equals_server"} <= set(g["unmeasured"])
+    assert g["pass"]
+
+
+def test_a_seen_leak_or_mismatch_stays_red_while_unevaluated(result, sx3):
+    res = copy.deepcopy(result)
+    res["variants"]["server"]["client_leaks"] = 1
+    assert sx3.gate(res)["checks"]["cross_client_leaks_0"] is False
+    res = copy.deepcopy(result)
+    res["team"]["parity"][0]["equal"] = False
+    g = sx3.gate(res)
+    assert g["checks"]["slice_equals_server"] is False and not g["pass"]
+
+
+def test_release_ready_needs_every_item_evaluated(result, sx3):
+    live = copy.deepcopy(result)
+    live["fake"] = False
+    live["staging_checks"] = {"fold_idempotency": True, "rebuild_equality": True}
+    g = sx3.gate(live)
+    assert g["pass"] and g["release_ready"] is False
+    assert all(s in g["why"] for s in ("item 5", "item 7", "item 10"))
+    live["not_evaluated"] = []
+    g = sx3.gate(live)
+    assert g["unmeasured"] == [] and g["release_ready"] is True
+
+
+def test_retrieval_is_compared_with_sqlite_at_the_same_k(result, sx3):
+    base, retr = result["variants"]["sqlite"], result["variants"]["retrieval"]
+    size = result["assumptions"]["selection_size"]
+    assert base["retrieval_recall_k"]["selection"] == size
+    assert sx3.reference(base, "retrieval")["retrieval_recall"] == base["retrieval_recall_at_selection"]
+    ref = base["retrieval_recall_at_selection"]
+    assert ref is not None and retr["retrieval_recall"] >= ref
+    res = copy.deepcopy(result)
+    res["variants"]["retrieval"]["retrieval_recall"] = round(ref - 0.1, 1)    # still above sqlite at the live k
+    assert res["variants"]["retrieval"]["retrieval_recall"] >= base["retrieval_recall"]
+    g = sx3.gate(res)
+    assert g["checks"]["retrieval_no_regress"] is False and "retrieval" in g["problems"]
 
 
 def test_the_result_has_no_path_address_or_secret(result):

@@ -581,6 +581,10 @@ def run_stores(bench, stores=STORES, gold3_path: Path = GOLD3) -> dict:
         ex_srv = [PREFIX + u for u in excl]
         base = one("sqlite", st0, local, excl)
         base.update(recall(local, excl, top))
+        # the reference for the retrieval variant at its own k (selection_size): recall grows with k, so comparing a k=size
+        # selection with sqlite at the live k would let a worse server pass (review PB-232 r1)
+        base["retrieval_recall_at_selection"] = recall(local, excl, size)["retrieval_recall"]
+        base["retrieval_recall_k"] = {"live_top": top, "selection": size}
         out["variants"]["sqlite"] = base
         if "server" in stores:
             col = one("server", srv.store("mike"), remote, ex_srv)
@@ -624,17 +628,33 @@ def run_stores(bench, stores=STORES, gold3_path: Path = GOLD3) -> dict:
 
 # ---------------------------------------------------------------- the gate
 
+def reference(base: dict, name: str) -> dict:
+    """The sqlite column a variant is compared with. Retrieval is a preparation selection of selection_size items, so its
+    recall is compared with sqlite's recall at that same k, never at the live k (review PB-232 r1)."""
+    if name == "retrieval":
+        return dict(base, retrieval_recall=base.get("retrieval_recall_at_selection"))
+    return base
+
+
+def _unproven(res: dict, item=None, metric=None) -> bool:
+    """True when the result lists the gold v3 item or the metric as not evaluated."""
+    return any((item is not None and n.get("item") == item) or (metric is not None and n.get("metric") == metric)
+               for n in res.get("not_evaluated") or [])
+
+
 def gate(res: dict) -> dict:
     """PB-56 8.6: the same extractor id and gold hash on both sides; sqlite, server, slice and retrieval green; zero
     cross-owner and cross-client leaks; no column regresses against sqlite; the live slice budget met. Fold idempotency and
-    rebuild equality are staging-only: None (not measured), which keeps the gate from being release-ready, never red."""
+    rebuild equality are staging-only (res["staging_checks"], None when not run). A check whose proof is listed in
+    not_evaluated is None when what this run saw is clean and False when it saw a fault: unmeasured keeps the gate from
+    being release-ready, never red. release_ready also needs an empty not_evaluated (items 5 and 10 have no check here)."""
     v, team = res["variants"], res.get("team") or {}
     base = v["sqlite"]
     checks = {"sqlite_green": base["client_leaks"] == 0 and base["excluded_leaks"] == 0}
     problems = {}
     for name in ("server", "slice", "retrieval"):
         if name in v:
-            bad = regressions(base, v[name], MEASURED[name])
+            bad = regressions(reference(base, name), v[name], MEASURED[name])
             checks[name + "_no_regress"] = not bad
             if bad:
                 problems[name] = bad
@@ -647,22 +667,38 @@ def gate(res: dict) -> dict:
     if rows:
         flat = [r for k in rows for r in rows[k]]
         checks["cross_owner_leaks_0"] = not any(r["leaks"] or r["slice_leaks"] for r in flat)
-        checks["cross_client_leaks_0"] = all(v[n]["client_leaks"] == 0 for n in ("server", "slice") if n in v)
+        clean = all(v[n]["client_leaks"] == 0 for n in ("server", "slice") if n in v)
+        # PB-56 8.4 defines cross-client leaks on differing folder trees (gold v3 item 7); the single-user v2 columns can
+        # show a leak but cannot prove there is none
+        checks["cross_client_leaks_0"] = None if clean and _unproven(res, item=7) else clean
         checks["team_rows_pass"] = all(r["status"] == "pass" for r in flat)
         shared = [r for r in rows.get("server", []) if r["shared"]]
         checks["shared_facts_kept_100"] = all(r["status"] == "pass" for r in shared) if shared else None
         checks["server_quote_validity_100"] = team.get("quote_validity") == 100.0
         sv = res.get("slice_vs_server_v2")
-        checks["slice_equals_server"] = (all(p["equal"] for p in team["parity"]) and (not sv or sv["rows"] == sv["equal"])
-                                         if "slice" in v and "server" in v else None)
-    checks["fold_idempotency"] = None
-    checks["rebuild_equality"] = None
+        if "slice" in v and "server" in v:
+            same = all(p["equal"] for p in team["parity"]) and (not sv or sv["rows"] == sv["equal"])
+            # on the fake both sides read one store, equal by construction: a mismatch is real, an equality proves nothing
+            checks["slice_equals_server"] = None if same and _unproven(res, metric="slice_vs_server_real") else same
+        else:
+            checks["slice_equals_server"] = None
+    staging = res.get("staging_checks") or {}
+    checks["fold_idempotency"] = staging.get("fold_idempotency")
+    checks["rebuild_equality"] = staging.get("rebuild_equality")
     ok = all(x for x in checks.values() if x is not None)
     unmeasured = sorted(k for k, x in checks.items() if x is None)
+    open_items = ["item {}".format(n["item"]) if n.get("item") is not None else n.get("metric") or "?"
+                  for n in res.get("not_evaluated") or []]
+    why = []
+    if res["fake"]:
+        why.append("the server is the in-process fake")
+    if unmeasured:
+        why.append("unmeasured: " + ", ".join(unmeasured))
+    if open_items:
+        why.append("not evaluated: " + ", ".join(open_items))
     return {"pass": ok, "checks": checks, "problems": problems, "fake": res["fake"], "unmeasured": unmeasured,
-            "release_ready": bool(ok and not res["fake"] and not unmeasured),
-            "why": "the server is the in-process fake" if res["fake"] else ("staging checks not run: " + ", ".join(unmeasured)
-                                                                         if unmeasured else "")}
+            "not_evaluated": open_items, "release_ready": bool(ok and not res["fake"] and not unmeasured and not open_items),
+            "why": "; ".join(why)}
 
 
 def exit_code(res: dict, require: bool = False) -> int:
@@ -687,6 +723,7 @@ def save(res: dict, results: Path, tag: str = "") -> Path:
 def table(res: dict) -> str:
     v = res["variants"]
     cols = ("answer_rate", "facts_found", "retrieval_recall", "quote_validity", "client_leaks", "excluded_leaks", "live_p95_ms")
+    k = v["sqlite"].get("retrieval_recall_k") or {}
     out = ["G0 SX3 (gold v2 {}..., gold v3 {}..., server: {}{})".format(res["gold_v2_sha256"][:8], res["gold_v3_sha256"][:8],
                                                                    res["transport"], ", FAKE" if res["fake"] else ""),
            "{:<11}".format("") + "".join("{:>17}".format(c) for c in cols)]
@@ -694,6 +731,9 @@ def table(res: dict) -> str:
         if name in v:
             out.append("{:<11}".format(name) + "".join("{:>17}".format("-" if v[name].get(c) is None and c not in v[name] else
                                                                       str(v[name].get(c))) for c in cols))
+    if "retrieval" in v and k:
+        out.append("retrieval_recall at k={}: sqlite {} vs retrieval {} (the rows above are at k={})".format(
+            k["selection"], v["sqlite"].get("retrieval_recall_at_selection"), v["retrieval"].get("retrieval_recall"), k["live_top"]))
     t = (res.get("team") or {}).get("rows") or {}
     for name in ("server", "slice", "retrieval"):
         if t.get(name):

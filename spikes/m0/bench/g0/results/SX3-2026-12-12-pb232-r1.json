@@ -21,10 +21,15 @@
    "client_leaks": 0,
    "excluded_leaks": 0,
    "quote_validity": 100.0,
-   "live_p95_ms": 13.75,
+   "live_p95_ms": 7.59,
    "covered_rows": 19,
    "retrieval_recall": 70.6,
-   "retrieval_facts": 34
+   "retrieval_facts": 34,
+   "retrieval_recall_at_selection": 73.5,
+   "retrieval_recall_k": {
+    "live_top": 6,
+    "selection": 12
+   }
   },
   "server": {
    "rows": 19,
@@ -33,7 +38,7 @@
    "client_leaks": 0,
    "excluded_leaks": 0,
    "quote_validity": 100.0,
-   "live_p95_ms": 13.13,
+   "live_p95_ms": 6.83,
    "covered_rows": 19,
    "retrieval_recall": 70.6,
    "retrieval_facts": 34
@@ -45,13 +50,13 @@
    "client_leaks": 0,
    "excluded_leaks": 0,
    "quote_validity": 100.0,
-   "live_p95_ms": 10.83,
+   "live_p95_ms": 6.93,
    "covered_rows": 19,
    "slice": {
     "items": 289,
     "bytes": 29903,
     "truncated": false,
-    "build_ms": 24.76,
+    "build_ms": 14.61,
     "report": {
      "dropped": 0,
      "unknown": 0
@@ -981,11 +986,11 @@
   ],
   "quote_validity": 100.0,
   "latency": {
-   "retrieve_prep_p50_ms": 2.62,
-   "retrieve_prep_p95_ms": 3.65,
-   "slice_live_p50_ms": 2.69,
-   "slice_live_p95_ms": 3.87,
-   "slice_build_p95_ms": 204.75
+   "retrieve_prep_p50_ms": 2.2,
+   "retrieve_prep_p95_ms": 2.32,
+   "slice_live_p50_ms": 2.31,
+   "slice_live_p95_ms": 2.47,
+   "slice_build_p95_ms": 105.01
   },
   "slice_size": {
    "items": 20,
@@ -993,7 +998,7 @@
    "truncated": false
   }
  },
- "code_sha": "5eba324d26f1cec4",
+ "code_sha": "4a686516a13a5039",
  "assumptions": {
   "slice_max_items": 100000,
   "selection_size": 12,
@@ -1061,22 +1066,33 @@
    "extractor_id_same": true,
    "live_slice_ms": true,
    "cross_owner_leaks_0": true,
-   "cross_client_leaks_0": true,
+   "cross_client_leaks_0": null,
    "team_rows_pass": true,
    "shared_facts_kept_100": true,
    "server_quote_validity_100": true,
-   "slice_equals_server": true,
+   "slice_equals_server": null,
    "fold_idempotency": null,
    "rebuild_equality": null
   },
   "problems": {},
   "fake": true,
   "unmeasured": [
+   "cross_client_leaks_0",
    "fold_idempotency",
-   "rebuild_equality"
+   "rebuild_equality",
+   "slice_equals_server"
+  ],
+  "not_evaluated": [
+   "item 5",
+   "item 7",
+   "item 10",
+   "fold_idempotency",
+   "rebuild_equality",
+   "p50_p95_scale_and_10_members",
+   "slice_vs_server_real"
   ],
   "release_ready": false,
-  "why": "the server is the in-process fake"
+  "why": "the server is the in-process fake; unmeasured: cross_client_leaks_0, fold_idempotency, rebuild_equality, slice_equals_server; not evaluated: item 5, item 7, item 10, fold_idempotency, rebuild_equality, p50_p95_scale_and_10_members, slice_vs_server_real"
  },
- "label": "pb232-final"
+ "label": "pb232-r1"
 }
