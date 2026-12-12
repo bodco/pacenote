@@ -1888,6 +1888,14 @@ struct AboutView: View {
                 }
             }
             if UpdateService.shared.isOn { UpdatesSection() }     // 0.16.0 (D3): Sparkle 2
+            // PB-243: support text one click from About
+            Section {
+                HStack(alignment: .top) {
+                    Text(L("diag.aboutNote")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    CopyDiagnosticsButton()
+                }
+            } header: { Text(L("diag.aboutHeader")) }
             // 2026-10-27 (owner): privacy policy and terms of use, published on the website.
             Section {
                 Text(L("settings.about.dataBody"))

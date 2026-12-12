@@ -420,7 +420,12 @@ struct MenuBarPanel: View {
         model.run { app in
             let m = c.ahead.setup()
             m.startFrom = "menu_bar"        // PB-89: call_started.from
-            app.launchAsync(m, busyAnswer: true) { e in if let e { CallEngine.shared.notify(e, level: .error) } }   // PB-164
+            app.launchAsync(m, busyAnswer: true) { e in     // PB-164
+                guard let e else { return }
+                // PB-243: the helper error card carries Copy diagnostics as its action
+                if SystemProbe.isHelperError(e) { NoticeCenter.post(e, level: .error, action: .copyDiagnostics) }
+                else { CallEngine.shared.notify(e, level: .error) }
+            }
         }
     }
 
