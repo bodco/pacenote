@@ -2487,6 +2487,8 @@ def sheet_facts(sheet: dict) -> list[dict]:
                     continue
                 if f.get("diff") == "gone" or f.get("superseded_by"):
                     continue          # 0.10.0 (Meeting Sheet, round 2): an older value replaced by a newer one
+                if f.get("id") == "f-header-updated":
+                    continue          # PB-249: "Updated at hh:mm from <call>" is for the person, never a fact card
                 cite = sheet_cite(sheet, f.get("source_ids"))
                 text = _s(f.get("text"))
                 if f.get("status") == "conflict" and f.get("conflict_with"):

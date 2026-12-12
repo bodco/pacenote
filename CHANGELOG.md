@@ -5,6 +5,12 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The Meeting Sheet catches up with the day before the call.** In the hour before a prepared call, a call of the same
+  project held after the sheet was built (an internal sync, a rehearsal's coach lessons, which change only the speech) is laid into the sheet: changed
+  facts are marked, the team's decisions and the planned length are applied, and the header says "Updated at hh:mm from
+  <call>"; it reuses the sheet and costs a few cents. A stand-up's My update starts from yesterday's calls with the
+  overdue Tracker items on one line, a sheet no longer says files could not be read when they were readable, and a key
+  document (SOW, annex, change log) that was not opened keeps the sheet at Almost (PB-249).
 - **Copy diagnostics is easy to find.** It is now in Settings > About and Settings > Components, next to Retry on every failed component, next to Fix on the cards that say a call cannot start, and under the audio helper error when a call does not start (the helper messages now point to Settings > About instead of the Help menu); after a click it says what was copied and that it can be pasted into the bug report (PB-243).
 - **The disk image shows how to install.** Opening the DMG shows a window with Pacenote on the left, Applications on the right, an arrow and "Drag Pacenote to Applications" (Ukrainian under it), instead of a plain folder. It is made by `tools/make_dmg.py` without Finder and checked by `tools/check_dmg.py` (PB-244).
 - **"Can't hear the other side" now also covers a call that was never heard, and standby keeps 30 s.** Call audio that is pure digital silence for 45 s while the sound output is in use is now reported in `status.json` (`call_audio`) and the log, in standby too, and after the start it shows "Can't hear the other side" even if the call was never heard at all. Standby also now keeps all 30 s of speech it counts toward the automatic start (it kept 20 s), and `transcriber.log` records when each side's first audio, first sound, first speech and first line arrived, to find out why a tester saw the other side's lines only after speaking (PB-245, cause still open).

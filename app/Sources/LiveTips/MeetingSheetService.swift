@@ -1038,8 +1038,41 @@ final class SheetReminder {
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in MainActor.assumeIsolated { SheetReminder.shared.tick() } }
     }
 
+    /// PB-249: when each call's sheet last asked the engine to catch up with the same day (call key -> time).
+    private var sameDayAsked: [String: Date] = [:]
+
+    /// PB-249 (call review 11.12): in the hour before a prepared call the engine lays the same day's calls (an internal
+    /// sync, a rehearsal's coach lessons) into the cached sheet (`sheet sameday`). The engine decides everything (the
+    /// window, newer calls, what is applied already) and does nothing when nothing is new; asked every 5 minutes per
+    /// call, never while a build of that call runs. Independent of the reminder setting.
+    private func catchUpSameDay() {
+        let now = Date()
+        for m in UpNext.shared.visible {
+            let left = m.callDate.timeIntervalSince(ShotDemo.now) / 60
+            // the sheet on disk (cached lookup; a sheet built the evening before may have no prepBase on the call)
+            guard left > 0, left <= 60, let path = SheetFiles.path(for: m), SheetJobs.shared.job(for: m.id) == nil else { continue }
+            let base = SheetFiles.base(of: path)
+            let key = m.id.uuidString + "@" + SheetFiles.baseFormat.string(from: m.callDate)
+            if let last = sameDayAsked[key], now.timeIntervalSince(last) < 300 { continue }
+            sameDayAsked[key] = now
+            // no "now": the engine takes the Mac's local clock, the one the sheet and the call names use.
+            // PB-164: the request file, the config read and the process start stay off the main thread (this runs
+            // from the reminder's timer); main only reads memory here.
+            let config = SettingsWindow.model.config        // in memory; the route is SheetRoutes.preferred, made off main
+            BackgroundIO.sheetQueue.async {
+                let route = AIRoute.effective(config).ai.prep
+                SheetCLI.run("sameday", request: ["base": base, "route": route, "app_root": SheetCLI.appRoot]) { r in
+                    guard r.json?["done"] as? Bool == true else { return }
+                    MainActor.assumeIsolated { SheetCache.shared.refreshPath(for: m, force: true) }
+                }
+            }
+        }
+        sameDayAsked = sameDayAsked.filter { now.timeIntervalSince($0.value) < 2 * 3600 }
+    }
+
     func tick() {
         guard !ShotDemo.active else { return }      // PB-2: no reminder notifications from the shot demo
+        catchUpSameDay()
         let minutes = SheetPrefs.shared.remindMinutes
         guard minutes > 0 else { return }
         struct Candidate {

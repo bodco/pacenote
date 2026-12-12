@@ -3336,6 +3336,27 @@ ready are bright orange in both themes). Each gap has its quick action: add a qu
 this check, assign an owner, add a source. A Budget that is unknown or red adds a question for the call by itself. All
 checks of the preset are listed below. A notification before the call (30 minutes by default; Off, 15, 30, 60 or 120
 in Settings > Meeting Sheet) says "Meeting Sheet ready" or "Almost: N gaps" with **Open the gaps**.
+A key document of the call (a SOW, an annex, a contract, a change log) that the preparation did not open is a gap
+("Key source not opened"), so such a sheet is at best Almost; drop the check when that file does not matter for this
+meeting. A sheet never says files could not be read when every source was readable.
+
+**Same-day update (PB-249).** A sheet built the evening before misses what happened earlier on the day of the call.
+In the hour before a prepared call, when a call of the same project took place after the sheet was built and its notes
+are written (an internal sync), Pacenote lays it into the sheet: changed facts are marked as changed (with the old
+value), the team's decisions go in (for example "raise the incident only if asked"), and a decided length or time
+budget replaces the calendar slot for the timer. A rehearsal is a role play: its notes are never read, only its
+coach's lessons, and they change only the speech (My focus, Best outcome, Red lines), never the facts or the
+planned length; a phrase the coach asked to drop leaves the speech. The header says "Updated at hh:mm from
+<call>", and Versions keeps the sheet as it was. The update reuses the sheet (the sources are not read again), runs on
+Sonnet for Claude and costs under 0.10 USD; the cost is written in the sheet's sources report and the spend log. It
+runs by itself, once per new call, and your own edits stay. If the AI's answer comes back cut off or unreadable, the
+sheet is left as it was, without the "Updated at" line, and the update is tried again (the same when the AI fails or
+times out, its cost logged); after two such answers for the
+same calls it stops until you press Refresh. Only the lessons of a rehearsal of this call count, not of a rehearsal of
+another meeting of the project.
+
+**Stand-up.** My update starts from yesterday's calls (the last day with calls, any meeting of the project) and the
+previous stand-up; overdue Tracker items appear as one line ("3 overdue in the Tracker: ..."), not one line each.
 
 **Export.** Export the sheet to **PDF** (new), Google Doc, Notion, Word, Markdown or Copy. The sources go with it, as
 footnotes or as links next to each fact. Choose all blocks, some blocks, or **For a colleague** (without My focus and
