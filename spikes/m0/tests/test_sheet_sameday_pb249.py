@@ -342,6 +342,136 @@ def test_a_fallback_claude_route_stays_on_sonnet(prepared, monkeypatch):
     assert seen["models"]["code"] == "sonnet" and seen["models"]["api"] == SD.PRICE_MODEL
 
 
+# ------------------------------------------------------------------ a rehearsal changes the speech only (round 3)
+
+REH = f"{DAY}-1610-rehearsal-acme-rollout-review"
+SYNC = f"{DAY}-1540-acme-internal-sync"
+
+
+def _lessons(root):
+    from livetips_m0 import rehearsal_memory as RM
+    RM.record(root / "live", call=f"{REH}.app.md", title="Rehearsal Acme rollout review",
+              lessons=["Lead with the plan, not the excuse"], at=f"{DAY}T16:40:00+0200")
+
+
+def _rehearsal_patch(sheet, call):
+    time_f = _fact(sheet, "overview", "Time")
+    opening = _fact(sheet, "my_focus", "Opening")
+    p = {"changed": [{"id": time_f["id"], "text": "Mike Carter agreed to 8k", "call": call},
+                     {"id": opening["id"], "text": "Lead with the plan", "call": call}],
+         "added": [{"block": "overview", "label": "Deal", "text": "Mike Carter accepted the discount", "call": call},
+                   {"block": "red_lines", "label": "Excuse", "text": "No excuses for the outage", "call": call}],
+         "dropped": [{"id": _fact(sheet, "best_outcome", "Scope")["id"], "call": call}],
+         "planned_minutes": 90, "planned_from": call}
+    if call is None:
+        for k in ("changed", "added", "dropped"):
+            for x in p[k]:
+                x.pop("call")
+        p["planned_from"] = ""
+    return p
+
+
+def test_a_rehearsal_patch_changes_the_speech_blocks_only(prepared):
+    root, sheet_path = prepared
+    _lessons(root)
+    old = json.loads(sheet_path.read_text(encoding="utf-8"))
+    res, _ = _run(root, sheet_path, lambda s, u: json.dumps(_rehearsal_patch(old, REH)))
+    assert res["done"] is True, res
+    sheet = json.loads(sheet_path.read_text(encoding="utf-8"))
+    assert _fact(sheet, "overview", "Time")["text"] == "Wednesday, 30 minutes"      # a role play is not a fact
+    assert _fact(sheet, "overview", "Deal") is None
+    assert _fact(sheet, "my_focus", "Opening")["text"] == "Lead with the plan"       # the coach's lessons apply
+    assert _fact(sheet, "red_lines", "Excuse")["diff"] == "new"
+    assert _fact(sheet, "best_outcome", "Scope") is None                              # a speech block: dropped
+    # the planned length never comes from a rehearsal
+    assert "planned" not in sheet and sheet["meeting_ref"]["end"].startswith(f"{DAY}T18:30")
+
+
+def test_with_only_a_rehearsal_new_a_keyless_patch_changes_the_speech_only(prepared):
+    root, sheet_path = prepared
+    (root / "live" / f"{DAY}-acme-internal-sync" / f"{SYNC}.app.notes.md").unlink()   # the sync has no notes yet
+    _lessons(root)
+    old = json.loads(sheet_path.read_text(encoding="utf-8"))
+    res, _ = _run(root, sheet_path, lambda s, u: json.dumps(_rehearsal_patch(old, None)))
+    assert res["done"] is True, res
+    sheet = json.loads(sheet_path.read_text(encoding="utf-8"))
+    assert _fact(sheet, "overview", "Time")["text"] == "Wednesday, 30 minutes"
+    assert _fact(sheet, "overview", "Deal") is None
+    assert _fact(sheet, "my_focus", "Opening")["text"] == "Lead with the plan"
+    assert "planned" not in sheet and sheet["meeting_ref"]["end"].startswith(f"{DAY}T18:30")
+
+
+def test_with_a_sync_and_a_rehearsal_a_keyless_fact_change_is_speech_only(prepared):
+    root, sheet_path = prepared
+    _lessons(root)
+    old = json.loads(sheet_path.read_text(encoding="utf-8"))
+    p = _rehearsal_patch(old, None)                       # planned_minutes 90 with no planned_from
+    seen = {}
+
+    def responder(s, u):
+        seen["user"] = u
+        return json.dumps(p)
+    res, _ = _run(root, sheet_path, responder)
+    assert res["done"] is True, res
+    assert f"call {SYNC}" in seen["user"]                 # the model sees the real call's key to cite
+    sheet = json.loads(sheet_path.read_text(encoding="utf-8"))
+    assert _fact(sheet, "overview", "Time")["text"] == "Wednesday, 30 minutes"
+    assert _fact(sheet, "overview", "Deal") is None
+    assert _fact(sheet, "my_focus", "Opening")["text"] == "Lead with the plan"
+    assert "planned" not in sheet and sheet["meeting_ref"]["end"].startswith(f"{DAY}T18:30")
+
+
+def test_a_sync_keyed_fact_change_still_applies_next_to_a_rehearsal(prepared):
+    root, sheet_path = prepared
+    _lessons(root)
+    old = json.loads(sheet_path.read_text(encoding="utf-8"))
+    p = _rehearsal_patch(old, SYNC)
+    res, _ = _run(root, sheet_path, lambda s, u: json.dumps(p))
+    assert res["done"] is True, res
+    sheet = json.loads(sheet_path.read_text(encoding="utf-8"))
+    assert _fact(sheet, "overview", "Time")["text"] == "Mike Carter agreed to 8k"
+    assert sheet["planned"]["minutes"] == 90
+
+
+# ------------------------------------------------------------------ a model error is logged and counted (round 3)
+
+def test_a_model_error_is_logged_and_stops_after_two_tries(prepared, tmp_path, monkeypatch):
+    root, sheet_path = prepared
+    state = tmp_path / "state" / "routes.json"
+    state.parent.mkdir()
+    monkeypatch.setenv("LT_AI_STATE", str(state))
+    calls = []
+
+    def boom(s, u):
+        calls.append(1)
+        raise RuntimeError("route down")
+    for minute in ("15", "20"):
+        res = _run(root, sheet_path, boom, now=f"{DAY}T17:{minute}:00")[0]
+        assert res["done"] is False and res.get("error") and "cost_usd" in res
+    res, _ = _run(root, sheet_path, boom, now=f"{DAY}T17:25:00")
+    assert len(calls) == 2 and "twice" in res["skipped"]
+    rows = [json.loads(x) for x in state.with_name("spend-ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 2 and all(r["job"] == "sheet-sameday" and r["error"] is True for r in rows)
+
+
+def test_a_paid_request_that_then_fails_logs_its_cost(prepared, tmp_path, monkeypatch):
+    root, sheet_path = prepared
+    state = tmp_path / "state" / "routes.json"
+    state.parent.mkdir()
+    monkeypatch.setenv("LT_AI_STATE", str(state))
+
+    def ask(self, system, user, max_tokens):
+        self.tokens["input"] += 1000
+        self.tokens["output"] += 200
+        self.usd += 0.004
+        raise RuntimeError("the model returned an empty answer")
+    monkeypatch.setattr(B.Asker, "ask", ask)
+    res, _ = _run(root, sheet_path, lambda s, u: "{}")
+    assert res["done"] is False and res["cost_usd"] == 0.004
+    row = json.loads(state.with_name("spend-ledger.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert row["error"] is True and row["usd"] == 0.004 and row["input"] == 1000 and row["output"] == 200
+
+
 # ------------------------------------------------------------------ criterion 4: honest sources and readiness
 
 def test_a_false_could_not_read_claim_is_dropped_when_every_source_was_readable():
@@ -356,6 +486,8 @@ def test_a_false_could_not_read_claim_is_dropped_when_every_source_was_readable(
     blocks[0]["facts"].append({"id": "f4", "text": "The SOW file could not be read", "status": "found"})
     assert B.drop_false_access_claims(blocks, srcs + [{"id": "s3", "access": "denied"}]) == 0
     assert B.drop_false_access_claims(blocks, srcs + [{"id": "s3", "access": "pending"}]) == 0   # not read yet: true
+    assert B.false_access_claim("Документи не вдалось відкрити")
+    assert B.false_access_claim("До файлів SOW відмовлено в доступі")
 
 
 def _sheet_with_sources(used):

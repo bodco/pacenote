@@ -27,7 +27,8 @@ Both share the same rules (`rules/`) and the same recorder, so tips behave the s
 
 - **First open.** This beta is signed by its developer but not notarized by Apple yet. macOS blocks the first launch:
   double-click Pacenote, close the warning, then System Settings > Privacy & Security > **Open Anyway**. A new version
-  you download may ask again. The DMG has the same steps in "Read me first".
+  you download may ask again. The DMG window shows what to do (drag Pacenote to Applications), and "Read me first"
+  has the same steps.
 - **Claude.** Recording, the transcript and the voices work on the Mac without Claude. Preparing calls (the Meeting
   Sheet) can use a **ChatGPT account through Codex CLI** (see below), or **Claude Code**, which the app installs for you (onboarding, or Settings >
   Components), and one way to pay: a Claude Pro, Max, Team or Enterprise plan, or an API key in Settings > AI. The

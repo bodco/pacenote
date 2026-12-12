@@ -561,6 +561,7 @@ struct SetupView: View {
                 .disabled(model.busy || model.allRequiredOK)
                 Button(L("about.components.check")) { Task { await model.checkAll() } }.buttonStyle(.pnTertiary).foregroundStyle(PN.C.text3)
                     .disabled(model.busy)
+                if !model.failureShown { CopyDiagnosticsButton() }     // PB-243: a failed part shows its own, next to Retry
             }
         }
         .padding(.horizontal, 28).padding(.vertical, 22)
@@ -606,7 +607,10 @@ struct SetupLoader: View {
                 }
             } else if model.cancelled && !model.busy && showButton && !model.allRequiredOK {
                 Text(L("download.cancelled")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+                HStack(alignment: .top, spacing: 8) {     // PB-243: a part that also failed keeps Copy diagnostics (failureShown)
+                    Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+                    if !failed.isEmpty { CopyDiagnosticsButton() }
+                }
             } else if !model.busy && !failed.isEmpty {
                 ForEach(failed.filter { f in    // PB-207: one row per plain-named group (the first failed step is the cause)
                     guard let g = RequiredGroup.all.first(where: { $0.steps.contains(f.id) }) else { return true }
@@ -618,7 +622,10 @@ struct SetupLoader: View {
                             .lineLimit(compact ? 1 : 3).fixedSize(horizontal: false, vertical: !compact)
                     }
                 }
-                Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+                HStack(alignment: .top, spacing: 8) {     // PB-243: Copy diagnostics next to Retry
+                    Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+                    CopyDiagnosticsButton()
+                }
             } else if showButton && !model.busy && model.checked && !model.allRequiredOK {
                 Button(L("setup.installAll")) { Task { await model.installMissing() } }.buttonStyle(.pnPrimary)
             }
@@ -660,6 +667,8 @@ struct PythonInstallHint: View {
 }
 
 extension SetupModel {
+    /// PB-243: SetupLoader is drawing failed parts with their own Copy diagnostics, so the screen adds no second one.
+    var failureShown: Bool { !busy && steps.contains { $0.state == .failed } }
     var pythonMissing: Bool { steps.first { $0.id == "python" }.map { $0.state == .missing || $0.state == .failed } ?? false }
 }
 

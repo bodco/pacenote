@@ -34,7 +34,7 @@ def test_question_of_anyone_without_answer_shows_heard_and_searches(tmp_path):
     tips, timing = _out(tmp_path)
     heard = [t for t in tips if t.get("trigger") == "heard"]
     assert len(heard) == 1 and heard[0]["kind"] == "answer" and heard[0]["pending"] is True
-    assert heard[0]["gist"].startswith("🔎 Mike asks: “When does 3DS start?”")
+    assert heard[0]["gist"].startswith("🔎 The client asks: “When does 3DS start?”")    # PB-248: no speaker map name, "the client"
     assert started == [("When does 3DS start? | 3DS start date, Pomelo sandbox", "heard")]
 
 

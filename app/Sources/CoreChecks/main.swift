@@ -3157,6 +3157,7 @@ func browserCapture0100() {
 }
 
 callRecording()
+windowPickPB186()
 meetingNotes0952()
 prepAgent096()
 meetingLaunch096()
@@ -9577,5 +9578,6 @@ setupWordsPB207()
 helperProbePB216()
 helperProbeQAPB216()
 prepFailurePB192()
+copyDiagnosticsPlacesPB243()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

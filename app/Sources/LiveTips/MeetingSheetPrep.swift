@@ -320,6 +320,7 @@ struct SheetQuickView: View {
                 Label(L("sheet.ui.quick.remember", ["title": m.effectiveTitle]), systemImage: "arrow.triangle.2.circlepath").font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
             if !draft.note.isEmpty { Text(draft.note).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
+            if SystemProbe.isHelperError(draft.note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
             SheetNoProjectOffer(draft: draft)
             HStack(spacing: 12) {
                 HomeLink(L("common.cancel")) { SheetPrepWindow.close(m) }.keyboardShortcut(.cancelAction)
@@ -692,6 +693,7 @@ struct SheetExpertView: View {
                     default: SheetMeetingStep(draft: draft)
                     }
                     if !draft.note.isEmpty { Text(draft.note).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
+                    if SystemProbe.isHelperError(draft.note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
                     SheetNoProjectOffer(draft: draft)
                 }
                 .padding(24).frame(maxWidth: 860, alignment: .leading).frame(maxWidth: .infinity)

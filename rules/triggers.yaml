@@ -152,6 +152,8 @@ cues:
 question_card:                 # instant "❓" card in the window for an other-side line (recorder, both engines)
   # shown when: the line names the PM (name_aliases) and asks; or has a strong work word;
   # or has "?" and a weak time/amount word. A bare "?" (small talk, songs) gets no card.
+  # PB-248: first of all the line must ask ("?" or a question word first); never a greeting or small talk ("How are
+  # you?", "Can you hear me?"), an exclamation ("!" with no "?") or a cut sentence ("...", fewer than 3 words).
   strong: [естімейт, оцінк, дедлайн, термін, статус, ціна, вартіст, бюджет, реліз, estimate, eta, deadline, status, price, cost, budget, release, estimación, plazo, precio, presupuesto]
   weak_with_question_mark: [скільки, коли, як довго, how long, how much, how many, when, cuánto, cuándo]
   music_markers: ["♪", "♫", "[музика]", "[music]"]

@@ -40,6 +40,7 @@ MAX_USD = 0.10
 PRICE_MODEL = "claude-sonnet-5-5"
 CHARS_PER_TOKEN = 2.5           # conservative (Ukrainian text counts more tokens per character)
 SKIP_BLOCKS = ("header", "gaps", "verbatim")
+SPEECH_BLOCKS = ("my_focus", "best_outcome", "red_lines")     # the only blocks a rehearsal's lessons may change
 _CALL = re.compile(r"^(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})-([^.]+?)(?:\.app)?\.md$")
 
 
@@ -212,7 +213,8 @@ Rules: change a fact only when a newer call says it is different now or decided 
 decisions and facts that matter for this call; drop a fact a newer call shows is wrong or no longer true; never touch a
 fact marked "edited by the person". planned_minutes only when a newer call decided how long this call takes or its time
 budget, else null. Apply the coach's lessons to my_focus, best_outcome and red_lines and never keep a phrase the coach
-asked to drop. Never invent; nothing new means empty lists. Write the texts in {LANG}, short, as the sheet does.
+asked to drop; the lessons change nothing else and never the length. "call" and "planned_from" are required: the key
+of the newer call (shown as "call <key>") the item comes from. Never invent; nothing new means empty lists. Write the texts in {LANG}, short, as the sheet does.
 """ + UT.RULE
 
 
@@ -282,9 +284,20 @@ def apply_patch(sheet: dict, ans: dict, calls: List[dict], src_of: Dict[str, str
                 f.pop("diff", None)
                 f.pop("was", None)
     default_call = next((c["key"] for c in calls if not c["rehearsal"]), calls[0]["key"] if calls else "")
+    real = {c["key"] for c in calls if not c["rehearsal"]}
+    any_rehearsal = any(c["rehearsal"] for c in calls)
 
     def sid(x) -> str:
         return src_of.get(str((x or {}).get("call") or "")) or src_of.get(default_call) or next(iter(src_of.values()), "")
+
+    def speech_only(x) -> bool:
+        """A rehearsal is a role play: what it brings (the coach's lessons) changes the speech blocks only. An item
+        without a known real call counts as the rehearsal's whenever a rehearsal is among the calls."""
+        k = str((x or {}).get("call") or "")
+        return k not in real and any_rehearsal
+
+    def allowed(x, btype) -> bool:
+        return btype in SPEECH_BLOCKS or not speech_only(x)
 
     def editable(b, f) -> bool:
         return b.get("type") not in SKIP_BLOCKS and not b.get("edited_by_user") and not _protected(f) \
@@ -293,7 +306,7 @@ def apply_patch(sheet: dict, ans: dict, calls: List[dict], src_of: Dict[str, str
     for x in ans.get("changed") or []:
         hit = by_id.get(str((x or {}).get("id") or ""))
         text = re.sub(r"\s+", " ", str((x or {}).get("text") or "")).strip().replace(chr(0x2014), "-")
-        if not hit or not text or not editable(*hit) or text == hit[1].get("text"):
+        if not hit or not text or not editable(*hit) or text == hit[1].get("text") or not allowed(x, hit[0].get("type")):
             continue
         b, f = hit
         f["was"], f["text"], f["diff"], f["status"], f["checked_at"] = f.get("text", ""), text[:600], "changed", "found", checked
@@ -306,7 +319,8 @@ def apply_patch(sheet: dict, ans: dict, calls: List[dict], src_of: Dict[str, str
     for x in ans.get("added") or []:
         b = _block(sheet, str((x or {}).get("block") or ""))
         text = re.sub(r"\s+", " ", str((x or {}).get("text") or "")).strip().replace(chr(0x2014), "-")
-        if b is None or not text or b.get("type") in SKIP_BLOCKS or b.get("edited_by_user") or not b.get("visible", True):
+        if b is None or not text or b.get("type") in SKIP_BLOCKS or b.get("edited_by_user") or not b.get("visible", True) \
+                or not allowed(x, b.get("type")):
             continue
         s = sid(x)
         if not s:
@@ -323,7 +337,7 @@ def apply_patch(sheet: dict, ans: dict, calls: List[dict], src_of: Dict[str, str
     gone = sheet["gone_facts"] = []          # the texts of what this update dropped (diff.gone holds their ids)
     for x in ans.get("dropped") or []:
         hit = by_id.get(str((x or {}).get("id") or ""))
-        if not hit or not editable(*hit):
+        if not hit or not editable(*hit) or not allowed(x, hit[0].get("type")):
             continue
         b, f = hit
         if f in b.get("facts") or []:
@@ -334,14 +348,14 @@ def apply_patch(sheet: dict, ans: dict, calls: List[dict], src_of: Dict[str, str
 
 
 def scrub_drops(sheet: dict, phrases: List[str], checked: str) -> tuple:
-    """PB-247's dropped phrases out of every fact the person did not write (the speech lives in the facts here).
+    """PB-247's dropped phrases out of every speech fact the person did not write (my_focus, best_outcome, red_lines).
     Returns (changed ids, gone ids): a fact left with nothing is gone."""
     rm = _rm()
     if not phrases:
         return [], []
     out, gone = [], []
     for b in sheet.get("blocks") or []:
-        if b.get("type") in SKIP_BLOCKS or b.get("edited_by_user"):
+        if b.get("type") not in SPEECH_BLOCKS or b.get("edited_by_user"):
             continue
         keep = []
         for f in b.get("facts") or []:
@@ -472,6 +486,20 @@ def _ledger(route: str, model: str, tokens: dict, usd: float, error: bool = Fals
         pass
 
 
+def _spent(asker, prompt_chars: Optional[int]) -> tuple:
+    """(tokens, usd) of the request. An account route reports no price: its API equivalent on Sonnet. With nothing
+    reported at all after an answer, the cap's estimate (prompt_chars), never 0; after an error with no tokens, 0
+    (a missing key or CLI never shows spend that did not happen)."""
+    tokens = dict(asker.tokens)
+    usd = float(asker.usd or 0.0)
+    if not usd and (tokens.get("input") or tokens.get("output")):
+        from ..cost import cost_usd
+        usd = cost_usd(PRICE_MODEL, int(tokens.get("input") or 0), 0, 0, 0, int(tokens.get("output") or 0)) or 0.0
+    if not usd and prompt_chars:
+        usd = worst_cost(prompt_chars)
+    return tokens, usd
+
+
 def run(req: dict, emit=None, responder: Optional[Callable[[str, str], str]] = None) -> dict:
     from . import build as B
     from . import derive as D
@@ -523,7 +551,7 @@ def run(req: dict, emit=None, responder: Optional[Callable[[str, str], str]] = N
     # the broken-answer count is per set of calls and per sheet state: a Refresh (new refreshed_at) starts it again
     fail_key = ",".join(sorted(c["key"] for c in calls)) + "|" + str(sheet.get("refreshed_at") or sheet.get("built_at") or "")
     if not req.get("force") and _fails(base, fail_key) >= MAX_FAILS:
-        return {"done": False, "skipped": "the model's answer was broken twice for these calls; a Refresh or force retries"}
+        return {"done": False, "skipped": "the update failed twice for these calls (a broken answer or an AI error); a Refresh or force retries"}
     emit(progress=0.2, stage="model", calls=len(calls))
     route = r.get("route") or sheet.get("route") or "code"
     # Claude: Sonnet, whatever model built the sheet (the update is small; the cap is set for Sonnet), on the chosen
@@ -536,14 +564,12 @@ def run(req: dict, emit=None, responder: Optional[Callable[[str, str], str]] = N
     try:
         text = asker.ask(system, user, OUT_TOKENS)
     except Exception as e:  # noqa: BLE001
-        return {"done": False, "error": str(e)[:300], "code": 5, "route": asker.route}
-    tokens = dict(asker.tokens)
-    usd = float(asker.usd or 0.0)
-    if not usd and (tokens.get("input") or tokens.get("output")):
-        from ..cost import cost_usd           # an account route reports no price: its API equivalent on Sonnet
-        usd = cost_usd(PRICE_MODEL, int(tokens.get("input") or 0), 0, 0, 0, int(tokens.get("output") or 0)) or 0.0
-    if not usd and responder is None:
-        usd = worst_cost(len(system) + len(user))          # nothing reported at all: the cap's estimate, never 0
+        # an empty answer, a route error or a timeout may come after a paid request: logged and counted as a failure
+        tokens, usd = _spent(asker, None)
+        _ledger(asker.route, asker.model or "", tokens, usd, error=True)
+        _note_fail(base, fail_key)
+        return {"done": False, "error": str(e)[:300], "code": 5, "route": asker.route, "cost_usd": round(usd, 4)}
+    tokens, usd = _spent(asker, None if responder is not None else len(system) + len(user))
     ans = answer_of(text)
     if ans is None:
         # a cut-off or non-JSON answer is never an update: nothing is written, the calls stay to be applied
@@ -573,8 +599,13 @@ def run(req: dict, emit=None, responder: Optional[Callable[[str, str], str]] = N
         srcs.append(row)
     d = apply_patch(sheet, ans, calls, src_of, checked)
     titles = {c["key"]: c["title"] for c in calls}
-    planned_from = titles.get(str(ans.get("planned_from") or "")) or next((c["title"] for c in calls if not c["rehearsal"]), "")
-    minutes = set_planned(sheet, ans.get("planned_minutes"), planned_from, checked) if ans.get("planned_minutes") else None
+    # the planned length comes from a real call only: never a rehearsal's, never a guess when only a rehearsal is new
+    pk = str(ans.get("planned_from") or "")
+    real_titles = {c["key"]: c["title"] for c in calls if not c["rehearsal"]}
+    planned_from = real_titles.get(pk) or ("" if pk in titles or any(c["rehearsal"] for c in calls)
+                                           else next(iter(real_titles.values()), ""))
+    minutes = set_planned(sheet, ans.get("planned_minutes"), planned_from, checked) \
+        if ans.get("planned_minutes") and planned_from else None
     rm = _rm()
     scrubbed, scrub_gone = scrub_drops(sheet, rm.drops(lessons), checked)
     for fid in scrubbed:

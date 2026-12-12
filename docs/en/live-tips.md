@@ -513,8 +513,13 @@ once, but nothing is transcribed or written and there are no microphone warnings
 (`state: standby` in `status.json`). Recording starts by itself when the other side has been
 speaking for about 5 seconds (`standby_auto_s` in `config.json`), or at once when you press the
 green **Start** in the window (or `touch control/go`). Your own voice in the room never starts
-it. The last 20 s heard before the switch are transcribed, so the first sentence is not lost, and
-the transcript gets a `--- дзвінок почався ---` (call started) marker.
+it. Everything heard in the last 30 s before the switch (the other side and your own microphone) is
+transcribed, so the first sentences are not lost, `status.json` shows `standby_heard_s` (seconds of the
+other side counted so far), and the transcript gets a `--- дзвінок почався ---` (call started) marker.
+If the call audio comes in as pure digital silence for 45 s while the sound output is in use, `status.json` says
+`call_audio: zeros` and `transcriber.log` notes it, while waiting too. The window stays quiet in standby (a call app
+often holds the output open before anyone talks); after the start the "Can't hear the other side" state now also
+shows for a call that was never heard at all.
 
 **Context refresh during a call.** For an unexpected call, or when the talk moves to
 something the brief does not cover: press ⚙ Context, Refresh, or write "онови контекст" / "refresh context" /
@@ -605,7 +610,22 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   window at once (`❓` and the first words of the question); Claude's answer replaces it.
   Since 2026-10-22 only real work questions get it: a line that names you and asks, a line
   with a work word (estimate, deadline, status, price, release...) or a question about time or
-  amount ("when...?", "how much...?"). Songs, small talk and a bare "?" do not.
+  amount ("when...?", "how much...?"). Songs, small talk and a bare "?" do not. The line must
+  really ask: greetings ("How are you?", "Can you hear me?"), exclamations and cut sentences
+  get no marker. A greeting with a real question in it still gets one ("Hello, what's the
+  status?").
+- **Fewer, fresher cards.** One card per topic for 10 minutes. A card that makes the same point
+  as one shown in the last 10 minutes (the same question asked again, or the same gist in other
+  words) takes that card's place instead of adding one. This holds for a "what is going on"
+  card from your own line too. Two different questions about the same thing keep two cards. A tip whose talk has moved to another
+  topic by the time it is ready is not shown; a direct question to you that is still open is
+  shown, marked late, for 2 minutes, and not after that. When you answered a question aloud, a
+  different question on the same topic still gets its card. A risk card is shown only for
+  money, a deadline, the scope, access or a dependency of the project, never for an everyday
+  cause (a SIM card, the power, a UPS, the mobile network, health), at most one per topic in 5
+  minutes; on a daily or a stand-up risks go to the notes only. The 🔎 project search starts
+  only for a work question, and a search that finds nothing shows no card. A card never names a
+  voice "Speaker 4" or by its cluster tag: it says "the client" instead.
 - **Quick asks** (chips by the input): **Suggest reply** (a ready answer or comment on the
   current topic), **Catch me up** (the last ~5 minutes in 3-5 lines), **Decided so far**
   (decisions and action items with owners and dates), **What to ask now** (1-2 questions for
@@ -1258,6 +1278,13 @@ What it does:
   right-click > **Open** also works). Each release lists the SHA-256 of its files
   (`SHA256SUMS.txt`); check a download with `shasum -a 256 ~/Downloads/Pacenote.dmg`.
 - macOS 14.4 or newer on Apple silicon.
+- **The disk image tells you how to install.** The DMG opens a window of a fixed size: Pacenote on the left, the
+  Applications folder on the right, an arrow between them and the line "Drag Pacenote to Applications" (Ukrainian under
+  it). "Read me first" starts with the same step. The release tools make the window without Finder
+  (`tools/make_dmg.py`) and `tools/check_dmg.py` checks it (the background, the layout, the link to /Applications,
+  the app name). The release gate also mounts a copy of the image marked as downloaded (quarantine attribute) and
+  checks that it mounts as a read-only disk under /Volumes, the place where the Move to Applications offer below
+  applies.
 - **Move to Applications.** Started from the disk image, from Downloads or from a temporary location macOS made
   (App Translocation), Pacenote offers to copy itself to the Applications folder and open the copy. From those places
   it cannot update itself. It copies under a temporary name, checks that the copy is the same app (identifier, build,
@@ -2808,10 +2835,12 @@ was on the shared screen. Pacenote can save the call's sound, or the sound and t
   the paused minutes out of the same file; Stop saves it, and a new start in the same call makes a second part
   (`<stem>.recording-2.mp4`). End call stops and saves it too.
 - **What is in the picture.** A whole screen (Settings > Call recording > Screen: the main one or another monitor) or
-  one window. For one window, Which window: Ask when the recording starts (the default: a list of the windows on
-  screen, the call's window marked) or The call's window, found by itself (Zoom, Teams, Webex, FaceTime, a Slack
+  one window. For one window, Which window: Ask when the recording starts (the default: the system window picker opens, you point at a
+  window and click it, and exactly that window is recorded; Cancel changes nothing. The list of the windows on
+  screen, the call's window marked, opens instead with VoiceOver, with Option held on Change, from Choose from a
+  list in the recording menu, or when the system picker cannot name the window) or The call's window, found by itself (Zoom, Teams, Webex, FaceTime, a Slack
   huddle or a browser tab with Meet, Zoom or Teams; when none is found, Pacenote asks). The tips window's recording
-  menu can switch to another window or screen without stopping. Pacenote's own windows (tips, brief) are never in the
+  menu can switch to another window (Record another window or screen) or, with Choose from a list, to a screen, without stopping. Pacenote's own windows (tips, brief) are never in the
   recording, on a whole screen too, and its own sounds never in the track.
 - **Sound.** The call's system audio and your microphone (Settings: Your microphone in the recording) mixed into one
   AAC track, so every player and Google Drive play both. The microphone is the call's: the one chosen in Start call;
@@ -3316,11 +3345,13 @@ In the hour before a prepared call, when a call of the same project took place a
 are written (an internal sync), Pacenote lays it into the sheet: changed facts are marked as changed (with the old
 value), the team's decisions go in (for example "raise the incident only if asked"), and a decided length or time
 budget replaces the calendar slot for the timer. A rehearsal is a role play: its notes are never read, only its
-coach's lessons, and a phrase the coach asked to drop leaves the sheet. The header says "Updated at hh:mm from
+coach's lessons, and they change only the speech (My focus, Best outcome, Red lines), never the facts or the
+planned length; a phrase the coach asked to drop leaves the speech. The header says "Updated at hh:mm from
 <call>", and Versions keeps the sheet as it was. The update reuses the sheet (the sources are not read again), runs on
 Sonnet for Claude and costs under 0.10 USD; the cost is written in the sheet's sources report and the spend log. It
 runs by itself, once per new call, and your own edits stay. If the AI's answer comes back cut off or unreadable, the
-sheet is left as it was, without the "Updated at" line, and the update is tried again; after two such answers for the
+sheet is left as it was, without the "Updated at" line, and the update is tried again (the same when the AI fails or
+times out, its cost logged); after two such answers for the
 same calls it stops until you press Refresh. Only the lessons of a rehearsal of this call count, not of a rehearsal of
 another meeting of the project.
 
@@ -4337,7 +4368,7 @@ every run of a log starts with a header (date and time zone, app, Python and pac
 the date, files are appended and rotated by size. Help > Export diagnostics saves a zip of logs/ and state/ with the
 versions and the components (not your prompt additions or their log); the home folder is written as ~ and anything
 that looks like a key is cut.
-Help > Copy diagnostics (also in the menu bar panel) puts a short redacted text on the clipboard instead: app version, macOS, Mac model, the minimum macOS of the audio helpers, the permissions, what the Mac calendars (EventKit) report as an access status with the number of sources and calendars (never their names), and the last lines of logs/recorder.log and logs/app.log. It holds no keys, no transcript lines and no call or meeting titles: recorder.log lines are kept only when they are a run header, a helper failure or an exit, and the call id in a header is replaced.
+Copy diagnostics is one click away in Settings > About and Settings > Components, next to Retry on every failed component, on the System check screen, in Help and in the menu bar panel; after a click it says what was copied and that it can be pasted into the bug report. It puts a short redacted text on the clipboard instead: app version, macOS, Mac model, the minimum macOS of the audio helpers, the permissions, what the Mac calendars (EventKit) report as an access status with the number of sources and calendars (never their names), and the last lines of logs/recorder.log and logs/app.log. It holds no keys, no transcript lines and no call or meeting titles: recorder.log lines are kept only when they are a run header, a helper failure or an exit, and the call id in a header is replaced.
 Since PB-99 app.log also notes a moment the app could not answer a click for more than about 350 ms (often from 250 ms), as
 `stall: main thread busy 412 ms (screen home)` (the screen's name only, never a call title).
 Since PB-145 stage 2 the notes after a call add one line saying which AI wrote them, as
@@ -5010,7 +5041,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    does not answer within 4 s counts as failed too (macOS may hold a downloaded helper until you
    approve it): the call does not start, and the message says to open System Settings > Privacy &
    Security > Open Anyway.
-   Since 0.32.0 the message names the cause and what to do for it: a helper built for a newer macOS (update macOS or install the build for your macOS; Setup again cannot help), a signature macOS refused (reinstall a fresh copy), a permission, or an unknown cause, each with Help > Copy diagnostics. The first onboarding screen runs the same check (macOS 14.4 or newer, Apple Silicon, the minimum macOS of the bundled helper, read from the file without starting it) before any component installs.
+   Since 0.32.0 the message names the cause and what to do for it: a helper built for a newer macOS (update macOS or install the build for your macOS; Setup again cannot help), a signature macOS refused (reinstall a fresh copy), a permission, or an unknown cause, each with Copy diagnostics: a button right under the message on Home, in the call form, on the call's page, in the Meeting Sheet and in the menu bar notice (it is also in Settings > About). The first onboarding screen runs the same check (macOS 14.4 or newer, Apple Silicon, the minimum macOS of the bundled helper, read from the file without starting it) before any component installs.
 17. **Preparation by hand (0.5.4).** Start call shows "Preparation": the newest Cowork prep made
    for this call title (the file name or the title in the brief heading). "Use preparation" lists
    every prep of the project's live folder from the last 14 days, so a prep saved under another name
@@ -5176,7 +5207,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    language, even when that is English, and then marked. On a one-language call the language is forced with no
    detection, so a foreign phrase is written as that language heard it and carries no `translated_from` marker. Whisper's stop-phrases on silence ("Thank you for watching",
    "Дякую за перегляд!") are dropped when the line is short and its speech is near-silent (`silence_stop_phrases` in
-   `rules/asr_filters.yaml`, which also lists "Thank you", "Bye", "Дякую"); the same words in a normal voice ("Thanks", "Bye", "Так") are kept. A marked line that is still Russian or in a wrong script, or any line of a Latin-script language outside the set, is translated in the background: the line is written at once, then a local model (Ollama, when it runs and has the model) or, if none (or if its answer is still Russian or in a wrong script), the AI route you set in Settings > AI translates the text (text only, never audio; the usual route switch and cost display apply; it follows the tips route with the same chain and exclusions as live tips, so it never uses an AI that live tips do not, and runs only when the call may use the AI). The app grants this per launch (`LT_TRANSLATE_ROUTE=1` in the recorder's environment); without it the command is ignored and no key is passed to the recorder, so only the local model translates. The app writes the command for it (`translate_cmd`, `translate_dir`) into the app's own `config.json` and the route settings and key into the recorder's environment; a call request (`control/start.json`) cannot set them. The translation replaces the line at once in the tips window's transcript and for the tips engine (a row with `"event": "translated"` and the line's `seq` in `.timing.jsonl`, which also keeps the original and the `translated_from` marker), and in the saved transcript when the call ends. The live recorder never waits for it (a queue and a worker, a 15 s limit per request); with no route, a failed or slow request, the marked line stays as written, and the log names the route and the reason (never the text). A Latin-script language outside the set is always sent, also French speech that Whisper wrote in English: the model answers SAME when the line is already in the target language, and an answer that only repeats the text is not used. The local model is asked directly, never through a proxy. When the call ends and the saved transcript is replaced with the translated one, the tips window and the tips engine read the new file anew (by its identity, shorter or longer): no row is shown twice or skipped, and each row keeps its own id and speaker (the rows already read are matched by their place in the file, also when the engine joined mid-call). Belarusian or Bulgarian heard on a call is marked and translated as well, into the call's main language, Ukrainian or English, also when Whisper wrote it in Cyrillic on an English call (the model answers SAME when it was Ukrainian after all); Ukrainian heard as Russian stays unmarked. An answer that is still in another language of the same script (French instead of English), or only keeps part of the original ("Bonne soirée" for "Passez une bonne soirée"), is not used: the next route is asked, else the line stays marked.
+   `rules/asr_filters.yaml`, which also lists "Thank you", "Bye", "Дякую"); the same words in a normal voice ("Thanks", "Bye", "Так") are kept. Closing phrases ("Дякую за увагу!", "До зустрічі", six languages) are a family (`silence_stop_families`): on a short quiet line they are also dropped when Whisper says no speech, or is unsure and speech is a small share of the line, and counted (`stop_phrases_dropped`); in a normal voice they stay. A marked line that is still Russian or in a wrong script, or any line of a Latin-script language outside the set, is translated in the background: the line is written at once, then a local model (Ollama, when it runs and has the model) or, if none (or if its answer is still Russian or in a wrong script), the AI route you set in Settings > AI translates the text (text only, never audio; the usual route switch and cost display apply; it follows the tips route with the same chain and exclusions as live tips, so it never uses an AI that live tips do not, and runs only when the call may use the AI). The app grants this per launch (`LT_TRANSLATE_ROUTE=1` in the recorder's environment); without it the command is ignored and no key is passed to the recorder, so only the local model translates. The app writes the command for it (`translate_cmd`, `translate_dir`) into the app's own `config.json` and the route settings and key into the recorder's environment; a call request (`control/start.json`) cannot set them. The translation replaces the line at once in the tips window's transcript and for the tips engine (a row with `"event": "translated"` and the line's `seq` in `.timing.jsonl`, which also keeps the original and the `translated_from` marker), and in the saved transcript when the call ends. The live recorder never waits for it (a queue and a worker, a 15 s limit per request); with no route, a failed or slow request, the marked line stays as written, and the log names the route and the reason (never the text). A Latin-script language outside the set is always sent, also French speech that Whisper wrote in English: the model answers SAME when the line is already in the target language, and an answer that only repeats the text is not used. The local model is asked directly, never through a proxy. When the call ends and the saved transcript is replaced with the translated one, the tips window and the tips engine read the new file anew (by its identity, shorter or longer): no row is shown twice or skipped, and each row keeps its own id and speaker (the rows already read are matched by their place in the file, also when the engine joined mid-call). Belarusian or Bulgarian heard on a call is marked and translated as well, into the call's main language, Ukrainian or English, also when Whisper wrote it in Cyrillic on an English call (the model answers SAME when it was Ukrainian after all); Ukrainian heard as Russian stays unmarked. An answer that is still in another language of the same script (French instead of English), or only keeps part of the original ("Bonne soirée" for "Passez une bonne soirée"), is not used: the next route is asked, else the line stays marked.
 53. **Planned at 0.5.8, built since.** Calendars (0.6.6, section 14.1c), the offer to start tips when a call
    app takes the microphone (0.8, section 14.1d) and call notes in the project folder after every call, also
    without Notion (0.8.5, section 14.2). Pacenote never starts recording by itself.
@@ -5483,4 +5514,4 @@ first gist and final write are engine events, not proof of a screen paint.
 
 During a call, a narrow vertical strip stays above other windows. On top is the Pacenote mark: its dot is green while Pacenote transcribes, orange when the transcription is paused and red while the call is recorded; hover it to see the call's name. Below are Home, Tips, pause/resume transcription, microphone off/on, Record and End call. Record is one button with a menu: record the sound and screen or the sound only; while recording, pause or resume, record another window or screen, stop only the recording (the call goes on) or end the call and save. The running time is shown only in the tips window, not in the strip or the menu bar. Drag the strip by the small grip bar at its top to move it to any place on any display; its position is remembered and buttons never start a drag. Disable it in Settings > General > Show floating call controls, or right-click the mark. During a call the menu bar shows only the icon: the P stays as it is and only its small dot turns red. macOS controls menu bar order; hold Command and drag the icon to the right to keep it within reach.
 
-Before you start listening, the tips window has a Record this call card: Off, Sound, or Sound and screen. For the screen it shows exactly what will be recorded (a small picture, the app, the window and its size); Change opens What to record. The recording then starts together with Start listening. In What to record, pick a window or a screen on the left; the right side shows a live picture of it with its size, and Show on screen draws a blue frame with the name around the real window for a moment, so two similar windows (two Chrome tabs) are easy to tell apart. The frame is never recorded.
+Before you start listening, the tips window has a Record this call card: Off, Sound, or Sound and screen. For the screen it shows exactly what will be recorded (a small picture, the app, the window and its size); Change opens the system window picker (point at the window and click; with a whole screen as the source, with VoiceOver, or with Option held, the What to record list opens instead). The recording then starts together with Start listening. In What to record, pick a window or a screen on the left; the right side shows a live picture of it with its size, and Show on screen draws a blue frame with the name around the real window for a moment, so two similar windows (two Chrome tabs) are easy to tell apart. The frame is never recorded.

@@ -38,7 +38,8 @@ enum Diagnostics {
 
     /// PB-205: Copy diagnostics. One short redacted text on the clipboard (versions, macOS, Mac, helpers' minimum macOS,
     /// permissions, what EventKit sees, the tails of recorder.log and app.log); never keys, transcripts or call titles.
-    static func copyText() {
+    /// PB-243: `done` runs after the text is on the clipboard, so a button can show its own confirmation.
+    static func copyText(done: (() -> Void)? = nil) {
         AppLog.app("diagnostics: copy")
         let cal = CalendarService.shared
         var d = SystemCheck.Diagnostics()
@@ -71,6 +72,7 @@ enum Diagnostics {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(out, forType: .string)
             NoticeCenter.shared.post(L("diag.copied"), level: .info)
+            done?()
         }
     }
 

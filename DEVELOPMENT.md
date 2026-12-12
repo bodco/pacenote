@@ -175,7 +175,7 @@ window, even at low opacity.
 - **Do I need Cowork open during the call?** No. Pacenote calls the Claude API itself with your key from Keychain. Cowork is only needed for the prep and for the wrap-up you ask for later.
 - **Can I change the microphone during the call?** Yes, in the tips window (Mic menu). "System default" follows macOS; choosing a device keeps it even if macOS switches.
 - **What is Local AI?** A small model on this Mac (built-in bge-m3, or your Ollama) that matches facts and cards by meaning and powers HELP NOW and project search. Settings > AI explains the engines and how to add another one.
-- **Which "❓" cards are shown?** Only for a line that names you and asks something, a line with a work word (estimate, deadline, status, price, release…), or a question about time or amount ("when…?", "how much…?"). Rule: `rules/triggers.yaml` > `question_card`.
+- **Which "❓" cards are shown?** Only for a line that really asks (a "?" or a question word first; never a greeting, small talk, an exclamation or a cut sentence, PB-248) and that names you, has a work word (estimate, deadline, status, price, release…), or a question about time or amount ("when…?", "how much…?"). Rule: `rules/triggers.yaml` > `question_card`.
 - **What does it cost?** Usually $0.10 to $1.20 per hour of a call; the menu shows this call and this month against the limits from Settings.
 - **Does it write to Notion?** Yes, if Settings > General > "Write the call summary to Notion" is on and the Notion token in Keys can see the project's Meetings DB. After the call it appends a "Live Tips" section (wrap-up and the transcript file) to this meeting's page, found by `Date` within 20 min of the start, or creates the page. Menu bar > "Send last call to Notion" does it later. Details: docs, section 14.2.
 - **Can the app and the Cowork skill record the same call?** Yes. The app writes only `<call>.app.*` files with its own recorder, so nothing is shared; expect about twice the CPU. `livetips_m0.report` and `livetips_m0.judge` compare the two afterwards (docs, section 14.3). `livetips_m0.judge` (rubric v1, app and skill) is now a developer command only; the app runs the selective judge v2 `livetips_m0.quality_judge` (PB-92, `rules/quality.yaml`, tests `spikes/m0/tests/test_quality_judge_pb92.py` and CoreChecks `qualityJudgePB92`). How far its scores can be trusted is measured with `livetips_m0.judge_calibration` (PB-95: golden set, agreement per judge model, `research/pacenote-judge-calibration-2026-12-04.md`); a change to the judge's prompt, rubric or request code needs a `rubric.version` bump and a new row in `rules/quality.yaml > calibration.fingerprints`, or `test_judge_calibration_pb95.py` fails.
@@ -604,6 +604,7 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
 
 ```bash
 python3 tools/release/artifact_gate.py ~/Library/Caches/livetips-build/LiveTips.app [variant]   # pacenote by default
+python3 tools/release/artifact_gate.py --dmg <Pacenote.dmg> [--app-name Pacenote.app] [--no-readme]   # PB-244, the image
 ```
 
 Notarization decides how `helpers-quarantine` runs. On the Mac, the quarantined helpers of an ad-hoc signed test app
@@ -651,6 +652,28 @@ a helper that prints no usage. Tests with a fake `sh` (they run anywhere) cover 
 path, a missing or timed out `spctl` and a helper that times out. `test_no_required_entry_is_stale_against_bundle_sh` fails when
 `bundle.sh` stops copying a required name. The release gate will run the command above once on the integration build,
 once the owner session wires it into `private/team/gate.py`.
+
+### The disk image (PB-244)
+
+`tools/make_dmg.py --app <Pacenote.app> --volname "Pacenote <version>" --out <file>.dmg --readme "app/buildtools/dmg/Read
+me first.txt" --version <version>` makes the image every build line ships: the app, an `Applications` link, "Read me
+first.txt", `.background/background.tiff` (the 1x and 2x pictures of `tools/dmg/` joined by `tiffutil`) and a
+`.DS_Store` that fixes the window (640 x 468, no toolbar or sidebar; everything sits in the top 440 pt because Finder's
+bounds may count the title bar), Pacenote on the left and Applications on the right. The `.DS_Store` is written by the script (`tools/dmg/vendor/`: `ds_store` and `mac_alias`, MIT, with their
+licenses; the same pair dmgbuild uses) on a writable copy and the copy is converted to UDZO, so no Finder AppleScript or
+GUI session is needed and it runs over SSH. The layout numbers live in `make_dmg.py` only; `tools/dmg/make_background.py`
+redraws the pictures from them (standard library only). `tools/check_dmg.py <dmg or mounted folder>` is the release gate
+check (format UDZO, `.DS_Store`, `.background`, the link to /Applications, one app with the right name, the first step of
+"Read me first", the layout in the `.DS_Store`, the background set; `--app-name` and `--no-readme` for the own build
+line). `python3 tools/release/artifact_gate.py --dmg <Pacenote.dmg> [--app-name ...] [--no-readme]` is the artifact
+gate step for the image: it gives a copy the quarantine attribute (as a download has), checks the format is UDZO,
+mounts it with hdiutil the way Finder does (no `-readonly`, no `-mountpoint`, so it lands under `/Volumes` and a
+writable image shows up as a writable volume), checks that the app there is what `AppLocation.classify` calls a disk
+image (PB-206's Move to Applications offer: a path under `/Volumes/` on a read-only volume), then runs the
+`check_dmg` checks on the mounted folder. It launches nothing; the offer on screen is checked by a person on the Mac.
+The build scripts in `private/` and the release gate call these tools once the owner session wires them. Tests: `tools/tests/test_pb244_dmg_layout.py`; the
+last test builds and checks a real image and runs on a Mac only (`mac_build.py --steps tools`). How Finder draws the
+window is not observable from a script: look at it once on a Mac after a layout change.
 
 ## Updates (0.16.0, Sparkle 2)
 

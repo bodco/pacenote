@@ -6,12 +6,23 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **The Meeting Sheet catches up with the day before the call.** In the hour before a prepared call, a call of the same
-  project held after the sheet was built (an internal sync, a rehearsal's coach lessons) is laid into the sheet: changed
+  project held after the sheet was built (an internal sync, a rehearsal's coach lessons, which change only the speech) is laid into the sheet: changed
   facts are marked, the team's decisions and the planned length are applied, and the header says "Updated at hh:mm from
   <call>"; it reuses the sheet and costs a few cents. A stand-up's My update starts from yesterday's calls with the
   overdue Tracker items on one line, a sheet no longer says files could not be read when they were readable, and a key
   document (SOW, annex, change log) that was not opened keeps the sheet at Almost (PB-249).
+- **Copy diagnostics is easy to find.** It is now in Settings > About and Settings > Components, next to Retry on every failed component, next to Fix on the cards that say a call cannot start, and under the audio helper error when a call does not start (the helper messages now point to Settings > About instead of the Help menu); after a click it says what was copied and that it can be pasted into the bug report (PB-243).
+- **The disk image shows how to install.** Opening the DMG shows a window with Pacenote on the left, Applications on the right, an arrow and "Drag Pacenote to Applications" (Ukrainian under it), instead of a plain folder. It is made by `tools/make_dmg.py` without Finder and checked by `tools/check_dmg.py` (PB-244).
+- **"Can't hear the other side" now also covers a call that was never heard, and standby keeps 30 s.** Call audio that is pure digital silence for 45 s while the sound output is in use is now reported in `status.json` (`call_audio`) and the log, in standby too, and after the start it shows "Can't hear the other side" even if the call was never heard at all. Standby also now keeps all 30 s of speech it counts toward the automatic start (it kept 20 s), and `transcriber.log` records when each side's first audio, first sound, first speech and first line arrived, to find out why a tester saw the other side's lines only after speaking (PB-245, cause still open).
+- **Closing phrases invented on silence or noise ("Дякую за увагу!", "Thank you for watching", "До зустрічі") no longer land in the transcript.** They are matched as a phrase family in six languages and dropped when the line is short and quiet and Whisper says no speech or is unsure about a line with little speech; said in a normal voice they stay, and the recorder counts the dropped ones per call (PB-246).
 - **A recorded rehearsal no longer pollutes the project's memory.** A call titled "Rehearsal ..." (or "... rehearsal") adds nothing to the commitments and decision registers, project memory, What changed, the live project search or the next preparation's sources; the coach's debrief is kept as lessons that the next preparation of the rehearsed call applies, and a phrase the coach asked to drop is removed from the speech. Older rehearsal records are listed by `livetips_m0.rehearsal_cleanup` and removed only with `--apply --owner-ok`; until then the tips' open items, the Tracker and a series' open commitments already skip them (PB-247).
+- **Fewer and fresher live cards.** One card per topic for 10 minutes (a card on the same point takes the earlier
+  one's place), no tip once the talk moved on (an open question to you shows late for 2 minutes at most), risk cards only
+  for project money, deadline, scope, access or dependencies and never for everyday causes (none on dailies and
+  stand-ups), "❓" only on real questions, no project search card for small talk or with no answer, "the client"
+  instead of "Speaker 4" on cards (PB-248).
+
+- **One window is picked by pointing at it.** Choosing One window opens the macOS window picker: hover a window, click it, and exactly that window is recorded (not another window of the same app); Cancel changes nothing. The list stays for VoiceOver, Option on Change, Choose from a list in the recording menu, and when the system picker fails (PB-186).
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).

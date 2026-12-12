@@ -666,8 +666,8 @@ def tidy(blocks: List[dict], only: Optional[List[dict]] = None) -> int:
 _READ_FAIL = re.compile(
     r"\b(?:could\s*n[o']t|couldn't|can\s*n[o']t|cannot|can't|unable to|failed to)\s+(?:be\s+)?(?:read|opened|open|accessed|access)\b"
     r"|\baccess\s+(?:was\s+|is\s+)?(?:denied|forbidden|refused)|\bpermission denied"
-    r"|не\s+вдалося\s+(?:прочитати|відкрити|отримати\s+доступ)"
-    r"|доступ\w*\s+(?:заборонен|відхилен)|немає\s+доступу\s+до\s+(?:файл|документ|джерел)", re.I | re.U)
+    r"|не\s+вдал(?:ося|ось)\s+(?:прочитати|відкрити|отримати\s+доступ)"
+    r"|доступ\w*\s+(?:заборонен|відхилен)|відмовлено\s+в\s+доступі|немає\s+доступу\s+до\s+(?:файл|документ|джерел)", re.I | re.U)
 _FILES = re.compile(r"\b(?:files?|documents?|sources?|attachments?|sow|annex|spreadsheets?|pdfs?)\b"
                     r"|файл|документ|джерел|додат|таблиц", re.I | re.U)
 

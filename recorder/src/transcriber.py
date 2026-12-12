@@ -71,6 +71,12 @@ DEFAULTS = {
     "lang_foreign_min": 0.5,    # PB-30: a language outside the set is recognised from this detector probability
     "silence_max_s": 2.5,       # PB-30 (rules/asr_filters.yaml > silence_stop_phrases): only lines this short ...
     "silence_rms": 0.0035,      # ... whose speech frames are this quiet (well under the VAD floor) are dropped
+    # PB-246: the segmenter already drops anything under min_rms (0.003), so the band above is almost empty. A closing
+    # phrase (a family, see SILENCE_STOP_FAMILIES) on a line quieter than silence_family_rms is also dropped when
+    # Whisper says no speech (>= silence_nsp), or decoded it unsure while the speech is under silence_share of the line.
+    "silence_family_rms": 0.012,
+    "silence_nsp": 0.6,         # = the no_speech_threshold the decode already uses
+    "silence_share": 0.4,
     "translate": True,          # PB-30: a line Whisper wrote in another language is translated in the background
     "translate_timeout_s": 15.0,  # ... each request (local model, then the PM's AI route) has this deadline
     "translate_queue": 16,      # ... lines waiting for a translation; when behind the oldest stays marked
@@ -191,10 +197,11 @@ DICT_RULES: list = []         # 0.10.0: the PM's dictionary, "heard as" variants
 def clean_text(text: str, prompt_words: set[str]) -> str:
     """Remove Whisper artefacts. Returns "" when nothing real is left."""
     text = (text or "").strip()
-    if norm(text) not in SILENCE_STOP_PHRASES:     # PB-30: a listed stop-phrase is judged by loudness in asr_segment()
+    stop = stop_kind(text) is not None             # PB-30/PB-246: a stop-phrase is judged by loudness in asr_segment()
+    if not stop:
         parts = re.split(r"(?<=[.!?…])\s+", text)
         text = " ".join(p for p in parts if p and not any(rx.search(p) for rx in HALLUCINATION_PATTERNS)).strip()
-    if not text or norm(text) in HALLUCINATIONS:
+    if not text or (norm(text) in HALLUCINATIONS and not stop):
         return ""
     # Repetition loop ("Маша, Льоша, Маша, Льоша, ..." or "сьому сьому сьому"): collapse repeats;
     # if the repeats were most of the line, the whole line is noise.
@@ -355,19 +362,85 @@ SILENCE_STOP_PHRASES = {
 }
 
 
-def silence_stop(text: str, speech_s: float, rms: float, cfg: dict) -> bool:
+# PB-246: the closing and credit phrases Whisper writes on silence or noise, as families (matched on the whole line
+# after norm()), in uk, en, ru, de, es, it. Mirrored in rules/asr_filters.yaml > silence_stop_families (a test keeps
+# the two in step). A word list is never enough: Whisper varies the object ("за увагу", "за перегляд", "fürs Zuschauen").
+_THANKS = (r"(?:дякую|дякуємо|спасибо|благодарю|thank you|thanks|danke|vielen dank|gracias|muchas gracias|grazie|"
+           r"molte grazie|merci)")
+SILENCE_STOP_FAMILIES = (
+    # thanks for the attention / viewing / listening
+    r"(?:всім |всем |to everyone )?" + _THANKS + r"(?: \w+){0,2} (?:за|for|fürs|für|por|per|pour)(?: \w+){0,3} "
+    r"(?:увагу|уважність|перегляд\w*|слухання|просмотр\w*|внимание|watching|listening|attention|viewing|"
+    r"zuschauen|zuhören|aufmerksamkeit|atención|atencion|ver|visione|ascolto|l?attenzione|guardare|ascoltare)"
+    r"(?: \w+){0,3}",
+    # goodbyes and good wishes
+    r"(?:до зустрічі|до побачення|до наступного (?:разу|відео)|до скорої зустрічі|до нових зустрічей|"
+    r"всього найкращого|усього найкращого|всього доброго|усього доброго|гарного дня|на все добре|бувайте|"
+    r"до свидания|до встречи|до скорой встречи|всего доброго|всего хорошего|всего наилучшего|"
+    r"see you(?: (?:next time|soon|later|in the next (?:video|one)))?|goodbye|bye bye|"
+    r"have a (?:nice|good|great) day|all the best|auf wiedersehen|bis (?:bald|später|zum nächsten mal)|tschüss|"
+    r"alles gute|hasta (?:luego|pronto|la próxima)|adiós|adios|nos vemos(?: pronto)?|a la próxima|arrivederci|"
+    r"a presto|alla prossima|ciao a tutti|buona giornata)(?: a todos| allen| a tutti| всім| всем)?",
+    # "that is all for today"
+    r"(?:на цьому все|це все(?: на сьогодні)?|на этом вс[её]|это вс[её](?: на сегодня)?|thats all(?: for today)?|"
+    r"thats it for today|that is all(?: for today)?|das wars für heute|eso es todo|è tutto per oggi|questo è tutto)",
+)
+_STOP_FAMILY_RX = [re.compile(p) for p in SILENCE_STOP_FAMILIES]
+_SENTENCES = re.compile(r"(?<=[.!?…])\s+")
+STOP_DROPPED = {"me": 0, "them": 0}   # PB-246: stop-phrases dropped in this call, per channel (status.json, diagnostics)
+
+
+def stop_kind(text: str) -> str | None:
+    """"family" (a closing phrase of SILENCE_STOP_FAMILIES), "plain" (an exact SILENCE_STOP_PHRASES reply such as
+    "Thank you.") or None. A line counts only when every sentence of it is a stop-phrase."""
+    parts = [p for p in (norm(s) for s in _SENTENCES.split((text or "").strip())) if p]
+    if not parts:
+        return None
+    kinds = set()
+    for p in parts:
+        if any(rx.fullmatch(p) for rx in _STOP_FAMILY_RX):
+            kinds.add("family")
+        elif p in SILENCE_STOP_PHRASES:
+            kinds.add("plain")
+        else:
+            return None
+    return "family" if "family" in kinds else "plain"
+
+
+def silence_stop(text: str, speech_s: float, rms: float, cfg: dict, no_speech: float | None = None,
+                 low_conf: bool = False, share: float | None = None) -> bool:
     """PB-30 (D56 point 5): a Whisper stop-phrase ("Дякую за перегляд!") on a short line in near-silence is not speech.
-    `rms` is the loudness of the speech frames only. The same words in a normal voice are kept."""
-    return (norm(text) in SILENCE_STOP_PHRASES and speech_s <= float(cfg.get("silence_max_s", 2.5))
-            and rms < float(cfg.get("silence_rms", 0.0035)))
+    `rms` is the loudness of the speech frames only. The same words in a normal voice are kept.
+    PB-246: a closing phrase of a family is also dropped on a short line quieter than `silence_family_rms` when Whisper
+    says no speech (`no_speech` >= silence_nsp), or decoded it unsure (`low_conf`) while the speech is a small `share`
+    of the line. A missing signal (None) counts for nothing. Plain replies ("Thank you.") stay judged by loudness alone."""
+    kind = stop_kind(text)
+    if kind is None or speech_s > float(cfg.get("silence_max_s", 2.5)):
+        return False
+    if rms < float(cfg.get("silence_rms", 0.0035)):
+        return True
+    if kind != "family" or rms >= float(cfg.get("silence_family_rms", 0.012)):
+        return False
+    if no_speech is not None and no_speech >= float(cfg.get("silence_nsp", 0.6)):
+        return True
+    # a small share of speech or an unsure decode is not enough alone: a quick real "Goodbye." has a small share too
+    # (the segmenter pads every line by about 1 s), so the two must come together
+    return bool(low_conf) and share is not None and share < float(cfg.get("silence_share", 0.4))
 
 
-def drop_silence_stop(seg: "Segment", text: str, cfg: dict) -> bool:
-    """True when `text` decoded from `seg` is a stop-phrase hallucination on near-silence (logged at debug level)."""
+def drop_silence_stop(seg: "Segment", text: str, cfg: dict, no_speech: float | None = None,
+                      low_conf: bool = False) -> bool:
+    """True when `text` decoded from `seg` is a stop-phrase hallucination on near-silence or noise (logged at debug
+    level, counted per channel for the call)."""
     rms = seg.voiced_rms if seg.voiced_rms >= 0 else (
         float(np.sqrt(np.mean(np.square(seg.audio)))) if len(seg.audio) else 0.0)
-    if silence_stop(text, seg.speech_s, rms, cfg):
-        log(f"debug: dropped stop-phrase {text!r} ({seg.speech_s:.1f} s, rms {rms:.4f})")
+    share = seg.speech_s / seg.duration if seg.duration > 0 else None
+    if silence_stop(text, seg.speech_s, rms, cfg, no_speech, low_conf, share):
+        STOP_DROPPED[seg.channel] = STOP_DROPPED.get(seg.channel, 0) + 1
+        n = sum(STOP_DROPPED.values())
+        log(f"debug: dropped stop-phrase {text!r} ({seg.speech_s:.1f} s, rms {rms:.4f}, no_speech {no_speech})")
+        if n in (5, 20) or n % 50 == 0:
+            log(f"{n} stop-phrases dropped in this call so far ({STOP_DROPPED['me']} mic, {STOP_DROPPED['them']} system)")
         return True
     return False
 
@@ -377,10 +450,12 @@ class Decoded(tuple):
     (`low_conf`). It compares equal to the plain tuple."""
     low_conf = False
     credit = (None, 0.0)      # PB-72: (language, seconds) the line adds to the call's language totals once written
+    no_speech = None          # PB-246: Whisper's lowest no_speech_prob over the segments (None = unknown)
 
-    def __new__(cls, items, low_conf: bool = False):
+    def __new__(cls, items, low_conf: bool = False, no_speech: float | None = None):
         self = super().__new__(cls, items)
         self.low_conf = low_conf
+        self.no_speech = no_speech
         return self
 
 
@@ -412,10 +487,10 @@ def asr_segment(whisper, seg: "Segment", cfg: dict, lang_share: LangShare, last_
     text = clean_text(text, prompt_words)
     if not text or not norm(text):
         return None
-    if drop_silence_stop(seg, text, cfg):
-        return None                                 # "Дякую за перегляд!", "Bye." on near-silence
+    if drop_silence_stop(seg, text, cfg, getattr(dec, "no_speech", None), low_conf):
+        return None                                 # "Дякую за увагу!", "Bye." on near-silence or noise
     credit_lang = None if translated_from else (heard or (lang if auto else None))
-    res = Decoded((text, lang, translated_from), low_conf)
+    res = Decoded((text, lang, translated_from), low_conf, getattr(dec, "no_speech", None))
     res.credit = (credit_lang, lang_share.add(credit_lang, seg.speech_s))    # PB-72: counted when the line is written
     return res
 
@@ -627,6 +702,7 @@ class Segmenter:
         self.last_speech_at: float | None = None   # wall time of the last speech frame (mic_hold)
         self.last_nonzero: float | None = None     # wall time of the last chunk with a non-zero sample
         self.unmuted_at = 0.0         # wall time of the last unmute (digital silence counts from here)
+        self.firsts: dict[str, float] = {}         # PB-245: wall time of the first chunk / non-zero sample / speech frame
 
     def wall(self, sample_idx: int) -> float:
         return (self.t0 or now()) + sample_idx / SR
@@ -653,11 +729,20 @@ class Segmenter:
             self.pre = []
         self.paused = on
 
+    def first(self, what: str, t: float) -> None:
+        """PB-245: the first chunk, the first non-zero sample and the first speech frame of this channel are logged once
+        (no text), so a call that shows lines late can be told apart: audio never came, came as zeros, or came late."""
+        if what not in self.firsts:
+            self.firsts[what] = t
+            log(f"audio {self.channel}: first {what} at {hhmmss(t)}")
+
     def feed(self, chunk: np.ndarray) -> None:
         t = now()
         self.last_feed = t
+        self.first("chunk", t)
         if len(chunk) and np.any(chunk):
             self.last_nonzero = t
+            self.first("non-zero sample", t)
         if self.t0 is None:
             self.t0 = t - len(chunk) / SR
         else:
@@ -690,6 +775,7 @@ class Segmenter:
         fd = FRAME / SR
         if speech:
             self.last_speech_at = self.wall(self.samples)
+            self.first("speech frame", now())
         if not self.in_speech:
             self.pre.append(frame)
             max_pre = int(self.cfg["pre_roll"] / fd)
@@ -851,6 +937,7 @@ class Whisper:
         parts = []
         low_conf = False
         segs = res.get("segments", [])
+        nsp_min = min((x.get("no_speech_prob", 0) for x in segs), default=None)   # PB-246: carried to the stop-phrase gate
         if segs and min(x.get("no_speech_prob", 0) for x in segs) > self.max_no_speech:
             return "", lang, None   # Whisper itself is sure there is no speech
         for s in segs:
@@ -875,7 +962,7 @@ class Whisper:
         if russian:
             foreign = foreign or "ru"
         elif not (foreign or script_mismatch(text, lang)):
-            return text, lang, None
+            return Decoded((text, lang, None), low_conf, nsp_min)
         if russian or foreign not in ("ru", None):
             # the line is meant to be in the language it was decoded in (the main one), whatever script Whisper wrote:
             # French or Belarusian heard with English dominant can come out in Ukrainian letters; it is tagged and
@@ -884,7 +971,7 @@ class Whisper:
             lang = language if language in self.langs else main
         # a line still in a foreign script after the redo stays as Whisper wrote it and is marked (translated_from,
         # "und" when the language is unknown); the background translation then writes it in the tagged language
-        return Decoded((text, lang, foreign or "und"), low_conf)
+        return Decoded((text, lang, foreign or "und"), low_conf, nsp_min)
 
 
 class FakeWhisper:
@@ -955,6 +1042,7 @@ class Writer:
         self.held_me: list[Line] = []
         self.lines = 0
         self.last_line_at = None
+        self.first_line: dict[str, float] = {}      # PB-245: channel -> wall time of its first written line (logged once)
         self.replaced: list[tuple[str, int, str]] = []   # PB-30: (row as written, its occurrence among identical rows, row after translation), applied in close()
         self.written_rows: dict[str, int] = {}           # row text -> how many were appended
         self.closed = False
@@ -1072,6 +1160,10 @@ class Writer:
                 log(f"call languages: count failed ({e!r})")
         self.lines += 1
         self.last_line_at = now()
+        if line.channel not in self.first_line:
+            self.first_line[line.channel] = self.last_line_at
+            log(f"transcript {line.channel}: first line written at {hhmmss(self.last_line_at)} "
+                f"({self.last_line_at - line.t:.1f} s after it started)")
 
     def close(self, footer: str) -> None:
         with self.lock:
@@ -2885,13 +2977,70 @@ def presenting_quiet() -> bool:
     return MEETING.get("call_type") == "presentation"
 
 
+# PB-248 (owner 11.12, call review: 204 "❓" on greetings, exclamations and half sentences): the marker is for a
+# question only. Greetings and checks of the line are never one; the same list as spikes/m0/livetips_m0/tip_filter.py
+# > SMALL_TALK (tests/test_tip_filter_pb248.py keeps the two in step).
+QCARD_SMALL_TALK = re.compile(
+    r"\b(?:how are you|how(?:'s| is) it going|how are things|how was your (?:day|weekend|holiday)|what's up|"
+    r"can you (?:hear|see) me|do you hear me|are you there|is it (?:ok|okay) if i|good (?:morning|afternoon|evening)|"
+    r"hello|hi there|nice to (?:meet|see) you|how's the weather|did you have (?:lunch|a good)|"
+    r"як справи|як ти(?= *[?,.!]| *$| там)|як ви(?= *[?,.!]| *$| там)|як життя|як вихідні|ви мене чуєте|мене чути|"
+    r"чуєте мене|мене видно|ви тут|привіт|добрий день|доброго ранку|добрий вечір)\b", re.I)
+QCARD_QWORDS = set("""what why how when where which who whom whose is are was were do does did can could will would
+should have has any що чому як коли де куди який яка яке які хто чи скільки навіщо""".split())
+QCARD_FILLERS = set("""so and but okay ok well then also now right а і й ну так то ок гаразд добре""".split())
+# fix round 3: words that only fill a greeting ("How are you doing today, guys?"); the same list as tip_filter.SMALL_REST
+QCARD_SMALL_REST = set("""doing today there guys everyone everybody folks again both team still сьогодні там всі усі
+вам тобі нормально друзі колеги взагалі хлопці""".split())
+
+
+def only_small_talk(text: str) -> bool:
+    """fix round 3 (review: "Як справи з релізом?", "Hello, what's the status?" lost the marker): a greeting or a
+    check of the line with nothing else in the line. Left after the greeting: no word of 4+ letters other than a
+    question word, a filler, a greeting filler (QCARD_SMALL_REST) or a capitalised name. Same as
+    tip_filter.only_small_talk."""
+    t = str(text or "")
+    if not QCARD_SMALL_TALK.search(t):
+        return False
+    rest = re.findall(r"[\w'ʼ’]+", QCARD_SMALL_TALK.sub(" ", t))
+    skip = QCARD_QWORDS | QCARD_FILLERS | QCARD_SMALL_REST
+    return not [w for w in rest if len(w) >= 4 and w.lower() not in skip and not w[0].isupper()]
+
+
+def asked_question(text: str) -> bool:
+    """A line that asks: a "?", or a question word first (after filler words or a leading name with a comma: "So
+    Mike, what..."). Not an exclamation ("!" with no "?") and not a cut sentence ("...", fewer than 3 words), not
+    a greeting or small talk (QCARD_SMALL_TALK)."""
+    t = " ".join(str(text or "").split())
+    words = re.findall(r"[\w'ʼ’]+", t.lower())
+    if len(words) < (2 if "?" in t else 3):
+        return False
+    if only_small_talk(t):
+        return False
+    if QCARD_SMALL_TALK.search(t):      # a greeting with a real question after it still asks ("Hello Mike, what...?")
+        t = QCARD_SMALL_TALK.sub(" ", t).strip(" ,.")
+        words = re.findall(r"[\w'ʼ’]+", t.lower())
+    if "?" not in t and ("!" in t or t.endswith(("...", "…"))):
+        return False
+    if "?" in t:
+        return True
+    lead = re.match(r"^\s*[\w'ʼ’]+\s*,", t)
+    for i, w in enumerate(words[:4]):
+        if w in QCARD_QWORDS:
+            return True
+        if not (w in QCARD_FILLERS or (i == 0 and lead)):
+            return False
+    return False
+
+
 def question_item(text: str, t_hms: str, at_hms: str, names: list | None = None) -> dict | None:
     """The instant "❓" item for a `them` line that asks something work-related (the model tip replaces it).
-    Shown when: the line names the PM and asks (cue or "?"); or it has a work word (estimate, deadline,
-    status, price, release...); or it is a question ("?") about time or amount (when, how long, how much).
+    PB-248: the line must ask (asked_question: a "?" or a question word first; never a greeting, small talk, an
+    exclamation or a cut sentence). Then it is shown when: the line names the PM; or it has a work word (estimate,
+    deadline, status, price, release...); or it is a question ("?") about time or amount (when, how long, how much).
     A bare "?" (small talk, song lyrics) or a lone "when" without "?" gets no card."""
     text = text or ""
-    if len(re.findall(r"\w+", text)) < 2 or QCARD_MUSIC.search(text):
+    if len(re.findall(r"\w+", text)) < 2 or QCARD_MUSIC.search(text) or not asked_question(text):
         return None
     low = text.lower()
     named = any(n and re.search(r"(?<!\w)" + re.escape(n.lower()), low) for n in (names or []))
@@ -3637,6 +3786,17 @@ def tap_recovery(*, now_t: float, live: bool, zero_since: float, output_playing,
     if not live or done or now_t - zero_since < zero_s:
         return False
     return bool(output_playing() if callable(output_playing) else output_playing)
+
+
+def call_audio_state(*, now_t: float, zero_since: float, output_playing, zero_s: float = 45.0) -> str:
+    """PB-245 (rules/recording.yaml > tap_recovery > report): "zeros" when the call channel has given only exact zeros
+    for zero_s while the default output device is running, in standby too (a tap that is broken from the start never
+    showed: standby waited for a call side that could not be heard). "ok" otherwise. A running output is not proof of
+    sound (a call app holds it open in a silent wait), so this is a report, not a verdict. output_playing may be a
+    callable, asked only when the zeros are long enough."""
+    if now_t - zero_since < zero_s:
+        return "ok"
+    return "zeros" if (output_playing() if callable(output_playing) else output_playing) else "ok"
 
 
 def output_playing(timeout: float = 3.0) -> bool:
@@ -5502,6 +5662,28 @@ def standby_begin(cfg: dict, control: Path, since: float | None = None) -> dict:
     return {"on": bool(cfg.get("standby")), "heard": [], "buf": []}
 
 
+STANDBY_WINDOW_S = 30.0     # PB-245: speech inside this span counts toward the start, and is kept for it
+
+
+def standby_observe(standby: dict, seg: "Segment", t: float, auto_s: float = 5.0,
+                    window_s: float = STANDBY_WINDOW_S) -> bool:
+    """Standby (the app's default start): one closed segment arrived at time `t`. Every segment of the last `window_s`
+    is kept (the owner's too), so the call starts with all of it transcribed. The start is True when the other side's
+    speech in that span reaches `auto_s`; the owner's own voice never starts the call. PB-245: the buffer was 20 s while
+    the speech that counted was 30 s, so the first phrases of a slow opening were counted and then lost."""
+    cut = t - window_s
+    standby["buf"] = [x for x in standby["buf"] if x.t_end >= cut] + [seg]
+    if seg.channel != "them":
+        return False
+    standby["heard"] = [(a, d) for a, d in standby["heard"] if a >= cut] + [(seg.t_end, seg.speech_s)]
+    return sum(d for _, d in standby["heard"]) >= auto_s
+
+
+def standby_heard_s(standby: dict, t: float, window_s: float = STANDBY_WINDOW_S) -> float:
+    """Seconds of the other side's speech counted toward the standby start at time `t`."""
+    return sum(d for a, d in standby["heard"] if a >= t - window_s)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--from-control", action="store_true")
@@ -5705,6 +5887,7 @@ def main() -> int:
     segq: "queue.Queue[Segment]" = queue.Queue()
     stop_ev = threading.Event()
     flushed = threading.Event()
+    STOP_DROPPED.update(me=0, them=0)       # PB-246: the count is per call
     segs = {"me": Segmenter("me", cfg, segq), "them": Segmenter("them", cfg, segq)}
     writer = Writer(out, cfg, "" if resume is not None else header, them_speech=lambda: segs["them"].last_speech_at)
     caps = [Capture("mic", segs["me"], stop_ev, cfg["mic_device"]), Capture("system", segs["them"], stop_ev)]
@@ -5832,6 +6015,8 @@ def main() -> int:
                                        maxlen=int(cfg.get("translate_queue", 16)), log=log)
         tr_worker.start()
 
+    asr_empty = collections.Counter()
+
     def process(seg: Segment) -> None:
         job = None
         if (seg.channel == "them" and spk["worker"] is not None
@@ -5842,6 +6027,12 @@ def main() -> int:
         res = asr_segment(whisper, seg, cfg, lang_share, last_lang, pcell[0], pwords[0])
         t_asr1 = time.time()
         if res is None:
+            # PB-245: a segment that left no line is counted per channel (no text), so "the other side was heard but
+            # nothing was written" shows in the log; the first one and every 10th are logged
+            asr_empty[seg.channel] += 1
+            if asr_empty[seg.channel] % 10 == 1:
+                log(f"asr {seg.channel}: {asr_empty[seg.channel]} segment(s) so far left no line "
+                    f"(last {seg.speech_s:.1f} s of speech, {t_asr1 - t_asr0:.1f} s to decode)")
             return
         text, lang, translated_from = res
         low_conf = bool(getattr(res, "low_conf", False))
@@ -5943,23 +6134,26 @@ def main() -> int:
         if not standby["on"]:
             return
         standby["on"] = False
+        status.pop("standby_heard_s", None)
         status.update(state="recording", standby=False)
         writer.marker(L("дзвінок почався", "call started"))
-        log(f"standby -> recording: {why}")
-        # The speech that started the call (last 20 s) is transcribed, not lost.
+        nb = collections.Counter(sg.channel for sg in standby["buf"])
+        log(f"standby -> recording: {why}; transcribing {nb.get('them', 0)} call and {nb.get('me', 0)} mic segments "
+            f"heard before the start, {standby_heard_s(standby, now()):.1f} s of the call's speech counted")
+        # The speech that started the call (last 30 s) is transcribed, not lost.
         for sg in standby["buf"]:
             segq.put(sg)
         standby["buf"] = []
         put_status()
 
     def standby_seg(seg: Segment) -> None:
-        cut = now() - 20
-        standby["buf"] = [x for x in standby["buf"] if x.t_end >= cut] + [seg]
-        if seg.channel != "them":
-            return                      # the PM's own voice (talking in the room) never starts the call
-        t = now()
-        standby["heard"] = [(a, d) for a, d in standby["heard"] if t - a < 30] + [(t, seg.speech_s)]
-        if sum(d for _, d in standby["heard"]) >= float(cfg.get("standby_auto_s", 5)):
+        auto_s = float(cfg.get("standby_auto_s", 5))
+        start = standby_observe(standby, seg, now(), auto_s)     # the PM's own voice (talking in the room) never starts it
+        if seg.channel == "them":
+            heard = standby_heard_s(standby, now())
+            status["standby_heard_s"] = round(heard, 1)
+            log(f"standby: the call side spoke {seg.speech_s:.1f} s, {heard:.1f} of {auto_s:g} s heard so far")
+        if start:
             go_live("the other side is speaking")
 
     def worker() -> None:
@@ -6272,7 +6466,7 @@ def main() -> int:
 
     last_status = 0.0
     heard_at = {"me": now(), "them": now()}     # 0.8.5 (rules/recording.yaml): when each side last had sound
-    tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0}    # 0.8.7: tap_recovery, once per call
+    tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0, "reported_at": 0.0}    # 0.8.7: tap_recovery, once per call
     while not stop_ev.is_set():
         time.sleep(0.5)
         writer.tick()
@@ -6336,6 +6530,12 @@ def main() -> int:
         # 0.8.7 (rules/recording.yaml > tap_recovery): the call side gets only zeros while the speakers play
         # (Zoom in Chrome after a break): rebuild the tap once; the output device is never touched.
         sys_cap = caps[1]
+        out_q: dict = {}        # PB-245: one --output-running query per pass, shared by the rebuild and the report
+
+        def out_running() -> bool:
+            if "v" not in out_q:
+                out_q["v"] = output_playing()
+            return out_q["v"]
         if not tap_fix["done"] and now() - tap_fix["checked"] >= 10:
             live = not standby["on"] and sys_cap.proc is not None and sys_cap.proc.poll() is None
             zero_since = max(segs["them"].last_nonzero or 0.0, sys_cap.started_at or now(), tap_fix["live_since"] or now())
@@ -6343,11 +6543,27 @@ def main() -> int:
                 tap_fix["live_since"] = 0.0
             elif not tap_fix["live_since"]:
                 tap_fix["live_since"] = now()
-            elif tap_recovery(now_t=now(), live=live, zero_since=zero_since, output_playing=output_playing,
+            elif tap_recovery(now_t=now(), live=live, zero_since=zero_since, output_playing=out_running,
                               done=tap_fix["done"], zero_s=float(cfg.get("tap_zero_s", 45))):
                 tap_fix["done"] = True
                 sys_cap.restart_stalled(now() - zero_since, "call audio all zeros while the output device plays: rebuilding the tap once")
             tap_fix["checked"] = now()
+        # PB-245: the same zeros are reported in standby too (report only, the rebuild stays live-only): status.json
+        # call_audio = "zeros" and call_zero_s, logged once per episode. "Output running" is not "sound playing" (a
+        # call app holds the output open in a silent wait), so the window shows it only under the recording rules.
+        if now() - tap_fix["reported_at"] >= 10:
+            tap_fix["reported_at"] = now()
+            alive = sys_cap.proc is not None and sys_cap.proc.poll() is None
+            z_since = max(segs["them"].last_nonzero or 0.0, sys_cap.started_at or now())
+            ca = call_audio_state(now_t=now(), zero_since=z_since, output_playing=out_running,
+                                  zero_s=float(cfg.get("tap_zero_s", 45))) if alive else "ok"
+            if ca != status.get("call_audio", "ok"):
+                log(f"call audio: only exact zeros for {now() - z_since:.0f} s while the output device is running "
+                    f"({'standby' if standby['on'] else 'recording'}): either nobody on the call has spoken yet or "
+                    "the system audio tap does not get the call (audio route)" if ca == "zeros"
+                    else "call audio: non-zero samples again")
+            status["call_audio"] = ca
+            status["call_zero_s"] = round(now() - z_since) if ca == "zeros" else 0
         muted = mute_file.exists()
         if muted != segs["me"].muted:
             # PB-104: the other side's talk counts from the mute; the warning cadence is per call
@@ -6388,6 +6604,7 @@ def main() -> int:
                           **audio_levels(segs, heard_at, now()),
                           listener_age_s=listener_age(),
                           noise_dropped={k: v.noise_dropped for k, v in segs.items()},
+                          stop_phrases_dropped=dict(STOP_DROPPED),
                           talk_me_pct=(round(100 * talk["me"] / (talk["me"] + talk["them"]))
                                        if talk["me"] + talk["them"] > 30 else None),
                           monologue_s=(round(talk["mono"]) if talk["last_ch"] == "me"

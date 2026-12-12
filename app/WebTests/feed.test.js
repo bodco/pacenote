@@ -414,6 +414,23 @@ test('recording problems: a system state after 30 s, cleared by itself (rules/re
   assert.strictEqual(get().sys, null);
 });
 
+test('PB-245: a call never heard (exact zeros while the output runs) still gets Can\'t hear while recording', () => {
+  const { f, get } = make();
+  // never heard, no zeros report: quiet as before (the call may not have started)
+  f.setStatus({ state: 'recording', system_audio: 'silent', call_audio: 'ok', mic_silent_s: 20, call_silent_s: 50 });
+  assert.strictEqual(get().sys, null);
+  // standby: never a strip, the zeros may be a call app holding the output open before anyone talks
+  f.setStatus({ state: 'standby', standby: true, system_audio: 'silent', call_audio: 'zeros', call_zero_s: 60, mic_silent_s: 60, call_silent_s: 60 });
+  assert.strictEqual(get().sys, null);
+  // recording, never heard, zeros reported: the owner's 15 s rule still holds
+  f.setStatus({ state: 'recording', system_audio: 'silent', call_audio: 'zeros', call_zero_s: 60, mic_silent_s: 2, call_silent_s: 60, mic_level: 0.3 });
+  assert.strictEqual(get().sys, null);
+  f.setStatus({ state: 'recording', system_audio: 'silent', call_audio: 'zeros', call_zero_s: 60, mic_silent_s: 16, call_silent_s: 60 });
+  assert.strictEqual(get().sys.kind, 'cantHear');
+  f.setStatus({ state: 'recording', system_audio: 'ok', call_audio: 'ok', mic_silent_s: 0, call_silent_s: 0, call_level: 0.1 });
+  assert.strictEqual(get().sys, null);
+});
+
 test('speakers: the voice library suggestions of a speaker_ask are kept for one-click naming', () => {
   const { f, get } = make();
   f.setSpeakers({ clusters: { S4: { name: null, seconds: 19 } }, roster: [{ name: 'Anton S.', side: 'team' }] });
