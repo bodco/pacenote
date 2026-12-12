@@ -1,0 +1,227 @@
+"""PB-256 (call review 11.12): the notes checked against the transcript. One Decisions and one Action items, clean
+commitments (no duplicates, no status lines, ISO dates, owners that are people of the call), the header written by
+code and the notes of an internal call in the owner's language. Synthetic call (Mike and Emily), no network."""
+import json
+from pathlib import Path
+
+from livetips_m0 import call_language as CL
+from livetips_m0 import call_layout as CLY
+from livetips_m0 import callnotes as CN
+from livetips_m0 import notes_check as NC
+
+TRANSCRIPT = """# Live transcript: Pilot sync
+
+- Project: orbit
+- Start: 2026-12-08 10:00:05
+- Languages: Me = en, allowed = en
+
+--- call started 10:00:40 ---
+[10:00:41] Me (en): Hi Mike, hi Emily, let us go through the pilot.
+[10:02:10] Mike (en): We agreed to start the pilot on the first of February with ten accounts.
+[10:05:30] Me (en): I will send the updated estimate tomorrow.
+[10:06:00] Speaker 2 (en): And we will review the contract by Friday on our side.
+[10:07:15] Emily (en): The payment fix is live since yesterday.
+[10:08:00] Mike (en): PayPal still has to confirm the business account.
+[11:25:10] Me (en): Thanks everyone, talk next week.
+"""
+
+SECTION = """## Meeting notes
+### TL;DR
+The pilot starts February 1.
+### Decisions
+- [10:02:00] **Mike**: start the pilot on February 1 with ten accounts
+- [10:03:00] **Emily**: move the pilot to March
+### Action items
+- [10:05:00] **Me**: send the updated estimate (due: tomorrow)
+- [10:05:40] **Me**: send the new estimate (due: tomorrow)
+- [10:06:00] **Speaker 2**: review the contract (due: Friday)
+- [10:07:15] **Emily**: the payment fix is live
+- [10:08:00] **PayPal**: confirm the business account
+### Topics
+#### Pilot [10:02:10]
+Outcome: starts February 1.
+- [10:02:10] Mike: ten accounts.
+### Decision register
+- {"n": 1, "area": "", "door": "", "context": "", "replaces": 0}
+- {"n": 2, "area": "", "door": "", "context": "", "replaces": 0}
+### Evidence
+- {"list": "decision", "n": 1, "t": "10:02:10", "quote": "start the pilot on the first of February with ten accounts"}
+- {"list": "decision", "n": 2, "t": "10:03:00", "quote": "we move the pilot to March"}
+- {"list": "action", "n": 1, "t": "10:05:30", "quote": "I will send the updated estimate tomorrow", "side": "us"}
+- {"list": "action", "n": 2, "t": "10:05:30", "quote": "I will send the updated estimate tomorrow", "side": "us"}
+- {"list": "action", "n": 3, "t": "10:06:00", "quote": "we will review the contract by Friday on our side", "side": "them"}
+- {"list": "action", "n": 4, "t": "10:07:15", "quote": "The payment fix is live since yesterday", "side": "them", "status": true}
+- {"list": "action", "n": 5, "t": "10:08:00", "quote": "PayPal still has to confirm the business account", "side": "them", "person": false}
+"""
+
+
+def _sec():
+    reg = CN.with_register(SECTION, [])
+    out, stats = NC.verify(reg, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    return CN._prune_register(out), stats
+
+
+def test_a_decision_the_transcript_does_not_hold_leaves_the_lists():
+    sec, stats = _sec()
+    m = CN.parse_meeting(sec)
+    assert [d["text"] for d in m["decisions"]] == ["**Mike**: start the pilot on February 1 with ten accounts"]
+    assert m["decisions"][0]["t"] == "10:02:10"                     # the time of the line the quote was said on
+    assert any("move the pilot to March" in u["text"] and "Not found in the transcript" in u["text"] for u in m["unclear"])
+    assert stats["not_found"] == 1
+    assert "### Evidence" not in sec
+    reg = CN.register_in(sec)                                       # its register line went with it
+    assert [r["decision"] for r in reg] == ["start the pilot on February 1 with ten accounts"]
+
+
+def test_action_items_are_clean_commitments():
+    sec, stats = _sec()
+    acts = [a["text"] for a in CN.parse_meeting(sec)["actions"]]
+    assert acts == ["**Me**: send the updated estimate (due: 2026-12-09)",       # tomorrow from the call day
+                    "**them**: review the contract (due: 2026-12-11)",           # Speaker 2 -> them, Friday -> its date
+                    "**them**: confirm the business account"]                    # a company is no owner
+    assert stats["duplicates"] == 1 and stats["status"] == 1 and stats["owners"] == 2
+    assert NC.counts(sec) == {"actions": 3, "decisions": 1, "duplicates": 0, "relative_dates": 0, "non_iso_dues": 0,
+                              "speaker_owners": 0, "decisions_sections": 1, "actions_sections": 1}
+
+
+def test_a_missing_evidence_line_keeps_the_item_and_numbers_keep_items_apart():
+    cut = SECTION.split('- {"list": "action", "n": 5')[0]          # the answer was cut before the last line
+    out, stats = NC.verify(cut, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    assert any("confirm the business account" in a["text"] for a in CN.parse_meeting(out)["actions"])
+    assert stats["unchecked"] == 1 and stats["not_found"] == 1
+    two = ("## Meeting notes\n### Decisions\n- [10:02:10] Item 5 stays in Phase 3\n- [10:02:10] Item 8 stays in Phase 3\n")
+    out, stats = NC.verify(two, TRANSCRIPT, None, "en", [], None)
+    assert len(CN.parse_meeting(out)["decisions"]) == 2 and stats["duplicates"] == 0
+
+
+def test_us_goes_on_the_pm_in_the_register(tmp_path):
+    from livetips_m0 import commitments as CM
+    notes = "## Meeting notes\n### Action items\n- [10:05:30] **us**: send the estimate\n- [10:06:00] **them**: review it\n"
+    CM.record_notes(tmp_path, call="2026-12-08-1000-pilot-sync.md", notes=notes, people={})
+    assert sorted(i["owner"] for i in CM.load(tmp_path)) == ["me", "them"]
+
+
+def test_the_live_item_of_a_speaker_label_takes_the_notes_name(tmp_path):
+    """The call window kept "Speaker 2: review the contract"; the notes say Mike. One item, owned by Mike."""
+    from livetips_m0 import commitments as CM
+    call = "2026-12-08-1000-pilot-sync.md"
+    CM.record_call(tmp_path, call=call, project="orbit", title="pilot sync", actions=[],
+                   theirs=[{"who": "Speaker 2", "what": "review the contract by Friday"}], people={})
+    notes = "## Meeting notes\n### Action items\n- [10:06:00] **Mike**: review the contract (due: 2026-12-11)\n"
+    CM.record_notes(tmp_path, call=call, notes=notes, people={})
+    items = CM.load(tmp_path)
+    assert [(i["owner"], i["due"]) for i in items] == [("Mike", "2026-12-11")]
+
+
+def test_without_evidence_nothing_is_dropped_but_owners_and_dates_are_fixed():
+    sec = SECTION.split("### Evidence")[0]
+    out, stats = NC.verify(sec, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    m = CN.parse_meeting(out)
+    assert len(m["decisions"]) == 2 and stats["not_found"] == 0
+    c = NC.counts(out)
+    assert c["relative_dates"] == 0 and c["speaker_owners"] == 0
+    assert any(a["text"].startswith("**them**: review the contract") for a in m["actions"])   # by the line's speaker
+
+
+def test_a_named_person_who_did_not_speak_keeps_the_task():
+    sec = ("## Meeting notes\n### Action items\n- [10:08:00] **Emily**: confirm the business account\n### Evidence\n"
+           '- {"list": "action", "n": 1, "t": "10:08:00", "quote": "PayPal still has to confirm the business account"}\n')
+    out, stats = NC.verify(sec, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    assert CN.parse_meeting(out)["actions"][0]["text"] == "**Emily**: confirm the business account" and stats["owners"] == 0
+
+
+def test_relative_dates():
+    d = NC.call_date("2026-12-08-1000-x.md")         # a Tuesday
+    assert NC.to_iso("tomorrow", d) == "2026-12-09" and NC.to_iso("завтра", d) == "2026-12-09"
+    assert NC.to_iso("Friday", d) == "2026-12-11" and NC.to_iso("у п'ятницю", d) == "2026-12-11"
+    assert NC.to_iso("Tuesday", d) == "2026-12-15"   # the same weekday is the next one
+    assert NC.to_iso("next week", d) == "2026-12-14" and NC.to_iso("Wednesday next week", d) == "2026-12-16"
+    assert NC.to_iso("end of the month", d) == "2026-12-31" and NC.to_iso("today", d) == "2026-12-08"
+    assert NC.to_iso("2026-12-20", d) == "2026-12-20" and NC.to_iso("after the estimate", d) == ""
+    assert NC.is_relative("next week") and NC.is_relative("до п'ятниці") and not NC.is_relative("2026-12-20")
+    assert not NC.is_relative("after the estimate") and not NC.is_relative("end of January")
+
+
+def test_one_decisions_and_one_action_items_in_the_file():
+    full = ("# Call notes: pilot\n\n## Summary\nx\n## Topics\n- t\n## Decisions\n- old\n## Action items\n- **Mike**: old\n"
+            "## Promises\n- p\n\nCoverage: numbers 1/1. Made 2026-12-08 11:30 by m.\n")
+    notes = NC.drop_full_lists(CN.put_meeting(full, SECTION.split("### Decision register")[0]))
+    assert notes.count("Decisions\n") == 1 and notes.count("Action items\n") == 1
+    assert "### Decisions" in notes and "## Promises\n- p" in notes and notes.rstrip().endswith("by m.")
+    assert NC.drop_full_lists(full) == full          # no Meeting notes: the full lists stay for the readers
+
+
+def test_header_by_code(tmp_path):
+    md = tmp_path / "2026-12-08-1000-pilot-sync.md"
+    head = NC.header(md, TRANSCRIPT, "pilot sync", "en")
+    assert head.splitlines() == ["# Call notes: pilot sync",
+                                 "**Date and time:** 2026-12-08, 10:00:40 - 11:25:10 (length 1 h 24 min)",
+                                 "**Participants:** Mike, Emily"]
+    sheet = {"participants": {"ours": [{"name": "You"}, {"name": "Emily"}], "theirs": [{"name": "Mike"}]}}
+    uk = NC.header(md, TRANSCRIPT, "pilot sync", "uk", sheet)
+    assert "**Учасники:** наші: Emily; їхні: Mike" in uk and "(тривалість 1 год 24 хв)" in uk
+    body = NC.with_header("# Call notes: x\nDate 2026-12-08, 1 hour 28 minutes, people.\n## Summary\nS\n", head)
+    assert body.startswith(head) and "1 hour 28 minutes" not in body and "## Summary\nS" in body
+
+
+def test_internal_call():
+    ev = {"event_id": "e1"}
+    assert NC.is_internal({"participants": {"ours": [{"name": "You"}], "theirs": []}, "meeting_ref": ev})
+    assert NC.is_internal({"audience": "team", "participants": {"theirs": [{"name": "Mike"}]}})
+    assert not NC.is_internal({"participants": {"ours": [], "theirs": [{"name": "Mike"}]}, "meeting_ref": ev})
+    assert not NC.is_internal({"participants": {"theirs": []}})        # no invite: not known
+    assert not NC.is_internal(None) and not NC.is_internal({})
+
+
+def _sheet(tmp_path, theirs):
+    p = CLY.place("2026-12-08-1000-pilot-sync.sheet.json", tmp_path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"schema": "pacenote.sheet/1", "blocks": [], "meeting_ref": {"event_id": "e1"},
+                             "participants": {"ours": [{"name": "You"}], "theirs": theirs}}), encoding="utf-8")
+
+
+def test_internal_notes_follow_the_owner_language(tmp_path):
+    md = tmp_path / "2026-12-08-1000-pilot-sync.md"
+    md.write_text(TRANSCRIPT, encoding="utf-8")
+    assert CN.notes_lang(md, TRANSCRIPT) == "en"                      # no sheet: PB-32, the call's language
+    _sheet(tmp_path, [{"name": "Mike"}])
+    assert CN.notes_lang(md, TRANSCRIPT) == "en"                      # a client call keeps PB-32
+    _sheet(tmp_path, [])
+    assert CN.notes_lang(md, TRANSCRIPT) == "uk"                      # internal: the owner's rule
+    sc = CL.read_sidecar(md)
+    assert sc["output_language"] == "uk" and sc["set_by"] == "internal"   # the rest of the call follows, nothing stale
+    CL.write_sidecar(md, output_language="en")                        # the PM's toggle wins
+    assert CN.notes_lang(md, TRANSCRIPT) == "en"
+    assert CN.notes_lang(md, TRANSCRIPT, "pl") == "pl"
+
+
+def test_meeting_prompt_asks_for_evidence_and_the_client_recap_only_when_internal(tmp_path):
+    md = tmp_path / "2026-12-08-1000-pilot-sync.md"
+    md.write_text(TRANSCRIPT, encoding="utf-8")
+    seen = []
+
+    def ask(system, user, max_tokens):
+        seen.append(system)
+        return SECTION + "### Client recap\nWe start the pilot on February 1.\n"
+    sec = CN.make_meeting(md, "# Call notes\n## Summary\nx\n", TRANSCRIPT, "en", ask)
+    assert "### Evidence" in seen[0] and "2026-12-09 Wednesday" in seen[0] and "### Client recap" not in seen[0]
+    assert "Speaker 2" in seen[0] and "{CAL}" not in seen[0] and "{INTERNAL}" not in seen[0]
+    assert "### Evidence" not in sec and "Speaker 2" not in sec.split("### Unclear")[0]
+    _sheet(tmp_path, [])
+    CN.make_meeting(md, "# Call notes\n## Summary\nx\n", TRANSCRIPT, "uk", ask)
+    assert "### Client recap" in seen[1] and "in English" in seen[1]
+    m = CN.parse_meeting(sec)
+    assert m["client_recap"] == ["We start the pilot on February 1."]
+
+
+def test_agreement_terms_follow_the_checked_action_items():
+    sec = SECTION + ('### Agreement terms\n- {"n": 1, "kind": "decision", "quote": "x"}\n- {"n": 3, "kind": "target", "quote": "y"}\n'
+                     '- {"n": 4, "kind": "decision", "quote": "z"}\n')
+    out, _ = NC.verify(sec, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    terms = [json.loads(l[2:]) for l in out.split("### Agreement terms\n")[1].splitlines() if l.startswith("- {")]
+    assert [(t["n"], t["kind"]) for t in terms] == [(1, "decision"), (2, "target")]   # item 4 (a status) went with it
+
+
+def test_merge_prompt_leaves_the_header_to_the_code():
+    assert "Date and time, length, participants" not in CN.MERGE_SYS and "written by the app" in CN.MERGE_SYS
+    assert chr(0x2014) not in CN.MEETING_SYS + CN.MERGE_SYS + CN.CLIENT_RECAP_SYS

@@ -101,6 +101,7 @@ TXT = {
            "next": "Наступний крок", "objection": "Заперечення", "topics": "Теми", "unclear": "Під питанням", "recap": "Що було",
            "stage": "Стадія", "stakeholder": "Стейкхолдер", "map": "План дій", "competitor": "Конкурент",
            "price": "Ціна", "over_limit": "Понад межу", "us": "ми", "them": "вони",
+           "client_recap": "Recap для клієнта (англійською)",
            # PB-113 (SX6): the score by the method
            "sx_score": "Оцінка за методом {method}", "sx_na": "н/з (пропущено)",
            "sx_plan": "План і факт: {share} (у плані {planned}: покрито {covered}, частково {partly}; поза планом {bonus})",
@@ -125,6 +126,7 @@ TXT = {
            "next": "Next step", "objection": "Objection", "topics": "Topics", "unclear": "Unclear", "recap": "What happened",
            "stage": "Stage", "stakeholder": "Stakeholder", "map": "Mutual plan", "competitor": "Competitor",
            "price": "Price", "over_limit": "Over the limit", "us": "us", "them": "them",
+           "client_recap": "Client recap",
            # PB-113 (SX6): the score by the method
            "sx_score": "Score by {method}", "sx_na": "N/A (skipped)",
            "sx_plan": "Plan vs fact: {share} (planned {planned}: covered {covered}, partly {partly}; outside the plan {bonus})",
@@ -312,6 +314,9 @@ def meeting_blocks(m: dict, md: Path, stats: dict, prep_used: bool, lang: str = 
     if m.get("unclear"):
         b.append(h(3, T["unclear"]))
         b += [bullet(it["text"]) for it in m["unclear"]]
+    if m.get("client_recap"):      # PB-256: an internal call's recap for the client, in English, its own block
+        b.append(h(3, T["client_recap"]))
+        b += [para(x) for x in m["client_recap"]]
     return b + extra_blocks(md, stats, prep_used, T, lang)
 
 

@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Call notes are checked against the transcript.** Each decision and action item is looked up by its quote and moved to Unclear when the transcript does not hold it; action items lose repeats and status lines, "tomorrow" or "Friday" become dates, "Speaker 2" or a company as owner becomes "us" or "them"; the notes have one Decisions and one Action items, their date, length and participants come from the transcript, and an internal call's notes are in Ukrainian with an optional English Client recap (PB-256).
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).

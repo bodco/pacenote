@@ -7,10 +7,36 @@ language: >-
 when: after every recorded call, whether or not Notion is set up (with the meeting page when it is), on the "After the call" way (model claude-sonnet-5-5,
   or the model on this Mac when that way is On this Mac); a call of the Transcript type too
 content: |
-  Header (date and time, length, participants with sides), Summary (5-8 lines), Topics (who said what by name,
+  Header (PB-256: written by code, livetips_m0.notes_check.header: the date, the start ("call started" mark, else the
+  first line) and end time and the length from the transcript, the participants by side from the Meeting Sheet, else
+  the named speakers), Summary (5-8 lines), Topics (who said what by name,
   numbers, dates, decisions, 1-3 short quotes in the original language), Questions (who asked whom, answered
   fully / partly / not, and what), Decisions, Action items (owner, what, by when), Promises (ours and theirs),
   Concerns and mood, Open after the call, Facts and numbers (every number, date, ticket key, address said).
+  PB-256: once the Meeting notes are written, the full notes' own Decisions and Action items are taken out
+  (notes_check.drop_full_lists): the file has one of each, those of the Meeting notes.
+check: |
+  PB-256 (call review 11.12): the Meeting notes request also writes ### Evidence, one JSON line per decision and action
+  item {"list", "n", "t", "quote", "side", "person", "status"}; the code (notes_check.verify) then, with no model:
+  looks each quote up in the transcript (case, punctuation and spaces aside, 80% of its words on 1-3 lines counts) and
+  moves an item it cannot find to ### Unclear ("Not found in the transcript"), never into the register; gives a found
+  item the time of its line; drops a repeated item (same owner, similar words and the same numbers) and an action
+  item marked status; writes a due said in words as YYYY-MM-DD from the call day (today, tomorrow, a weekday, next
+  week, the end of the week or month), else leaves a relative due out ("end of January" is no relative due); and
+  gives an owner that is no person ("Speaker 2", a channel name, empty, or marked person false) the side word
+  "us"/"them" (ми/вони) from the evidence, else from the speaker of its line. A name heard on the call stays. The
+  Decision register and the Agreement terms follow the checked lists. An item without its own evidence line (an older
+  or cut answer) is kept, not judged; owners and dates are still fixed. The Meeting notes list every action item (no
+  cap), since they are the call's only task list. notes.log gets one line of counts ("notes check: ..."), never text.
+  In the register (rules/commitments.yaml) "us" is on the PM, and a call window item owned by a speaker label takes
+  the name of the notes' similar task instead of becoming a second item.
+internal: |
+  PB-256 (owner decision): an internal call has no external attendee: the Meeting Sheet's audience is team, or its
+  invite (meeting_ref.event_id) lists nobody on their side. Its notes are in Ukrainian (notes_check.INTERNAL_LANGUAGE,
+  the owner's rule for internal notes) unless the PM chose a language for the call; when that differs from the PB-32
+  language it is kept as the call's choice (set_by internal, rules/output_language.yaml). Only on an internal call the
+  Meeting notes may add ### Client recap: 3-6 lines in English ready for the client, its own block on the Notion page.
+  Every other call keeps the PB-32 output language.
 names: the PM's name aliases and the project config's names and terms are given, so a garbled word is written as the
   real name with what was heard in brackets ("Sentry (heard \"Send Trends\")")
 lossless:

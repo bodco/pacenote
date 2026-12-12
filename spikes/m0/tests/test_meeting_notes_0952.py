@@ -123,4 +123,5 @@ def test_page_reads_the_meeting_notes_without_waiting(tmp_path):
 
 
 def test_prompt_keeps_it_short():
-    assert "at most 8 action items" in MEETING_SYS and "at most 5 open questions" in MEETING_SYS
+    # PB-256: the action items are the call's only task list now (the full notes' list goes), so no cap on them
+    assert "every action item said" in MEETING_SYS and "at most 5 open questions" in MEETING_SYS
