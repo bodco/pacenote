@@ -11,13 +11,17 @@
   YYYY-MM-DD from the call date, or left out) and owners that are no person ("Speaker 2", or a company the evidence
   marks so): those become "us" or "them". A name heard on the call stays.
 - drop_full_lists(): once the Meeting notes are written, the full notes lose their own ## Decisions and ## Action items,
-  so the notes file has one of each.
+  so the notes file has one of each (also when the check left a Meeting list empty: the unchecked full list never
+  stands in for it; only a Meeting notes answer without that heading keeps the full one). A relative day in an item's text ("send it tomorrow") becomes its due date too.
 Nothing here talks to the network or prints transcript text."""
 import datetime as _dt
 import json
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+from .agreement import WEEKDAYS as _WDAYS, _WD     # whole weekday words, never a prefix ("серед", "четвертий")
+from .commitments import SPEAKER_OWNER
 
 INTERNAL_LANGUAGE = "uk"          # owner rule: internal notes, analyses and handoffs in Ukrainian (rules/notes.yaml)
 EVIDENCE_HEAD = "### Evidence"
@@ -39,6 +43,7 @@ _LINE = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\]\s+([^:(\[]+?)(?:\s*\[S\d+\])?(?:\
 _STARTED = re.compile(r"^---\s*(?:call started|дзвінок почався)\s+(\d\d:\d\d:\d\d)\s*---", re.M | re.I)
 _START_HEAD = re.compile(r"^- (?:Start|Початок):\s*(\d{4}-\d\d-\d\d)", re.M)
 _TIME = re.compile(r"^\[(\d{1,2}:\d\d(?::\d\d)?)\]\s*")
+
 GENERIC = re.compile(r"^(?:speaker|спікер|мовець|говорець|participant|учасник|other|інший|співрозмовник|unknown|невідомо|s)"
                      r"\s*\d*$", re.I)
 PM_WORDS = {"я", "me", "pm", "ми", "us", "we", "вони", "them", "they", "наші", "ours", "theirs", "їхні"}
@@ -170,14 +175,23 @@ def with_header(notes: str, head: str) -> str:
     return head + "\n" + body.lstrip("\n")
 
 
+def drop_block(section: str, head: str) -> str:
+    """The section without one ### block (its heading and lines up to the next heading)."""
+    ls = section.split("\n")
+    at, end = _bounds(ls, head)
+    return section if at is None else "\n".join(ls[:at] + ls[end:])
+
+
 def drop_full_lists(notes: str) -> str:
     """The full notes' ## Decisions and ## Action items go once the Meeting notes hold theirs (### Decisions, ###
     Action items): one of each in the file. Without a Meeting notes section nothing changes."""
     from .callnotes import meeting_text
     sec = meeting_text(notes).split("\n")
-    has = {h for h in ("## decisions", "## action items") if _item_lines(sec, "#" + h)}   # only lists it really holds
-    if not has:
+    # fix round 2: both lists go once the Meeting notes have either list heading, even with every item checked out of
+    # it; an answer with neither (empty, cut, refused) keeps the full lists, so nothing is lost
+    if not any(_bounds(sec, h)[0] is not None for h in ("### decisions", "### action items")):
         return notes
+    has = {"## decisions", "## action items"}
     ls, out, skip = notes.split("\n"), [], False
     for l in ls:
         if l.startswith("## ") or l.startswith("Coverage: "):
@@ -193,7 +207,7 @@ def _norm(s: str) -> str:
 
 
 def _same_name(a: str, b: str) -> bool:
-    """The same person by the first name, spelling aside ("Anastasiia L." and "Anastasia Lemeshko")."""
+    """The same person by the first name, spelling aside ("Mike T." and "Mike Turner")."""
     x = [w for w in _norm(a).split() if len(w) > 1]
     y = [w for w in _norm(b).split() if len(w) > 1]
     return bool(x and y) and (x[0] == y[0] or (min(len(x[0]), len(y[0])) >= 5 and x[0][:5] == y[0][:5]))
@@ -254,14 +268,41 @@ def find_quote(quote: str, ls: List[dict], near: Optional[int] = None) -> Option
     return min(hits, key=lambda i: abs(ls[i]["s"] - near))
 
 
-WEEKDAYS = (("monday", "понеділ"), ("tuesday", "вівтор"), ("wednesday", "серед"), ("thursday", "четвер"),
-            ("friday", "п'ятниц", "п’ятниц", "пятниц"), ("saturday", "субот"), ("sunday", "неділ"))
+_WD_RX = re.compile(r"(?<!\w)" + _WD + r"(?!\w)", re.I)
+
+
+def _weekday(s: str) -> Optional[int]:
+    """The weekday a text names by a whole word form (agreement.WEEKDAYS), None when none."""
+    m = _WD_RX.search(s or "")
+    return _WDAYS.get(re.sub(r"['ʼ’]", "", m.group(0).lower())) if m else None
+
+
 # words that need the call day to be a date ("end of January" or "after the estimate" do not)
-RELATIVE = re.compile(r"\b(?:today|tonight|tomorrow|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+RELATIVE = re.compile(r"(?<!\w)(?:today|tonight|tomorrow|yesterday|" + _WD + "|"
                       r"(?:next|this|coming) (?:week|month)|end of (?:the |this |next )?(?:day|week|month)|eod|eow|"
-                      r"in \w+ (?:days?|weeks?)|сьогодні|завтра|післязавтра|понеділ\w*|вівтор\w*|серед\w*|четвер\w*|"
-                      r"п['’]?ятниц\w*|субот\w*|неділ\w*|наступн\w* (?:тижн\w*|тиждень|місяц\w*)|"
-                      r"(?:цього|цей) (?:тижн\w*|тиждень|місяц\w*)|кін\w* (?:дня|тижн\w*|місяц\w*)|через \w+ (?:дн\w*|тижн\w*))\b", re.I)
+                      r"in \w+ (?:days?|weeks?)|сьогодні|завтра|післязавтра|наступн\w* (?:тижн\w*|тиждень|місяц\w*)|"
+                      r"(?:цього|цей) (?:тижн\w*|тиждень|місяц\w*)|кін\w* (?:дня|тижн\w*|місяц\w*)|через \w+ (?:дн\w*|тижн\w*))(?!\w)", re.I)
+# fix round 2: a relative day inside an item's text, with its preposition. A bare weekday needs one ("by Friday", "до
+# п'ятниці"): "the Friday release notes" names no due, nor does "з понеділка" (a start). Only what to_iso can date.
+_PREP = r"(?:by|on|for|until|till|before|due|до|у|в|на|не пізніше)"
+_NUM = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "один": 1, "одну": 1, "два": 2, "дві": 2,
+        "три": 3, "чотири": 4, "пять": 5}
+_N = r"(?:\d{1,2}|a|an|one|two|three|four|five|один|одну|два|дві|три|чотири|п['’]?ять)"
+_WEEK_END = r"(?:до\s+)?кін(?:ця|ець)\s+(?:цього\s+|наступного\s+)?(?:дня|тижня|місяця)|end of (?:the |this |next )?(?:day|week|month)"
+TEXT_RELATIVE = re.compile(
+    r"(?:,\s*)?(?<!\w)(?:(?:" + _PREP + r")\s+)?(?:the\s+)?(?:" + _WEEK_END + r"|day after tomorrow|tomorrow|today|tonight|"
+    r"yesterday|eod|eow|(?:this|next) (?:week|month)|in " + _N + r" (?:days?|weeks?)|через " + _N + r" (?:дн\w*|тиж\w*)|"
+    r"через тиждень|післязавтра|завтра|сьогодні|в?чора|учора|(?:цього|наступного) (?:тижня|місяця)|"
+    r"на наступному тижні)(?!\w)(?!['’]s)"
+    r"|(?:,\s*)?(?<!\w)" + _PREP + r"\s+(?:the\s+)?(?:next\s+)?" + _WD + r"(?:\s+(?:next week|наступного тижня))?"
+    r"(?!\w)(?!['’]s)", re.I)
+# a relative day the check cannot date ("in a few days", "через кілька днів"), counted apart, never stripped
+_UNDATED = re.compile(r"(?<!\w)(?:in a few (?:days|weeks)|через кілька (?:днів|тижнів)|найближчим часом|soon)(?!\w)", re.I)
+
+
+def relative_in_text(text: str):
+    """The relative day an item's text names ("send it tomorrow", "до п'ятниці") as a match, None when none."""
+    return TEXT_RELATIVE.search(str(text or ""))
 
 
 def to_iso(due: str, day: Optional[_dt.date]) -> str:
@@ -279,22 +320,35 @@ def to_iso(due: str, day: Optional[_dt.date]) -> str:
         return ""
     if re.search(r"day after tomorrow|післязавтра", s):
         return (day + _dt.timedelta(2)).isoformat()
+    if re.search(r"\byesterday\b|(?<!\w)в?чора|(?<!\w)учора", s):          # fix round 2: a past day, written in place
+        return (day - _dt.timedelta(1)).isoformat()
+    n = re.search(r"(?:\bin|через)\s+(" + _N + r")\s+(day|week|дн|тиж)", s) or re.search(r"через (тиждень)", s)
+    if n:                                                  # "in two weeks", "через 3 дні", "через тиждень"
+        k = 1 if n.group(1) == "тиждень" else (int(n.group(1)) if n.group(1).isdigit()
+                                               else _NUM.get(re.sub(r"['’]", "", n.group(1)), 0))
+        unit = 7 if n.group(1) == "тиждень" or n.group(2) in ("week", "тиж") else 1
+        return (day + _dt.timedelta(k * unit)).isoformat() if k else ""
+    if re.search(r"end of next week|кін\w* наступного тижня", s):
+        return (day + _dt.timedelta(7 - day.weekday() + 4)).isoformat()
+    if re.search(r"next month|наступного місяця", s):     # by the end of next month
+        nxt = (day.replace(day=28) + _dt.timedelta(4)).replace(day=28) + _dt.timedelta(4)
+        return (nxt - _dt.timedelta(nxt.day)).isoformat()
     if re.search(r"\btomorrow\b|\bзавтра", s):
         return (day + _dt.timedelta(1)).isoformat()
     if re.search(r"\btoday\b|\btonight\b|\beod\b|сьогодні|до кінця дня|end of (?:the )?day", s):
         return day.isoformat()
-    if re.search(r"end of (?:the )?month|кін\w* місяц", s):
+    if re.search(r"end of (?:the |this )?month|кін\w* (?:цього )?місяц|this month|цього місяця", s):
         nxt = (day.replace(day=28) + _dt.timedelta(4))
         return (nxt - _dt.timedelta(nxt.day)).isoformat()
-    if re.search(r"end of (?:the |this )?week|\beow\b|кін\w* (?:цього )?тижн", s):
+    if re.search(r"end of (?:the |this )?week|\beow\b|кін\w* (?:цього )?тижн|this week|цього тижня", s):
         return (day + _dt.timedelta((4 - day.weekday()) % 7)).isoformat()
-    if re.search(r"next week|наступн\w* тижн|наступного тижня", s) and not any(w in s for ws in WEEKDAYS for w in ws):
+    wd = _weekday(s)
+    if re.search(r"next week|наступн\w* тижн|наступного тижня", s) and wd is None:
         return (day + _dt.timedelta(7 - day.weekday())).isoformat()
-    for wd, names in enumerate(WEEKDAYS):
-        if any(n in s for n in names):
-            if re.search(r"next week|наступн\w* тижн", s):      # "Tuesday next week": that day of the next week
-                return (day + _dt.timedelta(7 - day.weekday() + wd)).isoformat()
-            return (day + _dt.timedelta((wd - day.weekday()) % 7 or 7)).isoformat()
+    if wd is not None:
+        if re.search(r"next week|наступн\w* тижн", s):      # "Tuesday next week": that day of the next week
+            return (day + _dt.timedelta(7 - day.weekday() + wd)).isoformat()
+        return (day + _dt.timedelta((wd - day.weekday()) % 7 or 7)).isoformat()
     return ""
 
 
@@ -319,11 +373,17 @@ def _item_lines(ls: List[str], head: str) -> List[int]:
     return [i for i in range(at + 1, end) if ls[i].strip() and re.match(r"^\s*[-*•]\s+", ls[i])]
 
 
+def _label(o: str) -> bool:
+    """A speaker label, no person: "Speaker 2", "Speaker Two", "Speaker A", "SPEAKER_01", "Unknown speaker", "S1"."""
+    o = o.strip()
+    return bool(GENERIC.match(o) or SPEAKER_OWNER.match(o) or re.search(r"\bspeaker[\s_-]*\d|\bспікер\s*\d|\bS\d\b", o, re.I))
+
+
 def _owner_ok(owner: str, e: dict) -> bool:
     """A person of the call: not empty, not a speaker label ("Speaker 2", "S1", a channel name) and not what the
     model's evidence marks as no person (a company, a team, a product). A name heard on the call stays as it is."""
     o = owner.strip()
-    if not o or GENERIC.match(o) or re.search(r"\bspeaker\s*\d|\bспікер\s*\d|\bS\d\b", o, re.I):
+    if not o or _label(o):
         return False
     return e.get("person") is not False
 
@@ -401,6 +461,22 @@ def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: Li
             elif is_relative(due):
                 stats["dates"] += 1
                 due = ""
+            for _ in range(4):            # fix round 2: "send it tomorrow" -> "send it (due: <its date>)"
+                rel = relative_in_text(what)
+                iso_t = to_iso(rel.group(0).strip(" ,"), day) if rel else ""
+                if not iso_t:
+                    break
+                tail = re.match(r"\s*(?:[,.;)]|$)", what[rel.end():])       # the day ends a clause
+                past = day is not None and iso_t < day.isoformat()
+                if (not due or due == iso_t) and tail and not past:
+                    what = re.sub(r"\s{2,}", " ", (what[:rel.start()] + what[rel.end():])).strip(" ,;")
+                    stats["dates"] += int(due != iso_t)
+                    due = iso_t
+                else:                     # another day, a past day or mid-sentence: the text keeps it as a date
+                    p = re.match(r"\s*,?\s*(" + _PREP + r")\s", rel.group(0), re.I)
+                    what = what[:rel.start()] + (" " + p.group(1) + " " if p else " ") + iso_t + what[rel.end():]
+                    what = re.sub(r"\s{2,}", " ", what).strip(" ,;")
+                    stats["dates"] += 1
             dup = next((k for k, (o, w, a) in enumerate(seen_actions) if o.lower() == owner.lower() and _same(w, what)), None)
             if dup is not None:
                 stats["duplicates"] += 1
@@ -450,10 +526,11 @@ def counts(section: str, md=None, transcript: str = "") -> dict:
     acts = [notes_task(_TIME.sub("", re.sub(r"^\s*[-*•]\s+", "", ls[i]).strip())) for i in _item_lines(ls, "### Action items")]
     dup = sum(1 for k, a in enumerate(acts) if any(b["owner"].lower() == a["owner"].lower() and similar(a["what"], b["what"])
                                                     for b in acts[:k]))
-    rel = sum(1 for a in acts if is_relative(a["due"]))
+    rel = sum(1 for a in acts if is_relative(a["due"]) or relative_in_text(a["what"]))
+    # a relative day in the text the check cannot date ("in two weeks", "this week", "yesterday"), counted apart
+    left = sum(1 for a in acts if not relative_in_text(a["what"]) and _UNDATED.search(a["what"]))
     other = sum(1 for a in acts if a["due"].strip() and not re.fullmatch(r"\d{4}-\d\d-\d\d", a["due"].strip()))
-    spk = sum(1 for a in acts if not a["owner"].strip() or GENERIC.match(a["owner"].strip())
-              or re.search(r"\bspeaker\s*\d|\bспікер\s*\d", a["owner"], re.I))
+    spk = sum(1 for a in acts if not a["owner"].strip() or _label(a["owner"]))
     return {"actions": len(acts), "decisions": len(_item_lines(ls, "### Decisions")), "duplicates": dup,
-            "relative_dates": rel, "non_iso_dues": other, "speaker_owners": spk,
+            "relative_dates": rel, "undated_relative": left, "non_iso_dues": other, "speaker_owners": spk,
             "decisions_sections": section.count("\n### Decisions"), "actions_sections": section.count("\n### Action items")}

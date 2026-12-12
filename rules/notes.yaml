@@ -14,7 +14,8 @@ content: |
   fully / partly / not, and what), Decisions, Action items (owner, what, by when), Promises (ours and theirs),
   Concerns and mood, Open after the call, Facts and numbers (every number, date, ticket key, address said).
   PB-256: once the Meeting notes are written, the full notes' own Decisions and Action items are taken out
-  (notes_check.drop_full_lists): the file has one of each, those of the Meeting notes.
+  (notes_check.drop_full_lists): the file has one of each, those of the Meeting notes, also when the check left one
+  empty (the unchecked full list never stands in for it); a Meeting notes answer without that heading keeps the full one.
 check: |
   PB-256 (call review 11.12): the Meeting notes request also writes ### Evidence, one JSON line per decision and action
   item {"list", "n", "t", "quote", "side", "person", "status"}; the code (notes_check.verify) then, with no model:
@@ -22,8 +23,13 @@ check: |
   moves an item it cannot find to ### Unclear ("Not found in the transcript"), never into the register; gives a found
   item the time of its line; drops a repeated item (same owner, similar words and the same numbers) and an action
   item marked status; writes a due said in words as YYYY-MM-DD from the call day (today, tomorrow, a weekday, next
-  week, the end of the week or month), else leaves a relative due out ("end of January" is no relative due); and
-  gives an owner that is no person ("Speaker 2", a channel name, empty, or marked person false) the side word
+  week, the end of the week or month), else leaves a relative due out ("end of January" is no relative due); a day
+  said in the item text ("send it tomorrow", "до п'ятниці"; a bare weekday only after by/on/до/у) becomes the due when it ends
+  a clause, else its date is written in place (mid-sentence, another day than the due, or a past day such as
+  "yesterday"); "in two weeks", "через тиждень", "this week" and "next month" are dated too, "in a few days" is only
+  counted (undated_relative); weekdays are whole words, never a prefix ("серед", "четвертий"); and
+  gives an owner that is no person ("Speaker 2", "Speaker A", "SPEAKER_01", "Unknown speaker", a channel name, empty, or
+  marked person false) the side word
   "us"/"them" (ми/вони) from the evidence, else from the speaker of its line. A name heard on the call stays. The
   Decision register and the Agreement terms follow the checked lists. An item without its own evidence line (an older
   or cut answer) is kept, not judged; owners and dates are still fixed. The Meeting notes list every action item (no
@@ -35,7 +41,8 @@ internal: |
   invite (meeting_ref.event_id) lists nobody on their side. Its notes are in Ukrainian (notes_check.INTERNAL_LANGUAGE,
   the owner's rule for internal notes) unless the PM chose a language for the call; when that differs from the PB-32
   language it is kept as the call's choice (set_by internal, rules/output_language.yaml). Only on an internal call the
-  Meeting notes may add ### Client recap: 3-6 lines in English ready for the client, its own block on the Notion page.
+  Meeting notes may add ### Client recap: 3-6 lines in English ready for the client, its own block on the Notion page;
+  on any other call the code removes a Client recap the model wrote.
   Every other call keeps the PB-32 output language.
 names: the PM's name aliases and the project config's names and terms are given, so a garbled word is written as the
   real name with what was heard in brackets ("Sentry (heard \"Send Trends\")")

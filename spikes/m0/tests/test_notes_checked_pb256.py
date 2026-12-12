@@ -80,7 +80,8 @@ def test_action_items_are_clean_commitments():
                     "**them**: review the contract (due: 2026-12-11)",           # Speaker 2 -> them, Friday -> its date
                     "**them**: confirm the business account"]                    # a company is no owner
     assert stats["duplicates"] == 1 and stats["status"] == 1 and stats["owners"] == 2
-    assert NC.counts(sec) == {"actions": 3, "decisions": 1, "duplicates": 0, "relative_dates": 0, "non_iso_dues": 0,
+    assert NC.counts(sec) == {"actions": 3, "decisions": 1, "duplicates": 0, "relative_dates": 0, "undated_relative": 0,
+                              "non_iso_dues": 0,
                               "speaker_owners": 0, "decisions_sections": 1, "actions_sections": 1}
 
 
@@ -222,8 +223,9 @@ def test_meeting_prompt_asks_for_evidence_and_the_client_recap_only_when_interna
     assert "### Evidence" in seen[0] and "2026-12-09 Wednesday" in seen[0] and "### Client recap" not in seen[0]
     assert "Speaker 2" in seen[0] and "{CAL}" not in seen[0] and "{INTERNAL}" not in seen[0]
     assert "### Evidence" not in sec and "Speaker 2" not in sec.split("### Unclear")[0]
+    assert CN.parse_meeting(sec)["client_recap"] == []              # fix round 2: not internal, no recap kept
     _sheet(tmp_path, [])
-    CN.make_meeting(md, "# Call notes\n## Summary\nx\n", TRANSCRIPT, "uk", ask)
+    sec = CN.make_meeting(md, "# Call notes\n## Summary\nx\n", TRANSCRIPT, "uk", ask)
     assert "### Client recap" in seen[1] and "in English" in seen[1]
     m = CN.parse_meeting(sec)
     assert m["client_recap"] == ["We start the pilot on February 1."]
@@ -240,3 +242,87 @@ def test_agreement_terms_follow_the_checked_action_items():
 def test_merge_prompt_leaves_the_header_to_the_code():
     assert "Date and time, length, participants" not in CN.MERGE_SYS and "written by the app" in CN.MERGE_SYS
     assert chr(0x2014) not in CN.MEETING_SYS + CN.MERGE_SYS + CN.CLIENT_RECAP_SYS
+
+
+# ---------------------------------------------------------------- fix round 2
+def test_an_answer_without_lists_keeps_the_full_lists():
+    full = "# Call notes: pilot\n\n## Summary\nx\n## Decisions\n- d\n## Action items\n- **Mike**: a\n"
+    for answer in ("## Meeting notes\n", "## Meeting notes\nSorry, I cannot help with that.\n"):
+        notes = NC.drop_full_lists(CN.put_meeting(full, answer))
+        assert "## Decisions\n- d" in notes and "## Action items\n- **Mike**: a" in notes     # nothing lost
+    one = NC.drop_full_lists(CN.put_meeting(full, "## Meeting notes\n### TL;DR\nx\n### Action items\n- **Mike**: b\n"))
+    assert "\n## Decisions" not in one and "\n## Action items" not in one     # one list heading: both full lists go
+
+
+def test_full_lists_go_even_when_the_check_emptied_the_meeting_lists():
+    """Every item of the Meeting notes was not found: the full notes' own lists must not come back as the only ones."""
+    full = ("# Call notes: pilot\n\n## Summary\nx\n## Decisions\n- move the pilot to March\n"
+            "## Action items\n- **Speaker 2**: review the contract tomorrow\n## Promises\n- p\n")
+    sec = ("## Meeting notes\n### Decisions\n- [10:03:00] move the pilot to March\n### Action items\n"
+           "- [10:06:00] **Speaker 2**: sign the lease\n### Evidence\n"
+           '- {"list": "decision", "n": 1, "t": "10:03:00", "quote": "we move the pilot to March"}\n'
+           '- {"list": "action", "n": 1, "t": "10:06:00", "quote": "we will sign the lease today"}\n')
+    out, stats = NC.verify(sec, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    assert stats["not_found"] == 2
+    notes = NC.drop_full_lists(CN.put_meeting(full, out))
+    assert "\n## Decisions" not in notes and "\n## Action items" not in notes
+    assert "Speaker 2**: review" not in notes and "## Promises\n- p" in notes
+    assert "move the pilot to March" in notes.split("### Unclear")[1]
+
+
+def test_a_relative_day_in_the_item_text_becomes_the_due_date():
+    sec = "## Meeting notes\n### Action items\n- [10:05:30] **Me**: send the updated estimate tomorrow\n"
+    assert NC.counts(sec)["relative_dates"] == 1                    # the replay metric sees it in the text
+    out, stats = NC.verify(sec, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    assert CN.parse_meeting(out)["actions"][0]["text"] == "**Me**: send the updated estimate (due: 2026-12-09)"
+    assert stats["dates"] == 1 and NC.counts(out)["relative_dates"] == 0
+    two = "## Meeting notes\n### Action items\n- **Mike**: review the contract by Friday (due: 2026-12-11)\n"
+    out, _ = NC.verify(two, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    assert CN.parse_meeting(out)["actions"][0]["text"] == "**Mike**: review the contract (due: 2026-12-11)"
+    other = "## Meeting notes\n### Action items\n- **Mike**: draft it tomorrow, sign it (due: 2026-12-11)\n"
+    out, _ = NC.verify(other, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    assert CN.parse_meeting(out)["actions"][0]["text"] == "**Mike**: draft it 2026-12-09, sign it (due: 2026-12-11)"
+    assert NC.counts(out)["relative_dates"] == 0
+    demo = "## Meeting notes\n### Action items\n- **Mike**: prepare for tomorrow's demo\n"
+    out, _ = NC.verify(demo, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    assert CN.parse_meeting(out)["actions"][0]["text"] == "**Mike**: prepare for tomorrow's demo"
+    deck = "## Meeting notes\n### Action items\n- **Mike**: prepare the deck for tomorrow\n"
+    out, _ = NC.verify(deck, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    assert CN.parse_meeting(out)["actions"][0]["text"] == "**Mike**: prepare the deck (due: 2026-12-09)"
+    def one(item, lang="en"):
+        out, _ = NC.verify("## Meeting notes\n### Action items\n- " + item + "\n", TRANSCRIPT,
+                           Path("2026-12-08-1000-pilot-sync.md"), lang, [], None)
+        assert NC.counts(out)["relative_dates"] == 0
+        return CN.parse_meeting(out)["actions"][0]["text"]
+    assert one("**Mike**: send the contract in two weeks") == "**Mike**: send the contract (due: 2026-12-22)"
+    assert one("**Mike**: send it tomorrow morning") == "**Mike**: send it 2026-12-09 morning"   # mid-sentence: in place
+    assert one("**Mike**: інвайт на завтра 17:00", "uk") == "**Mike**: інвайт на 2026-12-09 17:00"
+    assert one("**Mike**: здати до кінця наступного тижня", "uk") == "**Mike**: здати (due: 2026-12-18)"
+    assert one("**Mike**: прийняти у четвер наступного тижня", "uk") == "**Mike**: прийняти (due: 2026-12-17)"
+    assert one("**Mike**: закрити цього тижня", "uk") == "**Mike**: закрити (due: 2026-12-11)"
+    assert one("**Mike**: check what broke yesterday") == "**Mike**: check what broke 2026-12-07"  # past: never the due
+    assert one("**Mike**: тестувати з понеділка", "uk") == "**Mike**: тестувати з понеділка"     # a start, no due
+    c = NC.counts("## Meeting notes\n### Action items\n- **Mike**: send the contract in a few days\n")
+    assert c["undated_relative"] == 1 and c["relative_dates"] == 0      # seen, never stripped silently
+    uk = "## Meeting notes\n### Action items\n- **Mike**: надіслати оцінку до п'ятниці\n"
+    out, _ = NC.verify(uk, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "uk", [], None)
+    assert CN.parse_meeting(out)["actions"][0]["text"] == "**Mike**: надіслати оцінку (due: 2026-12-11)"
+
+
+def test_words_that_only_look_like_a_day_stay():
+    d = NC.call_date("2026-12-08-1000-x.md")
+    for s in ("серед клієнтів", "четвертий етап", "до середини січня", "середовище"):
+        assert NC.to_iso(s, d) == "" and not NC.is_relative(s) and not NC.relative_in_text(s), s
+    for s in ("**Mike**: обговорити серед клієнтів четвертий етап", "**Mike**: update the Friday release notes"):
+        sec = "## Meeting notes\n### Action items\n- " + s + "\n"
+        out, _ = NC.verify(sec, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "uk", [], None)
+        assert CN.parse_meeting(out)["actions"][0]["text"] == s and NC.counts(out)["relative_dates"] == 0
+
+
+def test_other_speaker_labels_are_no_owner():
+    from livetips_m0 import commitments as CM
+    for lab in ("Speaker Two", "Speaker A", "SPEAKER_01", "Unknown speaker", "speaker-3", "Спікер 2"):
+        assert not NC._owner_ok(lab, {}) and CM.SPEAKER_OWNER.match(lab), lab
+        assert NC.counts("## Meeting notes\n### Action items\n- **" + lab + "**: send it\n")["speaker_owners"] == 1, lab
+    for name in ("Mike", "Emily T.", "Mike S.", "Emily Smith"):
+        assert NC._owner_ok(name, {}) and not CM.SPEAKER_OWNER.match(name), name

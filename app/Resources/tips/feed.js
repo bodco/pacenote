@@ -548,11 +548,14 @@
     if (s.state !== 'recording' || this.ending) return null;
     const mic = s.mic_silent_s, call = s.call_silent_s, lvl = { mic: +s.mic_level || 0, call: +s.call_level || 0 };
     const since = (sec) => { const d = new Date(this.now() - sec * 1000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+    // PB-245: a call that gave only exact zeros while the output device runs (call_audio) was never "heard", so
+    // Can't hear stayed quiet for a route that was broken from the start; the owner's 15 s rule still holds.
+    const heard = this.heard || s.call_audio === 'zeros';
     if (mic != null && call != null) {
       // 2026-11-02 (owner): while the PM talks nobody interrupts, so a silent call then is normal; the warning waits
       // until the PM has been quiet for 15 s and the call silent for 45 s. Nothing at all for 60 s = not recording.
       if (mic >= 60 && call >= 60) return Object.assign({ kind: 'notRecording', at: since(Math.min(mic, call)) }, lvl);
-      if (call >= 45 && mic >= 15 && this.heard) return Object.assign({ kind: 'cantHear', at: since(call) }, lvl);
+      if (call >= 45 && mic >= 15 && heard) return Object.assign({ kind: 'cantHear', at: since(call) }, lvl);
       return null;
     }
     // An older recorder without the levels: the system audio silent for 30 s after it was heard.

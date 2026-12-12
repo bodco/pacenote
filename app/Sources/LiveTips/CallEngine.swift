@@ -178,7 +178,7 @@ final class CallEngine {
         let fm = FileManager.default
         guard fm.fileExists(atPath: (core as NSString).appendingPathComponent("VERSION")) else { return }   // dev build
         var restored: [String] = []
-        for rel in ["src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py", "src/translate.py", "bin/lt", "bin/read_delta.py", "bin/audiocap"] {
+        for rel in ["src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py", "src/rehearsal_memory.py", "src/translate.py", "bin/lt", "bin/read_delta.py", "bin/audiocap"] {
             let src = (core as NSString).appendingPathComponent(rel), dst = (appRoot as NSString).appendingPathComponent(rel)
             guard let a = fm.contents(atPath: src) else { continue }
             if fm.contents(atPath: dst) == a { continue }
@@ -272,7 +272,7 @@ final class CallEngine {
         }
         if probe() { return nil }
         // PB-216: a helper that did not answer is never taken as working (no silent empty recording); a hang gets its own text
-        if lastFailure == .blockedBySecurity { return L("eng.helperWaitingApproval") }
+        if lastFailure == .blockedBySecurity { return SystemProbe.helperError(L("eng.helperWaitingApproval")) }     // PB-243: gets Copy diagnostics
         // PB-205: otherwise the card names the cause and its fix (falls back to L("eng.helperBlocked") for .other)
         cause = last.map { SystemCheck.classify($0) } ?? cause
         return SystemProbe.helperMessage(cause)

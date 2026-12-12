@@ -95,7 +95,7 @@ These are small, but slice 1 hits the first three.
 | A16 | Continue an ended call (resume the same transcript) | `transcriber.py:1092-1207` (`resume_target`, `begin_resume`), `LiveTips/CallEngineContinue.swift`, `LiveTipsCore/ResumableCallCore.swift` | core + Swift logic | later, after the base flow | 3 |
 | A17 | Transcribe a recording (file or link) | `LiveTips/TranscribeWindow.swift`, `recorder/src/fromfile.py`, `fetchlink.py`, `rules/transcribe.yaml` | core + Swift UI | file dialog, yt-dlp as on Mac | 3 |
 | A18 | Video recording of the call (screen or one window, mixed sound, H.264 or HEVC) | `LiveTips/CallRecorder.swift:511,519,588,623` (`SCStream`, `AVAssetWriter`, `AVCaptureSession`) | macOS API (ScreenCaptureKit, AVFoundation) | Windows Graphics Capture + WASAPI + Media Foundation or ffmpeg | 7 |
-| A19 | What to record picker, frame around the chosen window | `LiveTips/RecordingPicker.swift` (`NSPanel`, level `.screenSaver`, `sharingType .none`) | macOS API | Tauri overlay window with capture exclusion | 7 |
+| A19 | What to record picker (macOS: the system window picker first, the list as fallback; PB-186), frame around the chosen window | `LiveTips/RecordingPicker.swift` (`NSPanel`, level `.screenSaver`, `sharingType .none`) | macOS API | Tauri overlay window with capture exclusion | 7 |
 | A20 | Recording settings, consent, recording line on the call page | `LiveTips/RecordingSettingsPane.swift`, `RecordingRow.swift`, `LiveTipsCore/RecordingCore.swift`, `CallConsent.swift`, `rules/recording.yaml` | Swift logic + Swift UI | web UI | 7 |
 | A21 | Copy of the recording to the user's Google Drive | `LiveTips/DriveRecordings.swift`, `LiveTipsCore/DriveCore.swift` | Swift logic + Swift UI | web UI; Google part moves with slice 4 | 4 |
 
@@ -188,7 +188,7 @@ These are small, but slice 1 hits the first three.
 | F7 | Integration health icon, key rejected, no credit alerts | `LiveTips/IntegrationHealthView.swift`, `KeyRejectedAlert.swift`, `NoCreditAlert.swift`, `LiveTipsCore/IntegrationHealth.swift` | Swift UI + Swift logic | web UI | 4 |
 | F8 | Spending limits and alerts per provider | `LiveTips/SpendWatch.swift`, `SpendingSettings.swift`, `LiveTipsCore/Spending.swift`, `UsageLog.swift`, `livetips_m0/usage.py` | Swift UI + Swift logic + core | web UI; core usage log needs the `support_dir()` fix | 4 |
 | F9 | Model catalog per provider | `LiveTips/ModelCatalogStore.swift`, `LiveTipsCore/ModelCatalog.swift` | Swift logic + Swift UI | web UI | 4 |
-| F10 | System check: helper cause, Copy diagnostics, first-screen check | `LiveTips/SystemProbe.swift`, `SystemCheckView.swift`, `Diagnostics.swift`, `LiveTipsCore/SystemCheck.swift` | Swift logic + Swift UI | the classifier and the redacted text are reusable; the probe and the permission list are rebuilt per platform | 6 |
+| F10 | System check: helper cause, Copy diagnostics, first-screen check | `LiveTips/SystemProbe.swift`, `SystemCheckView.swift`, `CopyDiagnosticsButton.swift`, `Diagnostics.swift`, `LiveTipsCore/SystemCheck.swift` | Swift logic + Swift UI | the classifier and the redacted text are reusable; the probe and the permission list are rebuilt per platform | 6 |
 
 ### G. Account, server, organizations
 
@@ -222,6 +222,7 @@ These are small, but slice 1 hits the first three.
 | H14 | Responsiveness rules (a click shows state at once) | `LiveTips/Responsiveness.swift`, `LiveTipsCore/Responsiveness.swift`, `BackgroundStores.swift` | Swift UI + Swift logic | a UX rule for the new shell, not code | 1 |
 | H15 | Screenshot and shot modes, CoreChecks | `LiveTips/ShotMode.swift`, `SheetShots*.swift`, `ShotDemoState.swift`, `app/Sources/CoreChecks/` | dev tools (Swift) | `-` for the Swift ones; Windows gets its own checks (core tests, `win/` build) | - |
 | H16 | Move to Applications from a disk image, Downloads or a translocated path; Screen Recording "Quit & Reopen" safety net | `LiveTipsCore/AppLocation.swift`, `LiveTips/MoveToApplications.swift`, `ScreenGrantFlow.swift` | macOS (App Translocation, TCC restart) | Windows has neither translocation nor a permission restart; the installer puts the app in place | 6 |
+| H17 | Disk image install window (app left, Applications right, arrow background, `.DS_Store` written by `tools/make_dmg.py`; `tools/check_dmg.py`) | `tools/make_dmg.py`, `tools/check_dmg.py`, `tools/dmg/` | macOS (DMG, Finder) | Windows ships an installer, not a disk image; nothing to port | - |
 
 ## Not clear from code alone (to confirm before the slice that needs it)
 

@@ -70,6 +70,7 @@ struct CallSetupView: View {
                     // and Prepare keep theirs in the footer).
                     if model.callType != "transcript" { block(4, title: L("sheet.ui.setup.prep")) { prepSection(buttons: mode == .plan) } } else { briefLine }
                     if let h = problemHint { Label(h, systemImage: "info.circle").font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
+                    if SystemProbe.isHelperError(model.note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
                     options
                 }
                 .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 20)
@@ -775,6 +776,7 @@ struct CallSetupView: View {
                         if let h = problemHint {
                             Text(h).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true).pageRow(10)
                         }
+                        if SystemProbe.isHelperError(model.note) { CopyDiagnosticsButton().pageRow(10) }     // PB-243: the helper error card
                     }
                 }
             }

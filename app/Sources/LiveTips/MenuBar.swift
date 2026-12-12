@@ -1506,7 +1506,8 @@ extension AppDelegate {
     func notifySwitchFailed(_ text: String, _ model: StartCallModel) {
         UpNext.shared.save(model)
         // 0.26.0 (block 2): a notice, not an alert; the call stays in Up next
-        NoticeCenter.shared.post(L("sw.failed", ["title": model.effectiveTitle, "why": text]), level: .error)
+        NoticeCenter.shared.post(L("sw.failed", ["title": model.effectiveTitle, "why": text]), level: .error,
+                                 action: SystemProbe.isHelperError(text) ? .copyDiagnostics : nil)     // PB-243: the helper error card
     }
 }
 

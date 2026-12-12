@@ -26,6 +26,12 @@ tap_recovery:
   action: rebuild the system audio tap once per call (a fresh audiocap --source system) and log it
   never: switch, mute or change the user's output device; a second rebuild in the same call
   zero_s: 45
+  report: >-
+    PB-245: the same zeros (zero_s while the output device is running) are reported in standby too: status.json
+    call_audio = "zeros" and call_zero_s, and transcriber.log says so once per episode. Report only: the rebuild above
+    stays live-only, and standby shows no strip (a running output is not sound: a call app holds it open in a silent
+    wait). While recording, call_audio = "zeros" counts as heard for cant_hear, so a call never heard at all still
+    gets it; the mic_silent_s >= 15 rule is unchanged.
 muted_mic:
   # PB-104 (owner, 25.11: on 24.11 the PM muted the mic in Pacenote 7 s after the start and the call ran 39 min muted,
   # with no warning; the tips ran blind to the PM's speech)

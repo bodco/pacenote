@@ -58,6 +58,7 @@ except ImportError:  # pragma: no cover
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import call_layout  # call folders: service files of a call live in <call folder>/.work/
+import rehearsal_memory  # PB-247: a rehearsal never feeds the project's memory; its coach's lessons do
 
 
 def sc(stem, suffix):
@@ -578,6 +579,30 @@ def adopt_prep(s):
     return adopted
 
 
+def scrub_rehearsal_drops(s):
+    """PB-247: every sentence of the brief's speech section that holds a phrase the coach of a rehearsal of this call
+    asked to drop is removed (rehearsal_memory.for_call, scrub_speech; rule lines such as "Do not say" stay). Runs
+    after every preparation route and at the call start (--adopt-prep), so the phrase is gone whatever the model
+    wrote. Returns the sentences removed."""
+    p = sc(s, ".brief.md")
+    try:
+        live = call_layout.live_folder(Path(s + ".md"))
+        title = re.sub(r"^(prep-)?\d{4}-\d\d-\d\d-\d{4}-", "", os.path.basename(s)).split(".")[0].replace("-", " ")
+        phrases = rehearsal_memory.drops(rehearsal_memory.for_call(live, title))
+        if not phrases or not os.path.exists(p):
+            return 0
+        text = open(p, encoding="utf-8").read()
+        new, n = rehearsal_memory.scrub_speech(text, phrases)
+        if n:
+            tmp = p + f".{os.getpid()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(new)
+            os.replace(tmp, p)
+        return n
+    except (OSError, ValueError):
+        return 0
+
+
 def cmd_prep_check(args):
     if not args:
         print("usage: lt prep-check <transcript> [--adopt-prep] [--fix]")
@@ -587,6 +612,9 @@ def cmd_prep_check(args):
         raise LtError(f"folder not found: {os.path.dirname(s)} (wrong transcript path, or pass --mac-root)")
     adopted = adopt_prep(s) if "--adopt-prep" in args else {}
     fixed = []
+    dropped = scrub_rehearsal_drops(s)
+    if dropped:
+        fixed.append(f"{dropped} sentences the rehearsal coach asked to drop removed from the brief")
     if "--fix" in args and not os.path.exists(sc(s, ".cards.json")):
         if not is_problem(check_json_list(sc(s, ".facts.json"), ("id", "title", "text", "keywords"), "facts")):
             cards = derive_cards(load_list(sc(s, ".facts.json"), "facts"))
@@ -1168,6 +1196,8 @@ def digest_files(live, days, today=None):
         n = fp.name
         m = CALL_MD.match(n)
         if not m or n.startswith("prep-") or m.group(3).endswith("-transcript") or "-transcript-" in m.group(3):
+            continue
+        if rehearsal_memory.is_rehearsal(fp):     # PB-247: a rehearsal is not what happened on the project
             continue
         if m.group(1) < since:
             continue

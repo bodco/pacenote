@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
 
 from .. import call_layout as CL
+from .. import rehearsal_memory as RM
 from .. import client_scope as CS
 from .. import commitments as CM
 from .. import identity as ID
@@ -341,6 +342,8 @@ def born_state(ctx: Ctx, kind: str, call_key: Optional[str], ext_id: Optional[st
         return "forgotten", FORGOTTEN_WHY
     if kind in CALL_KINDS and call_key and call_key in ctx.stems:
         return "excluded", "hidden call"
+    if call_key and RM.is_rehearsal(call_key):        # PB-247: a rehearsal is never project memory
+        return "excluded", REHEARSAL_WHY
     if ext_id and ext_id in ctx.rids:
         return "revoked", "no longer shared"
     return "active", None
@@ -868,6 +871,16 @@ def drop_forgotten(events: List[dict], stems) -> List[dict]:
     return [e for e in events if str(e.get("id")) not in ids] if ids else events
 
 
+REHEARSAL_WHY = "rehearsal"
+
+
+def drop_rehearsals(events: List[dict]) -> List[dict]:
+    """PB-247: the register's events without every event of an item a rehearsal added (a register written before the
+    fix still has them until the owner's cleanup); read-side only, the file is not changed."""
+    ids = {str(e.get("id")) for e in events if e.get("op") == "add" and e.get("call") and RM.is_rehearsal(str(e["call"]))}
+    return [e for e in events if str(e.get("id")) not in ids] if ids else events
+
+
 def _event_text(e: dict) -> str:
     op = e.get("op")
     if op == "add":
@@ -894,10 +907,13 @@ def ingest_register(ctx: Ctx) -> None:
     info = {"kind": "register", "origin": "pm"}
     src = ctx.store.one("SELECT * FROM source WHERE uri=?", (REGISTER,))
     act = ctx.store.one("SELECT * FROM revision WHERE source_id=? AND superseded_at IS NULL", (src["id"],)) if src else None
-    h = S.sha(raw)
+    events = register_events(ctx.store, raw)
+    kept = drop_rehearsals(events)                                  # PB-247: a rehearsal's items never come in
+    # a register a rehearsal wrote into has its own hash, so a store that took it in before the fix folds it again once
+    h = S.sha(raw) if len(kept) == len(events) else S.sha(raw + "\n#pb247-rehearsals-dropped")
     if act and act["content_hash"] == h:
         return
-    events = drop_forgotten(register_events(ctx.store, raw), ctx.forgotten)     # PB-6: a deleted call's items
+    events = drop_forgotten(kept, ctx.forgotten)                    # PB-6: a deleted call's items
     times = [t for t in (event_time(e) for e in events) if t]
     with ctx.conn:
         sid = _source(ctx, REGISTER, info, "commitments register")
@@ -1115,6 +1131,12 @@ def apply_state(store: S.Store, hidden_calls=None, revoked=None) -> dict:
                 elif not hide and r["state"] == "excluded" and r["state_reason"] == "hidden call":
                     store.conn.execute("UPDATE source SET state='active', state_reason=NULL, state_at=? WHERE id=?", (now, r["id"]))
                     rep["restored"] += 1
+        # PB-247: a rehearsal's source written before the fix leaves the active memory (a state, nothing deleted)
+        for r in store.q("SELECT id, call_key FROM source WHERE state='active' AND call_key IS NOT NULL"):
+            if RM.is_rehearsal(r["call_key"]):
+                store.conn.execute("UPDATE source SET state='excluded', state_reason=?, state_at=? WHERE id=?",
+                                   (REHEARSAL_WHY, now, r["id"]))
+                rep["excluded"] += 1
         if revoked is not None:
             ids = set(_revoked_ids(revoked))
             store.set_meta("revoked", json.dumps(sorted(ids)))

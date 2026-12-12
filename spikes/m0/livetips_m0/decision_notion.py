@@ -322,6 +322,9 @@ def decisions_db(a, ids: dict) -> str:
 
 
 def run(a) -> dict:
+    from .rehearsal_memory import is_rehearsal
+    if a.from_call and a.call_file and is_rehearsal(a.call_file):   # PB-247: what the AI client of a rehearsal
+        return {"ok": True, "added": 0, "skipped": 0, "rehearsal": True}  # "decided" never reaches the register
     ids = config_ids(a.project_config) if a.project_config and a.project_config.exists() else {}
     apply_link_args(a, ids)
     db = decisions_db(a, ids)

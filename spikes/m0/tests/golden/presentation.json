@@ -3359,6 +3359,7 @@
 "tip_done": 36380.0,
 "tip_start": 36380.0,
 "to_pm": true,
+"topic_reask": true,
 "written": 36380.0
 },
 {
@@ -3549,7 +3550,7 @@
 "gist": "Tip 52",
 "gist_at": 36534.0,
 "line_id": 55,
-"outcome": "diet_phrase_repeat",
+"outcome": "topic_old_question",
 "route": "classify",
 "seg_end": 36533.0,
 "signals": [
@@ -3560,6 +3561,7 @@
 "tip_done": 36534.0,
 "tip_start": 36534.0,
 "to_pm": false,
+"topic_gate": "topic_old_question",
 "written": 36534.0
 },
 {

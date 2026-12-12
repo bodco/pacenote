@@ -263,6 +263,7 @@ struct RecordingMenu: View {
             if r.state == "paused" { add(L("floating.recordingResume")) { r.resume() } }
             else { add(L("floating.recordingPause"), enabled: r.state == "recording") { r.pause() } }
             if r.kind == "video" { add(L("rec.menu.source"), enabled: r.state != "starting") { r.changeSource() } }
+            if r.kind == "video" { add(L("rec.menu.sourceList"), enabled: r.state != "starting") { r.changeSource(list: true) } }
             m.addItem(.separator())
             add(L("rec.menu.stopOnly")) { r.stop() }
             add(L("rec.menu.endCall")) { app?.endCall() }
@@ -282,6 +283,7 @@ struct RecordingMenu: View {
             if r.state == "paused" { Button(L("floating.recordingResume")) { r.resume() } }
             else { Button(L("floating.recordingPause")) { r.pause() }.disabled(r.state != "recording") }
             if r.kind == "video" { Button(L("rec.menu.source")) { r.changeSource() }.disabled(r.state == "starting") }
+            if r.kind == "video" { Button(L("rec.menu.sourceList")) { r.changeSource(list: true) }.disabled(r.state == "starting") }
             Divider()
             Button(L("rec.menu.stopOnly")) { r.stop() }
             Button(L("rec.menu.endCall")) { app?.endCall() }

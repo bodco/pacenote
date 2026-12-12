@@ -50,17 +50,18 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 WORD = re.compile(r"[\w'ʼ’]+")
 NUM = re.compile(r"^\d[\d.,]*$")
 CLAUSE = re.compile(r"[.;:!?,\n()]+|\s[-\N{EN DASH}]\s|\b(?:but|while|whereas|але|проте|однак|а)\b", re.I)
 
-DEFAULTS = {"enabled": True, "window_s": 180, "topic_overlap_min": 0.5, "reask_max": 2, "alive_on_repeat": True,
+DEFAULTS = {"enabled": True, "window_s": 600, "cover_window_s": 180, "topic_overlap_min": 0.5, "reask_max": 2, "alive_on_repeat": True,
             "triggers": ["direct_question", "red_direct_question", "question_to_others", "question_any", "topic_primer",
                          "reflect", "add_fact", "none"],
             "new_ask_words_min": 2, "new_ask_short_max": 2, "new_ask_share_min": 0.5, "cover_words_min": 6, "cover_overlap_min": 2, "contradiction_window_s": 60,
-            "contradiction_anchors_min": 2, "same_question_min": 0.6}
+            "contradiction_anchors_min": 2, "same_question_min": 0.6,
+            "point_overlap_min": 0.75, "point_stems_min": 3, "same_point_min": 0.85, "question_stale_s": 120}
 DIRECT = ("direct_question", "red_direct_question")     # a direct question to the PM
 QUESTION_TRIGGERS = DIRECT + ("question_to_others", "question_any")
 
@@ -400,6 +401,18 @@ def same_question(qa: str, qb: str, m: float = 0.6) -> bool:
     return len(sa & sb) / min(len(sa), len(sb)) >= m
 
 
+def near(a: str, b: str, m: float = 0.34) -> bool:
+    """PB-248: two topic labels of the call picture are on one subject (a third of the smaller one's stems shared)."""
+    sa, sb = stems(a), stems(b)
+    return bool(sa and sb) and len(sa & sb) / min(len(sa), len(sb)) >= m
+
+
+def same_question_both(qa: str, qb: str, m: float = 0.6) -> bool:
+    """PB-248: the two questions share at least m of the larger one's stems (same_question uses the smaller one)."""
+    sa, sb = stems(unaddressed(ask_body(qa))), stems(unaddressed(ask_body(qb)))
+    return bool(sa and sb) and len(sa & sb) / max(len(sa), len(sb)) >= m
+
+
 def question_of(card: dict, line_text: str = "") -> str:
     """What a card answers: its trigger line, else an answer's question (q)."""
     return str(line_text or "").strip() or re.sub(r"^\s*find:\s*", "", str(card.get("q") or ""), flags=re.I)
@@ -448,6 +461,7 @@ class Topic:
     shown_at: Optional[float] = None    # its last card on screen (last_at also moves on a held repeat)
     deferred: bool = False          # a card on it put the answer off ("let me confirm and get back to you")
     answered: bool = False          # a card on it stated something else (a card with no claim, a streamed gist, neither)
+    asked: Dict[str, str] = field(default_factory=dict)    # PB-248: uid -> the question its card answers (replaced)
 
 
 @dataclass
@@ -456,6 +470,32 @@ class Shown:
     at: float
     card: dict
     q: str = ""                     # what it answers (question_of): its trigger line or its search's question
+
+
+@dataclass
+class Point:
+    """PB-248: what a card on screen says (its gist), for the same-point update."""
+    uid: str
+    at: float
+    key: set
+    text: str
+    own: bool = False               # a "what is going on" card from the PM's own line: updated, never updates
+
+
+def point_text(card: dict) -> str:
+    """The card's point: its gist without the leading emoji and label ("🔎", "Risk:")."""
+    return re.sub(r"^[^\w«“\"]+", "", str(card.get("gist") or "")).strip()
+
+
+# PB-248 fix round 3: a card that passes on the other side's question ("Mike asks: ...", "Emily питає, ...")
+RELAY = re.compile(r"^[^\W\d][\w.'’ -]{0,40}?\s(?:asks|is asking|wants to know|питає|запитує|питають|цікавиться)\b[\s:,-]*",
+                   re.I | re.U)
+
+
+def relayed(point: str) -> str:
+    """The question a card's point passes on ("Mike asks: what breaks?" -> "what breaks?"), else ""."""
+    m = RELAY.match(point or "")
+    return point[m.end():].strip() if m else ""
 
 
 class TopicGate:
@@ -467,6 +507,7 @@ class TopicGate:
         self.enabled = bool(c["enabled"])
         self.topics: List[Topic] = []
         self.shown: List[Shown] = []
+        self.points: List[Point] = []   # PB-248: the cards on screen in window_s, by what they say
 
     # ---- the questions
     def _best(self, key: set, label: bool, now: float, uid: str = "") -> Optional[Topic]:
@@ -507,7 +548,8 @@ class TopicGate:
         return self.enabled and str(trigger or "none") in set(self.cfg["triggers"])
 
     def judge(self, card: dict, line_text: str, now: float, uid: str = "", searched: bool = False,
-              ours: bool = False, direct: bool = False, question: bool = False) -> Tuple[Optional[str], bool]:
+              ours: bool = False, direct: bool = False, question: bool = False,
+              now_topic: str = "") -> Tuple[Optional[str], bool]:
         """(why it is not shown or None, whether it is a re-ask on a topic shown in the window). A re-ask is never red.
         searched: an answer the engine searched by itself (no line of its own) passes with a number or a name the
         topic has not shown. ours: the trigger line is a teammate's, which is no re-ask on the other side's topic.
@@ -522,7 +564,8 @@ class TopicGate:
         if best is None:
             return None, False
         hits = [best]                           # the cap, the cover and the window of that one topic
-        covered = best.covered_at is not None
+        # PB-248: the PM's answer aloud holds follow-ups for cover_window_s (the old 3 minutes), not the whole window
+        covered = best.covered_at is not None and now - best.covered_at <= float(self.cfg["cover_window_s"])
         # review round 8: held repeats keep a topic alive (alive_on_repeat), so a topic the other side asks about
         # without a break gets one card per window_s since its last shown one, as a re-ask (orange, never red), and is
         # never held for good; not once the PM answered it (covered), not on a teammate's line, not a search's answer
@@ -543,12 +586,27 @@ class TopicGate:
             fresh = (best.deferred and not best.answered and not covered) or self._new_fact(claim_text(card), hits)
             why = None if fresh else ("topic_covered" if covered else "topic_repeat")
         elif covered:
-            fresh = self._new_fact(unaddressed(line_text), hits) or (direct and not ours and self.new_ask(line_text, hits, question))
+            # PB-248: the PM's answer covers the question its card answered; a direct question to the PM that is
+            # another question on the topic still gets its card (call review: a useful follow-up tip was held)
+            # (both ways: a long new question that holds the short answered one is still another question; a check of
+            # the answer, "Are you sure?", has under 3 content stems and asks nothing new)
+            body = stems(" ".join(w for w in _words(ask_body(unaddressed(line_text))) if w.lower() not in ASK_ONLY))
+            other_q = bool(best.asked) and len(body) >= 3 and not any(
+                q and same_question(q, line_text, float(self.cfg["same_question_min"]))
+                and same_question_both(q, line_text, float(self.cfg["same_question_min"])) for q in best.asked.values())
+            fresh = self._new_fact(unaddressed(line_text), hits) or (
+                direct and not ours and (other_q and (question or is_ask(line_text)) or self.new_ask(line_text, hits, question)))
             why = None if fresh else "topic_covered"
         elif ours and any(t.theirs for t in hits):
             why = "topic_repeat"                # a teammate talking on the client's question does not ask it again
         else:
             why = None if self.new_ask(line_text, hits, question) else "topic_repeat"
+        # PB-248 (owner 11.12): a question first asked more than question_stale_s ago is not repeated once the call
+        # picture's topic (now_topic) is another one; a new number or name on it still passes as a new fact
+        if (not why and now_topic and now - best.first_at > float(self.cfg["question_stale_s"])
+                and not near(" ".join(str(card.get(k) or "") for k in ("topic", "q", "gist")), now_topic)
+                and not self._new_fact(unaddressed(line_text), hits)):
+            why = "topic_old_question"
         if why and self.cfg["alive_on_repeat"]:  # still asked about: the window runs from now, the card is in Earlier
             best.last_at = max(best.last_at, now)
         return why, True
@@ -589,13 +647,19 @@ class TopicGate:
         uid = uid or "_" + str(id(card))      # "_": no uid of its own, a retract can not take it away
         self.shown = [s for s in self.shown if s.uid != uid and now - s.at <= float(self.cfg["contradiction_window_s"])]
         self.shown.append(Shown(uid, now, card, question_of(card, line_text)))
+        w = float(self.cfg["window_s"])
+        self.points = [p for p in self.points if now - p.at <= w and p.uid != uid]
+        if not uid.startswith("_") and point_text(card):
+            # fix round 3: a "what is going on" card (topic_primer) from the PM's own line opens no topic, but a later
+            # card on the same point (meaning or words, below) still takes its place
+            if opens or str(card.get("trigger") or "") == "topic_primer":
+                self.points.append(Point(uid, now, stems(point_text(card)), point_text(card), own=not opens))
         if not opens:
             for t in self.topics:
                 t.uids.discard(uid)
             self.topics = [t for t in self.topics if t.uids]
             return
         # a topic past its window is never matched again (judge, cover): dropped, not rescanned on every card
-        w = float(self.cfg["window_s"])
         self.topics = [t for t in self.topics if now - t.last_at <= w or uid in t.uids]
         key, label = key_of(card)
         if not key:
@@ -615,11 +679,13 @@ class TopicGate:
         if not hits:
             best = self._best(key, label, now, uid)
             hits = [best] if best is not None else []
+        q = question_of(card, line_text)
         if not hits:
             self.topics.append(Topic(set(key), seen, anchors, now, now, {uid}, answer=answer, theirs=theirs, label=label,
-                                     shown_at=now, deferred=defers, answered=states))
+                                     shown_at=now, deferred=defers, answered=states, asked={uid: q}))
             return
         for t in hits:
+            t.asked.setdefault(uid, q)
             t.deferred = t.deferred or defers
             t.answered = t.answered or states
             if reask and uid not in t.uids:
@@ -631,11 +697,59 @@ class TopicGate:
             t.last_at = t.shown_at = now
             t.uids.add(uid)
 
+    def replaced(self, uid: str) -> List[str]:
+        """PB-248 (owner 11.12): a re-ask updates the topic's card instead of adding one. The uids of the earlier cards
+        on the topic this uid was recorded on that answer the same question (same_question on their trigger lines or
+        search questions; two questions on one topic keep two cards), never a "_" row (no card of its own)."""
+        for t in self.topics:
+            if uid in t.uids:
+                q, m = t.asked.get(uid, ""), float(self.cfg["same_question_min"])
+                # fix round 3: both questions' stems (same_question_both), as the PM-answer check: a short question
+                # shares most of its few words with another question on the same thing ("who reads the report?",
+                # "what if the report is late?")
+                return sorted(u for u in t.uids if u != uid and not u.startswith("_") and q and t.asked.get(u)
+                              and same_question(t.asked[u], q, m) and same_question_both(t.asked[u], q, m))
+        return []
+
+    def point_texts(self, uid: str) -> Tuple[str, List[Tuple[str, str]]]:
+        """(this card's point, [(uid, point) of the earlier cards on screen in window_s]): what the engine asks the
+        embedding model about, outside its lock (same_point)."""
+        me = next((p for p in self.points if p.uid == uid), None)
+        if me is None:
+            return "", []
+        return me.text, [(p.uid, p.text) for p in self.points if p.uid != uid and p.at <= me.at]
+
+    def updates(self, uid: str, same_meaning: Iterable[str] = ()) -> List[str]:
+        """PB-248 (owner 11.12): the earlier cards this one updates (they are taken away, it takes their place):
+        the same question on its topic (replaced), the same point by meaning (same_meaning: uids the embedding model
+        found, engine.same_point) or by words (the gists share point_overlap_min of the smaller one's stems, each with
+        point_stems_min or more). The updated cards leave the points, so a third card on the point updates the second."""
+        me = next((p for p in self.points if p.uid == uid), None)
+        out = set(self.replaced(uid)) | set(same_meaning or ())
+        if me is not None and not me.own:
+            n, m = int(self.cfg["point_stems_min"]), float(self.cfg["point_overlap_min"])
+            ask = relayed(me.text)
+            for p in self.points:
+                if not (p.uid != uid and p.at <= me.at and len(me.key) >= n and len(p.key) >= n
+                        and len(me.key & p.key) / min(len(me.key), len(p.key)) >= m):
+                    continue
+                # fix round 3: two cards that pass on a question ("Mike asks: ...") make one point only when they pass
+                # on one question; the asker and the thing asked about are shared by two questions on it ("who reads
+                # the report?", "what if the report is late?")
+                other = relayed(p.text)
+                if ask and other and not same_question_both(ask, other, float(self.cfg["same_question_min"])):
+                    continue
+                out.add(p.uid)
+        out ={u for u in out if u != uid and not u.startswith("_")}
+        self.points = [p for p in self.points if p.uid not in out]
+        return sorted(out)
+
     def forget(self, uid: str) -> None:
         """A retracted card: its topic is free again (a retracted gist must not silence a topic for minutes)."""
         if not uid:
             return
         self.shown = [s for s in self.shown if s.uid != uid]
+        self.points = [p for p in self.points if p.uid != uid]
         keep = []
         for t in self.topics:
             t.uids.discard(uid)
@@ -744,6 +858,7 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
     pending = sorted(((hms_to_s(ln.t) or 0, ln) for ln in lines if ln.speaker == "me" or ln.stag in team),
                      key=lambda x: x[0])
     out, dropped, decided = [], [], {}
+    now_topic = ""
     # the PM's typed questions: a search on the same question (the one its answer said "searching" for, or the quiet
     # one the model asked for next to its answer) is the answer to the PM's question too, never held, and it takes
     # away the cards it contradicts (review round 10); an auto row (the engine's proactive search) stays gated
@@ -755,6 +870,8 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
         elif kind == "searched" and not r.get("auto") and str(r.get("q") or "") in typed_q:
             kind = "typed"
         uid = r.get("uid") or ""
+        if r.get("kind") == "situation" and r.get("topic"):
+            now_topic = str(r["topic"])         # PB-248: the call picture's topic at this point of the call
         if r.get("kind") == "retract" and uid:
             gate.forget(uid)
             if decided.get(uid) is False:
@@ -788,7 +905,8 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
             why = gate.contradiction(card, at, uid, trigger)
         else:
             why, rep = gate.judge(card, trigger, at, uid, searched=kind == "searched", ours=ours,
-                                  direct=str(card.get("trigger") or "") in DIRECT)
+                                  direct=str(card.get("trigger") or "") in DIRECT,
+                                  now_topic=now_topic if kind in ("tip", "heard") else "")
             why = why or gate.contradiction(card, at, uid, trigger)
         if trace is not None:
             trace.append((r.get("at"), kind, why, rep, trigger, card))
@@ -800,6 +918,9 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
         if rep:
             card = demote(dict(card))
         gate.record(card, trigger, at, uid, reask=rep, theirs=theirs, opens=not own)
+        upd = gate.updates(uid) if uid and not own and kind == "tip" else []   # as the engine: tips (_tip_diet)
+        if upd:                                 # PB-248: the same point updates its card (the engine retracts the old)
+            card = dict(card, _update_of=upd)
         if kind == "typed":                     # never held: the cards it says the opposite of are taken away
             for s in gate.contradicted(card, at, uid, trigger):
                 gate.forget(s.uid)

@@ -7,6 +7,13 @@ model_rule: >-
 during_call: >-
   A new risk becomes one quiet card `{"kind":"risk","level":"info","gist":"Risk: <what>","t":"HH:MM:SS","who":"<name>"}`
   in Earlier (the On me colour), never the main card, never red. A risk the PM said himself gets no card (0.9.6, owner: he just said it); it stays in the call picture, the summary and the register.
+  PB-248 (owner 11.12): a card only for a project risk (live_card > areas: money, deadline, scope, access, dependency),
+  at most one per topic in live_card > window_s, and none on a daily or a stand-up (live_card > notes_only_titles, or
+  the Meeting Sheet preset standup): there every risk goes to the notes only.
+# PB-248: read by livetips_m0/tip_filter.py (its DEFAULTS hold the same values; areas are regexes, case-insensitive)
+live_card:
+  window_s: 300
+  notes_only_titles: 'stand[\s-]?up|daily|дейлі|стендап|щоденн|планерк|scrum'
 after_call: >-
   The call summary has a "Risks" section. "Add to risk register" writes one page into the project's Notion risk
   database (Settings > Integrations > Notion > Databases > Risks, else risks_db in the project config) only after the PM
