@@ -52,6 +52,21 @@ check: |
   cap), since they are the call's only task list. notes.log gets one line of counts ("notes check: ..."), never text.
   In the register (rules/commitments.yaml) "us" is on the PM, and a call window item owned by a speaker label takes
   the name of the notes' similar task instead of becoming a second item.
+  PB-259: the full notes' ## Promises go through the same check (notes_check.check_promises). The code numbers the
+  promises (one line each; a label-only line such as "**Ours (Mike):**" or "### З боку команди" gives its owner and side
+  to the lines under it, and a line that says there were none has no number and goes) and gives the list to the Meeting
+  notes request as # PROMISES; ### Evidence has one line per promise {"list": "promise", "n", "t", "quote", "side",
+  "person", "status"}, and a missing one is asked once more as above. A promise without its line, or whose quote is not
+  in the transcript, goes to the Meeting notes' ### Unclear; a found one takes the time of its line, one marked status
+  goes; then, also in clean() mode for saved notes: a promise whose words another promise before it or an action item
+  of the Meeting notes already holds (same owner) goes, its relative days are written as YYYY-MM-DD in place (a bare
+  weekday mid-sentence too; a quote stays as said, with its date after it), and it is written "- [HH:MM:SS] **Owner**:
+  text" with the label's person, else "us"/"them" from the label's side, the evidence or the line's speaker. The
+  section stays in the full notes. Owners (action items and promises) are limited to the names of the call: the
+  people of the Meeting Sheet (every person field: participants, tracker, facts' owners, leads), the notes' participants line, the named speakers,
+  the PM's aliases, the words said in the transcript and the project's names and terms (names_block); another
+  name becomes "us"/"them". When the Meeting notes step fails, notes_check.clean_full gives the full ## Decisions,
+  ## Action items and ## Promises the clean-up without the quote check.
 internal: |
   PB-256 (owner decision): an internal call has no external attendee: the Meeting Sheet's audience is team, or its
   invite (meeting_ref.event_id) lists nobody on their side. Its notes are in Ukrainian (notes_check.INTERNAL_LANGUAGE,

@@ -20,6 +20,8 @@ public enum MeetingNotes {
         /// closing line without a number.
         public var recap: [String] = []
         public var recapNote = ""
+        /// PB-259 (PB-256): "### Client recap", an internal call's lines for the client, in English (as callnotes reads it)
+        public var clientRecap: [String] = []
         public var decisions: [Item] = []
         public var actions: [Item] = []
         public var open: [Item] = []
@@ -112,7 +114,7 @@ public enum MeetingNotes {
         var n = Notes()
         n.madeVia = madeVia(notes) ?? ""
         var cur = ""
-        let keys = ["tl;dr": "tldr", "recap": "recap", "decisions": "decisions", "action items": "actions", "open questions": "open",
+        let keys = ["tl;dr": "tldr", "recap": "recap", "client recap": "clientRecap", "decisions": "decisions", "action items": "actions", "open questions": "open",
                     "topics": "topics", "unclear": "unclear", "risks": "risks", "ризики": "risks", "what changed": "changed",
                     "questions during the call": "threads", "питання під час дзвінка": "threads"]
         for raw in lines {
@@ -156,6 +158,7 @@ public enum MeetingNotes {
             case "threads": n.threads.append(item(body))
             case "risks": n.risks.append(item(body))
             case "changed": n.changed.append(item(body))
+            case "clientRecap": n.clientRecap.append(body)
             default: continue
             }
         }

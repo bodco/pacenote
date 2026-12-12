@@ -42,13 +42,13 @@ WORDS = {
            "not_found": "Not found in the transcript, left out of {what}: {text}",
            "no_quote": "No quote from the transcript given, left out of {what}: {text}",
            "undated": "Due \"{due}\" is no date, left out of the item: {text}",
-           "decisions": "Decisions", "actions": "Action items"},
+           "decisions": "Decisions", "actions": "Action items", "promises": "Promises"},
     "uk": {"date": "Дата і час", "length": "тривалість", "people": "Учасники", "ours": "наші", "theirs": "їхні",
            "h": "год", "min": "хв", "us": "ми", "them": "вони", "unclear_head": "### Unclear",
            "not_found": "Не знайдено в транскрипті, прибрано з {what}: {text}",
            "no_quote": "Немає цитати з транскрипту, прибрано з {what}: {text}",
            "undated": "Термін без дати \"{due}\", прибрано з пункту: {text}",
-           "decisions": "Decisions", "actions": "Action items"},
+           "decisions": "Decisions", "actions": "Action items", "promises": "Promises"},
 }
 
 _LINE = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\]\s+([^:(\[]+?)(?:\s*\[S\d+\])?(?:\s*\([\w+-]+\))?:\s*(.*)$")
@@ -179,6 +179,20 @@ def header(md, text: str, title: str, lang: str, sheet: Optional[dict] = None, a
     return "\n".join(out) + "\n"
 
 
+def people_of(notes: str) -> str:
+    """PB-259 fix round 1: the participants line of the notes' header (header() above, "**Participants:** ours: ...;
+    theirs: ..."), "" without one. The names of the call as the notes were made, a source of owners for known_names."""
+    heads = "|".join(re.escape(w["people"]) for w in (_w("en"), _w("uk")))
+    for l in (notes or "").split("\n"):
+        if l.startswith("## "):
+            break
+        m = re.match(r"^\*\*(?:" + heads + r"):\*\*", l)
+        if m:              # the names only: no "Participants", "ours:", "theirs:" as names
+            sides = "|".join(re.escape(w[k]) for w in (_w("en"), _w("uk")) for k in ("ours", "theirs"))
+            return re.sub(r"(?i)(?<!\w)(?:" + sides + r")\s*:", " ", l[m.end():]).strip()
+    return ""
+
+
 def with_header(notes: str, head: str) -> str:
     """The model's answer without anything above its first "## " heading, under the code's header."""
     ls = notes.split("\n")
@@ -231,6 +245,7 @@ def _same(a: str, b: str, share: float = 0.6) -> bool:
     return similar(a, b, share) and sorted(re.findall(r"\d+", a)) == sorted(re.findall(r"\d+", b))
 
 
+_EV_LISTS = {"decisi": "decision", "action": "action", "promis": "promise"}     # PB-259: promises too
 _EV_BOLD = re.compile(r"^\*\*\s*evidence\s*:?\s*\*\*\s*:?$", re.I)
 _EV_HEAD = re.compile(r"^(?:#{2,4}\s*evidence\s*:?|\*\*\s*evidence\s*:?\s*\*\*\s*:?)$", re.I)
 
@@ -257,10 +272,10 @@ def take_evidence(section: str) -> Tuple[str, Dict[Tuple[str, int], dict], bool]
             k = (str(o.get("list") or "").lower()[:6], int(o.get("n") or 0))
         except (ValueError, TypeError, AttributeError):
             continue
-        if k[0] in ("decisi", "action") and k[1] >= 1:
+        if k[0] in _EV_LISTS and k[1] >= 1:
             # fix round 6: the first line for a number wins; a second one (a restarted numbering under a repeated
             # heading) never gives another item's quote
-            out.setdefault(("decision" if k[0] == "decisi" else "action", k[1]), o)
+            out.setdefault((_EV_LISTS[k[0]], k[1]), o)
     return "\n".join(keep), out, seen
 
 
@@ -323,7 +338,8 @@ RELATIVE = re.compile(r"(?<!\w)(?:today|tonight|tomorrow|yesterday|" + _WD + "|"
 # fix round 2: a relative day inside an item's text, with its preposition ("by Friday", "до п'ятниці"). Fix round 3:
 # also a weekday with next/this ("next Tuesday"), a bare weekday that ends a clause or comes before a part of the day
 # ("send it Monday", "call them Friday morning"), and a start ("з понеділка", "from Monday"), which is dated in place,
-# never made the due. "the Friday release notes" and "tomorrow's demo" name no day. Only what to_iso can date.
+# never made the due. "the Friday release notes" and "tomorrow's demo" name no day here (Action items, PB-256); in
+# Promises a possessive day gets its date after it (_POSS, PB-259). Only what to_iso can date.
 _PREP = r"(?:by|on|for|until|till|before|due|до|у|в|на|не пізніше)"
 _START = r"(?:from|since|starting|after|з|із|від|після)"
 _NEXT = r"(?:next|this|coming|наступн\w*|цього|цей|цю)"
@@ -590,6 +606,85 @@ def _owner_ok(owner: str, e: dict) -> bool:
     return e.get("person") is not False
 
 
+_PERSON_KEYS = ("name", "who", "owner", "lead", "speaker", "assignee", "person")
+
+
+def sheet_people(sheet: Optional[dict]) -> List[str]:
+    """PB-259 fix round 1: every person the Sheet names, not only its participants: the Tracker's waiting items
+    ({"who"}), the facts' owners ({"value": {"owner"}}), the agenda leads and speakers. Read only."""
+    out: List[str] = []
+
+    def walk(x, depth: int = 0) -> None:
+        if depth > 10:
+            return
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k in _PERSON_KEYS and isinstance(v, str):
+                    for s in re.split(r",|/|&|\band\b|\bі\b|\bта\b", v):
+                        s = s.strip()
+                        if s and len(s) <= 60 and s.lower() not in ("me", "you", "я", "ви", "pm") and s not in out:
+                            out.append(s)
+                else:
+                    walk(v, depth + 1)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, depth + 1)
+    walk(sheet or {})
+    return out
+
+
+def known_names(transcript: str, sheet: Optional[dict], aliases, names: str = "") -> Tuple[List[str], set]:
+    """PB-259 (PB-256 review): the names an owner may have: every person of the Sheet (sheet_people), the named
+    speakers and the PM's aliases, and the words said in the transcript (a name said on the call, "hi Emily").
+    Fix round 1: also the words of the project's names and terms (callnotes.names_block, the same text the meeting
+    request gets), so a colleague the model took from there keeps their name."""
+    names_ = sheet_people(sheet) + speakers(transcript) + [a for a in aliases or [] if str(a).strip()]
+    words = set(_norm(" ".join(x["text"] for x in lines(transcript))).split())
+    # the names, not names_block's own instruction sentences
+    own = "\n".join(l for l in (names or "").split("\n")
+                    if not re.match(r"^(?:The PM is |Names and terms of the project)", l))
+    words |= {w for w in _norm(own).split() if len(w) > 1}
+    return names_, words
+
+
+def _known(owner: str, known: Tuple[List[str], set]) -> bool:
+    """An owner of the call: a side word, else one of its names (by the first name) is a name of the call or a word
+    said on it ("Mike T." when "Mike" spoke; the first five letters, as _same_name)."""
+    names, words = known
+    for part in re.split(r",|/|&|\band\b|\bі\b|\bта\b", owner):
+        o = part.strip()
+        if not o:
+            continue
+        if o.lower() in PM_WORDS or o.lower() in ("we", "they"):
+            return True
+        if any(_same_name(o, n) for n in names):
+            return True
+        x = [w for w in _norm(o).split() if len(w) > 1]
+        if x and (x[0] in words or (len(x[0]) >= 5 and any(w[:5] == x[0][:5] for w in words))):
+            return True
+        # the same name in the other script ("Emily" in the notes, "Емілі" said): the first four letters, transliterated
+        f = _latin(x[0]) if x else ""
+        if len(f) >= 4 and any(_latin(w)[:4] == f[:4] for w in list(words) + [m for n in names for m in _norm(n).split()[:1]]
+                               if _cyr(w) != _cyr(x[0])):
+            return True
+    return False
+
+
+_TRANSLIT = str.maketrans({"а": "a", "б": "b", "в": "v", "г": "h", "ґ": "g", "д": "d", "е": "e", "є": "ie", "ж": "zh",
+                           "з": "z", "и": "y", "і": "i", "ї": "i", "й": "i", "к": "k", "л": "l", "м": "m", "н": "n",
+                           "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "kh", "ц": "ts",
+                           "ч": "ch", "ш": "sh", "щ": "shch", "ь": "", "ю": "iu", "я": "ia", "ы": "y", "э": "e",
+                           "ё": "e", "ъ": "", "'": "", "’": ""})
+
+
+def _latin(w: str) -> str:
+    return w.lower().translate(_TRANSLIT)
+
+
+def _cyr(w: str) -> bool:
+    return bool(re.search(r"[а-яіїєґё]", w.lower()))
+
+
 def lacks_evidence(section: str) -> bool:
     """Fix round 5: an answer with decisions or action items and no ### Evidence at all (skipped or cut before it):
     make_meeting asks once more, and verify() keeps none of its items."""
@@ -602,23 +697,25 @@ def lacks_evidence(section: str) -> bool:
 
 
 def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: List[str] = (),
-           sheet: Optional[dict] = None) -> Tuple[str, dict]:
+           sheet: Optional[dict] = None, names: str = "") -> Tuple[str, dict]:
     """The verification pass over one ## Meeting notes section (see the module text), fail-closed (fix round 5): an
     item reaches ### Decisions or ### Action items only when its quote is found in the transcript; an item with no
     evidence line goes to ### Unclear, whether the answer has ### Evidence or not. Then clean() fixes what stays.
     Returns the section and the counts {decisions, actions, not_found, no_quote, no_evidence, duplicates, status,
     dates, owners} for notes.log (numbers only)."""
-    return _check(section, transcript, md, lang, aliases, gate=True)
+    return _check(section, transcript, md, lang, aliases, gate=True, sheet=sheet, names=names)
 
 
-def clean(section: str, transcript: str, md=None, lang: str = "en", aliases: List[str] = ()) -> Tuple[str, dict]:
+def clean(section: str, transcript: str, md=None, lang: str = "en", aliases: List[str] = (),
+          sheet: Optional[dict] = None, names: str = "") -> Tuple[str, dict]:
     """Only the clean-up of verify(), no quote check: duplicates, status lines, relative dates and owners that are no
-    person. For notes that are already saved (their ### Evidence is gone), such as the criterion 6 replay; never the
-    path of a new answer."""
-    return _check(section, transcript, md, lang, aliases, gate=False)
+    person. For notes that are already saved (their ### Evidence is gone), such as the criterion 6 replay, and (PB-259)
+    the full notes when the Meeting notes step failed (clean_full); never the path of a new answer."""
+    return _check(section, transcript, md, lang, aliases, gate=False, sheet=sheet, names=names)
 
 
-def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool) -> Tuple[str, dict]:
+def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool,
+           sheet: Optional[dict] = None, names: str = "") -> Tuple[str, dict]:
     from .commitments import notes_task
     W = _w(lang)
     section, ev, _ = take_evidence(section)
@@ -628,6 +725,7 @@ def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool) ->
     day = call_date(md or "", transcript)
     pm = [a for a in aliases if a.strip()]
     pm_who = {"я", "me", "pm"} | {a.lower() for a in pm}
+    known = known_names(transcript, sheet, pm, names)
     ls = section.split("\n")
     stats = {"decisions": 0, "actions": 0, "not_found": 0, "no_quote": 0, "no_evidence": int(no_ev), "duplicates": 0,
              "status": 0, "dates": 0, "owners": 0}
@@ -689,7 +787,8 @@ def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool) ->
                 continue
             tk = notes_task(text)
             owner, what, due = tk["owner"], tk["what"], tk["due"]
-            if (owner or gate) and not _owner_ok(owner, e):   # clean(): a line with no **Owner** is kept as written
+            # clean(): a line with no **Owner** is kept as written. PB-259: a name no one of the call has goes too
+            if (owner or gate) and (not _owner_ok(owner, e) or not _known(owner, known)):
                 side = str(e.get("side") or "").lower()
                 if side not in ("us", "them"):
                     line = ls_t[at] if at is not None else _line_at(ls_t, t)
@@ -749,16 +848,24 @@ def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool) ->
             else:
                 drop.add(k)            # its decision left the list (not found, a repeat, no quote)
     out = [l for k, l in enumerate(ls) if k not in drop]
-    if unclear:
-        at, end = _bounds(out, W["unclear_head"])
-        add = ["- " + x for x in unclear]
-        if at is None:
-            out = out + [W["unclear_head"]] + add
-        else:
-            while end > at + 1 and not out[end - 1].strip():
-                end -= 1
-            out = out[:end] + add + out[end:]
-    return "\n".join(out), stats
+    return with_unclear("\n".join(out), unclear, lang), stats
+
+
+def with_unclear(section: str, items: List[str], lang: str = "en") -> str:
+    """The section with these lines added at the end of its ### Unclear (the heading added when there is none)."""
+    if not items:
+        return section
+    out = section.split("\n")
+    head = _w(lang)["unclear_head"]
+    at, end = _bounds(out, head)
+    add = ["- " + x for x in items]
+    if at is None:
+        out = out + [head] + add
+    else:
+        while end > at + 1 and not out[end - 1].strip():
+            end -= 1
+        out = out[:end] + add + out[end:]
+    return "\n".join(out)
 
 
 def _line_at(ls: List[dict], t: str) -> Optional[dict]:
@@ -788,3 +895,381 @@ def counts(section: str, md=None, transcript: str = "") -> dict:
     return {"actions": len(acts), "decisions": len(_item_lines(ls, "### Decisions")), "duplicates": dup,
             "relative_dates": rel, "undated_relative": left, "non_iso_dues": other, "speaker_owners": spk,
             "decisions_sections": section.count("\n### Decisions"), "actions_sections": section.count("\n### Action items")}
+
+
+# ---------------------------------------------------------------- PB-259: the full notes' ## Promises
+PROMISES_HEAD = "## Promises"
+# the side a promise's label names ("Ours", "Theirs (Mike)", "Наші, Emily", "Client side", "З боку команди")
+_US_SIDE = re.compile(r"(?<!\w)(?:ours?|our side|our team|us|we|наш[іаеу]?|нашої|з боку команди|ми)(?!\w)", re.I)
+_THEM_SIDE = re.compile(r"(?<!\w)(?:theirs?|their side|them|they|client(?:['’]s)?(?: side)?|клієнт\w*|їхн\w*|"
+                        r"з боку інших|інш\w+ учасник\w*|співрозмовник\w*|вони)(?!\w)", re.I)
+_SPEAKER_LABEL = re.compile(r"(?:^|\s)(?:speaker|спікер|мовець)[\s_-]*(?:\d+|[a-z])\s*$|^s\d+$", re.I)
+_BOLD_LEAD = re.compile(r"^\*\*(?P<l>[^*]{1,80}?)\s*[.:]?\s*\*\*\s*[.:]?\s*")
+_PLAIN_LEAD = re.compile(r"^(?P<l>[^:«»\"“”*\[\]]{1,60}?)\s*:\s+")
+_ITEM_HEAD = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
+_NO_PROMISE = re.compile(r"^(?:no (?:promises|commitments)\b|nothing (?:was )?promised|(?:жодних|немає|нема)\s+обіцян|"
+                         r"обіцян\w*(?:\s+\S+){0,4}\s+не\s+\w+|обіцянок\s+(?:немає|нема)|"
+                         r"обіцянок(?:\s+\S+){1,3}\s+(?:немає|нема)\s*[.!]?\s*$)", re.I)
+# fix round 2: a day said as a possessive or an adjective ("tomorrow's call", "Friday's demo", "next week's release",
+# "завтрашнього дня", "сьогоднішньому дзвінку"). In Promises it keeps its word and gets its date after it; Action items
+# keep the PB-256 reading ("tomorrow's demo" is a name there).
+_POSS = re.compile(r"(?<![\w'’])(?P<d>today|tonight|tomorrow|yesterday|" + _WD + r"|(?:next|this|coming) (?:week|month))['’]s(?!\w)"
+                   r"|(?<!\w)(?P<u>післязавтрашн|завтрашн|сьогоднішн|вчорашн|учорашн)\w*", re.I)
+_POSS_DATED = re.compile(r"(?:" + _POSS.pattern + r")\s*\(\d{4}-\d\d-\d\d\)", re.I)
+_POSS_DAY = {"післязавтрашн": "післязавтра", "завтрашн": "завтра", "сьогоднішн": "сьогодні", "вчорашн": "вчора",
+             "учорашн": "вчора"}
+
+
+def _poss_iso(m, day: Optional[_dt.date]) -> str:
+    """The date of a possessive or adjective day (_POSS), "" when the text says it is a past habit or none."""
+    if _no_day(m.string, m.start()):
+        return ""
+    return to_iso(m.group("d") if m.group("d") else _POSS_DAY[m.group("u").lower()], day)
+_QUOTED = re.compile(r"«[^»\n]*»|“[^”\n]*”|\"[^\"\n]*\"")
+_QUOTED_DATED = re.compile(r"(?:«[^»\n]*»|“[^”\n]*”|\"[^\"\n]*\")\s*\(\d{4}-\d\d-\d\d\)")
+_ISO_AFTER = re.compile(r"^\s*\(\d{4}-\d\d-\d\d\)")
+_SAME_DAY_I = re.compile(SAME_DAY.pattern, re.I)
+_NOT_NOW = r"(?<!\w)(?:for|by|until|till|up to|as of|до|поки що|на)\s*$"     # "for now", "until now": no day
+_MONTHS = (r"(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|"
+           r"jun|jul|aug|sep|sept|oct|nov|dec|" + "|".join(_UK_MONTHS) + ")")
+_A_DATE = (r"(?:\d{4}-\d\d-\d\d|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTHS + r"(?!\w)|(?<!\w)" + _MONTHS
+           + r"\s+\d{1,2}(?:st|nd|rd|th)?(?!\d)|(?<![\d.])\d{1,2}\.\d{1,2}(?:\.\d{2,4})?(?![\d.]))")
+_GLOSS = re.compile(r"(?:" + _A_DATE + r")\s*,?\s*\(\s*" + _WD + r"\s*\)|(?<!\w)" + _WD + r"\s*,?\s*\(?\s*(?:"
+                    + _A_DATE + r")\)?", re.I)
+
+
+def _promise_bounds(ls: List[str]) -> Tuple[Optional[int], int]:
+    at = next((i for i, l in enumerate(ls) if l.strip().lower().rstrip(":") == PROMISES_HEAD.lower()), None)
+    if at is None:
+        return None, 0
+    return at, next((i for i in range(at + 1, len(ls)) if ls[i].startswith("## ") or ls[i].startswith("Coverage: ")),
+                    len(ls))
+
+
+def promise_block(notes: str) -> Optional[List[str]]:
+    """The lines under the full notes' ## Promises (up to the next "## " or the coverage line), None without one."""
+    ls = notes.split("\n")
+    at, end = _promise_bounds(ls)
+    return None if at is None else ls[at + 1:end]
+
+
+def put_promises(notes: str, block: Optional[List[str]]) -> str:
+    """The notes with the lines under ## Promises replaced (None: as they are); a blank line stays before the next
+    section."""
+    if block is None:
+        return notes
+    ls = notes.split("\n")
+    at, end = _promise_bounds(ls)
+    if at is None:
+        return notes
+    body = list(block)
+    while body and not body[-1].strip():
+        body.pop()
+    return "\n".join(ls[:at + 1] + body + ([""] if end < len(ls) else []) + ls[end:])
+
+
+def _is_name(s: str) -> bool:
+    """A person's name as a label gives it: 1-3 words, each capitalised ("Mike", "Emily R.", "Me"), no digits."""
+    ws = s.split()
+    return (1 <= len(ws) <= 3 and not re.search(r"[\d/&()]", s) and not _label(s)
+            and all(w[:1].isupper() for w in ws) and not _US_SIDE.fullmatch(s) and not _THEM_SIDE.fullmatch(s))
+
+
+def _lead(label: str, plain: bool) -> Optional[dict]:
+    """A promise's label as {side, owner, speaker}: the side its words name, the person in brackets, after a comma
+    or the label itself, and whether it is a speaker label ("Speaker 2"); None when it is no label (a clause)."""
+    s = label.strip().strip(".:").strip()
+    if not s:
+        return None
+    if len(s.split()) > (4 if plain else 8):
+        # fix round 1: a side word or a speaker label, then brackets to the end or a speaker label, is a label at any
+        # length ("Theirs (Speaker 2 and QA)", "Speaker 2, QA and Emily"); a longer clause ("We, as agreed, will send")
+        # still is none
+        head = re.split(r"[(,]", s, 1)[0].strip()
+        if re.match(r"^(?:speaker|спікер|мовець)[\s_-]*(?:\d+|[a-z])(?!\w)", s, re.I):
+            pass           # "Speaker 2 together with QA and the design team": a speaker lead at any length
+        elif (head == s or not (_US_SIDE.fullmatch(head) or _THEM_SIDE.fullmatch(head) or _label(head))
+                or not (re.fullmatch(r"[^()]+\([^()]*\)", s) or _label(s))):
+            return None
+    us, them = bool(_US_SIDE.search(s)), bool(_THEM_SIDE.search(s))
+    side = "us" if us and not them else "them" if them and not us else ""
+    cands = [m.group(1) for m in re.finditer(r"\(([^()]{1,40})\)", s)]
+    m = re.match(r"^[^,(]+,\s*(.+)$", s)
+    if m:
+        cands.append(m.group(1))
+    if not side:
+        cands.append(re.sub(r"\s*\([^()]*\)", "", s))
+    owner = next((c.strip(" .:") for c in cands if _is_name(c.strip(" .:"))), "")
+    speaker = bool(_SPEAKER_LABEL.search(re.sub(r"\s*\([^()]*\)", "", s)) or any(_label(c.strip(" .:")) for c in cands))
+    if not (side or owner or speaker):
+        return None
+    return {"side": side, "owner": owner, "speaker": speaker}
+
+
+def _split_lead(body: str) -> Tuple[Optional[dict], str]:
+    """(the label of a promise line, the rest): "**Ours (Mike):** ...", "Theirs: Emily: ...", "**Mike**: ..."."""
+    for rx, plain in ((_BOLD_LEAD, False), (_PLAIN_LEAD, True)):
+        m = rx.match(body)
+        lab = _lead(m.group("l"), plain) if m else None
+        if lab:
+            rest = body[m.end():].strip()
+            if not lab["owner"]:                   # "Theirs: Emily: the deck" -> Emily
+                m2 = _PLAIN_LEAD.match(rest) or _BOLD_LEAD.match(rest)
+                if m2 and _is_name(m2.group("l").strip(" .:")):
+                    lab["owner"], rest = m2.group("l").strip(" .:"), rest[m2.end():].strip()
+            return lab, rest
+    return None, body
+
+
+def promise_items(notes: str) -> List[dict]:
+    """The lines of the full notes' ## Promises, the promises numbered by code in their order (the meeting request
+    quotes them by these numbers): {line, group, n, t, owner, side, speaker, text, raw, nothing}. One promise is one
+    line (a bullet or a plain line); a line that is only a label ("**Ours (Mike):**", "### З боку команди") is a
+    group line and gives its owner and side to the lines under it. A line that says there were none ("No
+    promises.") has no number."""
+    from .call_lists import is_nothing
+    ls = notes.split("\n")
+    at, end = _promise_bounds(ls)
+    if at is None:
+        return []
+    out: List[dict] = []
+    group: Optional[dict] = None
+    n = 0
+    for i in range(at + 1, end):
+        raw = ls[i].strip()
+        if not raw:
+            continue
+        head = raw.startswith("#")
+        body = re.sub(r"^#+\s*", "", raw) if head else _ITEM_HEAD.sub("", raw)
+        tm = _TIME.match(body)
+        t = tm.group(1) if tm else ""
+        body = body[tm.end():].strip() if tm else body
+        lab, rest = _split_lead(body)
+        if head or (lab and not rest):
+            whole = _lead(re.sub(r"\*", "", body), False) if head else lab
+            group = whole
+            if whole:
+                out.append({"line": i, "group": True})
+            continue
+        if lab is None and group is not None:
+            lab = dict(group)
+        elif lab is not None and group is not None and not lab["side"]:
+            lab["side"] = group["side"]            # "**Speaker 2:**" under "**Theirs:**"
+        lab = lab or {"side": "", "owner": "", "speaker": False}
+        nothing = bool(is_nothing(rest) or (_NO_PROMISE.search(rest)
+                                            and len(re.split(r"(?<=[.!?])\s+", rest.strip())) == 1))
+        if not nothing:
+            n += 1
+        out.append({"line": i, "group": False, "n": 0 if nothing else n, "t": t, "owner": lab["owner"],
+                    "side": lab["side"], "speaker": lab["speaker"], "text": rest, "raw": body, "nothing": nothing})
+    return out
+
+
+def _date_text(text: str, day: Optional[_dt.date]) -> Tuple[str, int]:
+    """A promise's relative days as YYYY-MM-DD from the call day (dates_in_text, written in place). A quote stays as
+    it was said and gets its date after it ("«send it tomorrow» (2026-12-09)"); a date already written next to the
+    day is not written twice."""
+    keep: List[str] = []
+    n = 0
+
+    def mask(m):
+        nonlocal n
+        q = m.group(0)
+        pos = _POSS.search(q[1:-1])
+        piso = _poss_iso(pos, day) if pos else ""          # "last Friday's notes": no date
+        word = relative_in_text(q[1:-1]) or SAME_DAY.search(q.lower())
+        if not _ISO_AFTER.match(text[m.end():]) and (word or piso):
+            iso = to_iso(q[1:-1], day) if word else piso
+            if iso:
+                q += f" ({iso})"
+                n += 1
+        keep.append(q)
+        return "\x00" + chr(0xE000 + len(keep) - 1) + "\x00"
+    def hide(m):                 # a weekday that names a written date ("December 18 (Friday)") stays as it is
+        keep.append(m.group(0))
+        return "\x00" + chr(0xE000 + len(keep) - 1) + "\x00"
+    masked = _QUOTED.sub(mask, text)
+    masked = _GLOSS.sub(hide, masked)
+    k = 0
+
+    def poss(m):                 # fix round 2: "tomorrow's (2026-12-09) call", "із завтрашнього (2026-12-09) дня"
+        nonlocal k
+        q = m.group(0)
+        iso = "" if _ISO_AFTER.match(m.string[m.end():]) else _poss_iso(m, day)
+        if iso:
+            q += f" ({iso})"
+            k += 1
+        keep.append(q)
+        return "\x00" + chr(0xE000 + len(keep) - 1) + "\x00"
+    masked = _POSS.sub(poss, masked)
+    masked, _, k2 = dates_in_text(masked, "", day, may_due=False)
+    k += k2
+
+    def bare(m):                 # a weekday left mid-sentence ("confirmed Tuesday for phase 3"): its date in place
+        nonlocal k
+        s, after = m.string, m.string[m.end():]
+        if (_no_day(s, m.start()) or re.match(r"['’]s\b|\.\w", after)
+                or (re.search(r"(?<!\w)the\s+$", s[:m.start()], re.I) and re.match(r"\s+[^\W\d]", after))):
+            return m.group(0)
+        iso = to_iso(m.group(0), day)
+        k += bool(iso)
+        return iso or m.group(0)
+    masked = _WD_RX.sub(bare, masked)
+
+    def same_day(m):             # "now", "зараз": the call day, written after the word
+        nonlocal k
+        if day is None or _ISO_AFTER.match(m.string[m.end():]) or re.search(_NOT_NOW, m.string[:m.start()], re.I):
+            return m.group(0)
+        k += 1
+        return f"{m.group(0)} ({day.isoformat()})"
+    masked = _SAME_DAY_I.sub(same_day, masked)
+    masked = re.sub(r"(\d{4}-\d\d-\d\d)\s*\(\1\)", r"\1", masked)
+    return re.sub("\x00(.)\x00", lambda m: keep[ord(m.group(1)) - 0xE000], masked), n + k
+
+
+def _side_key(owner: str, aliases) -> str:
+    o = owner.strip().lower()
+    if o in ("us", "ми", "we", "me", "я", "pm") or o in {str(a).lower() for a in aliases}:
+        return "us"
+    return "them" if o in ("them", "вони", "they") else o
+
+
+def _covered(a: str, b: str) -> bool:
+    """Promise `a` says nothing that `b` does not: 60% of its words are in `b`, and its numbers too (dates aside)."""
+    from .commitments import words
+    a2, b2 = (re.sub(r"\d{4}-\d\d-\d\d", " ", s) for s in (a, b))
+    x, y = words(a2), words(b2)
+    return bool(x) and len(x & y) / len(x) >= 0.6 and set(re.findall(r"\d+", a2)) <= set(re.findall(r"\d+", b2))
+
+
+def check_promises(notes: str, transcript: str, md=None, lang: str = "en", aliases=(), ev: Optional[dict] = None,
+                   actions_sec: Optional[str] = None, gate: bool = True,
+                   sheet: Optional[dict] = None, names: str = "") -> Tuple[str, List[str], dict]:
+    """PB-259: the full notes' ## Promises through the check of the Meeting notes lists. gate (a new answer): a promise
+    stays only when its evidence line (list "promise", n its number in promise_items) quotes the transcript, and takes
+    that line's time; one without a line or whose quote is not there goes to ### Unclear (the returned lines), one
+    marked status goes. Both ways: a line that says there were none goes, a repeat (of a promise before it, or of an
+    action item of the Meeting notes, same owner) goes, relative days become YYYY-MM-DD, and the owner is a named
+    person of the call or us/them (not a speaker label, not a name no one of the call has). The label lines move onto
+    their promises. Returns (the notes, the Unclear lines, the counts for notes.log; numbers only)."""
+    from .commitments import notes_task
+    W = _w(lang)
+    st = {"promises": 0, "not_found": 0, "no_quote": 0, "duplicates": 0, "status": 0, "dates": 0, "owners": 0}
+    items = promise_items(notes)
+    if not items:
+        return notes, [], st
+    ls = notes.split("\n")
+    ls_t = lines(transcript)
+    day = call_date(md or "", transcript)
+    pm = [a for a in aliases or [] if str(a).strip()]
+    pm_who = {"я", "me", "pm"} | {a.lower() for a in pm}
+    known = known_names(transcript, sheet, pm, names + "\n" + people_of(notes))
+    if actions_sec is None:
+        from .callnotes import meeting_text
+        actions_sec = meeting_text(notes)
+    a_ls = merge_lists(actions_sec).split("\n")
+    acts = [notes_task(_TIME.sub("", re.sub(r"^\s*[-*•]\s+", "", a_ls[i]).strip()))
+            for i in _item_lines(a_ls, "### Action items")]
+    seen = [(_side_key(a["owner"], pm), a["what"]) for a in acts]
+    ev = ev or {}
+    drop, unclear = set(), []
+    for p in items:
+        i = p["line"]
+        if p["group"] or p["nothing"]:
+            drop.add(i)
+            continue
+        said = (f"{p['owner']}: " if p["owner"] else "") + p["text"]
+        e = ev.get(("promise", p["n"])) or {}
+        t, at = p["t"], None
+        if gate:
+            if not e:
+                st["no_quote"] += 1
+                drop.add(i)
+                unclear.append(W["no_quote"].format(what=W["promises"], text=said))
+                continue
+            near = None
+            m2 = re.match(r"^(\d{1,2}):(\d\d)(?::(\d\d))?$", str(e.get("t") or ""))
+            if m2 and ls_t:
+                near = _secs(m2.group(1), m2.group(2), m2.group(3) or "0")
+                if near < ls_t[0]["s"] - 12 * 3600:
+                    near += 86400
+            at = find_quote(str(e.get("quote") or ""), ls_t, near)
+            if at is None:
+                st["not_found"] += 1
+                drop.add(i)
+                unclear.append(("[" + str(e.get("t")) + "] " if e.get("t") else "")
+                               + W["not_found"].format(what=W["promises"], text=said))
+                continue
+            t = ls_t[at]["t"]
+            if e.get("status") is True:
+                st["status"] += 1
+                drop.add(i)
+                continue
+        owner = p["owner"]
+        if owner and (not _owner_ok(owner, e) or not _known(owner, known)):
+            owner = ""
+        if not owner and (p["side"] or p["speaker"] or p["owner"] or gate):
+            side = p["side"] or str(e.get("side") or "").lower()
+            if side not in ("us", "them"):
+                line = ls_t[at] if at is not None else None
+                side = "us" if line and (line["who"].lower() in pm_who
+                                         or any(_same_name(line["who"], a) for a in pm)) else "them"
+            owner = W[side]
+            st["owners"] += int(p["speaker"] or bool(p["owner"]))
+        text, k = _date_text(p["text"], day)
+        st["dates"] += k
+        key = _side_key(owner, pm)
+        if any((o == key or not key) and _covered(text, w) for o, w in seen):
+            st["duplicates"] += 1
+            drop.add(i)
+            continue
+        seen.append((key, text))
+        st["promises"] += 1
+        ls[i] = "- " + (f"[{t}] " if t else "") + (f"**{owner}**: " if owner else "") + text
+    return "\n".join(l for k, l in enumerate(ls) if k not in drop), unclear, st
+
+
+def clean_full(notes: str, transcript: str, md=None, lang: str = "en", aliases=(), sheet: Optional[dict] = None,
+               names: str = "") -> str:
+    """PB-259 (PB-256 review): when the Meeting notes step failed, the full notes' own ## Decisions, ## Action items
+    and ## Promises still get clean() (repeats, relative days, owners; no quote check, there is no evidence)."""
+    names = names + "\n" + people_of(notes)
+    for head in ("## Decisions", "## Action items"):
+        ls = notes.split("\n")
+        at = next((i for i, l in enumerate(ls) if l.strip().lower().rstrip(":") == head.lower()), None)
+        if at is None:
+            continue
+        end = next((i for i in range(at + 1, len(ls)) if ls[i].startswith("## ") or ls[i].startswith("Coverage: ")),
+                   len(ls))
+        out, _ = clean("#" + head + "\n" + "\n".join(ls[at + 1:end]), transcript, md, lang, aliases, sheet, names)
+        body = out.split("\n")[1:]
+        while body and not body[-1].strip():
+            body.pop()
+        notes = "\n".join(ls[:at + 1] + body + ([""] if end < len(ls) else []) + ls[end:])
+    notes, _, _ = check_promises(notes, transcript, md, lang, aliases, gate=False, sheet=sheet, names=names)
+    return notes
+
+
+def promise_counts(notes: str) -> dict:
+    """For the replay (criterion 3): the promises, those with a relative day (the wide pattern of counts(); a quote
+    with its date after it counts as dated) and those owned by a speaker label. Numbers only."""
+    items = [p for p in promise_items(notes) if not p["group"] and not p["nothing"]]
+
+    def rel(s: str) -> bool:
+        s = _GLOSS.sub(" ", _QUOTED_DATED.sub(" ", s))        # "Thursday (2026-12-03)" names its date
+        s = _POSS_DATED.sub(" ", s)                            # "tomorrow's (2026-12-09) call" too
+        if any(not _no_day(s, m.start()) for m in _POSS.finditer(s)):
+            return True                                        # fix round 2: "tomorrow's call", "завтрашнього дня"
+        return _loose_relative(s) or any(not _ISO_AFTER.match(s[m.end():]) and not re.search(_NOT_NOW, s[:m.start()], re.I)
+                                         for m in _SAME_DAY_I.finditer(s))
+    def spk_lead(raw: str) -> bool:     # fix round 1: the owner position read apart from the parser's labels
+        m = _RAW_LEAD.match(raw)
+        return bool(m and _label(m.group(0).strip("*:. ")))
+    return {"promises": len(items),
+            "relative_dates": sum(1 for p in items if rel(p["text"])),
+            "speaker_owners": sum(1 for p in items if p["speaker"] or (p["owner"] and _label(p["owner"]))
+                                  or spk_lead(p["raw"]))}
+
+
+# the lead of a promise line, whatever the parser takes for a label: its bold part or the text before the first colon
+_RAW_LEAD = re.compile(r"^(?:\*\*[^*]{1,120}\*\*|[^:«»\"“”\n]{1,120}?:)")

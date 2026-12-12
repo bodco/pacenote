@@ -7610,6 +7610,10 @@ func meetingRecap0261() {
     guard let m = MeetingNotes.parse(notes) else { expect(false, "0.26.1: recap section read"); return }
     expect(m.recap == ["**Prod.** I wanted to show it, but they had tested it already.", "**Priority.** Transactions first; affinity groups wait.", "**Table.** A separate one."], "0.26.1: recap points \(m.recap)")
     expect(m.recapNote == "Overall no blockers." && m.decisions.count == 1 && m.tldr == "The export is merged.", "0.26.1: recap note, the rest unchanged")
+    let internalNotes = notes + "\n### Client recap\n- The export reaches production on Tuesday.\nMike sends the release notes.\n### Unclear\n- one name"
+    let ci = MeetingNotes.parse(internalNotes)
+    expect(ci?.clientRecap == ["The export reaches production on Tuesday.", "Mike sends the release notes."] && ci?.unclear.count == 1
+           && ci?.recap.count == 3, "PB-259: ### Client recap read as callnotes.parse_meeting reads it \(ci?.clientRecap ?? [])")
     let lab = MeetingNotes.Labels(title: "", tldr: "Summary", decisions: "Decisions", actions: "A", open: "O", topics: "T", unclear: "U")
     let md = MeetingNotes.markdown(m, lab.withRecap("What happened"))
     expect(md.contains("## What happened\n\n1. **Prod.**") && md.contains("3. **Table.**") && md.contains("Overall no blockers."), "0.26.1: recap in Markdown")

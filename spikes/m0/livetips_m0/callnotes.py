@@ -211,9 +211,11 @@ without a number on where things stand overall (for example: no blockers, moving
 ### Evidence
 - {"list": "decision", "n": 1, "t": "HH:MM:SS", "quote": ""}
 - {"list": "action", "n": 1, "t": "HH:MM:SS", "quote": "", "side": "", "person": true, "status": false}
-  Right after ### Action items, never left out when there are decisions or action items (the app does not read it as
-  notes; without it no decision or action item is kept). One line per item of ### Decisions (list "decision") and of
-  ### Action items (list "action"), each in its order (n starts again at 1 in each list), each one JSON object on one
+- {"list": "promise", "n": 1, "t": "HH:MM:SS", "quote": "", "side": "", "person": true, "status": false}
+  Right after ### Action items, never left out when there are decisions, action items or promises (the app does not
+  read it as notes; without it no decision, action item or promise is kept). One line per item of ### Decisions (list
+  "decision"), of ### Action items (list "action") and of the numbered # PROMISES of the input (list "promise", n its
+  number there; PB-259), each in its order (n starts again at 1 in each list), each one JSON object on one
   line; an item without its line is not kept. quote: the exact words of the transcript the item rests on, copied in
   the transcript's own language, never translated or retold (one line, max 200 characters); t: the time of that
   transcript line; side (action items only): "us" when the PM's side does it, "them" when the other side does;
@@ -421,11 +423,14 @@ CLIENT_RECAP_SYS = """### Client recap
 
 
 def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: str = "", store: dict = None,
-                 agreements: bool = False, aliases: List[str] = ()) -> str:
+                 agreements: bool = False, aliases: List[str] = (), box: dict = None) -> str:
     """One request: the readable ## Meeting notes from the full notes and the transcript with times. PB-153: with the
     Agreement check on, the same request also gives ### Agreement terms (take_terms reads it). PB-256: the same
     request gives ### Evidence (a quote per decision and action item), and the code checks the lists against the
-    transcript (notes_check.verify); an internal call may add the English ### Client recap."""
+    transcript (notes_check.verify); an internal call may add the English ### Client recap. PB-259: the full notes'
+    ## Promises, numbered by code, get evidence lines in the same request and the same check
+    (notes_check.check_promises); the checked lines go to box["promises"] for the caller (notes_check.put_promises),
+    the unconfirmed ones to ### Unclear."""
     from . import notes_check as NC
     L = call_language.language_name(lang)
     active = active_decisions(md)
@@ -436,35 +441,55 @@ def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: s
     if agreements:
         sys_ = sys_.replace(MEETING_TAIL, TERMS_SYS.replace("{CAL}", "(the calendar is above)") + MEETING_TAIL)
     sys_ = PA.append(PA.append(sys_, "summary", store), "recap", store)   # PB-8
-    user = f"Call file: {md.name}.\n\n{register_input(active, area_options(md))}\n\n# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}"
+    promises = [p for p in NC.promise_items(notes) if not p["group"] and not p["nothing"]]
+    plist = ("# PROMISES (the full notes' ## Promises, numbered by the app)\n"
+             + "\n".join(f"{p['n']}. {p['raw']}" for p in promises) + "\n\n") if promises else ""
+    user = f"Call file: {md.name}.\n\n{register_input(active, area_options(md))}\n\n{plist}# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}"
     sec = ask(sys_, user, 8000)   # PB-256: room for ### Evidence
+
+    def no_promise_lines(s: str) -> bool:
+        return bool(promises) and not any(k[0] == "promise" for k in NC.take_evidence(s or "")[1])
     retried = 0
-    if NC.lacks_evidence(sec):   # fix round 5: items but no ### Evidence (skipped or cut): asked once more; the
-        retried = 1              # second answer is taken only when it has evidence lines, else verify keeps none of
-        try:                     # the first one's items (its TL;DR, Recap and Topics stay)
-            again = ask(sys_, user + "\n\nThe previous answer had no ### Evidence: give it right after ### Action items.", 8000)
+    # fix round 5: items but no ### Evidence (skipped or cut): asked once more; the second answer is taken only when it
+    # has evidence lines, else verify keeps none of the first one's items (its TL;DR, Recap and Topics stay).
+    # PB-259: the same when the promises got no evidence line; the second answer then wins only with promise lines.
+    first_bare = NC.lacks_evidence(sec)
+    if first_bare or no_promise_lines(sec):
+        retried = 1
+        try:
+            again = ask(sys_, user + "\n\nThe previous answer had no ### Evidence"
+                        + (" lines for # PROMISES" if not first_bare else "") + ": give it right after ### Action items.", 8000)
         except Exception as e:  # noqa: BLE001
             print("meeting notes: the second ask failed: " + type(e).__name__, file=sys.stderr)
             again = ""
-        if NC.take_evidence(again or "")[1]:
+        if NC.take_evidence(again or "")[1] and (first_bare or not no_promise_lines(again)):
             sec = again
     i = sec.find(MEETING_HEAD)
-    sec, stats = checked_meeting(sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec, transcript, md, lang, aliases,
-                                 sheet, active, internal)
+    sec = sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec
+    ev = NC.take_evidence(sec)[1]
+    sec, stats = checked_meeting(sec, transcript, md, lang, aliases, sheet, active, internal,
+                                 names + "\n" + NC.people_of(notes))     # PB-259 r1: the header's names too
     stats["retried"] = retried
+    if NC.promise_block(notes) is not None:      # PB-259: the full notes' promises, checked like the lists
+        checked, unclear, pst = NC.check_promises(notes, transcript, md, lang, aliases, ev=ev, actions_sec=sec,
+                                                  gate=True, sheet=sheet, names=names)
+        sec = NC.with_unclear(sec, unclear, lang)
+        stats.update({"promise_" + k: v for k, v in pst.items()})
+        if box is not None:
+            box["promises"] = NC.promise_block(checked)
     print("notes check: " + " ".join(f"{k}={v}" for k, v in stats.items()), file=sys.stderr)   # numbers only
     sec = with_muted(sec, muted_items(transcript, lang))
     return with_threads(sec, thread_items(md, lang))
 
 
 def checked_meeting(sec: str, transcript: str, md, lang: str, aliases, sheet, active: List[dict],
-                    internal: bool):
+                    internal: bool, names: str = ""):
     """PB-256: the model's ## Meeting notes after the check, one sequence for make_meeting and the tests. Fix round 4:
     the check runs first and renumbers the ### Decision register rows by the model's decision numbers (a dropped or
     repeated decision's row goes); only then the rows take the decisions' final words (with_register), so a decision
     whose text the check rewrote ("next week" -> its date) keeps its row."""
     from . import notes_check as NC
-    sec, stats = NC.verify(sec, transcript, md, lang, aliases, sheet)
+    sec, stats = NC.verify(sec, transcript, md, lang, aliases, sheet, names)
     sec = with_register(sec, active)
     if not internal:                     # fix round 2: a Client recap only on an internal call
         sec = NC.drop_block(sec, NC.CLIENT_RECAP_HEAD)
@@ -874,8 +899,10 @@ def make_meeting_only(md: Path, model: str, lang: str, provider=None, aliases: L
     notes = out.read_text(encoding="utf-8")
     store = PA.load()      # PB-8: the additions this run starts with go into the prompt and the stamp
     from . import notes_check as NC
-    notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names_block(aliases or [], config), store,
-                                                              agreements, aliases or [])))
+    box: dict = {}
+    sec = make_meeting(md, notes, text, lang, ask, names_block(aliases or [], config), store, agreements, aliases or [],
+                       box=box)
+    notes = take_register(md, put_meeting(NC.put_promises(notes, box.get("promises")), sec))   # PB-259: checked promises
     notes = NC.drop_full_lists(notes)              # PB-256: one Decisions and one Action items
     notes, terms = take_terms(notes, text) if agreements else (notes, None)     # PB-153: never into the notes file
     checked = _write_then_check(out, md, notes, text, lang, ask)
@@ -1246,15 +1273,22 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
         failed: list = []
         terms = None
         try:   # 0.9.5.2 (rules/notes.yaml schema 2): the readable meeting notes; the full notes are kept whatever happens
-            notes = take_register(md, put_meeting(notes, steps.timed("meeting", make_meeting, md, notes, text, lang, ask, names, store, agreements,
-                                                                     aliases or [])))   # PB-127: register to its file
+            box: dict = {}
+            sec = steps.timed("meeting", make_meeting, md, notes, text, lang, ask, names, store, agreements,
+                              aliases or [], box=box)
+            # PB-127: register to its file; PB-259: the full notes' promises as the check left them
+            notes = take_register(md, put_meeting(NC.put_promises(notes, box.get("promises")), sec))
             notes = NC.drop_full_lists(notes)            # PB-256: one Decisions and one Action items
             if agreements:
                 notes, terms = take_terms(notes, text)          # PB-153: the terms go to the register, never into the notes
         except Exception as e:  # noqa: BLE001
             print("meeting notes: " + str(e)[:200], file=sys.stderr)
-            print("notes check: skipped, the full Decisions and Action items stay unchecked", file=sys.stderr)   # PB-256
             failed.append("meeting_notes")
+            try:   # PB-259 (PB-256 review): the full lists still get the clean-up, without the quote check
+                notes = NC.clean_full(notes, text, md, lang, aliases or [], NC.sheet_of(md), names)
+                print("notes check: the Meeting notes failed, the full lists cleaned without the quote check", file=sys.stderr)
+            except Exception as e2:  # noqa: BLE001
+                print("notes check: skipped, the full lists stay unchecked: " + type(e2).__name__, file=sys.stderr)
         out = call_layout.place(md.name[:-3].replace(".named", "") + ".notes.md", md.parent)
         checked = steps.timed("write_and_sheet_wait", _write_then_check, out, md, notes, text, lang, ask_sheet, sheet)
     _written_in(md, "notes", lang)
