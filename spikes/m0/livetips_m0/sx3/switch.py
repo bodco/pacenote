@@ -16,17 +16,22 @@ never changes the mode itself, the host's `set_mode(project_id, mode)` does, and
                          first (`aside_dir`, named by its content hash), and is removed only after the saved copy checks
                          out. Only files of the copy manifest with `origin = pacenote` in a fresh inventory are
                          touched; own files, voice prints, a `.speakers.json` without a proven voice store and a
-                         cloud-synced folder stay (4.6). A file whose backup copy is not there yet is `waiting`: the
-                         switch stays in M3 and a later run finishes it.
+                         cloud-synced folder stay (4.6). Every file is checked before the first one is removed: a file
+                         whose backup copy is not there yet makes the run `waiting` and a file that must stay for
+                         another reason makes it `blocked`; either way nothing is removed, the switch stays in M3 and a
+                         later run finishes it.
     M2 or M3 > M1 `to_local`
                          Refused (nothing written, nothing deleted) when the organization forbids M1, when another Mac
                          still has `pending` files of the project, when this Mac does, or when any of those answers is
                          unknown. Then: download every object the person owns that has not expired (own graph items
                          through `restore_graph`), never overwriting (a differing file lands next to it as
-                         "name (from server).ext"), check every file on disk against its object, re-list the server and
-                         require the same set, persist the verified object ids, flip to M1, and only then delete exactly
+                         "name (from server).ext"), require every part of every such object on disk (an archive that
+                         unpacks to nothing is a failure, not "nothing to keep"), check every file on disk against its
+                         object, re-list the server and require the same objects with the same `hmac_plain`, persist
+                         the verified object ids, flip to M1, make the files writable, and only then delete exactly
                          those objects on the server. A kill or an error before the flip keeps the project in its mode
-                         and deletes nothing on the server; a kill after the flip resumes into the server delete.
+                         (M3 copy files stay read-only) and deletes nothing on the server; a kill after the flip
+                         resumes into the same after-flip steps and the server delete.
                          Expired recordings are counted, not an error. Colleagues' material (`mine` not `True`) is
                          never downloaded and never listed for deletion.
 
@@ -34,8 +39,11 @@ The person's own folder files are never deleted, moved or overwritten by any of 
 `tmp_dir/switch-<project>` (a host folder on the same disk, outside the project; wiped at the start of each run), or,
 without `tmp_dir`, in the reserved `.sx3-tmp` folder under the project, which the inventory and the watcher must then
 skip. A voice print never comes from the server and is never written. A `.speakers.json` that is already on disk and
-differs from the archive's copy (the archive has the voice vectors split out, the local file still has them) is left as
-it is: no conflict, no twin, `kept` says `local_speakers_kept`, and it is not a copy file. The copy manifest also carries the switch state (`doc["switch"]`).
+differs from the archive's copy (the archive has the voice vectors split out, the local file still has them, or the
+server has a newer revision) is never overwritten. In M2 > M3 it is left as it is (no conflict, no twin, `kept` says
+`local_speakers_kept`, not a copy file; the archive stays on the server). On the way to M1 the archive is deleted on the
+server, so its copy lands next to the original as "name.speakers (from server).json". The copy manifest also carries
+the switch state (`doc["switch"]`).
 
 Host ports (all injected, none implemented here; the object contract and crypto live in other tasks):
 `server.objects()` (objects as mappings or objects: `object_id`, `rel`, `kind`, `origin`, `hmac_plain`, `size`,
@@ -122,6 +130,18 @@ class SwitchResult:
     blockers: List[str] = field(default_factory=list)
 
 
+def _stamp(p) -> Optional[Tuple[int, int]]:
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    return (st.st_size, st.st_mtime_ns)
+
+
+def _revisions(objs: Iterable[Any]) -> set:
+    return {(_attr(o, "object_id"), _attr(o, "hmac_plain")) for o in objs}
+
+
 def _truthy_list(v: Any) -> Optional[List[Any]]:
     """The answer as a list, or None when it is not one (an unknown answer is never 'nothing')."""
     return list(v) if isinstance(v, (list, tuple, set, frozenset)) else None
@@ -161,6 +181,7 @@ class Switcher:
         # is only the fallback, and the inventory and the watcher must then skip it
         self._frag = (Path(tmp_dir) / ("switch-" + project_id)) if tmp_dir is not None else self.root / TMP_DIR
         self._member_rels: set = set()                           # rels that came out of a `.work` archive this run
+        self._complete: set = set()                              # object ids whose every part is on disk this run
 
     # ---- small helpers -------------------------------------------------------------------------------------------
 
@@ -299,6 +320,7 @@ class Switcher:
                 res.failed[rel] = "unsafe_path"
                 return []
             if os.path.isfile(p) and not os.path.islink(p) and self._hash(p) == want:
+                self._complete.add(oid)
                 return [(rel, oid, want)]                      # the copy file is the object: no download
             if os.path.lexists(p) and not keep_both:
                 res.conflicts.append(rel)
@@ -312,7 +334,10 @@ class Switcher:
             if kind == WORK_ARCHIVE:
                 return self._land_members(o, tmp, oid, keep_both=keep_both, res=res)
             landed = self._place(tmp, rel, want, keep_both=keep_both, res=res)
-            return [(landed, oid, want)] if landed is not None else []
+            if landed is None:
+                return []
+            self._complete.add(oid)
+            return [(landed, oid, want)]
         except Exception:
             res.failed[rel] = "download_failed"
             return []
@@ -327,25 +352,38 @@ class Switcher:
             res.failed[rel] = "no_unpacker"
             return []
         out = []
+        members = 0
+        complete = True
         for i, (mrel, data) in enumerate(self.unpack(o, archive)):
+            members += 1
             frag = self._tmp_path("m{}".format(i))
             try:
                 frag.write_bytes(data)
                 h = self._hash(frag)
                 if h is None:
                     res.failed[mrel] = "hash_failed"
+                    complete = False
                     continue
                 q = self._target(mrel)
-                if q is not None and mrel.lower().endswith(SPLIT_SUFFIX) and os.path.isfile(q)                         and not os.path.islink(q) and self._hash(q) != h:
+                if not keep_both and q is not None and mrel.lower().endswith(SPLIT_SUFFIX) and os.path.isfile(q) \
+                        and not os.path.islink(q) and self._hash(q) != h:
                     res.kept[mrel] = "local_speakers_kept"    # the local file still holds the voice vectors the
-                    continue                                   # archive had split out: it is the fuller one
+                    continue                                   # archive had split out: it is the fuller one. The
+                    # server keeps the archive in M3; on the way to M1 (keep_both) the archive's copy lands as a twin
                 landed = self._place(frag, mrel, h, keep_both=keep_both, res=res)
                 if landed is not None:
                     out.append((landed, oid, h))
                     self._member_rels.add(landed)
+                else:
+                    complete = False
             finally:
                 with contextlib.suppress(OSError):
                     os.unlink(frag)
+        if members == 0:
+            res.failed[rel] = "empty_archive"                  # never taken as "nothing to keep"
+            complete = False
+        if complete:
+            self._complete.add(oid)
         return out
 
     def _land_all(self, objs: List[Any], *, keep_both: bool, res: SwitchResult) -> List[Tuple[str, str, str]]:
@@ -550,7 +588,8 @@ class Switcher:
             return SwitchResult("blocked", "inventory_unreadable", blockers=["inventory_unreadable"])
         self._set_sw(**{"from": M3, "to": M2, "phase": PH_DOWNLOAD})
         hard = False
-        for rel, e in sorted(self.state.entries().items()):
+        doomed: List[Tuple[str, Tuple[int, int]]] = []
+        for rel, e in sorted(self.state.entries().items()):     # first look at every file, remove nothing yet
             if not isinstance(e, dict):
                 continue
             p = self.root / rel
@@ -571,20 +610,28 @@ class Switcher:
                 res.kept[rel] = why
                 hard = hard or why not in LEFT_BEHIND and why != WAITING
                 continue
+            doomed.append((rel, _stamp(p)))                      # what was checked (and saved aside, if it differed)
+        if hard:                                                 # the copy stays whole while the switch cannot finish
+            res.status, res.reason = "blocked", "kept_files"
+            return res
+        if any(v == WAITING for v in res.kept.values()):
+            res.status, res.reason = "waiting", WAITING
+            return res
+        for rel, seen in doomed:
+            if seen is None or _stamp(self.root / rel) != seen:
+                res.kept[rel] = "changed_since_check"            # edited after the check: look again next run
+                hard = True
+                continue
             try:
-                _remove_file(p)
+                _remove_file(self.root / rel)
             except OSError:
                 res.kept[rel] = "unlink_failed"
                 hard = True
                 continue
             res.removed.append(rel)
-        for rel in list(res.removed):
             self._forget(rel)
         if hard:
             res.status, res.reason = "blocked", "kept_files"
-            return res
-        if any(v == WAITING for v in res.kept.values()):
-            res.status, res.reason = "waiting", WAITING
             return res
         self._set_sw(phase=PH_FLIPPING)
         if not self._flip(M2):
@@ -676,7 +723,7 @@ class Switcher:
         sw = self._sw()
         if self.mode == M1:                                      # resume after the flip: only the server delete is left
             if sw.get("phase") in (PH_VERIFIED, PH_FLIPPED) and sw.get("to") == M1:
-                return self._server_delete(SwitchResult("incomplete"), sw)
+                return self._server_delete(SwitchResult("incomplete"), self._after_m1_flip())
             if sw.get("phase") == PH_DONE and sw.get("to") == M1:
                 return SwitchResult("done")                      # a restart after everything finished
             return SwitchResult("refused", "already_m1")
@@ -698,15 +745,16 @@ class Switcher:
                 wanted.append(o)
         self._set_sw(**{"from": self.mode, "to": M1, "phase": PH_DOWNLOAD})
         landed = self._land_all(wanted, keep_both=True, res=res)
+        for o in wanted:                                         # every part of every object on disk, or no flip
+            if _attr(o, "object_id") not in self._complete:
+                res.failed.setdefault(str(_attr(o, "rel")), "not_landed")
         if res.failed or res.conflicts:
             res.reason = "download_failed"
             return res
         if not self._graph_back(res):
             return res
-        for rel, _oid, _h in landed:
-            _make_writable(self.root / rel)                      # an M3 copy file is the person's file again in M1
-        again = self._mine()                                     # the server must still hold exactly what we fetched
-        if again is None or {_attr(o, "object_id") for o in again} != {_attr(o, "object_id") for o in objs}:
+        again = self._mine()                                     # the server must still hold exactly what we fetched,
+        if again is None or _revisions(again) != _revisions(objs):     # same ids and same bytes (no newer revision)
             res.reason = "server_changed"
             return res
         if not self._verify_disk(landed, res):                   # the last look at the disk, right before the flip
@@ -727,9 +775,19 @@ class Switcher:
             res.reason = "flip_failed"
             return res
         self._set_sw(phase=PH_FLIPPED)
+        return self._server_delete(res, self._after_m1_flip())
+
+    def _after_m1_flip(self) -> dict:
+        """In M1 (also on a resume after a kill): the files are the person's again, the copy manifest is gone. Before
+        the flip the copy files stay read-only, so a refusal or a failed flip leaves a proper M3 copy."""
+        sw = self._sw()
+        files = sw.get("files") if isinstance(sw.get("files"), dict) else {}
+        for rel in list(files) + list(self.state.entries()):   # a copy file that got a twin is the person's too
+            if self._target(rel) is not None and os.path.isfile(self.root / rel):
+                _make_writable(self.root / rel)
         for rel in list(self.state.entries()):
-            self._forget(rel)                                    # the copy manifest is gone with the copy
-        return self._server_delete(res, self._sw())
+            self._forget(rel)
+        return sw
 
     def _graph_back(self, res: SwitchResult) -> bool:
         if self.restore_graph is None:

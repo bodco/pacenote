@@ -174,9 +174,23 @@ def no_strays(w):
 SPEAKERS = CALL + "/.work/2026-11-05-1430-weekly-sync.speakers.json"
 
 
-def test_a_local_speakers_file_with_its_vectors_is_left_alone_by_every_switch(tmp_path):
+SPEAKERS_TWIN = CALL + "/.work/2026-11-05-1430-weekly-sync.speakers (from server).json"
+
+
+def _archive(w):
+    oid = next(i for i, o in w.store.objs.items() if o["kind"] == "work_archive")
+    return oid, w.store.objs[oid]
+
+
+def _server_speakers(w) -> bytes:
+    _oid, o = _archive(w)
+    return dict(unpack(o, _spill(w, o)))[SPEAKERS]
+
+
+def test_a_local_speakers_file_with_its_vectors_is_never_overwritten_by_any_switch(tmp_path):
     """T9's default keeps the original `.speakers.json` (the voice store is not proven): it differs from the archive's
-    stripped copy, and that is neither a conflict nor a reason for a twin file."""
+    stripped copy. M2 > M3 leaves it alone (no conflict, no twin, nothing leaves the server). The way back to M1 deletes
+    the archive on the server, so its copy must be on disk first: it lands next to the original as a twin."""
     w = world(tmp_path, voice_store=False)
     p = w.root / SPEAKERS
     original = p.read_bytes()
@@ -184,13 +198,74 @@ def test_a_local_speakers_file_with_its_vectors_is_left_alone_by_every_switch(tm
     r = switcher(w).to_copy()
     assert r.status == "done" and r.kept[SPEAKERS] == "local_speakers_kept" and not r.conflicts
     assert p.read_bytes() == original and not read_only(p)
+    assert not (w.root / SPEAKERS_TWIN).exists()
     assert SPEAKERS not in M.MigrationManifest(w.tmp / "state" / "copy-p1.json").entries()
     assert switcher(w).to_server().status == "done"
     assert p.read_bytes() == original
     assert switcher(w).to_local().status == "done"
     assert p.read_bytes() == original
-    assert not list(p.parent.glob("*(from server)*"))
+    assert (w.root / SPEAKERS_TWIN).read_bytes() == _server_speakers(w)
     own_intact(w)
+
+
+def test_m1_never_leaves_an_archive_orphaned_on_the_server(tmp_path):
+    """Review PB-237 (b): the archive's only differing member stayed local, nothing of it landed, and the switch said
+    `done` with the archive still on the server (spec 1A.3 step 4: no server copy is kept)."""
+    w = world(tmp_path, voice_store=False)
+    oid, _o = _archive(w)
+    r = switcher(w).to_local()
+    assert r.status == "done" and w.host.mode == "M1"
+    assert oid in w.store.deleted
+    assert (w.root / SPEAKERS_TWIN).read_bytes() == _server_speakers(w)
+    assert (w.root / SPEAKERS).read_bytes() != _server_speakers(w)          # the original stays as it was
+
+
+def test_m1_never_deletes_a_newer_server_speakers_file_that_is_not_on_disk(tmp_path):
+    """Review PB-237 (a): the speakers were renamed in M2 (a newer archive revision), the local original stayed. Spec
+    8.3: nothing on the server is deleted until every download is on disk and checked."""
+    w = world(tmp_path, voice_store=False)
+    oid, o = _archive(w)
+    packed = json.loads(o["data"])
+    name = next(n for n in packed if n.endswith(".speakers.json"))
+    packed[name] = '{"speakers": {"S1": "Emily"}}'
+    packed["extra.notes.md"] = "one more member"
+    data = json.dumps(packed).encode("utf-8")
+    o.update(data=data, hmac_plain=hm(data), size=len(data))
+    r = switcher(w).to_local()
+    assert r.status == "done" and oid in w.store.deleted
+    assert (w.root / SPEAKERS_TWIN).read_bytes() == b'{"speakers": {"S1": "Emily"}}'
+    assert (w.root / CALL / ".work" / "extra.notes.md").read_bytes() == b"one more member"
+
+
+def test_a_second_run_adopts_the_speakers_twin_and_never_makes_another(tmp_path):
+    w = world(tmp_path, voice_store=False)
+    w.store.on_listing = lambda n: w.store.add("late.md", b"added meanwhile") if n == 2 else None
+    assert switcher(w).to_local().reason == "server_changed"          # the twin is on disk, nothing deleted
+    assert (w.root / SPEAKERS_TWIN).is_file() and w.store.deleted == []
+    assert switcher(w).to_local().status == "done"
+    assert [f.name for f in (w.root / SPEAKERS).parent.glob("*from server*")] == [Path(SPEAKERS_TWIN).name]
+
+
+def test_m1_refuses_to_delete_an_archive_that_unpacks_to_nothing(tmp_path):
+    w = world(tmp_path)
+    oid, _o = _archive(w)
+    r = switcher(w, unpack=lambda obj, path: []).to_local()
+    assert r.status == "incomplete" and w.host.mode == "M2" and w.store.deleted == []
+    assert oid not in w.store.deleted
+
+
+def test_m1_refuses_when_an_object_changed_revision_during_the_download(tmp_path):
+    """Same object id, other bytes on the second listing: what is on disk is no longer what the server holds."""
+    w = world(tmp_path)
+    oid = next(i for i, o in w.store.objs.items() if o["rel"] == "lessons.md")
+
+    def revise(n):
+        if n == 2:
+            w.store.objs[oid].update(data=b"lessons v2", hmac_plain=hm(b"lessons v2"))
+    w.store.on_listing = revise
+    r = switcher(w).to_local()
+    assert r.status == "incomplete" and r.reason == "server_changed"
+    assert w.host.mode == "M2" and w.store.deleted == []
 
 
 def test_the_refusal_is_asked_again_right_before_the_flip(tmp_path):
@@ -362,7 +437,10 @@ def test_m3_to_m2_waits_for_the_backup_copy_and_removes_nothing_of_that_file(tmp
     oid = next(i for i, o in w.store.objs.items() if o["rel"] == "lessons.md")
     w.h.status.lack[oid] = {"backup_verified_at"}
     r = switcher(w).to_server()
-    assert r.status == "waiting" and w.host.mode == "M3" and (w.root / "lessons.md").is_file()
+    assert r.status == "waiting" and w.host.mode == "M3" and r.removed == []
+    for rel, data in pacenote_expected(w).items():             # the copy stays whole, not half removed
+        assert (w.root / rel).read_bytes() == data, rel
+    assert set(M.MigrationManifest(w.tmp / "state" / "copy-p1.json").entries()) == set(pacenote_expected(w))
     w.h.status.lack.clear()                                    # a night later
     r = switcher(w).to_server()
     assert r.status == "done" and w.host.mode == "M2" and not (w.root / "lessons.md").exists()
@@ -375,6 +453,22 @@ def test_m3_to_m2_keeps_a_file_whose_object_is_not_verified(tmp_path, lack):
     w.h.status.lack[oid] = {lack}
     r = switcher(w).to_server()
     assert r.status == "blocked" and (w.root / "lessons.md").is_file() and w.host.mode == "M3"
+
+
+def test_m3_to_m2_never_removes_a_file_edited_after_it_was_checked(tmp_path):
+    w = m3_world(tmp_path)
+    p = w.root / "lessons.md"
+    lessons = next(i for i, o in w.store.objs.items() if o["rel"] == "lessons.md")
+    real = w.h.status
+
+    def status(oid):                                           # another app writes while later files are checked
+        if oid != lessons and p.read_bytes() == b"lessons":
+            os.chmod(p, 0o644)
+            p.write_bytes(b"edited during the check")
+        return real(oid)
+    r = switcher(w, status=status).to_server()
+    assert r.status == "blocked" and r.kept["lessons.md"] == "changed_since_check"
+    assert p.read_bytes() == b"edited during the check" and w.host.mode == "M3"
 
 
 def test_m3_to_m2_keeps_a_file_that_is_not_a_confirmed_object(tmp_path):
@@ -433,6 +527,20 @@ def test_m3_to_m1_uses_the_copy_files_and_downloads_only_the_rest(tmp_path):
     assert not any(read_only(w.root / rel) for rel in pacenote_expected(w))
     assert M.MigrationManifest(w.tmp / "state" / "copy-p1.json").entries() == {}
     own_intact(w)
+
+
+def test_m3_copy_files_stay_read_only_when_the_way_to_m1_stops_before_the_flip(tmp_path):
+    for stop in ("flip", "refusal"):
+        w = m3_world(tmp_path / stop)
+        if stop == "flip":
+            s = switcher(w, set_mode=lambda pid, to: False)
+        else:
+            answers = iter([[], ["now pending"]])
+            s = switcher(w, pending_here=lambda: next(answers))
+        r = s.to_local()
+        assert r.status != "done" and w.host.mode == "M3" and w.store.deleted == []
+        assert all(read_only(w.root / rel) for rel in pacenote_expected(w)), stop
+        assert set(M.MigrationManifest(w.tmp / "state" / "copy-p1.json").entries()) == set(pacenote_expected(w))
 
 
 @pytest.mark.parametrize("what,reason", [("org", "org_forbids_m1"), ("elsewhere", "other_mac_pending"),
@@ -645,6 +753,26 @@ def test_kill_at_every_step_of_the_way_back_to_m1(tmp_path, monkeypatch):
     _kill_run(tmp_path, monkeypatch, world, lambda s: s.to_local(), invariants, finish)
 
 
+def test_kill_at_every_step_of_m3_to_m1(tmp_path, monkeypatch):
+    def invariants(w, k):
+        own_intact(w)
+        if w.host.mode == "M3":
+            assert w.store.deleted == [] and "M1" not in w.host.calls, k
+            for rel in pacenote_expected(w):                                 # still a proper copy before the flip
+                assert read_only(w.root / rel), (k, rel)
+
+    def finish(w):
+        assert w.host.mode == "M1" and w.store.deleted
+        for rel, data in pacenote_expected(w).items():
+            p = w.root / rel
+            assert p.read_bytes() == data and not read_only(p), rel
+        assert M.MigrationManifest(w.tmp / "state" / "copy-p1.json").entries() == {}   # gone on a resume too
+        own_intact(w)
+        no_strays(w)
+
+    _kill_run(tmp_path, monkeypatch, m3_world, lambda s: s.to_local(), invariants, finish)
+
+
 def test_kill_at_every_step_of_m2_to_m3(tmp_path, monkeypatch):
     def invariants(w, k):
         own_intact(w)
@@ -686,9 +814,18 @@ def test_kill_at_every_step_of_m3_to_m2(tmp_path, monkeypatch):
 # ======================================================================================== the six switches
 
 def _chain_step(w, ok_mode):
+    """Own files against the constants they were made from (not a snapshot taken after M1 > M2), and no server twin
+    next to any of them."""
     assert w.host.mode == ok_mode
-    own_intact(w)
+    for rel, data in OWN_FILES.items():
+        p = w.root / rel
+        assert p.read_bytes() == data, (ok_mode, rel)
+        assert not list(p.parent.glob(glob_escape(p.stem) + " (from server*")), (ok_mode, rel)
     no_strays(w)
+
+
+def glob_escape(s: str) -> str:
+    return "".join("[{}]".format(c) if c in "*?[" else c for c in s)
 
 
 def test_own_files_are_byte_identical_across_all_six_switches(tmp_path):
@@ -716,3 +853,4 @@ def test_own_files_are_byte_identical_across_all_six_switches(tmp_path):
     _chain_step(b, "M1")
     assert (b.root / "lessons.md").read_bytes() == b"lessons"   # Pacenote's file is still the person's file in M1
     assert not read_only(b.root / "lessons.md")
+    assert not read_only(b.root / SPEAKERS)                     # a copy file that got a twin is writable again too
