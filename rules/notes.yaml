@@ -24,15 +24,23 @@ check: |
   item the time of its line; drops a repeated item (same owner, similar words and the same numbers) and an action
   item marked status; writes a due said in words as YYYY-MM-DD from the call day (today, tomorrow, a weekday, next
   week, the end of the week or month), else leaves a relative due out ("end of January" is no relative due); a day
-  said in the item text ("send it tomorrow", "до п'ятниці"; a bare weekday only after by/on/до/у) becomes the due when it ends
-  a clause, else its date is written in place (mid-sentence, another day than the due, or a past day such as
-  "yesterday"); "in two weeks", "через тиждень", "this week" and "next month" are dated too, "in a few days" is only
-  counted (undated_relative); weekdays are whole words, never a prefix ("серед", "четвертий"); and
+  said in the item text ("send it tomorrow", "до п'ятниці", "next Tuesday", "на наступний тиждень", and a bare
+  weekday that ends a clause or comes before a part of the day: "send it Monday", "Friday morning") becomes the due
+  when it ends a clause, else its date is written in place (mid-sentence, another day than the due, a past day such
+  as "yesterday", a start such as "з понеділка" or "from Monday", or a day after "and", "to", "is" or "than");
+  "next Friday" is the nearest Friday after the call day; a day after "every" or "last" ("every Friday", "минулої
+  п'ятниці") is no date and stays; abbreviations ("Fri") and "next quarter" are not read; "in two weeks", "через
+  тиждень", "this week" and "next month" are dated too, "in a few days" is only counted (undated_relative); a day in
+  a decision's text is written in place as a date; a day word that is part of a name stays ("the Friday release
+  notes", "tomorrow's demo", "Monday.com"); the replay counts (counts()) see every relative word the wide pattern
+  finds; weekdays are whole words, never a prefix ("серед", "четвертий"); and
   gives an owner that is no person ("Speaker 2", "Speaker A", "SPEAKER_01", "Unknown speaker", a channel name, empty, or
   marked person false) the side word
   "us"/"them" (ми/вони) from the evidence, else from the speaker of its line. A name heard on the call stays. The
-  Decision register and the Agreement terms follow the checked lists. An item without its own evidence line (an older
-  or cut answer) is kept, not judged; owners and dates are still fixed. The Meeting notes list every action item (no
+  Decision register and the Agreement terms follow the checked lists. An item without its own evidence line in an
+  answer that has ### Evidence (a cut answer) goes to ### Unclear too ("No quote from the transcript given"); an
+  evidence line JSON cannot read is read field by field. Only an answer with no ### Evidence at all (an older one)
+  keeps its items unjudged; owners and dates are still fixed. The Meeting notes list every action item (no
   cap), since they are the call's only task list. notes.log gets one line of counts ("notes check: ..."), never text.
   In the register (rules/commitments.yaml) "us" is on the PM, and a call window item owned by a speaker label takes
   the name of the notes' similar task instead of becoming a second item.

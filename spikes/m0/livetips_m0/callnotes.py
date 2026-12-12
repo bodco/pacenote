@@ -231,9 +231,10 @@ Outcome: one line.
   replaces (contradicts or reverses it; not a related topic or a refinement), else 0. Leave the heading out when
   there are no decisions. Inside text values use « » for quotes, never a straight double quote.
 ### Evidence
+- {"list": "decision", "n": 1, "t": "HH:MM:SS", "quote": ""}
 - {"list": "action", "n": 1, "t": "HH:MM:SS", "quote": "", "side": "", "person": true, "status": false}
   One line per item of ### Decisions (list "decision") and of ### Action items (list "action"), each in its order (n
-  from 1), each one JSON object on one line. quote: the exact words of the transcript the item rests on, copied, not
+  starts again at 1 in each list), each one JSON object on one line; an item without its line is not kept. quote: the exact words of the transcript the item rests on, copied, not
   retold (one line, max 200 characters); t: the time of that transcript line; side (action items only): "us" when
   the PM's side does it, "them" when the other side does; person: false when the owner you wrote is a company, a
   team or a product, not a person; status: true when the item is a state or a fact, not a task. The app checks every quote against the transcript: an item that no words of the transcript back is no

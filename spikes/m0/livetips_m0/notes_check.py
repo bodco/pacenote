@@ -6,7 +6,8 @@
   on their side, or the audience set to team). Its notes follow the owner's language rule (INTERNAL_LANGUAGE).
 - verify(): every item of ### Decisions and ### Action items of the Meeting notes is looked up in the transcript by the
   quote the model gave for it under ### Evidence (the same request); an item whose quote is not there leaves the lists
-  for ### Unclear, a found one takes the time of its transcript line, one without an evidence line is kept. Items then
+  for ### Unclear, a found one takes the time of its transcript line; one without an evidence line leaves for ### Unclear
+  too when the answer has ### Evidence (a cut answer), and is kept only when it has none (an older answer). Items then
   lose their duplicates (same owner, similar words and numbers), status statements ("the fix is live"), relative due dates (turned into
   YYYY-MM-DD from the call date, or left out) and owners that are no person ("Speaker 2", or a company the evidence
   marks so): those become "us" or "them". A name heard on the call stays.
@@ -32,10 +33,12 @@ WORDS = {
     "en": {"date": "Date and time", "length": "length", "people": "Participants", "ours": "ours", "theirs": "theirs",
            "h": "h", "min": "min", "us": "us", "them": "them", "unclear_head": "### Unclear",
            "not_found": "Not found in the transcript, left out of {what}: {text}",
+           "no_quote": "No quote from the transcript given, left out of {what}: {text}",
            "decisions": "Decisions", "actions": "Action items"},
     "uk": {"date": "Дата і час", "length": "тривалість", "people": "Учасники", "ours": "наші", "theirs": "їхні",
            "h": "год", "min": "хв", "us": "ми", "them": "вони", "unclear_head": "### Unclear",
            "not_found": "Не знайдено в транскрипті, прибрано з {what}: {text}",
+           "no_quote": "Немає цитати з транскрипту, прибрано з {what}: {text}",
            "decisions": "Decisions", "actions": "Action items"},
 }
 
@@ -235,12 +238,32 @@ def take_evidence(section: str) -> Tuple[str, Dict[Tuple[str, int], dict], bool]
         body = re.sub(r"^[-*•]\s+", "", s)
         try:
             o = json.loads(body[body.find("{"):body.rfind("}") + 1])
+        except ValueError:            # fix round 3: a line JSON cannot read (a straight " inside the quote) still counts
+            o = _loose_evidence(body)
+        try:
             k = (str(o.get("list") or "").lower()[:6], int(o.get("n") or 0))
         except (ValueError, TypeError, AttributeError):
             continue
         if k[0] in ("decisi", "action") and k[1] >= 1:
             out[("decision" if k[0] == "decisi" else "action", k[1])] = o
     return "\n".join(keep), out, seen
+
+
+def _loose_evidence(body: str) -> dict:
+    """The fields of an evidence line JSON cannot read, by pattern: list, n, t, quote (up to the next key), side, and
+    person/status when false/true."""
+    o: dict = {}
+    for k, rx in (("list", r'"list"\s*:\s*"(\w+)"'), ("n", r'"n"\s*:\s*(\d+)'), ("t", r'"t"\s*:\s*"([\d:]*)"'),
+                  ("side", r'"side"\s*:\s*"(\w*)"'),
+                  ("quote", r'"quote"\s*:\s*"(.*?)"\s*(?:,\s*"(?:t|n|list|side|person|status|due)"\s*:|\}\s*$)')):
+        m = re.search(rx, body)
+        if m:
+            o[k] = m.group(1)
+    for k in ("person", "status"):
+        m = re.search(r'"' + k + r'"\s*:\s*(true|false)', body)
+        if m:
+            o[k] = m.group(1) == "true"
+    return o
 
 
 def find_quote(quote: str, ls: List[dict], near: Optional[int] = None) -> Optional[int]:
@@ -282,27 +305,95 @@ RELATIVE = re.compile(r"(?<!\w)(?:today|tonight|tomorrow|yesterday|" + _WD + "|"
                       r"(?:next|this|coming) (?:week|month)|end of (?:the |this |next )?(?:day|week|month)|eod|eow|"
                       r"in \w+ (?:days?|weeks?)|сьогодні|завтра|післязавтра|наступн\w* (?:тижн\w*|тиждень|місяц\w*)|"
                       r"(?:цього|цей) (?:тижн\w*|тиждень|місяц\w*)|кін\w* (?:дня|тижн\w*|місяц\w*)|через \w+ (?:дн\w*|тижн\w*))(?!\w)", re.I)
-# fix round 2: a relative day inside an item's text, with its preposition. A bare weekday needs one ("by Friday", "до
-# п'ятниці"): "the Friday release notes" names no due, nor does "з понеділка" (a start). Only what to_iso can date.
+# fix round 2: a relative day inside an item's text, with its preposition ("by Friday", "до п'ятниці"). Fix round 3:
+# also a weekday with next/this ("next Tuesday"), a bare weekday that ends a clause or comes before a part of the day
+# ("send it Monday", "call them Friday morning"), and a start ("з понеділка", "from Monday"), which is dated in place,
+# never made the due. "the Friday release notes" and "tomorrow's demo" name no day. Only what to_iso can date.
 _PREP = r"(?:by|on|for|until|till|before|due|до|у|в|на|не пізніше)"
+_START = r"(?:from|since|starting|after|з|із|від|після)"
+_NEXT = r"(?:next|this|coming|наступн\w*|цього|цей|цю)"
+_DAYPART = r"(?:morning|afternoon|evening|night|eod|вранці|зранку|вдень|ввечері|увечері)"
 _NUM = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "один": 1, "одну": 1, "два": 2, "дві": 2,
         "три": 3, "чотири": 4, "пять": 5}
 _N = r"(?:\d{1,2}|a|an|one|two|three|four|five|один|одну|два|дві|три|чотири|п['’]?ять)"
 _WEEK_END = r"(?:до\s+)?кін(?:ця|ець)\s+(?:цього\s+|наступного\s+)?(?:дня|тижня|місяця)|end of (?:the |this |next )?(?:day|week|month)"
+_WD_TAIL = r"(?:\s+(?:next week|наступного тижня))?(?!\w)(?!['’]s)(?!\.\w)"
 TEXT_RELATIVE = re.compile(
-    r"(?:,\s*)?(?<!\w)(?:(?:" + _PREP + r")\s+)?(?:the\s+)?(?:" + _WEEK_END + r"|day after tomorrow|tomorrow|today|tonight|"
-    r"yesterday|eod|eow|(?:this|next) (?:week|month)|in " + _N + r" (?:days?|weeks?)|через " + _N + r" (?:дн\w*|тиж\w*)|"
-    r"через тиждень|післязавтра|завтра|сьогодні|в?чора|учора|(?:цього|наступного) (?:тижня|місяця)|"
-    r"на наступному тижні)(?!\w)(?!['’]s)"
-    r"|(?:,\s*)?(?<!\w)" + _PREP + r"\s+(?:the\s+)?(?:next\s+)?" + _WD + r"(?:\s+(?:next week|наступного тижня))?"
-    r"(?!\w)(?!['’]s)", re.I)
+    r"(?:,\s*)?(?<!\w)(?:(?P<p1>" + _PREP + "|" + _START + r")\s+)?(?:the\s+)?(?:" + _WEEK_END + r"|day after tomorrow|tomorrow|"
+    r"today|tonight|yesterday|eod|eow|(?:this|next|coming) (?:week|month)|in " + _N + r" (?:days?|weeks?)|"
+    r"через " + _N + r" (?:дн\w*|тиж\w*)|через тиждень|післязавтра|завтра|сьогодні|в?чора|учора|"
+    r"(?:цього|наступного) (?:тижня|місяця)|(?:наступн\w*|цей) (?:тиждень|місяць)|на наступному тижні)(?!\w)(?!['’]s)"
+    r"|(?:,\s*)?(?<!\w)(?P<p2>" + _PREP + "|" + _START + r")\s+(?:the\s+)?(?:" + _NEXT + r"\s+)?" + _WD + _WD_TAIL +
+    r"|(?:,\s*)?(?<!\w)" + _NEXT + r"\s+" + _WD + _WD_TAIL +
+    r"|(?:,\s*)?(?<![\w'’])" + _WD + r"(?!\w)(?!['’]s)(?!\.\w)(?=\s*(?:[,.;)]|$)|\s+" + _DAYPART + r"(?!\w))", re.I)
+_START_RX = re.compile(r"^\s*,?\s*" + _START + r"\s", re.I)
+# a day after these words is written in place, never cut out ("and Friday", "move it to Friday", "is Friday")
+_CONJ_RX = re.compile(r"(?<!\w)(?:and|or|to|is|was|than|the|this|і|й|та|або|чи|це)\s*$", re.I)
+# a day after these words names no date at all: a habit or a past day ("every Friday", "last Friday", "кожної п'ятниці")
+_NO_DAY_RX = re.compile(r"(?<!\w)(?:every|each|last|past|кожн\w*|минул\w*|попередн\w*)\s+$", re.I)
+
+
+def _no_day(text: str, start: int) -> bool:
+    return bool(_NO_DAY_RX.search(text[:start]))
 # a relative day the check cannot date ("in a few days", "через кілька днів"), counted apart, never stripped
 _UNDATED = re.compile(r"(?<!\w)(?:in a few (?:days|weeks)|через кілька (?:днів|тижнів)|найближчим часом|soon)(?!\w)", re.I)
 
 
 def relative_in_text(text: str):
-    """The relative day an item's text names ("send it tomorrow", "до п'ятниці") as a match, None when none."""
-    return TEXT_RELATIVE.search(str(text or ""))
+    """The relative day an item's text names ("send it tomorrow", "до п'ятниці") as a match, None when none. A day
+    after "every" or "last" ("every Friday", "минулої п'ятниці") is no due and no date: skipped."""
+    s = str(text or "")
+    return next((m for m in TEXT_RELATIVE.finditer(s) if not _no_day(s, m.start())), None)
+
+
+def dates_in_text(what: str, due: str, day: Optional[_dt.date], may_due: bool = True) -> Tuple[str, str, int]:
+    """The relative days of a text dated from the call day: (text, due, how many were changed). A day that ends a clause
+    becomes the due when there is none or it is the same (may_due); another day, a past day, a start ("з понеділка"),
+    a day after "and" or one mid-sentence is written in place as YYYY-MM-DD, its preposition kept."""
+    n = 0
+    for _ in range(6):
+        rel = relative_in_text(what)
+        iso_t = to_iso(rel.group(0).strip(" ,"), day) if rel else ""
+        if not iso_t:
+            break
+        prep = rel.group("p1") or rel.group("p2") or ""
+        tail = re.match(r"\s*(?:[,.;)]|$)", what[rel.end():])       # the day ends a clause
+        past = day is not None and iso_t < day.isoformat()
+        start = bool(_START_RX.match(rel.group(0)))
+        conj = bool(_CONJ_RX.search(what[:rel.start()]))
+        if may_due and (not due or due == iso_t) and tail and not (past or start or conj):
+            rest = what[rel.end():]
+            if re.fullmatch(r"\s*\.\s*", rest):          # "send it next Tuesday." -> "send it", the due follows
+                rest = ""
+            what = re.sub(r"\s+([,.;)])", r"\1", re.sub(r"\s{2,}", " ", what[:rel.start()] + rest)).strip(" ,;")
+            n += int(due != iso_t)
+            due = iso_t
+        else:
+            lead = ", " if rel.group(0).startswith(",") else " "
+            what = what[:rel.start()] + lead + (prep + " " if prep else "") + iso_t + what[rel.end():]
+            what = re.sub(r"\s{2,}", " ", what).strip(" ,;")
+            n += 1
+    return what, due, n
+
+
+def _loose_relative(text: str) -> bool:
+    """For counts(): a relative day the wide RELATIVE sees in a text, apart from the undated ones ("in a few days",
+    counted apart) and a day used as a word of a name ("tomorrow's demo", "the Friday release notes")."""
+    s = str(text or "")
+    if relative_in_text(s):
+        return True
+    und = [m.span() for m in _UNDATED.finditer(s)]
+    for m in RELATIVE.finditer(s):
+        if any(a <= m.start() and m.end() <= b for a, b in und) or _no_day(s, m.start()):
+            continue
+        after = s[m.end():]
+        if re.match(r"\.\w", after):
+            continue                       # "Monday.com": a product, no day
+        if " " not in m.group(0) and (re.match(r"['’]s\b", after) or (re.search(r"(?<!\w)the\s+$", s[:m.start()], re.I)
+                                                                      and re.match(r"\s+[^\W\d]", after))):
+            continue                       # "tomorrow's demo", "the Friday release notes": a name, no day
+        return True
+    return False
 
 
 def to_iso(due: str, day: Optional[_dt.date]) -> str:
@@ -330,23 +421,23 @@ def to_iso(due: str, day: Optional[_dt.date]) -> str:
         return (day + _dt.timedelta(k * unit)).isoformat() if k else ""
     if re.search(r"end of next week|кін\w* наступного тижня", s):
         return (day + _dt.timedelta(7 - day.weekday() + 4)).isoformat()
-    if re.search(r"next month|наступного місяця", s):     # by the end of next month
+    if re.search(r"(?:next|coming) month|наступн\w* місяц\w*", s):    # by the end of next month
         nxt = (day.replace(day=28) + _dt.timedelta(4)).replace(day=28) + _dt.timedelta(4)
         return (nxt - _dt.timedelta(nxt.day)).isoformat()
     if re.search(r"\btomorrow\b|\bзавтра", s):
         return (day + _dt.timedelta(1)).isoformat()
     if re.search(r"\btoday\b|\btonight\b|\beod\b|сьогодні|до кінця дня|end of (?:the )?day", s):
         return day.isoformat()
-    if re.search(r"end of (?:the |this )?month|кін\w* (?:цього )?місяц|this month|цього місяця", s):
+    if re.search(r"end of (?:the |this )?month|кін\w* (?:цього )?місяц|this month|цього місяця|цей місяць", s):
         nxt = (day.replace(day=28) + _dt.timedelta(4))
         return (nxt - _dt.timedelta(nxt.day)).isoformat()
-    if re.search(r"end of (?:the |this )?week|\beow\b|кін\w* (?:цього )?тижн|this week|цього тижня", s):
+    if re.search(r"end of (?:the |this )?week|\beow\b|кін\w* (?:цього )?тижн|this week|цього тижня|цей тиждень", s):
         return (day + _dt.timedelta((4 - day.weekday()) % 7)).isoformat()
     wd = _weekday(s)
-    if re.search(r"next week|наступн\w* тижн|наступного тижня", s) and wd is None:
+    if re.search(r"(?:next|coming) week|наступн\w* (?:тижн|тиждень)", s) and wd is None:
         return (day + _dt.timedelta(7 - day.weekday())).isoformat()
     if wd is not None:
-        if re.search(r"next week|наступн\w* тижн", s):      # "Tuesday next week": that day of the next week
+        if re.search(r"next week|наступн\w* (?:тижн|тиждень)", s):   # "Tuesday next week": that day of the next week
             return (day + _dt.timedelta(7 - day.weekday() + wd)).isoformat()
         return (day + _dt.timedelta((wd - day.weekday()) % 7 or 7)).isoformat()
     return ""
@@ -391,7 +482,8 @@ def _owner_ok(owner: str, e: dict) -> bool:
 def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: List[str] = (),
            sheet: Optional[dict] = None) -> Tuple[str, dict]:
     """The verification pass over one ## Meeting notes section (see the module text). Returns the section and the
-    counts {decisions, actions, not_found, duplicates, status, dates, owners} for notes.log (numbers only)."""
+    counts {decisions, actions, not_found, no_quote, unchecked, duplicates, status, dates, owners} for notes.log
+    (numbers only)."""
     from .commitments import notes_task, similar
     W = _w(lang)
     section, ev, has_ev = take_evidence(section)
@@ -400,8 +492,8 @@ def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: Li
     pm = [a for a in aliases if a.strip()]
     pm_who = {"я", "me", "pm"} | {a.lower() for a in pm}
     ls = section.split("\n")
-    stats = {"decisions": 0, "actions": 0, "not_found": 0, "unchecked": 0, "duplicates": 0, "status": 0, "dates": 0,
-             "owners": 0}
+    stats = {"decisions": 0, "actions": 0, "not_found": 0, "no_quote": 0, "unchecked": 0, "duplicates": 0, "status": 0,
+             "dates": 0, "owners": 0}
     unclear: List[str] = []
     drop = set()
     seen_actions: List[Tuple[str, str, Optional[int]]] = []
@@ -422,8 +514,14 @@ def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: Li
                 if near < ls_t[0]["s"] - 12 * 3600:
                     near += 86400
             at = find_quote(str(e.get("quote") or ""), ls_t, near) if e else None
+            if not e and has_ev:               # fix round 3: the answer has ### Evidence but no line for this item
+                stats["no_quote"] += 1         # (a cut answer): it is not checked, so it leaves the lists too
+                drop.add(i)
+                unclear.append(("[" + t + "] " if t else "") + W["no_quote"].format(
+                    what=W["decisions" if kind == "decision" else "actions"], text=text))
+                continue
             if not e:
-                stats["unchecked"] += 1        # no evidence line (an older or cut answer): kept, not judged
+                stats["unchecked"] += 1        # no ### Evidence at all (an older answer): kept, not judged
             elif at is None:
                 stats["not_found"] += 1
                 drop.add(i)
@@ -433,6 +531,8 @@ def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: Li
             if at is not None:
                 t = ls_t[at]["t"]
             if kind == "decision":
+                text, _, k = dates_in_text(text, "", day, may_due=False)   # "starts next week" -> "starts 2026-12-14"
+                stats["dates"] += k
                 if any(_same(text, x, 0.7) for x, _ in seen_decisions):
                     stats["duplicates"] += 1
                     drop.add(i)
@@ -461,22 +561,8 @@ def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: Li
             elif is_relative(due):
                 stats["dates"] += 1
                 due = ""
-            for _ in range(4):            # fix round 2: "send it tomorrow" -> "send it (due: <its date>)"
-                rel = relative_in_text(what)
-                iso_t = to_iso(rel.group(0).strip(" ,"), day) if rel else ""
-                if not iso_t:
-                    break
-                tail = re.match(r"\s*(?:[,.;)]|$)", what[rel.end():])       # the day ends a clause
-                past = day is not None and iso_t < day.isoformat()
-                if (not due or due == iso_t) and tail and not past:
-                    what = re.sub(r"\s{2,}", " ", (what[:rel.start()] + what[rel.end():])).strip(" ,;")
-                    stats["dates"] += int(due != iso_t)
-                    due = iso_t
-                else:                     # another day, a past day or mid-sentence: the text keeps it as a date
-                    p = re.match(r"\s*,?\s*(" + _PREP + r")\s", rel.group(0), re.I)
-                    what = what[:rel.start()] + (" " + p.group(1) + " " if p else " ") + iso_t + what[rel.end():]
-                    what = re.sub(r"\s{2,}", " ", what).strip(" ,;")
-                    stats["dates"] += 1
+            what, due, k = dates_in_text(what, due, day)    # fix round 2: "send it tomorrow" -> "(due: <its date>)"
+            stats["dates"] += k
             dup = next((k for k, (o, w, a) in enumerate(seen_actions) if o.lower() == owner.lower() and _same(w, what)), None)
             if dup is not None:
                 stats["duplicates"] += 1
@@ -526,9 +612,10 @@ def counts(section: str, md=None, transcript: str = "") -> dict:
     acts = [notes_task(_TIME.sub("", re.sub(r"^\s*[-*•]\s+", "", ls[i]).strip())) for i in _item_lines(ls, "### Action items")]
     dup = sum(1 for k, a in enumerate(acts) if any(b["owner"].lower() == a["owner"].lower() and similar(a["what"], b["what"])
                                                     for b in acts[:k]))
-    rel = sum(1 for a in acts if is_relative(a["due"]) or relative_in_text(a["what"]))
-    # a relative day in the text the check cannot date ("in two weeks", "this week", "yesterday"), counted apart
-    left = sum(1 for a in acts if not relative_in_text(a["what"]) and _UNDATED.search(a["what"]))
+    # fix round 3: the wide RELATIVE, so a form the text pass does not date still counts (an honest replay number)
+    rel = sum(1 for a in acts if is_relative(a["due"]) or _loose_relative(a["what"]))
+    # a relative day in the text the check cannot date ("in a few days", "через кілька днів"), counted apart
+    left = sum(1 for a in acts if not _loose_relative(a["what"]) and _UNDATED.search(a["what"]))
     other = sum(1 for a in acts if a["due"].strip() and not re.fullmatch(r"\d{4}-\d\d-\d\d", a["due"].strip()))
     spk = sum(1 for a in acts if not a["owner"].strip() or _label(a["owner"]))
     return {"actions": len(acts), "decisions": len(_item_lines(ls, "### Decisions")), "duplicates": dup,
