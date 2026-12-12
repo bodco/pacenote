@@ -914,6 +914,7 @@ struct SettingsView: View {
         Pane(id: "team", title: "Team", symbol: "person.3", subtitle: "Call analysis standards and what team leads see."),   // PB-15 A19 (spec 10.3)
         Pane(id: "general", title: "General", symbol: "gearshape", subtitle: "Your name on calls, folders, Notion and how the app behaves."),
         Pane(id: "projects", title: "Projects", symbol: "folder", subtitle: "Your workspaces and projects. Ticked ones show up in Start call."),
+        Pane(id: "storage", title: "Storage", symbol: "externaldrive", subtitle: "Where your projects are kept."),   // PB-122 app-T5a (flag sx3 only)
         Pane(id: "integrations", title: "Integrations", symbol: "point.3.connected.trianglepath.dotted", subtitle: "Notion, calendars and your CRM."),
         Pane(id: "ai", title: "AI", symbol: "cpu", subtitle: "Models, spending limits, the local AI layer and the preparation."),
         Pane(id: "recording", title: "Call recording", symbol: "record.circle", subtitle: "Record the sound or the screen of your calls."),   // 0.9.5
@@ -924,12 +925,12 @@ struct SettingsView: View {
         Pane(id: "usage", title: "Usage", symbol: "chart.bar", subtitle: "Calls this week and the full statistics."),       // 0.9.0: from Home
         Pane(id: "help", title: "Help", symbol: "questionmark.circle", subtitle: "What Pacenote can do and what is new."),  // 0.9.0: from Home
         Pane(id: "about", title: "About", symbol: "info.circle", subtitle: "Version, updates and where your data lives."),
-    ].map { Pane(id: $0.id, title: L("settings.tab." + $0.id), symbol: $0.symbol, subtitle: L("settings.pane." + $0.id)) } }
+    ].map { Pane(id: $0.id, title: $0.id == StorageSettingsNav.paneID ? L("storage.pane.title") : L("settings.tab." + $0.id), symbol: $0.symbol, subtitle: L("settings.pane." + $0.id)) } }
 
     /// 0.14.0 (D2): the sidebar groups. A pane missing here would not show, so CoreChecks-free: keep every pane id listed.
     static let groups: [(key: String, ids: [String])] = [
         ("settings.group.you", ["account", "team", "general"]),
-        ("settings.group.calls", ["projects", "sheet", "recording", "transcription"]),
+        ("settings.group.calls", ["projects", "storage", "sheet", "recording", "transcription"]),
         ("settings.group.connect", ["integrations", "ai"]),
         ("settings.group.more", ["modules", "components", "usage", "help", "about"]),
     ]
@@ -949,7 +950,9 @@ struct SettingsView: View {
                     Text(L(g.key)).pnLabel().foregroundStyle(PN.C.text3)
                         .padding(.horizontal, 8).padding(.top, g.key == Self.groups[0].key ? 2 : 12).padding(.bottom, 2)
                     // PB-15 A19: Team only for a team lead, admin, owner or C-level (the search still reaches it)
-                    ForEach(Self.panes.filter { g.ids.contains($0.id) && ($0.id != "team" || CallAnalysisTeamSettings.showsPage(acct.me)) }) { p in
+                    // PB-122 app-T5a: Storage only with the flag sx3 on
+                    ForEach(Self.panes.filter { g.ids.contains($0.id) && ($0.id != "team" || CallAnalysisTeamSettings.showsPage(acct.me))
+                        && ($0.id != StorageSettingsNav.paneID || StorageSettingsNav.visible(flagOn: SX3Flag.on(model.config))) }) { p in
                         Button { model.tab = p.id; model.integration = nil; model.projectDetail = nil } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: p.symbol).font(PN.sys(13)).frame(width: 18)
@@ -1012,6 +1015,8 @@ struct SettingsView: View {
         case "projects":
             if let slug = model.projectDetail { ProjectSettingsPage(model: model, slug: slug) } else { projects }
         case "ai": ai
+        case "storage":      // PB-122 app-T5a: with the flag off this is not a pane
+            if StorageSettingsNav.visible(flagOn: SX3Flag.on(model.config)) { StorageSettingsPane(model: model) } else { general }
         case "account": AccountSettingsPane()      // B7 (server ADR 5.1)
         case "team": TeamSettingsPane()            // PB-15 A19 (spec 10.3)
         case "recording": RecordingSettingsPane(model: model)
@@ -1949,6 +1954,7 @@ final class SettingsWindow {
         switch tab {
         case "how": return L("settings.how.title")
         case "about": return L("settings.about.windowTitle")
+        case "storage": return L("storage.pane.title")      // PB-122 app-T5a
         case "account", "team", "general", "projects", "ai", "recording", "transcription", "integrations", "usage", "help", "modules", "sheet", "components": return L("settings.tab." + tab)
         default: return L("settings.windowTitle")
         }

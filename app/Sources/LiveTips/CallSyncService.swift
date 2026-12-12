@@ -338,7 +338,7 @@ final class CallSyncService: ObservableObject {
         return (st.isPrivate, PacenoteServer.privateAllowed(org, alreadyPrivate: st.serverPrivate), org)
     }
 
-    func isSkipped(_ t: String) -> Bool { cachedState(for: t)?.skip ?? false }
+    func isSkipped(_ t: String) -> Bool { cachedState(for: t).map { CallSync.effective($0, mode: mode(for: t)).skip } ?? false }
 
     func setPrivate(_ on: Bool, transcript t: String) {
         let change: (inout CallSync.State) -> Void = { st in
@@ -395,13 +395,32 @@ final class CallSyncService: ObservableObject {
     }
 
     func project(for t: String) -> Project? {
-        guard PacenoteAccount.shared.signedIn, let p = PyTool.project(of: t).project, p.serverSync,
+        guard PacenoteAccount.shared.signedIn, let p = PyTool.project(of: t).project, CallSync.syncs(p, flagOn: sx3On),
               !SampleProject.blocksSync(p) else { return nil }          // 0.17.0 (5.1): an untouched sample stays local
         return p
     }
 
-    /// Don't sync this call (or allow it again).
+    /// PB-122 app-T6: the flag `sx3` (config.json features); off = every project acts as M1.
+    private var sx3On: Bool { SX3Flag.on(AppConfig.load(from: AppPaths.config)) }
+
+    /// PB-122 app-T6: the mode a project acts in (M1 while the flag is off).
+    func mode(of p: Project) -> StorageMode { CallSync.mode(of: p, flagOn: sx3On) }
+
+    /// The mode of the call's project; M1 for a call with no project.
+    private func mode(for t: String) -> StorageMode { PyTool.project(of: t).project.map { mode(of: $0) } ?? .local }
+
+    /// PB-122 app-T6: "Don't sync this call" is offered in M1 only (the call page menu).
+    func offersSkip(_ t: String) -> Bool { CallSync.offersSyncChoices(mode(for: t)) }
+
+    /// PB-122 app-T6: the call page's "where the call is" key; nil while the flag is off or for a call with no project.
+    func whereKey(_ t: String) -> String? {
+        guard sx3On, let p = PyTool.project(of: t).project else { return nil }
+        return CallSync.whereKey(mode(of: p))
+    }
+
+    /// Don't sync this call (or allow it again). PB-122 app-T6: in M2 and M3 sync is always on, so skipping is refused.
     func setSkip(_ skip: Bool, transcript t: String) {
+        guard CallSync.skipAllowed(mode(for: t), skip: skip) else { return }
         updateState(t, { $0.skip = skip }) { if !skip { self.sync(t) } }
     }
 
@@ -432,7 +451,7 @@ final class CallSyncService: ObservableObject {
     /// 0.12.1 (B8): the call page's sync line; nil when the call's project does not sync (or signed out). A call
     /// deleted from the server keeps its line while signed in, even after its project stops syncing.
     func status(_ t: String) -> CallSync.Status? {
-        let st = cachedState(for: t)
+        let st = cachedState(for: t).map { CallSync.effective($0, mode: mode(for: t)) }     // PB-122 app-T6: no "not synced" in M2, M3
         guard project(for: t) != nil || (PacenoteAccount.shared.signedIn && st?.removed == true) else { return nil }
         return CallSync.status(st, syncing: running.contains(t))
     }
@@ -518,6 +537,12 @@ final class CallSyncService: ObservableObject {
         case .failed: AppLog.app("sync: call state not readable, not sent"); return false
         case .missing: st = CallSync.State()
         case .state(let s): st = s
+        }
+        // PB-122 app-T6: a Don't sync left from M1 does not apply in M2 and M3; cleared on disk too, so push's own check agrees
+        if mode(of: p).onServer, st.skip {
+            st.skip = false
+            let cleared = await onStateQueue({ CallSync.update(path) { $0.skip = false } })
+            if let saved = cleared.saved { cacheState(saved, for: t) }
         }
         guard CallSync.sends(st) else { return false }
         if st.clientCallID.isEmpty { st.clientCallID = CallSync.clientCallID(device: Self.deviceKey, transcript: t) }

@@ -462,7 +462,7 @@ struct OnboardingView: View {
         case .folder: m.defaultWorkFolder(); m.applyFolders(); SampleProjectMaker.makeOnce(settings); m.next()   // 0.17.0 (5.1)
         case .tools: OnboardingToolsStep.anyConnected ? m.next() : m.skip()               // INT S3: optional
         case .done:
-            finish()
+            finish(storageScreen: false)
             UsageLog.log("practice_call", ["from": "onboarding"])
             (NSApp.delegate as? AppDelegate)?.showDemo()     // the tips window on a sample call, nothing recorded or saved
         default: m.next()
@@ -470,12 +470,15 @@ struct OnboardingView: View {
     }
 
     /// Done: the onboarding never comes back by itself, and What's new for this version is not shown to a new person.
-    func finish() {
+    func finish(storageScreen: Bool = true) {
+        let wasOnboarded = StorageFirstRunWindow.onboarded      // PB-122 app-T4: read before "done" is set
         UserDefaults.standard.set(true, forKey: "onboardingDone")
         AppLog.app("onboarding: done")
         if !settings.config.workRoot.isEmpty { SampleProjectMaker.makeOnce(settings) }    // 0.17.0 (5.1)
         WhatsNewStore.markSeen()
         close()
+        // PB-122 app-T4 (flag sx3 only): the storage first-start screen, M2 preselected for a new account; not over a practice call
+        StorageFirstRunWindow.afterOnboarding(onboardedBefore: wasOnboarded, show: storageScreen)
     }
 
     func projectToggle(_ slug: String) -> some View {

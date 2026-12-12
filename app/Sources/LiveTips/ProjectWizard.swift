@@ -32,9 +32,18 @@ final class ProjectWizardModel: ObservableObject {
     @Published var membersNote = ""
     @Published var busy = false
     @Published var error = ""
+    /// PB-122 app-T4 (SX3, 1A.2): where the new project is kept. Only with the flag `sx3`. The default is the one the
+    /// first-start screen confirmed on this Mac (M1 before that, the app-T1 rule); the organization policy is not fed yet
+    /// (server tasks), so every mode is offered. `sx3` and `storagePolicy` are given by the appshots only.
+    @Published var storageMode: StorageMode = .local
+    let sx3: Bool
+    let storagePolicy: OrgStoragePolicy
 
-    init(settings: SettingsModel, orgID: String = "") {
+    init(settings: SettingsModel, orgID: String = "", sx3: Bool? = nil, storagePolicy: OrgStoragePolicy = OrgStoragePolicy()) {
         self.settings = settings
+        self.sx3 = sx3 ?? SX3Flag.on(settings.config)
+        self.storagePolicy = storagePolicy
+        storageMode = StorageWizardDefault.mode(accountDefault: StorageFirstRunWindow.savedDefault, policy: storagePolicy)
         self.orgID = orgID                    // 0.17.0 (5.3): from the organization setup, already there
         parent = ProjectWizardCore.parent(workRoot: settings.config.workRoot, workspaces: settings.registry.workspaces.map(\.root))
         language = settings.config.uiLanguage.isEmpty ? "en" : settings.config.uiLanguage
@@ -144,6 +153,7 @@ final class ProjectWizardModel: ObservableObject {
         p.about = String(about.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
         p.client = client.trimmingCharacters(in: .whitespacesAndNewlines)
         p.goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        if sx3 && folderMode == .new { p.storageMode = storageMode }   // PB-122 app-T4: only a folder the wizard made (empty); an existing one needs the migration (1A.3, app-T7)
         p.defaultLanguage = language; p.clientLanguage = clientLanguage
         p.glossary = ProjectWizardCore.glossary(glossary)
         p.links = ProjectWizardCore.links(linksText)
@@ -171,6 +181,9 @@ struct ProjectWizardView: View {
     init(settings: SettingsModel, orgID: String = "", done: @escaping (String?) -> Void) {
         _m = StateObject(wrappedValue: ProjectWizardModel(settings: settings, orgID: orgID)); self.done = done
     }
+
+    /// PB-122 app-T4: the appshots give a model with the flag on and a step set.
+    init(model: ProjectWizardModel, done: @escaping (String?) -> Void) { _m = StateObject(wrappedValue: model); self.done = done }
 
     var body: some View {
         Group {
@@ -208,7 +221,7 @@ struct ProjectWizardView: View {
                 }
             }
         }
-        .padding(20).frame(width: 520, height: 470)
+        .padding(20).frame(width: 520, height: m.sx3 ? 640 : 470)
         .task { for o in m.teamOrgs where o.orgProjects { await acct.loadOrgProjects(o.id) } }
     }
         .trackScreen("project_wizard", sub: "\(m.step)")
@@ -276,6 +289,11 @@ struct ProjectWizardView: View {
             }
         }
         caption(L("wiz.folder.sub"))
+        if m.sx3 && m.folderMode == .new {
+            Text(L("storage.title")).font(PN.sys(13, .semibold)).padding(.top, 6)
+            StorageModePicker(offered: StorageWizardDefault.offered(policy: m.storagePolicy), suggested: nil, selection: $m.storageMode,
+                              showOrgNoLocalNote: !m.storagePolicy.allowLocalOnly)
+        }
     }
 
     @ViewBuilder var cardStep: some View {

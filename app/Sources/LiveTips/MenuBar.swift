@@ -193,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated { self?.takePendingCallLink() }      // PB-117: a link that started the app
                 // 0.16.0 (D3): What's new after an update, once, never during a call
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { WhatsNewWindow.showIfNeeded(callIsLive: CallEngine.shared.isRunning) } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { MainActor.assumeIsolated { StorageFirstRunWindow.showAtStart() } }   // PB-122 app-T4: flag sx3 only
             }
         } else { homeReady = true }      // 2026-10-27 (owner): Home is the app's main window
     }
