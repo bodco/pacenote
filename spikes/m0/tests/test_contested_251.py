@@ -295,3 +295,114 @@ def test_part_two_numbers_its_found_answers_again_without_losing_a_new_contest(t
                       "at": "10:01:40", "_at": 36100.0})
     _feed(eng2, clock2, "[10:01:38] Me (en): Reports export to Excel as well.", 1, 36101.0)
     assert len(eng2.contested) == 2 and eng2.contested[0]["id"] != eng2.contested[1]["id"]
+
+
+# ---------- review PB-251 r2 ----------
+def test_a_one_word_claim_without_its_date_cuts_no_unrelated_sentence():
+    """r2 finding 2: "fixed on Dec 5" leaves one word ({fix}); a sentence without the date needs words_min shared words."""
+    e = C.entry(dict(RAW, what="fixed on Dec 5", say=""), FACT_UK)
+    assert not C.restates("We need a fix for the export", e)
+    tip = {"kind": "tip", "gist": "x", "phrase": "We need a fix for the export. Mike sends the list today."}
+    assert C.scrub(tip, [e]) == 0 and tip["phrase"].startswith("We need a fix")
+    assert C.restates("Fixed on Dec 5.", e)
+    two = C.entry({"id": "A1", "what": "email templates hardcoded"}, "")
+    assert C.restates("The email templates are hardcoded in the backend", two)
+    # a claim without a date lends none from a sentence with two dates: a Jan 4 sentence is no restatement
+    promise = C.entry({"id": "f2", "what": "payment issues resolved in Phase 2"},
+                      "Say it: fixed on Dec 5, renewals on Jan 4 checked by the PM.")
+    assert promise["_dates"] == set()
+    assert not C.restates("Renewals on Jan 4 are checked by the PM in Phase 2.", promise)
+
+
+SHEET_TWINS = {"blocks": [
+    {"type": "my_focus", "facts": [{"id": "f-my_focus-1", "label": "Card incident", "text": FACT_UK}]},
+    {"type": "agenda", "facts": [{"id": "f-agenda-1", "label": "Card", "text": "Card issue fixed on Dec 5, verified on QA."}]}]}
+
+
+def test_two_sheet_facts_with_one_claim_give_one_card_in_one_round_and_in_two(tmp_path):
+    """r2 finding 1: the claim sits in two Sheet blocks; the call picture returns both ids (one round, then the second
+    id a round later): one card, both ids are marked contested."""
+    from test_engine import _feed, _out
+    twin = dict(RAW, id="f-agenda-1", what="card issue fixed on Dec 5")
+    for rounds, sub in (([[RAW, twin]], "one"), ([[RAW], [twin], [twin]], "two")):
+        eng, clock, seen = _engine(tmp_path / sub, rounds)
+        eng._sheet = lambda: SHEET_TWINS
+        _feed(eng, clock, "[10:00:05] Other (en): Today in the live environment it is the same.", 1, 36005.0)
+        _feed(eng, clock, "[10:00:20] Other (en): So nothing changed for the renewals, Alex?", 2, 36020.0)
+        _feed(eng, clock, "[10:00:40] Other (en): Alex, is the card issue fixed now?", 3, 36040.0)
+        tips, _ = _out(tmp_path / sub)
+        assert len([t for t in tips if t.get("trigger") == "contested_fact"]) == 1, sub
+        assert [e["id"] for e in eng.contested] == ["f-my_focus-1"], sub
+        assert {"f-my_focus-1", "f-agenda-1"} <= eng.contested_shown, sub
+        assert "f-agenda-1" in seen["sit"][-1].split("ALREADY CONTESTED")[-1], sub
+
+
+def test_two_different_facts_on_one_date_are_no_twins(tmp_path):
+    """r2: deduplication needs most of the claim's words, not the date and one word: both facts get a card."""
+    e = C.entry(RAW, FACT_UK)
+    assert C.same_claim(C.entry({"id": "f2", "what": "export bug fixed on Dec 5"}, ""), [e]) is None
+    assert C.same_claim(C.entry({"id": "f2", "what": "card issue fixed on Dec 5"}, ""), [e]) is e
+    assert not C.twin_sentence("Export bug fixed on Dec 5. Renewals on Jan 3.", e)
+    other = {"id": "f-history-3", "who": "Mike Johnson", "t": "10:00:21", "what": "export bug fixed on Dec 5",
+             "said": "the export still fails", "say": "Thanks, Mike: we will check the export today."}
+    sheet = {"blocks": SHEET_TWINS["blocks"] + [{"type": "history", "facts": [
+        {"id": "f-history-3", "label": "Export", "text": "Export bug fixed on Dec 5."}]}]}
+    from test_engine import _feed, _out
+    eng, clock, _ = _engine(tmp_path, [[RAW], [other], [other]])
+    eng._sheet = lambda: sheet
+    _feed(eng, clock, "[10:00:05] Other (en): Today in the live environment it is the same.", 1, 36005.0)
+    _feed(eng, clock, "[10:00:21] Other (en): And the export still fails for us.", 2, 36021.0)
+    tips, _ = _out(tmp_path)
+    assert len([t for t in tips if t.get("trigger") == "contested_fact"]) == 2
+    assert [x["id"] for x in eng.contested] == ["f-my_focus-1", "f-history-3"]
+
+
+def test_a_participant_after_a_pm_vs_search_twin_keeps_the_claim_out(tmp_path):
+    """r2: the same claim first came as the PM against the search (nothing kept out), then a participant contradicts
+    it: no second card, and from now on it is kept out of the tips."""
+    eng, _, _ = _engine(tmp_path, [[]])
+    first = eng._contested_add({"id": "A:1", "what": "card issue fixed on Dec 5, verified on QA", "filter": False})
+    assert first is not None and eng._contested_live() == []
+    assert eng._contested_add(dict(RAW, id="f-agenda-1", fact="Card issue fixed on Dec 5, verified on QA.")) is None
+    assert eng._contested_live() == [first] and first["filter"] is True
+
+
+def test_the_call_picture_gets_room_for_the_contested_key(tmp_path):
+    """r2 (08.12 replay: 5 of 59 pictures stopped at 900 tokens): asked for "contested", the picture's cap grows."""
+    from test_engine import _feed
+    eng, clock, _ = _engine(tmp_path, [[]])
+    caps, real = [], eng.provider.complete
+
+    def spy(**kw):
+        if "PREVIOUS STATE" in str(kw.get("user")):
+            caps.append(kw["max_tokens"])
+        return real(**kw)
+    eng.provider.complete = spy
+    _feed(eng, clock, "[10:00:05] Other (en): Today in the live environment it is the same.", 1, 36005.0)
+    assert caps and caps[0] == 900 + 400
+    eng2, clock2, _ = _engine(tmp_path / "none", [[]])
+    eng2._sheet = lambda: None
+    caps2, real2 = [], eng2.provider.complete
+    eng2.provider.complete = lambda **kw: (caps2.append(kw["max_tokens"]) if "PREVIOUS STATE" in str(kw.get("user")) else None) or real2(**kw)
+    _feed(eng2, clock2, "[10:00:05] Other (en): Hello everyone.", 1, 36005.0)
+    assert caps2 and caps2[0] == 900
+
+
+def test_two_found_answers_with_one_claim_give_one_card(tmp_path):
+    """r2 finding 1: two search answers say the same in other words; the PM contradicted both: one card."""
+    from test_engine import _feed, _out
+    pm1 = {"id": "A1", "who": "PM", "t": "10:00:10", "what": "email templates are editable in the Admin Panel",
+           "said": "the templates are hardcoded", "say": "A correction: the templates are editable in the Admin Panel."}
+    pm2 = dict(pm1, id="A2", what="templates editable in Admin Panel settings")
+    eng, clock, _ = _engine(tmp_path, [[pm1, pm2], [pm2]])
+    eng._sheet = lambda: None
+    clock["t"] = 36012.0
+    eng.tips.append({"kind": "answer", "gist": "🔎 Email templates are editable in the Admin Panel", "q": "templates",
+                     "src": "10:00:11", "at": "10:00:12", "_at": 36012.0})
+    eng.tips.append({"kind": "answer", "gist": "🔎 The Admin Panel lets you edit every email template", "q": "edit",
+                     "src": "10:00:11", "at": "10:00:13", "_at": 36012.5})
+    _feed(eng, clock, "[10:00:10] Me (en): The email templates are hardcoded for now.", 1, 36013.0)
+    _feed(eng, clock, "[10:00:30] Other (en): Can we change them later, Alex?", 2, 36030.0)
+    tips, _ = _out(tmp_path)
+    assert len([t for t in tips if t.get("trigger") == "contested_fact"]) == 1
+    assert len(eng.contested) == 1 and len(eng.contested_shown) == 2

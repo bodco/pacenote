@@ -28,12 +28,14 @@ DEFAULTS = {
     "found_pm_lines": 4,
     "share_min": 0.6,             # a sentence without the claim's date states it with this share of its words
     "words_min": 2,
+    "extra_tokens": 400,          # the call picture's max_tokens grow by this when "contested" is asked (review r2)
     "model_rule": (
         "contested = a participant says something that contradicts one PREPARED FACT (a Sheet fact or a prepared "
         "answer: \"today in live it is the same\" against \"fixed on Dec 5\"), or the PM says the opposite of what "
         "the project search FOUND on this call (\"the templates are hardcoded\" against \"editable in the Admin "
         "Panel\"). id = the fact's id (A<n> for a found answer), who = the speaker, t = the time of the line, "
-        "what = the claim that no longer holds (max 12 words, in {lang}), said = what was said against it (max 12 "
+        "what = the claim that no longer holds, as it was prepared and never with what was said against it (max 12 "
+        "words, in {lang}), said = what was said against it (max 12 "
         "words), say = one honest sentence the PM can say now (in the call's language; for a PM-vs-search contest, "
         "the correction). Only a real contradiction, never a related topic, a question or a refinement; a fact "
         "already contested stays as it is."),
@@ -114,11 +116,28 @@ def entry(raw: dict, fact_text: str, filter_on: bool = True) -> dict:
             "say": say.replace(chr(0x2014), "-"),
             # the claim's dates; a claim without one (the call picture wrote it in the tips language and left the date
             # out) takes the prepared text's (review PB-251 r1). Never both: the Sheet text names other dates too.
-            "filter": bool(filter_on), "_dates": dates(claim) or dates(fact),
+            # review r2 (08.12 replay): only a fact with one date lends it; with two ("Dec 5" and "Jan 4") the claim's
+            # date is unknown and a Jan 4 sentence was cut
+            "filter": bool(filter_on), "_dates": dates(claim) or _lent_date(claim, fact),
             # a sentence with the claim's date needs one word of the claim, the prepared text or the honest phrase (the
             # phrase is in the call's language, the Sheet in its own: "fixed December 5" against "виправлено 5 грудня")
             # the phrase's names ("Mike") are no word of the claim: "Mike paid on Dec 5" states another fact
             "_need": words(claim), "_all": words(claim + " " + fact) | words(_no_names(say))}
+
+
+def _lent_date(claim: str, fact: str) -> set:
+    """The date a claim without one takes from its prepared text: the one date of the fact's sentence that shares the
+    most words with the claim. A sentence with two dates, or none shared, lends nothing (review r2: the Sheet entry
+    of the 08.12 replay took both "Dec 5" and "Jan 4" and cut a Jan 4 sentence)."""
+    cw = words(claim)
+    best, score = set(), 0
+    for p in re.split(r"(?<=[.!?…])\s+", str(fact or "")):
+        n = len(words(p) & cw)
+        if n > score:
+            best, score = dates(p), n
+    if not score:                       # nothing shared (the claim in the other language): a fact with one date only
+        best = dates(fact)
+    return best if len(best) == 1 else set()
 
 
 _LATIN = re.compile(r"[a-z]", re.I)
@@ -145,9 +164,11 @@ def restates(text: str, e: dict, share_min: float = 0.6, words_min: int = 2) -> 
         # no word can be shared, the claim's date alone states it (review PB-251 r1, the 08.12 replay)
         latin = any(_LATIN.search(w) for w in tw)
         return bool(tw) and not any(bool(_LATIN.search(w)) == latin for w in allw)
+    # no date: at least words_min shared words, however short the claim. A one-word claim ("fixed on Dec 5" is
+    # {fix}) is caught only with its date, never by "We need a fix for the export" (review PB-251 r2)
     need = e.get("_need") or set()
     shared = tw & need
-    return bool(need) and len(shared) >= min(words_min, len(need)) and len(shared) >= share_min * len(need)
+    return bool(need) and len(shared) >= words_min and len(shared) >= share_min * len(need)
 
 
 def restates_any(text: str, entries: Iterable[dict], c: Optional[dict] = None) -> Optional[dict]:
@@ -156,6 +177,40 @@ def restates_any(text: str, entries: Iterable[dict], c: Optional[dict] = None) -
         if restates(text, e, float(c.get("share_min", 0.6)), int(c.get("words_min", 2))):
             return e
     return None
+
+
+def same_claim(new: dict, entries: Iterable[dict], c: Optional[dict] = None) -> Optional[dict]:
+    """The entry that already holds the claim of `new` (two Sheet ids or two found answers that say the same thing);
+    a PM-vs-search entry counts too (its filter is off, the claim is the same). Only the claim is compared, never the
+    whole Sheet text: its other sentences share a date with unrelated facts (review PB-251 r2)."""
+    c = c or DEFAULTS
+    claim = new.get("what") or new.get("fact") or ""
+    if not claim.strip():
+        return None
+    for e in entries:
+        if twin_text(claim, e, c) or twin_text(e.get("what") or e.get("fact") or "", new, c):
+            return e
+    return None
+
+
+def twin_text(text: str, e: dict, c: Optional[dict] = None) -> bool:
+    """For deduplication only, stricter than `restates`: the claim's date (when it has one) AND most of the claim's
+    words. "Export bug fixed on Dec 5" is no twin of "card issue fixed on Dec 5" (review PB-251 r2)."""
+    c = c or DEFAULTS
+    t = str(text or "")
+    need = e.get("_need") or set()
+    if not t.strip() or not need or ACK.search(t):
+        return False
+    ds = e.get("_dates") or set()
+    if ds and not (dates(t) & ds):
+        return False
+    shared = words(t) & need
+    return len(shared) >= max(1 if ds else int(c.get("words_min", 2)), float(c.get("share_min", 0.6)) * len(need))
+
+
+def twin_sentence(text: str, e: dict, c: Optional[dict] = None) -> bool:
+    """A Sheet fact one of whose sentences is a twin of the claim."""
+    return any(twin_text(p, e, c) for p in SENT.split(str(text or "")) if p.strip())
 
 
 def _item_text(x) -> str:

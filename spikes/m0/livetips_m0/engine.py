@@ -4441,9 +4441,14 @@ class Engine:
         """One model call for the picture of the call; returns its JSON (or None) and logs what it cost. The stream
         goes to sit_on_text (PB-174: the round's early asks)."""
         on_text = self.sit_on_text
+        max_tokens = int(self.cfg.get("situation_max_tokens", 900))
+        if any(_contested_pool_of(self)):
+            # PB-251 r2: "contested" is the last key; on the 08.12 replay 5 of 59 pictures reached 900 tokens (8 of 60
+            # over 900 with the raise, max 1036) and a cut JSON loses the whole round. Only the tokens written are billed.
+            max_tokens += int(_contested_cfg_of(self).get("extra_tokens", 400))
         c = self._bill(self.provider.complete(model=self.models["classify"], system=[{"text": self._situation_system()}],
                                               user=self._situation_user(ctx, new),
-                                              max_tokens=self.cfg.get("situation_max_tokens", 900), cache_ttl=None,
+                                              max_tokens=max_tokens, cache_ttl=None,
                                               extra=(self.cfg.get("request_extra") or {}).get("classify"),
                                               on_text=on_text))
         self.out_llm.write({"at": s_to_hms(self.clock()), "role": "situation", "model": c.model, "line_id": new[-1].line_id,
@@ -4677,6 +4682,10 @@ class Engine:
         if getattr(self, "contested", None):
             amap = {contested.found_key(a): aid for aid, a in (getattr(self, "_cfound_ids", None) or {}).items()}
             ids = [amap.get(e["id"], "") if e["id"].startswith("A:") else e["id"] for e in self.contested]
+            # review PB-251 r2: the Sheet twins of a contested claim and the answers found to say it again
+            ids += sorted((amap.get(i, "") if i.startswith("A:") else i) for i in self.contested_shown
+                          if i not in {e["id"] for e in self.contested})
+            ids = list(dict.fromkeys(ids))
             if any(ids):
                 parts.append("ALREADY CONTESTED (never return these again): " + ", ".join(i for i in ids if i))
         if self.onme_fixed:          # 0.8.5: the PM's own On me corrections in this call
@@ -4924,6 +4933,16 @@ class Engine:
             return None
         self.contested_shown.add(cid)
         e = contested.entry(rec, str(rec.get("fact") or ""), rec.get("filter", True) is not False)
+        c = _contested_cfg_of(self)
+        # review PB-251 r2: every Sheet fact that states the same claim is contested with it (no card of its own)
+        for fid, text in (getattr(self, "_cfacts", None) or {}).items():
+            if fid not in self.contested_shown and contested.twin_sentence(text, e, c):
+                self.contested_shown.add(fid)
+        twin = contested.same_claim(e, self.contested, c)
+        if twin is not None:            # the same claim under another id: one card a call
+            if e["filter"] and not twin.get("filter", True):
+                twin["filter"] = True   # a participant now contradicts what the PM-vs-search card showed: kept out too
+            return None
         self.contested.append(e)
         return e
 

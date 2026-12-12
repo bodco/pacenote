@@ -206,13 +206,14 @@ contested:
   found_pm_window_s: 180        # with the PM's lines of the 3 minutes before each answer
   found_pm_lines: 4
   share_min: 0.6                # a sentence without the claim's date states it with 60% of the claim's words
-  words_min: 2
+  words_min: 2                  # and at least 2 of them, however short the claim (review r2)
+  extra_tokens: 400             # the call picture's max_tokens grow by this when "contested" is asked (08.12: 5 of 59 at 900)
   model_rule: >-
-    contested = a participant says something that contradicts one PREPARED FACT (a Sheet fact or a prepared answer:
+    contested =a participant says something that contradicts one PREPARED FACT (a Sheet fact or a prepared answer:
     "today in live it is the same" against "fixed on Dec 5"), or the PM says the opposite of what the project search
     FOUND on this call ("the templates are hardcoded" against "editable in the Admin Panel"). id = the fact's id (A<n>
-    for a found answer), who = the speaker, t = the time of the line, what = the claim that no longer holds (max 12
-    words, in {lang}), said = what was said against it (max 12 words), say = one honest sentence the PM can say now
+    for a found answer), who = the speaker, t = the time of the line, what = the claim that no longer holds, as it was
+    prepared and never with what was said against it (max 12 words, in {lang}), said = what was said against it (max 12 words), say = one honest sentence the PM can say now
     (in the call's language; for a PM-vs-search contest, the correction). Only a real contradiction, never a related
     topic, a question or a refinement; a fact already contested stays as it is.
 long_kinds: [speech, agenda, sos, catch_up, your_turn]   # may exceed the length limits
