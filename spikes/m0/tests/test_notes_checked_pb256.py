@@ -56,9 +56,103 @@ Outcome: starts February 1.
 
 
 def _sec():
-    reg = CN.with_register(SECTION, [])
-    out, stats = NC.verify(reg, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
-    return CN._prune_register(out), stats
+    return CN.checked_meeting(SECTION, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None, [], False)
+
+
+REG_TRANSCRIPT = """# Live transcript: Pilot sync
+- Start: 2026-12-08 10:00
+[10:00:05] Mike (en): Let us agree the pilot starts next week with two accounts only.
+[10:01:10] Emily (en): And we keep the weekly sync on Thursdays as it is.
+[10:02:20] Mike (en): Fine, so the weekly sync stays on Thursdays.
+"""
+
+
+def _reg_case(decisions, register, evidence):
+    sec = "## Meeting notes\n### Decisions\n" + "".join("- " + d + "\n" for d in decisions) + "### Action items\n"
+    sec += "### Decision register\n" + "".join("- " + json.dumps(r) + "\n" for r in register)
+    sec += "### Evidence\n" + "".join("- " + json.dumps(e) + "\n" for e in evidence)
+    return CN.checked_meeting(sec, REG_TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None, [], False)
+
+
+def _rows_match_decisions(sec):
+    from livetips_m0.call_lists import decision_items
+    return [d["text"] for d in decision_items(CN.parse_meeting(sec)["decisions"])]
+
+
+def test_a_decision_whose_date_the_check_writes_keeps_its_register_row():
+    """Fix round 4 (the blocker): the register row was bound to the decision's text before the check turned "next week"
+    into a date, so the row of a decision that stayed was dropped as if the decision were gone."""
+    sec, stats = _reg_case(
+        ["[10:00:05] **Mike**: the pilot starts next week with two accounts",
+         "[10:01:10] **Emily**: the weekly sync stays on Thursdays"],
+        [{"n": 1, "area": "Pilot", "door": "two-way", "context": "c1", "replaces": 0},
+         {"n": 2, "area": "Process", "door": "two-way", "context": "c2", "replaces": 0}],
+        [{"list": "decision", "n": 1, "t": "10:00:05", "quote": "the pilot starts next week with two accounts only"},
+         {"list": "decision", "n": 2, "t": "10:01:10", "quote": "we keep the weekly sync on Thursdays as it is"}])
+    assert stats["dates"] == 1
+    decs = _rows_match_decisions(sec)
+    assert decs == ["the pilot starts 2026-12-14 with two accounts", "the weekly sync stays on Thursdays"]
+    reg = CN.register_in(sec)
+    assert [(r["decision"], r["area"], r["context"]) for r in reg] == [(decs[0], "Pilot", "c1"), (decs[1], "Process", "c2")]
+
+
+def test_register_rows_follow_their_decisions_when_the_check_drops_some():
+    """Not found, a rewritten one and a duplicate of it: one row stays, the rewritten decision's own area and context,
+    never a row shifted onto another decision."""
+    sec, stats = _reg_case(
+        ["[10:00:30] **Emily**: the pilot moves to March",
+         "[10:00:05] **Mike**: the pilot starts next week with two accounts",
+         "[10:02:20] **Mike**: the pilot starts next week with two accounts only"],
+        [{"n": 1, "area": "Wrong", "door": "", "context": "c1", "replaces": 0},
+         {"n": 2, "area": "Pilot", "door": "two-way", "context": "c2", "replaces": 0},
+         {"n": 3, "area": "Dup", "door": "", "context": "c3", "replaces": 0}],
+        [{"list": "decision", "n": 1, "t": "10:00:30", "quote": "we move the pilot to March"},
+         {"list": "decision", "n": 2, "t": "10:00:05", "quote": "the pilot starts next week with two accounts only"},
+         {"list": "decision", "n": 3, "t": "10:00:05", "quote": "the pilot starts next week with two accounts only"}])
+    assert stats["not_found"] == 1 and stats["duplicates"] == 1
+    decs = _rows_match_decisions(sec)
+    assert decs == ["the pilot starts 2026-12-14 with two accounts"]
+    assert [(r["decision"], r["area"], r["context"]) for r in CN.register_in(sec)] == [(decs[0], "Pilot", "c2")]
+
+
+def test_a_none_line_under_decisions_is_no_unchecked_item():
+    """An answer with ### Evidence and "- None" under Decisions: the line is no decision, so it neither shifts the
+    numbers nor lands in ### Unclear as an item without a quote."""
+    sec, stats = _reg_case(
+        ["None", "[10:01:10] **Emily**: the weekly sync stays on Thursdays"],
+        [{"n": 1, "area": "Process", "door": "", "context": "c", "replaces": 0}],
+        [{"list": "decision", "n": 1, "t": "10:01:10", "quote": "we keep the weekly sync on Thursdays as it is"}])
+    assert stats["no_quote"] == 0 and CN.parse_meeting(sec)["unclear"] == []
+    assert [(r["decision"], r["area"]) for r in CN.register_in(sec)] == [("the weekly sync stays on Thursdays", "Process")]
+
+
+def test_the_same_decision_by_two_owners_keeps_rows_on_their_decisions():
+    """Two owners, the same words, then another decision: the call page shows the words once (decision_items), so the
+    check must count them once too, or the third row's area lands on the wrong decision."""
+    sec, stats = _reg_case(
+        ["[10:00:05] **Mike**: the weekly sync stays on Thursdays",
+         "[10:01:10] **Emily**: the weekly sync stays on Thursdays",
+         "[10:00:05] **Mike**: the pilot starts with two accounts"],
+        [{"n": 1, "area": "Process", "door": "", "context": "c1", "replaces": 0},
+         {"n": 2, "area": "Dup", "door": "", "context": "c2", "replaces": 0},
+         {"n": 3, "area": "Pilot", "door": "", "context": "c3", "replaces": 0}],
+        [{"list": "decision", "n": 1, "t": "10:01:10", "quote": "we keep the weekly sync on Thursdays as it is"},
+         {"list": "decision", "n": 2, "t": "10:01:10", "quote": "we keep the weekly sync on Thursdays as it is"},
+         {"list": "decision", "n": 3, "t": "10:00:05", "quote": "the pilot starts next week with two accounts only"}])
+    decs = _rows_match_decisions(sec)
+    assert decs == ["the weekly sync stays on Thursdays", "the pilot starts with two accounts"]
+    assert [(r["decision"], r["area"]) for r in CN.register_in(sec)] == [(decs[0], "Process"), (decs[1], "Pilot")]
+
+
+def test_make_meeting_saves_a_register_that_matches_the_saved_decisions(tmp_path):
+    md = tmp_path / "2026-12-08-1000-pilot-sync.md"
+    answer = ("## Meeting notes\n### Decisions\n- [10:00:05] **Mike**: the pilot starts next week with two accounts\n"
+              "### Action items\n### Decision register\n"
+              '- {"n": 1, "area": "Pilot", "door": "two-way", "context": "c", "replaces": 0}\n### Evidence\n'
+              '- {"list": "decision", "n": 1, "t": "10:00:05", "quote": "the pilot starts next week with two accounts only"}\n')
+    sec = CN.make_meeting(md, "# Call notes\n## Summary\nx\n", REG_TRANSCRIPT, "en", lambda s, u, n: answer)
+    notes = CN.take_register(md, CN.put_meeting("# Call notes\n", sec))
+    assert [r["decision"] for r in CN.decision_register(md)] == _rows_match_decisions(notes) == ["the pilot starts 2026-12-14 with two accounts"]
 
 
 def test_a_decision_the_transcript_does_not_hold_leaves_the_lists():
@@ -161,6 +255,24 @@ def test_relative_dates():
     assert NC.to_iso("2026-12-20", d) == "2026-12-20" and NC.to_iso("after the estimate", d) == ""
     assert NC.is_relative("next week") and NC.is_relative("до п'ятниці") and not NC.is_relative("2026-12-20")
     assert not NC.is_relative("after the estimate") and not NC.is_relative("end of January")
+
+
+def test_a_same_day_due_is_the_call_date_and_is_counted():
+    """Fix round 4 (review follow-up): "now", "ASAP", "this afternoon", "зараз", "одразу", "під вечір" are the call
+    day, not a due left in words; counts() sees them as relative."""
+    d = NC.call_date("2026-12-08-1000-x.md")
+    for due in ("now", "ASAP", "right away", "this afternoon", "tonight", "зараз", "одразу", "під вечір", "до вечора"):
+        assert NC.to_iso(due, d) == "2026-12-08", due
+        assert NC.is_relative(due), due
+    assert NC.to_iso("end of day tomorrow", d) == "2026-12-09"
+    assert NC.to_iso("у п'ятницю ввечері", d) == NC.to_iso("до вечора п'ятниці", d) == "2026-12-11"   # the day wins
+    assert NC.to_iso("end of week, ASAP", d) == "2026-12-11" and NC.to_iso("next week, not now", d) == "2026-12-14"
+    assert NC.to_iso("a week from now", d) != "2026-12-08" and NC.to_iso("two weeks from now", d) != "2026-12-08"
+    assert not NC.is_relative("2026-12-08") and NC.to_iso("knowledge base", d) == ""
+    sec = "## Meeting notes\n### Action items\n- **Mike**: send the deck (due: ASAP)\n"
+    assert NC.counts(sec)["relative_dates"] == 1
+    out, _ = NC.verify(sec, TRANSCRIPT, Path("2026-12-08-1000-pilot-sync.md"), "en", [], None)
+    assert "(due: 2026-12-08)" in out and NC.counts(out)["relative_dates"] == 0
 
 
 def test_one_decisions_and_one_action_items_in_the_file():

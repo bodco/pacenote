@@ -28,6 +28,10 @@ INTERNAL_LANGUAGE = "uk"          # owner rule: internal notes, analyses and han
 EVIDENCE_HEAD = "### Evidence"
 CLIENT_RECAP_HEAD = "### Client recap"
 TERMS_HEAD = "### Agreement terms"           # callnotes.TERMS_HEAD (PB-153), numbered by the action items
+REGISTER_HEAD = "### Decision register"      # callnotes.REGISTER_HEAD (PB-127), numbered by the decisions
+# fix round 4: a due said as a time of the call day ("now", "ASAP", "this afternoon", "зараз", "під вечір"), lowercase
+SAME_DAY = re.compile(r"(?<!from )\bnow\b|\basap\b|right away|immediately|\bthis (?:morning|afternoon|evening)\b|\btonight\b"
+                      r"|(?<!\w)(?:зараз|одразу|відразу|негайно|терміново|ввечері|увечері)(?!\w)|під вечір|до вечора")
 
 WORDS = {
     "en": {"date": "Date and time", "length": "length", "people": "Participants", "ours": "ours", "theirs": "theirs",
@@ -426,7 +430,7 @@ def to_iso(due: str, day: Optional[_dt.date]) -> str:
         return (nxt - _dt.timedelta(nxt.day)).isoformat()
     if re.search(r"\btomorrow\b|\bзавтра", s):
         return (day + _dt.timedelta(1)).isoformat()
-    if re.search(r"\btoday\b|\btonight\b|\beod\b|сьогодні|до кінця дня|end of (?:the )?day", s):
+    if re.search(r"\btoday\b|\beod\b|сьогодні|до кінця дня|end of (?:the )?day", s):
         return day.isoformat()
     if re.search(r"end of (?:the |this )?month|кін\w* (?:цього )?місяц|this month|цього місяця|цей місяць", s):
         nxt = (day.replace(day=28) + _dt.timedelta(4))
@@ -440,13 +444,15 @@ def to_iso(due: str, day: Optional[_dt.date]) -> str:
         if re.search(r"next week|наступн\w* (?:тижн|тиждень)", s):   # "Tuesday next week": that day of the next week
             return (day + _dt.timedelta(7 - day.weekday() + wd)).isoformat()
         return (day + _dt.timedelta((wd - day.weekday()) % 7 or 7)).isoformat()
+    if SAME_DAY.search(s):              # fix round 4: last, so "у п'ятницю ввечері" or "next week, not now" keep their day
+        return day.isoformat()
     return ""
 
 
 def is_relative(due: str) -> bool:
     """A due that names a day by words ("tomorrow", "next week", "у п'ятницю"), not a YYYY-MM-DD date."""
     s = str(due or "").strip()
-    return bool(s) and not re.fullmatch(r"\d{4}-\d\d-\d\d", s) and bool(RELATIVE.search(s))
+    return bool(s) and not re.fullmatch(r"\d{4}-\d\d-\d\d", s) and bool(RELATIVE.search(s) or SAME_DAY.search(s.lower()))
 
 
 def _bounds(ls: List[str], head: str) -> Tuple[Optional[int], int]:
@@ -499,8 +505,14 @@ def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: Li
     seen_actions: List[Tuple[str, str, Optional[int]]] = []
     seen_decisions: List[Tuple[str, Optional[int]]] = []
     amap: Dict[int, int] = {}          # action item number before the check -> after it (### Agreement terms follow)
+    dmap: Dict[int, int] = {}          # fix round 4: the same for decisions (### Decision register follows)
+    from .call_lists import is_nothing
     for kind, head in (("decision", "### Decisions"), ("action", "### Action items")):
-        for n, i in enumerate(_item_lines(ls, head), 1):
+        items = []
+        for i in _item_lines(ls, head):
+            if not is_nothing(re.sub(r"^\s*[-*•]\s+", "", ls[i])):
+                items.append(i)        # fix round 4: "- None" is no item: it takes no number and goes to no Unclear
+        for n, i in enumerate(items, 1):
             raw = ls[i]
             body = re.sub(r"^\s*[-*•]\s+", "", raw).strip()
             tm = _TIME.match(body)
@@ -539,6 +551,7 @@ def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: Li
                     continue
                 seen_decisions.append((text, at))
                 stats["decisions"] += 1
+                dmap[n] = stats["decisions"]
                 ls[i] = f"- [{t}] {text}" if t else f"- {text}"
                 continue
             if e.get("status") is True:
@@ -583,6 +596,20 @@ def verify(section: str, transcript: str, md=None, lang: str = "en", aliases: Li
             except (ValueError, TypeError, AttributeError, KeyError):
                 if ls[k].strip():
                     drop.add(k)
+    r_at, r_end = _bounds(ls, REGISTER_HEAD)
+    if r_at is not None:               # fix round 4: rows still carry the model's numbers; with_register gives words later
+        for k in range(r_at + 1, r_end):
+            body = re.sub(r"^[-*•]\s+", "", ls[k].strip())
+            try:
+                o = json.loads(body[body.find("{"):body.rfind("}") + 1])
+                n = int(o["n"])
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue               # no number (a row already in words): as it is
+            if n in dmap:
+                o["n"] = dmap[n]
+                ls[k] = "- " + json.dumps(o, ensure_ascii=False)
+            else:
+                drop.add(k)            # its decision left the list (not found, a repeat, no quote)
     out = [l for k, l in enumerate(ls) if k not in drop]
     if unclear:
         at, end = _bounds(out, W["unclear_head"])

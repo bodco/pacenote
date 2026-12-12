@@ -434,27 +434,25 @@ def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: s
     sec = ask(PA.append(PA.append(sys_, "summary", store), "recap", store),   # PB-8
               f"Call file: {md.name}.\n\n{register_input(active, area_options(md))}\n\n# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}", 8000)   # PB-256: room for ### Evidence
     i = sec.find(MEETING_HEAD)
-    sec = with_register(sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec, active)
-    sec, stats = NC.verify(sec, transcript, md, lang, aliases, sheet)
-    if not internal:                     # fix round 2: a Client recap only on an internal call
-        sec = NC.drop_block(sec, NC.CLIENT_RECAP_HEAD)
+    sec, stats = checked_meeting(sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec, transcript, md, lang, aliases,
+                                 sheet, active, internal)
     print("notes check: " + " ".join(f"{k}={v}" for k, v in stats.items()), file=sys.stderr)   # numbers only
-    sec = with_muted(_prune_register(sec), muted_items(transcript, lang))
+    sec = with_muted(sec, muted_items(transcript, lang))
     return with_threads(sec, thread_items(md, lang))
 
 
-def _prune_register(section: str) -> str:
-    """PB-256: a ### Decision register line whose decision the check took out of ### Decisions goes with it."""
-    from .call_lists import decision_items
-    left = {d["text"] for d in decision_items(parse_meeting(section)["decisions"])}
-    rows = _register_rows(section)
-    gone = {k for k, o in rows if o and o.get("decision") and o["decision"] not in left}
-    if not gone:
-        return section
-    lines = [l for k, l in enumerate(section.split("\n")) if k not in gone]
-    if len(gone) == len(rows):
-        lines = [l for l in lines if l.strip().lower().rstrip(":") != REGISTER_HEAD.lower()]
-    return "\n".join(lines)
+def checked_meeting(sec: str, transcript: str, md, lang: str, aliases, sheet, active: List[dict],
+                    internal: bool):
+    """PB-256: the model's ## Meeting notes after the check, one sequence for make_meeting and the tests. Fix round 4:
+    the check runs first and renumbers the ### Decision register rows by the model's decision numbers (a dropped or
+    repeated decision's row goes); only then the rows take the decisions' final words (with_register), so a decision
+    whose text the check rewrote ("next week" -> its date) keeps its row."""
+    from . import notes_check as NC
+    sec, stats = NC.verify(sec, transcript, md, lang, aliases, sheet)
+    sec = with_register(sec, active)
+    if not internal:                     # fix round 2: a Client recap only on an internal call
+        sec = NC.drop_block(sec, NC.CLIENT_RECAP_HEAD)
+    return sec, stats
 
 
 # ---------------------------------------------------------------- PB-127: the Decisions register's fields

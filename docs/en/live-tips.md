@@ -2153,7 +2153,7 @@ server gets the register's tasks with owner, status and due day.
 from the transcript; Pacenote looks each one up there and moves an item it cannot find to Unclear ("Not found in the
 transcript"), so it never becomes a task; an item the AI gave no quote for goes there too ("No quote from the
 transcript given"). A found item takes the time of its transcript line. Action items lose their
-repeats and status lines ("the fix is live"), a day said in words ("tomorrow", "Friday"), in the due date or in the item text, becomes its date (YYYY-MM-DD,
+repeats and status lines ("the fix is live"), a day said in words ("tomorrow", "Friday", "ASAP" for the call day), in the due date or in the item text, becomes its date (YYYY-MM-DD,
 from the call day), and an owner that is no person ("Speaker 2", a company) becomes "us" or "them". The notes file has
 one Decisions and one Action items (those of the Meeting notes), and its first lines (date, start and end time, length,
 participants) are written by Pacenote from the transcript and the Meeting Sheet, not by the AI. The notes of an
