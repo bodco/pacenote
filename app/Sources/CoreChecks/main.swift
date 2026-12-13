@@ -8989,6 +8989,7 @@ func salesScorePB113() {
 salesScorePB113()
 setupPageExitPB134()
 tipsActionNamesPB194()
+tipsAgendaPointsPB253D()
 aiCreditPB132()
 volyaAccentPB75()
 tipFrequencyPB121()

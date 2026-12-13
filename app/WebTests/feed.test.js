@@ -1236,5 +1236,123 @@ test('threads: thread_ref is a thin quiet row in the feed, never an answer card 
   assert.strictEqual(cards[0].question, 'Was Stripe in Phase 2?'); assert.strictEqual(cards[0].quiet, true);
 });
 
+// ---------- PB-253-D: agenda points, the engine's time budget, the owner and date card ----------
+const LIST_BRIEF = '# Brief\n\n## Checklist\n- [ ] **Open items:** walk the 3 to confirm <!-- agenda:g1 -->\n  - [ ] Pilot date <!-- agenda:g1.1 -->\n  - [x] Test accounts <!-- agenda:g1.2 -->\n\t- [ ] Invoice owner <!-- agenda:g1.3 -->\n- [ ] Pricing <!-- agenda:g2 -->\n';
+
+test('PB-253-D brief checklist: indented sub-lines are points of the item above, not items; markers never show', () => {
+  const { f, get } = make();
+  f.setPrepDoc({ text: LIST_BRIEF, at: '09:40' });
+  const ag = get().agenda;
+  assert.strictEqual(ag.length, 2);
+  assert.deepStrictEqual(ag[0].points.map((p) => [p.text, p.covered]), [['Pilot date', false], ['Test accounts', true], ['Invoice owner', false]]);
+  assert.strictEqual(ag[0].k, 1); assert.strictEqual(ag[0].n, 3);
+  assert.strictEqual(ag[1].points.length, 0); assert.strictEqual(ag[1].n, 0);
+  assert.ok(!JSON.stringify(ag).includes('agenda:'));
+  assert.ok(!JSON.stringify(get().brief).includes('agenda:'));
+});
+
+test('PB-253-D brief checklist: an evenly indented list stays items; a heading ends the item above', () => {
+  const { f, get } = make();
+  f.setPrepDoc({ text: '## A\n  - [ ] One\n  - [ ] Two\n## B\n    - [ ] Three\n      - [ ] Three a\n', at: '09:40' });
+  assert.deepStrictEqual(get().agenda.map((a) => a.title), ['One', 'Two', 'Three']);
+  assert.deepStrictEqual(get().agenda[2].points.map((p) => p.text), ['Three a']);
+});
+
+test('PB-253-D engine agenda: points with covered marks come through; a plain item has none; k of n counts covered', () => {
+  const { f, get } = make();
+  f.addItems([{ kind: 'agenda', items: [
+    { id: 'g1', text: 'Open items', cur: true, points: [{ id: 'g1.1', text: 'Pilot date', covered: true }, { id: 'g1.2', text: 'Accounts', covered: false }] },
+    { id: 'g2', text: 'Pricing' }] }]);
+  const ag = get().agenda;
+  assert.deepStrictEqual(ag[0].points, [{ id: 'g1.1', text: 'Pilot date', covered: true }, { id: 'g1.2', text: 'Accounts', covered: false }]);
+  assert.strictEqual(ag[0].k, 1); assert.strictEqual(ag[0].n, 2);
+  assert.strictEqual(ag[1].n, 0); assert.deepStrictEqual(ag[1].points, []);
+  assert.strictEqual(ag[0].state, 'now');
+});
+
+function makeAt() {
+  let last = null, t = NOW;
+  const f = new Feed({ setState: (s) => { last = s; }, tr, now: () => t });
+  return { f, get: () => last, tick: (ms) => { t += ms; f.emit(); } };
+}
+const REC = { state: 'recording', system_audio: 'ok', started_at: new Date(NOW - 50 * 60000).toISOString() };
+
+test('PB-253-D minutes_left: the engine budget wins over the calendar end, and counts down between records', () => {
+  const { f, get, tick } = makeAt();
+  f.setStatus(Object.assign({ minutes_left: 3 }, REC));                  // the calendar says 3
+  assert.strictEqual(get().call.minutesLeft, 3);
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 20, budget_min: 70, budget_from: 'said' }]);
+  assert.strictEqual(get().call.minutesLeft, 20);                         // the engine says 20: no finish card
+  tick(5 * 60000 + 1000);
+  assert.strictEqual(get().call.minutesLeft, 15);
+  tick(30 * 60000);
+  assert.ok(get().call.minutesLeft < 0);                                  // past the budget: no "N min left" card
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 0, budget_min: 70, budget_from: 'said' }]);
+  assert.ok(get().call.minutesLeft < 0);                                  // the engine's 0 does not bring it back
+});
+
+test('PB-253-D minutes_left: a record replayed from earlier counts from its own time', () => {
+  const { f, get } = make();                                              // now is 10:45:00
+  f.setStatus(Object.assign({ minutes_left: 3 }, REC));
+  f.addItems([{ kind: 'situation', topic: 'x', t: '10:30:00', at: '10:30:00', minutes_left: 20, budget_from: 'sheet' }]);
+  assert.strictEqual(get().call.minutesLeft, 5);
+});
+
+test('PB-253-D minutes_left: an engine budget from the calendar does not beat the app calendar end', () => {
+  // Event 10:00-10:30, recording from 10:08: at 10:25 the app says 5 (wall clock), the engine 13 (length from the start).
+  const { f, get } = makeAt();
+  f.setStatus(Object.assign({ minutes_left: 3 }, REC));
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 13, budget_min: 30, budget_from: 'calendar' }]);
+  assert.strictEqual(get().call.minutesLeft, 3);
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 13, budget_min: 30, budget_from: 'config' }]);
+  assert.strictEqual(get().call.minutesLeft, 3);
+  const g = makeAt(); g.f.setStatus(REC);                                 // no calendar end in the app: the engine value
+  g.f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 13, budget_min: 30, budget_from: 'config' }]);
+  assert.strictEqual(g.get().call.minutesLeft, 13);
+});
+
+test('PB-253-D minutes_left: without the engine field (guessed budget) the calendar end stays', () => {
+  const { f, get } = makeAt();
+  f.setStatus(Object.assign({ minutes_left: 7 }, REC));
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 20 }]);      // no budget_from: not better than the calendar
+  assert.strictEqual(get().call.minutesLeft, 7);
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 20, budget_from: 'said' }]);
+  assert.strictEqual(get().call.minutesLeft, 20);
+  f.addItems([{ kind: 'situation', topic: 'y' }]);                        // the latest record has no budget field
+  assert.strictEqual(get().call.minutesLeft, 7);
+  const g = makeAt(); g.f.setStatus(REC); g.f.addItems([{ kind: 'situation', topic: 'z' }]);
+  assert.strictEqual(g.get().call.minutesLeft, null);
+});
+
+test('PB-253-D owner and date card: an ordinary orange card, one per uid', () => {
+  const { f, get } = make();
+  const card = { kind: 'tip', level: 'orange', trigger: 'timer_checkpoint', uid: 'timecoach-owner-date', src: '11:30:00', t: '11:30:00', at: '11:30:00',
+    gist: '\u23F1 No owner or date yet: 2', items: ['Pilot date (no owner, no date)', 'Invoice owner (no date)'], phrase: 'While we have time: who takes "Pilot date" and by when?', note: 'call time', engine: 'app' };
+  f.addItems([card]); f.addItems([Object.assign({}, card)]);
+  assert.strictEqual(get().cards.length, 1);
+  assert.strictEqual(get().cards[0].items.length, 2);
+  assert.ok(/No owner or date yet: 2/.test(get().cards[0].question));
+  assert.ok(!/\u23F1/.test(get().cards[0].question));
+});
+
+test('PB-253-D the opened agenda: "k of n" and the points with a covered mark, no click on a point, text escaped', () => {
+  const src = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
+  const at = src.indexOf('function agendaRowHtml');
+  const body = src.slice(at, src.indexOf('\n  }\n', at) + 4);
+  const esc = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const row = new Function('esc', body + '\nreturn agendaRowHtml;')(esc);
+  const en = { agState: { todo: 'not raised', now: 'now' }, agPoints: (k, n) => `${k} of ${n}`, agPointState: (c) => c ? 'covered' : 'not covered yet' };
+  const a = { id: 'g1', title: 'Open items', full: 'Open items', state: 'now', k: 1, n: 2,
+    points: [{ id: 'g1.1', text: 'Pilot <b>date</b>', covered: true }, { id: 'g1.2', text: 'Accounts', covered: false }] };
+  const html = row(a, en);
+  assert.ok(html.includes('<span class="kn">1 of 2</span>'));
+  assert.ok(html.includes('class="pt covered"') && html.includes('class="pt open"'));
+  assert.ok(html.includes('Pilot &lt;b&gt;date&lt;/b&gt;') && !html.includes('<b>'));
+  assert.strictEqual((html.match(/data-act=/g) || []).length, 1);          // the item only
+  assert.ok(html.includes('covered&quot;') === false && html.includes('Accounts, not covered yet'));
+  const plain = row({ id: 'g2', title: 'Pricing', state: 'todo', k: 0, n: 0, points: [] }, en);
+  assert.ok(!plain.includes('kn') && !plain.includes('pts'));
+});
+
 console.log(`feed tests: ${passed} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);
