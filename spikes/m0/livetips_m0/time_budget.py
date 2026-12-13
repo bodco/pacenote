@@ -53,10 +53,16 @@ SAID_AT = re.compile(
     r"(?:маю|мушу|треба|потрібно)\s+(?:піти|бігти|вийти|йти|закінчити|відключитись|відключитися))\s+"
     r"(?:at|by|о|до)\s+(\d{1,2})(?:[:.](\d{2}))?(?!\d)\s*(a\.?m\.?|p\.?m\.?)?(?!\w)", re.I | re.U)
 SOME_TIME = re.compile(      # fix round 1: only plain statements about this call's time (no "take your time")
-    r"\b(?:i(?:'ve| have)?\s+(?:got\s+)?(?:some|plenty of|extra)\s+time|no rush(?!\s+(?:on|with|for)\b)|"
+    r"\b(?:i(?:'ve| have)?\s+(?:got\s+)?(?:some|plenty of|extra)\s+time|no rush(?!\s+(?:on|with|for|to)\b)|"
     r"i(?:'m| am) (?:not in a|in no) (?:rush|hurry)|we can (?:go|run) (?:longer|over time)|"
-    r"(?:я\s+)?маю\s+(?:ще\s+)?час|(?:в|у) мене є (?:ще\s+)?час|не поспішаю|можемо довше)(?!\w)", re.I | re.U)
+    r"(?:я\s+)?маю\s+(?:ще\s+)?час|(?:в|у) мене є (?:ще\s+)?час|не поспішаю(?!\s+з\b)|можемо довше)(?!\w)", re.I | re.U)
 _IF_ASK = re.compile(r"\b(?:if|when|коли|якщо|чи)\b[^.!?]*$", re.I | re.U)
+# fix round 1: "I have some time on Friday", "no rush, send it next week" are about another day, not this call
+_OTHER_DAY = re.compile(
+    r"\b(?:tomorrow|tonight|later|next\s+(?:week|month|time|call|meeting|day|year|sprint)|"
+    r"this (?:week|afternoon|evening)|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+    r"завтра|післязавтра|пізніше|наступн\w*\s+(?:тижн|місяц|раз|дзвін|зустріч|дня|рок)\w*|вихідн\w*|понеділ\w*|"
+    r"вівтор\w*|серед[ауиі]|четвер\w*|п[ʼ'’]?ятниц\w*|субот\w*|неділ\w*)(?!\w)", re.I | re.U)
 GOODBYE = re.compile(
     r"\b(?:bye|goodbye|good bye|talk (?:to you )?soon|see you|have a (?:good|great|nice) (?:day|one|weekend|evening)|"
     r"take care(?!\s+of)|до побачення|бувай|бувайте|до зв[ʼ'’]?язку|гарного (?:дня|вечора|тижня)|на зв[ʼ'’]?язку|па-па)(?!\w)",
@@ -134,12 +140,14 @@ def said_end_s(text: str, line_s: Optional[float], elapsed_s: float) -> Optional
 
 
 def says_some_time(text: str) -> bool:
-    """"I have some time" as a statement: not inside a question ("... ?") or a condition ("when I have some time")."""
+    """"I have some time" as a statement about this call: not inside a question ("... ?"), a condition ("when I have
+    some time") or a sentence about another day ("I have some time on Friday")."""
     text = text or ""
     for m in SOME_TIME.finditer(text):
         rest = re.split(r"[.!?]", text[m.end():] + ".", maxsplit=1)
         asked = text[m.end():m.end() + len(rest[0]) + 1].endswith("?")
-        if not asked and not _IF_ASK.search(text[:m.start()]):
+        before = re.split(r"[.!?]", text[:m.start()])[-1]
+        if not asked and not _IF_ASK.search(text[:m.start()]) and not _OTHER_DAY.search(before + " " + rest[0]):
             return True
     return False
 

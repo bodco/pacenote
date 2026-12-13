@@ -85,12 +85,16 @@ def test_only_their_plain_some_time_extends(TB):
     """Fix round 1: "take your time", "go over the numbers", questions, conditionals and our own side never extend."""
     for text in ("Take your time with the report.", "We can go over the numbers next.",
                  "Do you have more time on Friday?", "When I have some time I'll look at it.",
-                 "No rush on the invoice.", "Чи є час на це?", "Коли маю час, дивлюсь."):
+                 "No rush on the invoice.", "Чи є час на це?", "Коли маю час, дивлюсь.",
+                 "I have some time on Friday to look at it.", "I have some time next week.",
+                 "No rush, send it next week.", "There's no rush to decide.", "Я маю час завтра.",
+                 "Не поспішаю з рішенням.", "У мене є час у п'ятницю."):
         tc = TB.TimeCoach(planned_min=30)
         assert tc.hear(text, "them", None, 2 * 60.0) is None, text
         assert tc.resolve(None) == TB.Budget(30 * 60.0, "config"), text
     for text in ("I can stay longer, I have some time.", "We can continue, no rush.",
-                 "Do it properly, I'm not in a hurry.", "Do you have some time?"):
+                 "Do it properly, I'm not in a hurry.", "Do you have some time?",
+                 "I have some time, let's take the next item.", "Не поспішаю, давайте наступне питання."):
         assert TB.says_some_time(text) == (not text.endswith("?")), text
     tc = TB.TimeCoach(planned_min=30)
     assert tc.hear("I have some time today.", "me", None, 2 * 60.0) is None          # the PM's own words
