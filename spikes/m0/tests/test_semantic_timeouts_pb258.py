@@ -65,6 +65,7 @@ class FakeFacts:
 
 class FakeCards:
     mtime = 1.0
+    sheet_key = None   # Cards has it from __init__; PB-258-T2 keys the semantic index on it
 
     def __init__(self):
         self.fired = []
