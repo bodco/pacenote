@@ -28,6 +28,7 @@
       questionsCap: (a, b) => `Questions: ${a} of ${b} asked`, questionsHead: 'Questions for the call', qState: { todo: 'not asked yet', asked: 'asked' },
       agendaOpen: 'Show the whole agenda', agendaClose: 'Hide the agenda', agendaHint: 'A click moves an item on:', agendaLegend: ['not raised', 'now', 'done', 'skipped, not relevant'],
       agState: { todo: 'not raised', now: 'now', raised: 'raised, not decided', done: 'done', skip: 'skipped' },
+      agPoints: (k, n) => `${k} of ${n}`, agPointState: (c) => c ? 'covered' : 'not covered yet',
       kinds: { answer: 'Answer', turn: 'Your turn', onme: 'On me', docs: 'From docs', finish: 'min left', neutral: 'Note', answered: 'Answered', risk: 'Risk', decision_conflict: 'Decided earlier', agreement_mismatch: 'Agreed earlier', hold: 'Say while waiting', threadref: 'Question',
         objection: 'Objection', qualify: 'Qualify', pain: 'Pain', next_step: 'Next step', competitor: 'Competitor', signal: 'Buying signal', price_limit: 'Price limit', stakeholder: 'Stakeholder' },
       firstHint: (k) => `Press ${k.h} when you need help · ${k.l} proactive tips`,
@@ -137,6 +138,7 @@
       questionsCap: (a, b) => `Питання: поставлено ${a} з ${b}`, questionsHead: 'Питання на дзвінок', qState: { todo: 'ще не спитав', asked: 'спитав' },
       agendaOpen: 'Показати всю агенду', agendaClose: 'Сховати агенду', agendaHint: 'Клік по пункту змінює його стан:', agendaLegend: ['не піднято', 'зараз', 'зроблено', 'пропущено, неактуально'],
       agState: { todo: 'не піднято', now: 'зараз', raised: 'піднято, не вирішено', done: 'зроблено', skip: 'пропущено' },
+      agPoints: (k, n) => `${k} з ${n}`, agPointState: (c) => c ? 'розглянуто' : 'ще не розглянуто',
       kinds: { answer: 'Відповідь', turn: 'Твоя черга', onme: 'На мені', docs: 'З документів', finish: 'хв лишилось', neutral: 'Нотатка', answered: 'Відповіли', risk: 'Ризик', decision_conflict: 'Вже вирішено', agreement_mismatch: 'Домовлялись раніше', hold: 'Скажи, поки чекаєш', threadref: 'Питання',
         objection: 'Заперечення', qualify: 'Кваліфікація', pain: 'Біль', next_step: 'Наступний крок', competitor: 'Конкурент', signal: 'Сигнал купівлі', price_limit: 'Межа ціни', stakeholder: 'Стейкхолдер' },
       firstHint: (k) => `Натисніть ${k.h}, коли потрібна допомога · ${k.l} проактивні підказки`,
@@ -285,6 +287,13 @@
     return S.ui.presentForced != null ? S.ui.presentForced : !!(S.call.presenting || S.call.presType);
   }
   function withSlides() { return presenting() && S.steps.length > 0; }
+  // The opened agenda: an item row (a click moves it on) and, for a list item (PB-253-D), "k of n" with its points under it.
+  // A point has no button: the call marks it covered, a click does not.
+  function agendaRowHtml(a, t) {
+    const row = `<li class="${esc(a.state)}"><button type="button" data-act="agenda" data-id="${esc(a.id)}" aria-label="${esc((a.full || a.title) + ', ' + (t.agState[a.state] || a.state))}"><span class="st ${esc(a.state)}"></span><span class="tt">${esc(a.full || a.title)}</span>${a.n ? `<span class="kn">${esc(t.agPoints(a.k || 0, a.n))}</span>` : ''}</button></li>`;
+    if (!a.n) return row;
+    return row + `<li class="pts"><ul>${a.points.map((p) => `<li class="pt ${p.covered ? 'covered' : 'open'}" aria-label="${esc(p.text + ', ' + t.agPointState(p.covered))}"><span class="pm" aria-hidden="true">${p.covered ? '✓' : ''}</span><span class="tt">${esc(p.text)}</span></li>`).join('')}</ul></li>`;
+  }
   function finishCard() {
     const left = S.call.minutesLeft;
     if (left == null || left > 5 || left < 0) return null;
@@ -593,7 +602,7 @@
       const now = S.agenda.find((a) => a.state === 'now');
       const doneN = S.agenda.filter((a) => a.state !== 'todo').length;
       const pos = now ? S.agenda.indexOf(now) + 1 : Math.min(S.agenda.length, Math.max(doneN, 1));
-      $('agendaNow').innerHTML = `${esc(t.agenda(pos, S.agenda.length))}${now ? ` · <b>${esc(now.title)}</b>` : ''}`;
+      $('agendaNow').innerHTML = `${esc(t.agenda(pos, S.agenda.length))}${now ? ` · <b>${esc(now.title)}</b>${now.n ? ` (${esc(t.agPoints(now.k || 0, now.n))})` : ''}` : ''}`;
       const missing = S.agenda.filter((a) => a.state === 'todo').map((a) => a.title);
       $('agendaMissing').textContent = missing.length ? `${t.notRaised} ${missing[0]}${missing.length > 1 ? ` +${missing.length - 1}` : ''}` : '';
       // 0.8.6 (owner): the line opens the whole agenda, each item with its state; a click moves it on
@@ -603,7 +612,7 @@
       list.hidden = !open;
       if (open) {
         // 2026-11-02 (owner): the opened agenda shows each item in full (13 interview questions were cut to "…")
-        const html = S.agenda.map((a) => `<li class="${esc(a.state)}"><button type="button" data-act="agenda" data-id="${esc(a.id)}" aria-label="${esc((a.full || a.title) + ', ' + (t.agState[a.state] || a.state))}"><span class="st ${esc(a.state)}"></span><span class="tt">${esc(a.full || a.title)}</span></button></li>`).join('')
+        const html = S.agenda.map((a) => agendaRowHtml(a, t)).join('')
           + `<li class="hint">${esc(t.agendaHint)} ${['todo', 'now', 'done', 'skip'].map((s, i) => `<span class="lg"><span class="st ${s}"></span>${esc(t.agendaLegend[i])}</span>`).join(' → ')}</li>` + (S.agendaCanUndo ? `<li><button type="button" data-act="agenda-undo">${S.lang === 'uk' ? 'Повернути попередню агенду' : 'Restore previous agenda'}</button></li>` : '') + qHtml;
         // 2026-11-03 (owner): the list was rebuilt every second and jumped back to the top while scrolling
         if (list.dataset.html !== html) { const top = list.scrollTop; list.innerHTML = html; list.dataset.html = html; list.scrollTop = top; }

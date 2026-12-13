@@ -317,7 +317,11 @@
           const full = typeof x === 'object' && x && x.full ? clean(String(x.full)) : text;   // 2026-11-02: the whole item on a click
           const skip = typeof x === 'object' && x && x.state === 'skip';
           const raised = typeof x === 'object' && x && x.state === 'raised';   // 0.9.7: discussed, not decided
-          return { id: (x && x.id) || 'a' + i, title: text, full, done, skip, raised, cur: typeof x === 'object' && x && !!x.cur };
+          const id = (x && x.id) || 'a' + i;
+          // PB-253-D: a list item carries its points [{id, text, covered}]; a plain item has none
+          const points = (typeof x === 'object' && x && Array.isArray(x.points) ? x.points : []).filter((p) => p && clean(p.text))
+            .map((p, k) => ({ id: String(p.id || id + '.' + (k + 1)), text: clean(p.text), covered: !!p.covered }));
+          return { id, title: text, full, done, skip, raised, points, cur: typeof x === 'object' && x && !!x.cur };
         });
         return true;
       case 'commitment_done': {
@@ -448,6 +452,14 @@
   Feed.prototype.situation = function (s) {
     const wasTurn = !!(this.sit && (this.sit.asks || []).some((a) => a.type === 'update'));
     this.sit = s;
+    // PB-253-D: the engine's real time budget (sheet plan, said time, calendar, config) when the record has it; a guessed
+    // budget sends no field, then the calendar end from the status stays. The record is a snapshot: it counts down from `at`.
+    // The anchor is the record's own time (a replayed record from earlier must not show a fresh value); a record of 0 while the
+    // call is already past its budget keeps the older anchor, so the count goes on below 0 and the finish card goes away.
+    if (s.minutes_left != null && isFinite(+s.minutes_left)) {
+      const old = this.engineLeft, min = Math.max(0, +s.minutes_left);
+      if (!(min === 0 && old && this.minutesLeft({}) <= 0)) this.engineLeft = { min, at: Math.min(this.now(), hmsToMs(s.at || s.t, this.now())) };
+    } else this.engineLeft = null;
     const turn = (s.asks || []).some((a) => a.type === 'update');
     if (turn && !wasTurn) {
       // Your turn: the speech card (or a plain turn card) becomes the newest and the hero.
@@ -488,7 +500,9 @@
     if (cur < 0) cur = src.findIndex((a) => !a.done);
     return src.map((a, i) => {
       const manual = this.agendaManual[a.id];
-      return { id: a.id, title: a.title, full: a.full || a.title, state: manual || (a.skip ? 'skip' : a.done ? 'done' : i === cur ? 'now' : a.raised ? 'raised' : 'todo') };
+      const points = (a.points || []).map((p) => Object.assign({}, p));
+      const k = points.filter((p) => p.covered).length;
+      return { id: a.id, title: a.title, full: a.full || a.title, points, k, n: points.length, state: manual || (a.skip ? 'skip' : a.done ? 'done' : i === cur ? 'now' : a.raised ? 'raised' : 'todo') };
     });
   };
 
@@ -701,18 +715,25 @@
     let sec = null, checklist = [];
     // 0.8.5 (owner): the whole brief, not only bullet lines: numbered items, paragraphs, a wrapped line joined to
     // its item and table rows as "a · b · c", so each point keeps its sentences.
-    let lastItem = false;
+    let lastItem = false, base = null;   // PB-253-D: base = the indent of the checklist item above (a deeper line is its point)
+    const indentOf = (r) => { const x = r.replace(/	/g, '    '); return x.length - x.trimStart().length; };
     const add = (t) => { if (!sec) { sec = { title: '', items: [], fulls: [] }; b.sections.push(sec); } sec.items.push(clean(t.replace(/\*\*/g, ''))); sec.fulls.push(''); lastItem = true; };
     for (const raw of this.briefText.split('\n')) {
-      const line = raw.replace(/<!--\s*agenda:[a-zA-Z0-9_-]{1,80}\s*-->/g, '').trim();
+      const line = raw.replace(/<!--\s*agenda:[a-zA-Z0-9_.-]{1,90}\s*-->/g, '').trim();
       let m;
       if (!line) { lastItem = false; continue; }
-      if (/^#\s/.test(line)) { lastItem = false; continue; }      // the document title
+      if (/^#\s/.test(line)) { lastItem = false; base = null; continue; }      // the document title
       if ((m = /^\*\*(?:goal|мета|ціль)\s*:?\*\*\s*:?\s*(.+)$/i.exec(line))) { b.goal = clean(m[1].replace(/\*\*/g, '')); lastItem = false; continue; }
-      if ((m = /^#{2,4}\s+(.+)$/.exec(line))) { sec = { title: clean(m[1].replace(/\*\*/g, '')), items: [], fulls: [] }; b.sections.push(sec); lastItem = false; continue; }
+      if ((m = /^#{2,4}\s+(.+)$/.exec(line))) { sec = { title: clean(m[1].replace(/\*\*/g, '')), items: [], fulls: [] }; b.sections.push(sec); lastItem = false; base = null; continue; }
       if ((m = /^[-*]\s+\[( |x|X)\]\s+(.+)$/.exec(line))) {
         const text = clean(m[2].replace(/\*\*/g, ''));
-        checklist.push({ id: 'b' + checklist.length, title: text, done: m[1] !== ' ', cur: false });
+        const ind = indentOf(raw), last = checklist[checklist.length - 1];
+        if (base !== null && last && ind > base) {          // PB-253-D: an indented check line is a point of the item above
+          if (text) last.points.push({ id: last.id + '.' + (last.points.length + 1), text, covered: m[1] !== ' ' });
+        } else {
+          base = ind;
+          checklist.push({ id: 'b' + checklist.length, title: text, done: m[1] !== ' ', cur: false, points: [] });
+        }
         add(m[2]);
         continue;
       }
@@ -757,6 +778,13 @@
   Feed.prototype.toggleOnMe = function (id, done) { this.onMeDone[id] = !!done; this.emit(); };
   /** 0.8.5: Edit ('new words') or Not mine ('') on an On me line. */
   Feed.prototype.fixOnMe = function (id, text) { this.onMeFix[id] = String(text == null ? '' : text).trim(); this.emit(); };
+  /** PB-253-D: minutes to the end of the call: the engine's budget (counted down since its record), else the calendar end. */
+  Feed.prototype.minutesLeft = function (s) {
+    const e = this.engineLeft;
+    if (e) return e.min - Math.floor(Math.max(0, this.now() - e.at) / 60000);
+    return s.minutes_left != null ? +s.minutes_left : null;
+  };
+
   Feed.prototype.setAgendaState = function (id, state) { this.agendaManual[id] = state; this.emit(); };
   /** The PM pressed Mark done on a commitment card. */
   Feed.prototype.commitDone = function (cardId) { const c = this.byId[cardId]; if (c) { c.state = 'done'; this.local[cardId] = Object.assign({}, this.local[cardId], { state: 'done' }); this.emit(); } };
@@ -793,7 +821,7 @@
         tipsOff: s.tips === 'off' || s.call_type === 'transcript' && s.tips !== 'on',   // rules/meeting.yaml > tips
         proactive: s.proactive == null ? null : (s.proactive === true || s.proactive === 'on' || s.proactive === 'true' || s.proactive === '1'),
         standup: !!this.standup,
-        micOff: s.mic === 'muted', minutesLeft: s.minutes_left != null ? +s.minutes_left : null,
+        micOff: s.mic === 'muted', minutesLeft: this.minutesLeft(s),
         recap: this.recap, briefLine, prep: this.prep, prepInfo: this.prepInfo || { made: '', before: false, progress: 0 }, alert: this.alert(), presentable: steps.length > 0 || presType, presenting, presType
       },
       sys: this.sysState(),
