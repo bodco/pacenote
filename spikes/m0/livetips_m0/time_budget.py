@@ -10,8 +10,9 @@ from, in this order:
   4. cfg.planned_min, when the config sets it;
   5. the built-in default (DEFAULT_MIN). This one is a guess: the budget is "unknown" and nothing is gated on it.
 
-"I have some time" / "no rush" / "я не поспішаю" adds EXTEND_MIN on top of whichever budget won (counted from the
-moment it was said when the budget is already over); a guessed budget becomes a said one.
+"I have some time" / "I'm not in a hurry" / "я не поспішаю", said by the other side as a statement (not a question,
+not "when I have some time"), adds EXTEND_MIN on top of whichever budget won (counted from the moment it was said when
+the budget is already over); a guessed budget becomes a said one. A budget said later drops the extension.
 
 The engine uses it for three things (engine.py keeps only small hooks):
   - wrap_allowed: the "may be ending" wrap check waits for WRAP_FRACTION of a known budget, unless both sides said
@@ -51,13 +52,14 @@ SAID_AT = re.compile(
     r"\b(?:(?:need|have|got)\s+to\s+(?:leave|go|drop(?:\s+off)?|run|jump(?:\s+off)?)|hard stop|must leave|"
     r"(?:маю|мушу|треба|потрібно)\s+(?:піти|бігти|вийти|йти|закінчити|відключитись|відключитися))\s+"
     r"(?:at|by|о|до)\s+(\d{1,2})(?:[:.](\d{2}))?(?!\d)\s*(a\.?m\.?|p\.?m\.?)?(?!\w)", re.I | re.U)
-SOME_TIME = re.compile(
-    r"\b(?:i(?:'ve| have)?\s+(?:got\s+)?(?:some|plenty of|enough|more|extra)\s+time|no rush|"
-    r"i(?:'m| am) not in a (?:rush|hurry)|we can (?:go|run) (?:over|longer)|take your time|"
-    r"(?:маю|є)\s+(?:ще\s+)?час|я не поспішаю|не поспішаю|можемо довше|нікуди не поспішаю)(?!\w)", re.I | re.U)
+SOME_TIME = re.compile(      # fix round 1: only plain statements about this call's time (no "take your time")
+    r"\b(?:i(?:'ve| have)?\s+(?:got\s+)?(?:some|plenty of|extra)\s+time|no rush(?!\s+(?:on|with|for)\b)|"
+    r"i(?:'m| am) (?:not in a|in no) (?:rush|hurry)|we can (?:go|run) (?:longer|over time)|"
+    r"(?:я\s+)?маю\s+(?:ще\s+)?час|(?:в|у) мене є (?:ще\s+)?час|не поспішаю|можемо довше)(?!\w)", re.I | re.U)
+_IF_ASK = re.compile(r"\b(?:if|when|коли|якщо|чи)\b[^.!?]*$", re.I | re.U)
 GOODBYE = re.compile(
     r"\b(?:bye|goodbye|good bye|talk (?:to you )?soon|see you|have a (?:good|great|nice) (?:day|one|weekend|evening)|"
-    r"take care|до побачення|бувай|бувайте|до зв[ʼ'’]?язку|гарного (?:дня|вечора|тижня)|на зв[ʼ'’]?язку|па-па)(?!\w)",
+    r"take care(?!\s+of)|до побачення|бувай|бувайте|до зв[ʼ'’]?язку|гарного (?:дня|вечора|тижня)|на зв[ʼ'’]?язку|па-па)(?!\w)",
     re.I | re.U)
 _WORD = re.compile(r"[\w'ʼ’]+", re.U)
 _STOP = {"with", "that", "this", "from", "have", "will", "what", "when", "were", "they", "them", "their", "about", "into",
@@ -129,6 +131,17 @@ def said_end_s(text: str, line_s: Optional[float], elapsed_s: float) -> Optional
         gap = target - line_s
         return elapsed_s + gap if 0 < gap <= MAX_MIN * 60 else None
     return None
+
+
+def says_some_time(text: str) -> bool:
+    """"I have some time" as a statement: not inside a question ("... ?") or a condition ("when I have some time")."""
+    text = text or ""
+    for m in SOME_TIME.finditer(text):
+        rest = re.split(r"[.!?]", text[m.end():] + ".", maxsplit=1)
+        asked = text[m.end():m.end() + len(rest[0]) + 1].endswith("?")
+        if not asked and not _IF_ASK.search(text[:m.start()]):
+            return True
+    return False
 
 
 def _words(s: str) -> set:
@@ -231,8 +244,9 @@ class TimeCoach:
         end = said_end_s(text, line_s, elapsed_s)
         if end is not None:
             self.said_end = end
+            self.extend_at = None               # a later said budget replaces an earlier "I have some time"
             return "said"
-        if SOME_TIME.search(text or ""):
+        if side == "them" and says_some_time(text):   # the other side's time, not the PM's
             self.extend_at = elapsed_s
             return "extend"
         return None

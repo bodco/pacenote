@@ -62,6 +62,7 @@ def test_said_budgets_in_english_and_ukrainian(TB):
 def test_phrases_need_whole_words(TB):
     assert not TB.SOME_TIME.search("Є частина питань") and TB.SOME_TIME.search("Я маю час, не поспішаю")
     assert not TB.GOODBYE.search("I see your point") and TB.GOODBYE.search("See you, bye!")
+    assert not TB.GOODBYE.search("I'll take care of it") and TB.GOODBYE.search("Take care!")
 
 
 def test_i_have_some_time_extends_the_budget(TB):
@@ -76,8 +77,34 @@ def test_i_have_some_time_extends_the_budget(TB):
     b2 = tc2.resolve(None)
     assert b2.total_s == (30 + TB.EXTEND_MIN) * 60 and b2.known
     tc3 = TB.TimeCoach(planned_min=30)
-    tc3.hear("We can run over, no rush.", "them", None, 40 * 60.0)                 # past the budget: from the moment
+    tc3.hear("We can run longer, I'm not in a hurry.", "them", None, 40 * 60.0)   # past the budget: from the moment
     assert tc3.resolve(None) == TB.Budget((40 + TB.EXTEND_MIN) * 60.0, "config")
+
+
+def test_only_their_plain_some_time_extends(TB):
+    """Fix round 1: "take your time", "go over the numbers", questions, conditionals and our own side never extend."""
+    for text in ("Take your time with the report.", "We can go over the numbers next.",
+                 "Do you have more time on Friday?", "When I have some time I'll look at it.",
+                 "No rush on the invoice.", "Чи є час на це?", "Коли маю час, дивлюсь."):
+        tc = TB.TimeCoach(planned_min=30)
+        assert tc.hear(text, "them", None, 2 * 60.0) is None, text
+        assert tc.resolve(None) == TB.Budget(30 * 60.0, "config"), text
+    for text in ("I can stay longer, I have some time.", "We can continue, no rush.",
+                 "Do it properly, I'm not in a hurry.", "Do you have some time?"):
+        assert TB.says_some_time(text) == (not text.endswith("?")), text
+    tc = TB.TimeCoach(planned_min=30)
+    assert tc.hear("I have some time today.", "me", None, 2 * 60.0) is None          # the PM's own words
+    assert tc.resolve(None).total_s == 30 * 60
+    assert not tc.wrap_allowed(tc.resolve(None), 15 * 60.0)
+
+
+def test_later_said_budget_drops_the_extension(TB):
+    tc = TB.TimeCoach()
+    assert tc.hear("I have some time today.", "them", None, 2 * 60.0) == "extend"
+    assert tc.hear("Sorry, I need to leave in 10 minutes, we have 10 minutes.", "them", None, 5 * 60.0) == "said"
+    assert tc.resolve(None) == TB.Budget(15 * 60.0, "said")                          # 5 + 10, no +15
+    assert tc.hear("Actually I'm not in a hurry.", "them", None, 6 * 60.0) == "extend"   # a newer extension counts
+    assert tc.resolve(None).total_s == (15 + TB.EXTEND_MIN) * 60
 
 
 def test_missing_lists_only_items_without_owner_or_date(TB):
