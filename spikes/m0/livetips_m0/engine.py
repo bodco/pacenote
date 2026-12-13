@@ -4697,7 +4697,10 @@ class Engine:
                          "unless another speaker's line shows it was answered or dropped.")
         if self.agenda_items:
             full = getattr(self, "agenda_full", None) or [t for t, _ in self.agenda_items]
-            parts.append("AGENDA:\n" + "\n".join("{}. {}".format(i, t) + "".join(       # PB-253-B: the points of a list item
+            # review r1: the model sees what needs no more evidence (ticked, proven, or set done or skip by the PM)
+            done = {i for i, s in enumerate(self._agenda_states()) if s in ("done", "skip")} | {
+                i for i, x in enumerate(self.agenda_ids) if x in self.agenda_pending}
+            parts.append("AGENDA:\n" + "\n".join("{}. {}{}".format(i, "[done] " if i in done else "", t) + "".join(  # PB-253-B: points
                 "\n   {}.{} {}{}".format(i, k, "[covered] " if c else "", pt) for k, (_, pt, c) in enumerate(self._agenda_points(i), 1))
                 for i, t in enumerate(full)))
         left = [c for c in self.open_commitments if c["id"] not in self.commit_proposed]
@@ -4745,6 +4748,9 @@ class Engine:
             self.context_revision += 1
             self.situation = None
             self.agenda_items, self.agenda_full, self.agenda_done, self.agenda_now, self.agenda_manual, self.agenda_obtain, self.agenda_ids = previous
+            # review r1: a refresh that kept an id but changed its points is undone too
+            self.agenda_point_texts = dict(getattr(self, "_agenda_previous_points", None) or self.agenda_point_texts)
+            self._agenda_previous_points = None
         self.agenda_sent = None
         self._emit_agenda()
 
@@ -4766,6 +4772,7 @@ class Engine:
                 return
             if remember and self.agenda_items:
                 self._agenda_previous = self._agenda_snapshot()
+                self._agenda_previous_points = dict(texts)
             old_strip = self.agenda_strip()
             old_manual = {self.agenda_ids[i]: state for i, state in self.agenda_manual.items()}
             previous = agenda_mod.match_identities(old_strip, brief_text, full)
@@ -4852,9 +4859,16 @@ class Engine:
             return (int(m.group(1)), int(m.group(2) or 0)) if m and int(m.group(1)) < n else None
         claimed = {num(x) for x in (obj.get("agenda_done") or [])} - {None}
         evidence: Dict[tuple, list] = {}
-        for e in obj.get("agenda_evidence") or []:
+        for e in (obj.get("agenda_evidence") or [])[:4]:     # rules/agenda.yaml: at most 4 entries per reply
             if isinstance(e, dict) and num(e.get("n")) is not None:
                 evidence.setdefault(num(e.get("n")), []).append(str(e.get("quote") or ""))
+        min_words = int(ag.get("evidence_min_words", 3))
+        # PB-253-B: an item or a point is done only when the model's quote of its outcome is in the call; the call
+        # is normalised once and searched outside the lock
+        with self.lock:
+            lines = [h.text for h in self.history] if evidence else []
+        words = agenda_mod.call_words(lines)
+        found = {key for key, qs in evidence.items() if any(agenda_mod.quote_found(q, lines, min_words, words) for q in qs)}
         # 0.9.2 (rules/agenda.yaml > model_rule, audit 04.11: "agree the Sales priority" ticked with no yes from anyone):
         # an item to agree or decide is done only when the call picture holds a decision on its subject.
         decisions = [str(x) for x in (obj.get("decisions") or []) + list((self.situation or {}).get("decisions") or [])]
@@ -4863,10 +4877,7 @@ class Engine:
         now = (num(obj.get("agenda_now", -1)) or (-1, 0))[0]
         with self.lock:
             ids, pending = self.agenda_ids, self.agenda_pending
-            # PB-253-B: an item or a point is done only when the model's quote of its outcome is in the call
-            lines = [h.text for h in self.history]
-            min_words = int(ag.get("evidence_min_words", 3))
-            proven = lambda key: any(agenda_mod.quote_found(q, lines, min_words) for q in evidence.get(key, []))  # noqa: E731
+            proven = found.__contains__
             refused = set()
             for i, k in sorted(claimed):
                 pts = self._agenda_points(i)
@@ -4901,6 +4912,9 @@ class Engine:
                 mid, sim = self._agenda_states(), self._agenda_states(cand)
                 if all(free(i) for i in range(n) if mid[i] != sim[i]):
                     self.agenda_now = cand
+                elif cand >= 0 and free(cand) and ids[cand] not in pending:
+                    # review r1: held back from now, it is still talked about: raised (one change), never "Not raised"
+                    self.agenda_raised.add(ids[cand])
             for i in refused:                   # discussed but not proven: raised, never done
                 if free(i) and i not in self.agenda_done and ids[i] not in pending:
                     self.agenda_raised.add(ids[i])

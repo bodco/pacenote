@@ -25,8 +25,9 @@ states:
 model_rule: >-
   agenda_now = the number of the AGENDA item being discussed in the new lines, or -1 when none is.
   agenda_done = numbers of AGENDA items that were discussed, decided or answered on this call (keep earlier ones);
-  a point of a list item is "<n>.<k>" as numbered under the item, and points marked [covered] need nothing more.
-  agenda_evidence = for each item or point you newly put in agenda_done, {"n", "t", "quote"} with quote = the exact
+  a point of a list item is "<n>.<k>" as numbered under the item; items marked [done] and points marked [covered]
+  need nothing more.
+  agenda_evidence = for each item or point in agenda_done not yet marked [done] or [covered], {"n", "t", "quote"} with quote = the exact
   words of its outcome from the transcript (3 to 12 words, copied, not summarised; at most 4 entries per reply); without a quote found in the
   call it is not done and stays now or raised (PB-253-B).
   An item counts only when its subject was really talked about, not when someone only names it in a list.

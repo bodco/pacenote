@@ -71,27 +71,69 @@ def _norm(t: str) -> List[str]:
     return re.sub(r"[^\w]+", " ", str(t or "").casefold(), flags=re.U).split()
 
 
-def quote_found(quote: str, lines: List[str], min_words: int = 3, ratio: float = 0.85) -> bool:
-    """PB-253-B: the model's quote of an item's outcome is in the call: a normalised substring of the call's words,
-    or a close match (difflib ratio) of a run of as many words; a quote shorter than min_words is no evidence."""
+def call_words(lines: List[str]) -> List[str]:
+    """The call's words normalised once, for many quote_found lookups."""
+    return [w for ln in lines for w in _norm(ln)]
+
+
+# review PB-253-B r1: a word that flips the outcome; a close match may never drop, add or change one
+NEGATION = {"not", "no", "never", "t", "nt", "cannot", "don", "doesn", "didn", "won", "isn", "aren", "wasn", "weren",
+            "shouldn", "wouldn", "couldn", "cant", "wont", "dont", "isnt", "didnt", "doesnt",
+            "без", "не", "ні", "ніколи", "нема", "немає",
+            "one", "two", "six", "ten", "all", "any", "few", "half", "none"}   # short amounts change the outcome too
+
+
+def _key_word(w: str) -> bool:
+    return w in NEGATION or w in scope_words(w) or any(c.isdigit() for c in w)
+
+
+def _close(q: List[str], cand: List[str], slack: int) -> bool:
+    """Word level: extra short filler words in the call (3 letters or fewer, at most slack in all) and spelling
+    variants (same first 3 letters); a word of the quote is never missing, a negation, a number or a time word never
+    differs."""
     import difflib
+    extra = 0
+    for op, a1, a2, b1, b2 in difflib.SequenceMatcher(None, q, cand, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        qa, cb = q[a1:a2], cand[b1:b2]
+        if any(_key_word(w) for w in qa + cb):
+            return False
+        if op == "replace":               # only a spelling variant (plan / plans), never another word (able / unable)
+            if len(qa) == len(cb) and all(x[:3] == y[:3] and difflib.SequenceMatcher(None, x, y).ratio() >= 0.8
+                                          for x, y in zip(qa, cb)):
+                continue
+            return False
+        if qa or any(len(w) > 3 for w in cb):
+            return False                  # a word of the quote is missing ("monday", "in"), or an extra word carries meaning
+        extra += len(cb)
+        if extra > slack:
+            return False
+    return True
+
+
+def quote_found(quote: str, lines: List[str], min_words: int = 3, words: Optional[List[str]] = None) -> bool:
+    """PB-253-B: the model's quote of an item's outcome is in the call: a normalised substring of the call's words,
+    or a close match at word level (_close); a quote shorter than min_words is no evidence. words: call_words(lines)."""
     q = _norm(quote)
     if len(q) < min_words:
         return False
-    words = [w for ln in lines for w in _norm(ln)]
+    words = call_words(lines) if words is None else words
     if not words:
         return False
-    qs, hay = " ".join(q), " " + " ".join(words) + " "
-    if " " + qs + " " in hay:
+    if " " + " ".join(q) + " " in " " + " ".join(words) + " ":
         return True
-    qset, n, tried = set(q), len(q), 0
-    for s in range(max(0, len(words) - n) + 1):
+    n = len(q)
+    slack = max(1, round(0.15 * n))
+    qset, tried = set(q), 0
+    for s in range(len(words)):
         if words[s] not in qset:
             continue
-        for w in (n - 1, n, n + 1):
-            cand = " ".join(words[s:s + w])
-            sm = difflib.SequenceMatcher(None, qs, cand)
-            if sm.real_quick_ratio() >= ratio and sm.quick_ratio() >= ratio and sm.ratio() >= ratio:
+        for w in range(max(1, n - slack), n + slack + 1):
+            cand = words[s:s + w]
+            if len(cand) < w or len(qset.intersection(cand)) < len(qset) - slack:
+                continue
+            if _close(q, cand, slack):
                 return True
         tried += 1
         if tried > 20000:

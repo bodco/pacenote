@@ -49,6 +49,21 @@ def test_quote_found_in_the_call():
     assert not agenda.quote_found("ship on the 14th", []) and not agenda.quote_found("ship on the 14th", ["", "..."])
 
 
+def test_a_quote_with_a_different_key_word_is_no_evidence():
+    # review r1: a char-level close match let the opposite outcome count as evidence
+    assert not agenda.quote_found("we will ship on monday", ["we will ship on friday"])
+    assert not agenda.quote_found("the budget is approved", ["the budget is not approved"])
+    assert not agenda.quote_found("the budget is not approved", ["the budget is approved"])
+    assert not agenda.quote_found("ship on the 14th of May", ["ship on the 15th of May"])
+    assert not agenda.quote_found("we need two more weeks", ["we need six more weeks"])
+    assert not agenda.quote_found("the audit log is in", ["the audit log is out"])
+    assert not agenda.quote_found("we are able to ship", ["we are unable to ship"])
+    assert not agenda.quote_found("we approved the budget", ["we approved half the budget"])
+    assert not agenda.quote_found("we can ship it", ["we can't ship it"])
+    assert agenda.quote_found("Mike confirmed the export to CSV", ["Mike has confirmed the export to CSV, fine."])
+    assert agenda.quote_found("Emily approves the new pricing plan", ["Emily approves the new pricing plans"])
+
+
 def test_quote_lookup_stays_fast_on_a_long_call():
     import time
     lines = ["Mike said the export and the audit log and the budget for the quarter are on the table {}".format(i)
@@ -93,6 +108,87 @@ def test_model_alternating_now_changes_an_item_at_most_once_per_120_s(tmp_path):
         # the PM's own state is never held
         eng.set_agenda_state(eng.agenda_ids[1] + "|now")
         assert eng.agenda_strip()[1]["state"] == "now"
+    finally:
+        eng.pool.shutdown(wait=True)
+
+
+def test_an_item_held_back_from_now_is_still_raised(tmp_path):
+    # review r1: item 1 was talked about for a minute while item 0 was held, and went to the wrap-up as "Not raised"
+    eng, clock = _engine(tmp_path)
+    try:
+        eng.set_agenda_items("- [ ] Deployment blockers\n- [ ] Authorization rollout\n- [ ] Budget for Q1\n")
+        _say(eng, "Let us talk about deployment, authorization and the budget.")
+        for t, now in [(0, 0), (45, 1), (60, 1), (75, 1), (90, 1), (105, 1), (135, 2), (150, 2), (300, 2)]:
+            clock["t"] = 36000.0 + t
+            eng._agenda_from_model({"agenda_now": now, "agenda_done": []})
+        assert [s["state"] for s in eng.agenda_strip()] == ["raised", "raised", "now"]
+    finally:
+        eng.pool.shutdown(wait=True)
+
+
+def test_a_held_back_item_becomes_now_after_its_own_hold(tmp_path):
+    # the todo -> raised change starts the item's own hold: it becomes now 120 s after it was raised, not before
+    eng, clock = _engine(tmp_path)
+    try:
+        eng.set_agenda_items("- [ ] Deployment blockers\n- [ ] Authorization rollout\n")
+        _say(eng, "Let us talk about deployment and authorization.")
+        states = {}
+        for t in [0, 45, 120, 150, 165]:
+            clock["t"] = 36000.0 + t
+            eng._agenda_from_model({"agenda_now": 0 if t == 0 else 1, "agenda_done": []})
+            states[t] = [s["state"] for s in eng.agenda_strip()]
+        assert states[45] == ["now", "raised"]
+        assert states[150] == ["now", "raised"]
+        assert states[165] == ["raised", "now"]
+    finally:
+        eng.pool.shutdown(wait=True)
+
+
+def test_done_items_are_marked_in_the_agenda_and_a_refused_one_can_be_proven_later(tmp_path):
+    eng, clock = _engine(tmp_path)
+    try:
+        eng.set_agenda_items("- [ ] Release date\n- [ ] Export spec\n")
+        _say(eng, "The release date is the 14th, that works for everyone.")
+        eng._agenda_from_model({"agenda_now": -1, "agenda_done": [0, 1], "agenda_evidence": [
+            {"n": 0, "t": "10:00:00", "quote": "the release date is the 14th"},
+            {"n": 1, "t": "10:00:00", "quote": "Mike sends the export spec on Friday"}]})
+        block = eng._situation_extra_input()
+        assert "0. [done] Release date" in block and "1. Export spec" in block
+        eng.set_agenda_items("- [ ] Release date\n- [ ] Export spec\n- [x] Budget for Q1\n- [ ] Hiring plan\n")
+        eng.set_agenda_state(eng.agenda_ids[3] + "|skip")
+        block = eng._situation_extra_input()
+        assert "2. [done] Budget for Q1" in block and "3. [done] Hiring plan" in block
+        eng.undo_agenda_refresh()
+        assert [s["state"] for s in eng.agenda_strip()] == ["done", "raised"]
+        _say(eng, "The release date is the 14th, that works for everyone.", "Mike sends the export spec on Friday.")
+        clock["t"] += 130                         # past the hold of its raised mark
+        eng._agenda_from_model({"agenda_now": -1, "agenda_done": [0, 1], "agenda_evidence": [
+            {"n": 1, "t": "10:00:01", "quote": "Mike sends the export spec on Friday"}]})
+        assert [s["state"] for s in eng.agenda_strip()] == ["done", "done"]
+    finally:
+        eng.pool.shutdown(wait=True)
+
+
+def test_evidence_beyond_four_entries_is_ignored(tmp_path):
+    eng, clock = _engine(tmp_path)
+    try:
+        eng.set_agenda_items("".join("- [ ] Topic {}\n".format(i) for i in range(5)))
+        _say(eng, *["Topic {} is settled, we keep it as planned.".format(i) for i in range(5)])
+        eng._agenda_from_model({"agenda_now": -1, "agenda_done": [0, 1, 2, 3, 4], "agenda_evidence": [
+            {"n": i, "t": "10:00:00", "quote": "Topic {} is settled, we keep it".format(i)} for i in range(5)]})
+        assert [s["state"] for s in eng.agenda_strip()] == ["done"] * 4 + ["raised"]
+    finally:
+        eng.pool.shutdown(wait=True)
+
+
+def test_undo_of_a_refresh_brings_back_the_old_points(tmp_path):
+    eng, clock = _engine(tmp_path)
+    try:
+        eng.set_agenda_items(LIST_BRIEF)
+        eng.set_agenda_items(LIST_BRIEF.replace("Audit log", "Data retention"))
+        assert [p["text"] for p in eng.agenda_strip()[0]["points"]][-1] == "Data retention"
+        eng.undo_agenda_refresh()
+        assert [p["text"] for p in eng.agenda_strip()[0]["points"]] == ["Export to CSV", "Single sign-on", "Audit log"]
     finally:
         eng.pool.shutdown(wait=True)
 
