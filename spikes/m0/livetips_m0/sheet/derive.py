@@ -210,6 +210,16 @@ def agenda_type(sheet: dict) -> str:
     return "agenda" if has else "questions"
 
 
+def agenda_points(f: dict) -> List[dict]:
+    """PB-253 A: the points of an agenda item that is a list, [{"id": "<item id>.<k>", "text"}]; none for a plain item.
+    One place for the ids (.agenda.json now, the brief checklist once its readers know sub-items)."""
+    pts = (f.get("value") or {}).get("points")
+    if not isinstance(pts, list):
+        return []
+    aid = agenda_id(f)
+    return [{"id": f"{aid}.{k}", "text": str(t)} for k, t in enumerate((x for x in pts if str(x).strip()), 1)]
+
+
 def checklist(sheet: dict) -> List[str]:
     out = []
     want = agenda_type(sheet)
@@ -222,6 +232,8 @@ def checklist(sheet: dict) -> List[str]:
             topic = f.get("label") or "Item"
             own = (f.get("value") or {}).get("owner")
             out.append(f"- [ ] **{topic}:** {f['text']}" + (f" ({_w('lead')}: {own})" if own else "") + f" <!-- agenda:{agenda_id(f)} -->")
+            # PB-253 A: the points of a list item stay in .agenda.json; a sub-line here would be a top-level item for
+            # the brief readers (agenda.full_items, feed.js, PrepDoc) until PB-253-B/D teach them sub-items
     return out
 
 
@@ -338,9 +350,17 @@ def slides(sheet: dict) -> Optional[dict]:
     return res
 
 
+def _agenda_item(f: dict, kind: str) -> dict:
+    out = {"id": agenda_id(f), "text": f["text"], "label": f.get("label", ""), "owner": (f.get("value") or {}).get("owner", ""),
+           "kind": kind}
+    pts = agenda_points(f)
+    if pts:
+        out["points"] = pts                      # PB-253 A: items without points stay as they were
+    return out
+
+
 def _agenda(sheet: dict) -> List[dict]:
-    return [{"id": agenda_id(f), "text": f["text"], "label": f.get("label", ""), "owner": (f.get("value") or {}).get("owner", ""),
-             "kind": b["type"]} for b in sheet.get("blocks") or [] if b["type"] == agenda_type(sheet) and b.get("visible", True)
+    return [_agenda_item(f, b["type"]) for b in sheet.get("blocks") or [] if b["type"] == agenda_type(sheet) and b.get("visible", True)
             for f in b.get("facts") or [] if _live(f)]
 
 

@@ -3443,7 +3443,7 @@ switched AI.
 when their topic comes up (never one you already asked; a preset without an Agenda block shows them as the agenda strip
 too, once); Red lines warn only when you sound like promising something
 on the list; every Agenda point that has options, what exists or what to decide gets its own fact card with those lines
-(shown once when the point comes up; the checklist strip stays as it was); facts answer with their source number "[2]"; Best outcome is checked before you close; Structure and
+(shown once when the point comes up; the checklist strip stays as it was); an Agenda item that is a list ("3 to confirm") keeps its points in the sheet (the brief and the strip show the item as one line for now); facts answer with their source number "[2]"; Best outcome is checked before you close; Structure and
 roles gives the slides with a colleague's backup text. A stand-up sheet gives one "My update" card in the normal window,
 without Sales or slides. The card lists only real lines of your update (never "not found" and never a sentence about
 the sources); when the sheet has none, it lists your open Tracker items On me. **Prepare again** during the call refreshes the sheet with the transcript so far as a source;
