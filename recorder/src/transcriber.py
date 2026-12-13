@@ -2545,6 +2545,18 @@ def sheet_cards(sheet: dict) -> list[dict]:
                     "on": "me", "level": "red", "promise": True, "sheet": True, "sheet_fact": _s(f.get("id")),
                     "gist": ("Червона лінія: " if uk else "Red line: ") + short_gist(_s(f.get("text")), 80),
                     "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 600.0})
+    # PB-258 T3: a fact card per agenda point (options, what exists, what to decide); derive.py makes the same card for
+    # the cards.json fallback, and drop_derived removes that copy when the sheet is there, so this one is the only one
+    for f in sheet_block_facts(sheet, "agenda"):
+        v = f.get("value") if isinstance(f.get("value"), dict) else {}
+        items = [f"{k}: {_s(v.get(x))}" for k, x in (("Варіанти", "options"), ("Що є", "exists"), ("Що вирішити", "decide"))
+                 if uk and _s(v.get(x))] or [f"{k}: {_s(v.get(x))}" for k, x in (("Options", "options"), ("What exists", "exists"),
+                                                                                  ("To decide", "decide")) if _s(v.get(x))]
+        trig = [_s(k).lower() for k in f.get("keywords") or [] if len(_s(k)) >= 4][:6] or ([_s(f.get("label")).lower()] if len(_s(f.get("label"))) >= 4 else [])
+        if items and trig:
+            out.append({"id": "ms-ag-" + _s(f.get("id")), "triggers": trig, "on": "any", "level": "yellow", "sheet": True,
+                        "sheet_fact": _s(f.get("id")), "gist": _s(f.get("label")) or short_gist(_s(f.get("text")), 80),
+                        "items": items, "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 3600.0})
     best = [_s(f.get("text")) for f in sheet_block_facts(sheet, "best_outcome")]
     if best:
         out.append({"id": "ms-best", "triggers": list(WRAP_CUE), "on": "any", "level": "orange", "sheet": True,

@@ -341,3 +341,76 @@ def test_after_call_check_does_nothing_without_a_sheet(tmp_path):
     notes = "## Meeting notes\nx\n"
     assert aftercheck.add_to_notes(md, notes, "x", "en", lambda *a: pytest.fail("no model call without a sheet")) == notes
     assert aftercheck.followup_lines(md) == []
+
+
+
+# ---------------------------------------------------------------- PB-258 T3: a fact card for every agenda point
+def _agenda3(sheet):
+    """The Lumenfield sheet with a 3-point agenda that carries options, what exists and what to decide."""
+    s = json.loads(json.dumps(sheet))
+    base = {"source_ids": ["s5"], "locator": {}, "checked_at": "2026-11-12T09:00:00+02:00", "status": "found", "origin": "user"}
+    pts = [("a-1", "Hosting", "Pick the hosting for the reports", ["hosting choice", "cloud hosting"], "Mike Carter",
+            "Cloud or on premises", "A rented server at a local provider", "Which hosting we use"),
+           ("a-2", "Dashboards", "Choose the dashboard tool", ["dashboard tool"], "Emily Parker",
+            "Build our own or buy", "A spreadsheet with charts", "Build or buy"),
+           ("a-3", "Rollout", "Plan the rollout", ["rollout plan"], "Mike Carter",
+            "Pilot team or everyone", "Nothing yet", "Who goes first")]
+    s["blocks"].append({"id": "b-agenda", "type": "agenda", "title": "Agenda", "visible": True, "only_if_data": False,
+                        "order": 99, "edited_by_user": False,
+                        "facts": [dict(base, id=i, label=lab, text=t, keywords=kw,
+                                       value={"owner": o, "options": op, "exists": ex, "decide": de})
+                                  for i, lab, t, kw, o, op, ex, de in pts]})
+    return s
+
+
+def test_three_agenda_points_give_three_fact_cards_shown_once(T, tmp_path):
+    from livetips_m0.sheet import derive as D
+    sheet = _agenda3(_sheet())
+    derived = D.cards(sheet)
+    ag = [c for c in derived if c["sheet_fact"] in ("a-1", "a-2", "a-3")]
+    assert [c["sheet_fact"] for c in ag] == ["a-1", "a-2", "a-3"]
+    assert all(len(c["items"]) == 3 and not c.get("ask") for c in ag)
+    assert "Cloud or on premises" in ag[0]["items"][0] and "rented server" in ag[0]["items"][1] and "Which hosting" in ag[0]["items"][2]
+    stem, tips = _call(tmp_path, sheet, derived)
+    sl, c, f, s = _wire(T, stem, tips)
+    ids = [T.Cards.cid(x) for x in c.snapshot()]
+    assert sorted(i for i in ids if i.startswith("ms-ag-")) == ["ms-ag-a-1", "ms-ag-a-2", "ms-ag-a-3"]
+    assert not [i for i in ids if i.startswith("sh-ag-")]            # the derived copy is dropped, never a second card
+    c.check(T.Line(channel="them", t=1.0, lang="en", text="Let us settle the hosting choice first."))
+    c.check(T.Line(channel="them", t=2.0, lang="en", text="So the hosting choice, again, matters here."))
+    rows = [r for r in _rows(tips) if r.get("card") == "ms-ag-a-1"]
+    assert len(rows) == 1 and len(rows[0]["items"]) == 3
+    c.last = {k: v - 1200 for k, v in c.last.items()}                # 20 minutes later: still once
+    c.check(T.Line(channel="them", t=3.0, lang="en", text="Back to the hosting choice for a moment."))
+    assert len([r for r in _rows(tips) if r.get("card") == "ms-ag-a-1"]) == 1
+
+
+def test_agenda_card_labels_follow_the_sheet_language(T):
+    from livetips_m0.sheet import derive as D
+    sheet = _agenda3(_sheet())
+    sheet["language"] = "uk"
+    d = next(c for c in D.cards(sheet) if c["sheet_fact"] == "a-1")
+    r = next(c for c in T.sheet_cards(sheet) if c["sheet_fact"] == "a-1" and c["id"].startswith("ms-ag-"))
+    assert d["items"][0].startswith("Варіанти: ") and d["items"][2].startswith("Що вирішити: ")
+    assert r["items"] == d["items"]
+
+
+def test_an_agenda_point_without_the_fields_or_triggers_makes_no_card(T, tmp_path):
+    from livetips_m0.sheet import derive as D
+    sheet = _agenda3(_sheet())
+    pts = next(b for b in sheet["blocks"] if b["type"] == "agenda")["facts"]
+    pts[0]["value"] = {"owner": "Mike Carter"}                       # no options, exists, decide: the strip says it all
+    del pts[1]["keywords"], pts[1]["label"]                          # nothing to match on
+    assert [c["sheet_fact"] for c in D.cards(sheet) if c["sheet_fact"].startswith("a-")] == ["a-3"]
+    stem, tips = _call(tmp_path, sheet)
+    sl, c, f, s = _wire(T, stem, tips)
+    assert [i for i in (T.Cards.cid(x) for x in c.snapshot()) if i.startswith("ms-ag-")] == ["ms-ag-a-3"]
+
+
+def test_the_questions_fallback_strip_gets_no_agenda_cards():
+    from livetips_m0.sheet import derive as D
+    sheet = _agenda3(_sheet())
+    for b in sheet["blocks"]:
+        if b["type"] == "agenda":
+            b["visible"] = False
+    assert not [c for c in D.cards(sheet) if c["sheet_fact"].startswith("a-")]
