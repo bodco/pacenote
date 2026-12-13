@@ -51,7 +51,8 @@ Answer with one JSON object and nothing else:
    "keywords": ["2-4 lowercase phrases someone may say in the meeting about this, in {CALL_LANGS}"],
    "value": {{"key": "<criterion key, qualification only>", "level": "green|yellow|red|unknown",
              "owner": "<agenda and action items>", "due": "<YYYY-MM-DD when known>",
-             "options": "<agenda: the options, one line>", "exists": "<agenda: what exists today>", "decide": "<agenda: what to decide>"}}}}]}},
+             "options": "<agenda: the options, one line>", "exists": "<agenda: what exists today>", "decide": "<agenda: what to decide>",
+             "points": ["<agenda: when the item is a list, one short text per point>"]}}}}]}},
  "goal": "<the meeting's goal; when no source states it: Likely: <your best guess>>"}}
 Leave out locator keys you do not have and "value" when it does not apply. Only the block types listed below."""
 
@@ -81,7 +82,9 @@ def block_lines(blocks: List[dict], lib: dict, criteria: Optional[Dict[str, List
             line += ". Questions that close the gaps of the other blocks, phrased to ask"
         if t == "agenda":
             line += (". Each item with value.owner when known, and value.options (the options), value.exists (what exists today) and "
-                     "value.decide (what to decide), each one short line from the sources, left out when the sources do not say")
+                     "value.decide (what to decide), each one short line from the sources, left out when the sources do not say. "
+                     "An item that is a list (for example 14 points, 3 to confirm) gets value.points: one short text per point, in the "
+                     "source's order, up to 30; a plain item has no points")
         out.append(line)
     if any(b["type"] in SU.BLOCKS for b in blocks):
         out.append(SU.RULE)        # 0.10.0 (Meeting Sheet, fix 2026-11-12): the PM's own update, never meta lines

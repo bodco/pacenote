@@ -571,3 +571,28 @@ def test_the_agenda_fields_survive_the_build_and_reach_the_prompt(tmp_path):
     cards = json.loads(Path(req["base"] + ".cards.json").read_text(encoding="utf-8"))
     ag = [c for c in cards if c["id"].startswith("sh-ag-")]
     assert len(ag) == 1 and ag[0]["items"] == ["Options: Cloud; On premises", "What exists: One rented server", "To decide: Which hosting"]
+
+
+def test_an_agenda_item_that_is_a_list_keeps_its_points(tmp_path):
+    """PB-253 A: '3 to confirm' carries its points (short text each), cleaned; an item without points stays as it was."""
+    root, a, b = _project(tmp_path)
+    req = _req(root, a, b)
+    ans = json.loads(json.dumps(ANSWER))
+    ans["blocks"]["agenda"] = [
+        {"label": "To confirm", "text": "3 to confirm", "source_ids": ["s1"], "keywords": ["confirm"],
+         "value": {"owner": "Mike Carter", "points": ["Budget", " Timeline ", "", 7, "x" * 300]}},
+        {"label": "Hosting", "text": "Pick the hosting", "source_ids": ["s1"], "keywords": ["hosting"],
+         "value": {"owner": "Emily Parker", "points": "not a list"}}]
+    res = B.build(req, emit=lambda **k: None, responder=lambda s, u: json.dumps(ans))
+    sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
+    assert S.validate(sheet) == []
+    f1, f2 = next(x for x in sheet["blocks"] if x["type"] == "agenda")["facts"][:2]
+    assert f1["value"]["points"][:3] == ["Budget", "Timeline", "7"] and len(f1["value"]["points"][3]) <= 160
+    assert "points" not in f2["value"]
+    lines = Path(req["base"] + ".brief.md").read_text(encoding="utf-8").splitlines()
+    i = next(n for n, ln in enumerate(lines) if ln.startswith("- [ ] **To confirm:**"))
+    assert lines[i + 1].startswith("  - [ ] Budget <!-- agenda:") and lines[i + 1].endswith(".1 -->")
+    ag = json.loads(Path(req["base"] + ".agenda.json").read_text(encoding="utf-8"))
+    assert ag[0]["points"][0] == {"id": ag[0]["id"] + ".1", "text": "Budget"} and "points" not in ag[1]
+    assert B.facts_from({"blocks": {"questions": [{"text": "Q?", "value": {"owner": "Mike", "points": ["a"]}}]}},
+                        [{"type": "questions"}], set(), "2026-11-12")["questions"][0]["value"] == {"owner": "Mike"}

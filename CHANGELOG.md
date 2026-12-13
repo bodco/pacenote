@@ -6,6 +6,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **Slow answers from the local model no longer switch matching by meaning off for the call.** A line the model did not answer in time is skipped and does not count toward the breaker (a call had 83 timeouts and no hits); matching goes off only when the connection is refused, the model is missing or hard errors repeat, comes back by itself, and the project index waits while live lines time out (PB-258).
+- **An agenda item that is a list keeps its points.** The Meeting Sheet now asks for the points of an item such as "3 to confirm" and the brief lists them as indented sub-lines under the item (items without points are unchanged).
 - **A fact card for every agenda point.** The Meeting Sheet now asks, per agenda point, for the options, what exists and what to decide, and the call shows one card with those lines when the point comes up (once; the agenda strip is unchanged).
 - **Prepared cards of the Meeting Sheet fire on meaning.** An "ask now" or red-line card used to fire only when the call
   said two or three of its exact content words; with Local AI on, a paraphrase now fires it too (once per call), and the exact words stay the fallback.

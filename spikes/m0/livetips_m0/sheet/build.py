@@ -317,6 +317,19 @@ def digest_text(req: dict) -> str:
 AGENDA_FIELDS = ("options", "exists", "decide")
 
 
+POINTS_MAX, POINT_CHARS = 30, 160
+
+
+def _points(value) -> List[str]:
+    """PB-253 A: the points of an agenda item that is a list: short single-line texts (a newline in model text could
+    open a checklist line of its own), empty ones dropped, at most POINTS_MAX."""
+    raw = value.get("points") if isinstance(value, dict) else None
+    if not isinstance(raw, list):
+        return []
+    pts = [" ".join(str(x).split())[:POINT_CHARS] for x in raw if isinstance(x, (str, int, float)) and not isinstance(x, bool)]
+    return [x for x in pts if x][:POINTS_MAX]
+
+
 def facts_from(answer: dict, blocks: List[dict], source_ids: set, checked_at: str, pass_n: int = 0,
                from_web: bool = False) -> Dict[str, List[dict]]:
     """The model's facts per block type, cleaned: unknown blocks and source ids dropped, a "found" fact without a
@@ -356,6 +369,9 @@ def facts_from(answer: dict, blocks: List[dict], source_ids: set, checked_at: st
                  for k in ("key", "level", "owner", "due") + AGENDA_FIELDS if v.get(k) and (k not in AGENDA_FIELDS or t == "agenda")}
             if v.get("level") and v["level"] not in ("green", "yellow", "red", "unknown"):
                 v.pop("level")
+            pts = _points(f.get("value")) if t == "agenda" else []
+            if pts:
+                v["points"] = pts                        # PB-253 A: an item that is a list ("3 to confirm") carries its points
             if v:
                 g["value"] = v
             if _date(f.get("as_of")):

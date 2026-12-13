@@ -24,7 +24,8 @@ Answer with one JSON object and nothing else:
    "keywords": ["2-4 lowercase phrases someone may say in the meeting about this, in English"],
    "value": {"key": "<criterion key, qualification only>", "level": "green|yellow|red|unknown",
              "owner": "<agenda and action items>", "due": "<YYYY-MM-DD when known>",
-             "options": "<agenda: the options, one line>", "exists": "<agenda: what exists today>", "decide": "<agenda: what to decide>"}}]},
+             "options": "<agenda: the options, one line>", "exists": "<agenda: what exists today>", "decide": "<agenda: what to decide>",
+             "points": ["<agenda: when the item is a list, one short text per point>"]}}]},
  "goal": "<the meeting's goal; when no source states it: Likely: <your best guess>>"}
 Leave out locator keys you do not have and "value" when it does not apply. Only the block types listed below.
 
@@ -38,7 +39,7 @@ Their side: Emily Parker (, Acme)
 
 ## Blocks to fill (type: what it holds)
 - overview ("Overview"): 3-5 sentences - who they are, what they need, the main goal of the meeting
-- agenda ("Agenda"): Items to decide, who leads each; per item the options, what exists and what to decide. Each item with value.owner when known, and value.options (the options), value.exists (what exists today) and value.decide (what to decide), each one short line from the sources, left out when the sources do not say
+- agenda ("Agenda"): Items to decide, who leads each; per item the options, what exists and what to decide; for a list item its points. Each item with value.owner when known, and value.options (the options), value.exists (what exists today) and value.decide (what to decide), each one short line from the sources, left out when the sources do not say. An item that is a list (for example 14 points, 3 to confirm) gets value.points: one short text per point, in the source's order, up to 30; a plain item has no points
 - questions ("Questions for the call"): What to find out, phrased as questions. Questions that close the gaps of the other blocks, phrased to ask
 - standup_waiting ("Waiting on others"): Whom to ask and about what
 Stand-up blocks (standup_*): every fact is one short line of the PM's own update, in the first person and concrete (what, which project or task, a number or a date), as the PM would say it on the call, for example "Finished the date filter for Orbit" or "Sending Mike Carter the test accounts today". standup_since: what the PM did since the previous stand-up, first from yesterday's calls (the notes of the calls of the previous working day, any meeting of the project), then the earlier stand-up notes and transcripts (what the PM said they would do and what got done) and the recent files and commits of the folders. standup_today: first what yesterday's calls left on the PM for today and the PM's plan from the previous stand-up, then the Tracker items On me due TODAY; the Tracker items On me that are OVERDUE go on ONE line ("3 overdue in the Tracker: A; B; C"), never one line per item. standup_blockers: what blocks the PM (from yesterday's calls and the earlier stand-ups, and Tracker items Waiting on others that are overdue), with value.owner = who can unblock. standup_waiting: from the Tracker Waiting on others, one fact per person and item, value.owner = the person. Never write about the sources themselves: no "the context mentions", "maybe it needs handling", "not specified", "the sources do not say". A line the PM cannot say as is does not belong in these blocks; when a stand-up block has nothing concrete, write ONE not_found fact for it.
