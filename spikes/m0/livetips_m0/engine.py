@@ -4864,7 +4864,8 @@ class Engine:
                 evidence.setdefault(num(e.get("n")), []).append(str(e.get("quote") or ""))
         min_words = int(ag.get("evidence_min_words", 3))
         # PB-253-B: an item or a point is done only when the model's quote of its outcome is in the call; the call
-        # is normalised once and searched outside the lock
+        # is normalised once and searched under the caller's lock (_apply_situation holds the RLock), bounded by 4
+        # quotes and the 20000-start cap in agenda.quote_found
         with self.lock:
             lines = [h.text for h in self.history] if evidence else []
         words = agenda_mod.call_words(lines)

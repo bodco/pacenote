@@ -81,6 +81,8 @@ NEGATION = {"not", "no", "never", "t", "nt", "cannot", "don", "doesn", "didn", "
             "shouldn", "wouldn", "couldn", "cant", "wont", "dont", "isnt", "didnt", "doesnt",
             "без", "не", "ні", "ніколи", "нема", "немає",
             "one", "two", "six", "ten", "all", "any", "few", "half", "none"}   # short amounts change the outcome too
+# review PB-253-B r2: negations only (no amounts), checked in the 2 words before a quote found in the call
+PURE_NEG = NEGATION - {"one", "two", "six", "ten", "all", "any", "few", "half"}
 
 
 def _key_word(w: str) -> bool:
@@ -121,13 +123,19 @@ def quote_found(quote: str, lines: List[str], min_words: int = 3, words: Optiona
     words = call_words(lines) if words is None else words
     if not words:
         return False
-    if " " + " ".join(q) + " " in " " + " ".join(words) + " ":
-        return True
     n = len(q)
+    if q[0] not in PURE_NEG:      # review PB-253-B r2: "approved the budget" in "we have not approved the budget"
+        def negated(s):
+            return any(w in PURE_NEG for w in words[max(0, s - 2):s])
+    else:
+        def negated(s):
+            return False
+    if any(words[s] == q[0] and words[s:s + n] == q and not negated(s) for s in range(len(words) - n + 1)):
+        return True
     slack = max(1, round(0.15 * n))
     qset, tried = set(q), 0
     for s in range(len(words)):
-        if words[s] not in qset:
+        if words[s] not in qset or negated(s):
             continue
         for w in range(max(1, n - slack), n + slack + 1):
             cand = words[s:s + w]

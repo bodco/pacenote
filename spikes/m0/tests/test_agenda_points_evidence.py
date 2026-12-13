@@ -64,6 +64,17 @@ def test_a_quote_with_a_different_key_word_is_no_evidence():
     assert agenda.quote_found("Emily approves the new pricing plan", ["Emily approves the new pricing plans"])
 
 
+def test_a_negation_just_before_the_quote_is_no_evidence():
+    # review r2: the exact match found "approved the budget" inside "we have not approved the budget"
+    assert not agenda.quote_found("approved the budget", ["we have not approved the budget"])
+    assert not agenda.quote_found("approved the budget", ["we have not yet approved the budget"])
+    assert not agenda.quote_found("approved the new budget", ["we never approved the new budgets"])   # close match
+    assert not agenda.quote_found("затвердили бюджет на квартал", ["ми не затвердили бюджет на квартал"])
+    assert agenda.quote_found("approved the budget", ["we have not approved the budget", "ok, we approved the budget"])
+    assert agenda.quote_found("approved the budget", ["after all we approved the budget"])
+    assert agenda.quote_found("not approved the budget", ["we have not approved the budget"])
+
+
 def test_quote_lookup_stays_fast_on_a_long_call():
     import time
     lines = ["Mike said the export and the audit log and the budget for the quarter are on the table {}".format(i)
