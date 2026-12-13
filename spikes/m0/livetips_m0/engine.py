@@ -28,6 +28,7 @@ from . import tip_filter
 from . import brief_guard
 from . import contested
 from . import agenda as agenda_mod
+from . import time_budget
 from . import agreement
 from . import commitments as register
 from . import rehearsal_memory
@@ -1146,6 +1147,7 @@ class Engine:
         self.register_dir = cfg.get("register_dir") or ""
         # 0.8.7 (rules/sales.yaml): sales mode on top of any call type; None = off, nothing changes
         self.t_started = clock()
+        self.time_coach = time_budget.TimeCoach(cfg.get("planned_min"))     # PB-253-C: the real time budget
         self._setup_sales(cfg, rules)
         self.commit_proposed: set = set()
         self.onme_ticked: Dict[str, bool] = {}
@@ -1573,6 +1575,8 @@ class Engine:
                     self._contested_add(r["contested"])         # PB-251: contested for the rest of the call
                 elif kind == "tip" and r.get("trigger") == "topic_primer" and r.get("topic"):
                     self.cd_primer_topics.append(str(r["topic"]))
+                elif kind == "tip" and r.get("uid") == time_budget.CARD_UID:
+                    self.time_coach.card_done = True            # PB-253-C: the owner and date card is once a call
                 elif kind == "situation":
                     sit = r
                 elif kind == "deal":
@@ -1580,7 +1584,8 @@ class Engine:
                 if kind == "tip" and r.get("sales") and r.get("uid") and getattr(self, "sales", None) is not None:
                     self.sales.fired.add(str(r["uid"]))
             if sit is not None:
-                self.situation = {k: v for k, v in sit.items() if k not in ("schema_version", "engine", "kind", "t", "at")}
+                self.situation = {k: v for k, v in sit.items() if k not in ("schema_version", "engine", "kind", "t", "at",
+                                                                            "minutes_left", "budget_min", "budget_from")}
                 for a in self.situation.get("asks") or []:
                     if isinstance(a, dict):
                         self.sit_asks_tipped.add((a.get("t"), (a.get("what") or "")[:40]))
@@ -1611,6 +1616,7 @@ class Engine:
             with self.lock:                   # PB-105: the PM or a teammate answered aloud: no follow-up cards
                 self.topic_gate.cover(line.text, now, teammate=line.speaker != "me")
         self._every_fifth_line(line)
+        self._hear_time(line, now)            # PB-253-C: "we have 20 minutes", "I have some time", goodbyes
         sig = self.detector.detect(line)
         span = line_span(line, sig, now)
         if self.paused or self._budget_stops() or self.tips_off():
@@ -1619,6 +1625,7 @@ class Engine:
             with self.lock:
                 self.last_wrap_at = now
             self.on_request("wrap")
+        self._time_card(now)
         self._maybe_situation(line, sig, now)
         # rules/diet.yaml > stale_after_s: an old line still counts for the agenda, the situation and the brief
         # reload above; it only never starts an automatic tip (no model call for speech nobody waits on now)
@@ -3796,8 +3803,70 @@ class Engine:
             first = self.history[0].t_s if self.history else line.t_s
         if line.t_s - first < WRAP_MIN_S:        # "anything else I'm forgetting?" 4 min in is about the item, not the end
             return False
+        tc = getattr(self, "time_coach", None)
+        if tc is not None and not tc.wrap_allowed(self.time_budget(), self._elapsed()):
+            return False                         # PB-253-C: not before 85 % of a known budget, unless both said goodbye
         last = getattr(self, "last_wrap_at", None)
         return last is None or self.clock() - last >= WRAP_GAP_S
+
+    # ---------- PB-253-C: the real time budget (logic in livetips_m0/time_budget.py) ----------
+    def _elapsed(self, now: Optional[float] = None) -> float:
+        now = self.clock() if now is None else now
+        return max(0.0, now - getattr(self, "t_started", now)) + float(getattr(self, "prior_seconds", 0.0) or 0.0)
+
+    def time_budget(self, now: Optional[float] = None) -> "time_budget.Budget":
+        return self.time_coach.resolve(self.time_coach.sheet(self._sheet, self.clock() if now is None else now))
+
+    def time_status(self, now: Optional[float] = None) -> dict:
+        """minutes_left, budget_min and budget_from for the window (on the situation record)."""
+        if getattr(self, "time_coach", None) is None:
+            return {}
+        return self.time_coach.status(self.time_budget(now), self._elapsed(now))
+
+    def _hear_time(self, line: Line, now: float) -> None:
+        if getattr(self, "time_coach", None) is None or line.line_id <= getattr(self, "context_until", -1):   # PB-130: an earlier part's line is context only
+            return
+        side = "me" if line.speaker == "me" or self.speakers.side(line) == "team" else "them"   # a teammate is our side
+        try:
+            line_s = line.t_s
+        except Exception:  # noqa: BLE001
+            line_s = None
+        what = self.time_coach.hear(line.text, side, line_s, self._elapsed(now))
+        if what:
+            b = self.time_budget(now)
+            self.out_timing.write({"line_id": line.line_id, "src": line.t, "outcome": "time_budget", "why": what,
+                                   "budget_min": b.minutes, "budget_from": b.source})
+
+    def _time_card(self, now: float) -> None:
+        """Once a call, at 60-70 % of a known budget: the goals and agenda items still without an owner or a date."""
+        tc = getattr(self, "time_coach", None)
+        if tc is None or tc.card_done or self.paused:
+            return
+        b, elapsed = self.time_budget(now), self._elapsed(now)
+        if not tc.ask_due(b, elapsed) or self._budget_stops() or self.tips_off():
+            return
+        tc.card_done = True
+        if meeting_role(self.meta()):         # an interview call (any role) keeps its own cards, as _goal_card
+            return
+        st = agenda_mod.states(self.agenda_items, self.agenda_done, self.agenda_now, self.agenda_manual, self._raised_idx())
+        full = self.agenda_full or [t for t, _ in self.agenda_items]
+        gaps = time_budget.missing(time_budget.goals(zip(full, st), tc.sheet(self._sheet, now)),
+                                   time_budget.promises(self.situation))
+        t = s_to_hms(now)
+        self.out_timing.write({"src": t, "outcome": "time_owner_date", "n": len(gaps), "budget_min": b.minutes,
+                               "budget_from": b.source, "emit_at": now})
+        if not gaps:
+            return
+        txt = time_budget.card_texts(gaps, self._ui_uk(), self._say_lang() == "uk")
+        item = {"schema_version": 1, "engine": "app", "kind": "tip", "level": "orange", "trigger": "timer_checkpoint",
+                "uid": time_budget.CARD_UID, "src": t, "t": t, "at": t, "gist": txt["gist"], "items": txt["items"],
+                "phrase": txt["phrase"], "note": "час дзвінка" if self._ui_uk() else "call time"}
+        self.guard_phrase(item)               # PB-107: a sentence that breaks the brief goes, as in _run_wrap
+        self._contested_answer(item)          # PB-251: agenda text that restates a contested fact
+        self._phrase_backstop(item)
+        with self.lock:
+            self.tips.append(dict(item, _at=now))
+        self.out_tips.write(item)
 
     def _sales_cards_first(self, kind: str, text: str) -> str:
         """0.8.7 (H4.5, rules/sales.yaml > ask_order): in sales mode an ask or HELP NOW sees the matching answer
@@ -4345,6 +4414,7 @@ class Engine:
         sense to me.", took the interval just before an ask said seconds later, so the ask waited for the next
         interval: bench --dense p50 8 s to 13 s; firing only after a pause of a whole interval still cost 9 s / 16 s,
         because a line arrives only once it is said). Same limits: never two rounds at once."""
+        self._time_card(self.clock())         # PB-253-C: the owner and date card at 60-70 % of the budget
         if not self.sit_enabled or not self.sit_waiting or self.sit_busy or not self.cfg.get("situation_tick", True):
             return
         if self.paused or self._budget_stops() or self.tips_off():
@@ -4568,7 +4638,8 @@ class Engine:
                 del hist[:-50]
         if changed:
             now = self.clock()
-            self.out_tips.write(dict(sit, schema_version=1, engine="app", kind="situation", t=s_to_hms(now), at=s_to_hms(now)))
+            self.out_tips.write(dict(sit, schema_version=1, engine="app", kind="situation", t=s_to_hms(now), at=s_to_hms(now),
+                                     **self.time_status(now)))      # PB-253-C: minutes_left from the real budget
             if getattr(self, "sales", None) is not None:
                 self._sales_step(sit, now)
 

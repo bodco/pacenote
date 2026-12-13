@@ -1460,6 +1460,13 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   segment sets the state by hand (your state wins). Five minutes before the end the "N min left" card shows how many items were not raised
   and the first three. After the call the Notion page gets an "Agenda" section (discussed, raised, not raised), and the
   items not raised go into "What matters" of the next call of the same series as "Not raised last time: ...".
+- **The real time budget (PB-253).** The app takes the call's planned time, in this order: a length the Meeting Sheet
+  took from an internal decision, a line said on the call ("we have 20 minutes", "I need to leave at 3", "у нас є 30
+  хвилин"), the calendar event, then `planned_min`. "I have some time" or "no rush" adds 15 minutes to the planned time
+  (counted from that moment when the planned time is already over). With a known budget, "Anything else?" checks what is not covered only from 85 % of it, or earlier when
+  both sides said goodbye; with no planned time it works as before. At 60-70 % of a known budget one orange card
+  lists the agenda items and the Sheet's open action items that still have no owner or no date (from the promises
+  heard on the call), once per call; when all have both, no card.
 - **Commitments register.** What you took on and what others promised your side are written at the end of the
   call to `<project>/live/commitments.jsonl` (one file per project, append only: nothing is ever rewritten).
   Home > On you shows your open items from every call: overdue first, then those with a date, then the rest. The

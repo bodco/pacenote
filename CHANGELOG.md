@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The time coach uses the real time budget.** The call's planned time now comes from the Meeting Sheet's internal decision, a line on the call ("we have 20 minutes", "I need to leave at 3"; "I have some time" adds 15 minutes), the calendar, then the setting; "Anything else?" no longer says the call may be ending before 85 % of it unless both sides said goodbye, and at 60-70 % one card lists the goals still without an owner or a date (PB-253).
 - **Slow answers from the local model no longer switch matching by meaning off for the call.** A line the model did not answer in time is skipped and does not count toward the breaker (a call had 83 timeouts and no hits); matching goes off only when the connection is refused, the model is missing or hard errors repeat, comes back by itself, and the project index waits while live lines time out (PB-258).
 - **A fact card for every agenda point.** The Meeting Sheet now asks, per agenda point, for the options, what exists and what to decide, and the call shows one card with those lines when the point comes up (once; the agenda strip is unchanged).
 - **Prepared cards of the Meeting Sheet fire on meaning.** An "ask now" or red-line card used to fire only when the call
