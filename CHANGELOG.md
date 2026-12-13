@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The agenda no longer flickers and ticks an item only with proof.** The model changes an item's state at most once per 2 minutes (your clicks still apply at once), an item is marked discussed only when the words of its outcome are found in the transcript, otherwise it stays raised. A checklist line indented under an item now counts as a point of that item, not as a separate item (PB-253-B).
 - **Slow answers from the local model no longer switch matching by meaning off for the call.** A line the model did not answer in time is skipped and does not count toward the breaker (a call had 83 timeouts and no hits); matching goes off only when the connection is refused, the model is missing or hard errors repeat, comes back by itself, and the project index waits while live lines time out (PB-258).
 - **A fact card for every agenda point.** The Meeting Sheet now asks, per agenda point, for the options, what exists and what to decide, and the call shows one card with those lines when the point comes up (once; the agenda strip is unchanged).
 - **Prepared cards of the Meeting Sheet fire on meaning.** An "ask now" or red-line card used to fire only when the call

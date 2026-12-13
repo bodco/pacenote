@@ -1460,6 +1460,10 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   segment sets the state by hand (your state wins). Five minutes before the end the "N min left" card shows how many items were not raised
   and the first three. After the call the Notion page gets an "Agenda" section (discussed, raised, not raised), and the
   items not raised go into "What matters" of the next call of the same series as "Not raised last time: ...".
+  An item is marked discussed only when the model quotes words of its outcome that are found in the transcript;
+  otherwise it stays raised. The model changes an item's state at most once per 2 minutes, so the bar does not
+  flicker (your own clicks apply at once). A checklist line indented under an item is a point of that item, not a
+  separate item; the item is done when all its points are covered.
 - **Commitments register.** What you took on and what others promised your side are written at the end of the
   call to `<project>/live/commitments.jsonl` (one file per project, append only: nothing is ever rewritten).
   Home > On you shows your open items from every call: overdue first, then those with a date, then the rest. The
