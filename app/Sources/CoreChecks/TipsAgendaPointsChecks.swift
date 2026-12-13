@@ -14,8 +14,8 @@ func tipsAgendaPointsPB253D() {
     // the engine's minutes_left (situation record) is used first; the status value (calendar end) is the fallback
     expect(feed.contains("this.engineLeft") && feed.contains("minutesLeft: this.minutesLeft(s)"),
            "PB-253-D: the window takes minutes_left from the engine budget before the calendar end")
-    expect(feed.contains("return s.minutes_left != null ? +s.minutes_left : null"),
-           "PB-253-D: the calendar end stays the fallback")
+    expect(feed.contains("const BETTER_THAN_CALENDAR = { sheet: true, said: true }") && feed.contains("return cal;"),
+           "PB-253-D: only a sheet plan or a said time beats the calendar end, which stays the fallback")
     // the checklist parse: an indented check line is a point; point markers (agenda:ID.k) are stripped
     expect(feed.contains("ind > base") && feed.contains("[a-zA-Z0-9_.-]{1,90}"),
            "PB-253-D: the brief checklist parse reads indented sub-lines as points and strips their markers")

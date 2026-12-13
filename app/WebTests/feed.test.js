@@ -1294,14 +1294,29 @@ test('PB-253-D minutes_left: the engine budget wins over the calendar end, and c
 test('PB-253-D minutes_left: a record replayed from earlier counts from its own time', () => {
   const { f, get } = make();                                              // now is 10:45:00
   f.setStatus(Object.assign({ minutes_left: 3 }, REC));
-  f.addItems([{ kind: 'situation', topic: 'x', t: '10:30:00', at: '10:30:00', minutes_left: 20 }]);
+  f.addItems([{ kind: 'situation', topic: 'x', t: '10:30:00', at: '10:30:00', minutes_left: 20, budget_from: 'sheet' }]);
   assert.strictEqual(get().call.minutesLeft, 5);
+});
+
+test('PB-253-D minutes_left: an engine budget from the calendar does not beat the app calendar end', () => {
+  // Event 10:00-10:30, recording from 10:08: at 10:25 the app says 5 (wall clock), the engine 13 (length from the start).
+  const { f, get } = makeAt();
+  f.setStatus(Object.assign({ minutes_left: 3 }, REC));
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 13, budget_min: 30, budget_from: 'calendar' }]);
+  assert.strictEqual(get().call.minutesLeft, 3);
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 13, budget_min: 30, budget_from: 'config' }]);
+  assert.strictEqual(get().call.minutesLeft, 3);
+  const g = makeAt(); g.f.setStatus(REC);                                 // no calendar end in the app: the engine value
+  g.f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 13, budget_min: 30, budget_from: 'config' }]);
+  assert.strictEqual(g.get().call.minutesLeft, 13);
 });
 
 test('PB-253-D minutes_left: without the engine field (guessed budget) the calendar end stays', () => {
   const { f, get } = makeAt();
   f.setStatus(Object.assign({ minutes_left: 7 }, REC));
-  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 20 }]);
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 20 }]);      // no budget_from: not better than the calendar
+  assert.strictEqual(get().call.minutesLeft, 7);
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 20, budget_from: 'said' }]);
   assert.strictEqual(get().call.minutesLeft, 20);
   f.addItems([{ kind: 'situation', topic: 'y' }]);                        // the latest record has no budget field
   assert.strictEqual(get().call.minutesLeft, 7);

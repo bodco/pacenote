@@ -45,6 +45,7 @@
     this.local = {};            // id -> {state, pinned, rating} set in the window
     this.cardSeen = {};
     this.sit = null;
+    this.engineLeft = null;     // PB-253-D: {min, at, from} from the engine's situation record, else null
     this.onMeDone = {};
     this.onMeFix = {};          // 0.8.5: id -> the PM's own wording, or '' for "not mine"
     this.agendaEngine = null;   // from the engine's "agenda" item (wins over the brief's checklist)
@@ -457,8 +458,12 @@
     // The anchor is the record's own time (a replayed record from earlier must not show a fresh value); a record of 0 while the
     // call is already past its budget keeps the older anchor, so the count goes on below 0 and the finish card goes away.
     if (s.minutes_left != null && isFinite(+s.minutes_left)) {
-      const old = this.engineLeft, min = Math.max(0, +s.minutes_left);
-      if (!(min === 0 && old && this.minutesLeft({}) <= 0)) this.engineLeft = { min, at: Math.min(this.now(), hmsToMs(s.at || s.t, this.now())) };
+      const min = Math.max(0, +s.minutes_left);
+      const alreadyPast = !!this.engineLeft && this.engineCountdown() <= 0;
+      const keepOldAnchor = min === 0 && alreadyPast;
+      const from = String(s.budget_from || '');
+      if (keepOldAnchor) this.engineLeft.from = from;
+      else this.engineLeft = { min, at: Math.min(this.now(), hmsToMs(s.at || s.t, this.now())), from };
     } else this.engineLeft = null;
     const turn = (s.asks || []).some((a) => a.type === 'update');
     if (turn && !wasTurn) {
@@ -778,11 +783,19 @@
   Feed.prototype.toggleOnMe = function (id, done) { this.onMeDone[id] = !!done; this.emit(); };
   /** 0.8.5: Edit ('new words') or Not mine ('') on an On me line. */
   Feed.prototype.fixOnMe = function (id, text) { this.onMeFix[id] = String(text == null ? '' : text).trim(); this.emit(); };
-  /** PB-253-D: minutes to the end of the call: the engine's budget (counted down since its record), else the calendar end. */
-  Feed.prototype.minutesLeft = function (s) {
+  /** PB-253-D: the engine's budget counted down since its record (may go below 0), or null. */
+  Feed.prototype.engineCountdown = function () {
     const e = this.engineLeft;
-    if (e) return e.min - Math.floor(Math.max(0, this.now() - e.at) / 60000);
-    return s.minutes_left != null ? +s.minutes_left : null;
+    return e ? e.min - Math.floor(Math.max(0, this.now() - e.at) / 60000) : null;
+  };
+  /** PB-253-D: minutes to the end of the call. A sheet plan or a said time from the engine wins; a calendar or config
+   * budget from the engine counts from the recording start, so the app's calendar end (wall clock) wins over it, and the
+   * engine value is used only when the app has no calendar end. */
+  const BETTER_THAN_CALENDAR = { sheet: true, said: true };
+  Feed.prototype.minutesLeft = function (s) {
+    const e = this.engineLeft, cal = s.minutes_left != null ? +s.minutes_left : null;
+    if (e && (BETTER_THAN_CALENDAR[e.from] || cal == null)) return this.engineCountdown();
+    return cal;
   };
 
   Feed.prototype.setAgendaState = function (id, state) { this.agendaManual[id] = state; this.emit(); };

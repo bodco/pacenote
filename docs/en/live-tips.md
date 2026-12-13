@@ -1938,8 +1938,8 @@ Picking a known person sets the side; a new name asks for one. There is no Save 
 and a click on an item moves it on (not raised, now, done). An item that is a list ("3 to confirm", "20 agreed") shows
 "k of n" and, under it, its points with a mark on each one that is covered; the points are not clicked, the call marks them.
 The "N min left" card and its count use the call's real time budget (the planned time of the sheet, a time said on the
-call such as "we have 40 minutes", then the calendar end); the calendar end is used only when Pacenote has no better
-budget. Once a call, at 60 to 70% of the budget, one card lists the goals still without an owner and a date.
+call such as "we have 40 minutes", then the calendar end, then the planned length in the settings); the calendar end is
+used whenever there is no sheet plan and no time said on the call. Once a call, at 60 to 70% of the budget, one card lists the goals still without an owner and a date.
 
 **Recording.** When the call plays in a browser and Pacenote hears only silence, switching the sound output to
 another device and back makes the browser reconnect its audio; the "Can't hear the other side" state says so.
