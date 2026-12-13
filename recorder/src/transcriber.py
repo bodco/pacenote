@@ -3206,6 +3206,7 @@ class SemanticLive(threading.Thread):
         self.last_topic_fact = -1e9         # 0.9.2: when a fact last showed by the topic (not a question)
         self.n_lines = self.dropped = self.hits = self.skipped = 0
         self.fail_streak = 0
+        self.last_timeout = -1e9             # PB-258: when a live line last timed out (the index backs off while recent)
         self.line_ms: "collections.deque[float]" = collections.deque(maxlen=100)
         self.next_probe = 0.0
         self.sync_lock = threading.Lock()
@@ -3335,6 +3336,8 @@ class SemanticLive(threading.Thread):
                         except SEM.SemanticError as e:
                             self._down(e.reason)
                     else:
+                        if "timeout" in str(reason).lower():
+                            self.last_timeout = time.time()   # PB-258: the index waits, so the next probe is answered
                         self._down(reason, quiet=self.reason == reason)
                 self.ev.wait(1.0)
                 self.ev.clear()
@@ -3344,8 +3347,11 @@ class SemanticLive(threading.Thread):
             try:
                 self._sync()
             except SEM.SemanticError as e:
-                self._down(e.reason)
-                continue
+                if e.timeout:
+                    self._note_timeout()         # PB-258: a slow server is not a dead one; try again on the next pass
+                else:
+                    self._down(e.reason)
+                    continue
             except Exception as e:  # noqa: BLE001
                 log(f"semantic: sync failed ({e!r})")
             while self.q and self.state == "on" and not self.stop_ev.is_set():
@@ -3357,16 +3363,28 @@ class SemanticLive(threading.Thread):
                     self._process(line, is_q)
                     self.fail_streak = 0
                 except SEM.SemanticError as e:
+                    if e.timeout:
+                        # PB-258: the line is skipped; a slow answer never counts toward the breaker (call 12-02 had
+                        # 83 timeouts and matching went off for good). Down only on a refused connection, a missing
+                        # model or repeated hard errors; the 30 s probe brings it back by itself.
+                        self._note_timeout()
+                        self._log({"kind": "error", "t": hhmmss(line.t), "why": e.reason})
+                        continue
                     self.fail_streak += 1
-                    if "timeout" in e.reason:
-                        self.count("timeouts")
-                    else:
-                        self.count("errors")
+                    self.count("errors")
                     self._log({"kind": "error", "t": hhmmss(line.t), "why": e.reason})
-                    if self.fail_streak >= 3:
+                    if e.refused or self.fail_streak >= 3:
                         self._down(e.reason)
                 except Exception as e:  # noqa: BLE001
                     log(f"semantic: {e!r}")
+
+    def _note_timeout(self) -> None:
+        self.count("timeouts")
+        self.last_timeout = time.time()
+
+    def under_pressure(self, window: float = 30.0) -> bool:
+        """PB-258: a live line timed out in the last `window` s; the project index waits (it shares the server)."""
+        return time.time() - self.last_timeout < window
 
     def _down(self, reason: str, quiet: bool = False) -> None:
         was = self.state
@@ -6400,7 +6418,7 @@ def main() -> int:
                 status.update(index_state="indexing", index_reason=None)
                 try:
                     res = idx.update(batch=int(cfg.get("index_batch", 4) or 4), max_chunks=min(200, budget),
-                                     should_yield=lambda: segq.qsize() > 0 or (sem_live is not None and len(sem_live.q) > 0),
+                                     should_yield=lambda: segq.qsize() > 0 or (sem_live is not None and (len(sem_live.q) > 0 or sem_live.under_pressure())),
                                      yield_sleep=0.5, pause_s=0.2, stop=_StopOrOff, lock_wait=0, exclude=exclude, timeout=30)
                     budget -= res["chunks_added"]
                     if sem_live is not None and res["chunks_added"]:
