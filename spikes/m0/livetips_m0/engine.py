@@ -1143,6 +1143,12 @@ class Engine:
         self.agenda_raised: set = set()      # 0.9.7: stable ids of the items that were "now" at least once this call
         self.agenda_manual: Dict[int, str] = {}
         self.agenda_sent: Optional[list] = None
+        # PB-253-B, by stable item id: the points of a list item [(text, ticked)], the covered points ((id, text)),
+        # when the model last changed an item's state (the 120 s hold), and the done items waiting for their hold
+        self.agenda_point_texts: Dict[str, list] = {}
+        self.agenda_covered: set = set()
+        self.agenda_changed: Dict[str, float] = {}
+        self.agenda_pending: set = set()
         self.register_dir = cfg.get("register_dir") or ""
         # 0.8.7 (rules/sales.yaml): sales mode on top of any call type; None = off, nothing changes
         self.t_started = clock()
@@ -4648,7 +4654,9 @@ class Engine:
         keys.append('"risks": [{"what": "<what may go wrong and on what it depends, max 16 words, in the call\'s language>", "who": "<name>", "t": "<HH:MM:SS>"}]')
         rules.append("- " + rk.get("model_rule", "risks = conditional threats said on this call."))
         if self.agenda_items:
-            keys += ['"agenda_now": <number or -1>', '"agenda_done": [<numbers>]']
+            keys += ['"agenda_now": <number or -1>', '"agenda_done": [<numbers; "<n>.<k>" for a point of a list item>]',
+                     '"agenda_evidence": [{"n": <number or "<n>.<k>">, "t": "<HH:MM:SS>", '
+                     '"quote": "<the exact words of the outcome from the transcript, 3 to 12 words>"}]']
             rules.append("- " + ag.get("model_rule", "agenda_now = the AGENDA item discussed now; agenda_done = items discussed."))
         if self.open_commitments:
             keys.append('"done_commitments": ["<id>"]')
@@ -4689,7 +4697,12 @@ class Engine:
                          "unless another speaker's line shows it was answered or dropped.")
         if self.agenda_items:
             full = getattr(self, "agenda_full", None) or [t for t, _ in self.agenda_items]
-            parts.append("AGENDA:\n" + "\n".join("{}. {}".format(i, t) for i, t in enumerate(full)))
+            # review r1: the model sees what needs no more evidence (ticked, proven, or set done or skip by the PM)
+            done = {i for i, s in enumerate(self._agenda_states()) if s in ("done", "skip")} | {
+                i for i, x in enumerate(self.agenda_ids) if x in self.agenda_pending}
+            parts.append("AGENDA:\n" + "\n".join("{}. {}{}".format(i, "[done] " if i in done else "", t) + "".join(  # PB-253-B: points
+                "\n   {}.{} {}{}".format(i, k, "[covered] " if c else "", pt) for k, (_, pt, c) in enumerate(self._agenda_points(i), 1))
+                for i, t in enumerate(full)))
         left = [c for c in self.open_commitments if c["id"] not in self.commit_proposed]
         if left:
             parts.append("OPEN COMMITMENTS (from earlier calls; id | owner | what):\n" + "\n".join(
@@ -4735,6 +4748,9 @@ class Engine:
             self.context_revision += 1
             self.situation = None
             self.agenda_items, self.agenda_full, self.agenda_done, self.agenda_now, self.agenda_manual, self.agenda_obtain, self.agenda_ids = previous
+            # review r1: a refresh that kept an id but changed its points is undone too
+            self.agenda_point_texts = dict(getattr(self, "_agenda_previous_points", None) or self.agenda_point_texts)
+            self._agenda_previous_points = None
         self.agenda_sent = None
         self._emit_agenda()
 
@@ -4747,16 +4763,21 @@ class Engine:
         """Retain same-call identities and states; ambiguous legacy matches stay open."""
         ag = getattr(self.rules, "agenda", {}) or {}
         full = agenda_mod.full_items(brief_text, int(ag.get("max_items", 20)))
+        pts = agenda_mod.points(brief_text, int(ag.get("max_items", 20)))
+        texts = self.agenda_point_texts
         with self.lock:
-            if full == list(zip(self.agenda_full, [d for _, d in self.agenda_items])):
+            if (full == list(zip(self.agenda_full, [d for _, d in self.agenda_items]))
+                    and pts == [texts.get(x) or [] for x in self.agenda_ids]):
                 self.agenda_obtain = agenda_mod.to_obtain(brief_text)
                 return
             if remember and self.agenda_items:
                 self._agenda_previous = self._agenda_snapshot()
+                self._agenda_previous_points = dict(texts)
             old_strip = self.agenda_strip()
             old_manual = {self.agenda_ids[i]: state for i, state in self.agenda_manual.items()}
             previous = agenda_mod.match_identities(old_strip, brief_text, full)
             self.agenda_ids = agenda_mod.assign_ids(previous, len(full))
+            texts.update(zip(self.agenda_ids, pts))
             self.agenda_items = [(agenda_mod.shorten(t, int(ag.get("max_chars", 60))), d) for t, d in full]
             self.agenda_full = [t for t, _ in full]
             self.agenda_obtain = agenda_mod.to_obtain(brief_text)
@@ -4778,13 +4799,41 @@ class Engine:
         with self.lock:
             st = agenda_mod.states(self.agenda_items, self.agenda_done, self.agenda_now, self.agenda_manual, self._raised_idx())
             full = getattr(self, "agenda_full", None) or [t for t, _ in self.agenda_items]
-            return [dict({"id": identity, "text": t, "done": s == "done", "cur": s == "now", "state": s}, **({"full": f} if f != t else {}))
-                    for (t, _), s, f, identity in zip(self.agenda_items, st, full, self.agenda_ids)]
+            out = [dict({"id": identity, "text": t, "done": s == "done", "cur": s == "now", "state": s}, **({"full": f} if f != t else {}))
+                   for (t, _), s, f, identity in zip(self.agenda_items, st, full, self.agenda_ids)]
+            for i, x in enumerate(out):          # PB-253-B: a list item carries its points, a plain item stays as it was
+                pts = self._agenda_points(i)
+                if pts:
+                    x["points"] = [{"id": key, "text": t, "covered": c} for key, t, c in pts]
+            return out
+
+    def _agenda_points(self, i: int) -> list:
+        """PB-253-B: [(key "<item id>.<k>", text, covered)] for item i's points (k from 1); [] for a plain item."""
+        ids = self.agenda_ids
+        if not 0 <= i < len(ids):
+            return []
+        cov = getattr(self, "agenda_covered", None) or set()
+        pts = (getattr(self, "agenda_point_texts", None) or {}).get(ids[i]) or []
+        # covered is kept by item id and point text, so a refresh that reorders or inserts points moves no mark
+        return [("{}.{}".format(ids[i], k), t, bool(ticked) or (ids[i], t) in cov) for k, (t, ticked) in enumerate(pts, 1)]
+
+    def _agenda_states(self, now: Optional[int] = None) -> List[str]:
+        """PB-253-B: the strip's states without recording anything (the hold compares them; _raised_idx records)."""
+        ids = self.agenda_ids
+        raised = {i for i, x in enumerate(ids) if x in (getattr(self, "agenda_raised", None) or set())}
+        if 0 <= self.agenda_now < len(ids):
+            raised.add(self.agenda_now)         # the current item is raised once it is left
+        return agenda_mod.states(self.agenda_items, self.agenda_done, self.agenda_now if now is None else now,
+                                 self.agenda_manual, raised)
 
     def _emit_agenda(self, final: bool = False) -> None:
         with self.lock:
             if not self.agenda_items and not self.agenda_sent:
                 return
+            if final:                            # PB-253-B: a done still in its hold reaches the final strip
+                pending = getattr(self, "agenda_pending", None) or set()
+                self.agenda_done |= {i for i, x in enumerate(self.agenda_ids) if x in pending}
+                pending.clear()
             strip = self.agenda_strip()
             if strip == self.agenda_sent and not final:
                 return
@@ -4801,20 +4850,80 @@ class Engine:
         if not self.agenda_items:
             return
         n = len(self.agenda_items)
-        done = {int(i) for i in (obj.get("agenda_done") or []) if str(i).lstrip("-").isdigit() and 0 <= int(i) < n}
+        ag = getattr(self.rules, "agenda", {}) or {}
+
+        def num(x):                     # 3 / "3" -> (3, 0); "3.2" -> (3, 2), the second point of item 3
+            if isinstance(x, float) and not x.is_integer():
+                return None             # an unquoted 3.10 reads as 3.1: a point number must be a string
+            m = re.fullmatch(r"\s*(\d{1,3})(?:\.(\d{1,3}))?\s*", str(x))
+            return (int(m.group(1)), int(m.group(2) or 0)) if m and int(m.group(1)) < n else None
+        claimed = {num(x) for x in (obj.get("agenda_done") or [])} - {None}
+        evidence: Dict[tuple, list] = {}
+        for e in (obj.get("agenda_evidence") or [])[:4]:     # rules/agenda.yaml: at most 4 entries per reply
+            if isinstance(e, dict) and num(e.get("n")) is not None:
+                evidence.setdefault(num(e.get("n")), []).append(str(e.get("quote") or ""))
+        min_words = int(ag.get("evidence_min_words", 3))
+        # PB-253-B: an item or a point is done only when the model's quote of its outcome is in the call; the call
+        # is normalised once and searched under the caller's lock (_apply_situation holds the RLock), bounded by 4
+        # quotes and the 20000-start cap in agenda.quote_found
+        with self.lock:
+            lines = [h.text for h in self.history] if evidence else []
+        words = agenda_mod.call_words(lines)
+        found = {key for key, qs in evidence.items() if any(agenda_mod.quote_found(q, lines, min_words, words) for q in qs)}
         # 0.9.2 (rules/agenda.yaml > model_rule, audit 04.11: "agree the Sales priority" ticked with no yes from anyone):
         # an item to agree or decide is done only when the call picture holds a decision on its subject.
         decisions = [str(x) for x in (obj.get("decisions") or []) + list((self.situation or {}).get("decisions") or [])]
         full = getattr(self, "agenda_full", None) or []
         texts = [str(full[i]) if i < len(full) else str(self.agenda_items[i][0]) for i in range(n)]
-        done = {i for i in done if not DECIDE_ITEM.search(texts[i]) or decided_on(texts[i], decisions)}
-        try:
-            now = int(obj.get("agenda_now", -1))
-        except (TypeError, ValueError):
-            now = -1
+        now = (num(obj.get("agenda_now", -1)) or (-1, 0))[0]
         with self.lock:
-            self.agenda_done |= done
-            self.agenda_now = now if 0 <= now < n and now not in self.agenda_done else -1
+            ids, pending = self.agenda_ids, self.agenda_pending
+            proven = found.__contains__
+            refused = set()
+            for i, k in sorted(claimed):
+                pts = self._agenda_points(i)
+                if k:
+                    if k <= len(pts) and not pts[k - 1][2]:
+                        if proven((i, k)):
+                            self.agenda_covered.add((ids[i], pts[k - 1][1]))
+                        else:
+                            refused.add(i)
+                elif i not in self.agenda_done and ids[i] not in pending:
+                    if proven((i, 0)) and (not DECIDE_ITEM.search(texts[i]) or decided_on(texts[i], decisions)):
+                        pending.add(ids[i])
+                    else:
+                        refused.add(i)
+            for i in range(n):                  # a list item is done when all its points are covered
+                pts = self._agenda_points(i)
+                if pts and all(c for _, _, c in pts) and i not in self.agenda_done:
+                    pending.add(ids[i])
+            # PB-253-B (no flicker): the model changes an item's state at most once per hold_s; the PM's states are exempt
+            hold, t = float(ag.get("hold_s", 120)), self.clock()
+            free = lambda i: i in self.agenda_manual or t - self.agenda_changed.get(ids[i], float("-inf")) >= hold  # noqa: E731
+            before = self._agenda_states()
+            for x in list(pending):
+                i = ids.index(x) if x in ids else -1
+                if i < 0 or i in self.agenda_done:
+                    pending.discard(x)
+                elif free(i):
+                    self.agenda_done.add(i)
+                    pending.discard(x)
+            cand = now if 0 <= now < n and now not in self.agenda_done else -1
+            if cand != self.agenda_now:
+                mid, sim = self._agenda_states(), self._agenda_states(cand)
+                if all(free(i) for i in range(n) if mid[i] != sim[i]):
+                    self.agenda_now = cand
+                elif cand >= 0 and free(cand) and ids[cand] not in pending:
+                    # review r1: held back from now, it is still talked about: raised (one change), never "Not raised"
+                    self.agenda_raised.add(ids[cand])
+            for i in refused:                   # discussed but not proven: raised, never done
+                if free(i) and i not in self.agenda_done and ids[i] not in pending:
+                    self.agenda_raised.add(ids[i])
+            self._raised_idx()
+            after = self._agenda_states()
+            for i in range(n):
+                if before[i] != after[i] and i not in self.agenda_manual:
+                    self.agenda_changed[ids[i]] = t
         self._emit_agenda()
 
     def set_agenda_state(self, value: str) -> None:
