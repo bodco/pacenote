@@ -214,8 +214,9 @@ def build_cfg(config: Path | None, sets: list[str]) -> dict:
 
 
 def run(lines: list[RLine], facts_path: Path | None, cards_path: Path | None, cfg: dict, client,
-        out_dir: Path, stem: str, call_type: str = "auto", semantic: bool = True) -> dict:
-    """Feed the lines through the local layer exactly as the recorder's process() does. Returns paths."""
+        out_dir: Path, stem: str, call_type: str = "auto", semantic: bool = True, extra_cards: list | None = None) -> dict:
+    """Feed the lines through the local layer exactly as the recorder's process() does. Returns paths.
+    `extra_cards`: cards of the Meeting Sheet shape (T.sheet_cards), added as the live sheet would add them."""
     out_dir.mkdir(parents=True, exist_ok=True)
     tips = out_dir / f"{stem}.local-tips.jsonl"
     base = out_dir / f"{stem}.local.md"           # SemanticLive derives <stem>.local.semantic.jsonl / .npz from it
@@ -235,6 +236,8 @@ def run(lines: list[RLine], facts_path: Path | None, cards_path: Path | None, cf
         cards.names = [str(n) for n in cfg.get("name_aliases") or []]   # as the recorder's main loop sets it
         facts.refresh()
         cards.snapshot()
+        if extra_cards:
+            cards.cards = list(extra_cards) + cards.cards
         flags = {"tips_paused": False, "tips_off": False}
         sem = None
         if semantic and client is not None:

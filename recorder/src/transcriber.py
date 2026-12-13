@@ -3166,6 +3166,12 @@ def card_sem_texts(c: dict) -> list[str]:
     of its gist): a card whose triggers are all regexes fires only by them, unless it says `"semantic": true`."""
     gist = re.sub(r"^\W+", "", _s(c.get("gist")))
     trig = [t for t in _strs(c.get("triggers")) if not t.startswith("re:")] + _strs(c.get("words"))
+    kw = _strs(c.get("kw"))
+    if not trig and not _strs(c.get("triggers")) and kw:
+        # PB-258-T2: a prepared card of the Meeting Sheet (ask now, red line) has content words, no trigger phrases:
+        # it fires by meaning too. Its text is the question (phrase) or the gist, plus the content words.
+        about = re.sub(r"^\W+", "", _s(c.get("phrase"))) or gist
+        return [". ".join(x for x in (about, ", ".join(kw[:6])) if x)]
     if not trig and c.get("semantic") is not True:
         return []
     out = []
@@ -3440,7 +3446,7 @@ class SemanticLive(threading.Thread):
                 self.me_scores.clear()
                 self.win_prev = set()
             snap = self.cards.snapshot()
-            ver = (self.cards.mtime, len(snap))
+            ver = (self.cards.mtime, self.cards.sheet_key, len(snap))   # PB-258-T2: a new sheet with as many cards re-embeds
             if ver != self.card_ver:
                 ids, ons, texts, owner = [], [], [], []
                 for c in snap:

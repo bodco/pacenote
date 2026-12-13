@@ -460,7 +460,8 @@ derived from the facts) and writes what is still missing between polls; until th
 `prep-check` also warns about card triggers the recorder ignores (one word under 8 letters without
 a digit, such as "hubspot" or a first name); `--fix` moves them to the card's `words`, which still
 count when cards are matched by meaning. A card whose triggers are all regexes fires only by them,
-a card shows by meaning once per call, and a "your turn" card (`"address": true`) is never shown by
+a card shows by meaning once per call (the Meeting Sheet's "ask now" and red-line cards match by
+meaning too, not only by their content words; the exact words stay as the fallback), and a "your turn" card (`"address": true`) is never shown by
 the recorder itself: the PM decides when to speak (0.9.2). A fact also matches the last minute of
 the other side's talk, not one line; it is skipped when you just said it, when that minute is about
 something else, or a second time on the same topic. One line of theirs that matches a fact very
