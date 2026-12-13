@@ -25,5 +25,13 @@ pre-release pass, rule L37). The review is of the code against the spec and the 
 - All points covered: the item state and "3 of 3" read consistently.
 - The "N min left" card counts down from the engine budget without flicker when a new record arrives.
 
+## Fix round 1 re-check
+Commit 79fbee7a changes only the minutes-left logic (`minutesLeft`, `BETTER_THAN_CALENDAR`), tests and docs EN/UK. No markup,
+CSS or i18n change, so the points above still hold. The docs say plainly which budget wins (sheet plan or said time first,
+then the calendar end). Release pass: the "N min left" card must agree with the calendar end when there is no sheet plan
+and no time said on the call.
+
 ## Verdict
 No blockers. Findings 1 and 3 are follow-ups.
+
+Verdict: PASS
