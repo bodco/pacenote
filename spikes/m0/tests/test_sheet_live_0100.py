@@ -416,16 +416,23 @@ def test_the_questions_fallback_strip_gets_no_agenda_cards():
     assert not [c for c in D.cards(sheet) if c["sheet_fact"].startswith("a-")]
 
 
-def test_a_list_item_gives_sub_lines_with_ids_and_a_plain_item_none():
-    """PB-253 A: checklist() writes the points of an item as indented sub-lines with ids item.k; a plain item has none."""
+def test_a_list_item_gives_point_ids_and_the_checklist_stays_one_line_per_item():
+    """PB-253 A: the points of an item get ids item.k in .agenda.json; a plain item has none. The brief checklist stays
+    one line per item (the brief readers agenda.full_items, feed.js and PrepDoc would take a sub-line as an item of its
+    own until PB-253-B/D teach them sub-items)."""
     from livetips_m0.sheet import derive as D
     s = _agenda3(_sheet())
+    plain = D.checklist(s)
     facts = next(b for b in s["blocks"] if b["type"] == "agenda")["facts"]
     facts[0]["value"]["points"] = ["Budget", "Timeline", "Owner"]
     lines = D.checklist(s)
+    assert lines == plain                      # the brief does not change with points (feed.js and PrepDoc read it too)
     aid = D.agenda_id(facts[0])
-    assert lines[0].startswith("- [ ] **Hosting:**")
-    assert lines[1:4] == [f"  - [ ] {p} <!-- agenda:{aid}.{k} -->" for k, p in enumerate(["Budget", "Timeline", "Owner"], 1)]
-    assert lines[4].startswith("- [ ] **Dashboards:**") and lines[5].startswith("- [ ] **Rollout:**") and len(lines) == 6
+    assert lines[0].startswith("- [ ] **Hosting:**") and len(lines) == 3
+    assert lines[1].startswith("- [ ] **Dashboards:**") and lines[2].startswith("- [ ] **Rollout:**")
+    assert not [ln for ln in lines if f"agenda:{aid}." in ln or "Budget" in ln]
+    from livetips_m0 import agenda as A
+    full = A.full_items("\n".join(lines))
+    assert len(full) == 3 and not [t for t, _ in full if "<!--" in t or "Budget" in t]
     ag = D._agenda(s)
     assert [p["id"] for p in ag[0]["points"]] == [f"{aid}.1", f"{aid}.2", f"{aid}.3"] and "points" not in ag[1]

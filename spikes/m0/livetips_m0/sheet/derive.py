@@ -212,7 +212,7 @@ def agenda_type(sheet: dict) -> str:
 
 def agenda_points(f: dict) -> List[dict]:
     """PB-253 A: the points of an agenda item that is a list, [{"id": "<item id>.<k>", "text"}]; none for a plain item.
-    One place for the ids: the checklist and .agenda.json both come from here."""
+    One place for the ids (.agenda.json now, the brief checklist once its readers know sub-items)."""
     pts = (f.get("value") or {}).get("points")
     if not isinstance(pts, list):
         return []
@@ -232,7 +232,8 @@ def checklist(sheet: dict) -> List[str]:
             topic = f.get("label") or "Item"
             own = (f.get("value") or {}).get("owner")
             out.append(f"- [ ] **{topic}:** {f['text']}" + (f" ({_w('lead')}: {own})" if own else "") + f" <!-- agenda:{agenda_id(f)} -->")
-            out += [f"  - [ ] {p['text']} <!-- agenda:{p['id']} -->" for p in agenda_points(f)]
+            # PB-253 A: the points of a list item stay in .agenda.json; a sub-line here would be a top-level item for
+            # the brief readers (agenda.full_items, feed.js, PrepDoc) until PB-253-B/D teach them sub-items
     return out
 
 
@@ -352,8 +353,9 @@ def slides(sheet: dict) -> Optional[dict]:
 def _agenda_item(f: dict, kind: str) -> dict:
     out = {"id": agenda_id(f), "text": f["text"], "label": f.get("label", ""), "owner": (f.get("value") or {}).get("owner", ""),
            "kind": kind}
-    if agenda_points(f):
-        out["points"] = agenda_points(f)         # PB-253 A: items without points stay as they were
+    pts = agenda_points(f)
+    if pts:
+        out["points"] = pts                      # PB-253 A: items without points stay as they were
     return out
 
 

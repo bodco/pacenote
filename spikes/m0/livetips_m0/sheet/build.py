@@ -322,11 +322,11 @@ POINTS_MAX, POINT_CHARS = 30, 160
 
 def _points(value) -> List[str]:
     """PB-253 A: the points of an agenda item that is a list: short single-line texts (a newline in model text could
-    open a checklist line of its own), empty ones dropped, at most POINTS_MAX."""
+    open a checklist line of its own, a comment marker would break an id marker), empty ones dropped, at most POINTS_MAX."""
     raw = value.get("points") if isinstance(value, dict) else None
     if not isinstance(raw, list):
         return []
-    pts = [" ".join(str(x).split())[:POINT_CHARS] for x in raw if isinstance(x, (str, int, float)) and not isinstance(x, bool)]
+    pts = [" ".join(str(x).replace("<!--", " ").replace("-->", " ").split())[:POINT_CHARS] for x in raw if isinstance(x, (str, int, float)) and not isinstance(x, bool)]
     return [x for x in pts if x][:POINTS_MAX]
 
 

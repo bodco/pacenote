@@ -580,19 +580,25 @@ def test_an_agenda_item_that_is_a_list_keeps_its_points(tmp_path):
     ans = json.loads(json.dumps(ANSWER))
     ans["blocks"]["agenda"] = [
         {"label": "To confirm", "text": "3 to confirm", "source_ids": ["s1"], "keywords": ["confirm"],
-         "value": {"owner": "Mike Carter", "points": ["Budget", " Timeline ", "", 7, "x" * 300]}},
+         "value": {"owner": "Mike Carter", "points": ["Vendor list", " Timeline ", "", 7, "x" * 300, "Scope <!-- agenda:x --> end"]}},
         {"label": "Hosting", "text": "Pick the hosting", "source_ids": ["s1"], "keywords": ["hosting"],
          "value": {"owner": "Emily Parker", "points": "not a list"}}]
     res = B.build(req, emit=lambda **k: None, responder=lambda s, u: json.dumps(ans))
     sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
     assert S.validate(sheet) == []
     f1, f2 = next(x for x in sheet["blocks"] if x["type"] == "agenda")["facts"][:2]
-    assert f1["value"]["points"][:3] == ["Budget", "Timeline", "7"] and len(f1["value"]["points"][3]) <= 160
+    assert f1["value"]["points"][:3] == ["Vendor list", "Timeline", "7"] and len(f1["value"]["points"][3]) <= 160
+    assert f1["value"]["points"][4] == "Scope agenda:x end"      # a point never carries a marker of its own
     assert "points" not in f2["value"]
-    lines = Path(req["base"] + ".brief.md").read_text(encoding="utf-8").splitlines()
+    brief = Path(req["base"] + ".brief.md").read_text(encoding="utf-8")
+    lines = brief.splitlines()
     i = next(n for n, ln in enumerate(lines) if ln.startswith("- [ ] **To confirm:**"))
-    assert lines[i + 1].startswith("  - [ ] Budget <!-- agenda:") and lines[i + 1].endswith(".1 -->")
+    assert lines[i + 1].startswith("- [ ] **Hosting:**") and "Vendor list" not in brief   # the brief stays one line per item
+    assert not [ln for ln in lines if ln.startswith(" ") and ln.lstrip().startswith("- [ ]")]
+    from livetips_m0 import agenda as A
+    full = [t for t, _ in A.full_items(brief)]
+    assert len(full) == 2 and full[0].startswith("To confirm:") and not [t for t in full if "<!--" in t]
     ag = json.loads(Path(req["base"] + ".agenda.json").read_text(encoding="utf-8"))
-    assert ag[0]["points"][0] == {"id": ag[0]["id"] + ".1", "text": "Budget"} and "points" not in ag[1]
+    assert ag[0]["points"][0] == {"id": ag[0]["id"] + ".1", "text": "Vendor list"} and "points" not in ag[1]
     assert B.facts_from({"blocks": {"questions": [{"text": "Q?", "value": {"owner": "Mike", "points": ["a"]}}]}},
                         [{"type": "questions"}], set(), "2026-11-12")["questions"][0]["value"] == {"owner": "Mike"}
