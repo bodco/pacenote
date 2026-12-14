@@ -254,6 +254,7 @@ Mac". No text says or implies a DPA (breakdown 2.7, answer 7).
 | `rules/quality.yaml: what leaves the Mac is only event names` | stays true | quality numbers only |
 | `rules/quality.yaml: before any score leaves the Mac` | stays true | same |
 | `rules/quality.yaml: the reason text stays on this Mac` | stays true | same |
+| `rules/quality.yaml: by bge-m3 cosine on the built-in embedd` | not user text | YAML comment (PB-257): the used-tip match runs on the local embedding server, 127.0.0.1 only |
 | `rules/usage.yaml: Stays on this Mac until you choose to send it.` | stays true | twin of `usage.toggle.sub` |
 | `rules/usage.yaml: Лишається на цьому Mac, доки ви самі не вирішите надіслати.` | stays true | same, UK |
 | `rules/voices.yaml: the library is not touched` | stays true | the voice library |
