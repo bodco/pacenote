@@ -1,0 +1,9 @@
+{
+ "rc": 75,
+ "verified": false,
+ "steps": {},
+ "sha": "34d05bf9ac3c",
+ "note": "Mac unreachable over SSH.NOT VERIFIED on the Mac: Swift changes may not be merged.",
+ "log": "",
+ "queued_s": 450
+}
