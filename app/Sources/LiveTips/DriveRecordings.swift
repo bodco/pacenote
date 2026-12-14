@@ -25,6 +25,7 @@ final class DriveRecordings: ObservableObject {
     private var checking = Set<String>()                    // PB-164 (fix round 8): the state is being read for an upload
     private var transcriptRunning = Set<String>()
     private var transcriptAgain: [String: Bool] = [:]       // PB-164 (fix round 7): asked again while running (create)
+    private var fetching = Set<String>()                    // PB-122 app-T14: "<project>/<ref>" being fetched from Drive
     private let chunk = 8 * 1024 * 1024
     private let queueKey = "recUploadQueue"
     private var started = false
@@ -760,6 +761,46 @@ final class DriveRecordings: ObservableObject {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 out[id] = code == 200 && (json(d)["trashed"] as? Bool) == true ? "trashed" : "http \(code): \(message(json(d)))"
             } else { out[id] = "network error" }
+        }
+        return out
+    }
+
+    // MARK: PB-122 app-T14: the Drive fallback of the SX3 migration (spec 8.2 item 2)
+
+    /// The real Drive client of `SX3DriveFetch`: one GET downloaded to a file (a recording can be large, so never into
+    /// memory). It has no other request: the migration never deletes or trashes a Drive file.
+    struct MigrationDriveClient: SX3DriveClient {
+        func get(_ request: URLRequest, to file: URL) async -> Int {
+            guard request.httpMethod == "GET" else { return 0 }
+            guard let (tmp, resp) = try? await URLSession.shared.download(for: request) else { return 0 }
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200 else { return code }
+            do { try FileManager.default.moveItem(at: tmp, to: file) } catch { return 0 }
+            return code
+        }
+    }
+
+    /// The engine's `needs_fetch` for `ref` of a project: the copy Pacenote uploaded to Drive comes back into the
+    /// fetch folder and goes to the engine through `handBack` (the worker's `fetched` line). The Google token stays in
+    /// the request to Google. A failure leaves the file pending; the engine asks again on its next run.
+    func fetchForMigration(ref: String, project: String, root: String, fetchRoot: String,
+                           handBack: @escaping (String, String) async -> Bool) async -> SX3DriveFetch.Outcome {
+        let key = project + "/" + ref
+        guard fetching.insert(key).inserted else { return .notAccepted }     // the same file is already on its way
+        defer { fetching.remove(key) }
+        let fallback = account
+        let out = await SX3DriveFetch.fetch(ref: ref, project: project, root: root, fetchRoot: fetchRoot, client: MigrationDriveClient(),
+                                            token: { acct in
+                                                let a = acct.isEmpty ? fallback : acct
+                                                guard let a else { return nil }
+                                                return try? await GoogleService.shared.accessToken(a)
+                                            },
+                                            handBack: handBack)
+        switch out {
+        case .handedBack, .localCopy, .notAccepted, .refused: break     // nothing the person can act on
+        case .noDriveCopy, .noToken, .drive, .badFile:
+            CallEngine.shared.notify(L("storage.driveFetch.failed", ["file": (ref as NSString).lastPathComponent]), level: .error)
         }
         return out
     }
