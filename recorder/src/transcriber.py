@@ -1185,7 +1185,12 @@ class Writer:
 # spool; the next launch finishes it (--finish-tails). The record <key>.json says how far it is: counts, the transcript
 # path and the call settings the finisher needs (model, languages, labels, the Whisper prompt); no transcript text, no
 # audio. Done records older than a week are pruned at the next saved moment.
-TAIL_LIVE_STATES = ("loading_model", "recording", "standby")
+# "stopping" (review r1): the next call's recorder still transcribes with its model until its own saved moment
+TAIL_LIVE_STATES = ("loading_model", "recording", "standby", "stopping")
+
+
+class TailModelError(RuntimeError):
+    """The speech model of a tail could not load: the segment stays in the spool for the next launch."""
 TAIL_CFG_KEYS = ("model", "langs", "me_lang", "me_langs", "me_label", "them_label", "ui_lang", "prompt", "echo_window",
                  "echo_similarity", "mic_hold", "mic_hold_window", "lang_warmup_s", "lang_bias", "lang_foreign_min",
                  "max_no_speech", "slug")
@@ -1426,6 +1431,9 @@ class TailRun:
                     return False
             try:
                 self.handle(seg)
+            except TailModelError as e:
+                log(f"tail: speech model not loaded ({e!r}), {left} segment(s) kept for the next launch")
+                return False
             except Exception as e:  # noqa: BLE001
                 log(f"tail: transcribe error: {e!r}")
             self.spool.done(p)
@@ -1477,7 +1485,10 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
         def get_w():
             if holder["w"] is None:
                 wait_asr_free(state_dir, me)
-                holder["w"] = (whisper_factory or (lambda c: Whisper(c)))(cfg)
+                try:
+                    holder["w"] = (whisper_factory or (lambda c: Whisper(c)))(cfg)
+                except Exception as e:  # noqa: BLE001
+                    raise TailModelError(repr(e)) from e
             return holder["w"]
 
         writer = Writer(out, cfg, "")

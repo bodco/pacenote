@@ -37,7 +37,26 @@ func callTailPB262() {
     expect(CallTail.leftAtLaunch(appRoot: root), "PB-262: a quit left 3 segments: the launch finishes them")
     expect(CallTail.finishing(appRoot: root, file: md), "PB-262: the call page says Finishing transcript for a leftover too")
 
+    // review r1: a crash with 0 segments left still needs its footer and the done record
+    record(["file": md, "state": "finishing", "pending": 0, "lines": 12, "pid": Int(gone.processIdentifier)])
+    expect(CallTail.leftAtLaunch(appRoot: root), "PB-262 r1: a tail stuck with 0 segments is finished at launch")
+
+    // review r1: End call on an orphan call (app restarted during it) ends it at the saved moment; its notes follow its
+    // own tail record, even when status.json belongs to a next call by then
+    expect(CallTail.savedWithTail(state: "stopped", finishing: true), "PB-262 r1: orphan End call ends at the saved moment")
+    expect(!CallTail.savedWithTail(state: "stopped", finishing: false) && !CallTail.savedWithTail(state: "stopping", finishing: true),
+           "PB-262 r1: no tail or not saved yet is the old path")
+    try? JSONSerialization.data(withJSONObject: ["state": "recording", "file": "/w/next.app.md", "pid": me])
+        .write(to: URL(fileURLWithPath: status))
+    record(["file": md, "state": "finishing", "pending": 2, "lines": 12, "pid": me])
+    expect(CallTail.orphanNotes(CallTail.record(appRoot: root, file: md)) == .wait,
+           "PB-262 r1: the orphan's notes wait for its own running tail while a next call records")
+    record(["file": md, "state": "finishing", "pending": 2, "lines": 12, "pid": 0])
+    expect(CallTail.orphanNotes(CallTail.record(appRoot: root, file: md)) == .skip, "PB-262 r1: a tail stopped early writes no notes now")
+    expect(CallTail.orphanNotes(nil) == .publish, "PB-262 r1: no record, the notes run")
+
     record(["file": md, "state": "done", "pending": 0, "lines": 19, "pid": 0])
+    expect(CallTail.orphanNotes(CallTail.record(appRoot: root, file: md)) == .publish, "PB-262 r1: a done tail publishes the notes")
     expect(!CallTail.finishing(appRoot: root, file: md) && !CallTail.leftAtLaunch(appRoot: root), "PB-262: a done tail is over")
     expect(CallTail.record(appRoot: root, file: md)?.lines == 19, "PB-262: the final line count comes from the record")
     expect(CallTail.records(appRoot: "/nonexistent-pb262").isEmpty, "PB-262: no tails folder, no records")

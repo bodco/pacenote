@@ -13,8 +13,9 @@ public enum CallTail {
         public var pid: Int
         /// The recorder of this tail still runs (paused for a live call or transcribing).
         public var running: Bool { state != "done" && pid > 0 && CallTail.alive(pid) }
-        /// What a quit left: segments still in the spool and no recorder running them (the next launch finishes them).
-        public var leftover: Bool { state != "done" && pending > 0 && !running }
+        /// What a quit or a crash left: a tail not done and no recorder running it (the next launch finishes it; with 0
+        /// segments left it only writes the footer and marks the record done, review r1).
+        public var leftover: Bool { state != "done" && !running }
     }
 
     public static func dir(appRoot: String) -> String {
@@ -53,6 +54,21 @@ public enum CallTail {
     /// End call pressed again: the call is saved (status stopped, its tail may still run), so there is nothing to stop and
     /// the stop file is never written (left behind, it would stop the next call at its first loop).
     public static func secondStopIgnored(state: String) -> Bool { state == "stopped" }
+
+    /// End call on a call the app does not own (restarted during it): the status says the call is saved and its tail
+    /// runs in the background, so the call ends now.
+    public static func savedWithTail(state: String, finishing: Bool) -> Bool { state == "stopped" && finishing }
+
+    public enum OrphanNotes: Equatable { case wait, publish, skip }
+
+    /// What the notes of such a call do, read from the tail record of its own transcript (never from status.json, which
+    /// a next call owns by then): wait while the recorder runs, publish once done (or with no record), skip when the
+    /// tail stopped early (the next launch finishes it).
+    public static func orphanNotes(_ rec: Record?) -> OrphanNotes {
+        guard let r = rec else { return .publish }
+        if r.running { return .wait }
+        return r.state == "done" ? .publish : .skip
+    }
 
     static func alive(_ pid: Int) -> Bool { pid > 0 && kill(pid_t(pid), 0) == 0 }
 }

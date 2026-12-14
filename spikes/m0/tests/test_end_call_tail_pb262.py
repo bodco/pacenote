@@ -136,6 +136,45 @@ def test_a_paused_tail_waits_for_the_next_calls_own_tail(T, slot):
         other.wait()
 
 
+def test_the_tail_yields_while_the_next_call_is_stopping(T, slot):
+    """Review r1: a next call that is stopping still transcribes with its model until its own saved moment."""
+    state, _control, _out = slot
+    other = _sleeper()
+    try:
+        T.write_json_atomic(state / "status.json", {"state": "stopping", "pid": other.pid, "file": "b.md"})
+        assert T.tail_other_live(state, 4242) is True
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_a_model_that_fails_to_load_keeps_the_spool(T, slot):
+    """Review r1: the finisher cannot load the speech model: every segment stays for the next launch, none is lost."""
+    state, control, out = slot
+    segq: "queue.Queue" = queue.Queue()
+    for s in _segs(T, n=4):
+        segq.put(s)
+    status = {"state": "stopping", "file": str(out)}
+    dead = _sleeper()
+    dead_pid = dead.pid
+    dead.kill()
+    dead.wait()
+    spool, _ = T.tail_begin(state, control, out, segq, None, status,
+                            lambda: T.write_json_atomic(state / "status.json", status),
+                            cfg={"model": "fake", "langs": ["en"], "me_lang": "en"}, pid=dead_pid)
+
+    def broken(_cfg):
+        raise RuntimeError("load")
+
+    assert T.finish_tails(state, whisper_factory=broken, live=lambda: False) == 0
+    assert len(spool.pending()) == 4
+    rec = json.loads(spool.record.read_text("utf-8"))
+    assert rec["state"] == "finishing" and rec["pending"] == 4 and rec["pid"] == 0
+    # the next launch with a working model writes all four rows
+    assert T.finish_tails(state, whisper_factory=lambda cfg: T.FakeWhisper(cfg), live=lambda: False) == 1
+    assert out.read_text("utf-8").count("(5.0s)") == 4
+
+
 def test_the_segment_in_hand_is_spooled_and_done_once(T, slot):
     state, control, out = slot
     segq: "queue.Queue" = queue.Queue()

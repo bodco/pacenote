@@ -1501,7 +1501,9 @@ final class CallEngine {
     /// call is judged (the skip reason goes into <stem>.quality.json). Any failure only leaves a line in logs/judge.log.
     /// PB-130: the whole-call rebuild of a continued call passes its snapshot's request and tips file.
     func runJudge(file: String, why: String = "", request: [String: Any]? = nil, tips: String? = nil) {
-        let callRequest = request ?? self.callRequest, appTipsFile = tips ?? self.appTipsFile
+        // PB-262 (review r1): a snapshot caller (request given) takes its tips as given, nil included: the live tips file
+        // may be a next call's by then
+        let callRequest = request ?? self.callRequest, appTipsFile = request != nil ? tips : (tips ?? self.appTipsFile)
         let ct = ((callRequest["call_type"] as? String) ?? "").lowercased()
         var facts = judgeFacts.isEmpty || judgeFactsFile != file
             ? ["--brief", CallBriefSignal.atEnd(transcript: file, chosen: false, late: false)]     // an orphan call: no call_ended
@@ -1700,6 +1702,7 @@ final class CallEngine {
         let deadline = ProcessInfo.processInfo.systemUptime + 60
         var reading = false
         let path = statusPath
+        let root = ((path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent  // <app>/state/status.json
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
             guard let self else { t.invalidate(); return }
             guard !reading else { return }
@@ -1708,12 +1711,41 @@ final class CallEngine {
             let lastKnownFile = self.lastFile
             Self.statusQueue.async {
                 let st = EngineStatus.load(path: path)
-                // PB-262: a saved call whose recorder still transcribes its tail: its notes wait for the whole transcript
-                let raw = FileManager.default.contents(atPath: path).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
-                let tailPid = (raw?["pid"] as? Int) ?? 0
-                let tailRuns = st.state == "stopped" && st.finishing && tailPid > 0 && kill(pid_t(tailPid), 0) == 0
-                guard !tailRuns, st.state == "stopped" || timedOut else {     // a running tail waits past the 60 s
+                guard st.state == "stopped" || timedOut else {
                     DispatchQueue.main.async { reading = false }
+                    return
+                }
+                // PB-262 (review r1): the call is saved (stopped + finishing) and its recorder transcribes the tail. The
+                // call ends now; the notes wait for this call's own tail record (state/tails/<key>.json), never for
+                // status.json again: a next call started meanwhile owns that file.
+                if CallTail.savedWithTail(state: st.state, finishing: st.finishing), let file = st.file ?? lastKnownFile, !file.isEmpty {
+                    let saved = FileManager.default.fileExists(atPath: file)
+                    let written = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+                    let project = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }
+                    DispatchQueue.main.async {
+                        t.invalidate()
+                        // what the notes read, taken now: onDone may start the next call, which replaces the live fields
+                        let cfg = self.projectConfig.isEmpty ? (project?.config ?? "") : self.projectConfig
+                        let api = project?.apiAllowed ?? true
+                        let snap = OrphanSnap(ctx: CallContext(request: self.callRequest, renamed: self.renamed, projectConfig: cfg,
+                                                               projectRoot: self.projectRoot, apiAllowed: api),
+                                              tips: self.appTipsFile)
+                        onDone(file, saved, st.lines)
+                        DispatchQueue.global(qos: .utility).async {
+                            var rec = CallTail.record(appRoot: root, file: file)
+                            while CallTail.orphanNotes(rec) == .wait {
+                                Thread.sleep(forTimeInterval: 2)
+                                rec = CallTail.record(appRoot: root, file: file)
+                            }
+                            guard CallTail.orphanNotes(rec) == .publish else {
+                                AppLog.app("call: the orphan's tail stopped before the end, the next launch finishes it")
+                                return
+                            }
+                            var whole = st
+                            if let r = rec, r.lines > whole.lines { whole.lines = r.lines }
+                            DispatchQueue.main.async { self.publishOrphanEnd(whole, file: file, saved: saved, written: written, snap: snap) }
+                        }
+                    }
                     return
                 }
                 // PB-130: the recorder's own last write, before a dead recorder is marked stopped below (the part's end)
@@ -1742,22 +1774,36 @@ final class CallEngine {
         }
     }
 
-    private func publishOrphanEnd(_ st: EngineStatus, file: String, saved: Bool, written: Date?) {
-        if self.projectConfig.isEmpty, let slug = st.slug {
+    /// PB-262 (review r1): what an orphan call's notes read, taken at its saved moment (its tail may finish during a next
+    /// call, whose start replaces the live fields).
+    struct OrphanSnap {
+        let ctx: CallContext
+        let tips: String?
+    }
+
+    private func publishOrphanEnd(_ st: EngineStatus, file: String, saved: Bool, written: Date?, snap: OrphanSnap? = nil) {
+        if snap == nil, self.projectConfig.isEmpty, let slug = st.slug {
             let reg = ProjectRegistry.load(from: AppPaths.projects)
             self.projectConfig = reg.projects.first { $0.slug == slug }?.config ?? ""
         }
-        let api = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
+        let api = snap?.ctx.apiAllowed
+            ?? ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
         if saved { self.writeQuality(file: file, after: nil, facts: []) }     // PB-91: the call facts died with the old app
         if saved, st.resumedN != nil {      // PB-130: an orphaned continued part runs the second end, never the normal chain
-            MainActor.assumeIsolated { self.orphanPartEnded(file: file, status: st, apiAllowed: api, statusWritten: written) }
+            MainActor.assumeIsolated { self.orphanPartEnded(file: file, status: st, apiAllowed: api, statusWritten: written,
+                                                            projectConfig: snap?.ctx.projectConfig) }
         } else if saved && api {
-            self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil)
-            self.runJudge(file: file)
+            if let s = snap {
+                self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil, ctx: s.ctx, done: {})
+                self.runJudge(file: file, request: s.ctx.request, tips: s.tips)
+            } else {
+                self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil)
+                self.runJudge(file: file)
+            }
             self.notionTasksAfterCall(file: file)
             MainActor.assumeIsolated { CallAnalysisService.shared.afterCall(file: file, apiAllowed: true) }      // PB-15 A7
         } else if saved {
-            self.runJudge(file: file, why: "no_route")     // PB-92: AI off for the project, only the skip is written
+            self.runJudge(file: file, why: "no_route", request: snap?.ctx.request, tips: snap?.tips)     // PB-92: AI off for the project, only the skip is written
             MainActor.assumeIsolated { CallAnalysisService.shared.afterCall(file: file, apiAllowed: false) }     // PB-15 A7: local only
         }
     }
