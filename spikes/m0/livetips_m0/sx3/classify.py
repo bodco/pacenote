@@ -35,7 +35,8 @@ _UPLOAD = (
     ".judge .meet.md .named.md .notes.md .notion-blocks.json .notion-blocks.pending.json .notion.json .outlang.json "
     ".outline.json .prep-usage.json .prep.json .prompts.json .quality.json .sales.json .semantic-summary.json "
     ".semantic.jsonl .semantic.npz .sheet-check.json .sheet-live.json .sheet.json .sheet.md .sheet.request.json "
-    ".sheet.reuse.json .sheet.sources.json .slides.json .slides.prev.json .speakers.json .sync.json .threads.jsonl "
+    ".sheet.reuse.json .sheet.sameday-fails.json .sheet.sources.json .slides.json .slides.prev.json .speakers.json "
+    ".sync.json .threads.jsonl "
     ".timing.jsonl .tips.jsonl .verify.json"
 ).split()
 _MAC_ONLY = (".voices.json",)

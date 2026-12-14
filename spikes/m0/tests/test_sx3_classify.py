@@ -530,6 +530,10 @@ def _qualified(expr: str, ctx: dict) -> set:
     module of that name, or self/Self in the same file). The same name declared elsewhere never counts."""
     owner, name = expr.rsplit(".", 1)
     owner = owner.split(".")[-1]
+    # a Python module imported under another name in the referring file (`from . import build as B`)
+    alias = re.search(rf"\bimport\s+({IDENT})\s+as\s+{re.escape(owner)}\b", ctx.get("text", ""))
+    if alias:
+        owner = alias.group(1)
     out = set()
     for f, value, ftext in ctx["decl"].get(name, []):
         if (owner in ("self", "Self") and f == ctx["here"]) or Path(f).stem == owner or \
@@ -577,7 +581,7 @@ def written_suffixes(sources: dict) -> tuple:
     for name, text in sources.items():
         if Path(name).name in DEFINITIONS:
             continue
-        ctx = {"decl": decl, "here": name}
+        ctx = {"decl": decl, "here": name, "text": text}
         for m in SIDECAR_CALL.finditer(text):
             args = _args(text, m.end())
             if len(args) < 2:
