@@ -41,9 +41,17 @@ the `sys` test).
   `bin/read_delta.py FILE auto --wait 25 --settle 2 --status state/status.json --tips TIPS --emit-stdin --inbox INBOX`
   (a numeric OFFSET still works). Its own state goes in the same heredoc as the tips, as a line
   `{"kind": "state", ...}`; it is merged into `<stem>.state.json` under a lock, not shown as a tip.
-  Besides the transcript it prints `@@` lines: `@@ASK`, `@@SOS`, `@@OFFTOPIC`, `@@SET`, `@@OFFSET`, `@@CARD`,
+  Besides the transcript it prints `@@` lines: `@@ASK`, `@@THREAD` (a question from the Questions tab: `@@THREAD [t] id=<id> parent=<p or -> <text>`), `@@SOS`, `@@OFFTOPIC`, `@@SET`, `@@OFFSET`, `@@CARD`,
   `@@LATE`, `@@STATUS` (or `@@STATUS stale ...` when the recorder stopped updating), `@@MODE`, `@@SPEAKERS`
   and `@@DUE` reminders (`prep`, `state`, `ack <key>`, `wrapup`). The full list is in the script's docstring.
+  The window sends every text typed in its input as a thread; a command ("стоп", "end live", "фокус: X",
+  "focus: X", "find: X", "онови спіч", "refresh context", a quick ask, "sos", "off topic") still comes out as `@@ASK`
+  (or `@@SOS`, `@@OFFTOPIC`), never as `@@THREAD`. A follow-up inside a thread is always a question.
+  Ask threads without the engine: the skill answers a `@@THREAD` itself and sends `{"kind":"thread",...}` lines
+  (`event` status, final or clarify) in the same heredoc. `read_delta` writes them to `<stem>.threads.jsonl` next to
+  the tips file (the file the window reads; `<stem>.tips.jsonl` becomes `<stem>.threads.jsonl`), adds the closing
+  status row, and writes one `{"kind":"thread_ref",...}` row per thread to the tips file. The fields are the engine's;
+  the schema is `rules/tip_schema.json`. An inbox line of an unknown kind with no text prints nothing.
   Lines tagged `Співрозмовник [S2]` are printed with the speaker's name (`Emily`, or `Speaker 2`).
 
 By hand, without the skill:

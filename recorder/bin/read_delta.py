@@ -13,12 +13,22 @@ OFFSET `auto` takes `offset` (and `inbox_offset`, unless --inbox-offset is given
    written. A line {"kind": "state", ...} is NOT a tip: its other keys are merged into
    <stem>.state.json (under a lock; offsets never go back) and `skill_state_at` is stamped.
    A line {"kind": "ack", "key": K} acknowledges a setting change (see @@DUE ack).
+   Ask threads: {"kind":"thread","thread":ID,"event":"status|preliminary|final|clarify",...} goes to
+   <stem>.threads.jsonl (the tips file name with .tips.jsonl -> .threads.jsonl; fields as engine._thread_event;
+   a final and a clarify get their closing status row from this script) and {"kind":"thread_ref","thread":ID,
+   "q":TEXT} to --tips, once per thread.
 2. Then waits up to --wait seconds until the transcript grows past OFFSET or the inbox
    (questions typed in the tips window) grows past the inbox offset, plus a settle time so
    a burst arrives together: 0 when a new line of the other side looks like a question (or
    only the inbox changed), otherwise --settle.
 3. Prints the new complete transcript lines, then:
      @@ASK [HH:MM:SS] <text>         one per new question from the tips window
+     @@THREAD [HH:MM:SS] id=<id> parent=<p|-> <text>
+                                     a question typed in the Questions tab (inbox kind "thread"): answer it
+                                     in the thread format (skill/references/window.md), never as kind: answer.
+                                     The window sends all typed text as kind thread; a command (window_command:
+                                     "стоп", "фокус: X", "find: X", "онови спіч", a quick ask, sos, off topic)
+                                     with no parent still prints as @@ASK / @@SOS / @@OFFTOPIC
      @@SOS [HH:MM:SS]                the red HELP NOW button (ask text "sos")
      @@OFFTOPIC [HH:MM:SS]           the "Not this topic" button (ask text "off topic")
      @@SET <key>=<value>             a setting changed with a button in the tips window
@@ -86,6 +96,116 @@ def _sec(hms):
         return int(h) * 3600 + int(m) * 60 + int(float(x))
     except Exception:  # noqa: BLE001
         return None
+
+
+# ---- ask threads (PB-179, spec 07.12): in a Cowork call the skill answers a thread itself and writes the events the
+# engine writes (livetips_m0 engine._thread_event / on_thread / _thread_deep): <call>.threads.jsonl next to the tips
+# file the window reads, plus one thin thread_ref row in tips.jsonl per new thread.
+THREAD_EVENTS = ("status", "preliminary", "final", "clarify")
+THREAD_STATUSES = ("searching", "found", "not_found", "clarify", "limit")
+
+
+# The window sends every Enter in its input as an inbox line of kind thread (tips.js askThread), commands too. A
+# command (the whole text, or an anchored prefix) still goes to the skill as @@ASK / @@SOS / @@OFFTOPIC; a follow-up
+# in a thread (parent set) is always a question. Matched narrowly: a real question must never lose its thread.
+WINDOW_COMMANDS = {"стоп", "stop", "все", "кінець", "кінець дзвінка", "end live", "онови спіч", "онови спич",
+                   "refresh speech", "update speech", "refresh context", "catch me up", "what was decided",
+                   "what to ask now", "suggest a reply", "sos", "off topic", "offtopic"}
+WINDOW_COMMAND_PREFIX = re.compile(r"^(фокус|focus|find)\s*:", re.I)
+
+
+def window_command(text):
+    """True when a text typed in the window is a skill command, not a question for the Questions tab."""
+    low = re.sub(r"[\s_-]+", " ", str(text or "").lower()).strip().rstrip(".!")
+    return low in WINDOW_COMMANDS or bool(WINDOW_COMMAND_PREFIX.match(low))
+
+
+def threads_file(tips_path, base):
+    """The window derives this name from the tips file (ThreadInbox.threadsFile): X.tips.jsonl -> X.threads.jsonl."""
+    suf = ".tips.jsonl"
+    if str(tips_path).endswith(suf):
+        return str(tips_path)[:-len(suf)] + ".threads.jsonl"
+    return sc(base, ".app.threads.jsonl")
+
+
+def _sources(raw):
+    """As deep.thread_result: {ref, quote}, at most 8, quote at most 300 characters."""
+    out = []
+    for x in raw or []:
+        x = x if isinstance(x, dict) else {"ref": str(x), "quote": ""}
+        if str(x.get("ref") or "").strip():
+            out.append({"ref": str(x["ref"]), "quote": str(x.get("quote") or "")[:300]})
+    return out[:8]
+
+
+def thread_rows(obj, at):
+    """One {"kind":"thread"} line of the skill -> the rows to append to the threads file, as the engine writes them
+    (empty fields dropped; a final or clarify is followed by the status row). Raises ValueError for a bad line."""
+    tid = str(obj.get("thread") or "").strip()
+    ev = obj.get("event")
+    if not tid:
+        raise ValueError("thread: the thread id is missing")
+    if ev not in THREAD_EVENTS:
+        raise ValueError("thread: event must be one of " + ", ".join(THREAD_EVENTS))
+    row = {"schema_version": 1, "engine": "skill", "kind": "thread", "thread": tid,
+           "step": str(obj.get("step") or tid), "event": ev, "at": str(obj.get("at") or at)}
+    extra = {}
+    follow = None
+    if ev == "status":
+        if obj.get("status") not in THREAD_STATUSES:
+            raise ValueError("thread: status must be one of " + ", ".join(THREAD_STATUSES))
+        extra = {k: obj.get(k) for k in ("status", "q", "parent")}
+    elif ev == "clarify":
+        opts = [str(x) for x in (obj.get("options") or []) if str(x).strip()][:3]
+        if not opts:
+            raise ValueError("thread: clarify needs options")
+        extra = {"options": opts}
+        follow = "clarify"
+    else:   # preliminary, final
+        answered = obj.get("answered") is True
+        extra = {k: obj.get(k) for k in ("short", "say", "details", "route", "model", "error", "replaces", "changed",
+                                         "gist", "phrase")}
+        extra["facts"] = [f if isinstance(f, dict) else {"text": str(f)} for f in (obj.get("facts") or [])][:12]
+        extra["sources"] = _sources(obj.get("sources"))
+        if ev == "preliminary":
+            extra["preliminary"] = True
+        else:
+            if answered and not str(obj.get("short") or "").strip():
+                raise ValueError("thread: an answered final needs short")
+            extra["answered"] = answered
+            follow = "found" if answered else "not_found"
+    row.update({k: v for k, v in extra.items() if v not in ("", [], None)})
+    rows = [row]
+    if follow:
+        rows.append({"schema_version": 1, "engine": "skill", "kind": "thread", "thread": tid, "step": row["step"],
+                     "event": "status", "status": follow, "at": row["at"]})
+    return rows
+
+
+def thread_ref_row(obj, at):
+    """The thin row of a new thread for tips.jsonl (as engine.on_thread): never an answer card."""
+    tid, q = str(obj.get("thread") or "").strip(), str(obj.get("q") or "").strip()
+    if not tid or not q:
+        raise ValueError("thread_ref: thread and q are required")
+    t = str(obj.get("t") or at)
+    return {"schema_version": 1, "engine": "skill", "kind": "thread_ref", "thread": tid, "q": q, "t": t,
+            "at": str(obj.get("at") or at), "src": str(obj.get("src") or t)}
+
+
+def has_thread_ref(tips_path, tid):
+    try:
+        with open(tips_path, encoding="utf-8") as f:
+            for ln in f:
+                if '"thread_ref"' in ln:
+                    try:
+                        o = json.loads(ln)
+                    except ValueError:
+                        continue
+                    if o.get("kind") == "thread_ref" and o.get("thread") == tid:
+                        return True
+    except OSError:
+        pass
+    return False
 
 
 def parse_lines(text):
@@ -410,7 +530,7 @@ def main():
     emitted = 0
     state_upd, acks = {}, set()
     if a.emit_stdin:
-        good = []
+        good, thread_good, seen_refs = [], [], set()
         for raw in sys.stdin.read().splitlines():
             raw = raw.strip()
             if not raw:
@@ -421,6 +541,18 @@ def main():
                     raise ValueError("not an object")
                 if obj.get("kind") == "state":       # the skill's own state, not a tip
                     state_upd.update({k: v for k, v in obj.items() if k != "kind"})
+                    continue
+                if obj.get("kind") == "thread":      # a thread's own events go to <call>.threads.jsonl, not the feed
+                    thread_good.extend(json.dumps(r, ensure_ascii=False) for r in thread_rows(obj, mac_now_at()))
+                    emitted += 1
+                    continue
+                if obj.get("kind") == "thread_ref":  # once per thread; a repeat is dropped
+                    tid = str(obj.get("thread") or "")
+                    if tid in seen_refs or has_thread_ref(tips_path, tid):
+                        continue
+                    obj = thread_ref_row(obj, mac_now_at())
+                    seen_refs.add(tid)
+                    good.append(json.dumps(obj, ensure_ascii=False))
                     continue
                 if obj.get("kind") == "ack" and obj.get("key"):
                     acks.add(str(obj.get("key")))
@@ -452,10 +584,13 @@ def main():
                 good.append(json.dumps(obj, ensure_ascii=False))
             except Exception as e:  # noqa: BLE001
                 print(f"@@EMIT_ERROR {e}: {raw[:120]}")
+        if thread_good:
+            with open(threads_file(tips_path, base), "a", encoding="utf-8") as f:
+                f.write("\n".join(thread_good) + "\n")
         if good and a.tips:
             with open(a.tips, "a", encoding="utf-8") as f:
                 f.write("\n".join(good) + "\n")
-            emitted = len(good)
+            emitted += len(good)
     if state_upd or acks:
         def _merge(st):
             merge_state(st, state_upd)
@@ -556,10 +691,20 @@ def main():
                                 ff.write(json.dumps({"t": q.get("t"), "value": q.get("value")}, ensure_ascii=False) + "\n")
                         except OSError:
                             pass
+                elif q.get("kind") == "thread" and (str(q.get("parent") or "").strip()
+                                                    or not window_command(q.get("text"))):
+                    # (a command typed in the window falls through to the old @@ASK / @@SOS / @@OFFTOPIC branch)
+                    # ask thread (Questions tab): answer it in the thread format, never as a kind: answer card
+                    tid, ttxt = str(q.get("id") or "").strip(), str(q.get("text") or "").strip()
+                    if tid and ttxt:
+                        par = str(q.get("parent") or "").strip() or "-"
+                        print(f"@@THREAD [{q.get('t', '')}] id={tid} parent={par} {ttxt}")
                 else:
                     txt = str(q.get("text", "")).strip()
                     low = re.sub(r"[\s_-]+", " ", txt.lower()).strip()
-                    if low == "sos":
+                    if not txt:
+                        pass                     # no text (a kind this script does not know): never an empty @@ASK
+                    elif low == "sos":
                         print(f"@@SOS [{q.get('t', '')}]")
                     elif low in ("off topic", "offtopic"):
                         print(f"@@OFFTOPIC [{q.get('t', '')}]")

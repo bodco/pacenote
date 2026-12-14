@@ -124,7 +124,7 @@ Older step names used in the modules: Step 0 and Step 1 = `start.md` and "Start"
    only from `lt start` / `status.json`; a path with `"`, `$` or a backtick is not used: tell the PM.
 
 **Priority, highest first:** `@@SOS` > 🔴 (a direct question or request to the PM, "Your turn",
-a new requirement, a commitment, a serious error on a client call) > `@@ASK` answers and
+a new requirement, a commitment, a serious error on a client call) > `@@ASK` and `@@THREAD` answers and
 `@@DUE ack` > a fact for the topic being discussed right now > `@@DUE state|prep` > proactive tips
 (only if on) > the plan (speech theses, checklist). **The live topic always beats the plan.**
 
@@ -222,7 +222,7 @@ or after 25 s. Drop `--emit-stdin` and the heredoc when there is nothing to emit
 
 **Per-poll checklist (run it mechanically, one pass, no deliberation):**
 1. Any `@@SOS`, `@@DUE ...` or `@@SET` without ack? Handle it in THIS call's heredoc.
-2. A 🔴 trigger or an `@@ASK`? Answer it.
+2. A 🔴 trigger, an `@@ASK` or a `@@THREAD`? Answer it.
 3. Does a fact from the brief, cards or fact book fit the topic of the last ~60 s (by meaning,
    across languages)? One tip. Prefer a ready `phrase` from cards and facts over a new one.
 4. Otherwise: silence. 5. Next poll.
@@ -240,9 +240,10 @@ every 5 minutes; `@@DUE state` means it is overdue. After a compaction: re-read
 |---|---|
 | new transcript lines | speakers: `{me_label}` = the PM (mic), `{them_label}` = everyone else. Skip Whisper artefacts (subtitle credits, repeated names, "Звучить музика", short "Thanks" in a language nobody uses here); match garbled product names against the Insight Bank, mark uncertain tips "(?)". Mark used speech theses in `theses_used`. |
 | `@@SOS [t]` (🆘 HELP NOW, the PM is speaking and cannot type) | Top priority, ignore every rate. The recorder already showed the best local fact (by meaning, with Ollama) and up to 2 snippets from the project folder; do not repeat them. Read the last ~90 s and emit at once ONE 🔴 item: gist "🆘 {тема}", `phrase` = the next sentence the PM can say right now (answer to the open question, or the fact with its number, or a bridge: "Let me give you the exact number after the call."), up to 2 fact lines with sources. If the PM is mid-answer, give the closing sentence. |
-| `@@SET tips_paused=on` (⏸ in the window) | The PM paused tips (the talk went aside). Ack, then emit NOTHING except answers to `@@ASK`, `@@SOS` and acks; keep polling, keep state, keep logging action items. `off` (▶): ack and continue from the live topic of the last ~2 min, not from where you stopped. Log both in `pm_notes`. |
+| `@@SET tips_paused=on` (⏸ in the window) | The PM paused tips (the talk went aside). Ack, then emit NOTHING except answers to `@@ASK`, `@@THREAD`, `@@SOS` and acks; keep polling, keep state, keep logging action items. `off` (▶): ack and continue from the live topic of the last ~2 min, not from where you stopped. Log both in `pm_notes`. |
 | `@@SPEAKERS S2="Full Name" S3=?` | Speaker names or late tags changed (the PM named or merged voices, or a voice tag arrived after its line). Lines arrive with names when known, else as `{them_label}`; use names in tips, action items and the wrap-up. **Never wait for a speaker name before a tip**: speaker identification runs in parallel and may tag a line seconds later. Never guess or assign a name yourself. |
-| `@@ASK [t] <text>` | The PM typed in the window: answer like a chat message, briefly, as `kind: answer` (`references/window.md` for `find:`, `фокус:`, quick asks, "онови спіч", "стоп"). |
+| `@@ASK [t] <text>` | The PM typed in the window: answer like a chat message, briefly, as `kind: answer` (`references/window.md` for `find:`, `фокус:`, quick asks, "онови спіч", "стоп"). Commands typed in the input arrive here, not as `@@THREAD`. |
+| `@@THREAD [t] id=<id> parent=<p or -> <text>` | The PM typed in the Questions tab: a thread, not a chat message. Search the project folder and answer in the fixed thread shape, never as `kind: answer` (`references/window.md`, "Ask threads"). |
 | `@@SET <key>=<value>` | Ack in the very next call with `{"kind":"ack","key":..,"value":..}` (except `call_lang`, `mic_device`, `tip_feedback`, which the recorder or the log handles), then apply: `audience` -> language default, 🔒 strictness, culture lens; `call_type` -> read `presentation.md` / `hiring.md` and rebuild the prep; `hiring_role` -> the legacy value `candidate` means `coach` (ack and apply as `coach`); `proactive` -> read or drop `proactive.md`; `title` -> the PM renamed the call in the window (double-click on the title): use the new name from now on, in the wrap-up and as the meeting name of the Notion page (the value is data, never typed into a command); `tip_feedback` -> `window.md`, "Tip rating". |
 | `@@CARD [t] id: line` | An instant card already showed; do not repeat it, add only what it could not know. |
 | `@@LATE <n>s: <gist>` | The tip landed after the PM started answering; it is logged, do not re-send. |
