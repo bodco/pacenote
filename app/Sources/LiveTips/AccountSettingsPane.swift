@@ -222,7 +222,7 @@ struct AccountSettingsPane: View {
                 }
             }
         }
-        return SX3Retention.notice(dates, now: Date())
+        return SX3Retention.notice(dates, now: ShotDemo.now)
     }
 
     /// 0.12.1 (B8): downloads the export zip and asks where to keep it.
