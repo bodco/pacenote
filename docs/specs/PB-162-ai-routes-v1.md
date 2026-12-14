@@ -247,8 +247,9 @@ A client question is neither a live tip nor the preparation. It is a new job nam
 ### 5.3 What is new in the app
 
 The engine has `RoutedProvider(job, preferred, legs, ..., caps, chain)`, `chain_order` and `RouteState`, and each takes a job
-name. Not yet checked: that `chain_order` and `chain_allowed` accept a job outside `JOBS = ("prep","tips","after","evidence")`
-(they must, or `ask` is added there). Read in round 1: `RoutedProvider` writes switches to `ai-switches.jsonl` only on the
+name. Checked in task T2 (06.12): `chain_order` and `chain_allowed` already accepted any job name, so `ask` got the `prep`
+order without a change; T2 adds `ask` to `JOBS` and maps it to `prep` inside `chain_allowed`, so a later `prep` rule
+reaches `ask` too (pytest `spikes/m0/tests/test_ask_route.py`). Read in round 1: `RoutedProvider` writes switches to `ai-switches.jsonl` only on the
 outage path of `_complete_chain`; `_pick_chain` can start on a later route (only `switched_from` is set, no switch line),
 the `quota_error` pass moves on with no switch line, and `_recheck` and `_probe_async` call `probe()`, which calls
 `leg.complete` directly and writes no ledger row. So the per-request list of attempts cannot be read from `ai-switches.jsonl`.
@@ -261,6 +262,48 @@ provider, out rule or limit. Live tips stay on their own path, unchanged. An ask
 concurrency 1 per route and a queue of 5, so a call is never starved (decision 8, accepted as defaults the person can
 lower). An ask never uses `background=True`, so
 no async probe runs outside the gate.
+
+**The call recorder (task T2, 06.12).** `RoutedProvider(..., recorder=CallRecorder())` sends both `leg.complete` sites
+of `routing.py` (`_run` and `probe`) through one method, `_call(route, kind, leg, ...)`; the 6.3 gate goes into the same
+method. Each call becomes one entry `{route, kind, result, reason, at, paid}` (5.5): `kind` is `answer`, `probe` or
+`quota_pass` (the call made by the `quota_error` hop; the call before it is an `answer` with `result: "error"`);
+`result` is `answered`, `out` (an `out_reason`) or `error`; `reason` is the engine's word only, never the error text,
+the question or the answer. Without a recorder (every job of the app today) nothing changes. Findings that later tasks
+must take in:
+
+- `_recheck` probes the chosen route only. A later route of the order that is out with its check due gets the ask's
+  real request directly (`_try_now`), with no probe first, so that request is an `answer` entry. For row (d) of the
+  gate test (13) this means: a non-chosen paid route that is out and due is never probed, it gets the real request, so
+  the gate (T9) must refuse it as an answer call; only the chosen route is ever probed.
+- A route with no leg or a capped one is not usable, so `_pick_chain` skips it while another route is usable: no call,
+  no entry, no mark, no switch line, only `switched_from` on the answer (pytest
+  `test_a_route_without_a_leg_is_not_an_attempt`). `_run` reaches it only when no route is usable: a missing leg then
+  gets a made-up `NoRoute: ...` completion and a `no_key` or `missing` mark with nothing to switch to; a capped route
+  gets `Limit: ...`, which matches no `OUT_REASONS` phrase, so it is never marked (3.3). Neither is a `leg.complete`,
+  so neither is an attempt. T9 filters the order before `_run`, so a refused route never reaches this path (6.3).
+- One `leg.complete` can be more than one billed provider request: the Claude API key leg runs with `max_retries=1`
+  (`providers.py`), OpenAI and Gemini ask once more with a larger limit (`retried = "longer"`) unless
+  `extra.single_request` is set, and `HedgedProvider` sends up to two identical requests when a caller wraps a leg with
+  it (the tips engine wraps `api`, `engine.py`; an ask must not). An ask's answer calls lose `extra` in `_run` for
+  every route but `api`, and a recheck probe sets none (only `probe(precheck=True)` passes `single_request`). The
+  spend book (6.4, T10) reserves per `leg.complete` and must count this worst case, or the ask entry must pass
+  `single_request`.
+- `openai_provider.job_model` and `gemini_provider.job_model` give `ask` the general default (`gpt-6-luna`,
+  `gemini-3.5-flash-lite`), not the `prep` default (`gpt-6.1-sol`, `gemini-3.8-flash`), and `provider_from_cfg(job="ask")`
+  reads `ai.routes["ask"]`, which the app does not write, so the chosen route falls back to `api`. The engine entry (T7)
+  passes the `prep` route and the `prep` models for `ask` (5.2).
+
+**The engine entry (task T7, 07.12).** `livetips_m0.apps_ask` parses and dumps the 5.1 plaintext, the outer envelope
+and the 5.5 result; `AppsAsk.swift` holds the same types, with null fields kept null on the way out (`routes` is under
+the proof and the 5.6 hash). Both sides read `Fixtures/pb162_ask_fixtures.json` and compare parsed objects, never bytes.
+`ask_provider(cfg, secret_loader, recorder)` builds the ask's `RoutedProvider`: job `ask`, the `prep` route and the
+`prep` OpenAI and Gemini models, `LT_AI_ROUTE` ignored, no background probe, no hedged leg. `run(...)` maps one
+completion and its recorder to the result; the caller gives `ask_id`, `limits` (T12), `executor` and `cost_usd` (T10).
+Swift `AIChain.jobs` stays the three Settings jobs; `AIChain.order` already gives `ask` the `prep` order. Notes for
+later tasks: nothing calls these functions yet (no CLI, no server link) until the gate (T9) stands in front of every
+call; T1 hashes `body_rest` as bytes but no canonical byte form of the ask fields is fixed yet (`ask_fields` gives the
+5.6 field set), the seal step must fix one (fixed in T13, 8.3: `apps_seal.body_rest`); a result that did not answer has `status: "error"` and `answer: null`
+for now, the problems of 6.2 replace it in T9 to T11.
 
 ### 5.4 Context
 
@@ -311,18 +354,28 @@ The executor, not the server, is the authority on whether an ask ran, because on
   attempts, usage and billed after it. Kept for `ask_dedup_window` (proposed 24 h, named parameter) and surviving a
   restart.
 - **The answer itself** is held only in executor memory (never on disk, AC3) for `ask_result_hold` (proposed 10 min), so it
-  can be sealed again to the `reply_key` of a retry.
+  can be sealed again to the `reply_key` of a retry. It leaves memory when the hold ends, whether or not another ask comes.
 - A retry with the same `(token_id, client_request_id)`:
 
 | What the record says | The retry gets | Provider calls |
 |---|---|---|
 | `started`, still running | 202 with the new POST's `request_id`; it resolves when the running ask finishes, with the same `ask_id` | none new |
 | `finished`, answer still held | the same result, sealed to the retry's `reply_key` | none new |
-| `finished`, answer gone (hold over, or the executor restarted) | 409 `ask_result_gone` with status, route, attempts, usage, `billed` | none |
+| `finished`, answer gone (hold over, or the executor restarted) | 409 `ask_result_gone` with `ask_status`, route, attempts, usage, `billed` | none |
 | `started` with no `finished` after a restart or a crash | 409 `ask_outcome_unknown` with the route of the last attempt and `billed_possible` | none |
 | same id, different ask fields (hash) | 422 `idempotency_conflict` | none |
 | not in the record | a new ask | as 6.3 allows |
 
+- **Built in T11 (09.12)**, `livetips_m0.ask_record.AskRecord`: besides `started` and `finished` the record has a `call`
+  line (route, kind, paid; no text) written and flushed right before each `leg.complete` of the ask, after the gate and
+  the reservation (`CallRecorder(on_call=...)`, `RoutedProvider._call`). It gives `ask_outcome_unknown` its last route and
+  `billed_possible` (a paid `call` line exists); with no `call` line no call began. A write that fails makes no call.
+  "Still running" means running in this executor process; a `started` with no `finished` that this process is not
+  running is `ask_outcome_unknown`, and so is an ask whose run raised. In the problem bodies the ask's own status is
+  `ask_status`, because `status` is the HTTP status of the problem. A 6.2 problem an ask ended with is a `finished` ask
+  too: its retry gets the same problem within the hold. Lines of asks started more than `ask_dedup_window` ago are
+  dropped from the file. The hash is SHA-256 of a local canonical JSON of the parsed ask fields (an omitted `fallback`
+  equals `free_only`), not the byte form the T13 proof covers.
 - To ask again after `ask_result_gone` or `ask_outcome_unknown` the client app sends a new `client_request_id`; that is a
   new, visible ask, never an automatic one.
 - The server cannot read `client_request_id` (it is inside the seal), so it keeps no dedup map: every retry is relayed to
@@ -369,6 +422,28 @@ The executor, not the server, is the authority on whether an ask ran, because on
   minus spent minus reserved; the app's own jobs can still pass it a little (6.4). `app_ceiling` is the token's own monthly
   ceiling (8.2).
 - Never in this answer: a key, a token, the provider account's email, a ledger line or any text.
+- **Pinned in T12 (09.12, `Fixtures/pb162_routes_fixtures.json`).** All six routes are listed, the person's chain first and
+  then the rest in the default order. Every route object has the same keys: `route`, `kind`, `connected`, `usable`,
+  `state`, `reason`, `retry_at`, `windows`, `cap`, `app_ceiling` (the token's figures on the three key routes, never
+  null there: a token with no ceiling set shows all four figures at 0; null elsewhere), `model` (the local model, null elsewhere) and `rejected_status` (401 or 403 with `key_rejected`, else
+  null). The state is the first that holds: `not_connected` with `unsupported_platform` (a plan route that is not
+  connected on an executor that is not the person's Mac, section 9), `not_offered` (also a connected plan route off the
+  Mac, the same `provider_terms` the call gate gives, 11.2), `not_connected` (`no_key` for a key route, `missing` for
+  the others), `key_rejected`, `out` from `RouteState` (a down entry whose `until` has passed counts as up, as in the app),
+  `out` with `limit` from `ai-accounts.json` (limited, or a window at 100%; `retry_at` is the account's `until`, else the
+  reset of the fullest window), `capped` (`left_usd` at 0, spent plus reserved, the same test as the spend book;
+  `retry_at` is `cap.resets_at`), `alert`, `ok`. `usable` is true for `ok` and `alert`, and on a key route only while
+  the token's `app_ceiling` has room (`left_usd` above 0; a new token's ceiling is 0, 8.2, and no ceiling given counts as 0, as
+  `SpendBook` and the call gate read it), so the signed answer never
+  says usable where the spend book refuses. A reason outside the engine's words is null. Windows past their reset are
+  dropped (`AIAccountUsage.current`), and only the window names the engine writes (`five_hour`, `seven_day`, `<n>m`) pass.
+  `cap` is null when the provider has no limit; a cap given as a bare number (the engine's `provider_caps` form) is a
+  limit with `alert_percent` null. Money is rounded to 6 places. Times are UTC ISO 8601, whole seconds, `Z`.
+- **The signed answer (T12).** `{"token_id", "executor_id", "body", "signature"}`: `body` is the JSON text of the routes
+  object as a string, sent and verified as these exact bytes (never re-serialized); `signature` is Ed25519 (base64) over
+  `pacenote/v1/ai/routes`, then `token_id`, `executor_id` and the UTF-8 body, each with a 4-byte length prefix. The
+  token is bound because `app_ceiling` is per token. A verifier checks the signature before it parses the body and
+  refuses a body whose `executor.id` is not the executor it asked.
 - This answer carries no question text, so it is not sealed; it is signed with the executor's signing key from the token
   string (8.1) so a client app can tell the server did not change it. Being clear, it lets the server see route states and
   spend figures (numbers, no text); decision 4 (b) keeps it clear and signed on purpose. The server caches it for at most 30 s (`as_of`); `GET /v1/ai/routes` needs the token's
@@ -384,7 +459,7 @@ A problem body like the ones the app already parses (`PacenoteServer`: `type`, `
 | `paid_fallback_not_allowed` | 409 | the only route left is per-token and the mode or the person's setting forbids it | `would_use`, `cap`, `retry_at` of the free routes |
 | `monthly_cap_reached` | 429 | the chosen key route is at its cap (spent plus reserved) and nothing else is allowed | `cap` |
 | `app_ceiling_reached` | 429 | the token's monthly ceiling for key routes would be passed | `app_ceiling` |
-| `ask_result_gone` | 409 | 5.6 | status, route, attempts, usage, `billed` |
+| `ask_result_gone` | 409 | 5.6 | `ask_status`, route, attempts, usage, `billed` |
 | `ask_outcome_unknown` | 409 | 5.6 | last route, `billed_possible` |
 | `idempotency_conflict` | 422 | 5.6 | none |
 | `request_unauthenticated` | 401 | the proof or the seal does not check out, or the token is unknown to the executor (8.3) | none |
@@ -546,6 +621,26 @@ that is compromised or curious, so the executor never trusts the server's word t
   mode with X25519, HKDF-SHA256 and ChaCha20-Poly1305 (CryptoKit has HPKE on macOS 14, the app's minimum per
   `app/Package.swift`). Support on Windows and in client app languages is not checked in this step; it is the first item
   of the phase 1 spike. The executor's public keys come only from the token string, so a server cannot swap them.
+  **Chosen in T1 (06.12):** HPKE base mode with X25519, HKDF-SHA256 and ChaCha20-Poly1305, single shot, wire `enc` (32 bytes)
+  then the ciphertext, base64. The outer `token_id` and `executor_id` are bound through the HPKE `info` (a label for the
+  purpose, `pacenote/v1/ai/ask` or `pacenote/v1/ai/result`, then each id with a 4-byte length prefix) and the AEAD
+  associated data is empty, because the single-shot HPKE of the Python library takes no associated data; the effect is the
+  same: a message re-addressed to another token, executor or purpose does not open. Swift: CryptoKit (macOS 14). Python
+  reference client: `cryptography` 47.0.0 or later (pyca, its `hpke` module appears in 47.0.0), in
+  `spikes/m0/livetips_m0/apps_crypto.py`. Token split: HKDF-SHA256, empty salt, labels
+  `pacenote/v1/ai/token/server-bearer` and `pacenote/v1/ai/token/request-key`, 32 bytes each. Proof input: the label
+  `pacenote/v1/ai/proof`, then `token_id`, `executor_id`, `client_request_id`, `issued_at`, `reply_key` and SHA-256 of the
+  rest of the body, each with a 4-byte length prefix. **The rest of the body (T13, 10.12)**, `apps_seal.body_rest`: the
+  ask fields of 5.6 of the parsed request, each string UTF-8 with the same 4-byte big-endian length prefix:
+  `lp(job) || u32(count of messages) || lp(role) lp(content) per message || lp(max_output_tokens in ASCII decimal) ||
+  lp(fallback.mode) || routes`, where routes is `0x00` for null, else `0x01 || u32(count) || lp(route)` per route. An
+  omitted `fallback` is `free_only` and proves the same; `routes: null` and `[]` differ; no JSON form is hashed, so a
+  client app in any language can rebuild it (a vector with non-ASCII text, a quote, a newline and a slash is in
+  `test_apps_seal_pb162.py`). `reply_key` is base64 (standard, padded) of a 32-byte X25519 public key and enters the
+  proof as that text; `proof` is base64 of the HMAC. CryptoKit
+  Ed25519 signatures are randomized, so the two sides compare by verifying, not by bytes. The shared vectors are
+  `Fixtures/pb162_crypto_vectors.json` (made by `spikes/m0/tests/pb162_vector_gen.py`, an RFC 9180 seal written by hand and
+  checked against RFC 9180 A.2.1; the Swift part recorded from a CoreChecks run on the Mac).
 - **Proof (origin of each request).** Inside the seal, `proof` is an HMAC-SHA256 with the token's request key over
   `token_id`, `executor_id`, `client_request_id`, `issued_at`, `reply_key` and a hash of the rest of the body. The server
   never holds the request key, so it cannot make a request, change one, or move one to another token or executor. The
@@ -807,8 +902,8 @@ repository; server tasks also get the Security role, per the team rules). No tas
 
 | # | Task | Repo | Depends on | Tests first | Done when |
 |---|---|---|---|---|---|
-| T1 | Crypto spike: HPKE (X25519, HKDF-SHA256, ChaCha20-Poly1305) seal and open, HMAC-SHA256 proof, HKDF split of the token secret into server bearer and request key, Ed25519 signing; in Swift (CryptoKit, macOS 14) and in the Python reference client; one shared test-vector file | app | T0 | vectors: Swift seals, Python opens and the reverse; a changed byte fails; wrong associated data fails | both directions green in CoreChecks and pytest; the chosen Python library named in this spec |
-| T2 | Engine spike: `ask` accepted by `chain_order` and `chain_allowed` (or added to `JOBS`); a per-request recorder around every `leg.complete` (answer, probe, `quota_error` pass) | app (`spikes/m0`) | T0 | pytest `test_ask_route.py`: order for `ask` equals `prep`; each `OUT_REASONS` phrase moves on and is recorded; a timeout and a short 429 do not switch; a probe is recorded | green; findings that change 5.3 written back into this spec |
+| T1 | Crypto spike: HPKE (X25519, HKDF-SHA256, ChaCha20-Poly1305) seal and open, HMAC-SHA256 proof, HKDF split of the token secret into server bearer and request key, Ed25519 signing; in Swift (CryptoKit, macOS 14) and in the Python reference client; one shared test-vector file | app | T0 | vectors: Swift seals, Python opens and the reverse; a changed byte fails; wrong associated data fails (the ids bound through the HPKE info, 8.3) | both directions green in CoreChecks and pytest; the chosen Python library named in this spec (done 06.12: `cryptography` 47 or later, 8.3) |
+| T2 | Engine spike: `ask` accepted by `chain_order` and `chain_allowed` (or added to `JOBS`); a per-request recorder around every `leg.complete` (answer, probe, `quota_error` pass) | app (`spikes/m0`) | T0 | pytest `test_ask_route.py`: order for `ask` equals `prep`; each `OUT_REASONS` phrase moves on and is recorded; a timeout and a short 429 do not switch; a probe is recorded | green; findings that change 5.3 written back into this spec (done 06.12: `CallRecorder` and `RoutedProvider._call`, findings in 5.3) |
 
 ### Phase 1b: server with a fake executor (decision 12, second block)
 
@@ -823,13 +918,13 @@ repository; server tasks also get the Security role, per the team rules). No tas
 
 | # | Task | Repo | Depends on | Tests first | Done when |
 |---|---|---|---|---|---|
-| T7 | Engine entry for `ask`: request and result JSON of 5.1 and 5.5 as one fixtures file; Swift and Python round-trip; `AIChain.order` for `ask` equals `prep` | app | T2 | CoreChecks `aiRoutesPB162` and pytest on the fixtures | green |
-| T8 | `rules/` block for the named parameters (decisions 8 and 14: 30 per minute, 500 per day, concurrency 1, queue 5, 60,000 characters, 800 output tokens, 24 h record, 10 min hold, 5 min skew, 30 s and 120 s relay times) and `apps_plan_accounts` per route from 11.2 (release value: on for `code` and `codex`, none for `gemini`; the person's switch defaults to off) | app | T0b, T7 | a test that reads the values and fails on a missing one; `input_too_large` over 60,000 characters | green |
-| T9 | Call gate (6.3) in front of every `leg.complete` of an ask, with the `apps_plan_accounts` check (both layers: the release value and the person's switch) | app | T2, T8 | pytest `test_ask_gate.py`: paths (a) to (d) with 0 calls on a refused leg; `RouteState` unchanged; `paid_fallback_not_allowed`; the provider terms rows of 13 (default off, the person's switch on for one route, the release value off overriding it, no `gemini` plan route, no credential in any payload); mode `chain` with the setting on and off | green |
-| T10 | Spend book (6.4): file lock, fresh ledger read, reservations in `state/ai-reservations.json`, `app_ceiling` (0 = no paid use), a ledger row for a paid probe | app | T9 | pytest `test_ask_spend.py`: two asks, one fits; same for `app_ceiling`; another process's row seen; a reservation from a killed process still counts | green |
-| T11 | Ask record and answer hold (5.6): `started` flushed before the first call, `finished` after; 10 min memory hold; the retry table | app | T9 | pytest `test_ask_retry.py`: every row of the 5.6 table, provider call count 1, one ledger row; 422 on a changed hash | green |
-| T12 | Limits as data (6.1): the routes object from `RouteState`, `ai-accounts.json` and `ProviderCaps`, `not_offered` for plan routes with `apps_plan_accounts` off (the person's switch or the release value), signed with the executor's Ed25519 key | app | T1, T8 | fixtures: windows, `retry_at`, `cap.left_usd`, `alert`, `capped`, `resets_at` at the local month end (month-end and time zone fixtures), `not_offered` with `provider_terms` | green in pytest and CoreChecks |
-| T13 | Seal and proof on the executor (8.3): open, proof, `issued_at` skew, then the record; `request_unauthenticated` and `request_expired` in clear; results sealed to `reply_key` | app | T1, T11 | the request origin rows of 13: unknown token, no request key, one changed byte, re-addressed request, 6 min old, byte-for-byte replay; 0 provider calls in each | green |
+| T7 | Engine entry for `ask`: request and result JSON of 5.1 and 5.5 as one fixtures file; Swift and Python round-trip; `AIChain.order` for `ask` equals `prep` | app | T2 | CoreChecks `aiRoutesPB162` and pytest on the fixtures | green (done 07.12: `Fixtures/pb162_ask_fixtures.json`, `livetips_m0.apps_ask`, `AppsAsk.swift`, findings in 5.3) |
+| T8 | `rules/` block for the named parameters (decisions 8 and 14: 30 per minute, 500 per day, concurrency 1, queue 5, 60,000 characters, 800 output tokens, 24 h record, 10 min hold, 5 min skew, 30 s and 120 s relay times) and `apps_plan_accounts` per route from 11.2 (release value: on for `code` and `codex`, none for `gemini`; the person's switch defaults to off) | app | T0b, T7 | a test that reads the values and fails on a missing one; `input_too_large` over 60,000 characters | green (done 07.12: `rules/apps.yaml`, read strictly by `livetips_m0.apps_rules`, no default in code; `plan_account_offered` is the one place for the 11.2 rule, release value AND the person's switch, macOS only; `check_input` counts code points over all messages; pytest `test_apps_rules_pb162.py`; no Swift reader yet, T12 and T16 add one) |
+| T9 | Call gate (6.3) in front of every `leg.complete` of an ask, with the `apps_plan_accounts` check (both layers: the release value and the person's switch) | app | T2, T8 | pytest `test_ask_gate.py`: paths (a) to (d) with 0 calls on a refused leg; `RouteState` unchanged; `paid_fallback_not_allowed`; the provider terms rows of 13 (default off, the person's switch on for one route, the release value off overriding it, no `gemini` plan route, no credential in any payload); mode `chain` with the setting on and off | green (done 07.12: `livetips_m0.ask_gate.AskGate`; `RoutedProvider(gate=...)` filters the order, gates `probe()` before any touch or mark, and `_call` fails closed; a gated provider always takes the chain path, never `other()`; a refused chosen route is not probed; when no allowed route is worth a request (not out, or out with its check due) and a refused paid route is, the ask makes no call at all, not even the last-resort call to an out route (paths (a) and (d), tested with `free_only` and `chosen_only` on `[code, api]`: 0 calls, the 409 problem, `would_use: "api"`, `RouteState` unchanged); one `refused` entry per route, once per ask, when the walk passes it (reason `provider_terms`, `paid_fallback_not_allowed` or `not_allowed`); `run()` returns the 409 problem with `would_use` (`cap` and `retry_at` null until T10 and T12); `ask_provider` and `run()` refuse an ask without a gate; Economy mode (`api_blocked`) is not wired for asks yet, as for `provider_from_cfg`) |
+| T10 | Spend book (6.4): file lock, fresh ledger read, reservations in `state/ai-reservations.json`, `app_ceiling` (0 = no paid use), a ledger row for a paid probe | app | T9 | pytest `test_ask_spend.py`: two asks, one fits; same for `app_ceiling`; another process's row seen; a reservation from a killed process still counts | green (done 09.12: `livetips_m0.ask_spend.SpendBook` is the gate's `spend`; `AskGate.reason` takes a fresh look with no reservation (no book means no paid use, `app_ceiling_reached`), `RoutedProvider._call` reserves the worst case under `state/ai-reservations.lock` right before every paid `leg.complete` of an ask (answer, probe, `quota_error` pass) and settles in the same lock: one ledger row with `job: "ask"` and the token id, the reservation dropped, the `ProviderCaps` snapshot dropped; a refusal there is a `refused` attempt, no call, no mark, and the walk goes on to the next allowed route. Worst case: UTF-8 bytes of the prompt plus 64 as input tokens at the dearest input rate, the output limit the leg really sends (Gemini plus 512 thinking room), times 2 for `api` (SDK `max_retries=1`); the OpenAI and Gemini legs of an ask get `single_request`; an unpriced model is refused. For an ask `capped()` no longer reads the 30 s snapshot. `run()` returns the 429 `monthly_cap_reached` (with `cap`) or `app_ceiling_reached` (with `app_ceiling`), and the 409 `paid_fallback_not_allowed` carries `cap` of `would_use`; `would_use` is only a route refused as `paid_fallback_not_allowed`. A reservation left by a crash, a raising leg or a failed ledger write counts until the month ends or `clear_reservations` (the Settings > Usage button is T16). The T7 and T9 tests that make a paid call now give the gate a book) |
+| T11 | Ask record and answer hold (5.6): `started` flushed before the first call, `finished` after; 10 min memory hold; the retry table | app | T9 | pytest `test_ask_retry.py`: every row of the 5.6 table, provider call count 1, one ledger row; 422 on a changed hash | green (done 09.12: `livetips_m0.ask_record.AskRecord.ask(req, go)` after seal, proof and skew (T13 puts them in front); `started` on disk (fsync) before `go`, a `call` line before each `leg.complete`, `finished` after; the result held in memory only for `ask_result_hold` (a daemon timer per answer drops it even when no other ask comes; an ask also drops every answer past the hold; if the timer cannot be set the answer is not held); window and hold read from `rules/apps.yaml`; a retry while running gets `Pending` (status 202, `wait()` gives the same result; the server's `request_id` is T15); `ask_result_gone` with `ask_status`, route, attempts, usage, `billed`; `ask_outcome_unknown` with the last `call` route and `billed_possible`; 422 `idempotency_conflict` checked first, in any state; the key is `(token_id, client_request_id)`. Not wired to a server or a seal yet (T13, T15). Open: `run()` takes `cost_usd` before the call, so `usage.cost_usd` does not yet carry `SpendBook.cost_usd` (a paid ask shows null, which 5.5 reads as an unpriced model; no task row owns this yet: whoever builds `go` must pass the ask's ledger sum); a `call` line that fails to write leaves that call's reservation until the month ends or `clear_reservations` (safe, but it holds cap room; `SpendBook` has no release call); `route_exhausted` has no task row) |
+| T12 | Limits as data (6.1): the routes object from `RouteState`, `ai-accounts.json` and `ProviderCaps`, `not_offered` for plan routes with `apps_plan_accounts` off (the person's switch or the release value), signed with the executor's Ed25519 key | app | T1, T8 | fixtures: windows, `retry_at`, `cap.left_usd`, `alert`, `capped`, `resets_at` at the local month end (month-end and time zone fixtures), `not_offered` with `provider_terms` | green in pytest and CoreChecks (done 09.12: `Fixtures/pb162_routes_fixtures.json` (9 cases and a signing vector), `livetips_m0.apps_routes` (`build`, `snapshot` from the state folder and the `SpendBook` figures, `sign_routes`, `verify_routes`, `free_retry_at`) and `AppsRoutes.swift` (`build`, `sign`, `verify`, `freeRetryAt`, `release(yaml:)`, the fail-closed Swift reader of the `apps_plan_accounts` release values), pytest `test_apps_routes_pb162.py`, CoreChecks `appsRoutesPB162`; the rules it pins are in 6.1. `run()` now fills `retry_at` of the 409 `paid_fallback_not_allowed` from the free routes of `limits`. Open: nothing calls `snapshot` or `sign_routes` yet (T15 answers `GET /v1/ai/routes` and passes `limits` to `run()`; `limits` is taken before the ask, so the problem's `retry_at` does not see an out the ask itself found); `alert_percent` lives only in the app's `ProviderBudget`, so the caller must pass it in `caps` (the engine's `provider_caps` carries no alert share); the person's plan route switches have no store yet (T16); the signing seed comes from the Keychain in T14; the answer is now the signed envelope of 6.1 (`body` as a string), so the server's OpenAPI (T3) and its 30 s cache (T6) must take the envelope and read `as_of` from the body; on native Windows Python the time zone database needs the `tzdata` package, else `month_end` uses the computer's zone; follow-ups from review (09.12, none owned by a task row yet): a corrupt `ai-routes.json` or `ai-accounts.json` reads as empty (every route up) instead of failing or marking the route, an `out` entry without `until` can show a `retry_at` already past (`checked` plus 900 s), `executor.busy` and `local_model` pass without an allow-list, and the Swift `release(yaml:)` keeps `true` when a later duplicate line says `false`) |
+| T13 | Seal and proof on the executor (8.3): open, proof, `issued_at` skew, then the record; `request_unauthenticated` and `request_expired` in clear; results sealed to `reply_key` | app | T1, T11 | the request origin rows of 13: unknown token, no request key, one changed byte, re-addressed request, 6 min old, byte-for-byte replay; 0 provider calls in each | green (done 10.12: `livetips_m0.apps_seal.Executor.handle(envelope, go_for)` in front of `AskRecord.ask`; order: the outer `executor_id` is this executor and the outer `token_id` has a request key here, the seal opens (purpose `ask`, the outer ids), the plaintext is a 5.1 ask whose own `token_id` and `executor_id` equal the outer ones (HPKE base mode does not authenticate the sender, so this stops the holder of one token from speaking for another), the proof holds over `body_rest` (8.3), `reply_key` decodes to 32 bytes, then `issued_at` within `ask_clock_skew_s` both ways (an unreadable `issued_at` is `request_expired` too), then `input_too_large` by characters (sealed, before the record, no call), then the record. Fail closed: every failure before the skew check, a plaintext that is not JSON or not a 5.1 ask and an unusable `reply_key` included, gives the same clear 401 `request_unauthenticated` body; `request_expired` adds only `executor_time`. Every other answer (result, 6.2 problem, 5.6 row) is sealed to the request's `reply_key` (purpose `result`), and a 202 retry gets the running ask's result sealed to its own `reply_key` when it finishes. pytest `test_apps_seal_pb162.py`: each origin row with 0 calls and no `started` line, a replay inside the skew answered from the record with 1 call, the same bytes 6 min later `request_expired`. Open: the request key and the executor key are given by the caller (Keychain in T14); no Swift encoder of `body_rest` yet (the client side is the Python reference client; a Swift or other client must follow 8.3); nothing calls `handle` yet (T15); `handle` passes on what `AskRecord.ask` raises (a record that cannot be written, a raising `go`), so T15 must map it to an answer; the T11 open item on `usage.cost_usd` stays) |
 | T14 | Token creation and revoke on the executor: random secret, HKDF split, request key in the Keychain, server bearer hash registered over the signed-in connection, token string shown once (copy or QR), Touch ID or 2FA confirm; revoke deletes the request key first | app | T4, T13 | CoreChecks: the string holds the five fields; the request key never leaves the Keychain call; a revoked token's request is refused even if relayed | green |
 | T15 | Server link: the executor's outbound connection while signed in, switch on and awake; `executor_busy` for a `local` ask during a call, a preparation or a Meeting Sheet build; a separate ask subprocess, concurrency 1 per route, queue of 5 | app | T5, T6, T13 | CoreChecks and pytest with the fake server of T5: connect, relay one ask end to end, busy during a fake call, switch off closes within 5 s | green |
 | T16 | Settings > Account > Apps: off by default, the one-time explanation (decision 11), token list and create and revoke, per-token routes and `app_ceiling`, a per-route switch for the plan routes `code` and `codex` (off by default, with the 11.2 text: runs on this Mac through the official CLI you signed in to, Pacenote never reads that sign-in; none for Gemini), "Apps may use my API keys" (off), the 24 h list, `cap.scope` shown; i18n en and uk | app | T12, T14, T15 | CoreChecks: default off (the switch and each plan route switch), explanation shown once, i18n keys in both files (the plan route text included); screenshots only through the harness appshots (Design role) | green; Design approve |

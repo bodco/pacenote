@@ -1,0 +1,120 @@
+{
+ "about": "PB-162 T1 shared crypto test vectors (spec docs/specs/PB-162-ai-routes-v1.md, 8.1 and 8.3). Test keys only, each derived from a public label. Made by spikes/m0/tests/pb162_vector_gen.py; the swift part is recorded from a CoreChecks run on the Mac (PB162_SWIFT_VECTORS line).",
+ "suite": {
+  "mode": "base",
+  "kem": "DHKEM(X25519, HKDF-SHA256)",
+  "kdf": "HKDF-SHA256",
+  "aead": "ChaCha20-Poly1305",
+  "kem_id": 32,
+  "kdf_id": 1,
+  "aead_id": 3,
+  "enc_length": 32,
+  "wire": "base64(enc || ciphertext), standard alphabet with padding",
+  "binding": "token_id and executor_id are bound through the HPKE info: label || lp(token_id) || lp(executor_id), lp = 4-byte big-endian length then UTF-8; the AEAD associated data is empty"
+ },
+ "labels": {
+  "ask_info": "pacenote/v1/ai/ask",
+  "result_info": "pacenote/v1/ai/result",
+  "server_bearer": "pacenote/v1/ai/token/server-bearer",
+  "request_key": "pacenote/v1/ai/token/request-key",
+  "proof": "pacenote/v1/ai/proof"
+ },
+ "keys": {
+  "executor_enc_sk": "2e75a546f1b04fa4b6fc40600472a6015196d4c9985b3076e10d159e2ded19b8",
+  "executor_enc_pk": "91a60a68e367fb6346fa46276821ea9c00d4978c390a3aa6087736d97851e357",
+  "reply_sk": "46197642040c7e7cb2e518be41ffadb7081839166ff476f1fd181c4756526d4a",
+  "reply_pk": "01d6aa17973a3def1d648d2db8b10aa8383595e3a4457a32208f00f958b54b26",
+  "executor_sign_seed": "c19f35535733d61500a218cea7e2aec01c23e9dca82ac424a16a3e39ba42ec8d",
+  "executor_sign_pk": "8b94057174939b4c790c73f4f87df168f7523f08dc82b7bf21484c937e2c766c"
+ },
+ "token": {
+  "token_id": "tok_01",
+  "executor_id": "ex_01",
+  "secret": "cb07435e683c8a8d786b0cc0a32a3cbf1b9e20851c3dbeb9d77fe3e151befefb",
+  "hkdf": "HKDF-SHA256, empty salt, info = the label, 32 bytes",
+  "server_bearer": "c23b3d2b3f2c9a3d6feee3a4eed09c8c99e15b046054d64f617cc4a1f92d444d",
+  "request_key": "f342c6b97d03590c91366e030ddf0921f029c3a8fef777f784936b954e92491f"
+ },
+ "proof": {
+  "token_id": "tok_01",
+  "executor_id": "ex_01",
+  "client_request_id": "b3a0c1d2",
+  "issued_at": "2026-12-03T10:15:00Z",
+  "reply_key": "AdaqF5c6Pe8dZI0tuLEKqDg1leOkRXoyII8A+Vi1SyY=",
+  "body_rest": "{\"job\":\"ask\",\"messages\":[{\"role\":\"user\",\"content\":\"Ask Emily about the pilot / the café rollout\"}]}",
+  "body_rest_sha256": "198e902361b08124cab69b5cf5a289179bce6aec9ca8f37a26d16fa655c8601c",
+  "input": "706163656e6f74652f76312f61692f70726f6f6600000006746f6b5f30310000000565785f303100000008623361306331643200000014323032362d31322d30335431303a31353a30305a0000002c4164617146356336506538645a493074754c454b714467316c654f6b52586f79494938412b5669315379593d00000020198e902361b08124cab69b5cf5a289179bce6aec9ca8f37a26d16fa655c8601c",
+  "proof": "73976cf1ff66aa9b212beb6610c1cc9cf8cc03922fd54e09588f08c24f4050af",
+  "rule": "HMAC-SHA256(request_key, label || lp(token_id) || lp(executor_id) || lp(client_request_id) || lp(issued_at) || lp(reply_key) || lp(SHA-256(body_rest))); body_rest is bytes here, its canonical encoding is set in T13"
+ },
+ "sealed": [
+  {
+   "by": "python",
+   "purpose": "ask",
+   "recipient": "executor_enc",
+   "token_id": "tok_01",
+   "executor_id": "ex_01",
+   "plaintext": "{\"token_id\": \"tok_01\", \"executor_id\": \"ex_01\", \"client_request_id\": \"b3a0c1d2\", \"messages\": [{\"role\": \"user\", \"content\": \"What should I ask Mike about the pilot?\"}]}",
+   "sealed_b64": "VDWKAvK0L89CVZLJv1ngny5uh4Dr1YeeSNWrye+L5HKtBNedX/WwTYYDVO+emXWA59Hl4jwDdhu5+UwD7RaiQRK5v9Pomp2BeoIhieNMBLpmwb2+eRhjy9HKKsOubdTZ7Yw03cPJCN3BIYzpUJmPqnuj/sCL2OR9M+2EERviQq1GC1ZuhAEf/Fv54whyuK5dSR3X6waudOWBa08SIpZhNDo9I6QE0IznfToAW3nM6ZFpPHD7k2uaUVwuwAU0DjAFrra5QI/y8HKwHUUN+ms/hwOk+ucw"
+  },
+  {
+   "by": "python",
+   "purpose": "result",
+   "recipient": "reply",
+   "token_id": "tok_01",
+   "executor_id": "ex_01",
+   "plaintext": "{\"ask_id\": \"ask_01\", \"status\": \"answered\", \"answer\": {\"text\": \"Ask whether the pilot accounts are open.\"}}",
+   "sealed_b64": "cmYW7n06YyaSz4yL4bs8h012XtrQLuH1ElzjqwvIvH+0EfWixH56UA+fFQDycav/G7AxU5FdW1uzoInS4WOC7gK2RMtj7LbLSfVJrmQaOwRaJsc8I8S+JtcizP/UEdAAWGKbPB/3vjomUAq9d+R8uUvRIVJEZ/J2Xgs3mA0VT7a8PIuw2kHh5iLfc5oYfOK70q9p4ZcGUWEtjQ=="
+  }
+ ],
+ "signed": [
+  {
+   "by": "python",
+   "message": "{\"as_of\":\"2026-12-03T10:15:30Z\",\"routes\":[]}",
+   "signature": "4e167ffb708728552f9aa25c4ec0e8a25def4cdadf24d87c2d2b3f09e3c0aaf773b32918709e42a310fc6ab332d176f780fc47a9501e183ae9e6d926becb3305"
+  }
+ ],
+ "rfc9180_a21": {
+  "about": "RFC 9180 appendix A.2.1, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20Poly1305, base mode, sequence 0",
+  "info": "4f6465206f6e2061204772656369616e2055726e",
+  "skEm": "f4ec9b33b792c372c1d2c2063507b684ef925b8c75a42dbcbf57d63ccd381600",
+  "pkEm": "1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a",
+  "skRm": "8057991eef8f1f1af18f4a9491d16a1ce333f695d4db8e38da75975c4478e0fb",
+  "pkRm": "4310ee97d88cc1f088a5576c77ab0cf5c3ac797f3d95139c6c84b5429c59662a",
+  "shared_secret": "0bbe78490412b4bbea4812666f7916932b828bba79942424abb65244930d69a7",
+  "key": "ad2744de8e17f4ebba575b3f5f5a8fa1f69c2a07f6e7500bc60ca6e3e3ec1c91",
+  "base_nonce": "5c4d98150661b848853b547f",
+  "aad": "436f756e742d30",
+  "pt": "4265617574792069732074727574682c20747275746820626561757479",
+  "ct": "1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db21993c62ce81883d2dd1b51a28"
+ },
+ "swift": {
+  "sealed": [
+   {
+    "by": "swift",
+    "executor_id": "ex_01",
+    "plaintext": "{\"client_request_id\":\"c4d5e6f7\",\"messages\":[{\"content\":\"What did Mike promise about the pilot?\",\"role\":\"user\"}]}",
+    "purpose": "ask",
+    "recipient": "executor_enc",
+    "sealed_b64": "Asu4pMyi4MYjBjJtrA9ZWHExOYvPz9LQXXGfu47ZUlRNhPlGgUdpQkSrixNY4eYF8IRpfusFhgaUETnRS2hg/AICXMxOjwJsFj4vosvyHkvctZ2Zta6qmZXs6vHcPCBdP+5NX4po4va07eg+e8e2qSwNwnoJas1ZJHhWFQX3Ev8MXj7kr+O+/50fIHczgQLh4HhmVuNs4KnRt2hkwryE3g==",
+    "token_id": "tok_01"
+   },
+   {
+    "by": "swift",
+    "executor_id": "ex_01",
+    "plaintext": "{\"answer\":{\"text\":\"A pilot account by Friday.\"},\"ask_id\":\"ask_02\",\"status\":\"answered\"}",
+    "purpose": "result",
+    "recipient": "reply",
+    "sealed_b64": "Vkh/UE2eolf2mALHA/wtvFCY7R/XaNf0SHfxXvig8jn0B4Nt80lmv0fFb2ZibJF+w6YTWQicEqUV1hGhu2MLlfPyGq+gBdFcmFIk+wfuuaCPhVFyzpLfes54P99Jp+XyhW7glIcU782U0o6kBi/0ingFK6YMGCq8vMnOyhMyBuvw6qxOT6U=",
+    "token_id": "tok_01"
+   }
+  ],
+  "signed": [
+   {
+    "by": "swift",
+    "message": "{\"as_of\":\"2026-12-06T09:00:00Z\",\"routes\":[]}",
+    "signature": "ee37ef893049da493c4fc7e6d9a8a1e99d378e1e0c3af4c53046df3db3f0cedaa3c6f724c41d527b9520edda673523de8b292e6f4803ae45abd8a249caacd30f"
+   }
+  ]
+ }
+}

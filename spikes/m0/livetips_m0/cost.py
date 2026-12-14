@@ -172,6 +172,10 @@ class ProviderCaps:
         self._at, self._spent = now, spent
         return spent
 
+    def invalidate(self) -> None:
+        """PB-162 T10 (6.4): drop the snapshot after a ledger write of this process, so the next check reads fresh."""
+        self._at = None
+
     def capped(self, provider: str) -> bool:
         cap = self.caps.get(provider, 0.0)
         return cap > 0 and self.month_spent().get(provider, 0.0) >= cap

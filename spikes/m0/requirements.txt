@@ -3,4 +3,4 @@ pyyaml>=6
 jsonschema>=4.20
 pytest>=8
 numpy>=1.24
-cryptography>=42
+cryptography>=47   # PB-162 T1: the reference client crypto (HPKE, HKDF, HMAC, Ed25519), tests only
