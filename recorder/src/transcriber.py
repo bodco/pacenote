@@ -41,6 +41,7 @@ import numpy as np
 
 # Optional semantic layer (Ollama embeddings). Without it everything works on keywords as before.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import asr_choice as ASR
 import call_layout
 import rehearsal_memory
 import translate as TR
@@ -60,7 +61,7 @@ SR = 16000
 FRAME = 480  # 30 ms at 16 kHz
 
 DEFAULTS = {
-    "model": "mlx-community/whisper-large-v3-turbo",
+    "model": ASR.default_repo(),   # PB-263: the call's model is resolved in load_request (rules/asr.yaml)
     "me_label": "Я",
     "them_label": "Співрозмовник",
     "me_lang": "uk",            # language of the PM's own mic; "auto" = pick from langs
@@ -1324,6 +1325,55 @@ class TailInflight:
             self.seg, self.path = None, None
         if sp is not None and p is not None:
             sp.done(p)
+
+
+def merge_waiting(seg: "Segment", q, max_s: float, gap_s: float) -> "tuple[Segment, int]":
+    """PB-263: the waiting run of the same side right behind `seg` becomes one longer chunk (one Whisper call instead
+    of several: each call costs about one 30 s window whatever its length). Only phrases at most gap_s apart, up to
+    max_s of audio; the queue order is kept (the first other-side segment ends the run). -> (segment, how many more
+    were taken from the queue: the caller marks them done)."""
+    parts = [seg]
+    total = seg.duration
+    with q.mutex:
+        dq = q.queue
+        while dq:
+            nxt = dq[0]
+            if nxt.channel != seg.channel or nxt.t_start - parts[-1].t_end > gap_s or total + nxt.duration > max_s:
+                break
+            parts.append(dq.popleft())
+            total += nxt.duration
+    if len(parts) == 1:
+        return seg, 0
+    chunks = []
+    for i, p in enumerate(parts):
+        if i:
+            gap = max(0.0, min(0.5, p.t_start - parts[i - 1].t_end))     # a short real pause between the phrases
+            chunks.append(np.zeros(int(gap * SR), dtype=np.float32))
+        chunks.append(p.audio)
+    known = all(p.voiced_s >= 0 for p in parts)
+    rms = -1.0
+    if known and all(p.voiced_rms >= 0 for p in parts):
+        w = sum(p.voiced_s for p in parts) or 1.0
+        rms = float(np.sqrt(sum(p.voiced_rms ** 2 * p.voiced_s for p in parts) / w))
+    merged = Segment(seg.channel, parts[0].t_start, parts[-1].t_end, np.concatenate(chunks),
+                     voiced_s=sum(p.voiced_s for p in parts) if known else -1.0, voiced_rms=rms)
+    return merged, len(parts) - 1
+
+
+def next_segment(seg: "Segment", q, backlog: "ASR.Backlog | None") -> "tuple[Segment, int]":
+    """PB-263: what the worker decodes next: `seg` itself, or with longer chunks on, the merged waiting run. The
+    switch follows the queue here (rules/asr.yaml > backlog), never the model (owner rule W3)."""
+    if backlog is None:
+        return seg, 0
+    waiting = q.qsize()
+    ev = backlog.observe(waiting)
+    if ev == "on":
+        log(f"transcription behind ({waiting} segments waiting): longer chunks on")
+    elif ev == "off":
+        log("transcription caught up: longer chunks off")
+    if not backlog.on:
+        return seg, 0
+    return merge_waiting(seg, q, float(backlog.r["merge_max_s"]), float(backlog.r["merge_gap_s"]))
 
 
 def tail_other_live(state_dir: Path, me: int) -> bool:
@@ -5891,6 +5941,38 @@ def _local_url(u: str) -> bool:
         return False
 
 
+def record_call_speed(cfg: dict, meter: dict, root: Path | None = None) -> float | None:
+    """PB-263: a call with enough decoded speech (rules first_run > call_min_audio_s) stores its model's speed for this
+    power state in <app folder>/asr_model.json, so the next call picks from a measure of the live shape. -> speed_x."""
+    audio, dec = float(meter.get("audio_s") or 0), float(meter.get("decode_s") or 0)
+    if audio < float(ASR.RULES["first_run"]["call_min_audio_s"]) or dec <= 0 or cfg.get("asr_model_source") == "pinned":
+        return None
+    speed = audio / dec
+    try:
+        p = (root or ROOT) / ASR.STATE_NAME
+        ASR.save_state(p, ASR.record_measure(ASR.load_state(p), cfg["model"], speed, bool(cfg.get("on_battery")), "call"))
+        log(f"speech model speed this call: {speed:.1f}x real time over {audio:.0f} s of speech")
+    except Exception as e:  # noqa: BLE001
+        log(f"speech model speed not saved ({e!r})")
+    return speed
+
+
+def resolve_model(cfg: dict, requested: str | None = None) -> dict:
+    """PB-263 (rules/asr.yaml): the speech model of this call. A start request's model, or a config.json model other
+    than the default (the shipped config.json names the default), is used as it is; else the person's choice in
+    Settings > Components, else the measured pick for this power state, among the models on this Mac only (a call never
+    downloads one). Sets cfg model, asr_model_source, asr_model_wanted and on_battery."""
+    pinned = requested or (cfg.get("model") if cfg.get("model") != ASR.default_repo() else None)
+    batt = ASR.on_battery()
+    try:
+        r = ASR.resolve(pinned, ASR.load_state(ROOT / ASR.STATE_NAME), batt, ASR.installed)
+    except Exception as e:  # noqa: BLE001
+        log(f"speech model choice failed ({e!r}): the default")
+        r = {"model": pinned or ASR.default_repo(), "source": "pinned" if pinned else "default", "wanted": None}
+    cfg.update(model=r["model"], asr_model_source=r["source"], asr_model_wanted=r["wanted"], on_battery=batt)
+    return r
+
+
 def load_request(args) -> dict:
     cfg = dict(DEFAULTS)
     user_cfg = ROOT / "config.json"
@@ -5917,6 +5999,7 @@ def load_request(args) -> dict:
     if blocked:
         print(f"start request: ignored {sorted(blocked)} (set them in config.json)", file=sys.stderr)
     cfg.update({k: v for k, v in req.items() if v not in (None, "") and k not in blocked})
+    resolve_model(cfg, req.get("model"))
     if not _local_url(str(cfg.get("ollama_url") or "")):
         print("ollama_url is not on this Mac: the semantic layer stays off", file=sys.stderr)
         cfg["ollama_url"] = DEFAULTS["ollama_url"]
@@ -6262,6 +6345,12 @@ def main() -> int:
     if cfg.get("prompter", True) not in (False, "false", "0", 0):
         launch_prompter(title, tips_file, inbox_file)
     log(f"languages: me={cfg['me_lang']} allowed={'+'.join(cfg['langs'])} model={cfg['model']}")
+    # PB-263: why this model (pinned, person, measured, default), the power source, and a lighter one not on this Mac
+    log(f"speech model: {cfg['model']} ({cfg.get('asr_model_source')}, {'battery' if cfg.get('on_battery') else 'power'})"
+        + (f", wanted {cfg['asr_model_wanted']} (not used: not on this Mac or only recommended)"
+           if cfg.get("asr_model_wanted") else ""))
+    status.update(asr_model=cfg["model"], asr_model_source=cfg.get("asr_model_source"),
+                  asr_model_wanted=cfg.get("asr_model_wanted"), on_battery=bool(cfg.get("on_battery")))
     log("microphone: " + ("the Mac's built-in microphone" if cfg["mic_device"] == "builtin" else "system default input"))
 
     # PB-262: an earlier call's tail that still holds its speech model frees it first (it sees this status)
@@ -6461,6 +6550,8 @@ def main() -> int:
 
     asr_empty = collections.Counter()
 
+    asr_meter = {"audio_s": 0.0, "decode_s": 0.0}
+
     def process(seg: Segment) -> None:
         job = None
         if (seg.channel == "them" and spk["worker"] is not None
@@ -6470,6 +6561,9 @@ def main() -> int:
         t_asr0 = time.time()
         res = asr_segment(whisper, seg, cfg, lang_share, last_lang, pcell[0], pwords[0])
         t_asr1 = time.time()
+        if not backlog.on:                             # PB-263: this call's measured speed (seconds only, no text);
+            asr_meter["audio_s"] += seg.duration       # merged chunks would make the model look faster than it is
+            asr_meter["decode_s"] += t_asr1 - t_asr0
         if res is None:
             # PB-245: a segment that left no line is counted per channel (no text), so "the other side was heard but
             # nothing was written" shows in the log; the first one and every 10th are logged
@@ -6607,6 +6701,7 @@ def main() -> int:
             process(seg)
 
     inflight = TailInflight()       # PB-262: the segment in hand at End call is spooled too
+    backlog = ASR.Backlog(cfg)      # PB-263: longer chunks while segments wait
 
     def worker() -> None:
         while not flushed.is_set():
@@ -6614,6 +6709,9 @@ def main() -> int:
                 seg = segq.get(timeout=0.5)
             except queue.Empty:
                 continue
+            extra = 0
+            if not standby["on"]:
+                seg, extra = next_segment(seg, segq, backlog)
             inflight.take(seg)
             try:
                 handle(seg)
@@ -6621,7 +6719,8 @@ def main() -> int:
                 log(f"transcribe error: {e!r}")
             finally:
                 inflight.finish()
-                segq.task_done()
+                for _ in range(extra + 1):
+                    segq.task_done()
 
     wt = threading.Thread(target=worker, daemon=True)
     wt.start()
@@ -7059,7 +7158,8 @@ def main() -> int:
                           monologue_s=(round(talk["mono"]) if talk["last_ch"] == "me"
                                        and now() - talk["mono_end"] < 8 else 0),
                           asr_lag_s=(round(sorted(talk["lags"])[len(talk["lags"]) // 2], 1)
-                                     if talk["lags"] else None))
+                                     if talk["lags"] else None),
+                          asr_longer_chunks=backlog.on)                       # PB-263
             if spk["worker"] is not None:
                 w = spk["worker"]
                 status["speaker_embed"] = {"done": w.done_n, "dropped": w.dropped,
@@ -7068,9 +7168,10 @@ def main() -> int:
                 status.update(sem_live.status_fields())
             speaker_status()
             put_status()
-            if segq.qsize() > 6:
+            if segq.qsize() >= int(ASR.RULES["backlog"]["warn_at"]):      # PB-263: rules/asr.yaml > backlog
                 log(f"warning: {segq.qsize()} segments waiting, transcription is behind")
 
+    record_call_speed(cfg, asr_meter)            # PB-263: the next call's pick uses this call's measured speed
     log("stopping...")
     status["state"] = "stopping"
     put_status()

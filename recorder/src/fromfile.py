@@ -200,8 +200,7 @@ def run(args, T) -> int:
         pass
     langs = [l.strip() for l in (args.langs or "uk").replace("+", ",").split(",") if l.strip()]
     cfg["langs"] = langs
-    if args.model:
-        cfg["model"] = args.model
+    T.resolve_model(cfg, args.model or None)     # PB-263: the same model a call on this Mac would use
     cfg["slug"] = args.slug or ""
     people = [p.strip() for p in (args.people or "").split(",") if p.strip()]
     cfg["people"] = people
