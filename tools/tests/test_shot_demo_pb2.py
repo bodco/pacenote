@@ -52,7 +52,7 @@ REAL_CLOCK_ALLOWED = {
     "Deck.swift": (2, "a deck read and a file name, user actions"),
     "CalendarService.swift": (4, "EventKit fetch windows, lastSync, reminders; the shots use useDemo"),
     "Freshness.swift": (3, "freshness cache ages and the prepared_at stamp of a user refresh"),
-    "Prompter.swift": (2, "the wrap-up line of a real call end"),
+    "Prompter.swift": (4, "the wrap-up line and the tail-done line (PB-262) of a real call end"),
     "TeamTab.swift": (4, "request durations for analytics"),
     "CallPageEdit.swift": (5, "edit stamps and the date picker of a user edit"),
     "ConsoleTab.swift": (3, "handoff debounce"),
