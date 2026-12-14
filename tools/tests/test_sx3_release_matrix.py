@@ -160,33 +160,86 @@ def test_sx3_missing_that_cannot_be_imported_or_returns_junk_is_not_callable(tmp
 
 # ------------------------------------------------------------------------------------------------- staging
 
+ENV = {"PN_STAGING_URL": "https://staging.example.test", "PN_STAGING_TOKEN": "tok-secret-value",
+       "PN_STAGING_PROJECT_ID": "00000000-0000-0000-0000-000000001111", "PN_STAGING_QUOTA_TOKEN": "q-secret-value"}
+VARIANT_ROWS = {"M02", "M03", "M05", "M12"}            # the rows whose requests go through SX3Api
+LOCAL_ROWS = {"M01", "M04", "M07", "M10"}              # the app half sends no request
+OPEN_ROWS = {"M06", "M08", "M09", "M11", "M14"}        # no variant, with the concrete reason
+
+
+def test_the_rows_whose_tests_use_sx3api_have_staging_variants_that_exist():
+    rows = {r.id: r for r in APP_ROWS}
+    assert {i for i, r in rows.items() if r.staging_tests} == VARIANT_ROWS
+    for i in VARIANT_ROWS:
+        assert all("test_sx3_staging_pb241.py::test_staging_" in t for t in rows[i].staging_tests), i
+        # the same body is also proved on every default run, over loopback HTTP
+        assert any("test_sx3_staging_pb241.py::test_loopback_" in t for t in rows[i].tests), i
+    assert R.missing_tests() == {}                              # staging tests are checked for existence too
+
+
+def test_the_default_run_never_starts_a_staging_variant():
+    seen = []
+    R.run_rows(R.ROWS, runner=lambda ids: seen.extend(ids) or green(ids))
+    assert seen and not any("::test_staging_" in i for i in seen)
+
+
 def test_staging_without_its_environment_fails_by_variable_name_only():
-    res = R.staging_results(R.ROWS, {})
-    server_rows = [r.id for r in APP_ROWS if r.staging != R.LOCAL]
-    assert server_rows and all(res[i]["status"] == "MISSING" for i in server_rows)
-    assert all(n in res[server_rows[0]]["detail"] for n in R.STAGING_ENV)
+    ran = []
+    res = R.staging_results(R.ROWS, {}, runner=lambda ids: ran.extend(ids) or green(ids))
+    assert ran == []                                            # nothing is started that could only skip
+    for i in VARIANT_ROWS:
+        assert res[i]["status"] == "MISSING" and all(n in res[i]["detail"] for n in R.STAGING_ENV), i
+    env = {k: v for k, v in ENV.items() if k != R.QUOTA_ENV}
+    res = R.staging_results(R.ROWS, env, runner=green)
+    assert res["M12"]["status"] == "MISSING" and R.QUOTA_ENV in res["M12"]["detail"]
+    assert res["M02"]["status"] == "PASS"
 
 
-def test_every_app_row_has_a_staging_state_and_only_local_rows_are_exempt():
-    env = {"PN_STAGING_URL": "https://staging.example.test", "PN_STAGING_TOKEN": "tok-secret-value"}
-    res = R.staging_results(R.ROWS, env)
+def test_every_app_row_has_a_staging_state_and_every_open_row_a_concrete_reason():
+    ran = []
+    res = R.staging_results(R.ROWS, ENV, runner=lambda ids: ran.extend(ids) or green(ids))
     assert set(res) == {r.id for r in APP_ROWS}                 # no app row is left out of the staging run
-    local = {r.id for r in APP_ROWS if r.staging == R.LOCAL}
-    assert local == {"M01", "M04", "M07"}
-    for i, x in res.items():
-        assert x["status"] == ("LOCAL" if i in local else "MISSING"), i
+    assert {i for i, x in res.items() if x["status"] == "PASS"} == VARIANT_ROWS
+    assert {i for i, x in res.items() if x["status"] == "LOCAL"} == LOCAL_ROWS
+    assert {i for i, x in res.items() if x["status"] == "MISSING"} == OPEN_ROWS
+    assert sorted(ran) == sorted(t for r in APP_ROWS for t in r.staging_tests)
     assert "graph-T11b" in res["M14"]["detail"]
-    assert "no staging transport" in res["M02"]["detail"]
-    # green on every other count, a missing staging variant still keeps the run red
+    for i in OPEN_ROWS - {"M14"}:
+        assert "no adapter from that port to SX3Api" in res[i]["detail"] and "tests/test_sx3_" in res[i]["detail"], i
+    for r in APP_ROWS:
+        assert r.staging_tests or r.staging_note, r.id
+    # green on every other count, an open staging row still keeps the run red
     assert R.verdict({r.id: {"status": "PASS", "detail": ""} for r in R.ROWS}, True, [], res) == 1
-    assert R.verdict({r.id: {"status": "PASS", "detail": ""} for r in R.ROWS}, True, [], {"M01": res["M01"]}) == 0
+    ok = {i: x for i, x in res.items() if i not in OPEN_ROWS}
+    assert R.verdict({r.id: {"status": "PASS", "detail": ""} for r in R.ROWS}, True, [], ok) == 0
 
 
-def test_staging_flag_makes_the_run_not_green_while_a_variant_is_open(monkeypatch):
-    monkeypatch.setenv("PN_STAGING_URL", "https://staging.example.test")
-    monkeypatch.setenv("PN_STAGING_TOKEN", "tok-secret-value")
-    rc, out = run(["--staging"])
-    assert rc == 1 and "STAGING-MISS" in out
+def test_a_skipped_or_failed_staging_variant_is_not_a_pass():
+    victim = next(t for r in APP_ROWS if r.id == "M03" for t in r.staging_tests)
+    for outcome in ("skipped", "failed", None):
+        def runner(ids, o=outcome):
+            got = green(ids)
+            if o is None:
+                got.pop(victim)
+            else:
+                got[victim] = o
+            return got
+        res = R.staging_results(R.ROWS, ENV, runner=runner)
+        assert res["M03"]["status"] == "FAIL" and res["M02"]["status"] == "PASS", outcome
+
+
+def test_the_old_no_staging_transport_claim_is_gone():
+    text = Path(R.__file__).read_text(encoding="utf-8") + DOC.read_text(encoding="utf-8")
+    assert "no staging transport" not in text and "UrllibTransport" in text
+
+
+def test_staging_flag_runs_the_variants_and_stays_red_while_a_row_is_open(monkeypatch):
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+    asked = []
+    rc, out = run(["--staging"], runner=lambda ids: asked.extend(ids) or green(ids))
+    assert rc == 1 and "STAGING-MISS" in out and "STAGING-PASS" in out
+    assert any("::test_staging_m02_" in i for i in asked)
     rc2, out2 = run([])
     assert rc2 == 0 and "STAGING" not in out2                  # without the flag nothing about staging is asked
 
@@ -195,6 +248,8 @@ def test_no_address_or_credential_value_is_ever_printed(monkeypatch):
     url, tok = "https://staging-host.example.test/v1", "tok-9f8e7d6c5b4a-never-print"
     monkeypatch.setenv("PN_STAGING_URL", url)
     monkeypatch.setenv("PN_STAGING_TOKEN", tok)
+    monkeypatch.setenv("PN_STAGING_PROJECT_ID", "proj-never-print")
+    monkeypatch.setenv("PN_STAGING_QUOTA_TOKEN", "quota-never-print")
     for argv in (["--staging"], [], ["--list"], ["--markdown"]):
         _, out = run(argv)
         assert url not in out and tok not in out and "staging-host" not in out and "never-print" not in out

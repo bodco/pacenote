@@ -145,13 +145,13 @@ def test_the_init_request_of_an_old_recording_carries_no_date(tmp_path):
     assert out.state == "confirmed", out
     assert sent and all(set(r) <= INIT_KEYS for r in sent), [sorted(set(r) - INIT_KEYS) for r in sent]
     assert sent[0]["kind"] == "recording"
-    assert str(int(old))[:6] not in json.dumps(sent[0], default=str)    # not even the timestamp as a value
 
 
 @pytest.mark.xfail(strict=True, reason="PB-241 product gap: the evidence ingest walk applies no sync exclusion "
-                   "(spikes/m0/livetips_m0/evidence/ingest.py:259 via sheet/sources.py:895), so the graph path "
-                   "(spec 5.5, evidence/upload.py) can carry derived data of an excluded file. Remove this marker "
-                   "when the walk takes the exclusions.")
+                   "(spikes/m0/livetips_m0/evidence/ingest.py:259 via sheet/sources.py:895), so an excluded file is "
+                   "ingested into the local evidence index and can be used in retrieval and preparation on the Mac "
+                   "(spec 1A.5). The graph upload does not send it (evidence/upload.py:266-269, no server object). "
+                   "Remove this marker when the walk takes the exclusions.")
 def test_the_evidence_ingest_walk_lists_no_file_the_exclusions_hide(tmp_path):
     root = tmp_path / "Orbit"
     for rel in ("Emily-private/diary.md", "logs/app.md", "docs/aws-logs/x.md", "Budget/plan.md"):

@@ -11,8 +11,12 @@ Exit 0 only when every app row passes (and, with --staging, every staging varian
 Server rows (proved by the PB-241-SRV pipeline) and owner rows (PB-26 section 10 on production, the dry run on a copy
 of the owner's folders, the owner's first run) are listed, never run here and never counted as green.
 
-Staging: PN_STAGING_URL (address) and PN_STAGING_TOKEN (credential) are read from the environment only; their values are
-never printed, logged or put in a result. Only the variable names appear in a message.
+Staging: PN_STAGING_URL (address), PN_STAGING_TOKEN (credential) and PN_STAGING_PROJECT_ID (a project of the staging
+account) are read from the environment only, plus PN_STAGING_QUOTA_TOKEN (an account over its quota) for M12; their
+values are never printed, logged or put in a result. Only the variable names appear in a message. The staging variants
+are `spikes/m0/tests/test_sx3_staging_pb241.py::test_staging_*` (the real `SX3Api` over `UrllibTransport`); the same
+bodies run on every default run against the contract fake over loopback HTTP. A row with no staging variant carries the
+concrete reason and stays open (MISSING) under --staging, unless its app half is local only.
 
 `sx3.missing()` is the server's release check (breakdown server-T1). The tool finds it by `import pacenote_server.sx3`,
 or from `$PN_SERVER_SRC` (the `src` folder of a checkout of the server branch that holds it). When it cannot be called
@@ -38,13 +42,19 @@ ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "spikes" / "m0"                       # pytest runs here (its conftest and rootdir)
 TESTS = "spikes/m0/tests/"
 
-STAGING_ENV = ("PN_STAGING_URL", "PN_STAGING_TOKEN")  # names only, never values
+STAGING_ENV = ("PN_STAGING_URL", "PN_STAGING_TOKEN", "PN_STAGING_PROJECT_ID")  # names only, never values
+QUOTA_ENV = "PN_STAGING_QUOTA_TOKEN"
 SERVER_SRC_ENV = "PN_SERVER_SRC"
 
 APP, SERVER, OWNER = "app", "server", "owner"
-LOCAL = "local"                # a row that never talks to a server: no staging variant is needed
-NO_STAGING_TRANSPORT = ("no staging variant of this row exists: the app engine has no staging transport yet, "
-                        "so the proof here is the fake server only")
+LOCAL = "local"                # the app half of the row sends no request: no staging variant is needed
+# Why M06, M08, M09 and M11 have no staging variant: their modules take ports, not SX3Api, and nothing in the engine
+# connects the two (only sx3/export.py builds a Transfer). Their requests are the upload and download of M02/M03.
+NO_ADAPTER = ("no staging variant: {} takes {} (faked in {}), and the engine has no adapter from that port to SX3Api "
+              "(only sx3/export.py builds a Transfer), so staging would test host wiring that is not in this repo yet; "
+              "the upload and download requests behind it are proved on staging by M02 and M03")
+STAGING_FILE = "test_sx3_staging_pb241.py"
+LOOPBACK = "test_loopback_every_staging_variant_passes_over_real_http"
 
 
 class Row(NamedTuple):
@@ -55,8 +65,11 @@ class Row(NamedTuple):
     tests: Tuple[str, ...]         # app rows: path::name relative to the repo root
     where: str                     # fake server | staging | PB-241-SRV | owner
     status: str                    # static note for the doc: covered | new in PB-241 | server | owner | staging open
-    staging: Optional[str] = None  # None: the proof on staging is the server pipeline; else what is missing/needed
+    staging: Optional[str] = None  # LOCAL, or None: then staging_tests run, or staging_note says why there are none
     server: str = ""               # app rows that also have a server half: what PB-241-SRV proves
+    staging_tests: Tuple[str, ...] = ()   # the staging variants (skipped without the environment)
+    staging_note: str = ""         # LOCAL rows: why no request is involved; open rows: the concrete reason
+    staging_env: Tuple[str, ...] = ()     # names a variant needs beyond STAGING_ENV
 
 
 def t(file: str, *names: str) -> Tuple[str, ...]:
@@ -69,26 +82,32 @@ ROWS: Tuple[Row, ...] = (
           "test_pinned_bytes_are_the_same_on_every_machine")
         + t("test_sx3_classify.py", "test_every_sidecar_suffix_the_code_writes_has_a_class",
             "test_a_new_sidecar_suffix_without_a_class_fails"),
-        "local only", "covered", staging=LOCAL),
+        "local only", "covered", staging=LOCAL, staging_note="archive and suffix checks run on the Mac only"),
     Row("M02", "8.2, 8.3, 8.5", "Kill at every step of the upload, then resume", APP,
         t("test_sx3_migrate.py", "test_kill_at_every_step_then_resume_completes")
         + t("test_sx3_multipart_pb235.py", "test_kill_at_every_step_then_resume_completes_with_an_identical_object",
-            "test_a_kill_in_every_run_still_converges"),
-        "fake server", "covered"),
+            "test_a_kill_in_every_run_still_converges")
+        + t(STAGING_FILE, LOOPBACK, "test_loopback_single_put_kill_after_the_confirm_answer_still_converges"),
+        "fake server; staging", "RED: product gap (single-PUT resume)",
+        staging_tests=t(STAGING_FILE, "test_staging_m02_kill_at_every_request_then_resume")),
     Row("M03", "3.1, 8.3, 8.5", "Injected checksum mismatch", APP,
         t("test_sx3_localdelete.py", "test_an_injected_checksum_mismatch_blocks_in_both_forms")
         + t("test_sx3_transfer_pb235.py", "test_confirm_mismatch_keeps_pending_then_retries_as_a_new_revision",
-            "test_third_mismatch_flags_the_file_keeps_it_and_tells_the_host"),
-        "fake server", "covered"),
+            "test_third_mismatch_flags_the_file_keeps_it_and_tells_the_host")
+        + t(STAGING_FILE, LOOPBACK, "test_loopback_the_mismatch_variant_really_reached_the_server_as_a_mismatch"),
+        "fake server; staging", "covered",
+        staging_tests=t(STAGING_FILE, "test_staging_m03_injected_checksum_mismatch")),
     Row("M04", "4.2, 8.3, 8.5", "The wipe never touches a pending file", APP,
         t("test_sx3_workspace.py", "test_no_operation_sequence_removes_a_pending_file",
           "test_app_start_wipe_keeps_files_of_needed_calls_and_pending", "test_wipe_call_needs_every_file_confirmed"),
-        "local only", "covered", staging=LOCAL),
+        "local only", "covered", staging=LOCAL, staging_note="the wipe reads the local manifest only"),
     Row("M05", "6 item 7, 8.5", "A migrated recording older than the retention", APP,
         t("test_sx3_release_matrix_pb241.py",
           "test_a_migrated_recording_older_than_the_retention_is_sent_like_any_other",
-          "test_the_init_request_of_an_old_recording_carries_no_date"),
-        "fake server", "new in PB-241",
+          "test_the_init_request_of_an_old_recording_carries_no_date")
+        + t(STAGING_FILE, LOOPBACK),
+        "fake server; staging", "new in PB-241",
+        staging_tests=t(STAGING_FILE, "test_staging_m05_old_recording_is_sent_like_any_other"),
         server="The retention clock of a migrated recording starts at the migration date (`retention_started_at`) and "
                "the 14-day notice follows: PB-241-SRV."),
     Row("M06", "4.6, 8.3, 8.5", "A cloud-synced folder is never deleted from", APP,
@@ -97,22 +116,28 @@ ROWS: Tuple[Row, ...] = (
           "test_a_project_folder_reached_through_a_link_into_a_cloud_folder_is_synced")
         + t("test_sx3_switch.py", "test_m3_to_m2_never_removes_in_a_cloud_synced_folder_but_still_flips",
             "test_m3_to_m2_unknown_cloud_answer_counts_as_synced"),
-        "fake server", "covered"),
+        "fake server", "covered; staging open",
+        staging_note=NO_ADAPTER.format("sx3/localdelete.py with sx3/migrate.py, and sx3/switch.py",
+                                       "the Migration `uploader` port and the Switcher `server` port",
+                                       "tests/test_sx3_migrate.py FakeServer, tests/test_sx3_switch.py Store")),
     Row("M07", "2.3, 8.5", "Origin classifier on a fixture folder (own files stay on the Mac)", APP,
         t("test_sx3_classify.py", "test_origin_fixture_known_layout_is_pacenote_everything_else_is_own",
           "test_a_file_the_person_put_into_live_sources_is_own",
           "test_files_of_the_person_in_the_three_pacenote_folders_are_own")
         + t("test_sx3_localdelete.py", "test_an_own_file_is_never_deleted_wherever_it_sits"),
-        "local only", "covered", staging=LOCAL),
+        "local only", "covered", staging=LOCAL, staging_note="the origin classifier reads the folder only"),
     Row("M08", "1A.3, 8.5", "Own files byte-identical after each of the six switches", APP,
         t("test_sx3_switch.py", "test_own_files_are_byte_identical_across_all_six_switches",
           "test_a_local_speakers_file_with_its_vectors_is_never_overwritten_by_any_switch"),
-        "fake server", "covered"),
+        "fake server", "covered; staging open",
+        staging_note=NO_ADAPTER.format("sx3/switch.py (Switcher)", "a `server` port and download and unpack callables",
+                                       "tests/test_sx3_switch.py Store")),
     Row("M09", "1A.4, 8.5", "M3 copy file changed, deleted, renamed by another process", APP,
         t("test_sx3_mirror.py", "test_row_edited_copy_file_is_restored_and_the_edit_saved_aside",
           "test_deleted_file_is_restored_read_only", "test_renamed_file_comes_back_and_the_renamed_one_stays_as_own",
           "test_kill_at_every_step_loses_no_edit_and_a_rerun_finishes"),
-        "fake server", "covered"),
+        "fake server", "covered; staging open",
+        staging_note=NO_ADAPTER.format("sx3/mirror.py (Mirror)", "a `server` port", "tests/test_sx3_mirror.py Store")),
     Row("M10", "1A.5, 8.5", "Default and custom exclusion never reach the bucket, the index or a search", APP,
         t("test_sx3_release_matrix_pb241.py", "test_the_default_and_a_custom_exclusion_never_reach_the_bucket",
           "test_without_the_custom_pattern_the_same_file_does_go",
@@ -120,18 +145,24 @@ ROWS: Tuple[Row, ...] = (
           "test_the_evidence_ingest_walk_lists_no_file_the_exclusions_hide")
         + t("test_sx3_inventory.py", "test_dry_run_counts_and_sizes_per_rule")
         + t("test_sx3_exclusions.py", "test_defaults_are_ordinary_editable_patterns"),
-        "fake server", "RED: product gap (graph path)",
+        "fake server", "RED: product gap (local index)", staging=LOCAL,
+        staging_note="the exclusion is applied on the Mac by inventory.build_inventory before the uploader is called, "
+                     "so no request carries an excluded file; index and search on staging are PB-241-SRV",
         server="The full-text index is built from verified objects, so an excluded path is absent from index and "
                "search when it is absent from the bucket: PB-241-SRV."),
     Row("M11", "1A.3, 8.5", "Every switch killed at every step (back to M1, M3 to M1, M2 to M3, M3 to M2)", APP,
         t("test_sx3_switch.py", "test_kill_at_every_step_of_the_way_back_to_m1", "test_kill_at_every_step_of_m3_to_m1",
           "test_kill_at_every_step_of_m2_to_m3", "test_kill_at_every_step_of_m3_to_m2"),
-        "fake server", "covered"),
+        "fake server", "covered; staging open",
+        staging_note=NO_ADAPTER.format("sx3/switch.py (Switcher)", "a `server` port and download and unpack callables",
+                                       "tests/test_sx3_switch.py Store")),
     Row("M12", "4.3, 8.5", "Quota block", APP,
         t("test_sx3_transfer_pb235.py", "test_quota_402_keeps_the_file_pending")
         + t("test_sx3_multipart_pb235.py", "test_quota_at_init_leaves_no_journal")
-        + t("test_sx3_migrate.py", "test_an_account_wide_refusal_stops_the_run"),
-        "fake server", "covered",
+        + t("test_sx3_migrate.py", "test_an_account_wide_refusal_stops_the_run")
+        + t(STAGING_FILE, LOOPBACK, "test_loopback_the_quota_variant_fails_on_an_account_with_room"),
+        "fake server; staging", "covered",
+        staging_tests=t(STAGING_FILE, "test_staging_m12_quota_block_keeps_the_file_pending"), staging_env=(QUOTA_ENV,),
         server="The 402 answer and the quota counters of the server: PB-241-SRV."),
     Row("M13", "8.1, 8.5", "Restore drill (Postgres and a sample of objects, checksums compared)", SERVER, (),
         "PB-241-SRV", "server"),
@@ -139,8 +170,8 @@ ROWS: Tuple[Row, ...] = (
         t("test_g0_sx3_pb232.py", "test_no_column_regresses_against_sqlite", "test_the_four_variants_share_one_gold_hash",
           "test_every_team_row_passes_on_server_slice_and_retrieval", "test_a_fake_server_is_never_release_ready"),
         "fake server", "covered; staging open",
-        staging="graph-T11b: the staging transport and the staging-only checks are not built "
-                "(spikes/m0/bench/g0/g0_sx3.py, `release_ready` stays false on the fake)"),
+        staging_note="no staging variant: graph-T11b, the G0 staging-only checks are not built "
+                     "(spikes/m0/bench/g0/g0_sx3.py, `release_ready` stays false on the fake)"),
     Row("M15", "8.5", "Owner: PB-26 section 10 checklist signed off on production", OWNER, (), "owner", "owner"),
     Row("M16", "8.5", "Owner: dry run on a copy of the owner's folders (only with the owner's OK)", OWNER, (),
         "owner", "owner"),
@@ -188,7 +219,7 @@ def missing_tests(rows: Sequence[Row] = ROWS, root: Path = ROOT) -> Dict[str, Li
         if r.kind != APP:
             continue
         gone = [] if r.tests else ["(no test listed)"]
-        for tid in r.tests:
+        for tid in r.tests + r.staging_tests:
             path, _, name = tid.partition("::")
             if path not in cache:
                 cache[path] = _defined_names(root / path) if (root / path).is_file() else None
@@ -309,21 +340,35 @@ def sx3_missing(env: Optional[dict] = None, python: str = sys.executable, timeou
 # ------------------------------------------------------------------------------------------------------ staging
 
 
-def staging_results(rows: Sequence[Row] = ROWS, env: Optional[dict] = None) -> Dict[str, dict]:
-    """The staging variants of every app row. A row that talks to a server has one; today none exists, so each is
-    MISSING (with the reason). A local-only row is LOCAL and never blocks. The environment is checked by name only."""
+def staging_results(rows: Sequence[Row] = ROWS, env: Optional[dict] = None,
+                    runner: Optional[Runner] = None) -> Dict[str, dict]:
+    """The staging variants of every app row: PASS only when each staging test passed. A local-only row is LOCAL and
+    never blocks; a row with no variant is MISSING with its reason. The environment is checked by name only, and a
+    variant is not started while a name it needs is absent (it could only skip)."""
     env = os.environ if env is None else env
-    absent = [n for n in STAGING_ENV if not env.get(n)]
     out: Dict[str, dict] = {}
+    todo: List[Row] = []
     for r in rows:
         if r.kind != APP:
             continue
+        absent = [n for n in STAGING_ENV + r.staging_env if not env.get(n)]
         if r.staging == LOCAL:
-            out[r.id] = {"status": "LOCAL", "detail": "local only, no server involved"}
+            out[r.id] = {"status": "LOCAL", "detail": "local only: " + (r.staging_note or "no request involved")}
+        elif not r.staging_tests:
+            out[r.id] = {"status": "MISSING", "detail": r.staging_note or "no staging variant and no reason given"}
         elif absent:
             out[r.id] = {"status": "MISSING", "detail": "environment not set: " + ", ".join(absent)}
         else:
-            out[r.id] = {"status": "MISSING", "detail": r.staging or NO_STAGING_TRANSPORT}
+            todo.append(r)
+    if todo:
+        got = (runner or pytest_runner)(sorted({tid for r in todo for tid in r.staging_tests}))
+        for r in todo:
+            bad = [tid for tid in r.staging_tests if got.get(tid) != "passed"]
+            if bad:
+                why = ["{} ({})".format(tid.split("::")[-1], got.get(tid, "not run")) for tid in bad]
+                out[r.id] = {"status": "FAIL", "detail": "; ".join(why)}
+            else:
+                out[r.id] = {"status": "PASS", "detail": "{} staging test(s)".format(len(r.staging_tests))}
     return out
 
 
@@ -352,8 +397,12 @@ def markdown(rows: Sequence[Row] = ROWS) -> str:
         extra = ""
         if r.server:
             extra += " Server half: " + r.server
-        if r.staging and r.staging != LOCAL:
-            extra += " Staging: " + r.staging
+        if r.staging_tests:
+            extra += " Staging: " + ", ".join("`{}`".format(x.split("::")[-1]) for x in r.staging_tests)
+            if r.staging_env:
+                extra += " (also needs {})".format(", ".join(r.staging_env))
+        elif r.staging != LOCAL and r.staging_note:
+            extra += " Staging: " + r.staging_note
         head.append("| {} | {} | {} | {} | {} | {} | {}{} |".format(r.id, r.spec, r.item, r.kind, tests, r.where,
                                                                    r.status, extra))
     return "\n".join(head)
@@ -389,7 +438,7 @@ def main(argv: Optional[Sequence[str]] = None, runner: Optional[Runner] = None,
                 print("    " + tid, file=out)
         return 0
     res = run_rows(ROWS, runner)
-    stg = staging_results(ROWS) if a.staging else None
+    stg = staging_results(ROWS, runner=runner) if a.staging else None
     ok, miss, note = (missing_fn or sx3_missing)()
     print(table(ROWS, res, stg), file=out)
     if not ok:
