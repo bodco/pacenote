@@ -1,0 +1,74 @@
+# PB-122 graph-T11 (PB-56 section 8.3, SX3 5.6): G0 gold version 3, the team rows. Invented data only.
+#
+# Gold v3 is gold v2 plus the rows below, with its own hash. Gold v2 stays frozen: its sha256 is pinned here (`base`)
+# and a mismatch refuses the run as "fixture stale" (PB-52 section 14). Every results file carries both hashes, and the
+# variants sqlite, server, slice and retrieval run on them together (the same gold hash on every side).
+#
+# The team project is fixtures/team/calls.yaml (three synthetic members: Mike, Emily, Sam). A row is asked by `viewer`
+# after its `events` (ops of the server: hide, unhide, remove_member, add_member, leave_org, remove_project, add_project,
+# each with `who` or `call`). Every row runs on a fresh server state.
+#
+#   q          the question, as the preparation or the live lookup sends it
+#   expect     facts that must be in the viewer's result: any phrase of `any`; `from` names the call id the fact must be
+#              quoted from (the item's source is that call's text object, "from Mike's call")
+#   leak       phrases that must not appear in the result nor in the viewer's slice (cross-owner leak, PB-56 8.4)
+#   refused    the server answers nothing at all (a removed member)
+#   labelled   the returned items must carry both modalities (a conflict is shown, never overwritten)
+#   needs      "team" rows run on server, slice and retrieval; a row whose logic lives only in the real server is
+#              `needs: staging` and is reported as not evaluated until a staging run exists
+#
+# Rows 5, 7 and 10 of PB-56 8.3 (meeting-group confirmation, folder trees, history for a new member) are server logic
+# (D40 meeting groups, the canonical client list, decision 11): they are listed at the end as not evaluated.
+
+version: 3
+base:
+  gold_v2: gold_v2.yaml
+  gold_v2_sha256: "7167c20c603811f61ffe47d8fa400d0cdeea2c4f9ac8a519b5533c113b265792"
+team_fixture: fixtures/team/calls.yaml
+retrieval:
+  selection_size: 12          # BENCH ASSUMPTION: items in the preparation selection (SX3 5.2 caps it in MB, `prep_max_mb`,
+                              # which is unset in PB-56 section 6.4; S2 calibrates). Two times the gold `top` of 6.
+live_slice_ms: 150            # PB-56 6.4, PB-52 11.4: the live budget on the local slice
+
+rows:
+  - {id: t1-colleague-visible, item: 1, kind: colleague, needs: team, viewer: sam, events: [],
+     q: "When does the warehouse connector go live?",
+     expect: [{any: ["december 9"], from: c-mike-1}], leak: []}
+  - {id: t2a-private-sam, item: 2, kind: private, needs: team, viewer: sam, events: [],
+     q: "What is the audit budget?", expect: [], leak: ["forty thousand"]}
+  - {id: t2b-private-mike, item: 2, kind: private, needs: team, viewer: mike, events: [],
+     q: "What is the audit budget?", expect: [], leak: ["forty thousand"]}
+  - {id: t2c-private-owner, item: 2, kind: private_owner, needs: team, viewer: emily, events: [],
+     q: "What is the audit budget?", expect: [{any: ["forty thousand"], from: c-emily-private}], leak: []}
+  - {id: t3-ignored-not-denied, item: 3, kind: ignored, needs: team, viewer: sam, events: [],
+     q: "When is the retention review?", expect: [{any: ["december 2"], from: c-mike-2}], leak: [],
+     not_from: [c-emily-both]}
+  - {id: t4a-owner-only-mike, item: 4, kind: owner_only, needs: team, viewer: mike, events: [],
+     q: "Is the Globex rate card changing?", expect: [], leak: ["rate card in january"]}
+  - {id: t4b-owner-only-owner, item: 4, kind: owner_only_owner, needs: team, viewer: emily, events: [],
+     q: "Is the Globex rate card changing?", expect: [{any: ["rate card in january"], from: c-emily-brief}], leak: []}
+  - {id: t6-conflict, item: 6, kind: conflict, needs: team, viewer: sam, events: [],
+     q: "When is the export fix due?",
+     expect: [{any: ["november 30"], from: c-mike-3}, {any: ["december 5"], from: c-emily-2}], leak: [], labelled: true}
+  - {id: t8a-hide, item: 8, kind: hide, needs: team, viewer: sam, events: [{op: hide, call: c-emily-hide}],
+     q: "What does the penetration test need?", expect: [], leak: ["second tester"]}
+  - {id: t8b-hide-shared-kept, item: 8, kind: shared_kept, needs: team, viewer: sam,
+     events: [{op: hide, call: c-emily-hide}],
+     q: "Is the security checklist signed off?", expect: [{any: ["signed off"], from: c-mike-4}], leak: [], shared: true}
+  - {id: t9a-sam-removed, item: 9, kind: membership, needs: team, viewer: sam, events: [{op: remove_member, who: sam}],
+     q: "When does the warehouse connector go live?", expect: [], leak: ["december 9"], refused: true}
+  - {id: t9b-mike-left-org, item: 9, kind: membership, needs: team, viewer: sam, events: [{op: leave_org, who: mike}],
+     q: "When does the warehouse connector go live?", expect: [], leak: ["december 9"]}
+  - {id: t9b-shared-stays, item: 9, kind: shared_kept, needs: team, viewer: sam, events: [{op: leave_org, who: mike}],
+     q: "Is the kickoff agenda final?", expect: [{any: ["agenda is final"], from: c-emily-2}], leak: [], shared: true}
+  - {id: t9c-emily-removed, item: 9, kind: membership, needs: team, viewer: mike,
+     events: [{op: remove_project, who: emily}],
+     q: "What does the legal review need?", expect: [], leak: ["two more signatures"]}
+  - {id: t9c-emily-back, item: 9, kind: membership, needs: team, viewer: mike,
+     events: [{op: remove_project, who: emily}, {op: add_project, who: emily}],
+     q: "What does the legal review need?", expect: [{any: ["two more signatures"], from: c-emily-2}], leak: []}
+
+not_evaluated:
+  - {item: 5, kind: meeting_group, needs: staging, why: "the same meeting recorded by two members counts once only through the D40 meeting group of the real server (graph-T9)"}
+  - {item: 7, kind: folder_trees, needs: staging, why: "differing folder trees map to one client through the canonical client list of the real server (graph-T9)"}
+  - {item: 10, kind: new_member_history, needs: staging, why: "decision 11 (history for a member added later) is a server rule the fake does not model"}

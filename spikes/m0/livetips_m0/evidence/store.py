@@ -407,6 +407,10 @@ class Store:
     def one(self, sql: str, args: Iterable = ()):
         return self.conn.execute(sql, tuple(args)).fetchone()
 
+    def apply_extraction(self, revision_id: int, items: dict, **kw) -> dict:
+        """The interface entry point of the write path (iface.EvidenceStore); the module function below does the work."""
+        return apply_extraction(self, revision_id, items, **kw)
+
 
 # ---------------------------------------------------------------- the write path for validated items (S3 calls it)
 
@@ -443,6 +447,11 @@ def _find_quote(text: str, quote: str):
     start = back[k]
     end = back[k + len(q) - 1] + 1
     return start, end
+
+
+# Public names of the two pure helpers (PB-56 8.1, iface.fold / iface.find_quote); the underscore names stay.
+fold = _fold
+find_quote = _find_quote
 
 
 def known(conn, eid) -> Optional[str]:

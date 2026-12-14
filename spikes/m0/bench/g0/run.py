@@ -44,6 +44,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unicodedata
 import urllib.request
 from functools import partial
@@ -55,6 +56,8 @@ HERE = Path(__file__).resolve().parent
 M0 = HERE.parents[1]
 if str(M0) not in sys.path:
     sys.path.insert(0, str(M0))
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))       # g0_sx3.py, the store axis (PB-122 graph-T11)
 
 import yaml  # noqa: E402
 
@@ -87,7 +90,7 @@ GOLD2 = HERE / "gold_v2.yaml"
 OVERLAY = FIX / "v2"                    # gold v2 files over the northpoint copy, the register additions, the Tracker
 REVISIONS = FIX / "revisions"           # the revision states of section 14.1 and revisions.yaml
 EXTRACT = FIX / "extract"               # C's extraction fixture, <seg_hash>.json (recorded in S3)
-V2_DIRS = ("v2", "revisions", "extract", "topics", "prep")   # outside fixture_sha, so the v1 columns keep their hash
+V2_DIRS = ("v2", "revisions", "extract", "topics", "prep", "team")   # outside fixture_sha, so the v1 columns keep their hash
 READY = {"S2"}          # the sub-tasks whose code C has: S3 adds "S3" with the extraction, S4 adds "S4" with topics
 MANIFEST = EXTRACT / "manifest.json"    # the recorded extraction fixture: gold sha256, route, model, calibration
 TOPICS = FIX / "topics"                 # S4: C's topic summaries, <sha256 of the request text>.json (--record-topics)
@@ -3392,7 +3395,23 @@ def main(argv=None) -> int:
                     help="PB-150: build the prep project with bge-m3 vectors and select with the query vector on")
     ap.add_argument("--rerank", choices=("on", "off"),
                     help="PB-150: the prep selection's rerank (default: prep.rerank of rules/evidence.yaml)")
+    ap.add_argument("--store", choices=("all", "sqlite", "server", "slice", "retrieval"),
+                    help="PB-122 graph-T11 (SX3 5.6): the store axis, gold v2 and gold v3 on sqlite, server, slice and "
+                         "retrieval (server is an in-process fake until a staging server exists); see g0_sx3.py")
+    ap.add_argument("--require-sx3-gate", action="store_true",
+                    help="with --store: exit 3 unless the SX3 gate is release-ready (a fake server or an unmeasured check is not a pass)")
     a = ap.parse_args(argv)
+    if a.store:
+        import g0_sx3 as SX3
+        # this module as the store axis needs it (a module loaded by path is not in sys.modules)
+        me = sys.modules.get(__name__) or types.SimpleNamespace(**globals())
+        res = SX3.run_stores(me, SX3.STORES if a.store == "all" else ("sqlite", a.store))
+        if a.tag:
+            res["label"] = re.sub(r"[^\w.-]", "", a.tag)
+        print(SX3.table(res))
+        if not a.no_save:
+            print("\nwrote", SX3.save(res, RESULTS, a.tag).relative_to(HERE))
+        return SX3.exit_code(res, a.require_sx3_gate)
     if a.code_sha:
         print(code_sha())
         return 0

@@ -25,6 +25,7 @@ from typing import Dict, Iterable, List, Optional
 from .. import client_scope as CS
 from .. import identity as ID
 from . import ingest as IG
+from . import iface as IF
 from . import store as S
 
 WORD = re.compile(r"[^\W_]+", re.U)
@@ -52,7 +53,7 @@ def _scope_parts(scope: Optional[dict]):
     return scope["client"], list(scope["others"]), own, oth
 
 
-def stale_labels(store: S.Store, scope: Optional[dict]) -> List[str]:
+def stale_labels(store: IF.EvidenceStore, scope: Optional[dict]) -> List[str]:
     sp = _scope_parts(scope)
     if not sp:
         return []
@@ -60,7 +61,7 @@ def stale_labels(store: S.Store, scope: Optional[dict]) -> List[str]:
     return sorted({sp[0], *sp[1]} - uni)
 
 
-def prepare(store: S.Store, scope: Optional[dict], as_of: Optional[str], exclude: Iterable = (), stale: bool = False,
+def prepare(store: IF.EvidenceStore, scope: Optional[dict], as_of: Optional[str], exclude: Iterable = (), stale: bool = False,
             window=None) -> None:
     """TEMP tables of this request: _snip(sid, src, cls, tok) with cls in denied/ignored/pass and tok = valid at as_of,
     _src(id, cls) for sources, _ent(id) for visible entities."""
@@ -230,7 +231,7 @@ def prepare(store: S.Store, scope: Optional[dict], as_of: Optional[str], exclude
 
 # ---------------------------------------------------------------- overrides and state under as_of
 
-def resolve_key(store: S.Store, key: str) -> List[str]:
+def resolve_key(store: IF.EvidenceStore, key: str) -> List[str]:
     """An entity key: its id, or an alias key such as notion:<page id> resolved through `alias` (never at write time)."""
     key = str(key or "")
     if store.one("SELECT 1 FROM entity WHERE id=?", (key,)):
@@ -238,7 +239,7 @@ def resolve_key(store: S.Store, key: str) -> List[str]:
     return [r[0] for r in store.q("SELECT entity_id FROM alias WHERE alias_norm=?", (S.norm_alias(key),))]
 
 
-def supersedes(store: S.Store, as_of: Optional[str]) -> List[dict]:
+def supersedes(store: IF.EvidenceStore, as_of: Optional[str]) -> List[dict]:
     """The PM's supersede overrides that apply at `as_of`: [{old, new, at}] (new may be "" when not resolved yet)."""
     out = []
     for o in store.q("SELECT * FROM pm_override WHERE field='supersede' ORDER BY at, id"):
@@ -251,7 +252,7 @@ def supersedes(store: S.Store, as_of: Optional[str]) -> List[dict]:
     return out
 
 
-def _task_item(store: S.Store, eid: str, fold: Dict[str, dict]) -> Optional[dict]:
+def _task_item(store: IF.EvidenceStore, eid: str, fold: Dict[str, dict]) -> Optional[dict]:
     """The item of a register task in a request's fold: by its id, else by one of its g1 ids (a mention joined to
     the task, seen on its own when the request may see only that mention's events)."""
     it = fold.get(eid)
@@ -261,7 +262,7 @@ def _task_item(store: S.Store, eid: str, fold: Dict[str, dict]) -> Optional[dict
     return it
 
 
-def entity_state(store: S.Store, eid: str, as_of: Optional[str], fold: Optional[Dict[str, dict]] = None) -> dict:
+def entity_state(store: IF.EvidenceStore, eid: str, as_of: Optional[str], fold: Optional[Dict[str, dict]] = None) -> dict:
     """Name and status of an entity at `as_of`, derived from dated rows (never the "now" caches under as_of). fold:
     the request's fold of the register events it may see (search and entity_card pass it); None folds every event
     (no request scope). A register task is named only from that fold, never from the stored name of the full fold."""
@@ -303,7 +304,7 @@ def entity_state(store: S.Store, eid: str, as_of: Optional[str], fold: Optional[
 
 # ---------------------------------------------------------------- rows from passing evidence only
 
-def _rows(store: S.Store, target: str, tid: int) -> List[dict]:
+def _rows(store: IF.EvidenceStore, target: str, tid: int) -> List[dict]:
     return [dict(r) for r in store.q(
         "SELECT ev.quote, ev.q_start, ev.q_end, ev.said_by, sn.id AS snippet_id, sn.said_at, sn.locator, s.uri, s.title,"
         " s.origin, s.id AS source_id FROM evidence ev JOIN _snip x ON x.sid=ev.snippet_id AND x.cls='pass' AND x.tok=1"
@@ -311,7 +312,7 @@ def _rows(store: S.Store, target: str, tid: int) -> List[dict]:
         " WHERE ev.target=? AND ev.target_id=? ORDER BY sn.said_at, sn.id", (target, tid))]
 
 
-def _fact(store: S.Store, kind: str, row, ents: Dict[str, dict], ids: bool = False) -> dict:
+def _fact(store: IF.EvidenceStore, kind: str, row, ents: Dict[str, dict], ids: bool = False) -> dict:
     rows = _rows(store, kind, row["id"])
     first = rows[0] if rows else {}
     out = {"kind": kind, "id": row["id"], "modality": row["modality"], "status": row["status"], "origin": row["origin"],
@@ -342,7 +343,7 @@ class Prepared(dict):
     answered like the live reader (coverage loss, never a leak)."""
 
 
-def prepared(store: S.Store, scope: Optional[dict], as_of=None, exclude=(), window=None, topics: bool = False) -> Prepared:
+def prepared(store: IF.EvidenceStore, scope: Optional[dict], as_of=None, exclude=(), window=None, topics: bool = False) -> Prepared:
     as_of = S.utc(as_of) if as_of else None
     stale = bool(stale_labels(store, scope))
     prepare(store, scope, as_of, exclude, stale=stale, window=window)
@@ -360,7 +361,7 @@ def fts_query(query: str) -> str:
     return " OR ".join('"{}"*'.format(w.replace('"', "")) for w in dict.fromkeys(words))
 
 
-def _relabel_if_stale(store: S.Store, scope: Optional[dict], mode: str) -> tuple:
+def _relabel_if_stale(store: IF.EvidenceStore, scope: Optional[dict], mode: str) -> tuple:
     stale = stale_labels(store, scope)
     if not stale:
         return False, {}
@@ -379,7 +380,7 @@ def _relabel_if_stale(store: S.Store, scope: Optional[dict], mode: str) -> tuple
     return bool(stale_labels(store, scope)), rep
 
 
-def search(store: S.Store, query: str, *, scope: Optional[dict] = None, as_of=None, window=None, exclude=(),
+def search(store: IF.EvidenceStore, query: str, *, scope: Optional[dict] = None, as_of=None, window=None, exclude=(),
            kinds=None, mode: str = "prep", budget=None, include_suggestions: bool = False, query_vec=None,
            keep=None, ctx: Optional[Prepared] = None) -> dict:
     """keep (PB-53 G3): a predicate on each ranked item, applied before the k, chars and ms cut; items then carry the
@@ -503,7 +504,7 @@ VEC_TOP = 50
 VEC_MIN = 0.35
 
 
-def _with_vectors(store: S.Store, hits: List[tuple], query_vec) -> List[tuple]:
+def _with_vectors(store: IF.EvidenceStore, hits: List[tuple], query_vec) -> List[tuple]:
     """Section 11.2: with query_vec, cosine over the allowed snippets' stored vectors is a second candidate source. A
     snippet found by both keeps its text score plus the cosine; one found only by its vector enters with the cosine
     alone (on the bm25 sign: lower is better). Only passing rows are read, so ranking still sees nothing denied."""
@@ -539,7 +540,7 @@ def _name(store, eid, ents, as_of, fold) -> str:
     return st.get("name") or eid
 
 
-def _alias_passes(store: S.Store, alias_norm: str, eid: str) -> bool:
+def _alias_passes(store: IF.EvidenceStore, alias_norm: str, eid: str) -> bool:
     r = store.one("SELECT EXISTS (SELECT 1 FROM alias_seen a JOIN _snip x ON x.sid=a.snippet_id WHERE a.alias_norm=?"
                   " AND a.entity_id=? AND x.cls='pass' AND x.tok=1) AND NOT EXISTS (SELECT 1 FROM alias_seen a JOIN _snip x"
                   " ON x.sid=a.snippet_id WHERE a.alias_norm=? AND a.entity_id=? AND x.cls='denied')",
@@ -547,7 +548,7 @@ def _alias_passes(store: S.Store, alias_norm: str, eid: str) -> bool:
     return bool(r[0])
 
 
-def _alias_ok(store: S.Store, alias_norm: str, origin: str, eid: str, fold: Optional[Dict[str, dict]]) -> bool:
+def _alias_ok(store: IF.EvidenceStore, alias_norm: str, origin: str, eid: str, fold: Optional[Dict[str, dict]]) -> bool:
     """An alias the request may see: an LLM alias by its alias_seen rows; for a register task, a g1 id only when its
     own events pass (_rev) and a Tracker id only when the item of the visible events carries it."""
     if origin == "llm":
@@ -561,14 +562,14 @@ def _alias_ok(store: S.Store, alias_norm: str, origin: str, eid: str, fold: Opti
     return bool(it) and S.norm_alias(ID.tracker_id(it)) == alias_norm
 
 
-def visible_aliases(store: S.Store, eid: str, fold: Optional[Dict[str, dict]] = None) -> List[str]:
+def visible_aliases(store: IF.EvidenceStore, eid: str, fold: Optional[Dict[str, dict]] = None) -> List[str]:
     return [r["alias_norm"] for r in store.q("SELECT alias_norm, origin FROM alias WHERE entity_id=? AND status<>'rejected'",
                                              (eid,)) if _alias_ok(store, r["alias_norm"], r["origin"], eid, fold)]
 
 
 # ---------------------------------------------------------------- entity card
 
-def entity_card(store: S.Store, entity_id: str, *, scope: Optional[dict] = None, as_of=None, window=None,
+def entity_card(store: IF.EvidenceStore, entity_id: str, *, scope: Optional[dict] = None, as_of=None, window=None,
                 exclude=(), ctx: Optional[Prepared] = None) -> Optional[dict]:
     """Claims and edges of one entity, dated; a claim whose evidence sits only on a replaced revision is in the
     timeline marked "changed later". None when the entity is not visible to the request. ctx: a prepared() context
@@ -632,7 +633,7 @@ def entity_card(store: S.Store, entity_id: str, *, scope: Optional[dict] = None,
 
 # ---------------------------------------------------------------- global questions (S4, section 8.7)
 
-def prepare_topics(store: S.Store, as_of: Optional[str], scope: Optional[dict] = None, stale: bool = False) -> None:
+def prepare_topics(store: IF.EvidenceStore, as_of: Optional[str], scope: Optional[dict] = None, stale: bool = False) -> None:
     """TEMP _ttop(id): the topics this request may see; TEMP _tsent(id, topic_id): their sentences it may see, after
     prepare(). With a scope, a topic passes only when it is shared (client_set '') or the request's own client: a
     sentence's text was written from all of its topic's facts, so a sentence citing only shared facts of another
@@ -692,7 +693,7 @@ def prepare_topics(store: S.Store, as_of: Optional[str], scope: Optional[dict] =
         c.commit()
 
 
-def _history(store: S.Store, eid: str, as_of: Optional[str], window) -> List[dict]:
+def _history(store: IF.EvidenceStore, eid: str, as_of: Optional[str], window) -> List[dict]:
     """Claims of an entity that are not current but have passing rows at or before as_of: "changed later" (11.2)."""
     out = []
     for r in store.q("SELECT cl.* FROM claim cl WHERE cl.subject_id=? AND cl.status='accepted'"
@@ -716,7 +717,7 @@ def _history(store: S.Store, eid: str, as_of: Optional[str], window) -> List[dic
     return out
 
 
-def ask_global(store: S.Store, query: str, *, scope: Optional[dict] = None, as_of=None, window=None, exclude=(),
+def ask_global(store: IF.EvidenceStore, query: str, *, scope: Optional[dict] = None, as_of=None, window=None, exclude=(),
                budget=None, mode: str = "prep", include_suggestions: bool = False, max_topics: int = 3,
                timeline_max: int = 40, ctx: Optional[Prepared] = None) -> dict:
     """A global question ("what about SSO over all time", section 8.7): the topics found by topic_fts over the
