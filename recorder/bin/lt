@@ -135,6 +135,18 @@ def read_status():
         return {}
 
 
+def tail_pending(st):
+    """PB-262: a saved call (stopped + finishing) whose recorder still transcribes its tail: its record in
+    state/tails/<key>.json is not done yet. The transcript is complete only after that."""
+    if st.get("state") != "stopped" or not st.get("finishing") or not st.get("tail"):
+        return False
+    try:
+        rec = json.load(open(STATE / "tails" / f"{st['tail']}.json", encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(rec, dict) and rec.get("state") != "done"
+
+
 def status_age():
     try:
         return time.time() - STATUS.stat().st_mtime
@@ -376,7 +388,10 @@ def cmd_stop(args):
     t0 = time.time()
     while time.time() - t0 < wait and read_status().get("state") not in ("stopped", "error"):
         time.sleep(2)
-    st = report()
+    # PB-262: the call is saved at once; the notes read the transcript, so wait for its tail too (up to 15 min more)
+    while time.time() - t0 < wait + 900 and tail_pending(read_status()):
+        time.sleep(2)
+    st = report("the transcript is still being finished" if tail_pending(read_status()) else None)
     if st.get("state") != "stopped":
         sys.exit(1)
 

@@ -62,7 +62,10 @@ final class ComponentRefresher {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in MainActor.assumeIsolated { ComponentRefresher.shared.tick() } }
         NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { MainActor.assumeIsolated { ComponentRefresher.shared.tick() } }
+            // PB-262: callEnded can come during the next call (a tail finished); that call's end ticks again
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { MainActor.assumeIsolated {
+                if !CallEngine.shared.isRunning { ComponentRefresher.shared.tick() }
+            } }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { MainActor.assumeIsolated { ComponentRefresher.shared.tick() } }
     }

@@ -138,8 +138,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         // 2026-11-12 (owner): the title bar stayed white after a switch to the dark theme: the layer colours are
         // CGColors fixed at creation, so they are resolved again whenever the window's appearance changes.
         observeAppearance()
-        NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { [weak self] n in
+        // PB-262: Call ended (saved) as soon as the call is saved; the tail's end only adds a line
+        NotificationCenter.default.addObserver(forName: CallEngine.callSaved, object: nil, queue: .main) { [weak self] n in
             MainActor.assumeIsolated { self?.showCallEnded(n.userInfo ?? [:]) }
+        }
+        NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { [weak self] n in
+            MainActor.assumeIsolated { self?.showTailDone(n.userInfo ?? [:]) }
         }
         NotificationCenter.default.addObserver(forName: NotesRewrite.finished, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -1130,12 +1134,29 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         let file = ((info["file"] as? String ?? "") as NSString).lastPathComponent
         let lines = info["lines"] as? Int ?? 0
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        // PB-262: the rest of the transcript is written in the background; the window can be closed, nothing is lost
+        tailShown = saved && (info["finishing"] as? Bool ?? false)
+        let rows = saved ? [L("tw.linesFile", ["n": "\(lines)", "file": file])] + (tailShown ? [L("tw.tailFinishing")] : [])
+            + [L("tw.canClose")] : [L("tw.checkLive")]
         let item: [String: Any] = ["kind": "wrapup", "level": "info", "t": f.string(from: Date()), "at": f.string(from: Date()),
-                                   "gist": saved ? L("tw.endedOK") : L("tw.endedNoFile"),
-                                   "items": saved ? [L("tw.linesFile", ["n": "\(lines)", "file": file]), L("tw.canClose")] : [L("tw.checkLive")]]
+                                   "gist": saved ? L("tw.endedOK") : L("tw.endedNoFile"), "items": rows]
         if let d = try? JSONSerialization.data(withJSONObject: [item]), let js = String(data: d, encoding: .utf8) {
             push("window.addItems && window.addItems(\(js))")
         }
+    }
+
+    /// PB-262: the call's tail is transcribed (callEnded after callSaved): one line with the final count.
+    var tailShown = false
+    func showTailDone(_ info: [AnyHashable: Any]) {
+        guard tailShown, callEnded else { return }
+        tailShown = false
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        let item: [String: Any] = ["kind": "wrapup", "level": "info", "t": f.string(from: Date()), "at": f.string(from: Date()),
+                                   "gist": L("tw.tailDone", ["n": "\((info["lines"] as? Int) ?? 0)"]), "items": [String]()]
+        if let d = try? JSONSerialization.data(withJSONObject: [item]), let js = String(data: d, encoding: .utf8) {
+            push("window.addItems && window.addItems(\(js))")
+        }
+        pushAfter()
     }
 }
 

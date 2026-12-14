@@ -698,7 +698,9 @@ def main():
         prep = {"cards": prep_file_state(sc(base, ".cards.json"), "cards"),
                 "facts": prep_file_state(sc(base, ".facts.json"), "facts")} if recording else {}
         has_wrapup = False
-        if same_file and status.get("state") == "stopped":
+        # PB-262: stopped + finishing: the call is saved, its tail is still transcribed; the wrap-up waits for it
+        stopped = status.get("state") == "stopped" and not _tail_pending(status, a.status)
+        if same_file and stopped:
             try:
                 with open(tips_path, encoding="utf-8") as f:
                     for ln in f:
@@ -712,8 +714,21 @@ def main():
             except OSError:
                 pass
         for x in compute_due(time.time(), recording and same_file, started_ts, st, prep,
-                             same_file and status.get("state") == "stopped", has_wrapup, int(st.get("polls") or 0)):
+                             same_file and stopped, has_wrapup, int(st.get("polls") or 0)):
             print(x)
+
+
+def _tail_pending(status: dict, status_path) -> bool:
+    """PB-262: the recorder's tail record (state/tails/<key>.json next to status.json) is not done yet."""
+    if not (status.get("finishing") and status.get("tail") and status_path):
+        return False
+    p = os.path.join(os.path.dirname(os.path.abspath(status_path)), "tails", f"{status['tail']}.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            rec = json.load(f)
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(rec, dict) and rec.get("state") != "done"
 
 
 if __name__ == "__main__":

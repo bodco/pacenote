@@ -130,6 +130,8 @@ extension CallEngine {
             return L("continue.gone")
         }
         guard !isRunning, sidecar?.isRunning != true, loadRebuilds()[s.file] == nil, !continuedPartOpen(s) else { return nil }
+        // PB-262: the recorder still writes this call's tail (same file, same row seqs): the next part waits for it
+        if Self.tailsRunning.contains(s.file) { return L("eng.tailContinue") }
         if CallStartState.shared.starting != nil { return L("call.starting") }    // PB-99: a start from Home or Get ready is running
         // F4.1: the module and account gates of a normal start, before anything is held or changed
         if let key = ResumableCall.startGate(liveTipsAllowed: ModuleGate.allow("live_tips"), signInRequired: signInRequired) {

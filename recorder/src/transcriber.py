@@ -1177,6 +1177,389 @@ class Writer:
                 f.write(footer)
 
 
+# --------------------------------------------------------------------------- PB-262: the tail after End call
+# End call ends the call at once: what is still to transcribe (the tail) goes to a spool under the app's state/tails/
+# (voice audio: never next to the transcript, the call folder can be synced), the call slot is freed (status stopped +
+# finishing), and the same process transcribes the tail afterwards. A live call of another recorder comes first: the
+# tail releases its speech model and waits, so one Whisper model is in memory at a time. A quit or a crash leaves the
+# spool; the next launch finishes it (--finish-tails). The record <key>.json says how far it is: counts, the transcript
+# path and the call settings the finisher needs (model, languages, labels, the Whisper prompt); no transcript text, no
+# audio. Done records older than a week are pruned at the next saved moment.
+TAIL_LIVE_STATES = ("loading_model", "recording", "standby")
+TAIL_CFG_KEYS = ("model", "langs", "me_lang", "me_langs", "me_label", "them_label", "ui_lang", "prompt", "echo_window",
+                 "echo_similarity", "mic_hold", "mic_hold_window", "lang_warmup_s", "lang_bias", "lang_foreign_min",
+                 "max_no_speech", "slug")
+
+
+def _pid_alive(pid) -> bool:
+    """Does process `pid` exist? Never signals it (on Windows os.kill(pid, 0) terminates the process)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        h = k32.OpenProcess(0x1000, False, pid)
+        if not h:
+            return ctypes.get_last_error() == 5
+        try:
+            code = wintypes.DWORD()
+            return not k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value == 259
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)                     # POSIX only (Windows took the branch above): a check, no signal sent
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def tail_key(out: Path) -> str:
+    import hashlib
+    return hashlib.sha1(str(out).encode("utf-8")).hexdigest()[:16]
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+class TailSpool:
+    """The tail of one call: one .npz per segment in state/tails/<key>/ (deleted once its line is written) and the
+    record state/tails/<key>.json (state finishing | paused | done, pending, lines, model, pid, file)."""
+
+    def __init__(self, root: Path, out: Path, key: str | None = None):
+        self.key = key or tail_key(out)
+        self.out = out
+        self.dir = root / self.key
+        self.record = root / f"{self.key}.json"
+        self._n = 0
+        self._lock = threading.Lock()
+
+    def put(self, seg: "Segment") -> Path:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            self._n += 1
+            p = self.dir / f"{self._n:05d}.npz"
+        meta = json.dumps({"channel": seg.channel, "t_start": seg.t_start, "t_end": seg.t_end,
+                           "voiced_s": seg.voiced_s, "voiced_rms": seg.voiced_rms})
+        tmp = p.with_suffix(".tmp.npz")
+        np.savez(tmp, audio=np.asarray(seg.audio, dtype=np.float32), meta=np.array(meta))
+        os.replace(tmp, p)
+        return p
+
+    def done(self, p: Path) -> None:
+        try:
+            p.unlink()
+        except FileNotFoundError:
+            pass
+
+    def pending(self) -> list:
+        return sorted(x for x in self.dir.glob("*.npz") if not x.name.endswith(".tmp.npz")) if self.dir.exists() else []
+
+    @staticmethod
+    def load(p: Path) -> "Segment":
+        with np.load(p, allow_pickle=False) as z:
+            m = json.loads(str(z["meta"]))
+            return Segment(m["channel"], float(m["t_start"]), float(m["t_end"]), z["audio"].astype(np.float32),
+                           float(m.get("voiced_s", -1.0)), float(m.get("voiced_rms", -1.0)))
+
+    def write(self, **fields) -> None:
+        with self._lock:
+            d = _read_json(self.record)
+            d.update(fields, file=str(self.out), updated=dt.datetime.now().astimezone().isoformat(timespec="seconds"))
+            write_json_atomic(self.record, d)
+
+    def finish(self, lines: int | None = None) -> None:
+        import shutil
+        for p in self.pending():
+            log(f"tail: {p.name} left unprocessed")
+        shutil.rmtree(self.dir, ignore_errors=True)
+        self.write(state="done", pending=0, model=False, **({"lines": lines} if lines is not None else {}))
+
+
+class TailInflight:
+    """The segment the transcription worker holds at End call: spooled too, and its spool entry goes once it is done."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.seg = None
+        self.path: Path | None = None
+        self.spool: TailSpool | None = None
+
+    def take(self, seg) -> None:
+        with self.lock:
+            self.seg, self.path = seg, None
+
+    def spool_it(self, spool: TailSpool) -> bool:
+        with self.lock:
+            if self.seg is None:
+                return False
+            self.spool, self.path = spool, spool.put(self.seg)
+            return True
+
+    def finish(self, spool: TailSpool | None = None) -> None:
+        with self.lock:
+            sp, p = spool or self.spool, self.path
+            self.seg, self.path = None, None
+        if sp is not None and p is not None:
+            sp.done(p)
+
+
+def tail_other_live(state_dir: Path, me: int) -> bool:
+    """A call of another recorder is live (it owns status.json now), or the tail of a later call holds its speech
+    model: the tail yields to it, so one model is in memory at a time."""
+    st = _read_json(state_dir / "status.json")
+    pid = st.get("pid")
+    if st.get("state") in TAIL_LIVE_STATES and pid not in (None, me) and _pid_alive(pid):
+        return True
+    return asr_busy(state_dir, me)
+
+
+def asr_busy(state_dir: Path, me: int) -> bool:
+    """A tail of another recorder still holds a speech model (its record says model and its process lives)."""
+    root = state_dir / "tails"
+    for r in root.glob("*.json") if root.exists() else []:
+        d = _read_json(r)
+        if d.get("model") and d.get("state") != "done" and d.get("pid") not in (None, me) and _pid_alive(d.get("pid")):
+            return True
+    return False
+
+
+def wait_asr_free(state_dir: Path, me: int, timeout: float = 30.0, sleep=time.sleep) -> bool:
+    """Before a live call loads its model: a running tail releases its own first (it sees this call's status)."""
+    end = time.monotonic() + timeout
+    while asr_busy(state_dir, me):
+        if time.monotonic() > end:
+            log(f"tail: an earlier call still holds its speech model after {timeout:.0f} s, loading anyway")
+            return False
+        sleep(0.25)
+    return True
+
+
+def tail_begin(state_dir: Path, control_dir: Path, out: Path, segq, inflight, status: dict, put_status, cfg: dict,
+               pid: int):
+    """The saved moment of End call: the segments still queued (and the one in hand) go to the spool, the record says
+    finishing, the status says stopped + finishing, and the call slot files go, so the app ends the call now and the
+    next call can start. -> (spool, [(spool path, segment)] to transcribe in order)."""
+    spool = TailSpool(state_dir / "tails", out)
+    for r in (state_dir / "tails").glob("*.json") if (state_dir / "tails").exists() else []:
+        try:
+            if _read_json(r).get("state") == "done" and time.time() - r.stat().st_mtime > 7 * 86400:
+                r.unlink()
+        except OSError:
+            pass
+    items = []
+    if inflight is not None:
+        inflight.spool_it(spool)
+    while True:
+        try:
+            seg = segq.get_nowait()
+        except queue.Empty:
+            break
+        items.append((spool.put(seg), seg))
+        segq.task_done()
+    n = len(spool.pending())
+    spool.write(state="finishing", pending=n, model=True, pid=pid, lines=int(status.get("lines") or 0),
+                slug=cfg.get("slug"), cfg={k: cfg[k] for k in TAIL_CFG_KEYS if k in cfg})
+    status.update(state="stopped", finishing=True, tail=spool.key, tail_pending=n,
+                  saved_at=dt.datetime.now().astimezone().isoformat(timespec="seconds"))
+    put_status()
+    for f in (control_dir / "active.json", control_dir / "stop", control_dir / "prompter", control_dir / "mic_muted",
+              state_dir / "pid", state_dir / "launching"):
+        try:
+            f.unlink()
+        except FileNotFoundError:
+            pass
+    log(f"tail: call saved, {n} segment(s) left to transcribe in the background")
+    return spool, items
+
+
+class TailRun:
+    """Transcribes the spooled tail in order with `handle`. Before each segment it yields to a live call: `live()` ->
+    `release()` the model, record paused, wait until the call is over, `reload()`. `abort` (quit) stops it with the
+    rest kept in the spool. -> True when all was done."""
+
+    def __init__(self, spool: TailSpool, handle, live, release, reload, abort: threading.Event, poll_s: float = 1.0,
+                 sleep=time.sleep):
+        self.spool, self.handle, self.live, self.release, self.reload = spool, handle, live, release, reload
+        self.abort, self.poll_s, self.sleep = abort, poll_s, sleep
+        self.paused_s = 0.0
+
+    def _yield(self) -> None:
+        log("tail: a new call is live, the background transcription pauses and frees its speech model")
+        self.release()
+        self.spool.write(state="paused", model=False)
+        t0 = time.monotonic()
+        while self.live() and not self.abort.is_set():
+            self.sleep(self.poll_s)
+        self.paused_s += time.monotonic() - t0
+        if self.abort.is_set():
+            return
+        self.reload()
+        self.spool.write(state="finishing", model=True)
+        log(f"tail: resumed after {self.paused_s:.0f} s")
+
+    def run(self, items) -> bool:
+        left = len(items)
+        for p, seg in items:
+            if self.abort.is_set():
+                return False
+            if self.live():
+                self._yield()
+                if self.abort.is_set():
+                    return False
+            try:
+                self.handle(seg)
+            except Exception as e:  # noqa: BLE001
+                log(f"tail: transcribe error: {e!r}")
+            self.spool.done(p)
+            left -= 1
+            self.spool.write(pending=left)
+        return True
+
+
+def _last_seq(out: Path) -> int:
+    best = 0
+    try:
+        with open(call_layout.sidecar_of(out, ".timing.jsonl"), encoding="utf-8") as f:
+            for raw in f:
+                try:
+                    best = max(best, int(json.loads(raw).get("seq") or 0))
+                except (ValueError, TypeError, AttributeError):
+                    continue
+    except OSError:
+        pass
+    return best
+
+
+def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: threading.Event | None = None) -> int:
+    """At launch: the spool a quit or a crash left (its recorder is gone) is transcribed into its transcript, then the
+    footer goes in. One model at a time, yielding to a live call like the in-call tail. -> how many calls finished."""
+    root = state_dir / "tails"
+    done = 0
+    abort = abort or threading.Event()
+    me = os.getpid()
+    live = live or (lambda: tail_other_live(state_dir, me))
+    for r in sorted(root.glob("*.json")) if root.exists() else []:
+        d = _read_json(r)
+        if d.get("state") == "done" or _pid_alive(d.get("pid")) or not d.get("file"):
+            continue
+        out = Path(d["file"])
+        spool = TailSpool(root, out, key=r.stem)
+        paths = spool.pending()
+        if not out.exists():
+            log("tail: the transcript of a left tail is gone, its spool is dropped")
+            spool.finish()
+            continue
+        cfg = dict(DEFAULTS)
+        cfg.update(d.get("cfg") or {})
+        UI["lang"] = "en" if str(cfg.get("ui_lang") or "").lower().startswith("en") else "uk"
+        spool.write(state="finishing", pid=me, model=True, pending=len(paths))
+        log(f"tail: finishing {len(paths)} segment(s) a quit left")
+        holder = {"w": None}
+
+        def get_w():
+            if holder["w"] is None:
+                wait_asr_free(state_dir, me)
+                holder["w"] = (whisper_factory or (lambda c: Whisper(c)))(cfg)
+            return holder["w"]
+
+        writer = Writer(out, cfg, "")
+        seq = itertools.count(_last_seq(out) + 1)
+        lang_share = LangShare(cfg["langs"], float(cfg.get("lang_warmup_s", 60.0)))
+        last_lang = {"me": cfg["me_lang"] if cfg.get("me_lang") not in (None, "auto") else cfg["langs"][0],
+                     "them": cfg["langs"][0]}
+        prompt = cfg.get("prompt")
+        words = set(re.findall(r"\w+", (prompt or "").lower()))
+
+        def handle(seg):
+            res = asr_segment(get_w(), seg, cfg, lang_share, last_lang, prompt, words)
+            if res is None:
+                return
+            text, lang, tr_from = res
+            last_lang[seg.channel] = lang
+            writer.add(Line(seg.channel, seg.t_start, lang, apply_dictionary(text, DICT_RULES), translated_from=tr_from,
+                            seq=next(seq)))
+
+        def release():
+            holder["w"] = None
+            release_whisper()
+
+        items = [(p, TailSpool.load(p)) for p in paths]
+        ok = TailRun(spool, handle, live, release, lambda: None, abort).run(items)
+        body = out.read_text(encoding="utf-8", errors="replace")
+        footer = "" if re.search(r"^--- (?:кінець запису|end of recording) ", body, re.M) else \
+            f"\n--- {L('кінець запису', 'end of recording')} {hhmmss(now())} ---\n"
+        writer.close(footer if ok else "")
+        if not ok:
+            spool.write(state="finishing", model=False, pid=0)
+            break
+        release()
+        spool.finish(lines=int(d.get("lines") or 0) + writer.lines)
+        done += 1
+    return done
+
+
+def run_finish_tails(fake: bool = False) -> int:
+    """`--finish-tails`: one finisher at a time (state/tails/finisher.pid); a quit stops it with the spool kept."""
+    root = STATE / "tails"
+    if not root.exists():
+        return 0
+    pid_file = root / "finisher.pid"
+    try:
+        if _pid_alive(int(pid_file.read_text().strip())):
+            return 0
+    except (OSError, ValueError):
+        pass
+    pid_file.write_text(str(os.getpid()))
+    abort = threading.Event()
+    for name in ("SIGTERM", "SIGINT"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: abort.set())
+    try:
+        n = finish_tails(STATE, (lambda c: FakeWhisper(c)) if fake else None, abort=abort)
+        log(f"tail: {n} call(s) finished at launch")
+    finally:
+        try:
+            pid_file.unlink()
+        except OSError:
+            pass
+    return 0
+
+
+def release_whisper() -> None:
+    """Free the speech model's memory (mlx_whisper keeps it in ModelHolder); the next decode loads it again."""
+    try:
+        from mlx_whisper.transcribe import ModelHolder  # type: ignore
+        ModelHolder.model = None
+        ModelHolder.model_path = None
+    except Exception:  # noqa: BLE001
+        pass
+    import gc
+    gc.collect()
+    try:
+        import mlx.core as mx  # type: ignore
+        (getattr(mx, "clear_cache", None) or mx.metal.clear_cache)()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 # --------------------------------------------------------------------------- PB-130: Continue call (resume_file)
 RESUME_RX = re.compile(r"^--- (?:дзвінок продовжено|call continued) \d\d:\d\d:\d\d ---$")
 HEADER_START_RX = re.compile(r"^- (?:Start|Початок): (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)$", re.M)
@@ -5733,6 +6116,8 @@ def main() -> int:
     ap.add_argument("--mic-device", dest="mic_device", help="default | builtin (the Mac's own microphone)")
     ap.add_argument("--model")
     ap.add_argument("--fake-whisper", action="store_true", help="test mode without MLX")
+    ap.add_argument("--finish-tails", dest="finish_tails", action="store_true",
+                    help="PB-262: transcribe what a quit left of earlier calls (the app runs it at launch)")
     ap.add_argument("--voices-check", action="store_true",
                     help="load the speaker model, run a self-test, print one line and exit (install-voices.sh)")
     # 0.8.6 (rules/transcribe.yaml): transcribe a recording instead of a live call
@@ -5753,6 +6138,8 @@ def main() -> int:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import fromfile
         return fromfile.run(args, sys.modules[__name__])
+    if args.finish_tails:
+        return run_finish_tails(fake=args.fake_whisper)
     if args.voices_check:
         vcfg = dict(DEFAULTS)
         try:
@@ -5839,9 +6226,13 @@ def main() -> int:
     status["index_reason"] = None if idx_on else ("disabled in config.json (index_enabled)" if sem_on and SEM else
                                                   status["semantic_reason"])
 
+    slot = {"free": False}      # PB-262: after the saved moment status.json may belong to the next call
+
     def put_status() -> None:
         """Write status.json; `seq` grows on every write so readers can tell a live recorder
         from a stale file without trusting file mtimes across machines."""
+        if slot["free"]:
+            return
         status["seq"] = int(status.get("seq") or 0) + 1
         write_json_atomic(STATE / "status.json", status)
 
@@ -5862,6 +6253,8 @@ def main() -> int:
     log(f"languages: me={cfg['me_lang']} allowed={'+'.join(cfg['langs'])} model={cfg['model']}")
     log("microphone: " + ("the Mac's built-in microphone" if cfg["mic_device"] == "builtin" else "system default input"))
 
+    # PB-262: an earlier call's tail that still holds its speech model frees it first (it sees this status)
+    wait_asr_free(STATE, os.getpid())
     try:
         whisper = FakeWhisper(cfg) if args.fake_whisper else Whisper(cfg)
     except Exception as e:  # noqa: BLE001
@@ -5936,7 +6329,11 @@ def main() -> int:
     caps[1].start()
     threading.Thread(target=mic_inputs_poller, args=(stop_ev,), daemon=True).start()
 
+    tail_abort = threading.Event()
+
     def on_signal(*_):
+        if slot["free"]:
+            tail_abort.set()        # PB-262: a quit during the tail: the rest stays in the spool for the next launch
         stop_ev.set()
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
@@ -6192,22 +6589,27 @@ def main() -> int:
         if start:
             go_live("the other side is speaking")
 
+    def handle(seg: Segment) -> None:
+        if standby["on"]:
+            standby_seg(seg)
+        else:
+            process(seg)
+
+    inflight = TailInflight()       # PB-262: the segment in hand at End call is spooled too
+
     def worker() -> None:
-        while True:
+        while not flushed.is_set():
             try:
                 seg = segq.get(timeout=0.5)
             except queue.Empty:
-                if flushed.is_set():
-                    return
                 continue
+            inflight.take(seg)
             try:
-                if standby["on"]:
-                    standby_seg(seg)
-                else:
-                    process(seg)
+                handle(seg)
             except Exception as e:  # noqa: BLE001
                 log(f"transcribe error: {e!r}")
             finally:
+                inflight.finish()
                 segq.task_done()
 
     wt = threading.Thread(target=worker, daemon=True)
@@ -6663,14 +7065,42 @@ def main() -> int:
     put_status()
     for c in caps:
         c.terminate()
+    cap_end = now() + 3                      # PB-262: one 3 s wait for both helpers, the saved signal comes after it
     for c in caps:
-        c.join(timeout=3)
+        c.join(timeout=max(0.1, cap_end - now()))
     for s in segs.values():
         s.flush()
-    flushed.set()
-    deadline = now() + 60
-    while segq.unfinished_tasks and now() < deadline:
-        time.sleep(0.3)
+    flushed.set()                            # the worker ends after the segment in hand
+    # PB-262: the saved moment. The tail goes to the spool, the slot is freed, the app ends the call now; the rest of
+    # this function runs in the background, never writes status.json again and yields to a live call.
+    status["lines"] = writer.lines
+    spool, tail_items = tail_begin(STATE, CONTROL, out, segq, inflight, status, put_status, cfg, os.getpid())
+    slot["free"] = True
+    wt.join()                                # the segment in hand first, so the rows stay in order
+
+    def tail_release() -> None:
+        nonlocal whisper
+        whisper = None
+        release_whisper()
+
+    def tail_reload() -> None:
+        nonlocal whisper
+        try:
+            whisper = FakeWhisper(cfg) if args.fake_whisper else Whisper(cfg)
+        except Exception as e:  # noqa: BLE001
+            log(f"tail: speech model reload failed ({e!r}), the rest waits for the next launch")
+            tail_abort.set()
+
+    tail_ok = TailRun(spool, handle, lambda: tail_other_live(STATE, os.getpid()), tail_release, tail_reload,
+                      tail_abort).run(tail_items)
+    if not tail_ok:
+        writer.close("")
+        spool.write(state="finishing", model=False, pid=0)
+        log(f"tail: stopped, {len(spool.pending())} segment(s) kept for the next launch")
+        return 0
+    # the wrap-up below needs no speech model: a next call may load its own now
+    tail_release()
+    spool.write(model=False, pending=0)
     if tr_worker is not None:
         tr_worker.stop(float(cfg.get("translate_drain_s", 20.0)))    # the footer stays the last row
     if segs["me"].muted:
@@ -6708,13 +7138,9 @@ def main() -> int:
             status["speaker_now"] = None
         except Exception as e:  # noqa: BLE001
             log(f"speakers: finalize failed ({e!r})")
-    status.update(state="stopped", lines=writer.lines, stopped_at=hhmmss(now()))
-    put_status()
-    for f in (CONTROL / "active.json", stop_file, CONTROL / "prompter", mute_file, STATE / "pid", STATE / "launching"):
-        try:
-            f.unlink()
-        except FileNotFoundError:
-            pass
+    # PB-262: the slot files went at the saved moment (tail_begin); now they may be the next call's, so they stay.
+    # The record says done: the app runs the notes after the call, the tips engine its wrap-up.
+    spool.finish(lines=writer.lines)
     log(f"done: {writer.lines} lines -> {out}")
     return 0
 

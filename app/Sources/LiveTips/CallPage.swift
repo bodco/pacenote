@@ -335,6 +335,7 @@ struct CallPageView: View {
         .onChange(of: seriesPicking) { if !seriesPicking { tick += 1 } }      // PB-109: the series' count after the picker
         .onReceive(NotificationCenter.default.publisher(for: NotesRewrite.finished)) { n in if (n.object as? String) == file { tick += 1; page.reload() } }
         .onReceive(NotificationCenter.default.publisher(for: CallAnalysisService.finished)) { n in if (n.object as? String) == file { page.reload() } }   // PB-15 A8
+        .onReceive(NotificationCenter.default.publisher(for: CallEngine.callEnded)) { n in if (n.userInfo?["file"] as? String) == file { page.reload() } }   // PB-262: the tail landed
         .onChange(of: tick) { page.reload() }
         .onChange(of: links.n) { page.reload() }
         .onChange(of: file) { page.reload(timed: true); remoteClose(); remoteOpenOwn() }     // PB-164; PB-122 app-T16
@@ -1747,6 +1748,7 @@ struct TranscriptView: View {
     @State private var typed = ""
     @State private var notesWritten: Date? = nil
     @State private var nothingReason: String? = nil
+    @State private var tailFinishing = false          // PB-262: Finishing transcript
     @Environment(\.pnTheme) private var t
 
     private var lines: [CallSpeakers.Line] { sp.lines }
@@ -1878,6 +1880,8 @@ struct TranscriptView: View {
     }
         .trackScreen("call_page", sub: "transcript", o: CallSyncService.shared.callOrg(of: file))
         .onReceive(NotificationCenter.default.publisher(for: NotesRewrite.finished)) { n in if (n.object as? String) == file { load() } }
+        // PB-262: the call's tail is transcribed: the rest of the lines, and the Finishing note goes
+        .onReceive(NotificationCenter.default.publisher(for: CallEngine.callEnded)) { n in if (n.userInfo?["file"] as? String) == file { load() } }
     }
 
     // MARK: speakers (0.26.2)
@@ -1952,6 +1956,7 @@ struct TranscriptView: View {
     @ViewBuilder private var notes: some View {
         let items: [String] = {
             var out: [String] = []
+            if tailFinishing { out.append(L("cp.tailFinishing")) }      // PB-262
             if let f = failed { out.append(L("transcript.spk.failed", ["error": f])) }
             if live && sp.editable { out.append(L("transcript.spk.live")) }
             if canEdit {
@@ -1976,7 +1981,9 @@ struct TranscriptView: View {
 
     private func load() {
         let path = file
+        let root = CallEngine.shared.appRoot
         BackgroundIO.workQueue.async {
+            let finishing = CallTail.finishing(appRoot: root, file: path)      // PB-262: the tail still runs
             let md = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
             func json(_ suffix: String) -> [String: Any]? {
                 FileManager.default.contents(atPath: CallLayout.sidecar(of: path, suffix))
@@ -1990,6 +1997,7 @@ struct TranscriptView: View {
                     sp = parsed
                     notesWritten = written
                     nothingReason = reason
+                    tailFinishing = finishing
                     if let w = who, !lines.contains(where: { key($0) == w }) { who = nil }   // a merged speaker's chip is gone
                 }
             }

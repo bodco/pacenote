@@ -142,6 +142,9 @@ final class CallEngine {
         return L("menubar.lastCall.detail", ["tips": String(format: "%.2f", tips), "notes": String(format: "%.2f", notes)])
     }
     static let callEnded = Notification.Name("LiveTipsCallEnded")
+    /// PB-262: the call is saved and over for the PM (tips window, menu, history, Up next switch); callEnded follows
+    /// when the transcript is complete (at once when nothing was left to transcribe).
+    static let callSaved = Notification.Name("LiveTipsCallSaved")
 
     /// 0.24.1 (F6): the base set's missing steps, from its files (fast; setup.sh check is the exact one).
     var baseMissing: [String] {
@@ -481,12 +484,14 @@ final class CallEngine {
             state.reading = true
             let lastKnownFile = self?.lastFile
             Self.statusQueue.async {
-                let ended = !p.isRunning
+                let exited = !p.isRunning
                 var st = EngineStatus.load(path: path)
+                // PB-262: the recorder saved the call and transcribes its tail in the background: the call ends now
+                let ended = exited || (st.state == "stopped" && st.finishing)
                 // PB-172: a recorder that died in the model load left its status live; close it at once (the load it
                 // died in still counts for the NothingRecorded reason and rec_model_load ok=false)
                 var diedLoading = false
-                if ended, DeadCall.closeIfDead(statusPath: path, engineRunning: false) {
+                if exited, DeadCall.closeIfDead(statusPath: path, engineRunning: false) {
                     diedLoading = st.state == "loading_model"; st.state = "stopped"
                 }
                 // A last known file is captured on main before the status read starts.
@@ -588,6 +593,8 @@ final class CallEngine {
     /// PB-164 (fix round 11): the recorder ended. Runs once per call part (the poll's timer is invalidated first).
     func pollEnded(_ t: Timer, _ st: EngineStatus, _ p: CallPoll, saved: Bool) {
             t.invalidate()
+            // PB-262: a recorder still running here saved the call and transcribes its tail in the background
+            let tail = self.recorder.flatMap { $0.isRunning ? $0 : nil }
             self.recorder = nil
             self.meetingLock?.release(); self.meetingLock = nil      // PB-145: the meeting is free for another app
             // PB-130: a Continue the recorder refused (or that never got going) recorded no part: no call_ended, no rebuild
@@ -598,16 +605,9 @@ final class CallEngine {
                                    priorSeconds: p.resume?.recordedSeconds)
             }
             CallRecorder.shared.callEnded()       // 0.9.5: the recording ends with the call (and goes to Drive if set)
-            if !refused, let f = st.file ?? self.lastFile { self.workspaceAfterCall(file: f) }   // PB-122 app-T3: pending, wiped only when confirmed
-            // The tips engine ends by itself a few seconds after the recorder and writes the call summary
-            // card; it is stopped only if it hangs (P2 26.10).
-            let sc = self.sidecar
-            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { if sc?.isRunning == true { sc?.terminate() } }
-            // PB-91; PB-130: a refused Continue recorded nothing, so part 1's quality facts stay as they are
-            if !refused, let file = st.file ?? self.lastFile { self.writeQuality(file: file, after: sc, facts: self.qualityArgs) }
-            IndexService.shared.resume()
-            LocalAIService.shared.holdForCall(false)   // 0.26.3: from now on it quits after its idle minutes
             if let r = p.resume, refused {
+                IndexService.shared.resume()
+                LocalAIService.shared.holdForCall(false)
                 // no callEnded for a part never recorded: what that observer would end is ended here (PB-52 S5:
                 // call-active.json, or project memory indexing waits until the next call or app restart)
                 EvidenceService.callEnded()
@@ -635,8 +635,69 @@ final class CallEngine {
             if let h = ResumableCall.historyAtPartEnd(ended, continued: p.resume != nil) {
                 info["recorded_seconds"] = h.recordedSeconds; info["resumed"] = h.resumed
             }
+            info["finishing"] = tail != nil
+            // PB-262: the tips window and the menu end the call now (callSaved); what reads the whole transcript (the
+            // notes, the server copy, quality, the tips engine's wrap-up) runs once the recorder has exited (callEnded)
+            NotificationCenter.default.post(name: CallEngine.callSaved, object: nil, userInfo: info)
+            let snap = AfterTail(file: st.file ?? self.lastFile, prior: prior, partLines: self.lastLines, info: info, poll: p,
+                                 sidecar: self.sidecar, quality: self.qualityArgs, ctx: self.liveContext,
+                                 request: self.callRequest, tips: self.appTipsFile,
+                                 judgeFacts: self.judgeFacts, judgeFactsFile: self.judgeFactsFile)
+            guard let tail else { afterTail(snap); return }
+            AppLog.app("call: saved, the transcript is finished in the background")
+            if let f = snap.file { Self.tailsRunning.insert(f) }
+            let root = appRoot
+            DispatchQueue.global(qos: .utility).async {
+                while tail.isRunning { Thread.sleep(forTimeInterval: 1) }
+                let rec = snap.file.flatMap { CallTail.record(appRoot: root, file: $0) }
+                DispatchQueue.main.async {
+                    var s = snap
+                    if let r = rec, r.lines > s.partLines { s.partLines = r.lines }
+                    AppLog.app("call: the transcript is finished (\(s.prior + s.partLines) lines)")
+                    if let f = s.file { Self.tailsRunning.remove(f) }
+                    self.afterTail(s)
+                }
+            }
+    }
+
+    /// PB-262: the transcripts whose tail this app's recorder still writes (Continue waits for them; memory only).
+    static let tailsRunning = LockedSet()
+
+    /// PB-262: what the end of a call holds for its notes, taken at the saved moment (an Up next start replaces the
+    /// live fields while the tail runs).
+    struct AfterTail {
+        let file: String?
+        let prior: Int
+        var partLines: Int
+        let info: [String: Any]
+        let poll: CallPoll
+        let sidecar: Process?
+        let quality: [String]
+        let ctx: CallContext
+        let request: [String: Any]
+        let tips: String?
+        let judgeFacts: [String]
+        let judgeFactsFile: String?
+    }
+
+    /// PB-262: the second half of the end of a call, once its transcript is complete (at once when there was no tail).
+    func afterTail(_ s: AfterTail) {
+            let p = s.poll, lines = s.prior + s.partLines
+            if let f = s.file { self.workspaceAfterCall(file: f) }   // PB-122 app-T3: pending, wiped only when confirmed
+            // The tips engine ends by itself a few seconds after the recorder and writes the call summary
+            // card; it is stopped only if it hangs (P2 26.10).
+            let sc = s.sidecar
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { if sc?.isRunning == true { sc?.terminate() } }
+            if let file = s.file { self.writeQuality(file: file, after: sc, facts: s.quality) }      // PB-91
+            if !self.isRunning {           // PB-262: a next call started meanwhile keeps them paused until it ends
+                IndexService.shared.resume()
+                LocalAIService.shared.holdForCall(false)   // 0.26.3: from now on it quits after its idle minutes
+            }
+            var info = s.info
+            info["lines"] = lines
+            info["finishing"] = false
             NotificationCenter.default.post(name: CallEngine.callEnded, object: nil, userInfo: info)
-            if let file = st.file ?? self.lastFile {
+            if let file = s.file {
                 if DeadCall.skipsNotes(lines: lines) {
                     // PB-172: nothing was recorded (the recorder ended in the model load): no notes, no Notion page, no judge.
                     // The call page shows why (NothingRecorded).
@@ -646,11 +707,13 @@ final class CallEngine {
                     // for a project without the AI permission); today's three calls never run for a continued part
                     MainActor.assumeIsolated { self.runRebuild(file: file) }
                 } else if p.apiAllowed {
-                    self.writeToNotion(file: file, lines: self.lastLines)
-                    self.runJudge(file: file)          // background, optional: never blocks the UI or the call
+                    self.writeToNotion(file: file, lines: s.partLines, ctx: s.ctx, done: {})
+                    self.judgeFacts = s.judgeFacts; self.judgeFactsFile = s.judgeFactsFile
+                    self.runJudge(file: file, request: s.request, tips: s.tips)   // background, optional: never blocks the UI or the call
                     self.notionTasksAfterCall(file: file)
                 } else {
-                    self.runJudge(file: file, why: "no_route")     // PB-92: AI off for the project, only the skip is written
+                    self.judgeFacts = s.judgeFacts; self.judgeFactsFile = s.judgeFactsFile
+                    self.runJudge(file: file, why: "no_route", request: s.request, tips: s.tips)     // PB-92: AI off, only the skip is written
                 }
                 // PB-15 A7: the person's call analysis joins its queue at the notes' moment and runs after them, never
                 // blocking them; a project with the AI off gets the local-only state there with no request (A6)
@@ -1645,7 +1708,11 @@ final class CallEngine {
             let lastKnownFile = self.lastFile
             Self.statusQueue.async {
                 let st = EngineStatus.load(path: path)
-                guard st.state == "stopped" || timedOut else {
+                // PB-262: a saved call whose recorder still transcribes its tail: its notes wait for the whole transcript
+                let raw = FileManager.default.contents(atPath: path).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+                let tailPid = (raw?["pid"] as? Int) ?? 0
+                let tailRuns = st.state == "stopped" && st.finishing && tailPid > 0 && kill(pid_t(tailPid), 0) == 0
+                guard !tailRuns, st.state == "stopped" || timedOut else {     // a running tail waits past the 60 s
                     DispatchQueue.main.async { reading = false }
                     return
                 }
@@ -1812,10 +1879,42 @@ final class CallEngine {
     /// continued part left open takes its finish there).
     func closeDeadCallAtLaunch(then: @escaping @MainActor () -> Void) {
         let status = statusPath
+        let root = appRoot, python = config.engine.python
         Self.statusQueue.async {
             if DeadCall.closeIfDead(statusPath: status, engineRunning: false) { AppLog.app("launch: closed the status of a dead call") }
+            Self.finishLeftTails(root: root, python: python)
             DispatchQueue.main.async { MainActor.assumeIsolated { then() } }
         }
+    }
+
+    /// PB-262: a quit during a call's background tail left its audio in state/tails; the recorder finishes it now, in
+    /// the background, one speech model at a time and after any live call (`transcriber.py --finish-tails`).
+    nonisolated static func finishLeftTails(root: String, python: String) {
+        // Continue waits for every tail still written at launch (an earlier app's recorder, or the finisher below)
+        let busy = CallTail.records(appRoot: root).filter { $0.running || $0.leftover }.map(\.file)
+        if !busy.isEmpty {
+            busy.forEach { tailsRunning.insert($0) }
+            DispatchQueue.global(qos: .utility).async {
+                var waited = 0           // at most an hour: a finisher that never ran does not hold Continue for good
+                while waited < 720, busy.contains(where: { CallTail.finishing(appRoot: root, file: $0) }) {
+                    Thread.sleep(forTimeInterval: 5); waited += 1
+                }
+                busy.forEach { tailsRunning.remove($0) }
+            }
+        }
+        guard !python.isEmpty, CallTail.leftAtLaunch(appRoot: root) else { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: python)
+        p.arguments = [(root as NSString).appendingPathComponent("src/transcriber.py"), "--finish-tails"]
+        p.currentDirectoryURL = URL(fileURLWithPath: root)
+        p.qualityOfService = .utility
+        p.environment = TranslateRoute.recorderEnv(allowed: false, base: ProcessInfo.processInfo.environment, route: [:])
+        let log = FileHandle.forAppending(path: (root as NSString).appendingPathComponent("logs/recorder.log"))
+        p.standardOutput = log
+        p.standardError = log
+        p.terminationHandler = { _ in try? log?.close() }
+        do { try p.run(); AppLog.app("launch: finishing the transcript a quit left") }
+        catch { try? log?.close(); AppLog.app("launch: tail finisher not started (\(error.localizedDescription))") }
     }
 
     func stop(done: (@MainActor () -> Void)? = nil) {
@@ -1836,6 +1935,12 @@ final class CallEngine {
                 return
             }
             if let process, !process.isRunning { return }
+            // PB-262: the call is saved and its tail runs in the background: a second End call stops nothing (a stop file
+            // written now would end the next call)
+            if CallTail.secondStopIgnored(state: state) {
+                AppLog.app("call: End call again while the transcript finishes, nothing to stop")
+                return
+            }
             FileManager.default.createFile(atPath: stopFile, contents: Data())
             // The recorder does not read its stop file until the speech model is loaded.
             if state == "loading_model" {
