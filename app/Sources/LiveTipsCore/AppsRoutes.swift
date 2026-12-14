@@ -67,7 +67,7 @@ public enum AppsRoutes {
 
     /// The release values of `apps_plan_accounts` from the text of rules/apps.yaml. Fail closed: a route whose line is
     /// missing or not exactly `<route>: {release: true|false, person_default: false}` is off.
-    public static func release(yaml: String) -> [String: Bool] {
+    public static func releaseValues(yaml: String) -> [String: Bool] {
         var out: [String: Bool] = ["code": false, "codex": false]
         var inBlock = false
         for raw in yaml.components(separatedBy: "\n") {

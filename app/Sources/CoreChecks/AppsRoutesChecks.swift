@@ -87,10 +87,10 @@ func appsRoutesPB162() {
 
     // 11.2: the release values from rules/apps.yaml, fail closed; the person's switch must be a JSON true
     let yaml = (try? String(contentsOf: repo.appendingPathComponent("rules/apps.yaml"), encoding: .utf8)) ?? ""
-    expect(AR.release(yaml: yaml) == ["code": true, "codex": true], "PB-162 T12: release values read from rules/apps.yaml")
+    expect(AR.releaseValues(yaml: yaml) == ["code": true, "codex": true], "PB-162 T12: release values read from rules/apps.yaml")
     let off = yaml.replacingOccurrences(of: "code: {release: true", with: "code: {release: false")
-    expect(AR.release(yaml: off) == ["code": false, "codex": true], "PB-162 T12: a release set off reads off")
-    expect(AR.release(yaml: "apps_plan_accounts:\n  code: {release: yes}\n") == ["code": false, "codex": false],
+    expect(AR.releaseValues(yaml: off) == ["code": false, "codex": true], "PB-162 T12: a release set off reads off")
+    expect(AR.releaseValues(yaml: "apps_plan_accounts:\n  code: {release: yes}\n") == ["code": false, "codex": false],
            "PB-162 T12: an unreadable value is off")
     expect(!AR.planAccountOffered(route: "code", release: ["code": true], switches: ["code": NSNumber(value: 1)], platform: "macos")
            && AR.planAccountOffered(route: "code", release: ["code": true], switches: ["code": true], platform: "macos")
