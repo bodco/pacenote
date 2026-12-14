@@ -562,7 +562,8 @@ public enum CallSync {
             }
         }
         let known = Set(sources.compactMap { $0["id"] as? String })
-        // PB-102: a Verbatim block (its copy, pasted text and file path) stays on this Mac: it is not sent at all
+        // PB-102, SX3 owner answer 2d: the Postgres sheet copy (the one leads see) never holds a Verbatim block (its copy,
+        // pasted text and file path); the block travels only in the owner-only `sheet_md` object, never through this body
         var blocks = ((o["blocks"] as? [[String: Any]]) ?? []).filter { ($0["type"] as? String) != BlockType.verbatim.rawValue }
             .map { only($0, blockKeys) }
         let allFacts = blocks.flatMap { ($0["facts"] as? [[String: Any]]) ?? [] }
@@ -661,6 +662,37 @@ public enum CallSync {
     /// PB-15 A16: the call is still sent by itself: not skipped, not deleted from the server here or elsewhere. The one gate
     /// of the sync queue (CallSyncService.run) and of the who-sees-it line of the Analysis tab.
     public static func sends(_ st: State) -> Bool { !st.skip && !st.removed && !st.deletedElsewhere }
+
+    // PB-122 app-T6 (SX3, spec 1A.1, decision 3, owner answer 8): sync by storage mode. M1 keeps today's per-project
+    // toggle and "Don't sync this call". In M2 and M3 sync is always on and neither choice exists.
+
+    /// The mode a project acts in: the stored one while the flag `sx3` is on, M1 while it is off (nothing changes then).
+    public static func mode(of p: Project, flagOn: Bool) -> StorageMode { flagOn ? p.storageMode : .local }
+
+    /// Whether the project's calls go to the server: always in M2 and M3, by the project's toggle in M1.
+    public static func syncs(_ p: Project, flagOn: Bool) -> Bool { mode(of: p, flagOn: flagOn).onServer || p.serverSync }
+
+    /// Whether the Sync toggle and "Don't sync this call" are offered: M1 only.
+    public static func offersSyncChoices(_ mode: StorageMode) -> Bool { !mode.onServer }
+
+    /// Whether `setSkip(skip)` may change anything. Allowing a call again always works; skipping one is M1 only.
+    public static func skipAllowed(_ mode: StorageMode, skip: Bool) -> Bool { !skip || offersSyncChoices(mode) }
+
+    /// The call page's "where the call is" key (spec 1A.6).
+    public static func whereKey(_ mode: StorageMode) -> String {
+        switch mode {
+        case .local: return "call.where.local"
+        case .server: return "call.where.server"
+        case .serverCopy: return "call.where.copy"
+        }
+    }
+
+    /// The state a call acts on in `mode`: a Don't sync left from M1 does not apply in M2 and M3 (sync is always on).
+    public static func effective(_ st: State, mode: StorageMode) -> State {
+        guard mode.onServer, st.skip else { return st }
+        var s = st; s.skip = false
+        return s
+    }
 
     /// 0.12.1: "Delete from server" may be offered: the server has a copy of this call and it is not gone yet.
     public static func canDelete(_ st: State?) -> Bool {

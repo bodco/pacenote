@@ -1184,7 +1184,7 @@ struct CallPageView: View {
                 Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)]) }
                 Button(L("reassign.menu")) { reassigning = true }       // 0.10.1 (A3)
                 // 0.12.0 (B8b): one call kept off the server in a project that syncs
-                if serverSync.project(for: file) != nil {
+                if serverSync.project(for: file) != nil, serverSync.offersSkip(file) {     // PB-122 app-T6: M1 only
                     let skipped = serverSync.isSkipped(file)
                     Button(L(skipped ? "sync.call.allow" : "sync.call.skip")) { serverSync.setSkip(!skipped, transcript: file) }
                 }

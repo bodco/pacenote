@@ -150,6 +150,13 @@ public enum SettingsSearch {
         .init("pr.orgHistory", "projects", projectPage: true, title: "orgctx.hist.head", words: "history restore undo changes історія відновити зміни"),
     ]
 
+    /// PB-122 app-T5a: the Settings > Storage pane. Kept out of `entries` so a search with the flag `sx3` off never finds it;
+    /// `entries(sx3:)` adds it. Its path text needs `SettingsSearchUI.swift` (another pipeline) to use that list and to
+    /// read the pane title from `storage.pane.title` (there is no `settings.tab.storage` key).
+    public static let storageEntry = SettingsSearchEntry("sx3.storage", "storage", title: "storage.pane.title",
+        words: "storage server copy mode local mac voices voice default where kept projects overwritten сховище зберігання сервер копія режим локально голоси типово де проєкти")
+    public static func entries(sx3: Bool) -> [SettingsSearchEntry] { sx3 ? entries + [storageEntry] : entries }
+
     /// Lower case, no accents, one kind of apostrophe, single spaces.
     public static func normalize(_ s: String) -> String {
         let f = s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)

@@ -50,6 +50,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   leave the Mac. Your organization decides whether leads open transcripts and recordings and whether project members can
   search each other's transcripts, notes and files. Existing projects stay on this Mac until you choose, and nothing
   moves until you confirm. README, the user docs and the team docs say so, in English and Ukrainian.
+- **An app that is too old for the server now says "Update Pacenote".** When the server refuses an old version (HTTP 426), sync stops cleanly and the account and sync lines show "Update Pacenote" (Ukrainian: "Оновіть Pacenote") instead of "HTTP 426" (PB-122, SX3 prerequisite).
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).

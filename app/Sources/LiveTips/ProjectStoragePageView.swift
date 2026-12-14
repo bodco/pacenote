@@ -1,0 +1,198 @@
+import AppKit
+import SwiftUI
+import LiveTipsCore
+
+// PB-122 app-T5b (SX3, spec 1A.5, 1A.6): Settings > Projects > the project > Storage. The mode and the exclusion list
+// ("Not uploaded"). The logic is in LiveTipsCore/ProjectStoragePage.swift (checked by CoreChecks). Shown only with the
+// flag `sx3` on (the section link in SettingsSearchUI.swift). Nothing here moves a project: a mode choice is kept as a
+// request for the switch flow (app-T9). What the engine counts (the dry run's "N files are not uploaded" and how many
+// uploaded files a new exclusion matches) is not wired yet: the count line stays hidden, and a change in M2 or M3 then
+// applies without removing anything from the server (never read as "0 matches"). The appshots give fixed counts.
+
+/// What the page draws. The appshots give it fixed demo data; the app reads the registry and the store.
+struct ProjectStoragePageData {
+    var slug: String
+    var name: String
+    var root: String
+    var mode: StorageMode
+    var policy = OrgStoragePolicy()
+    var exclusions = SyncExclusions.defaults
+    var pending: StorageMode?
+    var count: ExclusionCount?
+    /// How many files on the server the new list excludes and the old one did not; nil = not known.
+    var uploadedMatches: (SyncExclusions, SyncExclusions) -> Int? = { _, _ in nil }
+}
+
+/// The section on the project's page that opens the Storage page.
+struct ProjectStorageSection: View {
+    @ObservedObject var model: SettingsModel
+    let slug: String
+    @State private var open = false
+
+    var body: some View {
+        if let p = model.registry.project(slug: slug) {
+            Section {
+                LabeledContent(L("storage.title")) {
+                    Button(StorageModeText.name(p.storageMode)) { open = true }.buttonStyle(.pnTertiary)
+                }
+            }
+            .sheet(isPresented: $open) {
+                ProjectStoragePage(data: ProjectStoragePage.load(p), preview: false) { open = false }
+            }
+        }
+    }
+}
+
+struct ProjectStoragePage: View {
+    /// True for the appshots: nothing is saved and no panel opens.
+    let preview: Bool
+    var onClose: () -> Void
+    @State private var data: ProjectStoragePageData
+    @State private var newPattern = ""
+    @State private var asking: ExclusionConfirmation?
+
+    init(data: ProjectStoragePageData, preview: Bool, asking: ExclusionConfirmation? = nil, onClose: @escaping () -> Void) {
+        _data = State(initialValue: data); _asking = State(initialValue: asking)
+        self.preview = preview; self.onClose = onClose
+    }
+
+    static var store: ProjectExclusionStore { ProjectExclusionStore(file: ProjectExclusionStore.file(in: AppPaths.support)) }
+    static var requests: [String: String] { UserDefaults.standard.dictionary(forKey: ProjectModeChoice.requestsKey) as? [String: String] ?? [:] }
+
+    static func load(_ p: Project) -> ProjectStoragePageData {
+        ProjectStoragePageData(slug: p.slug, name: p.name, root: p.root, mode: p.storageMode,
+                               exclusions: store.list(for: p.slug),
+                               pending: ProjectModeChoice.pending(requests, slug: p.slug, current: p.storageMode))
+    }
+
+    private var offered: [StorageMode] { ProjectModeChoice.offered(data.policy) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("storage.title")).font(PN.sys(17, .semibold))
+                    Text(data.name).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                }
+                Spacer()
+                Button(L("common.close"), action: onClose).buttonStyle(.pnSecondary).keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 20).padding(.top, 16)
+            Form {
+                Section {
+                    StorageModePicker(offered: offered, suggested: nil,
+                                      selection: Binding(get: { data.pending ?? data.mode }, set: { choose($0) }),
+                                      showOrgNoLocalNote: !data.policy.allowLocalOnly)
+                }
+                exclusionSection
+            }
+            .formStyle(.grouped).toggleStyle(.pnSwitch)
+        }
+        .frame(width: 560, height: 720)
+        .alert(L("excl.title"), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { c in
+            Button(L("common.continue")) { apply(c.confirmed, removeOnServer: true); asking = nil }
+            Button(L("common.cancel"), role: .cancel) { asking = nil }      // the list stays as it was
+        } message: { c in
+            Text(ExclusionEditor.removeMessage(template: L("excl.removeUploaded.m"), confirmation: c))
+        }
+    }
+
+    @ViewBuilder private var exclusionSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("excl.title")).font(PN.sys(13, .semibold))
+                Text(L("excl.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                Text(L("excl.callsNote")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                if let c = data.count {
+                    Text(c.text(template: L("excl.count"), size: StorageSettingsPane.size)).font(PN.Font.caption).padding(.top, 2)
+                }
+            }
+            ForEach(data.exclusions.patterns, id: \.self) { p in
+                HStack {
+                    Text(p).font(PN.Font.body.monospaced())
+                    Spacer()
+                    Button { change(data.exclusions.removing(pattern: p)) } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.plain).foregroundStyle(PN.C.text3)
+                }
+            }
+            HStack {
+                TextField(L("excl.addPattern"), text: $newPattern, prompt: Text(L("excl.pattern.hint")))
+                    .onSubmit(addPattern)
+                Button(L("excl.addPattern"), action: addPattern).buttonStyle(.pnSecondary)
+                    .disabled(newPattern.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            HStack {
+                Button(L("excl.addFolder"), action: addFolder).buttonStyle(.pnSecondary).disabled(data.root.isEmpty)
+                Spacer()
+                Button(L("excl.reset")) { change(.defaults) }.buttonStyle(.pnTertiary)
+                    .disabled(data.exclusions == .defaults)
+            }
+            limitRow(L("excl.maxFile", ["n": data.exclusions.excludeFileMB.map(Self.mb) ?? "-"]), \.excludeFileMB, SyncExclusions.defaultFileMB)
+            limitRow(L("excl.maxArchive", ["n": data.exclusions.excludeArchiveMB.map(Self.mb) ?? "-"]), \.excludeArchiveMB, SyncExclusions.defaultArchiveMB)
+        }
+    }
+
+    static func mb(_ v: Double) -> String { v == v.rounded() ? "\(Int(v))" : "\(v)" }
+
+    /// A size limit: a switch (off = no limit, stored as null) and a stepper in steps of 10 MB.
+    private func limitRow(_ title: String, _ key: WritableKeyPath<SyncExclusions, Double?>, _ fallback: Double) -> some View {
+        HStack {
+            Toggle(title, isOn: Binding(get: { data.exclusions[keyPath: key] != nil },
+                                        set: { on in var l = data.exclusions; l[keyPath: key] = on ? fallback : nil; change(l) }))
+            if let v = data.exclusions[keyPath: key] {
+                Stepper("", value: Binding(get: { v }, set: { n in var l = data.exclusions; l[keyPath: key] = max(1, n); change(l) }),
+                        in: 1...100_000, step: 10).labelsHidden()
+            }
+        }
+    }
+
+    private func addPattern() {
+        let next = data.exclusions.adding(pattern: newPattern)
+        newPattern = ""
+        change(next)
+    }
+
+    /// The folder picker opens on the project folder; a folder outside it is not added.
+    private func addFolder() {
+        guard !preview else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: data.root, isDirectory: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let p = SyncExclusions.folderPattern(url.path, root: data.root) else {
+            AppLog.app("sx3 project storage: a folder outside the project was not added")
+            return
+        }
+        change(data.exclusions.adding(pattern: p))
+    }
+
+    /// Every change goes through one path: excluding more in M2 or M3 asks first when files on the server match.
+    private func change(_ proposed: SyncExclusions) {
+        switch ExclusionEditor.propose(current: data.exclusions, proposed: proposed, mode: data.mode, uploadedMatches: data.uploadedMatches) {
+        case .unchanged: break
+        case .apply(let l): apply(l, removeOnServer: false)
+        case .applyUncounted(let l):
+            apply(l, removeOnServer: false)
+            if !preview { AppLog.app("sx3 project storage: the server count is not known, nothing is removed from the server") }
+        case .confirm(let c): asking = c
+        }
+    }
+
+    private func apply(_ l: SyncExclusions, removeOnServer: Bool) {
+        data.exclusions = l
+        guard !preview else { return }
+        if !Self.store.save(l, for: data.slug, removeOnServer: removeOnServer) {
+            AppLog.app("sx3 project storage: the exclusion list could not be saved")
+        }
+    }
+
+    /// A mode choice is a request for the switch flow (app-T9); the project keeps its mode until the switch succeeds.
+    private func choose(_ m: StorageMode) {
+        guard offered.contains(m) else { return }
+        data.pending = m == data.mode ? nil : m
+        guard !preview else { return }
+        let next = ProjectModeChoice.requests(Self.requests, slug: data.slug, current: data.mode, chosen: m)
+        UserDefaults.standard.set(next, forKey: ProjectModeChoice.requestsKey)
+        AppLog.app("sx3 project storage: \(data.slug) requested \(m.rawValue) (now \(data.mode.rawValue))")
+    }
+}

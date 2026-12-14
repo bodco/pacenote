@@ -1,0 +1,194 @@
+import AppKit
+import SwiftUI
+import LiveTipsCore
+
+// PB-122 app-T4 (SX3, spec 8.0, 1A.2): the first-start screen, the mode picker the project wizard uses, and the grace
+// banner. The logic is in LiveTipsCore/StorageFirstRun.swift (checked by CoreChecks). Nothing here moves a project:
+// Confirm hands a decision to `onConfirm`. The window opens from the first-start steps and from the app start (see
+// StorageFirstRunWindow) and never while the flag `sx3` is off. The banner has no live mount yet: the organization
+// policy per project comes from the server tasks; it is drawn by the appshots (SheetShotsStorage.swift).
+
+enum StorageModeText {
+    static func name(_ m: StorageMode) -> String {
+        L(m == .local ? "storage.m1.name" : m == .server ? "storage.m2.name" : "storage.m3.name")
+    }
+    static func sub(_ m: StorageMode) -> String {
+        L(m == .local ? "storage.m1.sub" : m == .server ? "storage.m2.sub" : "storage.m3.sub")
+    }
+}
+
+/// The modes as a radio list with the explanation under each one; `suggested` carries the "Suggested for you" tag.
+struct StorageModePicker: View {
+    let offered: [StorageMode]
+    var suggested: StorageMode?
+    @Binding var selection: StorageMode
+    var showOrgNoLocalNote = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(offered, id: \.self) { m in
+                Button { selection = m } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: selection == m ? "largecircle.fill.circle" : "circle")
+                            .foregroundStyle(selection == m ? PN.C.accent : PN.C.text3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(StorageModeText.name(m)).font(PN.sys(13, .semibold))
+                                if m == suggested {
+                                    Text(L("storage.firstRun.suggested")).font(PN.Font.caption.weight(.semibold))
+                                        .padding(.horizontal, 6).padding(.vertical, 1)
+                                        .background(Capsule().fill(PN.C.accent.opacity(0.2)))
+                                }
+                            }
+                            Text(StorageModeText.sub(m)).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selection == m ? .isSelected : [])
+            }
+            if showOrgNoLocalNote {
+                Text(L("storage.orgNoLocal")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+struct StorageFirstRunView: View {
+    @State private var state: StorageFirstRun
+    let projects: [StorageFirstRunProject]
+    var onConfirm: (StorageFirstRunDecision) -> Void
+    var onClose: () -> Void
+
+    init(audience: StorageAudience, projects: [StorageFirstRunProject],
+         onConfirm: @escaping (StorageFirstRunDecision) -> Void, onClose: @escaping () -> Void) {
+        _state = State(initialValue: StorageFirstRun(audience: audience))
+        self.projects = projects; self.onConfirm = onConfirm; self.onClose = onClose
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L("storage.firstRun.title")).font(PN.sys(15, .semibold))
+            Text(L("storage.firstRun.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            StorageModePicker(offered: state.offered, suggested: state.suggestedMode,
+                              selection: Binding(get: { state.selected }, set: { state.select($0) }))
+            if !projects.isEmpty {
+                Toggle(L("storage.allSame"), isOn: $state.applyToAll).toggleStyle(.pnCheckbox)
+            }
+            Spacer(minLength: 0)
+            HStack {
+                Button(L("common.cancel")) { state.close(); onClose() }.buttonStyle(.pnTertiary).keyboardShortcut(.cancelAction)
+                Spacer()
+                Button(L("common.continue")) { onConfirm(state.confirm(projects: projects)) }
+                    .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20).frame(width: 520, height: 430)
+    }
+}
+
+/// The banner on a project that is in M1 while its organization forbids M1 (1A.2). Nothing for any other state.
+struct OrgNoLocalBanner: View {
+    let project: String
+    let state: OrgNoLocalGrace
+
+    var body: some View {
+        switch state {
+        case .none: EmptyView()
+        case .banner(let days):
+            Text(L("storage.orgNoLocal.banner", ["project": project, "days": "\(days)"]))
+                .font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+        case .mustChoose:
+            Text(L("storage.orgNoLocal.ask", ["project": project]))
+                .font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Where the screen is opened from: `afterOnboarding` (a new account, from the first-start steps) and `showAtStart`
+/// (every start, from MenuBar.launchWindows once Home opens). Both do nothing with the flag `sx3` off (breakdown 7.2
+/// item 4: not even the audience is stored), signed out, during a call, or after a confirmed answer. Closing the window
+/// is not an answer, so the screen comes back at the next start (8.0). The first audience is kept, so a new account
+/// that closes the screen is not treated as an existing user next time (the first-start steps set `onboardingDone`).
+/// Confirm keeps the chosen mode as the account default on this Mac (the new project wizard preselects it) and the
+/// projects "all my projects" lists for the migration (app-T5a, app-T7); no project changes here.
+@MainActor
+enum StorageFirstRunWindow {
+    static var window: NSWindow?
+    static var closeObserver: NSObjectProtocol?
+    static let confirmedKey = "pn.sx3.firstRunConfirmed"
+    static let audienceKey = "pn.sx3.firstRunAudience"
+    /// The confirmed default mode (raw `StorageMode`) until the server keeps the account default (app-T5a).
+    static let defaultKey = "pn.sx3.accountDefault"
+    /// The slugs "Use this for all my projects" asked to move, for the migration (app-T7). Nothing reads them yet.
+    static let pendingMoveKey = "pn.sx3.firstRunPendingMove"
+
+    static var onboarded: Bool { UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded") }
+    /// The account default confirmed on this Mac, nil before the screen was answered.
+    static var savedDefault: StorageMode? { UserDefaults.standard.string(forKey: defaultKey).flatMap(StorageMode.init(rawValue:)) }
+
+    /// Keeps the first answer, only with the flag on.
+    static func recordAudience(flagOn: Bool, onboardedBefore: Bool, ownProjectCount: Int) {
+        let d = UserDefaults.standard
+        if let a = StorageAudience.toStore(flagOn: flagOn, stored: d.string(forKey: audienceKey), onboardedBefore: onboardedBefore,
+                                           ownProjectCount: ownProjectCount) { d.set(a, forKey: audienceKey) }
+    }
+
+    /// From the first-start steps, with `onboardingDone` read before they set it. `show` is false when a practice call
+    /// opens next: the audience is kept and the screen comes at the next start.
+    static func afterOnboarding(onboardedBefore: Bool, show: Bool) {
+        let settings = SettingsWindow.model
+        let flagOn = SX3Flag.on(settings.config)
+        recordAudience(flagOn: flagOn, onboardedBefore: onboardedBefore, ownProjectCount: 0)   // folders found in these steps do not make someone existing
+        // after Home, which the first-start steps open right after this call, so the screen is in front
+        if show && flagOn { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { showAtStart() } } }
+    }
+
+    /// From every start once Home is open; `MenuBar.launchWindows` calls it after What's new.
+    static func showAtStart() {
+        let settings = SettingsWindow.model
+        let projects = StorageFirstRun.own(settings.registry.projects)
+        showIfNeeded(flagOn: SX3Flag.on(settings.config), signedIn: PacenoteAccount.shared.signedIn,
+                     callIsLive: CallEngine.shared.isRunning, onboardedBefore: onboarded, projects: projects)
+    }
+
+    static func showIfNeeded(flagOn: Bool, signedIn: Bool, callIsLive: Bool, onboardedBefore: Bool, projects: [StorageFirstRunProject]) {
+        let d = UserDefaults.standard
+        guard StorageFirstRun.due(flagOn: flagOn, signedIn: signedIn, confirmedBefore: d.bool(forKey: confirmedKey)), !callIsLive, window == nil
+        else { return }
+        recordAudience(flagOn: flagOn, onboardedBefore: onboardedBefore, ownProjectCount: projects.count)
+        let audience = StorageAudience.resolve(stored: d.string(forKey: audienceKey), onboardedBefore: onboardedBefore, ownProjectCount: projects.count)
+        AppLog.app("sx3 first-start screen: shown (\(audience.rawValue))")
+        let w = NSWindow(contentViewController: NSHostingController(rootView: Localized {
+            StorageFirstRunView(audience: audience, projects: projects,
+                                onConfirm: { dec in save(dec); window?.close() },
+                                onClose: { window?.close() })
+        }))
+        w.tabbingMode = .disallowed
+        w.title = L("storage.firstRun.title")
+        w.styleMask.remove(.resizable)
+        w.isReleasedWhenClosed = false
+        window = w
+        // closed by the title bar too: forget the window, so the screen can open again in this session
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if let o = closeObserver { NotificationCenter.default.removeObserver(o) }
+                closeObserver = nil; window = nil
+            }
+        }
+        w.center(); w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Confirm: the default and the move list are kept, then the answer; no project is written.
+    static func save(_ dec: StorageFirstRunDecision) {
+        let d = UserDefaults.standard
+        d.set(dec.defaultMode.rawValue, forKey: defaultKey)
+        d.set(dec.moveSlugs, forKey: pendingMoveKey)
+        d.set(true, forKey: confirmedKey)
+        AppLog.app("sx3 first-start screen: confirmed \(dec.defaultMode.rawValue), \(dec.moveSlugs.count) to move, \(dec.skippedSlugs.count) skipped")
+    }
+}
