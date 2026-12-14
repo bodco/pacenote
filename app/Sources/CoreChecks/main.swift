@@ -9013,7 +9013,7 @@ func pythonCurrentPB131() {
     // once per app version, the stamp only after it worked
     expect(ComponentRefresh.due(app: "0.28.0 (280)", refreshed: nil) && ComponentRefresh.due(app: "0.28.0 (281)", refreshed: "0.28.0 (280)"), "PB-131: due after an update")
     expect(!ComponentRefresh.due(app: "0.28.0 (280)", refreshed: "0.28.0 (280)") && !ComponentRefresh.due(app: "", refreshed: nil), "PB-131: not due again")
-    expect(ComponentRefresh.order == ["python", "venv", "recorder", "tips"], "PB-131: python, venv, recorder, tips in that order")
+    expect(ComponentRefresh.order == ["python", "venv", "recorder", "tips", "whisper"], "PB-131: python, venv, recorder, tips in that order (PB-263: whisper last, for the speed)")
     expect(ComponentRefresh.order.allSatisfy { SetupPlan.base.contains($0) }, "PB-131: refreshed steps are base steps")
     // what a check line means: out of date is updated, never installed for the first time in the background
     typealias A = ComponentRefresh.Action

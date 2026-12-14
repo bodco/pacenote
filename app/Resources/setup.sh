@@ -223,7 +223,13 @@ case "$MODE:$STEP" in
   check:whisper)
     d="$HUB/models--${WHISPER_MODEL//\//--}"
     why "$d $([ -d "$d" ] && echo "exists, model files: $(find "$d" -name '*.safetensors' -o -name '*.npz' 2>/dev/null | wc -l | tr -d ' ')" || echo "absent")"
-    if [ -d "$d" ] && [ -n "$(find "$d" -name '*.safetensors' -o -name '*.npz' 2>/dev/null | head -1)" ]; then echo "OK $WHISPER_MODEL"; else echo "MISSING about 1.6 GB"; fi ;;
+    if [ -d "$d" ] && [ -n "$(find "$d" -name '*.safetensors' -o -name '*.npz' 2>/dev/null | head -1)" ]; then
+      # PB-263 fix round 2: the model is here, so the row stays OK (a call never waits for this); when the benchmark
+      # is due (an update, or this Mac now wants the lighter model) the mark makes the refresh after an app update run
+      # install:whisper once (ComponentRefresh.action). Reads asr_model.json only, writes nothing.
+      due=$("$VPY" "$APPROOT/src/asr_choice.py" check --root "$APPROOT" --hub "$HUB" 2>/dev/null || true)
+      if [ -n "$due" ]; then why "speech model: $due"; echo "OK $WHISPER_MODEL (speed to measure)"; else echo "OK $WHISPER_MODEL"; fi
+    else echo "MISSING not installed, about 1.6 GB"; fi ;;
   install:whisper)
     # PB-263 (rules/asr.yaml): the default model is always here; when it is, only the speed is measured and the model
     # this Mac picked (or the person chose in Settings > Components) is downloaded too (src/asr_choice.py bench).

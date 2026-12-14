@@ -187,6 +187,41 @@ def resolve(pinned: str | None, state: dict, on_battery: bool, is_installed=None
     return {"model": p, "source": "measured", "wanted": None}
 
 
+def resolve_file(pinned: str | None, state: dict, is_installed=None, rules: dict | None = None) -> dict:
+    """A recording transcribed from a file has no real time to keep up with, so it never takes the measured pick
+    (owner rule W3: quality wins): a pinned model, else the person's choice in Settings > Components (on this Mac),
+    else the default. -> {"model", "source", "wanted"} like resolve()."""
+    r = rules or RULES
+    have = is_installed or installed
+    dflt = default_repo(r)
+    if pinned and pinned != dflt:
+        return {"model": pinned, "source": "pinned", "wanted": None}
+    choice = (state or {}).get("choice")
+    if choice and choice != "auto" and choice in repos(r) and have(choice):
+        return {"model": choice, "source": "person", "wanted": None}
+    return {"model": dflt, "source": "default", "wanted": None}
+
+
+# setup.sh check:whisper appends this to its OK line when bench_due() says why; the app's refresh after an update
+# (ComponentRefresh.action, SpeechModel.measureMark) then runs install:whisper once, which measures and downloads.
+MEASURE_MARK = "(speed to measure)"
+
+
+def bench_due(state: dict, is_installed=None, rules: dict | None = None) -> str | None:
+    """Why the benchmark should run on a Mac that already has the default model (an update from a version without
+    PB-263, or a call measured it slower since): the model this Mac may want is not here, or the speed was never
+    measured nor tried. None when nothing is due."""
+    r = rules or RULES
+    have = is_installed or installed
+    st = state or {}
+    t = target(st, r)
+    if not have(t):
+        return f"the {label_of(t, r)} speech model for this Mac is not downloaded"
+    if not st.get("bench") and not ((st.get("measured") or {}).get(default_repo(r))):
+        return "the speech model speed was never measured"
+    return None
+
+
 def target(state: dict, rules: dict | None = None) -> str:
     """The model setup.sh downloads besides the default: the person's choice, else the pick on battery (the lightest
     a call of this Mac may want). The default when nothing else is wanted."""
@@ -214,6 +249,17 @@ class Backlog:
         self.saved: dict = {}
         self.times = 0
         self.calm = 0
+        # what was decoded lately (channel, t_start, t_end): the other side's speech is not a pause of this side
+        self.heard: list = []
+        # where each side's last merged run ended: the other side's run stops there, so an echo of the call on the mic
+        # is merged over the same span and the transcript's echo check still finds it
+        self.run_end: dict = {}
+
+    def note(self, channel: str, t_start: float, t_end: float, merged: bool) -> None:
+        self.heard.append((channel, t_start, t_end))
+        self.heard = [h for h in self.heard if t_end - h[2] <= 120]
+        if merged:
+            self.run_end[channel] = t_end
 
     def observe(self, waiting: int) -> str | None:
         if not self.on and waiting >= int(self.r["degrade_at"]):
@@ -272,6 +318,13 @@ def measure(transcribe, clips: list, runs: int) -> float | None:
     return total_audio / max(statistics.median(times), 1e-6)
 
 
+def mark_bench(state: dict, result: str) -> dict:
+    """The benchmark ran on this Mac (bench_due() stops asking for it); no text, a time and a word."""
+    st = dict(state or {})
+    st["bench"] = {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "result": result}
+    return st
+
+
 def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
     """Measure the default model on this Mac; when it lacks the headroom and mode is pick, download the next lighter
     one and measure it too. Never fails the install: a Mac without `say` keeps the default unmeasured."""
@@ -284,6 +337,7 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
         clips = [c for c in (_say_clip(t, Path(td) / f"c{i}.wav") for i, t in enumerate(BENCH_TEXT)) if c is not None]
     if not clips:
         out("Speech model speed: not measured (no speech synthesis on this Mac)")
+        save_state(path, mark_bench(load_state(path), "no speech synthesis"))   # tried: not again at every update
         return 0
     import mlx_whisper  # type: ignore
     need = float(r["first_run"]["battery_min_speed_x" if batt else "min_speed_x"])
@@ -317,6 +371,8 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
         out(f"Downloading the {label_of(t, r)} speech model...")
         from huggingface_hub import snapshot_download  # type: ignore
         snapshot_download(t, cache_dir=str(hub))
+    state = mark_bench(load_state(path), "measured")
+    save_state(path, state)
     p = resolve(None, state, batt, lambda x: installed(x, hub), r)
     out(f"Speech model for calls: {p['model']} ({p['source']})")
     return 0
@@ -325,7 +381,7 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
 def main(argv: list[str]) -> int:
     import argparse
     ap = argparse.ArgumentParser(description="PB-263: speech model benchmark and choice")
-    ap.add_argument("cmd", choices=["bench", "target", "show"])
+    ap.add_argument("cmd", choices=["bench", "target", "show", "check"])
     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     ap.add_argument("--hub", default=None)
     a = ap.parse_args(argv)
@@ -333,6 +389,11 @@ def main(argv: list[str]) -> int:
     state = load_state(Path(a.root) / STATE_NAME)
     if a.cmd == "target":
         print(target(state))
+        return 0
+    if a.cmd == "check":                  # setup.sh check:whisper: prints why the benchmark is due, nothing when not
+        why = bench_due(state, lambda x: installed(x, hub))
+        if why:
+            print(why)
         return 0
     if a.cmd == "show":
         print(json.dumps(resolve(None, state, on_battery(), lambda x: installed(x, hub))))

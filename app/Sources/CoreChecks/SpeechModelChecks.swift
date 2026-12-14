@@ -29,4 +29,23 @@ func speechModelPB263() {
                 "/H/.cache/huggingface/hub/models--mlx-community--whisper-small-mlx/snapshots/abc": ["weights.npz"]]
     expect(SpeechModel.installed(small, home: "/H", list: { tree[$0] ?? [] }), "PB-263: a snapshot with weights is installed")
     expect(!SpeechModel.installed(turbo, home: "/H", list: { tree[$0] ?? [] }), "PB-263: no snapshot, not installed")
+    // fix round 2: an updated Mac with the model already here measures its speed once after the update (the refresh),
+    // and the row stays OK, so a call never waits for it; a model not installed at all is still Setup's
+    typealias A = ComponentRefresh.Action
+    expect(ComponentRefresh.order.last == "whisper", "PB-263 r2: the refresh measures the speech model last")
+    expect(ComponentRefresh.action("OK mlx-community/whisper-large-v3-turbo " + SpeechModel.measureMark) == A.update,
+           "PB-263 r2: speed to measure runs install:whisper in the refresh")
+    expect(ComponentRefresh.action("OK mlx-community/whisper-large-v3-turbo") == A.ok, "PB-263 r2: measured, nothing to do")
+    expect(ComponentRefresh.action("MISSING not installed, about 1.6 GB") == A.skip, "PB-263 r2: never a first 1.6 GB download in the background")
+    expect(SetupPlan.callBlocking.contains("whisper") && ("OK x " + SpeechModel.measureMark).hasPrefix("OK"), "PB-263 r2: the marked row is OK, no call is blocked")
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    expect(ComponentRefresh.speechDue(afterCall: false, last: nil, now: t0), "PB-263 r2: never checked, due")
+    expect(!ComponentRefresh.speechDue(afterCall: false, last: t0.addingTimeInterval(-3600), now: t0), "PB-263 r2: not every tick")
+    expect(ComponentRefresh.speechDue(afterCall: true, last: t0.addingTimeInterval(-60), now: t0), "PB-263 r2: after a call it is checked again")
+    expect(ComponentRefresh.speechDue(afterCall: false, last: t0.addingTimeInterval(-86_400), now: t0), "PB-263 r2: and once a day")
+    expect(ComponentRefresh.yieldsToCall("whisper") && !ComponentRefresh.yieldsToCall("recorder") && !ComponentRefresh.yieldsToCall(nil),
+           "PB-263 r2: only the speed measure yields to a call; a package install still holds it")
+    expect(SpeechModel.summary(s) == "auto power=whisper-small-mlx battery=whisper-small-mlx", "PB-263 r2: the logs name the picked model")
+    expect(SpeechModel.summary(back) == "whisper-large-v3-turbo (chosen)" && SpeechModel.summary(SpeechModel.State()) == "auto power=whisper-large-v3-turbo battery=whisper-large-v3-turbo",
+           "PB-263 r2: a chosen model and an unmeasured Mac in the logs")
 }

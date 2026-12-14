@@ -101,7 +101,9 @@ public enum SetupPlan {
 /// CoreChecks can test it; the app runs setup.sh (ComponentRefresher, SetupModel.refreshAfterUpdate).
 public enum ComponentRefresh {
     /// The steps checked and, when out of date, installed again after an app update, in this order.
-    public static let order = ["python", "venv", "recorder", "tips"]
+    /// PB-263 fix round 2: whisper last, only to measure the speech model's speed once (and fetch the lighter model this
+    /// Mac wants); its check says OK with SpeechModel.measureMark, so a call never waits for it.
+    public static let order = ["python", "venv", "recorder", "tips", "whisper"]
     public static let ytdlpEvery: TimeInterval = 7 * 86_400
 
     /// Due when this app version has not been refreshed yet (the stamp is written only after a refresh that worked).
@@ -116,7 +118,7 @@ public enum ComponentRefresh {
     /// What one setup.sh `check` line means for the refresh: OK, out of date (installed, but not as the app wants it),
     /// or not installed at all (skip: a first install is Setup's, never a silent download in the background).
     public static func action(_ check: String) -> Action {
-        if check.hasPrefix("OK") { return .ok }
+        if check.hasPrefix("OK") { return check.hasSuffix(SpeechModel.measureMark) ? .update : .ok }
         guard check.hasPrefix("MISSING") else { return .skip }
         let d = check.dropFirst("MISSING".count).trimmingCharacters(in: .whitespaces)
         if d.isEmpty || d.hasPrefix("Python ") || d.hasPrefix("not installed") || d.hasPrefix("not checked") { return .skip }
@@ -182,6 +184,16 @@ public enum ComponentRefresh {
 
     /// yt-dlp: at most once a week (the last attempt counts, so a Mac without internet does not retry every launch;
     /// fix round 1: an attempt Setup was too busy for, or a call stopped, is not counted).
+    /// PB-263 fix round 2: the speech model's speed measure (setup.sh install:whisper, only when its check carries
+    /// SpeechModel.measureMark) is looked at after every call (a call may have measured this Mac slower) and else once
+    /// a day. It never holds a call: a call that starts stops it (yieldsToCall), and it runs again later.
+    public static let speechEvery: TimeInterval = 86_400
+    public static func speechDue(afterCall: Bool, last: Date?, now: Date) -> Bool {
+        guard !afterCall, let last else { return true }
+        return now.timeIntervalSince(last) >= speechEvery || now < last
+    }
+    public static func yieldsToCall(_ step: String?) -> Bool { step == "whisper" }
+
     public static func ytdlpDue(last: Date?, now: Date) -> Bool {
         guard let last else { return true }
         return now.timeIntervalSince(last) >= ytdlpEvery || now < last

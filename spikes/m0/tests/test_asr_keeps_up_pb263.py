@@ -281,15 +281,16 @@ def test_backlog_degrades_and_recovers_with_hysteresis(T):
     assert (cfg["max_segment"], cfg["soft_segment"]) == base
 
 
-def _run_live(T, degrade: bool, n=60, every=0.7, cost=2.1):
-    """A simulated clock (no sleeps, the same result under any load): the other side speaks a 2 s phrase every 0.7 s
-    of call time (a fast talker, cut at short pauses), a decode costs 2.1 s whatever its length (the 30 s window of a
-    slow Mac). -> (largest queue seen, segments decoded, decodes)."""
+def _run_live(T, degrade: bool, n=60, every=0.7, cost=2.1, channels=lambda i: "them", step=2.1, on_decode=None):
+    """A simulated clock (no sleeps, the same result under any load): a 2 s phrase every `step` s of speech arrives
+    every `every` s of call time (a fast talker, cut at short pauses), a decode costs `cost` s whatever its length (the
+    30 s window of a slow Mac). `channels(i)` is the side of phrase i. -> (largest queue seen, segments decoded,
+    decodes)."""
     q = queue.Queue()
     cfg = dict(T.DEFAULTS)
     backlog = AC.Backlog(cfg) if degrade else None
     t0 = 1_800_000_000.0
-    segs = [_seg(T, "them", t0 + i * 2.1) for i in range(n)]
+    segs = [_seg(T, channels(i), t0 + i * step) for i in range(n)]
     clock, i, peak, n_segs, decodes = 0.0, 0, 0, 0, 0
     while i < n or not q.empty():
         while i < n and i * every <= clock:
@@ -300,6 +301,8 @@ def _run_live(T, degrade: bool, n=60, every=0.7, cost=2.1):
             clock = i * every
             continue
         seg, extra = T.next_segment(q.get(), q, backlog)
+        if on_decode is not None:
+            on_decode(seg, extra)
         clock += cost
         decodes += 1
         n_segs += extra + 1
@@ -351,3 +354,241 @@ def test_recorded_backlog_stop_is_fast_and_all_lines_land(T, tmp_path):
     assert n == 1
     text = out.read_text(encoding="utf-8")
     assert text.count("(2.0s)") == 20
+
+
+# ---------------------------------------------------------------- fix round 2
+
+ALTERNATE = lambda i: "them" if i % 2 else "me"          # noqa: E731
+PAIRS = lambda i: "them" if (i // 2) % 2 else "me"       # noqa: E731
+
+
+@pytest.mark.parametrize("channels", [ALTERNATE, PAIRS], ids=["alternate", "pairs"])
+@pytest.mark.parametrize("cost", [2.15, 2.4])           # the tester's Air (0.93x) and a slower one
+def test_a_conversation_at_talking_pace_keeps_the_queue_below_five(T, channels, cost):
+    """Review r2 blocker 1 (the reviewer's run): a 2 s phrase every 2.1 s, both sides in turn, 300 phrases."""
+    peak, n_segs, decodes = _run_live(T, degrade=True, n=300, every=2.1, cost=cost, channels=channels)
+    assert peak < 5, peak
+    assert n_segs == 300 and decodes < 300
+    peak_off, _, _ = _run_live(T, degrade=False, n=300, every=2.1, cost=cost, channels=channels)
+    assert peak_off >= 5                                   # without longer chunks the same talk queues up
+
+
+@pytest.mark.parametrize("channels", [ALTERNATE, PAIRS], ids=["alternate", "pairs"])
+def test_a_fast_talker_on_both_sides_does_not_grow_the_queue(T, channels):
+    """Speech arriving three times faster than this Mac decodes it, both sides in turn: each side is one decode per
+    round, so the queue holds about one round of both sides and stays there however long the call is (without longer
+    chunks it grows with the call)."""
+    p60, n60, _ = _run_live(T, degrade=True, n=60, channels=channels)
+    p300, n300, _ = _run_live(T, degrade=True, n=300, channels=channels)
+    off60, _, _ = _run_live(T, degrade=False, n=60, channels=channels)
+    off300, _, _ = _run_live(T, degrade=False, n=300, channels=channels)
+    assert (n60, n300) == (60, 300)
+    assert p300 <= p60 < 10, (p60, p300)
+    assert off300 > off60 > 4 * p60
+
+
+def _run_echo(T, degrade: bool, n: int, every: float, cost: float):
+    """The call heard on the mic too: every phrase comes on both sides at the same moment (two segments per phrase),
+    one phrase every `every` s, a decode of `cost` s. -> (largest queue, segments decoded)."""
+    q = queue.Queue()
+    backlog = AC.Backlog(dict(T.DEFAULTS)) if degrade else None
+    t0 = 1_800_000_000.0
+    clock, i, peak, done = 0.0, 0, 0, 0
+    while i < n or not q.empty():
+        while i < n and i * every <= clock:
+            for ch in ("them", "me"):
+                q.put(_seg(T, ch, t0 + i * 2.1))
+            i += 1
+            peak = max(peak, q.qsize())
+        if q.empty():
+            clock = i * every
+            continue
+        _, extra = T.next_segment(q.get(), q, backlog)
+        clock += cost
+        done += extra + 1
+        for _ in range(extra + 1):
+            q.task_done()
+    return peak, done
+
+
+@pytest.mark.parametrize("every", [2.1, 1.0])
+def test_the_call_heard_on_the_mic_does_not_grow_the_queue(T, every):
+    """The reviewer's real case (no headphones): two segments per phrase, the tester's Air (a decode of 2.15 s), so
+    twice the work of one side. Each side is one decode per round, so the queue holds about one round of both sides
+    (6 at talking pace, 10 with a phrase a second: measured, pinned here) and does not grow with the call; without
+    longer chunks it grows with every phrase. Under 5 here needs the lighter model (AC 1), not longer chunks."""
+    on60, _ = _run_echo(T, True, 60, every, 2.15)
+    on, done = _run_echo(T, True, 300, every, 2.15)
+    off, _ = _run_echo(T, False, 300, every, 2.15)
+    assert done == 600 and off > 4 * on
+    assert on <= on60 + 1                                  # bounded: the same at 2 and at 10 minutes of talk
+    assert on <= (6 if every >= 2.1 else 10), on
+
+
+def test_merge_takes_this_side_from_anywhere_in_the_queue_and_keeps_the_other_in_order(T):
+    q = queue.Queue()
+    t0 = 1_800_000_000.0
+    segs = [_seg(T, "them" if i % 2 else "me", t0 + i * 2.1) for i in range(1, 8)]   # them, me, them, ...
+    for s in segs:
+        q.put(s)
+    first = _seg(T, "me", t0)
+    merged, extra = T.merge_waiting(first, q, max_s=24.0, gap_s=1.5)
+    assert merged.channel == "me" and extra == 3                    # every waiting "me" phrase: the "them" turns
+    assert [s.channel for s in q.queue] == ["them"] * 4             # between them are speech, not a pause
+    assert [s.t_start for s in q.queue] == sorted(s.t_start for s in q.queue)
+    for _ in range(extra):
+        q.task_done()
+
+
+def test_a_real_pause_still_ends_the_run_with_the_other_side_waiting(T):
+    q = queue.Queue()
+    t0 = 1_800_000_000.0
+    q.put(_seg(T, "them", t0 + 2.1, secs=0.5))          # a short reply, then 4.6 s of silence
+    q.put(_seg(T, "me", t0 + 7.2))
+    merged, extra = T.merge_waiting(_seg(T, "me", t0), q, max_s=24.0, gap_s=1.5)
+    assert extra == 0 and q.qsize() == 2
+
+
+def _words(audio) -> str:
+    """A fake decode that says which phrases a chunk holds: phrase k's audio is the constant k / 1000 (the pause
+    padding is 0), so a merged chunk reads as its phrases in order, like Whisper on the glued audio."""
+    ids = []
+    for v in np.round(np.asarray(audio) * 1000).astype(int):
+        if v and (not ids or ids[-1] != v):
+            ids.append(int(v))
+    return " ".join(f"alpha{k} bravo{k} charlie{k}" for k in ids)
+
+
+def _phrase(T, ch, k, t0, secs=2.0):
+    return T.Segment(ch, t0, t0 + secs, np.full(int(T.SR * secs), k / 1000, dtype=np.float32), voiced_s=secs - 0.2)
+
+
+def test_the_call_heard_on_the_mic_is_merged_over_the_same_span_so_the_echo_is_dropped(T, tmp_path):
+    """Review r2 (advisor): without headphones the mic hears the call, the same phrase is on both sides. Both sides
+    merge, and the mic's run stops where the call's run ended, so the transcript's echo check still drops it."""
+    q = queue.Queue()
+    cfg = dict(T.DEFAULTS)
+    backlog = AC.Backlog(cfg)
+    backlog.observe(AC.RULES["backlog"]["degrade_at"])
+    t0 = 1_800_000_000.0
+    for k in range(1, 31):                               # 30 phrases, each on both sides at the same moment
+        for ch in ("them", "me"):
+            q.put(_phrase(T, ch, k, t0 + k * 2.1))
+    out = tmp_path / "t.md"
+    w = T.Writer(out, cfg, "")
+    decodes = 0
+    while not q.empty():
+        seg, extra = T.next_segment(q.get(), q, backlog)
+        decodes += 1
+        w.add(T.Line(seg.channel, seg.t_start, "en", _words(seg.audio)))
+        for _ in range(extra + 1):
+            q.task_done()
+    w.close("")
+    rows = [r for r in out.read_text(encoding="utf-8").splitlines() if r.strip()]
+    assert decodes < 60
+    assert rows and all(cfg["them_label"] in r for r in rows), rows      # no mic line: every one was an echo
+    text = " ".join(rows)
+    assert all(f"alpha{k} " in text for k in range(1, 31))               # and every phrase is in the transcript
+
+
+def test_end_call_with_a_merged_chunk_in_hand_loses_nothing(T, tmp_path):
+    """AC 5 with longer chunks on: the worker holds a merged chunk at End call; it goes to the spool whole, the saved
+    moment still comes at once, and every phrase lands in the transcript."""
+    state, control = tmp_path / "state", tmp_path / "control"
+    state.mkdir()
+    control.mkdir()
+    out = tmp_path / "proj" / "live" / "2026-12-14-weekly-sync" / "2026-12-14-1000-weekly-sync.app.md"
+    out.parent.mkdir(parents=True)
+    out.write_text("# Live transcript: Weekly sync\n\n", encoding="utf-8")
+    (control / "active.json").write_text("{}", encoding="utf-8")
+    q = queue.Queue()
+    t0 = 1_800_000_000.0
+    for k in range(1, 21):
+        q.put(_phrase(T, "them" if k % 2 else "me", k, t0 + k * 2.1))
+    cfg = dict(T.DEFAULTS, langs=["en"], me_lang="en", slug="weekly-sync")
+    backlog = AC.Backlog(dict(cfg))
+    backlog.observe(AC.RULES["backlog"]["degrade_at"])
+    inflight = T.TailInflight()
+    seg, extra = T.next_segment(q.get(), q, backlog)     # what the worker holds when End call comes
+    assert extra > 0
+    inflight.take(seg)
+    status = {"state": "recording", "lines": 0}
+    started = time.time()
+    spool, items = T.tail_begin(state, control, out, q, inflight, status, lambda: None, cfg, 4242)
+    assert time.time() - started < 3.0 and status["state"] == "stopped"
+    assert status["tail_pending"] == len(items) + 1 == 20 - extra   # the merged chunk is one spooled item
+    assert q.unfinished_tasks == extra + 1                # the worker's own count: done when it lets go
+    for _ in range(extra + 1):
+        q.task_done()
+    q.join()
+
+    class Phrases(T.FakeWhisper):
+        def transcribe(self, audio, language, prompt):
+            return _words(audio), language or self.langs[0]
+
+    assert T.finish_tails(state, lambda c: Phrases(c)) == 1
+    text = out.read_text(encoding="utf-8")
+    assert all(f"alpha{k} " in text for k in range(1, 21)), text
+
+
+def test_the_call_speed_counts_merged_chunks_per_phrase(T):
+    """Review r2 blocker 2: a Mac that is behind decodes merged chunks almost all the call; their speed still counts,
+    as if each phrase were decoded alone, so the model never looks faster and the measure reaches call_min_audio_s."""
+    m = {}
+    T.meter_add(m, 2.0, 2.4, 1)
+    assert m["audio_s"] / m["decode_s"] == pytest.approx(2.0 / 2.4)
+    T.meter_add(m, 20.0, 2.4, 10)                         # ten 2 s phrases in one decode of about the same cost
+    assert m["audio_s"] / m["decode_s"] == pytest.approx(2.0 / 2.4)
+    meter = {}
+    _run_live(T, degrade=True, n=300, every=2.1, cost=2.4, channels=ALTERNATE,
+              on_decode=lambda seg, extra: T.meter_add(meter, getattr(seg, "phrases_s", seg.duration), 2.4, extra + 1))
+    assert meter["audio_s"] == pytest.approx(300 * 2.0)   # the phrases only: the glued pauses are not speech
+    assert meter["audio_s"] >= AC.RULES["first_run"]["call_min_audio_s"]
+    assert meter["audio_s"] / meter["decode_s"] == pytest.approx(2.0 / 2.4)   # the live speed, merged or not
+
+
+def test_a_file_keeps_the_full_model_on_a_slow_mac(T, tmp_path, monkeypatch):
+    """Review r2 blocker 3: a recording from a file has no real time to keep up with (W3: quality wins)."""
+    import importlib
+    import types
+    monkeypatch.setattr(T, "ROOT", tmp_path)
+    monkeypatch.setattr(AC, "installed", lambda repo, hub=None: True)
+    monkeypatch.setattr(AC, "on_battery", lambda: True)
+    AC.save_state(tmp_path / "asr_model.json", {"measured": {TURBO: {"power": 0.9, "battery": 0.9}}})
+    fromfile = importlib.import_module("fromfile")
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def resolve_model(cfg, requested=None, **kw):
+        T.resolve_model(cfg, requested, **kw)
+        seen.append(cfg["model"])
+        raise Stop
+    fake = types.SimpleNamespace(DEFAULTS=T.DEFAULTS, ROOT=tmp_path, resolve_model=resolve_model)
+    args = types.SimpleNamespace(langs="en", model=None)
+    with pytest.raises(Stop):
+        fromfile.run(args, fake)
+    assert seen == [TURBO]                                 # a call on this Mac would take Small
+    assert T.resolve_model(dict(T.DEFAULTS))["model"] == SMALL
+    AC.save_state(tmp_path / "asr_model.json", {"choice": SMALL})
+    assert T.resolve_model(dict(T.DEFAULTS), live=False)["model"] == SMALL      # the person's choice counts
+    AC.save_state(tmp_path / "asr_model.json", {"choice": "auto", "measured": {TURBO: {"battery": 0.5}}})
+    assert T.resolve_model(dict(T.DEFAULTS), SMALL, live=False)["model"] == SMALL   # --model still pins it
+
+
+def test_an_updated_mac_is_due_for_the_benchmark_once():
+    """Review r2 blocker 2: a Mac that had Turbo before PB-263 never ran install:whisper again; setup.sh check:whisper
+    asks asr_choice whether the benchmark is due and marks its OK line, the refresh after the update runs it once."""
+    both, only_turbo = _installed(TURBO, SMALL), _installed(TURBO)
+    assert AC.bench_due({}, only_turbo)                                       # updated: never measured
+    st = AC.mark_bench(AC.record_measure({}, TURBO, 6.0, False, "bench"), "measured")
+    assert AC.bench_due(st, only_turbo) is None                               # a fast Mac: nothing more
+    slow = AC.record_measure({}, TURBO, 0.93, True, "call")                   # the tester's Air after a call
+    assert "Small" in AC.bench_due(AC.mark_bench(slow, "measured"), only_turbo)   # Small is wanted and missing
+    assert AC.bench_due(AC.mark_bench(slow, "measured"), both) is None
+    assert AC.bench_due(AC.mark_bench({}, "no speech synthesis"), only_turbo) is None   # tried: not every update
+    sh = (REPO / "app" / "Resources" / "setup.sh").read_text(encoding="utf-8")
+    swift = (REPO / "app" / "Sources" / "LiveTipsCore" / "SpeechModel.swift").read_text(encoding="utf-8")
+    assert ('"' + AC.MEASURE_MARK + '"') in swift and (AC.MEASURE_MARK + '"') in sh
+    assert 'asr_choice.py" check' in sh

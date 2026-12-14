@@ -21,6 +21,9 @@ final class ComponentRefresher {
     private(set) var installing: String?
     /// A call was refused during the update: the run stops at the next safe point instead of starting another step.
     private var callWanted = false
+    static let speechKey = "speechModelMeasureCheckedAt"
+    /// PB-263 fix round 2: a call ended (or stopped a measure): the speech model check runs at the next idle tick.
+    private var speechAfterCall = false
 
     var appVersion: String { AppLog.appVersion + " (" + AppLog.build + ")" }
 
@@ -52,6 +55,14 @@ final class ComponentRefresher {
 
     /// Asked by every call and transcription start: nil = go, else the line to show (the update finishes its step first).
     func holdStart() -> String? {
+        // PB-263 fix round 2: the speech model's speed measure never holds a call (it would also hold a second model in
+        // memory next to the call's): it is stopped and runs again after a call or the next day
+        if ComponentRefresh.yieldsToCall(installing) {
+            SetupWindow.model.cancelProcess("whisper")
+            AppLog.app("speech model speed: stopped for a call or a transcription, measured again later")
+            speechAfterCall = true
+            return nil
+        }
         guard case .hold(let id) = ComponentRefresh.startGate(installing: installing) else { return nil }
         callWanted = true
         AppLog.app("call or transcription held: the background update installs \(id)")
@@ -64,6 +75,7 @@ final class ComponentRefresher {
         NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { _ in
             // PB-262: callEnded can come during the next call (a tail finished); that call's end ticks again
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) { MainActor.assumeIsolated {
+                ComponentRefresher.shared.speechAfterCall = true      // PB-263: this call may have measured the Mac slower
                 if !CallEngine.shared.isRunning { ComponentRefresher.shared.tick() }
             } }
         }
@@ -93,6 +105,14 @@ final class ComponentRefresher {
                 self.installing = nil
                 self.working = false
             }
+        } else if ComponentRefresh.speechDue(afterCall: speechAfterCall, last: d.object(forKey: Self.speechKey) as? Date, now: Date()) {
+            working = true
+            speechAfterCall = false
+            Task { @MainActor in
+                if await self.measureSpeech() { d.set(Date(), forKey: Self.speechKey) }
+                self.installing = nil
+                self.working = false
+            }
         } else if ComponentRefresh.ytdlpDue(last: d.object(forKey: Self.ytdlpKey) as? Date, now: Date()) {
             working = true
             Task { @MainActor in
@@ -100,6 +120,24 @@ final class ComponentRefresher {
                 self.working = false
             }
         }
+    }
+
+    /// PB-263 fix round 2: when setup.sh check:whisper says the speed is to measure (never measured, or this Mac now
+    /// wants the lighter model and it is not here), install:whisper measures it and fetches that model, in the
+    /// background. Returns whether the day counts (false when a call or Setup got in the way: tried at the next tick).
+    private func measureSpeech() async -> Bool {
+        let setup = SetupWindow.model
+        var out = ""
+        _ = await setup.run("check", "whisper") { out = $0 }
+        guard out.hasPrefix("OK"), ComponentRefresh.action(out) == .update else { return true }
+        guard quiet else { return false }
+        AppLog.header("setup.log", "speech model speed")
+        installing = "whisper"
+        let rc = await setup.installAddOn("whisper") { AppLog.setup("  " + $0) }
+        installing = nil
+        guard rc != -1 else { return false }
+        AppLog.app("speech model speed: \(rc == 0 ? "measured" : "not measured (rc \(rc))")")
+        return true             // a real attempt counts the day (offline: not every 10 minutes); a call end tries again
     }
 
     /// yt-dlp follows the sites it downloads from; an old one stops working with them. Only when it is installed.

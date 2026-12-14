@@ -17,6 +17,16 @@ public enum SpeechModel {
     ]
     public static var defaultRepo: String { models[0].repo }
     public static let fileName = "asr_model.json"
+    /// setup.sh check:whisper ends its OK line with this when the benchmark is due (asr_choice.MEASURE_MARK): the
+    /// refresh after an app update then runs install:whisper once (ComponentRefresh.action).
+    public static let measureMark = "(speed to measure)"
+
+    /// For the logs' headers (AppLog): the model of calls as the file says, short names, no paths.
+    public static func summary(_ s: State) -> String {
+        func short(_ r: String?) -> String { (r ?? defaultRepo).split(separator: "/").last.map(String.init) ?? "" }
+        if s.choice != "auto" { return short(s.choice) + " (chosen)" }
+        return "auto power=\(short(s.pickPower)) battery=\(short(s.pickBattery))"
+    }
 
     public static func label(_ repo: String) -> String {
         models.first { $0.repo == repo }?.label ?? (repo.split(separator: "/").last.map(String.init) ?? repo)

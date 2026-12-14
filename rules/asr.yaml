@@ -25,8 +25,9 @@ first_run:
   # a call shorter than this many seconds of decoded speech does not update the measure
   call_min_audio_s: 60
 # During a call the model never changes (W3, and a second model would not fit an 8 GB Mac). When segments wait, the
-# engine decodes longer chunks: the waiting run of one side is merged into one decode (Whisper costs about the same per
-# call whatever the length), and the segmenter cuts longer phrases until the queue is empty again.
+# engine decodes longer chunks: the waiting phrases of each side are merged into one decode (Whisper costs about the
+# same per call whatever the length; the other side's turn between them is not a pause; the mic's run ends where the
+# call's run ended, so an echo still matches), and the segmenter cuts longer phrases until the queue is empty again.
 backlog:
   degrade_at: 2          # waiting segments that switch longer chunks on (AC: the queue stays under 5)
   recover_at: 0          # ... and off again, once the queue was this short for

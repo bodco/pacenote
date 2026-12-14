@@ -1327,21 +1327,47 @@ class TailInflight:
             sp.done(p)
 
 
-def merge_waiting(seg: "Segment", q, max_s: float, gap_s: float) -> "tuple[Segment, int]":
-    """PB-263: the waiting run of the same side right behind `seg` becomes one longer chunk (one Whisper call instead
-    of several: each call costs about one 30 s window whatever its length). Only phrases at most gap_s apart, up to
-    max_s of audio; the queue order is kept (the first other-side segment ends the run). -> (segment, how many more
-    were taken from the queue: the caller marks them done)."""
+def _silence(a: float, b: float, spans) -> float:
+    """Seconds of [a, b] that no span (t_start, t_end) covers."""
+    if b <= a:
+        return 0.0
+    covered, edge = 0.0, a
+    for s, e in sorted((max(a, s), min(b, e)) for s, e in spans if e > a and s < b):
+        if e > edge:
+            covered += e - max(s, edge)
+            edge = e
+    return (b - a) - covered
+
+
+def merge_waiting(seg: "Segment", q, max_s: float, gap_s: float, heard=(), cut_at: float | None = None
+                  ) -> "tuple[Segment, int]":
+    """PB-263: the waiting phrases of `seg`'s side become one longer chunk (one Whisper call instead of several: each
+    call costs about one 30 s window whatever its length). Fix round 2: taken from anywhere in the queue, so phrases of
+    both sides in turn (or the call heard on the mic too) still merge; the other side's segments stay where they are,
+    in order. The gap between two phrases counts only the silence of the whole call: the other side's speech in it
+    (waiting, or in `heard`: decoded lately) is a turn, not a pause. Up to max_s of audio; a phrase starting at or after
+    `cut_at` is not taken (the other side's last merged run ended there). -> (segment, how many more were taken from
+    the queue: the caller marks them done)."""
     parts = [seg]
     total = seg.duration
     with q.mutex:
         dq = q.queue
-        while dq:
-            nxt = dq[0]
-            if nxt.channel != seg.channel or nxt.t_start - parts[-1].t_end > gap_s or total + nxt.duration > max_s:
-                break
-            parts.append(dq.popleft())
+        other = [(s.t_start, s.t_end) for s in dq if s.channel != seg.channel]
+        other += [(s, e) for ch, s, e in heard if ch != seg.channel]
+        taken = set()
+        for nxt in dq:
+            if nxt.channel != seg.channel:
+                continue
+            if ((cut_at is not None and nxt.t_start >= cut_at) or total + nxt.duration > max_s
+                    or _silence(parts[-1].t_end, nxt.t_start, other) > gap_s):
+                break                     # this side's order is kept: a phrase is never skipped for a later one
+            parts.append(nxt)
+            taken.add(id(nxt))
             total += nxt.duration
+        if taken:
+            rest = [s for s in dq if id(s) not in taken]
+            dq.clear()
+            dq.extend(rest)
     if len(parts) == 1:
         return seg, 0
     chunks = []
@@ -1357,6 +1383,7 @@ def merge_waiting(seg: "Segment", q, max_s: float, gap_s: float) -> "tuple[Segme
         rms = float(np.sqrt(sum(p.voiced_rms ** 2 * p.voiced_s for p in parts) / w))
     merged = Segment(seg.channel, parts[0].t_start, parts[-1].t_end, np.concatenate(chunks),
                      voiced_s=sum(p.voiced_s for p in parts) if known else -1.0, voiced_rms=rms)
+    merged.phrases_s = total          # the phrases' own audio, without the pauses glued between them (the call meter)
     return merged, len(parts) - 1
 
 
@@ -1371,9 +1398,21 @@ def next_segment(seg: "Segment", q, backlog: "ASR.Backlog | None") -> "tuple[Seg
         log(f"transcription behind ({waiting} segments waiting): longer chunks on")
     elif ev == "off":
         log("transcription caught up: longer chunks off")
-    if not backlog.on:
-        return seg, 0
-    return merge_waiting(seg, q, float(backlog.r["merge_max_s"]), float(backlog.r["merge_gap_s"]))
+    extra = 0
+    if backlog.on:
+        end = backlog.run_end.get("me" if seg.channel == "them" else "them")
+        seg, extra = merge_waiting(seg, q, float(backlog.r["merge_max_s"]), float(backlog.r["merge_gap_s"]),
+                                   backlog.heard, end if end is not None and end > seg.t_start else None)
+    backlog.note(seg.channel, seg.t_start, seg.t_end, extra > 0)
+    return seg, extra
+
+
+def meter_add(meter: dict, audio_s: float, decode_s: float, parts: int) -> None:
+    """PB-263 fix round 2: this call's speed counts every decode. A merged chunk of n phrases costs about what one
+    phrase costs (one 30 s window), so its time counts n times: the speed stays that of the live shape, the model
+    never looks faster than it is, and a Mac that is behind still gathers call_min_audio_s."""
+    meter["audio_s"] = float(meter.get("audio_s") or 0) + audio_s
+    meter["decode_s"] = float(meter.get("decode_s") or 0) + decode_s * max(1, int(parts))
 
 
 def tail_other_live(state_dir: Path, me: int) -> bool:
@@ -5957,15 +5996,18 @@ def record_call_speed(cfg: dict, meter: dict, root: Path | None = None) -> float
     return speed
 
 
-def resolve_model(cfg: dict, requested: str | None = None) -> dict:
+def resolve_model(cfg: dict, requested: str | None = None, live: bool = True) -> dict:
     """PB-263 (rules/asr.yaml): the speech model of this call. A start request's model, or a config.json model other
     than the default (the shipped config.json names the default), is used as it is; else the person's choice in
     Settings > Components, else the measured pick for this power state, among the models on this Mac only (a call never
-    downloads one). Sets cfg model, asr_model_source, asr_model_wanted and on_battery."""
+    downloads one). live=False (a file, fix round 2): never the measured pick, there is no real time to keep up with.
+    Sets cfg model, asr_model_source, asr_model_wanted and on_battery."""
     pinned = requested or (cfg.get("model") if cfg.get("model") != ASR.default_repo() else None)
-    batt = ASR.on_battery()
+    batt = ASR.on_battery() if live else False
     try:
-        r = ASR.resolve(pinned, ASR.load_state(ROOT / ASR.STATE_NAME), batt, ASR.installed)
+        state = ASR.load_state(ROOT / ASR.STATE_NAME)
+        r = (ASR.resolve(pinned, state, batt, ASR.installed) if live
+             else ASR.resolve_file(pinned, state, ASR.installed))
     except Exception as e:  # noqa: BLE001
         log(f"speech model choice failed ({e!r}): the default")
         r = {"model": pinned or ASR.default_repo(), "source": "pinned" if pinned else "default", "wanted": None}
@@ -6550,7 +6592,7 @@ def main() -> int:
 
     asr_empty = collections.Counter()
 
-    asr_meter = {"audio_s": 0.0, "decode_s": 0.0}
+    asr_meter = {"audio_s": 0.0, "decode_s": 0.0, "parts": 1}    # parts: phrases in the chunk being decoded
 
     def process(seg: Segment) -> None:
         job = None
@@ -6561,9 +6603,8 @@ def main() -> int:
         t_asr0 = time.time()
         res = asr_segment(whisper, seg, cfg, lang_share, last_lang, pcell[0], pwords[0])
         t_asr1 = time.time()
-        if not backlog.on:                             # PB-263: this call's measured speed (seconds only, no text);
-            asr_meter["audio_s"] += seg.duration       # merged chunks would make the model look faster than it is
-            asr_meter["decode_s"] += t_asr1 - t_asr0
+        # PB-263: this call's measured speed (seconds only, no text); a merged chunk counts per phrase it holds
+        meter_add(asr_meter, getattr(seg, "phrases_s", seg.duration), t_asr1 - t_asr0, asr_meter["parts"])
         if res is None:
             # PB-245: a segment that left no line is counted per channel (no text), so "the other side was heard but
             # nothing was written" shows in the log; the first one and every 10th are logged
@@ -6712,6 +6753,7 @@ def main() -> int:
             extra = 0
             if not standby["on"]:
                 seg, extra = next_segment(seg, segq, backlog)
+            asr_meter["parts"] = extra + 1
             inflight.take(seg)
             try:
                 handle(seg)
