@@ -17,7 +17,8 @@ struct CallDeleteView: View {
                 CallDeleteMessage(text: why, busy: false, close: flow.onClose)
             case .sheet(let s):
                 CallDeleteSheetView(sheet: s, toggle: { flow.toggle($0, on: $1) }, toggleExtras: { flow.toggleExtras($0, on: $1) },
-                                    expand: { flow.expand($0) }, cancel: flow.onClose, confirm: flow.startDelete)
+                                    expand: { flow.expand($0) }, cancel: flow.onClose, confirm: flow.startDelete,
+                                    exportFirst: flow.exportFirst, deleteEverywhere: flow.deleteEverywhere)
             case .result(let r, let running):
                 CallDeleteResultView(result: r, running: running, retry: flow.retryDelete, cancelRetry: flow.stopRetry, done: flow.onClose)
             }
@@ -65,6 +66,9 @@ struct CallDeleteSheetView: View {
     var expand: (ExtraSystem) -> Void = { _ in }
     var cancel: () -> Void = {}
     var confirm: () -> Void = {}
+    /// PB-122 app-T10 (spec 4.5): the two answers of an M2 or M3 dialog.
+    var exportFirst: () -> Void = {}
+    var deleteEverywhere: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -90,13 +94,33 @@ struct CallDeleteSheetView: View {
             }
             .frame(maxHeight: 520)
             Divider()
+            footer.padding(.horizontal, 22).padding(.vertical, 14)
+        }
+    }
+
+    /// M1: Cancel (the default) and Delete. M2 and M3 (PB-122 app-T10, spec 4.5): the server holds the only copy, so
+    /// the dialog asks first; Export first is the default and deletes nothing, Delete everywhere runs the ticks.
+    @ViewBuilder private var footer: some View {
+        if sheet.needsChoice {
+            VStack(alignment: .trailing, spacing: 10) {
+                Text(L("storage.delete.choose")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 10) {
+                    Spacer()
+                    Button(L("common.cancel"), action: cancel).buttonStyle(.pnTertiary).keyboardShortcut(.cancelAction)
+                    Button(L("storage.delete.everywhere"), action: deleteEverywhere).buttonStyle(.pnSecondary).disabled(!sheet.hasPlan)
+                        .help(deleteText(sheet.subtitle))
+                    Button(L("storage.delete.exportFirst"), action: exportFirst).buttonStyle(.pnPrimary)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+        } else {
             HStack(spacing: 10) {
                 Spacer()
                 Button(L("common.cancel"), action: cancel).buttonStyle(.pnSecondary).keyboardShortcut(.defaultAction)
                 Button(L("call.delete.confirm"), action: confirm).buttonStyle(.pnPrimary).disabled(!sheet.canConfirm)
                     .help(deleteText(sheet.subtitle))
             }
-            .padding(.horizontal, 22).padding(.vertical, 14)
         }
     }
 

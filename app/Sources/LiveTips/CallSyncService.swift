@@ -457,9 +457,10 @@ final class CallSyncService: ObservableObject {
     }
 
     /// 0.12.1 (B8): "Delete from server" is offered while signed in and the server has a copy (also when the project
-    /// stopped syncing since).
+    /// stopped syncing since). PB-122 app-T10: in M1 only (M1 while the flag is off); in M2 and M3 the server copy goes
+    /// through "Delete call…", which asks Export first or Delete everywhere.
     func canDelete(_ t: String) -> Bool {
-        PacenoteAccount.shared.signedIn && CallSync.canDelete(cachedState(for: t))
+        PacenoteAccount.shared.signedIn && CallSync.canQuickDelete(cachedState(for: t), mode: mode(for: t))
     }
 
     /// 0.12.1 (B8): removes the server's copy of one call (DELETE /v1/calls/{id}); the files on this Mac stay. The call

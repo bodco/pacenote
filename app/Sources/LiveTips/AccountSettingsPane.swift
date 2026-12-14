@@ -17,6 +17,11 @@ struct AccountSettingsPane: View {
     @State private var exporting = false          // 0.12.1 (B8): Export server data
     @State private var exportNote = ""
     @State private var twoFactorLatched = false   // PB-12: the section stays where it came up while the pane is open
+    // PB-122 app-T10 (spec 4.5): with the flag `sx3` on the server may hold the only copy, so Export is shown outside
+    // Advanced, Delete server data asks Export first, and the 14-day retention notice is loaded
+    @State private var sx3 = false
+    @State private var confirmSX3Delete = false
+    @State private var retention: DeleteText?
 
     @AppStorage(SettingsSearch.advancedKey("account")) private var adv = "0"      // 0.25 (R5)
 
@@ -26,6 +31,19 @@ struct AccountSettingsPane: View {
         }
         .formStyle(.grouped).toggleStyle(.pnSwitch)
         .onAppear { if acct.signedIn { Task { await acct.refreshInfo() } } }
+        .task(id: acct.me?.userID) {
+            // the flag `sx3` is read off the main thread (config.json)
+            let on = await Task.detached(priority: .utility) { SX3Flag.on(AppConfig.load(from: AppPaths.config)) }.value
+            sx3 = on
+            retention = on ? await loadRetention() : nil
+        }
+        .alert(L("account.delete.q1"), isPresented: $confirmSX3Delete) {
+            // PB-122 app-T10: Export first is the default and deletes nothing; Delete everywhere goes on to the two
+            // confirmations of today
+            Button(L("storage.delete.exportFirst")) { exportServerData() }
+            Button(L("storage.delete.everywhere"), role: .destructive) { confirmDelete = true }
+            Button(L("common.cancel"), role: .cancel) {}
+        } message: { Text(L("storage.delete.choose")) }
         .onChange(of: acct.me?.auth?.twoFactor, initial: true) { _, st in
             if TwoFactor.prompt(st) != .none { twoFactorLatched = true }
         }
@@ -93,6 +111,7 @@ struct AccountSettingsPane: View {
             }
         } header: { Text(L("account.head")).settingsAnchor("acc.head") }
 
+        if sx3 { exportAndDelete }   // PB-122 app-T10: outside Advanced, so Export first lands on it
         AccountPlanSection()       // 0.18.0 (B3): the plan of each organization, the beta mark, trial, limits
         // 0.25 (R5, item 5): an invite waiting for an answer brings the organizations up from Advanced, once.
         if !acct.invites.isEmpty { AccountOrgsSection() }
@@ -146,7 +165,19 @@ struct AccountSettingsPane: View {
             if !keysResetNote.isEmpty { Text(keysResetNote).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
         } header: { Text(L("keys.reset.head")) }
 
+        if !sx3 { exportAndDelete }
+        whatGoes
+        }
+    }
+
+    /// Export and Delete server data. PB-122 app-T10: with the flag on, the retention notice sits on top and Delete
+    /// asks Export first (the default) or Delete everywhere before the two confirmations.
+    private var exportAndDelete: some View {
         Section {
+            if let r = retention {
+                Label(L(r.key, r.args), systemImage: "clock.badge.exclamationmark").font(PN.Font.caption).foregroundStyle(PN.C.pending)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L("account.export.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
@@ -159,11 +190,39 @@ struct AccountSettingsPane: View {
             HStack(alignment: .top) {
                 Text(L("account.delete.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button(L("account.delete")) { confirmDelete = true }.buttonStyle(.pnSecondary).disabled(acct.busy)
+                Button(L("account.delete")) {
+                    if SX3Delete.accountNeedsChoice(flagOn: sx3) { confirmSX3Delete = true } else { confirmDelete = true }
+                }
+                .buttonStyle(.pnSecondary).disabled(acct.busy)
             }
         } header: { Text(L("account.delete.head")).settingsAnchor("acc.delete") }
-        whatGoes
+    }
+
+    /// PB-122 app-T10 (spec 4.5): the in-app retention notice. Every project of every organization of the account
+    /// (`GET /v1/projects`), each project's recordings (`GET /v1/objects`, pages followed to the end, a repeated cursor
+    /// stops). Only the person's own confirmed recordings count (`SX3Retention.expiries`). A failed read shows no
+    /// notice; the server's email 14 days before (server-T7b) still goes.
+    private func loadRetention() async -> DeleteText? {
+        guard let me = acct.me, !me.userID.isEmpty else { return nil }
+        var dates: [Date] = [], seen = Set<String>()
+        for o in me.orgs {
+            guard let (d, c) = try? await acct.api("GET", "/v1/projects" + CallSync.orgQuery(o.id)), c == 200 else {
+                AppLog.app("retention: projects not read, no notice"); return nil
+            }
+            for id in SX3Retention.projectIDs(d) where seen.insert(id).inserted {
+                var cursor: String?, cursors = Set<String>()
+                for _ in 0..<SX3Retention.maxPages {
+                    guard let (b, s) = try? await acct.api("GET", SX3Retention.listPath(projectID: id, cursor: cursor)), s == 200,
+                          let page = (try? JSONSerialization.jsonObject(with: b)) as? [String: Any] else {
+                        AppLog.app("retention: recordings not read, no notice"); return nil
+                    }
+                    dates += SX3Retention.expiries(page, ownerID: me.userID)
+                    guard let next = SX3Retention.nextCursor(page), cursors.insert(next).inserted else { break }
+                    cursor = next
+                }
+            }
         }
+        return SX3Retention.notice(dates, now: Date())
     }
 
     /// 0.12.1 (B8): downloads the export zip and asks where to keep it.
