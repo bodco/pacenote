@@ -161,7 +161,7 @@ def test_sx3_missing_that_cannot_be_imported_or_returns_junk_is_not_callable(tmp
 # ------------------------------------------------------------------------------------------------- staging
 
 ENV = {"PN_STAGING_URL": "https://staging.example.test", "PN_STAGING_TOKEN": "tok-secret-value",
-       "PN_STAGING_PROJECT_ID": "00000000-0000-0000-0000-000000001111", "PN_STAGING_QUOTA_TOKEN": "q-secret-value"}
+       "PN_STAGING_PROJECT_ID": "proj-staging-synthetic", "PN_STAGING_QUOTA_TOKEN": "q-secret-value"}
 VARIANT_ROWS = {"M02", "M03", "M05", "M12"}            # the rows whose requests go through SX3Api
 LOCAL_ROWS = {"M01", "M04", "M07", "M10"}              # the app half sends no request
 OPEN_ROWS = {"M06", "M08", "M09", "M11", "M14"}        # no variant, with the concrete reason
