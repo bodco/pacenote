@@ -563,6 +563,42 @@ final class EvidenceService: ObservableObject {
         }
     }
 
+    /// PB-122 graph-T13 (SX3 spec 5.5, answer 5): the backfill of the person's OWN calls, newest first, last 90 days, under
+    /// the fixed daily allowance. `sx3` is the switch (the `sx3` flag and a project in M2 or M3, owned by app-T1): off, this
+    /// does nothing, so an M1 project never pays for a background read. `owners` maps a call's exact source uri (the path
+    /// relative to the project root, forward slashes; a file name alone never matches) to the id of the person who
+    /// recorded it; only calls of `uploaderId` are read, and the engine refuses any call without a known owner.
+    /// `older: true` is the request of the person: without `confirm` the engine only answers with the estimate.
+    /// Never during a call; one engine run at a time (the same busy flag as a pass).
+    nonisolated static func backfillArgs(uid: String, root: String, ownersPath: String, older: Bool = false, confirm: Bool = false) -> [String] {
+        var a = ["-m", "livetips_m0.evidence.backfill", "--project-uid", uid, "--root", root, "--owners-json", "@" + ownersPath]
+        if older { a.append("--older") }
+        if older && confirm { a.append("--confirm") }
+        return a
+    }
+
+    func backfillOwn(_ p: Project, sx3: Bool, uploaderId: String, owners: [String: String], older: Bool = false, confirm: Bool = false,
+                     done: @escaping @MainActor ([String: Any]) -> Void = { _ in }) {
+        guard on, sx3, !uploaderId.isEmpty, !busy, !Self.callActiveNow, !SheetShots.active, let uid = p.evidenceUid,
+              FileManager.default.fileExists(atPath: storePath(uid)), let t = target(p),
+              let data = try? JSONSerialization.data(withJSONObject: ["uploader_id": uploaderId, "calls": owners] as [String: Any]) else { done([:]); return }
+        let path = (SheetCLI.stateDir as NSString).appendingPathComponent("evidence-backfill-\(UUID().uuidString.prefix(8)).owners.json")
+        guard (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil else { done([:]); return }
+        var env = AIRoute.env(job: AIChain.evidenceJob, config: config)
+        if let d = try? JSONSerialization.data(withJSONObject: (config.evidencePrefs ?? EvidencePrefs()).limits),
+           let s = String(data: d, encoding: .utf8) { env["LT_EVIDENCE_LIMITS"] = s }
+        busy = true
+        running.insert(uid)
+        run(Self.backfillArgs(uid: uid, root: t.root, ownersPath: path, older: older, confirm: confirm), env: env, uid: uid, nice: true) { [weak self] o in
+            try? FileManager.default.removeItem(atPath: path)
+            self?.running.remove(uid)
+            self?.busy = false
+            self?.refreshStatus(p)
+            self?.drain()
+            done(o)
+        }
+    }
+
     /// The snapshot of a sheet as the loader gives it (every pending hide applied) with the changed count; nil with the
     /// flag off or when there is none. The quotes Sources opens come from here, never from the sheet (spec 9.1).
     func snapshot(root: String, base: String, done: @escaping @MainActor (EvidenceSnapshot?) -> Void) {
