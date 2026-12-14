@@ -57,6 +57,8 @@ SHOWN_KINDS = {"tip", "answer", "agenda", "coach_money", "coach_question", "comm
 TIP_KINDS = ("tip", "fact", "answer")       # judge.shown_tip: the tips the engine offers by itself from a trigger line
 VERDICTS = ("used", "partly", "not_useful")
 DAY = 86400
+STORAGE_MODES = ("local", "server", "server_copy")     # rules/analytics.yaml > enums > storage_mode
+DEFAULT_STORAGE_MODE = "local"                          # M1 is the only mode the app has until the server modes ship
 
 
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)     # the C loader reads the catalog in ms, not half a second
@@ -476,6 +478,8 @@ def main(argv=None) -> int:
     ap.add_argument("--type", default="", help="call_ended's call type (rules/analytics.yaml call_type)")
     ap.add_argument("--brief", default="", help="call_ended.brief: none, chosen, auto, late")
     ap.add_argument("--sheet", default="", help="call_started.sheet: quick, expert, none")
+    ap.add_argument("--storage-mode", default="", choices=["", *STORAGE_MODES],
+                    help="where the project's material lives when the call ends (SX3 5.6); local when never set")
     ap.add_argument("--app-version", default="")
     ap.add_argument("--rules", type=Path, default=RULES)
     ap.add_argument("--write", action="store_true", help="merge into <stem>.quality.json next to the call")
@@ -503,6 +507,9 @@ def main(argv=None) -> int:
         v = getattr(a, k) or old.get(k)
         if v and isinstance(v, str):
             call[k] = v
+    # SX3 5.6: always present (the server rejects an event without it); a rerun keeps the mode the call ended with
+    prev = old.get("storage_mode")
+    call["storage_mode"] = a.storage_mode or (prev if prev in STORAGE_MODES else DEFAULT_STORAGE_MODE)
     if a.md.exists():          # the transcript's last write is the call's end, so a saved call gets the same value
         call["ended"] = _dt.datetime.fromtimestamp(a.md.stat().st_mtime, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = {"format_version": FORMAT_VERSION, "rules_version": r["rules_version"], "call": call, "local": res["local"]}

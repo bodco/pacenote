@@ -67,7 +67,8 @@ def test_catalog_equals_the_cq1_draft_when_present():
     for name, values in draft["new_enums"].items():
         assert CAT["enums"][name] == values, name
     for ev, params in draft["events"].items():
-        assert CAT["events"][ev] == params, ev
+        # storage_mode came later (PB-122 graph-T12b, SX3 5.6): the draft does not list it
+        assert {k: v for k, v in CAT["events"][ev].items() if k != "storage_mode"} == params, ev
 
 
 def test_embedded_catalog_is_current():
@@ -80,9 +81,11 @@ def test_app_events_pass_the_server_and_a_bad_reason_is_dropped():
     call_quality = {"judged": True, "why": "judged", "type": "sales", "brief": "chosen", "minutes": 42, "tips": 17,
                     "late": 3, "lag_p50": 6, "lag_p90": 19, "retracted": 1, "rated": 4, "used": 2, "not_useful": 1,
                     "asks": 9, "asks_open": 2, "scored": 2, "useful_avg": 60, "timely_pct": 50, "correct_pct": 100,
-                    "concrete_pct": 50, "provider": "claude_api", "model": "claude-sonnet-5-5", "judge_s": 71}
+                    "concrete_pct": 50, "provider": "claude_api", "model": "claude-sonnet-5-5", "judge_s": 71,
+                    "storage_mode": "local"}
     tip = {"kind": "tip", "type": "sales", "brief": "chosen", "useful": 4, "timely": True, "correct": "yes",
-           "concrete": True, "redundant": False, "reason": "good", "lag": 5, "rated": "used", "provider": "claude_api"}
+           "concrete": True, "redundant": False, "reason": "good", "lag": 5, "rated": "used", "provider": "claude_api",
+           "storage_mode": "local"}
     assert all(server_check("call_quality", k, v) for k, v in call_quality.items())
     assert all(server_check("tip_scored", k, v) for k, v in tip.items())
     assert set(call_quality) == set(CAT["events"]["call_quality"]) and set(tip) == set(CAT["events"]["tip_scored"])

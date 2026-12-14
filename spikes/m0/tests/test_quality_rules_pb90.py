@@ -18,7 +18,9 @@ def _type_known(t: str) -> bool:
 def test_drafted_events_use_catalog_types_only():
     for ev, params in Q["events"].items():
         # before CQ4 the event is absent; after CQ4 the catalog must carry exactly the draft
-        assert ev not in CAT["events"] or CAT["events"][ev] == params, ev + " differs from the catalog"
+        # storage_mode came later (PB-122 graph-T12b, SX3 5.6): the draft does not list it
+        cat_ev = {k: v for k, v in CAT["events"].get(ev, {}).items() if k != "storage_mode"}
+        assert ev not in CAT["events"] or cat_ev == params, ev + " differs from the catalog"
         for p, t in params.items():
             assert _type_known(t), f"{ev}.{p}: unknown type {t}"
             assert CAT["types"].get(t, {}).get("kind") != "code", f"{ev}.{p}: a code needs a closed list, use an enum"
