@@ -444,6 +444,68 @@ func evidenceS5PB88() {
     expect((en["mem.line.on"] ?? "").contains("{today}") && (uk["mem.line.on"] ?? "").contains("{today}")
            && (en["mem.today.pct"] ?? "").contains("of your limit"), "PB-158: the one line carries today's use")
     expect(!keys.contains { (en[$0] ?? "").contains("5-hour") }, "PB-158: no 5-hour limit words")
+    // PB-122 legal-T3: mem.consent.local (named by the SX3 spec, section 10) went with PB-158; its successor is mem.ai.local
+    expect(en["mem.consent.local"] == nil && !(en["mem.ai.local"] ?? "").lowercased().contains("stay"),
+           "PB-122 legal-T3: the local reading line no longer promises that documents stay on this Mac")
+    promiseGrepTriage(app: base)
+}
+
+/// PB-122 legal-T3 (SX3 spec, section 10, acceptance grep): every app text line the two promise greps find (i18n,
+/// tips window, InfoPlist, rules/ except whatsnew.yaml and generated/) is named in docs/specs/PB-122-grep-triage.md
+/// with a status. i18n hits are named by key; other files by "path: fragment" (a piece of the line), never by line number.
+func promiseGrepTriage(app: URL) {
+    let repo = app.deletingLastPathComponent()
+    let patterns = [
+        #"(stay(s|ed)?|kept|saved|lives?) (on|in) (this|your|the) Mac|stay(s)? in your|never (leave|leaves|go|goes|sent)|(leave|leaves) (this|the) Mac|not sent|not touched|nothing (in it )?(goes|leaves)|only the link|transcripts?.{0,80}server|\*\*never\*\*|offline|sync (is )?o(n|ff)|don.t sync|leave (this|that) call out"#,
+        #"лиша(є|ю)ться (на|в|у) (цьому|вашому|ваших|папці|папках|Mac|Мак)|лиша(є|ю)ться\.|лишилось на|залиша(є|ють)|не покида|не надсила|не йде|не виходить|не зачіпа|лише посилання|\*\*ніколи\*\*|офлайн|без мережі|не синхроніз"#,
+    ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+    expect(patterns.count == 2, "PB-122 legal-T3: both acceptance greps compile")
+    func hit(_ s: String) -> Bool { patterns.contains { $0.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil } }
+
+    guard let triage = try? String(contentsOf: repo.appendingPathComponent("docs/specs/PB-122-grep-triage.md"), encoding: .utf8) else {
+        expect(false, "PB-122 legal-T3: docs/specs/PB-122-grep-triage.md is missing"); return
+    }
+    var keys = Set<String>(), fragments: [(path: String, text: String)] = [], badRows: [String] = []
+    for row in triage.components(separatedBy: "\n") where row.hasPrefix("| `") {
+        let cells = row.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard cells.count >= 4 else { badRows.append(row); continue }
+        let id = cells[1].trimmingCharacters(in: CharacterSet(charactersIn: "`")), status = cells[2].lowercased()
+        guard ["changed", "stays true", "not user text"].contains(status), !cells[3].isEmpty else { badRows.append(id); continue }
+        if let r = id.range(of: ": "), id[..<r.lowerBound].contains("/") {
+            fragments.append((String(id[..<r.lowerBound]), String(id[r.upperBound...])))
+        } else { keys.insert(id) }
+    }
+    expect(badRows.isEmpty, "PB-122 legal-T3: every triage row has a status (changed, stays true, not user text) and a reason: \(badRows.prefix(5))")
+
+    var files: [String] = ["app/Resources/i18n/en.json", "app/Resources/i18n/uk.json"]
+    for dir in ["app/Resources/tips", "app/Resources/InfoPlist", "rules"] {
+        guard let walk = FileManager.default.enumerator(atPath: repo.appendingPathComponent(dir).path) else { continue }
+        for case let rel as String in walk {
+            let path = dir + "/" + rel
+            if path.hasPrefix("rules/generated") || path == "rules/whatsnew.yaml" { continue }
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: repo.appendingPathComponent(path).path, isDirectory: &isDir), !isDir.boolValue {
+                files.append(path)
+            }
+        }
+    }
+    var untriaged: [String] = [], scanned = 0
+    for path in files {
+        guard let text = try? String(contentsOf: repo.appendingPathComponent(path), encoding: .utf8) else { continue }
+        scanned += 1
+        if path.hasPrefix("app/Resources/i18n/"),
+           let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
+            for (k, v) in o { if let s = v as? String, hit(s), !keys.contains(k) { untriaged.append(k) } }
+            continue
+        }
+        for line in text.components(separatedBy: "\n") where hit(line) {
+            if !fragments.contains(where: { $0.path == path && line.contains($0.text) }) {
+                untriaged.append("\(path): \(line.trimmingCharacters(in: .whitespaces).prefix(70))")
+            }
+        }
+    }
+    expect(scanned >= 10, "PB-122 legal-T3: the promise grep reads the app texts and rules (\(scanned) files)")
+    expect(untriaged.isEmpty, "PB-122 legal-T3: \(untriaged.count) promise grep hits are not in docs/specs/PB-122-grep-triage.md: \(Array(Set(untriaged)).sorted().prefix(8))")
 }
 
 /// PB-54 G4: the live tips engine gets the flag and the project's uid only with the flag on (spec section 2).

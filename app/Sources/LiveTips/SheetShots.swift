@@ -388,6 +388,7 @@ final class SheetShots: NSObject, NSApplicationDelegate {
             return AnyView(SheetExportView(doc: doc, done: {}).background(Color(nsColor: .windowBackgroundColor)))
         }))
         s += researchScenes()      // PB-37 (G6): the Research this website panel (SheetShotsResearch.swift)
+        s += callViewsScenes()     // PB-122 app-T15: who viewed my calls with purposes (TeamTab.swift); before b7b, whose scenes reset the account
         s += b7bScenes()
         s += memoryScenes()        // PB-158: Settings > AI > Project memory (SheetShotsMemory.swift)
         s += deleteCallScenes()    // PB-6 T10a: the Delete call window (SheetShotsDelete.swift)

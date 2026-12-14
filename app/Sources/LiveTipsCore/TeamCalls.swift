@@ -286,6 +286,77 @@ public enum TeamCalls {
                         weeks: ((o["weeks"] as? [[String: Any]]) ?? []).compactMap { w in (w["week"] as? String).map { Week(week: $0, n: numbers(w)) } })
     }
 
+    // MARK: PB-122 app-T11 (SX3): the project search, POST /v1/search (contract SearchRequest and SearchResponse)
+
+    public static let projectSearchPath = "/v1/search"
+
+    /// The body of one project search: the project and the words. No organization, period or person (the server decides access).
+    public static func projectSearchBody(project: String, q: String, limit: Int = 50, cursor: String? = nil) -> Data {
+        var o: [String: Any] = ["project_id": project, "query": String(q.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500)),   // contract maxLength 500
+                                "limit": min(max(limit, 1), 50)]
+        if let cursor { o["cursor"] = cursor }
+        return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data("{}".utf8)
+    }
+
+    public struct ProjectSearch: Equatable {
+        public var hits: [Hit]
+        public var next: String?
+        /// True when a member keeps this project in M1; the app shows a footer and never names the member.
+        public var m1Note: Bool
+        public init(hits: [Hit], next: String? = nil, m1Note: Bool) { self.hits = hits; self.next = next; self.m1Note = m1Note }
+    }
+
+    /// Reads a SearchResponse. A hit with no call (a project file) has nothing to open here, so it is left out; several
+    /// hits of one call (transcript and notes) become one row, the first as the server ranked them.
+    public static func projectSearch(_ d: Data, projectID: String, projectName: String) -> ProjectSearch? {
+        guard let o = obj(d), let items = o["hits"] as? [[String: Any]] else { return nil }
+        var at: [String: Int] = [:], out: [Hit] = []
+        for h in items {
+            guard let cid = h["call_id"] as? String, !cid.isEmpty else { continue }
+            // a later hit of the same call (notes after transcript) may carry the date the first one lacks
+            if let i = at[cid] { if out[i].call.start == nil { out[i].call.start = date(h["said_at"]) }; continue }
+            at[cid] = out.count
+            let owner = h["owner"] as? [String: Any]
+            let call = Item(id: cid, ownerID: (owner?["user_id"] as? String) ?? "", ownerName: (owner?["name"] as? String) ?? "",
+                            projectID: projectID, projectName: projectName, title: nil, start: date(h["said_at"]), durationS: 0,
+                            callType: "", isPrivate: false, hasSummary: false, hasSheet: false, hasRecording: false,
+                            hasTranscript: false, seriesKey: "")
+            out.append(Hit(call: call, field: "summary", snippet: (h["snippet"] as? String) ?? ""))
+        }
+        return ProjectSearch(hits: out, next: o["next_cursor"] as? String, m1Note: (o["m1_note"] as? Bool) == true)
+    }
+
+    /// Several project answers as one list: no call twice, a chosen person keeps only their own hits, and the chosen
+    /// period (`from` ... `to`, both ends included) keeps only the calls said in it. The request carries no period, so
+    /// it is applied here. A call whose hits carry no `said_at` is kept: nothing says it is outside the period.
+    public static func mergeProjectSearch(_ parts: [ProjectSearch], person: String, from: Date? = nil, to: Date? = nil) -> ProjectSearch {
+        func inPeriod(_ d: Date?) -> Bool {
+            guard let d else { return true }
+            return (from.map { d >= $0 } ?? true) && (to.map { d <= $0 } ?? true)
+        }
+        // one date per call over every page and project (the first known), so an undated copy of a call said outside
+        // the period cannot bring it back
+        var when: [String: Date] = [:]
+        for h in parts.flatMap(\.hits) { if when[h.call.id] == nil, let d = h.call.start { when[h.call.id] = d } }
+        var seen = Set<String>(), hits: [Hit] = []
+        for var h in parts.flatMap(\.hits) where (person.isEmpty || h.call.ownerID == person) && seen.insert(h.call.id).inserted {
+            h.call.start = when[h.call.id]
+            if inPeriod(h.call.start) { hits.append(h) }
+        }
+        return ProjectSearch(hits: hits, next: parts.compactMap(\.next).first, m1Note: parts.contains { $0.m1Note })
+    }
+
+    /// How many pages (of 50 hits) one project search follows `next_cursor` for. The period is applied after the
+    /// answer, so the first page alone could hold no match of a short period while later pages do.
+    public static let projectSearchPages = 4
+
+    /// The SX3 storage policy of one organization from the raw GET /v1/me answer (`organizations[].policy`).
+    /// An organization or a policy the answer does not carry is the conservative reading of `OrgStoragePolicy`.
+    public static func storagePolicy(me d: Data, org: String) -> OrgStoragePolicy {
+        let orgs = (obj(d)?["organizations"] as? [[String: Any]]) ?? []
+        return OrgStoragePolicy(orgs.first { ($0["id"] as? String) == org }?["policy"] as? [String: Any])
+    }
+
     public struct Hit: Identifiable, Equatable {
         public var id: String { call.id }
         public var call: Item
@@ -311,11 +382,29 @@ public enum TeamCalls {
     }
 
     public struct View: Identifiable, Equatable {
-        public var id: String { callID + "|" + viewer + "|" + (at.map { iso.string(from: $0) } ?? "") }
+        /// The reason is part of the id: a lead can open the call page (`manager`) and a file of it (`open`) in the same second.
+        public var id: String { callID + "|" + viewer + "|" + (at.map { iso.string(from: $0) } ?? "") + "|" + reason }
         public var callID: String
         public var title: String
         public var viewer: String
         public var at: Date?
+        /// The purpose the server sends (spec 3.2, server-T14): `open`, `prep`, `manager` or `analysis`.
+        /// Empty when an older server sends none.
+        public var reason: String = ""
+        /// The i18n key of the reason line; nil for an old server or a purpose with no line yet (no text, as before).
+        public var reasonKey: String? { TeamCalls.viewReasonKey(reason) }
+    }
+
+    /// Wire value to text key. `prep`: a colleague's preparation downloaded the material. `manager`: the existing
+    /// lead or C-level view of the call page, so "opened by a lead". `open` is any opening (lead, C-level or project
+    /// member, spec 3.2) and the answer does not say who, so it gets no line rather than a wrong one until the contract
+    /// carries the viewer's role. `analysis` and anything unknown give no line either (as before).
+    public static func viewReasonKey(_ reason: String) -> String? {
+        switch reason {
+        case "prep": return "views.reason.prep"
+        case "manager": return "views.reason.lead"
+        default: return nil
+        }
     }
 
     public static func views(_ d: Data) -> [View]? {
@@ -323,7 +412,8 @@ public enum TeamCalls {
         return items.map { v in
             let name = (v["viewer_name"] as? String) ?? "", mail = (v["viewer_email"] as? String) ?? ""
             return View(callID: (v["call_id"] as? String) ?? "", title: (v["title"] as? String) ?? "",
-                        viewer: name.isEmpty ? mail : name, at: date(v["at"]))
+                        viewer: name.isEmpty ? mail : name, at: date(v["at"]),
+                        reason: (v["reason"] as? String) ?? "")
         }
     }
 
@@ -453,5 +543,28 @@ public enum TeamCalls {
     public static func length(_ s: Int) -> String {
         let m = s / 60, h = m / 60, r = m % 60
         return h == 0 ? "\(r) min" : (r == 0 ? "\(h) h" : "\(h) h \(r) min")
+    }
+}
+
+// PB-122 app-T11 (SX3, spec 1A.6, 5.4): when the three M1 team notes show. Pure, for CoreChecks. A note never names
+// the member who keeps a project in M1, and nothing shows while the flag `sx3` is off.
+public enum SX3TeamNotes {
+    public static let searchKey = "search.team.m1Note"
+    public static let listKey = "team.list.m1Note"
+    public static let callKey = "storage.m1.teamNote"
+
+    /// The footer of a team search: the server says (`m1_note`) that a member keeps this project in M1.
+    public static func searchNote(m1Note: Bool, flagOn: Bool) -> String? { flagOn && m1Note ? searchKey : nil }
+
+    /// The note on the lead's team list (spec 1A.6): it speaks of "this person", so it shows only while one person is
+    /// chosen, and only where the organization allows M1 (`allow_local_only`); else no member can keep a call local.
+    /// The list carries no per-call place, so it does not say which calls.
+    public static func listNote(flagOn: Bool, person: String, allowLocalOnly: Bool) -> String? {
+        flagOn && !person.isEmpty && allowLocalOnly ? listKey : nil
+    }
+
+    /// The note on the call page: the project is kept on this Mac only (M1) and is shared with an organization's project.
+    public static func callNote(mode: StorageMode, linkedToOrg: Bool, flagOn: Bool) -> String? {
+        flagOn && linkedToOrg && mode == .local ? callKey : nil
     }
 }

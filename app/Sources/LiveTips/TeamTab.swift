@@ -31,6 +31,11 @@ final class TeamStore: ObservableObject {
     @Published private(set) var overview: TeamCalls.Overview?
     @Published private(set) var hits: [TeamCalls.Hit]?
     @Published private(set) var truncated = false
+    /// PB-122 app-T11: the server says a member keeps a searched project in M1 (the footer never names them).
+    @Published private(set) var m1Note = false
+    /// PB-122 app-T11: the SX3 storage policy of `orgID` (from GET /v1/me); unknown is the conservative reading (M1 allowed).
+    @Published private(set) var storagePolicy = OrgStoragePolicy()
+    private var storagePolicyOrg = ""
     @Published private(set) var loading = false
     @Published private(set) var problem: String?
     /// Projects and call types seen in the loaded calls, for their filters (the server has no list of the team's projects).
@@ -75,6 +80,7 @@ final class TeamStore: ObservableObject {
     /// Signed out or the organizations changed: nothing of the team's stays in memory.
     func clear() {
         people = nil; items = []; next = nil; overview = nil; averages = nil; hits = nil; problem = nil; projects = []; types = []
+        storagePolicy = OrgStoragePolicy(); storagePolicyOrg = ""
         if !Self.orgs.contains(where: { $0.id == orgID }) { orgID = Self.orgs.first?.id ?? "" }
     }
 
@@ -83,12 +89,22 @@ final class TeamStore: ObservableObject {
         guard !orgID.isEmpty else { return }
         if analysisRules == nil { analysisRules = await Task.detached { callAnalysisRules }.value }
         if people == nil { await loadPeople() }
+        await loadStoragePolicy()
         await reload()
+    }
+
+    /// PB-122 app-T11: the organization's `allow_local_only` for the list note. Quiet: a failed read never shows a
+    /// problem on the Team tab, it keeps the conservative reading. Only with the flag on.
+    private func loadStoragePolicy() async {
+        let org = orgID
+        guard sx3On, storagePolicyOrg != org else { return }
+        guard let r = try? await PacenoteAccount.shared.api("GET", "/v1/me"), r.1 == 200, org == orgID else { return }
+        storagePolicy = TeamCalls.storagePolicy(me: r.0, org: org); storagePolicyOrg = org
     }
 
     func switchOrg(_ id: String) async {
         orgID = id; person = ""; team = ""; project = ""; type = ""; series = ""; query = ""
-        people = nil; hits = nil; averages = nil
+        people = nil; hits = nil; averages = nil; storagePolicy = OrgStoragePolicy(); storagePolicyOrg = ""
         await start()
     }
 
@@ -149,10 +165,57 @@ final class TeamStore: ObservableObject {
         loading = true; defer { loading = false }
         AnalyticsTracker.shared.action("team_search", scr: "team_search", o: orgID)
         let t0 = Date()
+        // PB-122 app-T11: with the flag on the search runs on the project search (POST /v1/search), else as before
+        if sx3On, !(project.isEmpty && projects.isEmpty) { await runProjectSearch(t0); return }
+        m1Note = false
         guard let r = await get(TeamCalls.searchPath(org: orgID, q: query, filter: filter)) else { return }
-        AnalyticsTracker.shared.perf("team_search", ms: Int(Date().timeIntervalSince(t0) * 1000), ok: r.1 == 200, o: orgID)
+        AnalyticsTracker.shared.perf("team_search", ms: elapsedMs(t0), ok: r.1 == 200, o: orgID)
         guard r.1 == 200, let s = TeamCalls.search(r.0) else { failed(r.0, r.1); return }
         hits = s.hits; truncated = s.truncated
+    }
+
+    /// Milliseconds since `t0` for a search perf event (a request duration, never drawn): one real-clock read for both search paths.
+    private func elapsedMs(_ t0: Date) -> Int { Int(Date().timeIntervalSince(t0) * 1000) }
+
+    private var sx3On: Bool { SX3Flag.on(AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config)) }
+
+    /// PB-122 app-T11: one POST per project (the chosen one, else every project the list shows), merged. The server
+    /// decides access; the answer carries `m1_note` and no organization, period or person filter (the person is kept here).
+    private func runProjectSearch(_ t0: Date) async {
+        let scope = project.isEmpty ? projects : projects.filter { $0.id == project }
+        let targets = scope.isEmpty ? [ProjectRef(id: project, name: "")] : scope
+        var parts: [TeamCalls.ProjectSearch] = []
+        var refused: (Data, Int)?
+        for p in targets {
+            // the period is applied after the answer, so later pages are followed (a few) for the matches of a short period
+            var cursor: String?
+            for page in 0..<TeamCalls.projectSearchPages {
+                let body = TeamCalls.projectSearchBody(project: p.id, q: query, cursor: cursor)
+                let r: (Data, Int)
+                do { r = try await PacenoteAccount.shared.api("POST", TeamCalls.projectSearchPath, body: body) } catch {
+                    if page > 0 { break }                            // a later page is extra: keep what came
+                    problem = L("team.err.network"); return
+                }
+                if r.1 == 403 && page == 0 { refused = r; break }   // a project this person may not search: the others still answer
+                guard r.1 == 200, let s = TeamCalls.projectSearch(r.0, projectID: p.id, projectName: p.name) else {
+                    if page > 0 { break }
+                    failedSearch(r.0, r.1); return
+                }
+                parts.append(s)
+                guard let n = s.next, !n.isEmpty, n != cursor else { break }
+                cursor = n
+            }
+        }
+        AnalyticsTracker.shared.perf("team_search", ms: elapsedMs(t0), ok: !parts.isEmpty, o: orgID)
+        if parts.isEmpty, let r = refused { failedSearch(r.0, r.1); return }
+        let f = filter
+        let all = TeamCalls.mergeProjectSearch(parts, person: person, from: f.from, to: f.to)
+        hits = all.hits; m1Note = all.m1Note; truncated = false
+    }
+
+    /// A refused project search (the policy is off, 403) is not "your plan has no team view".
+    private func failedSearch(_ d: Data, _ c: Int) {
+        if c == 403 { problem = L("team.err.server", ["text": PacenoteServer.problem(d, status: c)]) } else { failed(d, c) }
     }
 
     func person(_ id: String) -> String {
@@ -323,8 +386,13 @@ struct TeamView: View {
                 }
                 .listStyle(.inset)
             }
+            // PB-122 app-T11: some calls may be kept on a member's Mac only (spec 1A.6)
+            SX3NoteLine(key: SX3TeamNotes.listNote(flagOn: sx3Config, person: store.person, allowLocalOnly: store.storagePolicy.allowLocalOnly))
         }
     }
+
+    /// PB-122 app-T11: the flag `sx3` for the note lines (the cached config, not a disk read on every render).
+    private var sx3Config: Bool { SX3Flag.on(AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config)) }
 
     private func searchResults(_ hits: [TeamCalls.Hit]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -348,12 +416,28 @@ struct TeamView: View {
                 }
                 .listStyle(.inset)
             }
+            // PB-122 app-T11: a member keeps a searched project in M1; the footer never names them
+            SX3NoteLine(key: SX3TeamNotes.searchNote(m1Note: store.m1Note, flagOn: sx3Config))
         }
     }
 
     func open(_ i: TeamCalls.Item, section: String, from: String) {
         AnalyticsTracker.shared.action("open_team_call", scr: from, o: store.orgID)
+        RemoteOpen.remember(call: i.id, project: i.projectID)      // PB-122 app-T16: the page lists the call's files by project
         nav.open(.teamCall(store.orgID, i.id, section))
+    }
+}
+
+extension RemoteOpen {
+    /// PB-122 app-T16: the app's side of an open (the workspace, the core's Python, the API). nil while the flag sx3 is off.
+    @MainActor static func appEnv() -> Env? {
+        let c = AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config)
+        guard SX3Flag.on(c) else { return nil }
+        return Env(root: WorkspaceService.root(support: AppPaths.support.path),
+                   runner: Runner(python: c.engine.sidecarPython, coreDir: c.engine.sidecarDir),
+                   api: PacenoteAccount.shared.base.absoluteString,
+                   get: { path in try? await PacenoteAccount.shared.api("GET", path) },
+                   token: { try? await PacenoteAccount.shared.accessToken() })
     }
 }
 
@@ -373,7 +457,7 @@ struct TeamCallRow: View {
                 }
                 HStack(spacing: 8) {
                     if let s = item.start { Text(s.formatted(date: .abbreviated, time: .shortened)) }
-                    Text(TeamCalls.length(item.durationS))
+                    if item.durationS > 0 { Text(TeamCalls.length(item.durationS)) }     // PB-122 app-T11: a search hit has no length
                     if !item.projectName.isEmpty { Text(item.projectName).lineLimit(1) }
                     if !item.callType.isEmpty { Text(item.callType) }
                 }
@@ -590,6 +674,12 @@ struct TeamCallPage: View {
     @State private var analysisDone = false
     @State private var analysisProblem: String?
     @ObservedObject private var sm = SalesMethods.shared
+    // PB-122 app-T16: the call's files on the server, downloaded only when opened and wiped when the page closes
+    @State private var remoteSession = RemoteOpen.newSession()
+    @State private var remotePicks: [RemoteOpen.Pick] = []
+    @State private var remoteFiles: [String: String] = [:]
+    @State private var remoteNote: String?
+    @State private var remoteDown = false
 
     /// PB-15 A17: the level the Team tab shows call analysis at here (nil: none).
     private var level: CallAnalysisTeamType.Policy? { TeamStore.analysisLevel(orgID) }
@@ -630,9 +720,49 @@ struct TeamCallPage: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(PN.C.bg)
-        .task { await load() }
+        .task { await load(); await remoteList() }
+        .onDisappear { remoteClose() }
         .onChange(of: section) { _, s in if s == "analysis" { Task { await loadAnalysis() } } }
         .trackScreen("team_call_page", sub: section, o: orgID)
+    }
+
+    /// PB-122 app-T16: list the call's files (metadata only, no "who viewed" row); with the server down say so.
+    private func remoteList() async {
+        guard let env = RemoteOpen.appEnv(), let project = RemoteOpen.project(ofCall: callID) else { return }
+        let target = RemoteOpen.Target.colleague(projectID: project, callID: callID)
+        remoteSession = RemoteOpen.newSession()          // a page shown again starts a new session (the old one was closed)
+        remoteDown = false; remoteNote = nil
+        RemoteOpen.activate(remoteSession)
+        switch await RemoteOpen.list(target, env: env) {
+        case .items(let items): remotePicks = RemoteOpen.picks(items, target: target)
+        case .offline: remoteDown = true; remoteNote = L("storage.serverDown"); RemoteOpen.serverDown(session: remoteSession, env: env)
+        case .refused: remotePicks = []
+        }
+    }
+
+    /// Opening one file downloads it into the workspace (purpose open: the owner sees it in "Who viewed my calls").
+    private func remoteOpen(_ pick: RemoteOpen.Pick) {
+        if let f = remoteFiles[pick.id] { NSWorkspace.shared.open(URL(fileURLWithPath: f)); return }
+        guard let env = RemoteOpen.appEnv(), let project = RemoteOpen.project(ofCall: callID) else { return }
+        let session = remoteSession
+        Task {
+            let out = await RemoteOpen.open(session: session, target: .colleague(projectID: project, callID: callID), picks: [pick], env: env)
+            switch out {
+            case .opened(let o):
+                remoteFiles.merge(o.files) { _, b in b }
+                remoteNote = o.failed.isEmpty ? nil : L("team.err.server", ["text": o.failed.values.sorted().joined(separator: ", ")])
+                if let f = o.files[pick.id] { NSWorkspace.shared.open(URL(fileURLWithPath: f)) }
+            case .serverDown: remoteFiles = [:]; remoteDown = true; remoteNote = L("storage.serverDown")
+            case .refused(let r), .failed(let r): remoteNote = L("team.err.server", ["text": r])
+            case .nothing: break
+            }
+        }
+    }
+
+    private func remoteClose() {
+        guard let env = RemoteOpen.appEnv() else { return }
+        RemoteOpen.close(session: remoteSession, env: env)
+        remoteFiles = [:]
     }
 
     private func load() async {
@@ -701,6 +831,12 @@ struct TeamCallPage: View {
             if d.recording != nil || d.transcript != nil {
                 Text(L("team.drive.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
+            if !remotePicks.isEmpty && !remoteDown {      // PB-122 app-T16: server down shows no file at all
+                HStack(spacing: 8) {
+                    ForEach(remotePicks) { pick in Button(pick.item.name) { remoteOpen(pick) }.buttonStyle(.pnSecondary) }
+                }
+            }
+            if let n = remoteNote { Text(n).font(PN.Font.caption).foregroundStyle(PN.C.danger) }
         }
     }
 
@@ -900,20 +1036,25 @@ struct AccountCallViewsSection: View {
     @State private var views: [TeamCalls.View]?
     @State private var failed = false
     @State private var open = false
+    /// The shot harness only (`callViewsScenes`): a fixed list shown open, nothing is loaded.
+    nonisolated(unsafe) static var shotViews: [TeamCalls.View]?
 
     var body: some View {
         if acct.me?.orgs.contains(where: { !$0.visibleTo.isEmpty }) == true {
             Section {
                 Text(L("views.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                if open {
-                    if let v = views {
+                if open || Self.shotViews != nil {
+                    if let v = views ?? Self.shotViews {
                         if v.isEmpty { Text(L("views.none")).foregroundStyle(PN.C.text2) }
                         ForEach(v) { x in
-                            HStack {
-                                Text(x.viewer).lineLimit(1)
-                                Text(x.title.isEmpty ? L("team.untitled") : x.title).foregroundStyle(PN.C.text2).lineLimit(1)
-                                Spacer()
-                                if let at = x.at { Text(at.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(PN.C.text3) }
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(x.viewer).lineLimit(1)
+                                    Text(x.title.isEmpty ? L("team.untitled") : x.title).foregroundStyle(PN.C.text2).lineLimit(1)
+                                    Spacer()
+                                    if let at = x.at { Text(at.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(PN.C.text3) }
+                                }
+                                if let k = x.reasonKey { Text(L(k)).foregroundStyle(PN.C.text3).lineLimit(1) }
                             }
                             .font(PN.Font.caption)
                         }
@@ -936,5 +1077,28 @@ struct AccountCallViewsSection: View {
         AnalyticsTracker.shared.screen("call_views")
         guard let r = try? await acct.api("GET", "/v1/me/call-views?days=90"), r.1 == 200, let v = TeamCalls.views(r.0) else { failed = true; return }
         views = v; failed = false
+    }
+}
+
+// PB-122 app-T15: the shot of Settings > Account > Who viewed my calls with purposes (`--render-sheet-shots`, prefix
+// `settings-account-views`): a prep, a manager, an open row and a row from an older server without a purpose.
+// Demo data only (Mike Carter, Emily Parker); nothing is loaded.
+extension SheetShots {
+    func callViewsScenes() -> [Scene] {
+        [Scene(name: "settings-account-views", size: NSSize(width: 720, height: 1500), make: {
+            let ses = PacenoteServer.Session(refreshToken: "demo", refreshExpires: ShotDemo.now.addingTimeInterval(50 * 86400),
+                                             email: "mike@example.com", name: "Mike Carter")
+            let me = PacenoteServer.me(["user": ["email": "mike@example.com", "name": "Mike Carter"], "organizations": [
+                ["id": "o2", "name": "Northwind Studio", "kind": "team", "org_role": "member", "plan": "team", "visible_to": ["team_lead"]]]])
+            PacenoteAccount.shared.shotState(session: ses, me: me)
+            let iso = ISO8601DateFormatter()
+            func at(_ h: Double) -> String { iso.string(from: ShotDemo.now.addingTimeInterval(-h * 3600)) }
+            AccountCallViewsSection.shotViews = TeamCalls.views(try! JSONSerialization.data(withJSONObject: ["days": 90, "items": [
+                ["call_id": "c1", "title": "Weekly sync", "viewer_name": "Emily Parker", "viewer_email": "emily@example.com", "at": at(3), "reason": "prep"],
+                ["call_id": "c2", "title": "Pricing review", "viewer_name": "Emily Parker", "viewer_email": "emily@example.com", "at": at(26), "reason": "manager"],
+                ["call_id": "c2", "title": "Pricing review", "viewer_name": "Emily Parker", "viewer_email": "emily@example.com", "at": at(26), "reason": "open"],
+                ["call_id": "c3", "title": "Intro with Northwind", "viewer_name": "", "viewer_email": "emily@example.com", "at": at(50)]]]))
+            return AnyView(AccountSettingsPane())
+        })]
     }
 }

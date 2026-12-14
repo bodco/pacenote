@@ -32,7 +32,7 @@
   what: {en: "The work folder is where your project folders live. The app folder is where Pacenote keeps its own files, settings and logs on this computer.", uk: "Робоча папка - це місце, де лежать ваші проєкти. Папка застосунку - де Pacenote тримає власні файли, налаштування і журнали на цьому компʼютері."}
   how: {en: "Choose the work folder once. Open the app folder from the same page when you need to look at your data.", uk: "Оберіть робочу папку один раз. Папку застосунку можна відкрити з тієї ж сторінки, коли треба глянути на свої дані."}
   where: {en: "Settings > General > Advanced", uk: "Налаштування > Загальні > Додатково"}
-  limits: {en: "Audio stays on this computer. Text goes to the AI you set up, and to the Pacenote server only if you turn sync on.", uk: "Аудіо лишається на цьому компʼютері. Текст іде до AI, який ви налаштували, і до сервера Pacenote лише якщо ви увімкнули синхронізацію."}
+  limits: {en: "Audio is never sent to an AI. Text goes to the AI you set up, and to the Pacenote server, encrypted, for a project kept there.", uk: "Аудіо ніколи не йде в AI. Текст іде до AI, який ви налаштували, і до сервера Pacenote, зашифровано, для проєкту, що зберігається там."}
   words: {en: ["folder", "work folder", "app folder", "data", "storage", "where are my files"], uk: ["папка", "тека", "робоча папка", "дані", "де мої файли"]}
 
 - id: "interface-language"
@@ -160,7 +160,7 @@
   setting_ids: ["rec.what"]
   anchor: {en: "141s-call-recording-095-beta", uk: "141s-запис-дзвінка-095-бета"}
   title: {en: "Recording a call", uk: "Запис дзвінка"}
-  what: {en: "Pacenote can record the sound, or the sound and the screen, of your calls. The file is saved on this computer, in the project's video folder, and never sent to an AI.", uk: "Pacenote може записувати звук або звук і екран ваших дзвінків. Файл зберігається на цьому компʼютері, в папці video проєкту, і ніколи не йде в AI."}
+  what: {en: "Pacenote can record the sound, or the sound and the screen, of your calls. The file is kept with the call, on this computer or, for a project kept there, on the Pacenote server, encrypted, and never sent to an AI.", uk: "Pacenote може записувати звук або звук і екран ваших дзвінків. Файл зберігається з дзвінком, на цьому компʼютері або, для проєкту, що зберігається там, на сервері Pacenote, зашифровано, і ніколи не йде в AI."}
   how: {en: "Choose what to record. If automatic recording is off, choose it per call in Start call, or start it in the call window's top bar.", uk: "Оберіть, що записувати. Якщо автозапис вимкнено, обирайте його для кожного дзвінка в Start call або запускайте у верхній панелі вікна дзвінка."}
   where: {en: "Settings > Call recording", uk: "Налаштування > Запис дзвінка"}
   limits: {en: "macOS asks once for the Screen & System Audio Recording permission. Recording needs it even for sound only.", uk: "macOS один раз попросить дозвіл Screen & System Audio Recording. Він потрібен для запису навіть самого звуку."}
@@ -190,7 +190,7 @@
   setting_ids: ["rec.drive"]
   anchor: {en: "141z4-google-drive-the-folder-and-the-transcript-0110-beta", uk: "141z4-google-drive-папка-і-транскрипт-0110-бета"}
   title: {en: "Upload recordings to Google Drive", uk: "Вивантаження записів у Google Drive"}
-  what: {en: "Puts a copy of the recording in the Pacenote folder of your Google Drive, one folder per project, so you can share it. The original stays on this computer.", uk: "Кладе копію запису в папку Pacenote у вашому Google Drive, по одній папці на проєкт, щоб ви могли ним поділитися. Оригінал лишається на цьому компʼютері."}
+  what: {en: "Puts a copy of the recording in the Pacenote folder of your Google Drive, one folder per project, so you can share it. The original is kept with the call, on this computer or on the Pacenote server.", uk: "Кладе копію запису в папку Pacenote у вашому Google Drive, по одній папці на проєкт, щоб ви могли ним поділитися. Оригінал зберігається з дзвінком, на цьому компʼютері або на сервері Pacenote."}
   how: {en: "Turn on the upload here and choose the Drive folder.", uk: "Увімкніть вивантаження тут і оберіть папку на Drive."}
   where: {en: "Settings > Call recording > Advanced", uk: "Налаштування > Запис дзвінка > Додатково"}
   limits: {en: "Pacenote sees only the files it made in Drive. To share more widely, move or share the folder in Google Drive.", uk: "Pacenote бачить у Drive лише файли, які сам створив. Щоб поділитися ширше, перенесіть або розшаріть папку в Google Drive."}
@@ -286,7 +286,7 @@
   what: {en: "Deletes your account and everything of yours on the Pacenote server. The content key is destroyed at once and the rest is purged within 30 days.", uk: "Видаляє ваш акаунт і все ваше на сервері Pacenote. Ключ змісту знищується одразу, а решта вичищається протягом 30 днів."}
   how: {en: "Choose Delete server data and confirm twice.", uk: "Оберіть Видалити дані на сервері і підтвердіть двічі."}
   where: {en: "Settings > Account > Advanced", uk: "Налаштування > Акаунт > Додатково"}
-  limits: {en: "It cannot be undone. Calls on this computer and files in your Google Drive stay.", uk: "Це не можна скасувати. Дзвінки на цьому компʼютері і файли у вашому Google Drive лишаються."}
+  limits: {en: "It cannot be undone. Your own files and files in your Google Drive stay; for projects kept on the server it holds the only copy, so export first.", uk: "Це не можна скасувати. Ваші власні файли і файли у вашому Google Drive лишаються; для проєктів на сервері там єдина копія, тож спершу експортуйте."}
   words: {en: ["delete", "export", "server data", "remove my data"], uk: ["видалити", "експорт", "дані на сервері", "прибрати мої дані"]}
 
 - id: "team-analysis"
@@ -638,7 +638,7 @@
   setting_ids: []
   anchor: {en: "11-privacy-and-etiquette", uk: "11-приватність-і-етикет"}
   title: {en: "Privacy: what stays and what goes out", uk: "Приватність: що лишається і що йде назовні"}
-  what: {en: "Audio stays on this computer. Text goes to the AI provider and Notion you set up, with your own keys, and to the Pacenote server only if you sign in and turn sync on for a project.", uk: "Аудіо лишається на цьому компʼютері. Текст іде до AI-провайдера і Notion, які ви налаштували, з вашими ключами, і до сервера Pacenote лише якщо ви увійшли й увімкнули синхронізацію проєкту."}
+  what: {en: "Audio is never sent to an AI, and text goes to the AI provider and Notion you set up, with your own keys. For a project kept on the Pacenote server its calls and files go there, encrypted; a project kept on this computer only sends just its summaries, and only if you turn sync on.", uk: "Аудіо ніколи не йде в AI, а текст іде до AI-провайдера і Notion, які ви налаштували, з вашими ключами. Для проєкту, що зберігається на сервері Pacenote, його дзвінки й файли йдуть туди, зашифровано; проєкт, що зберігається лише на цьому компʼютері, надсилає тільки підсумки, і лише якщо ви увімкнули синхронізацію."}
   how: {en: "Read Your data in About. Turn Help improve Pacenote off if you do not want to send usage numbers.", uk: "Прочитайте розділ Ваші дані в Про застосунок. Вимкніть Допомогти покращити Pacenote, якщо не хочете надсилати числа використання."}
   where: {en: "Settings > About", uk: "Налаштування > Про застосунок"}
   limits: {en: "Tell the people on your calls that you transcribe them, and get consent where it is required.", uk: "Скажіть людям на дзвінках, що ви їх транскрибуєте, і отримайте згоду там, де це потрібно."}

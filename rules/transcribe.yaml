@@ -12,7 +12,7 @@ input:
   fields: >-
     Language (the Start call choices, the PM's languages by default), People speaking (Find out by itself, 2, 3, 4,
     5+), Project (optional: None, the projects and workspaces of the registry).
-  privacy: The audio is transcribed on this Mac; nothing leaves it until the PM clicks Add to Notion.
+  privacy: The audio is transcribed on this Mac and never sent to an AI. Notion gets the text only when the PM clicks Add to Notion; with a project chosen the transcript joins that project as a call, so for a project kept on the Pacenote server it goes there too, encrypted, without another click.
 decode: >-
   A local file is decoded by the app with AVFoundation (AVAssetReader) to WAV 16 kHz mono, no ffmpeg. A format it
   cannot read gives a plain error.

@@ -177,6 +177,8 @@ struct CallPageView: View {
     @State private var serverDeleteError = ""
     @ObservedObject private var nav = HomeNav.shared       // 0.25 (R2): Follow-up is a tab of the page
     @State private var riskAsk: RiskAsk?                    // 0.25 (R2 tail): the risk waiting for "Add to Tracker"
+    @State private var remoteSession = RemoteOpen.newSession()   // PB-122 app-T16: an old M2 or M3 call reopened from the server
+    @State private var remoteDown = false
     @Environment(\.pnTheme) private var t
 
     /// Shot mode only: the tab the page opens on.
@@ -221,6 +223,44 @@ struct CallPageView: View {
         CallSeriesStore.shared.records(of: r)
     }
 
+    /// PB-122 app-T16 (spec 4.2 item 6): an old call of an M2 or M3 project whose files were wiped is downloaded into
+    /// the workspace (purpose own) when the page opens, and wiped again when it closes. A call still on disk is read as is.
+    private func remoteOpenOwn() {
+        remoteDown = false
+        guard let env = RemoteOpen.appEnv(), let rel = WorkspaceService.relative(file, root: env.root), let folder = rel.split(separator: "/").first.map(String.init),
+              let p = ProjectRegistryStore.shared.registry.projects.first(where: { $0.storageMode.onServer && WorkspaceService.projectID($0) == folder }),
+              let uid = p.evidenceUid else { return }
+        let prefixes = RemoteOpen.ownPrefixes(transcript: file, projectDir: (env.root as NSString).appendingPathComponent(folder))
+        let target = RemoteOpen.Target.own(projectID: uid, folder: folder, prefixes: prefixes)
+        remoteSession = RemoteOpen.newSession()
+        let session = remoteSession, shown = file
+        RemoteOpen.activate(session)
+        Task {
+            // a call still on disk is read as it is (the check runs off the main thread)
+            guard await Task.detached(operation: { !FileManager.default.fileExists(atPath: shown) }).value else { return }
+            switch await RemoteOpen.list(target, env: env) {
+            case .offline:
+                RemoteOpen.serverDown(session: session, env: env)
+                if remoteSession == session { remoteDown = true }
+            case .items(let items):
+                // the text first, so a long recording download never holds back the notes and the transcript
+                let all = RemoteOpen.picks(items, target: target)
+                for part in [all.filter { $0.item.kind != "recording" }, all.filter { $0.item.kind == "recording" }] where !part.isEmpty {
+                    let out = await RemoteOpen.open(session: session, target: target, picks: part, env: env)
+                    guard remoteSession == session, RemoteOpen.isActive(session) else { return }     // the page moved on meanwhile
+                    if out == .serverDown { remoteDown = true; return }
+                    page.reload()
+                }
+            case .refused: break
+            }
+        }
+    }
+
+    private func remoteClose() {
+        guard let env = RemoteOpen.appEnv() else { return }
+        RemoteOpen.close(session: remoteSession, env: env)
+    }
+
     @State private var width: CGFloat = 1000      // 2026-11-05 (redesign): two columns on a wide window
     @State private var allQuotes = false
     @State private var openQuotes = Set<Int>()
@@ -240,6 +280,10 @@ struct CallPageView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock(proj, ws, o)
                     statusLines(o)
+                    if remoteDown {                    // PB-122 app-T16: nothing stale is shown, the page says why
+                        Text(L("storage.serverDown")).font(t.homeText(13)).foregroundStyle(PN.C.recText)
+                            .padding(.horizontal, PageMetrics.side).padding(.bottom, 8)
+                    }
                     if exportOpen {
                         ExportPanel(file: file, title: Self.title(file), outcome: o, commitments: items) { exportOpen = false }
                             .padding(.horizontal, PageMetrics.side).padding(.bottom, 16)
@@ -293,13 +337,15 @@ struct CallPageView: View {
         .onReceive(NotificationCenter.default.publisher(for: CallAnalysisService.finished)) { n in if (n.object as? String) == file { page.reload() } }   // PB-15 A8
         .onChange(of: tick) { page.reload() }
         .onChange(of: links.n) { page.reload() }
-        .onChange(of: file) { page.reload(timed: true) }     // PB-164: a page view reused for another call times it too
+        .onChange(of: file) { page.reload(timed: true); remoteClose(); remoteOpenOwn() }     // PB-164; PB-122 app-T16
         .onAppear {
             page.reload(timed: true)          // PB-164: the switch timing line (acceptance 6)
             DriveRecordings.shared.syncTranscript(file, create: false)   // 0.11.0 (B7b): a changed transcript in Drive
             CallSyncService.shared.sync(file)                            // 0.12.0 (B8b): changed notes to the server
             takeFollowUp()
+            remoteOpenOwn()
         }
+        .onDisappear { remoteClose() }
         .onChange(of: nav.followUp) { _, _ in takeFollowUp() }
         .onReceive(NotificationCenter.default.publisher(for: .pnShotTab)) { n in if let s = n.object as? String { tab = s } }
         .textSelection(.enabled)      // 2026-11-10 (owner): the call's title and every text on the page can be selected and copied
@@ -447,6 +493,7 @@ struct CallPageView: View {
             CallConsentLine(file: file)        // 0.13.0 (B8 part 2): the consent record of the call
             RecordingRow(file: file)           // 0.9.5: the call recording, if there is one
             ServerSyncRow(file: file)          // 0.12.1 (B8): the call's copy on the Pacenote server
+            SX3CallNote(file: file)            // PB-122 app-T11: M1 and an organization project: what the team does not see
             CallOrgRow(file: file)             // 0.17.0 (B6b): its organization, who sees it, Private
             EvidenceNoticePageLine()           // PB-15 A16 (6.1): the evidence notice on each call page until Got it
             OrgStateUpdateLine(file: file, decisions: decisions(o), risks: o.risks).padding(.top, 10)   // 0.17.0 (contract 9 block 5)
