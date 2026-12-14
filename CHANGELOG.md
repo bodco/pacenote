@@ -39,6 +39,17 @@ Pacenote. Earlier versions are described in the commit messages and in
   with its own cost cap and log) instead of skipped. On every Mac a rehearsal never takes the real call's slot, a tip
   counts as used when the PM said something close to it within 60 s (checked on this Mac only), and a weekly summary
   per call type is written to `state/quality-weekly.json` (PB-257).
+- **An app that is too old for the server now says "Update Pacenote".** When the server refuses an old version (HTTP 426), sync stops cleanly and the account and sync lines show "Update Pacenote" (Ukrainian: "Оновіть Pacenote") instead of "HTTP 426" (PB-122, SX3 prerequisite).
+- **Choose where each project is kept: on this Mac only, on the Pacenote server, or on the server with a read-only copy
+  in the project folder (PB-122, SX3).** For a project kept on the server, calls, notes, the Meeting Sheet with its
+  Verbatim block, the call's working files (the text of the live tips and the researched web pages), the recording and
+  your project files are stored there encrypted, and the server is the single source of truth: audio is still never
+  sent to an AI, a recording is kept 90 days by default (your organization can set another period) and, once the server
+  confirms it, removed from the Mac (or kept as part of the read-only copy, if the project has one), files you exclude never leave the Mac, there is no Sync setting and no "Don't sync
+  this call", and there is no offline mode (a call still records and its files wait on the Mac). Voice prints never
+  leave the Mac. Your organization decides whether leads open transcripts and recordings and whether project members can
+  search each other's transcripts, notes and files. Existing projects stay on this Mac until you choose, and nothing
+  moves until you confirm. README, the user docs and the team docs say so, in English and Ukrainian.
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
   for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).
@@ -1518,7 +1529,9 @@ saw only the brief and the live conversation.
   place and settings on Refresh and takes the new text when the file changed. During the call it sits at the top of
   the Brief tab in the tips window, folded; Show text opens it as a large scrollable teleprompter that keeps its place
   while tips arrive. Headings, lists and emphasis are kept on the sheet page, in the tips window and in the exports.
-  The block stays on this Mac: call sync does not send it, and when the next call of the series (or project memory)
+  For a project kept on this Mac only, the block stays on this Mac: call sync does not send it. For a project kept on
+  the Pacenote server it is uploaded with the call's Meeting Sheet, encrypted, visible only to you, like the rest of
+  the sheet (the sheet copy a lead sees never includes it). When the next call of the series (or project memory)
   reads this sheet again (also the search during that call), it reads it without the Verbatim text.
 - **Product analytics: call and tip quality events (CQ4, PB-93).** Two new events in the catalog
   `rules/analytics.yaml`: `call_quality`, one per live call once its quality file `<stem>.quality.json` is final

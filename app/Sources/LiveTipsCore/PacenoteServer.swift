@@ -474,7 +474,18 @@ public enum PacenoteServer {
     public static func problem(_ data: Data, status: Int) -> String {
         let o = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:]
         let s = (o["detail"] as? String) ?? (o["title"] as? String) ?? ""
+        if s.isEmpty && updateRequired(status: status) { return updateRequiredText }
         return s.isEmpty ? "HTTP \(status)" : String(s.prefix(160))
+    }
+
+    /// PB-122 (SX3, spec 8.4): after the switch the server refuses a client older than the switch release with 426.
+    /// The app shows "Update Pacenote", never "HTTP 426", and the sync stops (no retry loop).
+    public static let updateRequiredText = "Update Pacenote"
+    public static func updateRequired(status: Int) -> Bool { status == 426 }
+    /// A problem body that carries the interface text for a 426, so every caller of `problem` shows it in the user's language.
+    public static func updateRequiredBody(text: String) -> Data {
+        let o: [String: Any] = ["status": 426, "title": text, "detail": text]
+        return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
     }
 
     /// 0.12.1 (B8): a 402 names the plan quota it hit ("storage_mb") and its limit; nil for any other answer.
