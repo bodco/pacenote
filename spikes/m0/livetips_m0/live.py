@@ -300,6 +300,8 @@ class LiveRun:
     def __init__(self, cfg, eng, md: Path, inbox: Path = None, from_start: bool = False, context_marker: int = 0,
                  context_prior: bool = False):
         self.cfg, self.eng = cfg, eng
+        self.md = md
+        self.foreign = False         # PB-262: status.json belongs to the next call (this call's tail runs on)
         self.t_md, self.t_tm = Tail(md), Tail(call_layout.sidecar(str(md), ".timing.jsonl"))
         self.t_in = Tail(inbox) if inbox else None
         skip_existing(self.t_in)                     # only requests made after the engine attached
@@ -562,8 +564,8 @@ class LiveRun:
         self.translations = keep
 
     def touch_state(self, state_dir: Path) -> None:
-        if not state_dir or time.monotonic() - self.last_touch <= 5:
-            return
+        if not state_dir or self.foreign or time.monotonic() - self.last_touch <= 5:
+            return                                 # PB-262: the next call's window never shows this call's numbers
         self.last_touch = time.monotonic()
         eng = self.eng
         try:
@@ -580,15 +582,21 @@ class LiveRun:
             return False
         try:
             st = json.loads(status.read_text())
+        except (OSError, ValueError):
+            return False
+        if not isinstance(st, dict):
+            return False
+        # PB-262: once the call is saved the recorder transcribes its tail in the background and the next call may own
+        # status.json: that call's menu is never followed, and the wrap-up waits for this call's tail to be done
+        self.foreign = status_is_foreign(st, self.md)
+        if not self.foreign:
             ch = {k: st.get(k) for k in ("call_type", "audience", "hiring_role") if st.get(k)}
             if ch and self.eng.set_meeting(ch):
                 print("meeting:", ch, flush=True)
-        except (OSError, ValueError):
-            pass
-        try:
-            return json.loads(status.read_text()).get("state") == "stopped" and time.monotonic() - self.last_new > 5
-        except ValueError:
-            return False
+        quiet = time.monotonic() - self.last_new > 5
+        if self.foreign or (st.get("state") == "stopped" and st.get("finishing")):
+            return quiet and tail_done(status.parent / "tails", self.md)
+        return st.get("state") == "stopped" and quiet
 
     def timed_out(self, idle_min: float, max_s: float) -> bool:
         if idle_min and time.monotonic() - self.last_new > idle_min * 60:     # 0 = never (app mode)
@@ -600,6 +608,28 @@ class LiveRun:
         eng = self.eng
         return {"lines": self.n, "call_span_s": round(span, 1), "tips": len(eng.tips),
                 "spent_usd": round(eng.budget.call_spent, 4) if eng.budget else None}
+
+
+def status_is_foreign(st: dict, md: Path) -> bool:
+    """PB-262: status.json names another call's transcript (the next call started while this one's tail runs)."""
+    f = st.get("file")
+    return bool(f) and Path(str(f)).name != Path(md).name
+
+
+def tail_done(tails: Path, md: Path) -> bool:
+    """PB-262: the recorder's tail record of this call says done. No record: an older recorder, it ended with the call."""
+    try:
+        records = list(tails.glob("*.json")) if tails.exists() else []
+    except OSError:
+        return True
+    for r in records:
+        try:
+            d = json.loads(r.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(d, dict) and Path(str(d.get("file") or "")).name == Path(md).name:
+            return d.get("state") == "done"
+    return True
 
 
 def run(cfg, md: Path, out: Path, status: Path = None, idle_min: float = 6.0, poll_s: float = 0.15,

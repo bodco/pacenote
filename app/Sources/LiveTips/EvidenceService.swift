@@ -41,6 +41,8 @@ final class EvidenceService: ObservableObject {
         if EvidenceFlag.applyDefault(&c) { SettingsWindow.model.config = c }
         NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
+                // PB-262: a tail can finish during the next call: its call-active.json stays until that call ends
+                if CallEngine.shared.isRunning { return }
                 Self.callEnded()
                 EvidenceService.shared.drain()             // a pass queued during the call starts now (notes may never come)
             }

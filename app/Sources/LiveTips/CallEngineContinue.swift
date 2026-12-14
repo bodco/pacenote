@@ -130,6 +130,8 @@ extension CallEngine {
             return L("continue.gone")
         }
         guard !isRunning, sidecar?.isRunning != true, loadRebuilds()[s.file] == nil, !continuedPartOpen(s) else { return nil }
+        // PB-262: the recorder still writes this call's tail (same file, same row seqs): the next part waits for it
+        if Self.tailsRunning.contains(s.file) { return L("eng.tailContinue") }
         if CallStartState.shared.starting != nil { return L("call.starting") }    // PB-99: a start from Home or Get ready is running
         // F4.1: the module and account gates of a normal start, before anything is held or changed
         if let key = ResumableCall.startGate(liveTipsAllowed: ModuleGate.allow("live_tips"), signInRequired: signInRequired) {
@@ -236,7 +238,9 @@ extension CallEngine {
 
     /// The app was restarted during a continued part (finishOrphan): the second end from the saved state.
     /// `statusWritten`: the status file's last write by the recorder (read before finishOrphan marks a dead one stopped).
-    @MainActor func orphanPartEnded(file: String, status st: EngineStatus, apiAllowed: Bool, statusWritten: Date?) {
+    /// `projectConfig` (PB-262): the orphan's own, taken at its saved moment, when a next call may be live by now.
+    @MainActor func orphanPartEnded(file: String, status st: EngineStatus, apiAllowed: Bool, statusWritten: Date?,
+                                    projectConfig orphanConfig: String? = nil) {
         let prev = loadResumable().flatMap { $0.file == file ? $0 : nil }
         // once per part: the launch finish and a later End call never both write the end (review r8)
         guard ResumableCall.orphanFinishNeeded(state: prev, statusResumedN: st.resumedN) else {
@@ -248,7 +252,7 @@ extension CallEngine {
         let ended = ResumableCall.orphanEnd(now: Date(), statusWritten: statusWritten)
         let snap = ResumableCall.atPartEnd(previous: prev, file: file, endedAt: ended, reason: "orphan", request: req,
                                            renamed: prev?.renamed, apiAllowed: prev?.apiAllowed ?? apiAllowed,
-                                           projectConfig: prev?.projectConfig ?? projectConfig, projectRoot: prev?.projectRoot ?? "",
+                                           projectConfig: prev?.projectConfig ?? orphanConfig ?? projectConfig, projectRoot: prev?.projectRoot ?? "",
                                            callID: nil, liveEventID: nil, partStarted: started, partLines: st.lines,
                                            partTipsUSD: 0, partTips: 0, resumed: st.resumedN ?? 1)
         let kind = ResumableCall.entryKind(refused: false, partLines: st.lines)

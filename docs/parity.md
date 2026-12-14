@@ -98,6 +98,7 @@ These are small, but slice 1 hits the first three.
 | A19 | What to record picker (macOS: the system window picker first, the list as fallback; PB-186), frame around the chosen window | `LiveTips/RecordingPicker.swift` (`NSPanel`, level `.screenSaver`, `sharingType .none`) | macOS API | Tauri overlay window with capture exclusion | 7 |
 | A20 | Recording settings, consent, recording line on the call page | `LiveTips/RecordingSettingsPane.swift`, `RecordingRow.swift`, `LiveTipsCore/RecordingCore.swift`, `CallConsent.swift`, `rules/recording.yaml` | Swift logic + Swift UI | web UI | 7 |
 | A21 | Copy of the recording to the user's Google Drive | `LiveTips/DriveRecordings.swift`, `LiveTipsCore/DriveCore.swift` | Swift logic + Swift UI | web UI; Google part moves with slice 4 | 4 |
+| A22 | End call ends the call at once: the transcription tail runs in the background, yields to a live call, and a quit's leftover is finished at launch (PB-262) | `recorder/src/transcriber.py` (`tail_begin`, `TailRun`, `finish_tails`, `--finish-tails`), `LiveTipsCore/CallTail.swift`, `CallEngine.swift` (`afterTail`, `finishOrphan`, `finishLeftTails`) | core + Swift logic | shell ends the call on `stopped` + `finishing`, runs `--finish-tails` at launch | 1 |
 
 ### B. Live tips
 

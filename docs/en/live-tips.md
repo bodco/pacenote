@@ -1458,6 +1458,14 @@ the status dot, the title, the timer; 💡 proactive, ⏸ pause (tips and transc
 End call is in the header of the window (since 0.26 the header spans the whole window) and always asks; the title
 bar shows Ending… and Ended after the call.
 
+**End call ends the call at once.** When the transcription is behind (a long call on a MacBook Air), Pacenote no
+longer makes you wait for it: the call ends as soon as its audio is saved, the window says "Finishing transcript in the
+background", and the last minutes are transcribed afterwards. The call page shows "Finishing transcript" until they
+land; the notes, the Notion page and the call analysis come after that. You can prepare and start the next call right
+away: the new call gets the speech model first, the old call's tail pauses and goes on when the new call ends, so two
+speech models never share the memory. If you quit Pacenote meanwhile, the audio still to transcribe stays on this Mac
+(in the app's state folder, never in the project folder) and is finished at the next launch (PB-262).
+
 ### 14.1d Agenda, commitments, brief freshness and the call-start offer (0.8)
 
 The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/commitments.yaml` and

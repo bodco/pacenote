@@ -150,6 +150,8 @@ final class UpdateService: NSObject, ObservableObject, SPUUpdaterDelegate, SPUSt
     func later() { dismissedVersion = newVersion }
 
     private func callEnded() {
+        // PB-262: callEnded comes when a call's transcript is complete, which can be during the next call
+        if Self.callIsLive { return }
         if let go = postponedRelaunch { postponedRelaunch = nil; go(); return }
         if installAfterCall { installAfterCall = false; install(); return }
         maybePrompt()       // 0.23.0: a version found during the call opens its window now

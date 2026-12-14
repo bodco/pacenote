@@ -139,7 +139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateCoreIfNeeded()
         MainActor.assumeIsolated { ComponentRefresher.shared.start() }   // PB-131: own Python and packages after an update
         // Up next (2026-10-27): the switch goes on when the old call's recorder has stopped.
-        NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { [weak self] n in
+        // PB-262: when the call is saved, not when its tail is transcribed: the next call starts at once
+        NotificationCenter.default.addObserver(forName: CallEngine.callSaved, object: nil, queue: .main) { [weak self] n in
             MainActor.assumeIsolated {
                 // Home's Recent calls (2026-10-27): recorded before a switch starts the next call.
                 let ce = CallEngine.shared
