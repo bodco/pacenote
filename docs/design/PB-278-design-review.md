@@ -45,6 +45,13 @@ The release screenshots (`pb278-home-prod-<theme>`, `pb278-home-dev-<theme>`, `p
 - The "Your settings were copied" window (EN and UK): square OK button, no truncation of the long body, the title
   fits on one line, and it shows only once.
 
+## Re-check after fix round 1
+
+Fix round 1 (Dev data folder, failed items) adds one UI text, `carry.partial` (EN and UK, same `{count}`), appended to
+the same window body when some items failed. Still one window, one square OK button, no red, no NSAlert. The window
+text grows by one sentence, so the release pass must also look at the long case (body plus the partial line). The
+gate folder still has no PB-278 screenshots, which is not a blocker.
+
 ## Verdict
 
 Nothing blocks. The nits go to the release pass.
