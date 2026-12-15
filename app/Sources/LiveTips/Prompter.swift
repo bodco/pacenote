@@ -718,6 +718,11 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                 // PB-266: the languages picked during the call are this project's default for its next call
                 CallLanguageDefaults.remember(v, slug: (CallEngine.shared.callRequest["slug"] as? String) ?? "", in: .standard)
             }
+            if key == "call_kind", !args.demo, let v = d["value"] as? String {
+                // PB-250: the call type picked in the window is kept for the meeting series; "auto" (the reset) forgets it
+                let req = CallEngine.shared.callRequest
+                CallModeDefaults.remember(v, slug: (req["slug"] as? String) ?? "", title: (req["title"] as? String) ?? "", in: .standard)
+            }
             let inbox = args.inbox, st = stem, (ct, cp) = Self.callNames()
             ioQueue.async {      // PB-164 (fix round 3): written off the main thread, in order with the other edits
                 appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": key, "value": d["value"] ?? NSNull()]), to: inbox)

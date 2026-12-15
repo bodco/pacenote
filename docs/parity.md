@@ -123,6 +123,7 @@ These are small, but slice 1 hits the first three.
 | B17 | Sales mode: qualification tracker, sales tips, answer cards | `livetips_m0/sales.py`, `LiveTipsCore/SalesMethod.swift`, `SalesScore.swift`, `AnswerCardsCore.swift`, `LiveTips/Sales.swift` | core + Swift logic | web UI | 7 |
 | B18 | Presentation mode: deck, slides, outline, time advice | `transcriber.py:1941` (`Outline`), `2209` (`Slides`); `LiveTips/Deck.swift`, `Talk.swift`; `LiveTipsCore/Presentation.swift` | core + Swift UI | web UI | 7 |
 | B19 | Slide sync from a running Keynote or PowerPoint | `LiveTips/SlideSync.swift:20-37` (`NSAppleScript`, `NSAppleEventsUsageDescription`) | macOS API (AppleScript automation) | PowerPoint through COM; Keynote has no Windows version | 7 |
+| B21 | Call modes by call type (full, listener, quiet; the type kept per series, reset in the window) | `livetips_m0/call_mode.py`, `engine.py` (`_mode_gate`), `rules/meeting.yaml > call_modes`; `tips.js` menu; `LiveTipsCore/CallModeDefaults.swift`, `MenuBar.swift` (`call_kind`), `Prompter.swift` | core + web + Swift logic | core and web as is; the shell keeps the series pick and sends `call_kind` as Swift does | 1 |
 | B20 | Rehearsal of a presentation | `livetips_m0/rehearse.py`, `LiveTips/Rehearsal.swift`, `rules/rehearsal.yaml` | core + Swift UI | web UI | 7 |
 
 ### C. After the call

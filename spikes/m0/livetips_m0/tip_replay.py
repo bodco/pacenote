@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import call_layout, tip_filter, topic_gate
+from . import call_layout, call_mode, tip_filter, topic_gate
 from .situation import hms_to_s
 
 VISIBLE = ("tip", "answer", "risk", "question", "card", "fact")
@@ -175,6 +175,25 @@ def after_gate(recs: List[dict], lines: list, team: set, title: str, why: Dict[s
     return out
 
 
+def mode_gate(rows: List[dict], lines: list, mode: str, why: Dict[str, int], names: Optional[List[str]] = None) -> List[dict]:
+    """PB-250: the rows a call in `mode` (listener, quiet) shows, through the engine's own check (call_mode.shows); the
+    moments the PM was addressed come from the transcript lines and the PM's name aliases, as the engine hears them."""
+    from .rules import Rules
+    from .signals import Detector
+    det = Detector(Rules(), list(names or []))
+    asked = [s for s in (hms_to_s(ln.t) for ln in lines if ln.speaker == "them" and call_mode.pm_asked(det.detect(ln)))
+             if s is not None]
+    out = []
+    for r in rows:
+        w = call_mode.shows(mode, r, asked)
+        if w:
+            why[w] = why.get(w, 0) + 1
+            why.setdefault("_at", []).append((str(r.get("at") or "")[:8], w))
+            continue
+        out.append(r)
+    return out
+
+
 def slots(rows: List[dict]) -> List[dict]:
     """Visible cards, an update folded into the card it replaced (one place on screen)."""
     cards = visible(rows)
@@ -190,7 +209,7 @@ def _numbers(before: List[dict], after: List[dict]) -> dict:
             "repeat_pct_after": round(100 * ra / max(1, len(after)), 1)}
 
 
-def one_call(md: Path, keep: List[str], names: Optional[List[str]] = None) -> dict:
+def one_call(md: Path, keep: List[str], names: Optional[List[str]] = None, mode: str = "") -> dict:
     from .report import jl
     from .transcript import load_call
     tips = call_layout.sidecar_of(md, ".tips.jsonl")
@@ -202,6 +221,8 @@ def one_call(md: Path, keep: List[str], names: Optional[List[str]] = None) -> di
     why: Dict[str, int] = {}
     names = list(names or []) + ([me] if me and me != "Me" else [])
     after_rows = after_gate(recs, lines, topic_gate.team_names(speakers), _title(md), why, names)
+    if mode in ("listener", "quiet"):
+        after_rows = mode_gate(after_rows, lines, mode, why, names)
     before, after = visible(recs), slots(after_rows)
     # the Mac window does not show "❓" rows (app/Resources/tips/feed.js): the numbers without them too
     no_q = _numbers([c for c in before if c.get("kind") != "question"], [c for c in after if c.get("kind") != "question"])
@@ -244,6 +265,8 @@ def main(argv=None) -> int:
     ap.add_argument("--pairs", action="store_true", help="also list the repeats after the gate (kinds and times only)")
     ap.add_argument("--names", help="the PM's name aliases, comma separated (else PACENOTE_NAME_ALIASES), as the "
                                     "recorder's name_aliases: a line that names the PM and asks gets its marker")
+    ap.add_argument("--mode", choices=("full", "listener", "quiet"), default="full",
+                    help="PB-250: the call mode the cards go through after the gate (listener for stand-ups and dailies)")
     a = ap.parse_args(argv)
     base = Path(os.environ.get("PACENOTE_CALLS_DIR") or ".")
     keep = json.loads(Path(a.keep).read_text(encoding="utf-8")) if a.keep else {}
@@ -251,7 +274,7 @@ def main(argv=None) -> int:
     res = []
     for c in a.calls:
         md = Path(c) if Path(c).is_absolute() else base / c
-        res.append(one_call(md, list(keep.get(md.stem) or []), names))
+        res.append(one_call(md, list(keep.get(md.stem) or []), names, a.mode))
     if a.json:
         print(json.dumps(res, ensure_ascii=False))
         return 0

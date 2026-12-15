@@ -1364,5 +1364,16 @@ test('PB-253-D the opened agenda: "k of n" and the points with a covered mark, n
   assert.ok(!plain.includes('kn') && !plain.includes('pts'));
 });
 
+test('PB-250: the call type and mode reach the window state', () => {
+  const { f, get } = make();
+  f.addItems([DEMO[2]]);
+  assert.strictEqual(get().call.callMode, null);                                  // no call type given: as before
+  f.addItems([{ t: '10:30:00', kind: 'call_mode', call_kind: 'internal_daily', tips_mode: 'listener', source: 'calendar' }]);
+  assert.deepStrictEqual(get().call.callMode, { kind: 'internal_daily', mode: 'listener', source: 'calendar' });
+  assert.strictEqual(get().cards.length, 1);                                      // the row is no card
+  f.addItems([{ t: '10:32:00', kind: 'call_mode', call_kind: 'client_call', tips_mode: 'full', source: 'series' }]);
+  assert.strictEqual(get().call.callMode.source, 'series');
+});
+
 console.log(`feed tests: ${passed} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

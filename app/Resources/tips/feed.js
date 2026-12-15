@@ -245,6 +245,9 @@
       return true;
     }
     if (k === 'speech' && it.standup) this.standup = true;   // 0.10.0 (Meeting Sheet, phase 7): a stand-up sheet
+    // PB-250: the call type and its mode (the engine's call_mode row). The engine holds the cards a mode does not show
+    // (the recorder's "❓" rows are never shown here, see case 'question')
+    if (k === 'call_mode') { this.callMode = { kind: String(it.call_kind || ''), mode: String(it.tips_mode || 'full'), source: String(it.source || '') }; return true; }
     switch (k) {
       case 'retract': { const id = 'u:' + it.uid, c = this.byId[id]; if (c) { this.cards.splice(this.cards.indexOf(c), 1); delete this.byId[id]; } return true; }
       case 'context_reset':
@@ -834,7 +837,7 @@
         paused: s.tips_paused === true || s.tips_paused === 'on' || s.tips_paused === 'true',
         tipsOff: s.tips === 'off' || s.call_type === 'transcript' && s.tips !== 'on',   // rules/meeting.yaml > tips
         proactive: s.proactive == null ? null : (s.proactive === true || s.proactive === 'on' || s.proactive === 'true' || s.proactive === '1'),
-        standup: !!this.standup,
+        standup: !!this.standup, callMode: this.callMode ? Object.assign({}, this.callMode) : null,
         micOff: s.mic === 'muted', minutesLeft: this.minutesLeft(s),
         recap: this.recap, briefLine, prep: this.prep, prepInfo: this.prepInfo || { made: '', before: false, progress: 0 }, alert: this.alert(), presentable: steps.length > 0 || presType, presenting, presType
       },
