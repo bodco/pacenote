@@ -24,7 +24,7 @@ def T():
 def test_standby_begin_clears_a_stale_start(T, tmp_path):
     (tmp_path / "go").write_text("")
     st = T.standby_begin({"standby": True}, tmp_path)
-    assert st == {"on": True, "heard": [], "buf": []}
+    assert st == {"on": True, "heard": [], "buf": [], "me": [], "pm_starts": False}     # PB-268: me, pm_starts
     assert not (tmp_path / "go").exists()
 
 

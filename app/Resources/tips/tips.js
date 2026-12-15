@@ -114,7 +114,7 @@
         expand: 'Expand', collapse: 'One window', expandTt: 'Slides next to the tips: the window gets twice as wide', collapseTt: 'Back to one window: the slide on top, the tips below' },
       doneQ: 'Done?', markDone: 'Mark done', onThemKind: 'On them', closed: 'Closed',
       noItems: 'Nothing on you yet', notMine: 'Not mine', trShow: 'Show transcript', trHide: 'Hide transcript', trAria: 'Transcript', trEmptyReady: 'The transcript appears when the call starts listening.', trEmptyLive: 'Nothing said yet.', langMarker: (n) => `Language: ${n}`, cl: { head: 'Call language', mixed: 'mixed', tipsIn: 'Tips in', more: 'More languages…', foot: 'Applies from the next phrase. This call only.', tip: (n) => `Call language: ${n}. Click to change`, tipMixed: (n) => `Call language: ${n}`, aria: (n) => `Call language: ${n}. Change`, resume: 'Applies when you resume.', off: 'Recorder is not running.', ok: (n, tips) => `${tips ? 'Call and tips language' : 'Call language'}: ${n}. Applies from the next phrase.`, fail: 'Could not change the language. Try again.', tipsFail: 'Call language changed, but the tips language did not. Try again.' }, close: 'Close', noBriefYet: 'No brief for this call yet.',
-      readyStatus: 'Ready', readyTitle: 'Ready when you are', startListening: 'Start listening', openBrief: 'Open brief',
+      readyStatus: 'Waiting', readyTitle: 'Waiting for the call', readySub: 'Recording starts when someone speaks', meAsk: 'You are speaking, start recording?', startListening: 'Start listening', openBrief: 'Open brief',
       listeningTitle: 'Listening', tipsOffTitle: 'Transcript only', tipsOffSub: 'Tips are off. The summary and the follow-up come after the call. Turn tips on in Call settings.', listeningSub: (k) => `Tips show up here when they matter. Stuck? Press ${k}.`, onDevice: 'Transcribed on this Mac',
       searched: (o) => `You searched: ${o.q}`, heardMeta: (o) => `Heard${o.who ? ' from ' + o.who : ''}, searching the project`, heardAnswer: (o) => `${o.who ? o.who + ' asked' : 'Asked'}: ${o.q}`, shorterMeta: 'Shorter', applied: 'Settings applied', prepReady: 'The brief is ready',
       translatedFrom: (o) => o.lang ? `translated from ${o.lang}` : 'translated', translatedTip: 'Spoken in another language and written in the call language', speakerN: (o) => `Speaker ${o.n}`, yourTurn: 'Your turn: give your update', me: 'Me', them: 'Unknown voice', lineWhoTip: 'The voice was not recognised. Click to say who said this line.', lineWhoSaved: 'Saved: the transcript shows it after the call',
@@ -221,7 +221,7 @@
         autoTt: 'Слайди гортаються самі за розкладом, з сигналом', compTt: 'Сховати абзаци «можна пропустити»', swap: 'Поміняти місцями слайди і підказки',
         expand: 'Розгорнути', collapse: 'Одне вікно', expandTt: 'Слайди поруч із підказками: вікно стає вдвічі ширшим', collapseTt: 'Назад в одне вікно: слайд зверху, підказки внизу' },
       noItems: 'Поки нічого на тобі', notMine: 'Не моє', trShow: 'Показати транскрипт', trHide: 'Сховати транскрипт', trAria: 'Транскрипт', trEmptyReady: 'Транскрипт з’явиться, коли дзвінок почне слухати.', trEmptyLive: 'Поки ніхто нічого не сказав.', langMarker: (n) => `Мова: ${n}`, cl: { head: 'Мова дзвінка', mixed: 'змішана', tipsIn: 'Підказки', more: 'Інші мови…', foot: 'Діє з наступної фрази. Лише для цього дзвінка.', tip: (n) => `Мова дзвінка: ${n}. Клацніть, щоб змінити`, tipMixed: (n) => `Мова дзвінка: ${n}`, aria: (n) => `Мова дзвінка: ${n}. Змінити`, resume: 'Діє, коли ви продовжите.', off: 'Запис не йде.', ok: (n, tips) => `${tips ? 'Мова дзвінка і підказок' : 'Мова дзвінка'}: ${n}. Діє з наступної фрази.`, fail: 'Не вдалося змінити мову. Спробуйте ще раз.', tipsFail: 'Мову дзвінка змінено, а мову підказок ні. Спробуйте ще раз.' }, close: 'Закрити', noBriefYet: 'Брифу для цього дзвінка ще немає.',
-      readyStatus: 'Готово', readyTitle: 'Можна починати', startListening: 'Почати слухати', openBrief: 'Відкрити бриф',
+      readyStatus: 'Чекаю', readyTitle: 'Чекаю на дзвінок', readySub: 'Запис почнеться, коли хтось заговорить', meAsk: 'Ви говорите, почати запис?', startListening: 'Почати слухати', openBrief: 'Відкрити бриф',
       listeningTitle: 'Слухаю', tipsOffTitle: 'Лише транскрипт', tipsOffSub: 'Підказки вимкнено. Підсумок і фоллоу-ап будуть після дзвінка. Увімкнути підказки можна в налаштуваннях дзвінка.', listeningSub: (k) => `Підказки зʼявляться тут, коли будуть потрібні. Застряг? Натисни ${k}.`, onDevice: 'Розпізнається на цьому Mac',
       searched: (o) => `Ви шукали: ${o.q}`, heardMeta: (o) => `Почув${o.who ? ' від ' + o.who : ''}, шукаю в проєкті`, heardAnswer: (o) => `${o.who ? o.who + ' питав' : 'Питання'}: ${o.q}`, shorterMeta: 'Коротше', applied: 'Налаштування застосовано', prepReady: 'Бриф готовий',
       translatedFrom: (o) => o.lang ? `перекладено з ${o.lang}` : 'перекладено', translatedTip: 'Сказано іншою мовою і записано мовою дзвінка', speakerN: (o) => `Спікер ${o.n}`, yourTurn: 'Твоя черга: розкажи свій апдейт', me: 'Я', them: 'Невідомий голос', lineWhoTip: 'Голос не розпізнано. Клацніть, щоб вказати, хто сказав цей рядок.', lineWhoSaved: 'Збережено: у транскрипті буде після дзвінка',
@@ -703,7 +703,8 @@
     if (!isReady && !nothing) { el.hidden = true; return false; }
     el.hidden = false;
     if (isReady) {
-      el.innerHTML = `${MARK}<div class="t1">${esc(t.readyTitle)}</div>${S.call.briefLine ? `<div class="t2">${esc(S.call.briefLine)}</div>` : ''}
+      // PB-268: what the window waits for; after 30 s of the PM's own speech in standby, the question to start
+      el.innerHTML = `${MARK}<div class="t1">${esc(S.call.meSpeaking ? t.meAsk : t.readyTitle)}</div><div class="t2">${esc(t.readySub)}</div>${S.call.briefLine ? `<div class="t2">${esc(S.call.briefLine)}</div>` : ''}
         <div class="ctl"><button class="btn1" type="button" data-act="start">${esc(t.startListening)}</button>${S.brief ? `<button class="btn2" type="button" data-act="open-brief">${esc(t.openBrief)}</button>` : ''}</div>
         ${armCard(t)}
         <div class="foot">${esc(t.onDevice)}</div>`;
@@ -781,7 +782,7 @@
         <span class="tc-of">${esc(c2.of({ i: pg.index, n: pg.total }))}${pg.fresh ? ` · <b>${esc(c2.fresh)}</b>` : ''}</span>
         <span class="spacer"></span><span class="tc-at">${esc(hhmm(c.at))}</span></div>`;
     } else if (isReady) {
-      body = `<div class="tc-empty"><b>${esc(t.readyTitle)}</b><button class="tc-b tc-help" type="button" data-act="start">${esc(t.startListening)}</button></div>`;
+      body = `<div class="tc-empty"><b>${esc(S.call.meSpeaking ? t.meAsk : t.readyTitle)}</b><span>${esc(t.readySub)}</span><button class="tc-b tc-help" type="button" data-act="start">${esc(t.startListening)}</button></div>`;
     } else {
       const off = S.call.tipsOff && !ended;
       body = `<div class="tc-empty"><b>${esc(ended ? t.ended : off ? t.tipsOffTitle : t.listeningTitle)}</b>${ended ? '' : `<span>${esc(off ? t.tipsOffSub : t.listeningSub(S.keys.help))}</span>`}</div>`;

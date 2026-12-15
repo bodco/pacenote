@@ -1004,6 +1004,12 @@ final class StartCallModel: ObservableObject {
     @Published var standby = UserDefaults.standard.object(forKey: "standby") as? Bool ?? true {
         didSet { UserDefaults.standard.set(standby, forKey: "standby") }
     }
+    /// PB-268: this call is an online meeting (its calendar event has a Meet, Zoom or Teams link), so in standby the
+    /// PM's own speech starts the recording too. An event with no link (in person) waits for the other side or Start.
+    var meetingEvent: Bool {
+        guard let id = calEventID, let e = CalendarService.shared.event(id) else { return false }
+        return !(e.link ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+    }
     struct MicInput: Decodable, Hashable { var uid: String; var name: String; var builtin: Bool; var `default`: Bool }
 
     /// Inputs the Mac sees now, from the recorder's audiocap (--list-inputs). Empty with an older audiocap.
@@ -1232,6 +1238,9 @@ final class StartCallModel: ObservableObject {
                 "context": cleanContext(dirs: found.folderDirs), "participants": people, "pm_projects": pmProjects,
                 "workspace": workspace?.name ?? registry.workspaces.first { w in w.projects.contains(project?.slug ?? "\u{0}") }?.name ?? "",
                 "scheduled_at": ISO8601DateFormatter().string(from: callDate), "mic_device": micDevice, "standby": standby,
+                // PB-268: the PM's own speech may start a standby call on an online meeting. The mic check runs before
+                // the recorder opens the mic (afterwards it would always be busy).
+                "meeting_event": meetingEvent, "meeting_app": standby && AutoStart.micInUse(),
                 "project_config": project?.config ?? "", "people": people, "people_team": peopleTeam,
                 "voices_remember": !publicCall, "prep_file": found.prepFile ?? "",
                 "crm_base": crmBase(prepFile: found.prepFile, briefPath: found.briefPath) ?? "",       // H2 (PB-58): the HubSpot link this window showed goes with the call

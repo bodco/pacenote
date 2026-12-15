@@ -89,6 +89,9 @@ public struct EngineStatus {
     /// PB-262: the call is saved (state stopped) and the recorder transcribes its tail in the background; the call
     /// slot is free, the notes after the call wait for the recorder to exit.
     public var finishing = false
+    /// PB-268: seconds the PM spoke while the call waits in standby (status `standby_me_s`); at 30 s the strip asks.
+    public var standbyMeS = 0.0
+    public var pmSpeakingInStandby: Bool { state == "standby" && standbyMeS >= 30 }
     /// PB-130: the live timers count from here: the current part's start, so the gap between the parts never counts.
     public var liveSince: Date? { (resumedAt ?? startedAt).flatMap { ISO8601DateFormatter().date(from: $0) } }
 
@@ -114,6 +117,7 @@ public struct EngineStatus {
         s.resumedAt = o["resumed_at"] as? String
         s.resumedN = o["resumed_n"] as? Int
         s.finishing = (o["finishing"] as? Bool) ?? false
+        s.standbyMeS = (o["standby_me_s"] as? NSNumber)?.doubleValue ?? 0
         // model-tips engine numbers (state/llm.json next to status.json)
         let llm = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent("llm.json")
         if let d2 = FileManager.default.contents(atPath: llm), let o2 = try? JSONSerialization.jsonObject(with: d2) as? [String: Any] {

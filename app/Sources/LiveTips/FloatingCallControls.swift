@@ -89,6 +89,13 @@ final class FloatingCallModel: ObservableObject {
         app?.toggleMute()
     }
 
+    /// PB-268: Start now from the strip while the call waits in standby (the same control/go as the tips window's Start).
+    func startNow() {
+        guard status.state == "standby" else { return }
+        let go = (CallEngine.shared.appRoot as NSString).appendingPathComponent("control/go")
+        DispatchQueue.global(qos: .userInitiated).async { FileManager.default.createFile(atPath: go, contents: Data()) }
+    }
+
     func pauseTranscript() {
         guard status.state == "recording", !pausePending,
               let inbox = status.inboxFile, !inbox.isEmpty else { return }
@@ -134,7 +141,13 @@ struct FloatingCallControls: View {
                 HomeNav.shared.path = []; HomeNav.shared.followUp = nil
                 model.app?.openHome()
             }
-            tipsButton
+            Group {     // one child of the VStack (the 10-view limit)
+                tipsButton
+                if model.status.state == "standby" {      // PB-268: Start now; it asks once the PM has spoken for 30 s
+                    control("go", "play.fill", model.status.pmSpeakingInStandby ? "standby.askStart" : "standby.startNow",
+                            tint: model.status.pmSpeakingInStandby ? PN.C.pending : PN.C.accent) { model.startNow() }
+                }
+            }
             control("pause", model.status.transcriptPaused ? "play.fill" : "pause.fill",
                     model.status.transcriptPaused ? "floating.resume" : "floating.pause",
                     tint: model.status.transcriptPaused ? PN.C.pending : nil) { model.pauseTranscript() }
@@ -215,7 +228,7 @@ struct FloatingCallControls: View {
         if model.status.transcriptPaused { return L("floating.paused") }
         switch model.status.state {
         case "recording": return L("floating.transcribing")
-        case "standby": return L("menubar.status.waiting")
+        case "standby": return L(model.status.pmSpeakingInStandby ? "standby.askStart" : "standby.waiting")   // PB-268
         default: return L("floating.starting")
         }
     }

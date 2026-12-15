@@ -513,10 +513,16 @@ in `lt start`; in the app, **Recording starts: When the call begins**). The tips
 once, but nothing is transcribed or written and there are no microphone warnings while you wait
 (`state: standby` in `status.json`). Recording starts by itself when the other side has been
 speaking for about 5 seconds (`standby_auto_s` in `config.json`), or at once when you press the
-green **Start** in the window (or `touch control/go`). Your own voice in the room never starts
-it. Everything heard in the last 30 s before the switch (the other side and your own microphone) is
+green **Start** in the window (or `touch control/go`). The window says "Waiting for the call,
+recording starts when someone speaks", and the floating controls get a Start now button. On an online meeting
+your own speech starts it too, after the same 5 seconds: when the calendar event has a Meet, Zoom or Teams link
+(`"meeting_event": true` in `lt start`) or a meeting app was using the microphone when you started
+(`"meeting_app": true`). Your own voice in the room before an
+in-person meeting never starts it; after 30 s of your speech the window asks "You are speaking, start recording?".
+Everything heard in the last 120 s before the switch (the other side and your own microphone) is
 transcribed, so the first sentences are not lost, `status.json` shows `standby_heard_s` (seconds of the
-other side counted so far), and the transcript gets a `--- дзвінок почався ---` (call started) marker.
+other side counted so far) and `standby_me_s` (seconds you spoke), and the transcript gets a
+`--- дзвінок почався ---` (call started) marker.
 If the call audio comes in as pure digital silence for 45 s while the sound output is in use, `status.json` says
 `call_audio: zeros` and `transcriber.log` notes it, while waiting too. The window stays quiet in standby (a call app
 often holds the output open before anyone talks); after the start the "Can't hear the other side" state now also

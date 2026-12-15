@@ -827,6 +827,7 @@
     return {
       call: {
         title: this.title || clean(s.title), state: ready ? 'ready' : st === 'stopped' ? 'ended' : 'live',
+        meSpeaking: ready && (+s.standby_me_s || 0) >= 30,     // PB-268: the PM spoke 30 s in standby: ask to start
         ending: st !== 'stopped' && (this.ending || st === 'stopping'),   // 0.27.2: End call confirmed, the recorder is finishing
         // PB-130: a continued call's timer counts from part 2 (resumed_at); started_at stays the call's original start
         startedAt: (s.resumed_at || s.started_at) ? Date.parse(s.resumed_at || s.started_at) : null, startsAt: '',

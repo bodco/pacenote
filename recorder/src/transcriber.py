@@ -12,7 +12,8 @@ The md file is written to <project-dir>/live/<YYYY-MM-DD-HHMM>-<title>.md, one l
 Control (all under the tool root):
   control/start.json   request to start (written by the Cowork skill or by hand)
   control/stop         request to stop (any content)
-  control/go           standby only: start recording now (start.json "standby": true opens the window first)
+  control/go           standby only: start recording now (start.json "standby": true opens the window first;
+                       "meeting_event": true = a calendar event or meeting link, the PM's own speech starts it too)
   state/status.json    live status for the skill; `seq` grows by 1 on every write, `req_id` is
                        copied from start.json so `lt start` knows the status belongs to its request
 """
@@ -6089,22 +6090,34 @@ def standby_begin(cfg: dict, control: Path, since: float | None = None) -> dict:
             go.unlink()
     except OSError:
         pass
-    return {"on": bool(cfg.get("standby")), "heard": [], "buf": []}
+    return {"on": bool(cfg.get("standby")), "heard": [], "buf": [], "me": [], "pm_starts": standby_pm_signal(cfg)}
 
 
-STANDBY_WINDOW_S = 30.0     # PB-245: speech inside this span counts toward the start, and is kept for it
+STANDBY_WINDOW_S = 30.0     # PB-245: speech inside this span counts toward the start
+STANDBY_KEEP_S = 120.0      # PB-268: both channels of this span are kept and transcribed when the call goes live
+STANDBY_ME_ASK_S = 30.0     # PB-268: the PM spoke this long in standby: the window asks "start recording?"
+
+
+def standby_pm_signal(cfg: dict) -> bool:
+    """PB-268: the start request says this is an online meeting, so the PM's own speech may start it:
+    `meeting_event` (the calendar event has a meeting link) or `meeting_app` (another app held the microphone when
+    the call was started; the app checks it before the recorder opens the mic, which it cannot tell apart later).
+    Without either (an in-person meeting) only the other side or Start does."""
+    return cfg.get("meeting_event") is True or cfg.get("meeting_app") is True
 
 
 def standby_observe(standby: dict, seg: "Segment", t: float, auto_s: float = 5.0,
-                    window_s: float = STANDBY_WINDOW_S) -> bool:
-    """Standby (the app's default start): one closed segment arrived at time `t`. Every segment of the last `window_s`
+                    window_s: float = STANDBY_WINDOW_S, keep_s: float = STANDBY_KEEP_S) -> bool:
+    """Standby (the app's default start): one closed segment arrived at time `t`. Every segment of the last `keep_s`
     is kept (the owner's too), so the call starts with all of it transcribed. The start is True when the other side's
-    speech in that span reaches `auto_s`; the owner's own voice never starts the call. PB-245: the buffer was 20 s while
-    the speech that counted was 30 s, so the first phrases of a slow opening were counted and then lost."""
+    speech in the last `window_s` reaches `auto_s`, or (PB-268) the PM's own speech does on a meeting
+    (`standby["pm_starts"]`, standby_pm_signal). In the room the owner's voice never
+    starts it. PB-245: the buffer was 20 s while the speech that counted was 30 s; PB-268: 30 s, now 120 s."""
     cut = t - window_s
-    standby["buf"] = [x for x in standby["buf"] if x.t_end >= cut] + [seg]
+    standby["buf"] = [x for x in standby["buf"] if x.t_end >= t - keep_s] + [seg]
     if seg.channel != "them":
-        return False
+        standby["me"] = [(a, d) for a, d in standby.get("me", []) if a >= t - keep_s] + [(seg.t_end, seg.speech_s)]
+        return bool(standby.get("pm_starts")) and standby_me_s(standby, t, window_s) >= auto_s
     standby["heard"] = [(a, d) for a, d in standby["heard"] if a >= cut] + [(seg.t_end, seg.speech_s)]
     return sum(d for _, d in standby["heard"]) >= auto_s
 
@@ -6112,6 +6125,11 @@ def standby_observe(standby: dict, seg: "Segment", t: float, auto_s: float = 5.0
 def standby_heard_s(standby: dict, t: float, window_s: float = STANDBY_WINDOW_S) -> float:
     """Seconds of the other side's speech counted toward the standby start at time `t`."""
     return sum(d for a, d in standby["heard"] if a >= t - window_s)
+
+
+def standby_me_s(standby: dict, t: float, window_s: float = STANDBY_KEEP_S) -> float:
+    """PB-268: seconds of the PM's own speech in standby within `window_s` before `t`."""
+    return sum(d for a, d in standby.get("me", []) if a >= t - window_s)
 
 
 def main() -> int:
@@ -6553,7 +6571,8 @@ def main() -> int:
         elif seg.channel == "me":
             talk["mono"] = seg.duration
         talk["last_ch"], talk["mono_end"] = seg.channel, seg.t_end
-        talk["lags"] = (talk["lags"] + [t_asr1 - seg.t_end])[-5:]
+        if seg.t_end > standby.get("flushed_to", 0.0):     # PB-268: standby speech is old by design, not a lag
+            talk["lags"] = (talk["lags"] + [t_asr1 - seg.t_end])[-5:]
         # Timing sidecar (latency analysis): where time goes between speech and the line.
         try:
             with open(call_layout.sidecar_of(out, ".timing.jsonl"), "a", encoding="utf-8") as tf:
@@ -6572,6 +6591,7 @@ def main() -> int:
 
     # Standby (2026-10-22): the window opens before the call; nothing is transcribed or written until
     # the PM presses Start (window button, control/go) or the other side speaks for standby_auto_s.
+    # PB-268: on a meeting (calendar event or link, or a meeting app running) the PM's own speech starts it too.
     # (standby_begin ran before the model loaded: control/go written since then is this call's Start.)
 
     def go_live(why: str) -> None:
@@ -6579,12 +6599,14 @@ def main() -> int:
             return
         standby["on"] = False
         status.pop("standby_heard_s", None)
+        status.pop("standby_me_s", None)
         status.update(state="recording", standby=False)
         writer.marker(L("дзвінок почався", "call started"))
         nb = collections.Counter(sg.channel for sg in standby["buf"])
         log(f"standby -> recording: {why}; transcribing {nb.get('them', 0)} call and {nb.get('me', 0)} mic segments "
             f"heard before the start, {standby_heard_s(standby, now()):.1f} s of the call's speech counted")
-        # The speech that started the call (last 30 s) is transcribed, not lost.
+        # The speech that started the call (last 120 s of both channels, PB-268) is transcribed, not lost.
+        standby["flushed_to"] = max((sg.t_end for sg in standby["buf"]), default=0.0)
         for sg in standby["buf"]:
             segq.put(sg)
         standby["buf"] = []
@@ -6592,13 +6614,21 @@ def main() -> int:
 
     def standby_seg(seg: Segment) -> None:
         auto_s = float(cfg.get("standby_auto_s", 5))
-        start = standby_observe(standby, seg, now(), auto_s)     # the PM's own voice (talking in the room) never starts it
+        t = now()
+        start = standby_observe(standby, seg, t, auto_s)     # the PM's voice starts it only on a meeting (PB-268)
         if seg.channel == "them":
-            heard = standby_heard_s(standby, now())
+            heard = standby_heard_s(standby, t)
             status["standby_heard_s"] = round(heard, 1)
             log(f"standby: the call side spoke {seg.speech_s:.1f} s, {heard:.1f} of {auto_s:g} s heard so far")
+            if start:
+                go_live("the other side is speaking")
+            return
+        mine = standby_me_s(standby, t)
+        status["standby_me_s"] = round(mine, 1)      # the window asks "start recording?" at STANDBY_ME_ASK_S
+        log(f"standby: the mic spoke {seg.speech_s:.1f} s, {mine:.1f} s in the last {STANDBY_KEEP_S:g} s"
+            f"{'' if standby.get('pm_starts') else ' (not a meeting: the PM alone does not start it)'}")
         if start:
-            go_live("the other side is speaking")
+            go_live("you are speaking on a meeting")
 
     def handle(seg: Segment) -> None:
         if standby["on"]:
@@ -6627,7 +6657,8 @@ def main() -> int:
     wt.start()
     status["state"] = "standby" if standby["on"] else "recording"
     status["standby"] = standby["on"]
-    log(("standby: waiting for the call (Start in the window, control/go, or the other side speaking). "
+    log(("standby: waiting for the call (Start in the window, control/go, the other side speaking"
+         f"{', or you speaking on this meeting' if standby.get('pm_starts') else ''}). "
          if standby["on"] else "recording. ") + "Stop: Ctrl+C here, or the skill writes control/stop")
 
     # Settings chosen in the tips window after a fast start (⚙︎): the window appends them to
@@ -6948,6 +6979,8 @@ def main() -> int:
             except OSError:
                 pass
             go_live("control/go")
+        if standby["on"] and "standby_me_s" in status:     # PB-268: the ask goes away once the PM's speech is old
+            status["standby_me_s"] = round(standby_me_s(standby, now()), 1)
         # Mic watchdog (2026-10-21: the mic stream froze 3 min after an unmute, audiocap logged
         # nothing, status kept saying "ok" from a stale peak, the PM's update was lost).
         # audiocap always sends audio for the mic, silence included, so no chunks = stalled;
