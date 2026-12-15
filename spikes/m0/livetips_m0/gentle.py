@@ -45,6 +45,11 @@ IOPOL_SCOPE_PROCESS = 0
 IOPOL_DEFAULT = 0
 IOPOL_THROTTLE = 3
 HOLD_STALE_S = 6 * 3600
+# Windows (W3): SetPriorityClass on this process. Background mode lowers CPU, disk IO and memory priority together.
+BELOW_NORMAL_PRIORITY_CLASS = 0x4000
+PROCESS_MODE_BACKGROUND_BEGIN = 0x00100000
+PROCESS_MODE_BACKGROUND_END = 0x00200000
+ERROR_PROCESS_NOT_IN_BACKGROUND_MODE = 402
 
 
 def load(rules_dir: Optional[Path] = None) -> dict:
@@ -75,11 +80,32 @@ def _libc():
         return None
 
 
+def _win_priority_class(flag: int) -> bool:
+    """SetPriorityClass on this process (Windows only); False when it is refused or this is not Windows."""
+    if sys.platform != "win32":
+        return False
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        k32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        if k32.SetPriorityClass(k32.GetCurrentProcess(), flag):
+            return True
+        # leaving background mode when it was never entered is not a failure
+        return flag == PROCESS_MODE_BACKGROUND_END and ctypes.get_last_error() == ERROR_PROCESS_NOT_IN_BACKGROUND_MODE
+    except (OSError, AttributeError):
+        return False
+
+
 def set_band(background: bool, io_throttle: bool = True, libc=None) -> dict:
-    """The macOS background band and the disk IO policy of this process, on or off (both reversible)."""
+    """The macOS background band and the disk IO policy of this process, on or off (both reversible). On Windows
+    the process background mode stands for both (it lowers the disk IO priority with the CPU one)."""
     c = libc if libc is not None else _libc()
     done = {"background": None, "io_throttle": None}
     if c is None:
+        if libc is None and sys.platform == "win32":
+            ok = _win_priority_class(PROCESS_MODE_BACKGROUND_BEGIN if background else PROCESS_MODE_BACKGROUND_END)
+            done["background"] = ok
+            done["io_throttle"] = ok if background and io_throttle else None
         return done
     done["background"] = c.setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG if background else 0) == 0
     done["io_throttle"] = c.setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS,
@@ -91,11 +117,14 @@ def apply_priority(nice: int = 0, background: bool = True, io_throttle: bool = T
     """Lowers this process: nice up to `nice` (a process started under `nice -n 10` is not lowered twice; nice cannot
     be undone without root), then the band and the IO policy."""
     done = {"nice": 0}
-    try:
-        cur = os.nice(0)
-        done["nice"] = os.nice(int(nice) - cur) if nice and int(nice) > cur else cur
-    except OSError:
-        pass
+    if hasattr(os, "nice"):
+        try:
+            cur = os.nice(0)
+            done["nice"] = os.nice(int(nice) - cur) if nice and int(nice) > cur else cur
+        except OSError:
+            pass
+    elif nice and int(nice) > 0 and _win_priority_class(BELOW_NORMAL_PRIORITY_CLASS):
+        done["nice"] = int(nice)     # Windows has no nice: below normal priority class stands for it
     done.update(set_band(background, io_throttle, libc=libc))
     return done
 
@@ -141,7 +170,7 @@ def _pid_alive(pid: int) -> bool:
 
 def _pmset() -> str:
     import subprocess
-    return subprocess.run(["/usr/bin/pmset", "-g", "ps"], capture_output=True, text=True, timeout=2).stdout
+    return subprocess.run(["/usr/bin/pmset", "-g", "ps"], capture_output=True, text=True, timeout=2, encoding="utf-8").stdout
 
 
 def on_battery(run: Callable[[], str] = _pmset) -> bool:
