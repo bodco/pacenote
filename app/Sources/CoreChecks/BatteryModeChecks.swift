@@ -64,13 +64,20 @@ func batteryModePB274() {
     expect(CallEnergy.bucket(milliwatts: 99) == "0-100" && CallEnergy.bucket(milliwatts: 100) == "100-300"
            && CallEnergy.bucket(milliwatts: 2999) == "1000-3000" && CallEnergy.bucket(milliwatts: 50_000) == "3000+",
            "PB-274: the buckets")
-    let before = CallEnergy.billedEnergy(pid: getpid()) ?? 0
+    // fix round 1: the own energy counter (ri_energy_nj); ri_billed_energy stayed flat here through CPU work
+    let before = CallEnergy.processEnergy(pid: getpid())
     var x: UInt64 = 1
-    for i in 0..<30_000_000 { x = x &* 6364136223846793005 &+ UInt64(i) }      // some CPU work
+    let until = Date().addingTimeInterval(0.3)                                  // CPU work by the clock, not a count
+    while Date() < until { for i in 0..<100_000 { x = x &* 6364136223846793005 &+ UInt64(i) } }
     usleep(50_000)                                                              // a context switch books it
-    let after = CallEnergy.billedEnergy(pid: getpid()) ?? 0
-    print("PB-274: ri_billed_energy of CoreChecks \(before) -> \(after) nJ (\(x % 2))")
-    expect(after > before, "PB-274: this process's energy counter can be read and grows with work")
+    let after = CallEnergy.processEnergy(pid: getpid())
+    print("PB-274: ri_energy_nj of CoreChecks \(before.map(String.init) ?? "nil") -> \(after.map(String.init) ?? "nil") nJ (\(x % 2))")
+    expect(before != nil && after != nil, "PB-274: this process's energy counter can be read")
+    #if arch(arm64)
+    expect((after ?? 0) > (before ?? 0), "PB-274: this process's energy counter grows with work")
+    #else
+    print("PB-274: energy counter growth not checked on an Intel Mac (it may report no energy, call_ended then sends none)")
+    #endif
     // a process that joins later (the tips engine) counts from its first reading
     counters = [1: 1_000_000_000, 3: 2_000_000_000]; now = 0; battery = false
     e.begin(pids: [1])

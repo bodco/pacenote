@@ -65,7 +65,7 @@ public enum UITimerPolicy {
 }
 
 /// The energy of one call: the app and the recorder, from the kernel's per-process energy counter (proc_pid_rusage,
-/// ri_billed_energy, nanojoules), read at the start and at every status poll (the recorder may be gone at the end, its
+/// ri_energy_nj, nanojoules), read at the start and at every status poll (the recorder may be gone at the end, its
 /// last reading counts). Thread safe. Only the bucket of the average power leaves the Mac.
 public final class CallEnergy: @unchecked Sendable {
     public struct Result: Equatable {
@@ -76,7 +76,7 @@ public final class CallEnergy: @unchecked Sendable {
 
     public typealias Reader = (Int32) -> UInt64?
 
-    public static let shared = CallEnergy(reader: CallEnergy.billedEnergy, clock: { ProcessInfo.processInfo.systemUptime },
+    public static let shared = CallEnergy(reader: CallEnergy.processEnergy, clock: { ProcessInfo.processInfo.systemUptime },
                                           battery: { PowerState.onBattery })
 
     private let reader: Reader
@@ -158,12 +158,14 @@ public final class CallEnergy: @unchecked Sendable {
         }
     }
 
-    /// The kernel's energy counter of one process (nanojoules), nil when it cannot be read (the process is gone).
-    public static func billedEnergy(pid: Int32) -> UInt64? {
-        var info = rusage_info_v4()
+    /// The kernel's energy counter of one process (ri_energy_nj, nanojoules), nil when it cannot be read (the process is
+    /// gone). Fix round 1: ri_billed_energy is not this process's own energy; on the gate's arm64 Mac it stayed at
+    /// 1709521 nJ through 1.5 s of CPU work while ri_energy_nj grew by about 2.48 J.
+    public static func processEnergy(pid: Int32) -> UInt64? {
+        var info = rusage_info_v6()
         let rc = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
         }
-        return rc == 0 ? info.ri_billed_energy : nil
+        return rc == 0 ? info.ri_energy_nj : nil
     }
 }
