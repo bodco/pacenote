@@ -16,7 +16,11 @@ energy per chunk from powermetrics (CPU, GPU and ANE power).
 Expected output: one JSON line per backend, then a summary, for example (numbers are placeholders, not measurements):
   {"backend": "cpu", "units": null, "ok": true, "load_s": 4.1, "chunks_per_s": 0.2, "cpu_s_per_chunk": 9.8,
    "line_ms_p50": 180, "energy_mj_per_chunk": 41000, "check": {"cos_min": 1.0, ...}}
-  {"backend": "coreml", "units": "ALL", "ok": true, "load_s": 95.0, "chunks_per_s": 2.4, "cpu_s_per_chunk": 0.3, ...}
+  {"backend": "coreml", "units": "ALL", "ok": true, "load_s": 95.0, "chunks_per_s": 2.4, "cpu_s_per_chunk": 0.3,
+   "check": {"cos_min": 0.995, "missing_buckets": [], "buckets": {"64": ..., "512": ...}, ...},
+   "chunks_check": {"cos_min": 0.993, "pair_diff_max": 0.01, "ok": true}, ...}
+ok needs both: the probe (short lines and long synthetic texts reaching every bucket, as the server checks) and the
+fixture chunks embedded by this backend against the CPU model's vectors of the same chunks.
   {"summary": {"best": "coreml/ALL", "speedup_vs_cpu": 12.0, "energy_ratio_vs_cpu": 0.2, "criterion_1": "met"}}
 criterion_1 is "met" when the best backend that passed the vector check, paced to the indexer CPU budget (15% of one
 core: budget / CPU seconds per chunk when that is lower than its own rate), is at least 5 times today's CPU chunks per
@@ -123,7 +127,24 @@ def make(model_dir: Path, backend: str, units, cache: Path):
     return E.CoreMLEngine(model_dir, units=units, cache_dir=cache / units)
 
 
-def run_one(model_dir: Path, backend: str, units, chunks, ref, power: Power, cache: Path) -> dict:
+def check_row(ref, got, ref_chunks, got_chunks, counts, min_cos: float, max_pair_diff: float) -> dict:
+    """The server's rule (SwitchEngine: every bucket reached and matching) on the probe, plus the same check on the
+    fixture chunks against the CPU model's vectors of the same chunks (review r1: index chunks are long)."""
+    sw = E.SwitchEngine(lambda: None, min_cos, max_pair_diff)
+    probe = sw._compare(ref, got, counts)
+    out = {"check": probe}
+    ok = bool(probe["ok"])
+    if ref_chunks is not None:
+        cok, cst = E.same_space(ref_chunks, got_chunks, min_cos, max_pair_diff)
+        out["chunks_check"] = dict(cst, ok=cok)
+        ok = ok and cok
+    out["ok"] = ok
+    return out
+
+
+def run_one(model_dir: Path, backend: str, units, chunks, ref, power: Power, cache: Path, counts=None,
+            ref_chunks=None):
+    """One backend: (row, the vectors of the chunks). ok needs the probe and the chunks to match the CPU model."""
     es = G.load()["embed_server"]
     row = {"backend": backend, "units": units}
     t0 = time.monotonic()
@@ -131,11 +152,11 @@ def run_one(model_dir: Path, backend: str, units, chunks, ref, power: Power, cac
         eng = make(model_dir, backend, units, cache)
         eng.embed(["warm up"])
     except Exception as e:  # noqa: BLE001
-        return dict(row, ok=False, error="%s: %s" % (type(e).__name__, str(e)[:200]))
+        return dict(row, ok=False, error="%s: %s" % (type(e).__name__, str(e)[:200])), None
     row["load_s"] = round(time.monotonic() - t0, 1)
-    probe = eng.embed(E.PROBE)
-    ok, stats = E.same_space(ref, probe, float(es["accel_min_cosine"]), float(es["accel_max_pair_diff"]))
-    row.update(ok=ok, check=stats)
+    if counts is None:
+        counts = eng.token_counts(E.CHECK)
+    probe = E.embed_by_bucket(eng, E.CHECK, counts)       # every bucket at its own padded shape
     lat = []
     for line in E.PROBE[:12]:
         t = time.monotonic()
@@ -143,9 +164,11 @@ def run_one(model_dir: Path, backend: str, units, chunks, ref, power: Power, cac
         lat.append((time.monotonic() - t) * 1000)
     row["line_ms_p50"] = round(statistics.median(lat))
     c0, t0 = time.process_time(), time.monotonic()
-    for i in range(0, len(chunks), 8):                # the pass's batch
-        eng.embed(chunks[i:i + 8])
+    vecs = [eng.embed(chunks[i:i + 8]) for i in range(0, len(chunks), 8)]   # the pass's batch
     c1, t1 = time.process_time(), time.monotonic()
+    vecs = np.concatenate(vecs) if vecs else None
+    row.update(check_row(ref, probe, ref_chunks, vecs, counts, float(es["accel_min_cosine"]),
+                         float(es["accel_max_pair_diff"])))
     row["chunks"] = len(chunks)
     row["seconds"] = round(t1 - t0, 1)
     row["chunks_per_s"] = round(len(chunks) / (t1 - t0), 3)
@@ -154,7 +177,7 @@ def run_one(model_dir: Path, backend: str, units, chunks, ref, power: Power, cac
     mw = power.mean_mw(t0, t1)
     row["energy_mj_per_chunk"] = round(mw * (t1 - t0) / len(chunks)) if mw is not None else "not measured"
     del eng
-    return row
+    return row, vecs
 
 
 def paced(row: dict, budget_pct: float) -> float:
@@ -205,10 +228,16 @@ def main(argv=None) -> int:
     try:
         es = G.load()["embed_server"]
         cpu = E.Engine(a.model_dir, int(es.get("threads") or 2), 1, False)
-        ref = cpu.embed(E.PROBE)
+        counts = cpu.token_counts(E.CHECK)
+        ref = E.embed_by_bucket(cpu, E.CHECK, counts)
         del cpu
-        for backend, units in VARIANTS:
-            row = run_one(a.model_dir, backend, units, chunks, ref, power, cache)
+        # numbers only: the real token count of each probe text (the server needs every bucket reached)
+        print(json.dumps({"probe_tokens": counts, "missing_buckets": E.missing_buckets(counts)}), flush=True)
+        ref_chunks = None
+        for backend, units in VARIANTS:            # the cpu row first: its chunk vectors are the reference
+            row, vecs = run_one(a.model_dir, backend, units, chunks, ref, power, cache, counts, ref_chunks)
+            if backend == "cpu" and vecs is not None:
+                ref_chunks = vecs
             rows.append(row)
             print(json.dumps(row), flush=True)
     finally:

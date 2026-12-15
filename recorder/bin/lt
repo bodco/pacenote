@@ -1081,21 +1081,33 @@ def cmd_index(args):
     S.lower_priority(g)
     # PB-273: the indexer CPU budget (server plus this process, a line a minute in logs/index.log) and the settle rule
     # (a file still being written keeps its old rows; lt index waits for it and indexes it once)
-    # sleeps in check_s slices: SIGTERM ends them at once, and a keepalive keeps the server from quitting meanwhile
-    nap = S.sliced_sleep(stop, float(g["check_s"]), on_wait=S.keepalive(client.url))
+    # sleeps in check_s slices: SIGTERM ends them at once, and a keepalive every 20 s keeps the server from quitting
+    # meanwhile (PB-272: a server released after a call quits after 40 s). Review r1: the budget paces only while the
+    # server answers on CoreML; on the CPU model it is logged and the PB-166 pacing (batch, pause, load) stays.
+    nap = S.sliced_sleep(stop, float(g["check_s"]), on_wait=S.keepalive(client.url, every_s=20))
     budget = S.CpuBudget(float(g["cpu_pct"]), S.indexer_meter(client), sleep=nap, log=lambda m: print(m, flush=True),
-                         backend=lambda: client.server_backend, max_sleep_s=float(g["max_wait_s"]))
+                         backend=lambda: client.server_backend, max_sleep_s=float(g["max_wait_s"]),
+                         pace=lambda: S.accelerated(client.server_backend))
     total = {"new": 0, "changed": 0, "removed": 0, "chunks_added": 0, "chunks_reused": 0}
     first = [True]
+    last = [None]
 
     def run():
         again = not first[0]
         first[0] = False
-        r = idx.update(rebuild=rebuild and not again, batch=int(g["batch"]), progress=progress, lock_wait=120,
-                       timeout=120,
-                       stop=stop, checkpoint_s=300, pause_s=float(g["pause_s"]),
-                       should_yield=S.load_yield(g, on_wait=S.keepalive(client.url)),
-                       yield_sleep=float(g["check_s"]), settle_s=float(g["settle_s"]), after_batch=budget.after_batch)
+        try:
+            r = idx.update(rebuild=rebuild and not again, batch=int(g["batch"]), progress=progress, lock_wait=120,
+                           timeout=120,
+                           stop=stop, checkpoint_s=300, pause_s=float(g["pause_s"]),
+                           should_yield=S.load_yield(g, on_wait=S.keepalive(client.url, every_s=20)),
+                           yield_sleep=float(g["check_s"]), settle_s=float(g["settle_s"]),
+                           after_batch=budget.after_batch)
+        except S.IndexBusy:
+            if not again:
+                raise
+            # the run after a settle wait: the first run is committed; the recorder indexes the file meanwhile
+            return dict(last[0], unsettled=0)
+        last[0] = r
         for k in total:
             total[k] += int(r.get(k) or 0)
         if r.get("unsettled") and not stop.is_set():

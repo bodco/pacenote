@@ -160,6 +160,7 @@ class LoopbackEmbedder:
         # memory or the Mac is under load; a preparation's one-line query (related.py) keeps batch 0: one request
         self.batch, self.pacer = max(0, int(batch)), pacer
         self.server_cpu_s = None            # PB-273: the server's CPU seconds from its last reply (None: not ours)
+        self.server_backend = None          # PB-273: "coreml" or "cpu" from its last reply
 
     @classmethod
     def gentle(cls, port: int = 11435, timeout: float = 20.0) -> "LoopbackEmbedder":
@@ -170,7 +171,11 @@ class LoopbackEmbedder:
         cfg = GT.load()
         hold = Path(R.default_state_path()).with_name(str(cfg.get("hold_file") or "index-hold.json"))
         e = cls(port, timeout, batch=int(cfg["pass"].get("batch") or 8))
-        e.pacer = GT.Pacer(cfg, hold_path=hold, cpu_meter=lambda: (e.server_cpu_s or 0.0) + time.process_time())
+        # review r1: the budget paces only while the server answers on CoreML (on the CPU model a batch costs 80-160
+        # CPU seconds and the budget would stop the pass after almost every batch); None = no budget
+        e.pacer = GT.Pacer(cfg, hold_path=hold,
+                           cpu_meter=lambda: (e.server_cpu_s or 0.0) + time.process_time()
+                           if e.server_backend not in (None, "cpu") else None)
         return e
 
     def __call__(self, texts: List[str]):
@@ -215,6 +220,8 @@ class LoopbackEmbedder:
             return None
         if isinstance(d.get("cpu_s"), (int, float)):
             self.server_cpu_s = float(d["cpu_s"])
+        if isinstance(d.get("backend"), str):
+            self.server_backend = d["backend"]
         return d.get("embeddings")
 
 

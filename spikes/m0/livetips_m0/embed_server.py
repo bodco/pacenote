@@ -30,9 +30,10 @@ PB-273 (owner, 15.12): on the tester's MacBook Air the CPU model embedded 0.1-0.
 server can run the same bge-m3 through CoreML (Neural Engine or GPU, rules/index.yaml > gentle > embed_server >
 backend). It always starts on the CPU model (as before, so a live line never waits for a CoreML compile), then loads
 models/bge-m3-int8/model_fp16.onnx through ONNX Runtime's CoreML provider in the background and moves to it only when
-the probe texts give the same vectors as the CPU model (each cosine at least accel_min_cosine, every pair score within
-accel_max_pair_diff), so the vectors already in every index stay valid. A CoreML error at run time goes back to the CPU
-model for the rest of the server's life. Every /api/embed reply and /api/version carry "backend" and "cpu_s" (the
+the probe texts (CHECK: short lines and long synthetic texts reaching every bucket) give the same vectors as the CPU
+model (each cosine at least accel_min_cosine, every pair score within accel_max_pair_diff, overall and per bucket), so
+the vectors already in every index stay valid. A CoreML error at run time goes back to the CPU model for the rest of
+the server's life and prints one JSON line (the error class only). Every /api/embed reply and /api/version carry "backend" and "cpu_s" (the
 server's CPU seconds so far): the passes use it for the indexer CPU budget (gentle > budget > indexer_cpu_pct).
 """
 from __future__ import annotations
@@ -99,6 +100,10 @@ class Engine:
         v = (out[:, 0, :] if out.ndim == 3 else out).astype(np.float32)   # bge-m3 dense = CLS token
         return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
 
+    def token_counts(self, texts: list[str]) -> list[int]:
+        """Tokens of each text after truncation (PB-273: which BUCKETS the probe reaches)."""
+        return [int(sum(e.attention_mask)) for e in self.tok.encode_batch(texts)]
+
     def embed(self, texts: list[str]) -> np.ndarray:
         # Short texts first in each batch keeps padding small (live queries are one short line).
         order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
@@ -128,6 +133,62 @@ PROBE = [
     "# Project Orbit\nMike leads the pilot with five seats; the review is on day ten and the budget is approved.",
 ]
 
+# Review r1: index chunks are 1000-1200 characters (semantic.chunk_text), buckets 256 and 512, and the int8 CPU model
+# and the fp16 CoreML model differ most on long inputs. So the check also embeds long synthetic texts, English and
+# Ukrainian, about 100, 200 and 380 tokens (buckets 128, 256, 512) and one past 512 (the truncation path).
+# SwitchEngine.upgrade counts their tokens with the real tokenizer and stays on the CPU model when a bucket is missed.
+_EN = [
+    "Mike opened the weekly review of Project Orbit with the status of the pilot.",
+    "Emily said the vendor confirmed the second batch of devices for the end of the month.",
+    "The integration with the billing service is blocked until the test account is approved.",
+    "Mike asked who owns the data migration plan and when the dry run is scheduled.",
+    "Emily will send the updated roadmap to the steering group before Thursday.",
+    "The team agreed to move the reporting dashboard to the second phase of the project.",
+    "Velocity dropped by a fifth in the last sprint because two engineers were on support duty.",
+    "The client wants a short demo of the onboarding flow on Friday morning.",
+    "Mike reminded everyone that the security review must close before the pilot starts.",
+    "Emily proposed a fixed weekly slot for questions from the legal team.",
+    "The budget for the next quarter is approved, but travel is limited to one trip.",
+    "Risks: the vendor may answer late, and the key developer is on vacation in two weeks.",
+    "Action items: Mike drafts the rollout checklist, Emily books the training rooms.",
+    "The contract renewal is due next month and needs the usage report from the pilot.",
+    "Everyone agreed to keep the scope of the first release small and ship it on time.",
+    "The next review is on day ten of the pilot, with the numbers from the first five seats.",
+]
+_UK = [
+    "Mike відкрив щотижневий огляд проєкту Orbit статусом пілоту.",
+    "Emily сказала, що постачальник підтвердив другу партію пристроїв на кінець місяця.",
+    "Інтеграція з білінгом заблокована, поки не погодять тестовий акаунт.",
+    "Mike запитав, хто відповідає за план міграції даних і коли пробний запуск.",
+    "Emily надішле оновлену дорожню карту керівній групі до четверга.",
+    "Команда домовилася перенести дашборд звітів на другу фазу проєкту.",
+    "Швидкість команди впала на п'яту частину, бо двоє інженерів були на підтримці.",
+    "Клієнт хоче коротке демо онбордингу в п'ятницю зранку.",
+    "Mike нагадав, що перевірка безпеки має закритися до старту пілоту.",
+    "Emily запропонувала постійний щотижневий слот для питань юристів.",
+    "Бюджет на наступний квартал погоджено, але поїздки обмежено однією.",
+    "Ризики: постачальник може відповісти пізно, ключовий розробник іде у відпустку.",
+]
+
+
+def _compose(lines: list, chars: int, start: int) -> str:
+    """Whole lines, at most `chars` characters (so a target in the middle of a bucket stays there)."""
+    out, k, n = [], start, 0
+    while n + len(lines[k % len(lines)]) + 1 <= chars:
+        out.append(lines[k % len(lines)])
+        n += len(out[-1]) + 1
+        k += 1
+    return " ".join(out)
+
+
+# Targets in the middle of each bucket at about 4.5 characters a token (English) and 3.8 (Ukrainian); the server
+# counts the real tokens and the Mac bench prints them (probe_tokens).
+PROBE_LONG = [_compose(_EN, 420, 0), _compose(_UK, 360, 3),          # bucket 128 (about 90 tokens)
+              _compose(_EN, 850, 5), _compose(_UK, 720, 7),          # bucket 256 (about 190)
+              _compose(_EN, 1700, 2), _compose(_UK, 1400, 1),        # bucket 512 (about 370): an index chunk
+              _compose(_EN, 3000, 9)]                                # past 512 tokens: truncated on both models
+CHECK = PROBE + PROBE_LONG                  # what upgrade() and the Mac bench compare
+
 
 def bucket(n: int) -> int:
     for b in BUCKETS:
@@ -155,6 +216,26 @@ def pick_backend(want: str, model_dir, platform: "str | None" = None, machine: "
     if platform != "darwin" or machine != "arm64":
         return "cpu"
     return "coreml" if find(model_dir) is not None else "cpu"
+
+
+def missing_buckets(token_counts) -> list:
+    """The BUCKETS no probe text falls into (token counts from the real tokenizer)."""
+    hit = {bucket(int(n)) for n in token_counts}
+    return [b for b in BUCKETS if b not in hit]
+
+
+def embed_by_bucket(eng, texts, token_counts) -> np.ndarray:
+    """Embeds texts one bucket at a time (one call per bucket, each under BATCH texts), so CoreML runs every bucket's
+    own padded shape: a mixed batch is padded to its longest text and would test only the 512 shape."""
+    out: list = [None] * len(texts)
+    for b in BUCKETS:
+        idx = [i for i, n in enumerate(token_counts) if bucket(int(n)) == b]
+        for s in range(0, len(idx), BATCH):
+            part = idx[s:s + BATCH]
+            vec = eng.embed([texts[i] for i in part])
+            for j, i in enumerate(part):
+                out[i] = vec[j]
+    return np.stack(out) if out else np.zeros((0, 1024), dtype=np.float32)
 
 
 def same_space(ref, got, min_cos: float, max_pair_diff: float):
@@ -225,19 +306,24 @@ class CoreMLEngine(Engine):
 
 class SwitchEngine:
     """The engine the server answers with: the CPU model first; upgrade() moves to an accelerated engine only when the
-    probe vectors match; a failure of that engine at run time goes back to the CPU model and stays there. After the
-    move the CPU model is freed (about 600 MB); a fallback loads it again."""
+    probe reaches every bucket (BUCKETS, counted with the real tokenizer) and the vectors match, overall and inside
+    every bucket; a failure of that engine at run time goes back to the CPU model, stays there and writes one line to
+    log() (the error class only). After the move the CPU model is freed (about 600 MB); a fallback loads it again.
+    setup_cpu_s is the CPU the upgrade itself spent (the CoreML compile): cpu_seconds() leaves it out, so the indexer
+    budget does not pay for it."""
 
-    def __init__(self, make_cpu, min_cos: float = 0.98, max_pair_diff: float = 0.03, probe=None):
+    def __init__(self, make_cpu, min_cos: float = 0.98, max_pair_diff: float = 0.03, probe=None, log=None):
         self.make_cpu = make_cpu
         self.min_cos, self.max_pair_diff = float(min_cos), float(max_pair_diff)
-        self.probe = list(probe or PROBE)
+        self.probe = list(probe or CHECK)
+        self.log = log
         self.lock = threading.Lock()
         self.cpu = make_cpu()
         self.accel = None
         self.backend = "cpu"
         self.check: "dict | None" = None
         self.fell_back: "str | None" = None
+        self.setup_cpu_s = 0.0
 
     def _cpu(self):
         with self.lock:
@@ -251,31 +337,62 @@ class SwitchEngine:
             try:
                 return a.embed(texts)
             except Exception as e:  # noqa: BLE001
+                first = False
                 with self.lock:
                     if self.accel is a:
                         self.accel, self.backend = None, "cpu"
                         self.fell_back = "%s: %s" % (type(e).__name__, str(e)[:200])
+                        first = True
+                if first and self.log is not None:
+                    try:
+                        self.log({"backend": "cpu", "fell_back": type(e).__name__})
+                    except Exception:  # noqa: BLE001
+                        pass
         return self._cpu().embed(texts)
 
-    def upgrade(self, name: str, make) -> bool:
-        try:
-            eng = make()
-            ref = self._cpu().embed(self.probe)
-            got = eng.embed(self.probe)
-        except Exception as e:  # noqa: BLE001
-            self.check = {"ok": False, "backend": name, "error": "%s: %s" % (type(e).__name__, str(e)[:200])}
-            return False
+    def _compare(self, ref, got, counts) -> dict:
         ok, stats = same_space(ref, got, self.min_cos, self.max_pair_diff)
-        self.check = dict(stats, ok=ok, backend=name)
-        if ok and self.fell_back is None:
-            with self.lock:
-                self.accel, self.backend, self.cpu = eng, name, None
-        return bool(ok and self.backend == name)
+        miss = missing_buckets(counts)
+        ref, got = np.asarray(ref), np.asarray(got)
+        per = {}
+        for b in BUCKETS:
+            idx = [i for i, n in enumerate(counts) if bucket(int(n)) == b]
+            if not idx or ref.shape != got.shape:
+                continue
+            bok, bst = same_space(ref[idx], got[idx], self.min_cos, self.max_pair_diff)
+            per[str(b)] = {"ok": bok, "n": len(idx), "cos_min": bst.get("cos_min"),
+                           "pair_diff_max": bst.get("pair_diff_max")}
+            ok = ok and bok
+        return dict(stats, ok=bool(ok and not miss), buckets=per, missing_buckets=miss)
+
+    def upgrade(self, name: str, make) -> bool:
+        c0 = time.process_time()
+        try:
+            try:
+                eng = make()
+                cpu = self._cpu()
+                count = getattr(eng, "token_counts", None) or getattr(cpu, "token_counts", None)
+                if count is None:
+                    raise RuntimeError("no tokenizer to check the probe buckets")
+                counts = [int(n) for n in count(self.probe)]
+                ref = embed_by_bucket(cpu, self.probe, counts)
+                got = embed_by_bucket(eng, self.probe, counts)
+            except Exception as e:  # noqa: BLE001
+                self.check = {"ok": False, "backend": name, "error": "%s: %s" % (type(e).__name__, str(e)[:200])}
+                return False
+            self.check = dict(self._compare(ref, got, counts), backend=name)
+            if self.check["ok"] and self.fell_back is None:
+                with self.lock:
+                    self.accel, self.backend, self.cpu = eng, name, None
+            return bool(self.check["ok"] and self.backend == name)
+        finally:
+            self.setup_cpu_s += max(0.0, time.process_time() - c0)
 
 
-def cpu_seconds() -> float:
-    """This process's CPU seconds so far, every thread (the indexer budget counts it)."""
-    return time.process_time()
+def cpu_seconds(engine=None) -> float:
+    """This process's CPU seconds so far, every thread (the indexer budget counts it), less the CPU of the CoreML
+    preparation (SwitchEngine.setup_cpu_s): the compile is paid once, not by the pass that happens to run then."""
+    return max(0.0, time.process_time() - float(getattr(engine, "setup_cpu_s", 0.0) or 0.0))
 
 
 def rss_bytes() -> int:
@@ -326,7 +443,7 @@ def post_reply(engine, path: str, body):
         t0 = time.monotonic()
         v = engine.embed(texts)
         return 200, {"model": MODEL_NAME, "embeddings": v.tolist(), "total_duration": int((time.monotonic() - t0) * 1e9),
-                     "backend": getattr(engine, "backend", "cpu"), "cpu_s": round(cpu_seconds(), 3)}   # PB-273
+                     "backend": getattr(engine, "backend", "cpu"), "cpu_s": round(cpu_seconds(engine), 3)}   # PB-273
     if path == "/api/embeddings":
         return 200, {"embedding": engine.embed([str(body.get("prompt") or "")])[0].tolist()}
     return 404, {"error": "not found"}
@@ -374,7 +491,7 @@ def make_handler(engine, activity: "Activity | None" = None, priority: "Priority
             if self.path == "/api/version":
                 return self._send(200, {"version": VERSION, "pid": os.getpid(), "idle_exit_s": act.idle_exit_s,
                                         "priority": prio.mode, "backend": getattr(engine, "backend", "cpu"),
-                                        "cpu_s": round(cpu_seconds(), 3)})
+                                        "cpu_s": round(cpu_seconds(engine), 3)})
             if self.path.startswith("/api/priority"):
                 mode = (parse_qs(urlparse(self.path).query).get("mode") or [""])[0]
                 if not prio.set(mode):
@@ -409,6 +526,10 @@ class _Later:
     @property
     def backend(self) -> str:
         return getattr(self.engine, "backend", "cpu")
+
+    @property
+    def setup_cpu_s(self) -> float:
+        return float(getattr(self.engine, "setup_cpu_s", 0.0) or 0.0)
 
     def embed(self, texts):
         return self.engine.embed(texts)
@@ -463,7 +584,8 @@ def main(argv=None) -> int:
     srv.RequestHandlerClass = make_handler(later, activity, prio)
     sw = SwitchEngine(lambda: Engine(a.model_dir, threads, int(es.get("inter_op_threads") or 1),
                                      bool(es.get("spinning", False))),
-                      float(es.get("accel_min_cosine") or 0.98), float(es.get("accel_max_pair_diff") or 0.03))
+                      float(es.get("accel_min_cosine") or 0.98), float(es.get("accel_max_pair_diff") or 0.03),
+                      log=lambda d: print(json.dumps(d), flush=True))    # a run time fallback: the error class only
     later.engine = sw
     later.engine.embed(["warm up"])
     activity.touch()

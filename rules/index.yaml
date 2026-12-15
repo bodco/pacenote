@@ -76,6 +76,8 @@ gentle:
     app_cpu_pct: 15           # the app's own CPU, averaged per minute
     # PB-273: the indexer's CPU (the embedding server and the pass, percent of one core). The pass sleeps after every
     # batch until the CPU spent since the last batch is at most this share of the time; lt index logs it once a minute
-    # ("gentle: indexer cpu"). CoreML work on the Neural Engine or the GPU is not CPU time.
+    # ("gentle: indexer cpu"). CoreML work on the Neural Engine or the GPU is not CPU time. It paces only while the
+    # server answers on CoreML: on the CPU model it is measured and logged, and the pass keeps batch, pause_s and the
+    # load yield (a batch costs 80-160 CPU s there; sleeping for the budget would index about 12 times slower).
     indexer_cpu_pct: 15
     log_every_s: 60

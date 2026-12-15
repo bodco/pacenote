@@ -88,8 +88,9 @@ def test_lt_index_budget_sleeps_in_proportion_to_the_cpu_spent():
 
 
 def test_lt_index_budget_holds_15_percent_over_a_long_pass():
-    """The owner's index.log: budget 15% OVER 4157 times, up to 34.5%. A pass of 40 batches at 200-400 % CPU each
-    averages no more than the budget over every stretch between two batches."""
+    """A pass of 40 batches at 200-400 % CPU each averages no more than the budget over every stretch between two
+    batches. (The owner's 4157 "budget 15% OVER" lines are the app's own CPU, "gentle: app cpu"; this budget is the
+    indexer's, logged as "gentle: indexer cpu".)"""
     S = semantic()
     m = Sim()
     b = S.CpuBudget(15, meter=lambda: m.cpu, clock=lambda: m.t, sleep=m.sleep)
@@ -136,6 +137,41 @@ def test_lt_index_budget_logs_one_line_a_minute():
     assert 2 <= len(lines) <= 3
     assert lines[0].startswith("gentle: indexer cpu ") and "(budget 15%)" in lines[0] and "backend coreml" in lines[0]
     assert "OVER" not in "".join(lines)
+
+
+def test_lt_index_budget_does_not_pace_the_cpu_model():
+    """Review r1: nothing installs the CoreML model yet, so most Macs (and Windows) stay on the CPU model. There a batch
+    of 8 chunks costs 80-160 CPU seconds and a 15% budget would sleep 9-18 minutes after it: indexing 12 times slower
+    than today. On the CPU model the pass keeps the PB-166 pacing (batch, pause, load yield); the budget is measured and
+    logged, and paces only while an accelerated backend answers."""
+    S = semantic()
+    m = Sim()
+    lines = []
+    be = {"v": "cpu"}
+    b = S.CpuBudget(15, meter=lambda: m.cpu, clock=lambda: m.t, sleep=m.sleep, log=lines.append, log_every_s=60,
+                    backend=lambda: be["v"], pace=lambda: S.accelerated(be["v"]))
+    b.after_batch()
+    for _ in range(10):
+        m.work(cpu_s=100.0, wall_s=50.0)
+        b.after_batch()
+    assert m.slept == []
+    assert lines and all("OVER" not in x and "not paced on the cpu model" in x for x in lines)
+    be["v"] = "coreml"
+    m.work(cpu_s=8.0, wall_s=2.0)
+    b.after_batch()                                    # on CoreML: the stretch since the last batch is paid
+    assert len(m.slept) == 1 and abs(m.slept[-1] - (8.0 / 0.15 - 2.0)) < 1e-6
+    assert S.accelerated("coreml") and not S.accelerated("cpu") and not S.accelerated(None)
+
+
+def test_lt_index_wires_the_budget_to_the_backend_and_a_20_s_keepalive():
+    """PB-272 lets a server released after a call quit after 40 s; the budget and settle sleeps keep it awake every
+    20 s."""
+    src = (REPO / "recorder" / "bin" / "lt").read_text(encoding="utf-8")
+    body = src[src.index("def cmd_index("):]
+    body = body[:body.index("\ndef ", 10)]
+    assert "pace=lambda: S.accelerated(client.server_backend)" in body
+    assert "S.keepalive(client.url, every_s=20)" in body
+    assert "every_s=60" not in body
 
 
 def test_indexer_meter_adds_the_server_and_the_pass():
@@ -222,6 +258,8 @@ def test_lt_index_rebuilds_once_even_when_it_waits_for_a_file(tmp_path):
     """The rerun after a settle wait is incremental: lt index --rebuild embeds the project once."""
     src = (REPO / "recorder" / "bin" / "lt").read_text(encoding="utf-8")
     assert "rebuild=rebuild and not again" in src
+    run = src[src.index("    def run():"):src.index("S.update_settled(run")]
+    assert "except S.IndexBusy:" in run and "if not again:" in run   # the rerun never turns a done run into an error
 
 
 def test_coreml_upgrade_waits_while_the_server_is_interactive():
@@ -241,7 +279,8 @@ def test_evidence_pacer_without_a_meter_keeps_the_old_rules():
 def test_evidence_embedder_feeds_the_server_cpu_to_its_pacer(monkeypatch):
     e = IG.LoopbackEmbedder.gentle()
     assert e.pacer.cpu_meter is not None
-    replies = iter([{"embeddings": [[1.0]], "cpu_s": 7.0}])
+    replies = iter([{"embeddings": [[1.0]], "cpu_s": 3.0, "backend": "cpu"},
+                    {"embeddings": [[1.0]], "cpu_s": 7.0, "backend": "coreml"}])
 
     class R:
         def __init__(self, d):
@@ -258,7 +297,9 @@ def test_evidence_embedder_feeds_the_server_cpu_to_its_pacer(monkeypatch):
     monkeypatch.setattr(e, "_up", lambda: True)
     monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: R(next(replies)))
     assert e._one(["x"]) == [[1.0]]
-    assert e.server_cpu_s == 7.0 and e.pacer.cpu_meter() >= 7.0
+    assert e.server_cpu_s == 3.0 and e.pacer.cpu_meter() is None        # the CPU model: no budget (review r1)
+    assert e._one(["x"]) == [[1.0]]
+    assert e.server_cpu_s == 7.0 and e.server_backend == "coreml" and e.pacer.cpu_meter() >= 7.0
 
 
 # ---------------------------------------------------------------- criterion 3: the settle rule
@@ -429,6 +470,9 @@ class Eng:
             raise RuntimeError("the Neural Engine refused")
         return np.stack([self.vec(t) for t in texts])
 
+    def token_counts(self, texts):                      # about 4 characters a token
+        return [max(1, len(t) // 4) for t in texts]
+
 
 def _vec(scale=0.0):
     def f(t):
@@ -524,6 +568,82 @@ def test_coreml_engine_pads_to_fixed_lengths():
 
 def test_probe_texts_hold_no_call_text():
     assert len(E.PROBE) >= 12 and all(isinstance(t, str) and len(t) < 200 for t in E.PROBE)
+    names = ("Mike", "Emily")
+    assert E.PROBE_LONG and all(isinstance(t, str) and any(n in t for n in names) for t in E.PROBE_LONG)
+    assert all(n in " ".join(E.PROBE_LONG) for n in names)       # synthetic, American example names only
+
+
+def test_probe_reaches_every_bucket_of_an_index_chunk():
+    """Index chunks are 1000-1200 characters (semantic.chunk_text), buckets 256 and 512 on CoreML; the int8 CPU model and
+    the fp16 CoreML model differ most on long inputs, so the vector check must embed long texts too, in English and
+    Ukrainian, and one longer than 512 tokens (the truncation path)."""
+    lens = [len(t) for t in E.CHECK]
+    assert E.CHECK[:len(E.PROBE)] == E.PROBE
+    assert max(lens) > 2500                                         # past 512 tokens
+    for lo, hi in ((300, 600), (600, 1100), (1100, 2200)):          # about buckets 128, 256, 512
+        band = [t for t in E.CHECK if lo <= len(t) < hi]
+        assert any(not any("Ѐ" <= ch <= "ӿ" for ch in t) for t in band), (lo, hi)        # English
+        assert any(any("Ѐ" <= ch <= "ӿ" for ch in t) for t in band), (lo, hi)            # Ukrainian
+    assert E.missing_buckets([10, 100, 200, 400]) == []
+    assert E.missing_buckets([10, 20]) == [128, 256, 512]
+
+
+def test_switch_stays_on_cpu_when_the_probe_misses_a_bucket():
+    sw = E.SwitchEngine(lambda: Eng(_vec()), min_cos=0.98, max_pair_diff=0.03, probe=["a", "b", "c"])
+    assert sw.upgrade("coreml", lambda: Eng(_vec())) is False and sw.backend == "cpu"
+    assert sw.check["ok"] is False and sw.check["missing_buckets"] == [128, 256, 512]
+
+
+def test_switch_checks_every_bucket_on_its_own():
+    """Short lines may match while long chunks differ: the check fails when one bucket differs."""
+    long_off = lambda t: _vec()(t + (" other" if len(t) > 1100 else ""))   # noqa: E731
+    sw = E.SwitchEngine(lambda: Eng(_vec()), min_cos=0.98, max_pair_diff=0.03)
+    assert sw.upgrade("coreml", lambda: Eng(long_off)) is False and sw.backend == "cpu"
+    assert sw.check["buckets"]["64"]["ok"] is True and sw.check["buckets"]["512"]["ok"] is False
+    ok = E.SwitchEngine(lambda: Eng(_vec()), min_cos=0.98, max_pair_diff=0.03)
+    assert ok.upgrade("coreml", lambda: Eng(_vec())) is True
+    assert set(ok.check["buckets"]) == {str(b) for b in E.BUCKETS}
+
+
+def test_the_check_runs_every_bucket_at_its_own_shape():
+    """CoreML pads a batch to the bucket of its longest text: a mixed batch would test only the 512 shape."""
+    class Rec(Eng):
+        def __init__(self):
+            super().__init__(_vec())
+            self.batches = []
+
+        def embed(self, texts):
+            self.batches.append({E.bucket(n) for n in self.token_counts(texts)})
+            return super().embed(texts)
+    cpu, acc = Rec(), Rec()
+    sw = E.SwitchEngine(lambda: cpu, min_cos=0.98, max_pair_diff=0.03)
+    assert sw.upgrade("coreml", lambda: acc) is True
+    assert acc.batches and all(len(b) == 1 for b in acc.batches)
+    assert set().union(*acc.batches) == set(E.BUCKETS)
+
+
+def test_switch_logs_a_fallback_at_run_time():
+    lines = []
+    sw = E.SwitchEngine(lambda: Eng(_vec()), min_cos=0.98, max_pair_diff=0.03, log=lines.append)
+    acc = Eng(_vec())
+    assert sw.upgrade("coreml", lambda: acc)
+    acc.fail = True
+    sw.embed(["x"])
+    assert len(lines) == 1 and lines[0]["backend"] == "cpu" and lines[0]["fell_back"] == "RuntimeError"
+    assert "refused" not in json.dumps(lines[0])                    # the error class only, never a message or text
+
+
+def test_server_cpu_leaves_out_the_coreml_preparation():
+    sw = E.SwitchEngine(lambda: Eng(_vec()), min_cos=0.98, max_pair_diff=0.03)
+
+    def slow():
+        t = time.process_time()
+        while time.process_time() - t < 0.05:
+            pass
+        return Eng(_vec())
+    sw.upgrade("coreml", slow)
+    assert sw.setup_cpu_s >= 0.05
+    assert E.cpu_seconds(sw) <= time.process_time() - 0.05 + 1e-3
 
 
 # ---------------------------------------------------------------- the Mac step script (pure parts)
@@ -545,6 +665,20 @@ def test_bench_summary_says_met_only_with_speed_and_energy():
     unmeasured = dict(fast, energy_mj_per_chunk="not measured")
     assert B.summary([cpu, unmeasured])["criterion_1"].startswith("not measured")
     assert B.summary([cpu, wrong])["best"] is None
+
+
+def test_bench_needs_the_probe_and_the_fixture_chunks_to_match():
+    from livetips_m0 import embed_accel_bench as B
+    rng = np.random.default_rng(3)
+    ref = _unit(rng.normal(size=(len(E.CHECK), 32)))
+    counts = [max(1, len(t) // 4) for t in E.CHECK]
+    chunks = _unit(rng.normal(size=(16, 32)))
+    good = B.check_row(ref, ref, chunks, chunks, counts, 0.98, 0.03)
+    assert good["ok"] is True and good["chunks_check"]["ok"] is True and good["check"]["missing_buckets"] == []
+    off = B.check_row(ref, ref, chunks, _unit(rng.normal(size=(16, 32))), counts, 0.98, 0.03)
+    assert off["ok"] is False and off["check"]["ok"] is True                 # the probe alone would have passed
+    short = B.check_row(ref[:3], ref[:3], None, None, counts[:3], 0.98, 0.03)
+    assert short["ok"] is False and short["check"]["missing_buckets"]
 
 
 def test_bench_chunks_come_from_the_anonymized_fixtures():

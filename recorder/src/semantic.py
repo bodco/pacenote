@@ -136,16 +136,20 @@ class CpuBudget:
     """PB-273: the indexer's CPU budget for lt index (rules/index.yaml > gentle > budget > indexer_cpu_pct, percent of
     one core). meter() is the CPU seconds the embedding server and this process used so far (None: unknown, then no
     budget). after_batch() sleeps until the stretch since the previous batch used at most that share of the time, so a
-    pass at 200-400 % CPU per batch averages the budget instead of 34 % (the owner's index.log, 4157 "OVER" minutes).
-    CoreML work on the Neural Engine or the GPU is not CPU time: there the pass seldom sleeps. Once every log_every_s
-    log() gets one line: "gentle: indexer cpu 9.8% (budget 15%), slept 41 s, backend coreml"."""
+    pass at 200-400 % CPU per batch averages the budget. (The owner's 4157 "budget 15% OVER" lines are the app's own
+    CPU, "gentle: app cpu", not this budget.) CoreML work on the Neural Engine or the GPU is not CPU time: there the
+    pass seldom sleeps. pace() (review r1) says whether to sleep: lt index paces only while an accelerated backend
+    answers; on the CPU model a batch of 8 costs 80-160 CPU seconds and the budget would make indexing about 12 times
+    slower than the PB-166 pacing, so there it is measured and logged only. Once every log_every_s log() gets one line:
+    "gentle: indexer cpu 9.8% (budget 15%), slept 41 s, backend coreml"."""
 
     def __init__(self, pct: float, meter, clock=time.monotonic, sleep=time.sleep, log=None, log_every_s: float = 60.0,
-                 backend=None, max_sleep_s: float = 1800.0):
+                 backend=None, max_sleep_s: float = 1800.0, pace=None):
         self.frac = max(0.0, float(pct)) / 100.0
         self.pct = float(pct)
         self.meter, self.clock, self.sleep, self.log = meter, clock, sleep, log
         self.log_every_s, self.backend, self.max_sleep_s = float(log_every_s), backend, float(max_sleep_s)
+        self.pace = pace
         self.mark = None                 # (cpu, clock) where the current stretch started
         self.win = None                  # (start clock, cpu seconds, seconds slept) of the log window
 
@@ -169,8 +173,14 @@ class CpuBudget:
             return 0.0
         spent = cpu - self.mark[0]
         need = min(spent / self.frac - (t - self.mark[1]), self.max_sleep_s)
+        paced = True
+        if self.pace is not None:
+            try:
+                paced = bool(self.pace())
+            except Exception:  # noqa: BLE001
+                paced = False
         slept = 0.0
-        if need > 0:
+        if need > 0 and paced:
             self.sleep(need)
             slept = need
             t = self.clock()
@@ -179,12 +189,20 @@ class CpuBudget:
         self.win = (w0, wc + spent, ws + slept)
         if self.log is not None and t - w0 >= self.log_every_s:
             share = self.win[1] / (t - w0) * 100
-            over = " OVER" if share > self.pct + 0.05 else ""
+            if paced:
+                note = f"budget {self.pct:.0f}%" + (" OVER" if share > self.pct + 0.05 else "")
+            else:
+                note = f"budget {self.pct:.0f}% not paced on the cpu model"
             be = self.backend() if callable(self.backend) else self.backend
-            self.log(f"gentle: indexer cpu {share:.1f}% (budget {self.pct:.0f}%{over}), slept {self.win[2]:.0f} s"
+            self.log(f"gentle: indexer cpu {share:.1f}% ({note}), slept {self.win[2]:.0f} s"
                      + (f", backend {be}" if be else ""))
             self.win = (t, 0.0, 0.0)
         return slept
+
+
+def accelerated(backend) -> bool:
+    """Review r1: the indexer CPU budget paces only while the server answers on the Neural Engine or the GPU."""
+    return bool(backend) and str(backend) != "cpu"
 
 
 def sliced_sleep(stop=None, slice_s: float = 5.0, on_wait=None, clock=time.monotonic, wait=None):
