@@ -38,7 +38,9 @@ def test_app_sends_the_signal():
     assert "callStarted(request: request, tipsRoute: tipsRoute, from: from, sheet: sheet)" in engine
     started = tracker[tracker.index("func callStarted("):tracker.index("func callResumed(")]
     assert '"sheet": sheet' in started and "CallBriefSignal.sheet(" not in started
-    assert 'p["brief"] = b' in tracker and "CallBriefSignal.atEnd(" in engine
+    # PB-177: call_ended's payload is built in Core (Analytics.callEnded); the tracker hands it the brief
+    core = (SRC / "LiveTipsCore" / "Analytics.swift").read_text(encoding="utf-8")
+    assert 'p["brief"] = b' in core and "brief: brief" in tracker and "CallBriefSignal.atEnd(" in engine
 
 
 def test_every_from_the_app_sets_is_a_start_from_value():

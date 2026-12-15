@@ -346,6 +346,10 @@ enum AIRoute {
          "chain": chainForEngine(c),        // 0.10.0 (AI chain)
          "openai_models": ["prep": c.ai.openaiPrep, "tips": c.ai.openaiTips, "after": c.ai.openaiAfter],
          "gemini_models": ["prep": c.ai.geminiPrep, "tips": c.ai.geminiTips, "after": c.ai.geminiAfter], "gemini_fallback": c.ai.geminiFallback,
+         // ask threads (07.12): the Claude model of the preparation, for the search of a typed question
+         "claude_models": ThreadModel.claudeModels(prepModel: UserDefaults.standard.string(forKey: "prepModel")),
+         // ask threads B3 (07.12): the thread search may use the web (Settings > AI), off: folders only
+         "thread_web": c.threadWeb,
          "claude_cli": PrepRunner.claudePath ?? ""]
     }
 

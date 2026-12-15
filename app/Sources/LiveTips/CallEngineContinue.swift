@@ -130,6 +130,8 @@ extension CallEngine {
             return L("continue.gone")
         }
         guard !isRunning, sidecar?.isRunning != true, loadRebuilds()[s.file] == nil, !continuedPartOpen(s) else { return nil }
+        // PB-262: the recorder still writes this call's tail (same file, same row seqs): the next part waits for it
+        if Self.tailsRunning.contains(s.file) { return L("eng.tailContinue") }
         if CallStartState.shared.starting != nil { return L("call.starting") }    // PB-99: a start from Home or Get ready is running
         // F4.1: the module and account gates of a normal start, before anything is held or changed
         if let key = ResumableCall.startGate(liveTipsAllowed: ModuleGate.allow("live_tips"), signInRequired: signInRequired) {
@@ -140,6 +142,7 @@ extension CallEngine {
         if let hold = ComponentRefresher.shared.holdStart() { return hold }
         // the readiness check of a normal start; a transcript-only answer records the part without the tips engine
         var tips = s.apiAllowed
+        tipsEngineBlocked = false
         switch readiness() {
         case .blocked(let missing):
             AppLog.app("continue: not started, missing " + missing.joined(separator: ","))
@@ -150,6 +153,7 @@ extension CallEngine {
             AppLog.app("continue: transcript only (\(why))")
             AnalyticsTracker.shared.track("call_blocked", ["reason": why])
             startReady = false; tips = false
+            if why == "tips_missing" { tipsEngineBlocked = true }
         case .ready: startReady = true
         }
         // PB-145: one call per meeting on this Mac, as launchChecked; a refusal holds and changes nothing
@@ -234,7 +238,9 @@ extension CallEngine {
 
     /// The app was restarted during a continued part (finishOrphan): the second end from the saved state.
     /// `statusWritten`: the status file's last write by the recorder (read before finishOrphan marks a dead one stopped).
-    @MainActor func orphanPartEnded(file: String, status st: EngineStatus, apiAllowed: Bool, statusWritten: Date?) {
+    /// `projectConfig` (PB-262): the orphan's own, taken at its saved moment, when a next call may be live by now.
+    @MainActor func orphanPartEnded(file: String, status st: EngineStatus, apiAllowed: Bool, statusWritten: Date?,
+                                    projectConfig orphanConfig: String? = nil) {
         let prev = loadResumable().flatMap { $0.file == file ? $0 : nil }
         // once per part: the launch finish and a later End call never both write the end (review r8)
         guard ResumableCall.orphanFinishNeeded(state: prev, statusResumedN: st.resumedN) else {
@@ -246,7 +252,7 @@ extension CallEngine {
         let ended = ResumableCall.orphanEnd(now: Date(), statusWritten: statusWritten)
         let snap = ResumableCall.atPartEnd(previous: prev, file: file, endedAt: ended, reason: "orphan", request: req,
                                            renamed: prev?.renamed, apiAllowed: prev?.apiAllowed ?? apiAllowed,
-                                           projectConfig: prev?.projectConfig ?? projectConfig, projectRoot: prev?.projectRoot ?? "",
+                                           projectConfig: prev?.projectConfig ?? orphanConfig ?? projectConfig, projectRoot: prev?.projectRoot ?? "",
                                            callID: nil, liveEventID: nil, partStarted: started, partLines: st.lines,
                                            partTipsUSD: 0, partTips: 0, resumed: st.resumedN ?? 1)
         let kind = ResumableCall.entryKind(refused: false, partLines: st.lines)
@@ -319,6 +325,8 @@ extension CallEngine {
             var e = loadRebuilds(); e[file] = nil; saveRebuilds(e)
             Self.rebuildsRunning.remove(file)
             AppLog.app("continue: rebuild done call=\(AppLog.stem(file))")
+            // PB-15 A7: the whole continued call is analyzed again (its first part may have a run already)
+            CallAnalysisService.shared.afterCall(file: file, apiAllowed: call.apiAllowed, wholeCall: true)
             return
         }
         let next: @MainActor () -> Void = { [weak self] in

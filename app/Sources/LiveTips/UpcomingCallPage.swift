@@ -107,14 +107,14 @@ struct UpcomingCallPage: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .pnShotTab)) { n in if let s = n.object as? String { tab = s } }
-        .textSelection(.enabled)      // 2026-11-10 (owner): the call's title and every text on the page can be selected and copied
+        .textSelection(.enabled)      // 2026-11-10 (owner): the call's title and every text on the page can be selected and copied; PB-270: kept page-wide, its cost is not measured yet
         .background(PN.C.bg)
         .onAppear {
             if snap == nil { snap = SetupSnap(model) }; model.scanPrep(); syncDoc()
             if let t = Self.openTab.removeValue(forKey: model.id.uuidString) { tab = t }
         }
         .onReceive(jobs.objectWillChange) { DispatchQueue.main.async { syncDoc() } }
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in syncDoc() }
+        .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { _ in syncDoc() }    // PB-270: path check only; the sheet file is watched by its stamp (SheetFileWatcher)
         .sheet(isPresented: $exporting) { if let d = doc { SheetExportView(doc: d, done: { exporting = false }) } }
         .onDisappear { askToSave() }
         .confirmationDialog(L("sheet.ui.refresh.title"), isPresented: $confirmAgain) {
@@ -207,6 +207,7 @@ struct UpcomingCallPage: View {
             if !people.isEmpty { Text(L("home.card.with", ["people": people])).font(t.homeText(15)).foregroundStyle(PN.C.text2).lineLimit(2) }
             HomeTagView(kind: kind, text: text, big: true, sub: "· " + sub)
             if !note.isEmpty { Text(note).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true) }
+            if SystemProbe.isHelperError(note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
         }
     }
 
@@ -284,8 +285,8 @@ struct UpcomingCallPage: View {
 
     /// The page follows the sheet file off the main thread: built, refreshed, or another version chosen.
     private func syncDoc() {
-        SheetCache.shared.refreshPath(for: model, force: true) { p in
-            if p != doc?.path { doc = p.map { SheetDoc(path: $0) } } else { doc?.reload() }
+        SheetCache.shared.refreshPath(for: model, force: true) { p in      // PB-270 (review 1): forced, so `done` is never dropped
+            if p != doc?.path { doc = p.map { SheetDoc(path: $0) } } else { doc?.syncIfChanged() }    // PB-270: no forced reload
         }
     }
 
@@ -473,7 +474,7 @@ struct UpcomingCallPage: View {
     private var series: [Commitment] {
         let key = EditLog.seriesKey(model.effectiveTitle)
         guard let slug = model.project?.slug ?? model.workspace?.name.lowercased(), !slug.isEmpty else { return [] }
-        let open = register.open(mine: nil).filter { $0.project == slug }
+        let open = register.open(mine: nil, project: slug)      // PB-183: kept by the register, no sort or date parse here
         // PB-109: a series the PM put together: the items of its calls; calls taken out or picked elsewhere leave
         guard !projectNames.isEmpty else { return open.filter { $0.series.split(separator: "|", maxSplits: 1).last.map(String.init) == key } }
         return CallSeriesStore.shared.items(open, title: model.effectiveTitle, projects: projectNames)
@@ -538,7 +539,7 @@ struct UpcomingCallPage: View {
     /// A task of the series (board UT): on you a check box, the text, where it came from, the due date (red when late);
     /// on someone else "Name: text" and the due date.
     private func taskRow(_ c: Commitment) -> some View {
-        let late = CommitmentRegister.isOverdue(c)
+        let late = register.isOverdue(c)       // PB-183: from the key made with the load
         let from: String = {
             if c.call.isEmpty { return L("page.tasks.byHand") }
             if let r = history.records.first(where: { CommitmentRegister.callKey($0.file) == CommitmentRegister.callKey(c.call) }) {

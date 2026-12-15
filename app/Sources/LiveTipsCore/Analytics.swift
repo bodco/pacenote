@@ -184,14 +184,27 @@ public enum Analytics {
         return SHA256.hash(data: Data(("pacenote-mac:v1:" + u).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// What an answer means for a batch in the queue.
-    public enum Outcome: Equatable { case done, retry, drop }
+    /// What an answer means for a batch in the queue. `skip` (PB-199): this batch is refused for good by a 4xx other than
+    /// 400/413 (403, 404, 405, 410, 422): it stays for a later app version, but the newer batches go on.
+    public enum Outcome: Equatable { case done, retry, drop, skip }
     public static func outcome(status: Int) -> Outcome {
         switch status {
         case 200, 202: return .done           // taken, or a duplicate of one taken
         case 400, 413: return .drop           // the server will never take it: do not loop on it
+        case 403, 404, 405, 410, 422: return .skip
         default: return .retry                // 0 (offline), 401 (signed out: goes again after sign-in), 429, 5xx
         }
+    }
+
+    /// PB-199: a skipped batch is kept at most 14 days (its file name starts with the seal time in ms).
+    public static func stale(fileName: String, now: Date) -> Bool {
+        guard let ms = Double(fileName.prefix(13)) else { return false }
+        return now.timeIntervalSince1970 - ms / 1000 > 14 * 86400
+    }
+
+    /// PB-199 (AC4): the app.log line for one send. Host only: never the path, a query, a token or the payload.
+    public static func sendLine(route: String, url: URL, status: Int, events: Int) -> String {
+        "telemetry send: host=\(url.host ?? "?") route=\(route) status=\(status) events=\(events)"
     }
 
     /// The wait before the next try after `failures` failed sends in a row: 1, 2, 4 ... minutes, at most 1 hour.
@@ -330,6 +343,17 @@ public enum Analytics {
     public static func callResumed(n: Int?, gapMin: Int, reason: String) -> [String: Any]? {
         guard let n = n, n > 0 else { return nil }
         return ["n": min(n, 100), "gap_min": min(max(gapMin, 0), 1440), "end_reason": ["meeting_end", "up_next", "orphan"].contains(reason) ? reason : "end_call"]
+    }
+
+    /// call_ended's properties. PB-177: `asks` is `CallAsks.count(tipsFile:)` of the call, the number call_quality has.
+    public static func callEnded(minutes: Int, tips: Int, rated: Int, asks: Int, recorded: Bool, lines: Int? = nil,
+                                 stopMs: Int? = nil, brief: String? = nil, resumed: Int = 0) -> [String: Any] {
+        var p: [String: Any] = ["minutes": min(max(minutes, 0), 1440), "tips": tips, "rated": rated,
+                                "asks": min(max(asks, 0), 100_000), "recorded": recorded]
+        if let b = brief { p["brief"] = b }                                  // PB-89: none, chosen, auto, late
+        if let l = lines { p["lines"] = min(max(l, 0), 100_000) }            // 0.24.1 (F7): 0 = nothing was recorded
+        if let s = stopMs { p["stop_ms"] = min(max(s, 0), 3_600_000) }
+        return callEndedResumed(p, resumed: resumed)                         // PB-130: parts 2 and later
     }
 
     /// PB-130: call_ended of part 2 and later carries the continue count (0 is not sent).

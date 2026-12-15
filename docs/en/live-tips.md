@@ -3,7 +3,7 @@
 [Українською](../uk/live-tips.md) · [Back to the README](../../README.md)
 
 Live tips listens to a call together with the PM and posts tips in the Cowork chat. Audio is
-transcribed locally on the Mac and never leaves it. The skill reads the transcript line by
+transcribed locally on the Mac and is never sent to an AI. The skill reads the transcript line by
 line and checks it against the project context. It shows your speech or status at the start, then tips when they help: a request that
 looks like a change request, a date or an estimate being promised, a statement that
 contradicts a recorded decision, an inaccurate or incomplete answer, the other side switching
@@ -209,7 +209,7 @@ Since 0.26.2 every call has a folder, `<project>/live/<YYYY-MM-DD>-<title>/`; ca
 share it. On top: the transcript (`.md`, `.app.md`), the meeting notes (`.notes.md`), the brief (`.brief.md`) and the
 preparation sheet (`prep-*.sheet.md`). Every working file named above (`.state.json`, `.cards.json`, `.facts.json`,
 `.tips.jsonl`, `.inbox.jsonl`, `.actions.jsonl`, `.quality.json`, `.speakers.json`, `.semantic.*`, sheet data, `.judge`) is in the hidden `.work/` inside
-it. `commitments.jsonl`, `lessons.md` and `sources/` stay in `live/`. In this guide `<title>.<x>` means that file
+it. `commitments.jsonl`, `rehearsal-lessons.jsonl`, `lessons.md` and `sources/` stay in `live/`. In this guide `<title>.<x>` means that file
 wherever it is. Calls made before 0.26.2 are moved at launch (move only: nothing is deleted or overwritten; a call
 written in the last minutes waits for the next launch; a clashing file stays where it was; the result is counted in
 `logs/app.log`). Tools and the skill still read the old flat layout.
@@ -366,7 +366,11 @@ the language the other side just spoke (the language of the moment), else the la
 of the last 20 lines were spoken in. Only that one language is accepted, also right after a
 switch. The gist, the detail and the note stay in the tips language: never wholly in the other
 language and never two languages in one line (a quote of what was said, names, product terms
-and file names do not count). Every tip and answer the model writes is checked before it shows,
+and file names do not count). The same holds for an answer built from a source in another
+language (PB-169): the facts are written in the tips language, a source title is quoted as it
+is, a bullet of an answer card wholly in the other language is not shown (a bullet with English
+terms stays), and the question on the card is quoted as it was said, never translated (on a
+long line, the question itself). Every tip and answer the model writes is checked before it shows,
 on every path (tips, topic cards, Help now, your questions, project search):
 
 - a phrase in the wrong language is dropped, the card stays without it;
@@ -456,7 +460,8 @@ derived from the facts) and writes what is still missing between polls; until th
 `prep-check` also warns about card triggers the recorder ignores (one word under 8 letters without
 a digit, such as "hubspot" or a first name); `--fix` moves them to the card's `words`, which still
 count when cards are matched by meaning. A card whose triggers are all regexes fires only by them,
-a card shows by meaning once per call, and a "your turn" card (`"address": true`) is never shown by
+a card shows by meaning once per call (the Meeting Sheet's "ask now" and red-line cards match by
+meaning too, not only by their content words; the exact words stay as the fallback), and a "your turn" card (`"address": true`) is never shown by
 the recorder itself: the PM decides when to speak (0.9.2). A fact also matches the last minute of
 the other side's talk, not one line; it is skipped when you just said it, when that minute is about
 something else, or a second time on the same topic. One line of theirs that matches a fact very
@@ -508,9 +513,20 @@ in `lt start`; in the app, **Recording starts: When the call begins**). The tips
 once, but nothing is transcribed or written and there are no microphone warnings while you wait
 (`state: standby` in `status.json`). Recording starts by itself when the other side has been
 speaking for about 5 seconds (`standby_auto_s` in `config.json`), or at once when you press the
-green **Start** in the window (or `touch control/go`). Your own voice in the room never starts
-it. The last 20 s heard before the switch are transcribed, so the first sentence is not lost, and
-the transcript gets a `--- дзвінок почався ---` (call started) marker.
+green **Start** in the window (or `touch control/go`). The window says "Waiting for the call,
+recording starts when someone speaks", and the floating controls get a Start now button. On an online meeting
+your own speech starts it too, after the same 5 seconds: when the calendar event has a Meet, Zoom or Teams link
+(`"meeting_event": true` in `lt start`) or a meeting app was using the microphone when you started
+(`"meeting_app": true`). Your own voice in the room before an
+in-person meeting never starts it; after 30 s of your speech the window asks "You are speaking, start recording?".
+Everything heard in the last 120 s before the switch (the other side and your own microphone) is
+transcribed, so the first sentences are not lost, `status.json` shows `standby_heard_s` (seconds of the
+other side counted so far) and `standby_me_s` (seconds you spoke), and the transcript gets a
+`--- дзвінок почався ---` (call started) marker.
+If the call audio comes in as pure digital silence for 45 s while the sound output is in use, `status.json` says
+`call_audio: zeros` and `transcriber.log` notes it, while waiting too. The window stays quiet in standby (a call app
+often holds the output open before anyone talks); after the start the "Can't hear the other side" state now also
+shows for a call that was never heard at all.
 
 **Context refresh during a call.** For an unexpected call, or when the talk moves to
 something the brief does not cover: press ⚙ Context, Refresh, or write "онови контекст" / "refresh context" /
@@ -539,8 +555,10 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   paused.
 - **Transcript and call language (PB-49, PB-125):** the `💬` Transcript button is always in the strip, right next to the mic (`⌘⇧T`;
   a second click closes the panel). The language chip next to mic, pause and the bulb (`UK`, `EN`, `UK+EN`) opens a
-  menu with one row per language and a mixed row. A pick changes only what is transcribed, from the next phrase and for
-  this call only; the call's output language still follows the language mostly spoken. In a mixed call the menu also has
+  menu with one row per language and a mixed row. A pick changes only what is transcribed, from the next phrase; the
+  call's output language still follows the language mostly spoken. The picked languages become the default for the
+  next call of the same project (PB-266); for all projects, set them in Settings > Transcription. A project with an
+  English client starts with English first and keeps your other Settings languages. In a mixed call the menu also has
   "Tips in" (UK or EN); switching to one language also moves the tips to it, once the recorder confirms (the message
   says "Call and tips language"). A mixed row lists at most three languages. Below 760 px the strip has two rows.
 - **"Now speaking" line** under it (with speaker identification on): `🗣 Maria` or
@@ -601,7 +619,22 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   window at once (`❓` and the first words of the question); Claude's answer replaces it.
   Since 2026-10-22 only real work questions get it: a line that names you and asks, a line
   with a work word (estimate, deadline, status, price, release...) or a question about time or
-  amount ("when...?", "how much...?"). Songs, small talk and a bare "?" do not.
+  amount ("when...?", "how much...?"). Songs, small talk and a bare "?" do not. The line must
+  really ask: greetings ("How are you?", "Can you hear me?"), exclamations and cut sentences
+  get no marker. A greeting with a real question in it still gets one ("Hello, what's the
+  status?").
+- **Fewer, fresher cards.** One card per topic for 10 minutes. A card that makes the same point
+  as one shown in the last 10 minutes (the same question asked again, or the same gist in other
+  words) takes that card's place instead of adding one. This holds for a "what is going on"
+  card from your own line too. Two different questions about the same thing keep two cards. A tip whose talk has moved to another
+  topic by the time it is ready is not shown; a direct question to you that is still open is
+  shown, marked late, for 2 minutes, and not after that. When you answered a question aloud, a
+  different question on the same topic still gets its card. A risk card is shown only for
+  money, a deadline, the scope, access or a dependency of the project, never for an everyday
+  cause (a SIM card, the power, a UPS, the mobile network, health), at most one per topic in 5
+  minutes; on a daily or a stand-up risks go to the notes only. The 🔎 project search starts
+  only for a work question, and a search that finds nothing shows no card. A card never names a
+  voice "Speaker 4" or by its cluster tag: it says "the client" instead.
 - **Quick asks** (chips by the input): **Suggest reply** (a ready answer or comment on the
   current topic), **Catch me up** (the last ~5 minutes in 3-5 lines), **Decided so far**
   (decisions and action items with owners and dates), **What to ask now** (1-2 questions for
@@ -1073,7 +1106,7 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 | The mic switched to the Mac by itself | The automatic switch after 2 failed restarts. Press "Back to headset" in the alert, or ⚙ Call, Mic |
 | No "Who is speaking?" card, no "Now speaking" line | Speaker identification is not installed or failed: `lt status` / `status.json` show `speakers: off` with the reason. Run `bin/install-voices.sh`. The card also waits while tips are paused |
 | One person shows as two speakers, or two people as one | Thresholds: merge the two in the "Now speaking" popover, or fix one line. If it happens on every call, adjust `speaker_join` in `config.json` (stricter splits people, looser mixes them) |
-| `semantic: off` in Diagnostics or `lt status` | Ollama is not running or the model is missing (`ollama pull bge-m3`); the reason is in `semantic_reason`, the recorder retries every 30 s. Keyword tips keep working |
+| `semantic: off` in Diagnostics or `lt status` | Ollama is not running or the model is missing (`ollama pull bge-m3`); the reason is in `semantic_reason`, the recorder retries every 30 s. Slow answers (timeouts) never switch it off: that line is skipped and the project index waits while lines time out. Keyword tips keep working |
 | `lt search` prints `NOTE: plain text search` | Ollama could not be reached (from the Cowork VM it asks the running recorder); start Ollama on the Mac or pre-index with `lt index` |
 | The Mac slows down during calls (16 GB) | Turn off "Local AI (Ollama)" in ⚙ Display, or set `index_enabled: false` / `semantic_enabled: false` in `config.json`; pre-index before calls |
 | The stealth switch does nothing, or the window shows in screen sharing with stealth on | The window was built by an older version: re-run `install.sh` to rebuild `bin/prompter`. If it still shows, the meeting app ignores `sharingType = none` (see the next rows) |
@@ -1103,19 +1136,27 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 ## 11. Privacy and etiquette
 
 The full texts: [privacy policy](https://pacenote.bodco.pm/privacy/) and [terms of use](https://pacenote.bodco.pm/terms/)
-(also [PRIVACY.md](../../PRIVACY.md) and [TERMS.md](../../TERMS.md)). The only thing sent to the author is Help improve Pacenote (Settings > General > Data; on by default since 0.10.1, the switch turns it off): the usage log's event names and numbers of whole days go once a week, with a random id of this Mac. No words of a call, tip texts, your edits or comments, names or files.
+(also [PRIVACY.md](../../PRIVACY.md) and [TERMS.md](../../TERMS.md)). The only product analytics sent to the author is Help improve Pacenote (Settings > General > Data; on by default since 0.10.1, the switch turns it off): the usage log's event names and numbers of whole days go once a week, with a random id of this Mac. No words of a call, tip texts, your edits or comments, names or files.
 Rate tips on some calls (Settings > General > Privacy, on by default, see 14.5 item 11) sends tip texts and the
 transcript (around each tip, and the whole call, up to about 24,000 characters, once for missed moments) only to
-your own After the call AI, a few times a week. The scores stay on this Mac for now; once the rubric check on
-recorded calls passes (`rules/quality.yaml > judge.send_scores`), Pacenote gets only the scores as numbers and fixed
-codes (14.1z10, PB-93). The AI's written reasons always stay on this Mac.
+your own After the call AI, a few times a week. The scores are not sent to Pacenote's analytics for now; once the
+rubric check on recorded calls passes (`rules/quality.yaml > judge.send_scores`), analytics gets only the scores as
+numbers and fixed codes (14.1z10, PB-93). The AI's written reasons never go to analytics. Both are files of the call:
+for a project kept on this Mac only they stay on this Mac; for a project kept on the Pacenote server they go with the
+call's other working files in `.work/`, encrypted, owner only.
 
-- Text goes only to the AI you chose for each job in Settings > AI (Claude, OpenAI or Gemini).
+- **Pacenote server.** For a project kept on the Pacenote server, the call's files (transcript, notes, the Meeting Sheet, the working
+  files, a recording) also go to the Pacenote server, encrypted, as stored data, not to an AI (14.1z3). For a project
+  kept on this Mac only, the server gets nothing new.
+- **AI.** Text goes only to the AI you chose for each job in Settings > AI (Claude, OpenAI or Gemini).
   Gemini requires an API key. With automatic switching enabled, jobs can move to the next connected AI in the
   order you set (14.1y). This may send call text to another provider.
 - Audio is not stored for the transcript: recognised phrases are appended to the `.md` immediately, audio
   buffers live only in memory. A call recording (14.1s, off by default) is the one exception: a file in
-  `<project>/video/` that you chose to make; it never goes to an AI, and to Google Drive only when you upload it.
+  `<project>/video/` that you chose to make; it never goes to an AI, and to Google Drive only when you upload it. For a
+  project kept on the Pacenote server the recording also goes to the server, encrypted, is kept 90 days by default and
+  opens for your team lead by your organization's policy (on by default for Team and Enterprise, never for a private
+  call; see "What an organization decides" in 14.1z5).
 - Transcripts live in the project folder (`<project>/live/`). Do not add them to public
   repositories.
 - The Meetings DB page is internal. The skill never sends anything to the client.
@@ -1254,6 +1295,25 @@ What it does:
   right-click > **Open** also works). Each release lists the SHA-256 of its files
   (`SHA256SUMS.txt`); check a download with `shasum -a 256 ~/Downloads/Pacenote.dmg`.
 - macOS 14.4 or newer on Apple silicon.
+- **The disk image tells you how to install.** The DMG opens a window of a fixed size: Pacenote on the left, the
+  Applications folder on the right, an arrow between them and the line "Drag Pacenote to Applications" (Ukrainian under
+  it). "Read me first" starts with the same step. The release tools make the window without Finder
+  (`tools/make_dmg.py`) and `tools/check_dmg.py` checks it (the background, the layout, the link to /Applications,
+  the app name). The release gate also mounts a copy of the image marked as downloaded (quarantine attribute) and
+  checks that it mounts as a read-only disk under /Volumes, the place where the Move to Applications offer below
+  applies.
+- **Move to Applications.** Started from the disk image, from Downloads or from a temporary location macOS made
+  (App Translocation), Pacenote offers to copy itself to the Applications folder and open the copy. From those places
+  it cannot update itself. It copies under a temporary name, checks that the copy is the same app (identifier, build,
+  signature), removes the download quarantine from the copy and only then puts it in place; the original stays where
+  it is, and Pacenote deletes nothing. If a copy is already in Applications it asks: open it, or replace it (the old
+  one goes to the Trash). Not now is remembered for a copy in Downloads; from a disk image it asks again. Updates then
+  install into the copy in Applications (the updater works on the app that is running).
+- **Screen recording permission and the restart.** After you allow Screen & System Audio Recording, macOS may quit and
+  reopen Pacenote. The onboarding says so before the button (on the permissions step and on Your calls), keeps the
+  step it is on, and opens on it again. If macOS quits Pacenote and does not reopen it, Pacenote opens itself a few
+  seconds later (once, within five minutes of the button). Quit from the Pacenote menu or the menu bar panel turns
+  this off, so a quit you chose yourself stays a quit. The app log (`app.log`, lines `screen grant:`) shows it.
 - Python 3.10 or newer. The **Setup** window checks it and installs the rest (Python modules,
   the speech model, the local AI model; about 2.5 GB in total) with a tick next to each step.
   Nothing needs an administrator password.
@@ -1302,7 +1362,8 @@ first minute.
 A typed question never ends with a bare "no answer": the card gives what is known nearest and a
 sentence you can say right away ("give me a minute, I will check"), and the deeper search starts.
 It is read-only (no shell, no web, no writes), runs on the preparation's way (Settings > AI), and is
-limited to 2 at a time and 12 per call.
+limited to 2 at a time and 12 per call. (Since 0.30.0 a question you type goes to its own thread in the Questions
+tab instead, with its own workers, no per-call limit and the web: see 14.1z18.)
 
 A preparation that finishes after the call started joins it by itself: the window says
 "Preparation ready", the speech appears and tips use the brief from then on (0.6.0; since 0.10.0 the Meeting Sheet, 14.1x). So the
@@ -1340,13 +1401,13 @@ switch joins B when ready. A finished preparation is used by name when its call 
 
 **Kept across restarts.** Up next is saved in `upnext.json` in the app folder (Application
 Support/LiveTips). Removing a call from Up next stops or unqueues its preparation; files already
-written stay in the project's `live/` folder.
+written are kept (in the project's `live/` folder, or on the Pacenote server for a project kept there).
 
 **A call that was never started (PB-163).** "Now" means the call is inside its time window. At the calendar end time
 a call that was never started is no longer Up next: Home and the menu bar show the nearest upcoming call instead. A
 call set up by hand without an end time counts as 1 hour long. The missed call moves to **Recent calls** on Home
 and to **All past calls** (section Missed) as "Missed, not recorded, no notes"; click it to open its page, or
-right-click to delete it. It leaves the list after 14 days. When its preparation failed, the card on Home and in the menu bar says why
+right-click to delete it. It leaves the list 2 hours after its end (PB-197); a call that has a recording is not affected. When its preparation failed, the card on Home and in the menu bar says why
 ("Preparation failed: <reason>", up to two lines, the full text on hover) and **Prepare brief** tries again.
 
 **One call per meeting, also across apps (PB-145).** When another Mac app built on Pacenote's calls package already
@@ -1381,6 +1442,16 @@ and Microsoft accounts work at once and nothing has to be installed:
 Read only: Pacenote never changes an event. A company that blocks Mail and Calendar on Macs blocks this too.
 An optional reminder before calendar calls is off by default (your calendar already reminds you).
 
+**Home is empty although your meetings exist (0.32.0).** Home names the concrete cause with a button to the right place:
+- *Not asked yet / access off:* Allow calendar access, or Open Privacy settings.
+- *"Add events only" (write-only, macOS 14+):* Pacenote can add events but cannot read them. In System Settings >
+  Privacy & Security > Calendars choose Full Access for Pacenote.
+- *Full access, but no calendar account on the Mac (only local calendars):* the Google account is not in System
+  Settings > Internet Accounts, or Calendars is off for it. Button: Open Internet Accounts.
+- *Every calendar unticked in Pacenote:* button Choose calendars.
+- *Accounts and ticked calendars, still nothing:* Home says how many calendars from which accounts it reads (and how many are unticked), with the round refresh
+  arrow (the sync from the account may not have arrived yet) and a reminder to add the missing account. A Google account connected in Pacenote itself needs none of this.
+
 **Picking the call.** Start call shows the calls around now as chips (in progress, just ended, the next 3 h),
 overlapping ones included: you click the one you are actually going to. The click fills the title, the
 time, the participants ("Participants:" line) and, for a regular meeting, everything else from its last call.
@@ -1395,6 +1466,14 @@ the status dot, the title, the timer; 💡 proactive, ⏸ pause (tips and transc
 End call is in the header of the window (since 0.26 the header spans the whole window) and always asks; the title
 bar shows Ending… and Ended after the call.
 
+**End call ends the call at once.** When the transcription is behind (a long call on a MacBook Air), Pacenote no
+longer makes you wait for it: the call ends as soon as its audio is saved, the window says "Finishing transcript in the
+background", and the last minutes are transcribed afterwards. The call page shows "Finishing transcript" until they
+land; the notes, the Notion page and the call analysis come after that. You can prepare and start the next call right
+away: the new call gets the speech model first, the old call's tail pauses and goes on when the new call ends, so two
+speech models never share the memory. If you quit Pacenote meanwhile, the audio still to transcribe stays on this Mac
+(in the app's state folder, never in the project folder) and is finished at the next launch (PB-262).
+
 ### 14.1d Agenda, commitments, brief freshness and the call-start offer (0.8)
 
 The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/commitments.yaml` and
@@ -1405,6 +1484,18 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   segment sets the state by hand (your state wins). Five minutes before the end the "N min left" card shows how many items were not raised
   and the first three. After the call the Notion page gets an "Agenda" section (discussed, raised, not raised), and the
   items not raised go into "What matters" of the next call of the same series as "Not raised last time: ...".
+  An item is marked discussed only when the model quotes words of its outcome that are found in the transcript;
+  otherwise it stays raised. The model changes an item's state at most once per 2 minutes, so the bar does not
+  flicker (your own clicks apply at once). A checklist line indented under an item is a point of that item, not a
+  separate item; the item is done when all its points are covered.
+- **The real time budget (PB-253).** The app takes the call's planned time, in this order: a length the Meeting Sheet
+  took from an internal decision, a line said on the call ("we have 20 minutes", "I need to leave at 3", "у нас є 30
+  хвилин"), the calendar event, then `planned_min`. "I have some time" or "I'm not in a hurry" from the other side adds 15 minutes to the planned
+  time (counted from that moment when the planned time is already over); a question, "when I have some time", another day
+  ("I have some time on Friday") or a budget said later does not extend it. With a known budget, "Anything else?" checks what is not covered only from 85 % of it, or earlier when
+  both sides said goodbye; with no planned time it works as before. At 60-70 % of a known budget one orange card
+  lists the agenda items and the Sheet's open action items that still have no owner or no date (from the promises
+  heard on the call), once per call; when all have both, no card.
 - **Commitments register.** What you took on and what others promised your side are written at the end of the
   call to `<project>/live/commitments.jsonl` (one file per project, append only: nothing is ever rewritten).
   Home > On you shows your open items from every call: overdue first, then those with a date, then the rest. The
@@ -1527,15 +1618,26 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   Defaults key `embedThreads` (above 0) still sets the server's threads; core `config.json` key `index_gentle`
   overrides a number for `lt index`.
 - **Project memory (GraphRAG G2, PB-52; on by default since PB-158, turn it off in Settings > AI > Project memory).** A local store per project in
-  `~/Library/Application Support/LiveTips/evidence/` (never in the project folder, never synced, never sent to the
-  Pacenote server) that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
+  `~/Library/Application Support/LiveTips/evidence/` that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
   the stored site pages of your Meeting Sheets mention, with quotes. Since PB-158 (owner decision 01.12) it is on by
   default for everyone, also after an update for people who never turned it on: at launch the app writes
   `"features": {"evidence_store": true}` in `config.json` once when the key is missing; if you turned it off before,
-  it stays off. What goes out goes only to the AI you use, under your own account or key, never to Pacenote: the few
-  documents found for a meeting, read before its preparation (below), and the facts and quotes memory found, added
-  to the preparation, tips and questions that AI already gets (G3, G4 below); with the model on this
-  Mac nothing leaves the Mac. To stop it, turn off Remember my projects in Settings > AI > Project memory (the switch
+  it stays off. Where the memory is kept depends on the project:
+  - **Kept on this Mac only:** the store above is the memory; it is never in the project folder, never synced and
+    never sent to the Pacenote server.
+  - **Kept on the Pacenote server:** the graph is extracted on this Mac with your own AI and then stored on the server,
+    encrypted; the server searches it without an AI. The search for a preparation runs on the server and the Mac
+    downloads only what it found; during a call a question the prepared material does not cover makes the app ask the
+    server. The Mac keeps no permanent store, only the part a call needs, in a temporary folder that is wiped after
+    the call. Where this section says memory is searched on this Mac, that is a project kept on this Mac only.
+  - **Kept on the server with a read-only copy in the project folder:** as above, plus your own part of the graph as a
+    read-only file in the copy (`live/graph/evidence.sqlite`).
+  - **Moving a project from this Mac to the server:** the local store is added to the project's graph on the server
+    and then removed (or replaced by the read-only file of the copy).
+
+  What goes to an AI goes only to the AI you use, under your own account or key: the few documents found for a
+  meeting, read before its preparation (below), and the facts and quotes memory found, added to the preparation, tips
+  and questions that AI already gets (G3, G4 below); with the model on this Mac nothing is sent to an AI. To stop it, turn off Remember my projects in Settings > AI > Project memory (the switch
   writes `false`); with it off nothing runs, nothing is written and nothing is sent.
   Since PB-158 project memory is free by default and Settings has one simple line: Remember my projects, then "On.
   3 of 4 projects up to date, today 1% of your limit." (on a key "today $0.02", with the model on this Mac "today
@@ -1653,7 +1755,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   as a notification and a banner on Home: "Start tips for Orbit weekly?" with the project of the series. It never
   records by itself. Settings > Integrations > Mac Calendar > "Suggest starting tips when a call begins" (on by default).
 - **Stop the call when the meeting ends (2026-11-10).** Hang up in Zoom, Teams, Meet in the browser or the Meet app
-  and the call stops within about 15 seconds, as with End call. First the tips window and a notification say "The
+  and the call stops within about 15 seconds of the system sound going quiet (see the 60 seconds below), as with End call. First the tips window and a notification say "The
   meeting has ended? Stopping the call in 5 s" with Keep recording (no more questions on this call) and Stop now; the
   microphone coming back hides it. The signal is the meeting app
   closing the microphone, not silence: while you are in the meeting it keeps the microphone open, also when you are
@@ -1665,6 +1767,10 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   > "Stop the call when the meeting ends" (on by default). Since 0.27.2 app.log says what it saw: which app held the
   microphone, when it let go, the question and the stop, and, when you press End call yourself, why the call had not
   stopped yet (no meeting app held the microphone, or one still holds it).
+  Since 2026-12-15 the microphone being released is not enough: while the system sound plays (a webinar or a recording you
+  only watch holds no microphone) the call is never stopped, and it stops only when the meeting app let go of the
+  microphone and the system sound has also been quiet for 60 seconds. app.log says "microphone released but system
+  audio is playing, not stopping". The macOS speech service (corespeechd) no longer counts as a meeting app.
 
 ### 14.1e After the call: call page, follow-up email, memory, series, statistics, risks, rehearsal (0.8)
 
@@ -1694,7 +1800,9 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   The draft includes thanks, decisions, next steps for both sides and open questions. Edit it, then Copy or Open in Mail. Nothing is sent.
 - **Call memory.** Home > Search calls (Command-F): choose the project, ask in plain words ("what did we agree about
   the export?"). The answer is 1-2 sentences, a quote and "Jump to 12:34", which opens the transcript at that moment.
-  Only the chosen project's transcripts are read (its local index, or a word search when there is none).
+  Only the chosen folder is read: the transcripts and summaries of a project's calls (its local index, or a word search
+  when the index has none or is older than the call), or, for a workspace, its own calls (including its "General"
+  folder) and those of its projects.
 - **Series.** A regular meeting (same project and title) as one page: what changed since last time, the open
   commitments of the series, the questions that stay open call after call ("open for 3 calls, since ..."), and the
   decisions call by call. It opens from the call page, Recent and Up next.
@@ -1720,6 +1828,18 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
 - **Rehearsal.** For a presentation with a preparation (outline or slides): Rehearse on Home or in the call form.
   Nothing is recorded: the steps run with their timers, then Claude asks 4 client questions, you answer in writing
   and get a score and one better first sentence for each answer.
+- **A recorded rehearsal stays out of the project's memory.** A call whose title starts or ends with "Rehearsal"
+  (for example "Rehearsal: scope call with Mike") is a practice run with an AI playing the client. Its notes are
+  written as usual, but nothing from it goes to the commitments register, the decision register, project memory,
+  What changed, the project search during calls, the digest or the previous calls of the next preparation. A call
+  about a rehearsal ("Plan the release rehearsal review") is a normal call: the word has to open or close the title.
+  The coach's debrief is kept as lessons in `live/rehearsal-lessons.jsonl` (what to change, phrases to stop saying,
+  better wording). The next preparation of the call it rehearsed (a similar title, within 14 days) applies them, and
+  the preparation check removes every sentence of the speech that still holds a phrase to drop.
+  Rehearsals recorded before this change: `python -m livetips_m0.rehearsal_cleanup --root <project folder>` lists
+  their records by call; only `--apply --owner-ok` removes them (append only, the way a deleted call leaves the
+  register). Until then their items are already skipped by the open items the tips read, the Tracker and the open
+  commitments of a series. Notion rows and the server copy of such a call are not changed by it.
 - **Call languages during the call.** Call settings now take one or several languages, as the call form does (the
   first is the main one); the change applies from the next line.
 
@@ -1727,7 +1847,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
 
 **Settings > AI** holds everything about Claude. At the top, **Access to Claude**, set once for
 the whole app: the Claude account (Claude Code sign-in, the work counts against your plan's
-limits, no key) and the API key (billed per token). Then each job picks its way and its models:
+limits, no key) and the API key (billed per token). In the AI step of the first-run setup the Claude API key field is
+always visible, with one sentence: sign in with your Claude account, or paste an API key. Then each job picks its way and its models:
 
 | Job | Default | Why |
 |---|---|---|
@@ -1735,7 +1856,8 @@ limits, no key) and the API key (billed per token). Then each job picks its way 
 | During the call | API key | Fast: prompt caching, a second request when Claude is slow. **Claude account** is there too, marked "not recommended": each request starts a few seconds later, and an hour of a call is hundreds of requests from the plan's limits. Good as a backup when the API credit runs out |
 | After the call | Claude account | Summary and Notion page, follow-up email, call memory, rehearsal, the tip judge: not time-critical |
 
-Models live only here: the call form no longer has its own tip model.
+Models live only here: the call form no longer has its own tip model. On Claude (the account or the API key),
+**After the call** has no model choice: the summary and analysis are written with Sonnet (PB-126).
 
 **The tip model.** Haiku is the recommended model for tips during the call (owner decision of 29.10.2026,
 measured on a 14-minute recording: Haiku $0.05, median 1.6 s, 40% of tips on time; Sonnet $0.27, 2.0 s, 100% on
@@ -1810,7 +1932,9 @@ title shortens first.
 audio or video file on Home or on the Dock icon. A file (mp3, m4a, wav, aac, flac, ogg, mp4, mov, m4v, webm, mkv, up
 to 4 hours) or a link (Google Drive, YouTube, Vimeo, Dropbox, a direct link; links need the optional Link
 downloader). The audio is transcribed on your Mac with the same speech model, Whisper prompt and voices library as a
-call; the voices are told apart after the whole pass. While a call is live it waits for the call to end. The result
+call; the voices are told apart after the whole pass. The Language chips start with your call languages from Settings
+(several mean auto-detect among them), never the interface language, and are remembered per project. While a call is live
+it waits for the call to end. The result
 shows the transcript with a player (click a time to play from there), a Speakers card (rename, Same person as,
 Another speaker on a line, Remember this voice, a 5 s sample) and a Save card: Title, Date and time, Project (the
 transcript joins the project's live/ folder like a call, so the next preparation reads it, and call notes run), Add
@@ -1862,7 +1986,11 @@ with the people of this meeting listed under it (their side next to each), and T
 Picking a known person sets the side; a new name asks for one. There is no Save button: a person with a known side saves at once, otherwise a click on Team or Client does; click the name again to change it. The names come in groups that say why: Sounds like (with the %), On this call, Invited to this call and Project people; the voice library opens with "N more from your voice library" or when you type.
 
 **Agenda.** The line under the call bar ("Agenda 2 of 8 · ...") opens the whole agenda: every item with its state,
-and a click on an item moves it on (not raised, now, done).
+and a click on an item moves it on (not raised, now, done). An item that is a list ("3 to confirm", "20 agreed") shows
+"k of n" and, under it, its points with a mark on each one that is covered; the points are not clicked, the call marks them.
+The "N min left" card and its count use the call's real time budget (the planned time of the sheet, a time said on the
+call such as "we have 40 minutes", then the calendar end, then the planned length in the settings); the calendar end is
+used whenever there is no sheet plan and no time said on the call. Once a call, at 60 to 70% of the budget, one card lists the goals still without an owner and a date.
 
 **Recording.** When the call plays in a browser and Pacenote hears only silence, switching the sound output to
 another device and back makes the browser reconnect its audio; the "Can't hear the other side" state says so.
@@ -1884,6 +2012,15 @@ remove its partial files. You can retry from **Setup** or **Settings > Component
 If an Ollama download fails, choose **Retry** to resume using the files already downloaded.
 Cancelling a retry also removes partial files saved by earlier attempts for that download.
 
+**Install and permissions in plain words (0.32.0).** The What to install step names the required parts as speech
+recognition, the local search model and the recorder and tips engine, says how much they take together (about 2.5 GB)
+and that it usually takes 5-10 minutes (it depends on the connection), and keeps the technical names (Python, MLX
+Whisper, bge-m3) under Details. The loader names the part that installs in the same words. The time left only goes
+down: it no longer grows when a part stalls or a download's size is corrected. The Permissions step shows each
+permission (microphone, system audio, screen recording, calendars) with its live status, Allowed, Not allowed yet or
+Turned off, which follows System Settings as soon as you come back to Pacenote, and a button that opens the exact pane
+of System Settings > Privacy & Security.
+
 **Settings > Components (0.16.0).** How much Pacenote takes on this Mac (measured) and what is free. Optional parts
 show their size and Remove... or Install; Remove... says what changes and frees the space it measured. Removing the
 local model moves the jobs set to "On this Mac" to the next AI in the chain and turns that step off; the Ollama app
@@ -1891,6 +2028,18 @@ stays (move it to the Trash yourself). Removing the call agent leaves Help now w
 search; removing the link downloader leaves Transcribe a recording with files only. Required parts (speech
 recognition, the local search model, the recorder and tips engine) are locked, with Check again and Repair. Nothing
 is installed or removed during a call. About keeps the app's signature and Manage components.
+
+**Speech model (PB-263, rules/asr.yaml).** After the model downloads (or once after an app update, on a Mac that
+already has it), Pacenote measures how fast this Mac transcribes short phrases, and every call updates the measure
+(seconds only, no text). When Large v3 Turbo does not keep up with headroom (under 2x real time, 2.5x on battery),
+calls use the lighter Small model, so battery never gets a heavier model than power; that measure after an update also
+downloads Small (about 490 MB) in the background when no call runs. The Speech model section of Settings > Components
+shows the model of calls and its measured speed; you can choose a model yourself instead of Automatic, and a model
+that is not on this Mac yet comes with the Download button (a call never downloads anything). A recording transcribed
+from a file keeps Large v3 Turbo (or the model you chose): it has no real time to keep up with. The model never changes
+during a call: when 2 or more phrases wait, the recorder transcribes the waiting phrases of each side together (up to
+24 s; the other side's turn in between is not a pause) and cuts longer pieces until the queue is empty, so no line is
+lost, and End call still ends the call at once.
 
 **What's new (0.16.0).** After an update, once, Pacenote shows what changed since the version you last saw, only
 what applies to you (for example, your AI provider), and a setup step you have not done yet, such as choosing the
@@ -2010,14 +2159,15 @@ and Dark, English and Ukrainian. A plain `--render-sheet-shots` run (the gate) d
 rotated over the four styles, Light and Dark, English and Ukrainian. On every onboarding step the main button is in
 the same place at the bottom right, with a status line under it; on What to install that is "Install selected" or "Continue without extras".
 When an install fails, Python is missing or parts are downloading, the message is a block just above the bottom rule,
-so the button does not move. The heading of the required parts says "already installing" only while a part is on its
-way. In the sign-in window "Quit Pacenote" and the policy links take their own rows when they do not fit on one.
+so the button does not move. The heading of the required parts gives the size and the usual minutes while a part is
+still to install and says "Required · can't be removed" once everything is installed. In the sign-in window "Quit Pacenote" and the policy links take their own rows when they do not fit on one.
 
 **The default style depends on the build (0.28.0, PB-152).** The standard Pacenote build opens in Broadsheet; another
 build may pick its own default style (Roadbook, Broadsheet or Volya). A fresh install and a config without a style start
 on the build's style, and that card carries the default tag in Settings > General > Appearance. Once, after the update to
 0.28.0, a config on Roadbook moves to the build's style when that is not Roadbook; a style picked after that (Roadbook
-again too) is kept. The Mode (Same as the Mac, Light, Dark) never changes. For developers: `buildtools/bundle.sh` writes
+again too) is kept. Since 0.32.0 the Volya build opens in the Volya style: once, after the update, a config on Roadbook
+or Broadsheet moves to Volya, and a style picked after that is kept. The Mode (Same as the Mac, Light, Dark) never changes. For developers: `buildtools/bundle.sh` writes
 `PNDefaultStyle` into Info.plist from the build variant's `defaultStyle` (`app/variants/<id>.json`, PB-23); the
 `PACENOTE_DEFAULT_STYLE` environment variable (`roadbook`, `broadsheet` or `volya`) still overrides it. In `swift run`
 it is Broadsheet.
@@ -2086,6 +2236,30 @@ text) stays as it is and only takes the due date from the notes when it had none
 brought back. A call without register items shows the tasks of its notes, else what was caught live. The Pacenote
 server gets the register's tasks with owner, status and due day.
 
+**Notes checked against the transcript (PB-256).** Every decision and action item of the Meeting notes carries a quote
+from the transcript; Pacenote looks each one up there and moves an item it cannot find to Unclear ("Not found in the
+transcript"), so it never becomes a task; an item the AI gave no quote for goes there too ("No quote from the
+transcript given"). When the AI's answer has no quotes at all, Pacenote asks once more; an answer still without them
+keeps no decision or action item. A found item takes the time of its transcript line. Action items lose their
+repeats and status lines ("the fix is live"), a day said in words ("tomorrow", "Friday", "ASAP" for the call day), in the due date or in the item text, becomes its date (YYYY-MM-DD,
+from the call day); a due that is still no date ("within two weeks", "next sprint") leaves the item for Unclear
+("Due ... is no date") while the item stays, and an owner that is no person ("Speaker 2", a company) becomes "us" or "them". The notes file has
+one Decisions and one Action items (those of the Meeting notes; a list the AI wrote twice is joined and checked
+whole), and its first lines (date, start and end time, length,
+participants) are written by Pacenote from the transcript and the Meeting Sheet, not by the AI. The notes of an
+internal call (an invite with nobody from outside, or the audience set to team) are in Ukrainian unless you choose
+another language for the call; such a call can have a separate English Client recap.
+
+**Promises are checked too (PB-259).** Every promise in the Promises section of the full notes goes through the same
+check: Pacenote looks its quote up in the transcript, and a promise without a quote, or with one the transcript does
+not hold, goes to the Meeting notes' Unclear; a found one takes the time of its line. Repeats (also of an item already
+in Action items) and status lines go, "tomorrow", "next week" or "on Tuesday" become a date from the call day (a quote
+stays as it was said, with the date after it, and so does a day said as "tomorrow's call" or "today's demo"), and a promise's owner is a person of the call or "us"/"them". An owner
+who is nowhere in the call (not among the people of the Meeting Sheet, including its tracker and facts, not on the notes'
+participants line, in the transcript, your names or the project names) becomes "us" or "them" in Action items too. When the
+Meeting notes step fails, the full Decisions, Action items and Promises still get this clean-up (without the quote
+check).
+
 **Tasks of older calls (0.13.3).** Those notes or live tasks have the same menu as the register's (Mark done, Move to On
 you or On them, Change owner, Set due, Delete) and a checkbox. The first change adds that task to the register (marked
 as added on the call page) and applies it there, so a deleted task stays deleted. The call's other older tasks stay on
@@ -2137,6 +2311,8 @@ still runs). With the switch off the sheet is prepared as before.
 A questioning method suggests
 the next question of its sequence. Challenger tracks your own moves: a step counts as done when you made it and the
 client reacted, and the tip says "Not done yet: Teach"; it is never a score of the seller.
+
+**The principle, amended with call analysis (PB-15).** 0.8.7 said Pacenote never scores people. It now reads: Tips never score people; the call analysis scores a call against a standard, only where the team turns it on, after the call and never during it. The score belongs to the call and the standard, not to the person. You always see the analysis of your own calls (in a personal space you turn it on yourself), and you can turn the automatic run off (section 14.1z17). Your team lead sees it only when an owner, admin or C-level of your organization turns on the lead's view of call analysis (off by default): the scores and criteria, or also the evidence once you have been told in the app, in the Team tab, with averages in name order unless the lead sorts them and no ranks (sections 14.1z17 and 14.1z5).
 
 During the call the Deal tab shows each criterion as unknown, partly or known with what was said; a click changes
 the state. For every method except Essentials a chip like "BANT 2/4" sits in the header. Sales tips: objection, qualify,
@@ -2229,7 +2405,11 @@ time, duration, direction (Settings > Integrations > HubSpot, default Outbound),
 names, the call page's Summary, the next steps, and a link back to the call (the Notion page when there is one),
 associated with the matched contacts, the company and the open deal. No transcript text is sent. Pacenote keeps the
 call's own id with the call, so applying again, or the Auto switch, updates the same HubSpot Call instead of adding a
-second one. One rare case still makes a second Call: HubSpot creates the Call but its answer is lost, and you apply
+second one. A Call is never logged to a guess: when the call's event has no guests, or no guest email matches a HubSpot
+contact (and there is no company or deal either), nothing is sent. The call page then shows a HubSpot line that says
+why (no guests, no match, or only that there is no contact yet when the calendar event is no longer loaded) with Pick contact or company: search HubSpot by name, email or company, choose one record,
+and the Call is logged to exactly that record. Auto tells you with a notice when it finds nothing to log to.
+One rare case still makes a second Call: HubSpot creates the Call but its answer is lost, and you apply
 again before HubSpot's search shows the new Call; the Call text carries `Pacenote call id`, so a search in HubSpot
 finds both. The company, deal and contacts you link with Refresh in Start call go to the recorded call you start
 from that window (Refresh saves them with the preparation you chose, else the planned one). The link goes with the
@@ -2364,7 +2544,7 @@ with only that row ticked; people reopen it so you tick them there). Retry write
 failed write was meant for: after you connect another account or Relink the call, it sends nothing and says so. The
 latest write of a record has Undo for 24 hours, unless someone changed it in HubSpot after Pacenote wrote it; a
 Meeting keeps its own check of Pacenote's block. Tasks added after a call keep their Undo in the notice, because it
-also unlinks the Tracker item. Neither Undo (this one or the 8 seconds after Apply) changes anything after its time
+also unlinks the Tracker item; once HubSpot deleted a task, its line in the log says undone. Neither Undo (this one or the 8 seconds after Apply) changes anything after its time
 has passed, after an edit in HubSpot, or when the key now belongs to another HubSpot account. If the log cannot be
 saved, the window says so next to the HubSpot result. If the log file cannot be read, Pacenote keeps it as it is, adds
 no lines to it and says so in the window. The log keeps property names and the old values Undo needs; never
@@ -2416,6 +2596,23 @@ last 10 with dates), the series view shows them next to the decisions of its cal
 that file (never Notion during a call). When someone proposes what contradicts an active decision, a quiet card
 "12.10 decided: X (Emily Clark)" with one sentence to remind them appears in Earlier, like a risk card. The rules
 are in `rules/decisions.yaml`.
+
+**A prepared fact someone contradicts (PB-251).** The call picture also sees the Meeting Sheet's facts and what the
+project search found on this call. When a participant says the opposite of a prepared fact or answer (Mike: "today
+in live it is the same" against the Sheet's "fixed on Dec 5"), one orange tip comes at once: "The prepared answer no
+longer holds: ..." with what Mike said and an honest sentence to say. Who said it is read from the transcript: a
+line of yours alone is a correction you know about and contests nothing, and a participant disagreeing with what you
+propose (a scope, a plan, an estimate) is a negotiation, not a contested fact. From then on the fact is contested for the rest
+of the call, part 2 included: no later tip, answer, card or risk states it (the sentence or item that does is taken
+out; a card that is only about it is not shown), and a sentence that says it does not hold is kept. An answer you
+asked for (HELP NOW, a typed question, a folder search, the Questions tab) and the "still open" checkpoint card are
+always shown: the headline loses that sentence, or says
+"The prepared answer no longer holds: ...", and the project search no longer hands the claim to the answer. A prepared
+HELP NOW answer card that states the claim is not shown; the model's answer comes instead. When you say the
+opposite of what the search just found ("the templates are hardcoded" against "editable in the Admin Panel"), one tip
+"The search found otherwise: ..." shows it once, and the search's answer stays. Each fact gets its tip once a call.
+Your own text is left as it is: the agenda lines, your speech and the call summary still read as you prepared them.
+The rules are in `rules/diet.yaml > contested`.
 
 ### 14.1k Pushbacks and "why do we need this" (any call, not only sales)
 
@@ -2506,6 +2703,12 @@ time on the call on a red plate, Show tips, the Meeting Sheet and End the call. 
 until tomorrow"; without a calendar it offers to connect one and lists the calls planned by hand; the first launch
 shows three steps. In a narrow window the columns go one under the other. Classic uses the same layout.
 
+**A failed preparation says why (PB-192).** The error names the real cause for the AI that was used: the Claude API
+key is missing or was not accepted, Claude Code is not installed or signed out, no credit or a limit, or no network. The
+API key route never says anything about Claude Code. The call's card then reads "No brief for this call" with the
+reason, and offers "Retry" and "Start anyway". The spend ledger row of a failed preparation carries the reason as a short
+code (`reason`), not only `error: true`.
+
 **Home acts on the brief (0.25).** The main button of the next call follows the brief, not the clock: without a brief
 it is "Prepare brief" (with how long a preparation usually takes, once there are a few) and "Start without prep" next to
 it; while the brief is prepared the button shows its progress and "Start call now" stays one click away (the brief joins
@@ -2522,8 +2725,10 @@ bar on top: Back, what the page is ("Past call · 3rd in this series", "Upcoming
 and Get ready, or Start call once it is prepared). Then the date line, the name and a row of facts: the project (a
 click moves the call to another one), how the call ended (Ended · screen recorded, Transcript only, Ended · not
 synced), the people and the series. Under it a past call has one line per state: Notion (synced when, Retry), Consent,
-Recording (Play, Show in Finder, Open in Drive), Server (Sync now, Don't sync this call) and Organization (who sees it,
-Private). The tabs: Summary, What was discussed, Decisions, Next steps (Tasks before 0.25), Risks, Follow-up, Transcript, and Sales for a call
+Recording (Play, Show in Finder, Open in Drive), Server and Organization (who sees it, Private). For a project kept on
+the Pacenote server the Server line says where the call is: on the server, and on this Mac only while its files wait
+for the server; there is no Don't sync this call, and a private call says only you can open it. For a project kept on
+this Mac only the line is as before (Sync now, Don't sync this call). The tabs: Summary, What was discussed, Decisions, Next steps (Tasks before 0.25), Risks, Follow-up, Transcript, and Sales for a call
 in Sales mode. Summary puts In short and Topics next to Decisions, On you, On them and Risks; a time is a link into the
 transcript. Follow-up is the follow-up email as a tab (Option-Command-I opens it from anywhere on the page). A call
 with no notes says what it has (transcript, recording) and writes the notes with Make meeting notes. On an upcoming
@@ -2568,7 +2773,8 @@ The Windows client follows the same contract: it registers the `pacenote` scheme
 asks before recording. Until it ships, a `pacenote://` link does nothing on Windows.
 
 **Tracker, Past calls and Series (0.25).** The Tracker follows its board: Back, the sync line (or "Kept on this Mac"
-with Connect Notion), the title with New task, the Tasks, Decisions and Risks tabs with counts, the filters (workspace,
+with Connect Notion; for a project kept on the Pacenote server the register is a file stored there, encrypted, owner
+only), the title with New task, the Tasks, Decisions and Risks tabs with counts, the filters (workspace,
 project, call, owner, status) and Find, then the groups: Overdue, This week and Later for tasks, open and Closed for
 decisions and risks. All past calls groups the calls by week, with the date, the name, the project and series, what
 came out of the call and the state of its notes; Summary, Follow-up and Series show on the row you point at. A series
@@ -2604,7 +2810,7 @@ time; Earlier calls lists the dates. Topic titles no longer show stray stars or 
 the call notes.
 
 **Tracker.** Tasks, decisions and risks of every project on one screen, from the local Notion mirror and the
-commitments kept on this Mac. Settings > Modules turns it off.
+commitments register of each project (on this Mac, or on the Pacenote server for a project kept there). Settings > Modules turns it off.
 
 **AI.** Settings > AI and the onboarding have a Claude tab and a ChatGPT tab; the OpenAI API can now prepare calls too.
 
@@ -2752,7 +2958,10 @@ published from github.com/bodco/pacenote.bodco.pm; how: [DEVELOPMENT.md](../../D
 ### 14.1s Call recording (0.9.5, beta)
 
 Watching a call again shows what a transcript cannot: how the other side reacted to the price, who hesitated, what
-was on the shared screen. Pacenote can save the call's sound, or the sound and the screen, as a file on your Mac.
+was on the shared screen. Pacenote can save the call's sound, or the sound and the screen, as a file. It is written
+on your Mac while the call runs. For a project kept on the Pacenote server it is then uploaded, encrypted, kept with the
+call (90 days by default; your organization can set another period) and removed from your Mac when the server has
+confirmed it (a project with a read-only copy keeps it in the copy); a project kept on this Mac only keeps the file on the Mac, as before.
 
 - **Per call, or every call.** Start call > Record the call: Off, Sound, or Sound and screen. Settings > Call
   recording > Record every call makes your choice there the default. During the call the top bar of the tips window
@@ -2760,10 +2969,12 @@ was on the shared screen. Pacenote can save the call's sound, or the sound and t
   the paused minutes out of the same file; Stop saves it, and a new start in the same call makes a second part
   (`<stem>.recording-2.mp4`). End call stops and saves it too.
 - **What is in the picture.** A whole screen (Settings > Call recording > Screen: the main one or another monitor) or
-  one window. For one window, Which window: Ask when the recording starts (the default: a list of the windows on
-  screen, the call's window marked) or The call's window, found by itself (Zoom, Teams, Webex, FaceTime, a Slack
+  one window. For one window, Which window: Ask when the recording starts (the default: the system window picker opens, you point at a
+  window and click it, and exactly that window is recorded; Cancel changes nothing. The list of the windows on
+  screen, the call's window marked, opens instead with VoiceOver, with Option held on Change, from Choose from a
+  list in the recording menu, or when the system picker cannot name the window) or The call's window, found by itself (Zoom, Teams, Webex, FaceTime, a Slack
   huddle or a browser tab with Meet, Zoom or Teams; when none is found, Pacenote asks). The tips window's recording
-  menu can switch to another window or screen without stopping. Pacenote's own windows (tips, brief) are never in the
+  menu can switch to another window (Record another window or screen) or, with Choose from a list, to a screen, without stopping. Pacenote's own windows (tips, brief) are never in the
   recording, on a whole screen too, and its own sounds never in the track.
 - **Sound.** The call's system audio and your microphone (Settings: Your microphone in the recording) mixed into one
   AAC track, so every player and Google Drive play both. The microphone is the call's: the one chosen in Start call;
@@ -2779,12 +2990,16 @@ was on the shared screen. Pacenote can save the call's sound, or the sound and t
 - **Where.** `<project>/video/<stem>.recording.mp4` (`.m4a` for sound only) and `<stem>.recording.json` with the parts
   and their Drive copies, next to the call's `live/` folder; `<stem>` is the transcript's name, so the call page finds
   the recording by itself: Play, Show in Finder, Upload to Google Drive, Open in Drive. The file is written as it goes
-  (fragments every 10 seconds): a crash loses at most the last seconds. Quitting Pacenote saves it first.
+  (fragments every 10 seconds): a crash loses at most the last seconds. Quitting Pacenote saves it first. This is the
+  layout of a project kept on this Mac only and of the read-only copy; for a project kept on the server alone the file
+  is written in the app's temporary workspace, uploaded, and removed from the Mac when the server has confirmed it, and
+  the call page plays it from the server.
 - **Google Drive.** Upload by a click on the call page (the default), or Upload every recording after the call. It goes
   to the account in Settings > Call recording (any account added in Integrations > Google that allows the export), into
   My Drive > Pacenote > <project>, with the `drive.file` permission: Pacenote sees only the files and folders it made.
-  The upload goes in 8 MB pieces and goes on after a dropped connection or a restart. The recording stays on the Mac;
-  share the Drive copy from Drive. Since 0.11.0 the Pacenote folder can be moved or shared in Drive, and the
+  The upload goes in 8 MB pieces and goes on after a dropped connection or a restart. The recording is on the Mac until
+  the Pacenote server confirms it (then only on the server, for a project kept there); the Drive copy is for sharing, so
+  share it from Drive. Since 0.11.0 the Pacenote folder can be moved or shared in Drive, and the
   transcript can go next to the recording: 14.1z4.
 - **Permission.** macOS Screen & System Audio Recording, in the same set as the microphone during onboarding (or Settings
   > Call recording > Allow). Recording needs it also for sound only, because the call's sound comes through the same
@@ -2793,8 +3008,9 @@ was on the shared screen. Pacenote can save the call's sound, or the sound and t
   copy a message when the recording starts; when the call is also recorded, its second message says so ("transcribes
   and records this call"), also when you start recording later in the call. Check the rules of your company and of
   your clients' countries.
-- **Never to an AI.** Tips, preparation and notes use the transcript as before; the recording is only for you and the
-  people you share it with.
+- **Never to an AI.** Tips, preparation and notes use the transcript as before; the recording is never sent to an AI.
+  It is only for you and the people you share it with, and, with an organization's policy on, its lead (every opening
+  is recorded and shown in Who viewed my calls).
 
 ### 14.1t Meeting notes on the call page (0.9.5.2, beta)
 
@@ -3006,8 +3222,10 @@ sheet does it). On the sheet page the block shows where it is copied from and th
 emphasis; the Markdown and PDF exports hold it as it is. During the
 call the **Brief** tab of the tips window lists the Verbatim blocks on top, each folded: **Show text** opens it in a
 large, scrollable reading box (a teleprompter) that keeps its place while tips arrive, **Hide text** folds it again.
-A Verbatim block is never saved into a preset, and call sync does not send it at all (not its text, pasted text,
-file path or title); the other blocks go as before.
+A Verbatim block is never saved into a preset. For a project kept on the Pacenote server it is uploaded with the call's
+Meeting Sheet, encrypted, and only you can open it, like the rest of the sheet; the sheet copy your lead sees never
+includes it. For a project kept on this Mac only, call sync does not send it at all (not its text, pasted text, file
+path or title); the other blocks go as before.
 
 **Custom blocks (PB-101).** **+ Add a block** starts with **New custom block** and then **Your custom blocks**, your
 personal library (one file on this Mac, never synced; a library file that cannot be read is kept next to it under a
@@ -3155,8 +3373,10 @@ this sheet, each with its own size and tick, and are counted in Size. Every rout
 page, so a page is fetched once, not again at build time. **Where the copies live:** one text file per page in the
 hidden `.work/web/<host>` folder inside the call's folder. The pages are public text, but that folder is part of the
 call folder, which Google Drive or another sync may copy to colleagues. The page text goes to your AI route with
-the other sources; nothing goes to Pacenote servers. Call sync leaves researched pages out of the sheet copy it
-sends: every fact the AI wrote while it had those pages (whatever source it names, also after you edit it or remove the page and refresh), the Gaps notes that repeat such a fact, a question for the call made from such a fact (Add question on its gap, or Keep both, ask on the call on its conflict), the meeting goal when the AI wrote it from those pages, their titles, addresses and quotes stay on this Mac (only the site name goes, so a token in a page link is never sent), and so does the sheet's refresh history. A link to another site found on the pages is suggested under its address; the site's own link text shows only in the suggestion and is never saved as the source's title. Call sync sends every link source without the part after `?` or `#` and without a login in it, where a token may sit.
+the other sources. For a project kept on the Pacenote server the stored pages and the full `.sheet.md` go with the
+call's files, encrypted, and only you can open them; links are uploaded only inside the encrypted archive, never into
+the server's database or logs. For a project kept on this Mac only, nothing goes to Pacenote servers. Either way the
+sheet copy that others may see leaves researched pages out: every fact the AI wrote while it had those pages (whatever source it names, also after you edit it or remove the page and refresh), the Gaps notes that repeat such a fact, a question for the call made from such a fact (Add question on its gap, or Keep both, ask on the call on its conflict), the meeting goal when the AI wrote it from those pages, their titles, addresses and quotes stay out of that copy (only the site name goes, so a token in a page link is never sent), and so does the sheet's refresh history. A link to another site found on the pages is suggested under its address; the site's own link text shows only in the suggestion and is never saved as the source's title. Call sync sends every link source without the part after `?` or `#` and without a login in it, where a token may sit.
 
 **A link in Quick.** The Sources line of Quick has a **Link to add** field (a link to Notion, Google Docs, a website or LinkedIn).
 It works as in Expert: the same access check and fixes, and **Research this website** with the same plan, budget and
@@ -3259,6 +3479,27 @@ ready are bright orange in both themes). Each gap has its quick action: add a qu
 this check, assign an owner, add a source. A Budget that is unknown or red adds a question for the call by itself. All
 checks of the preset are listed below. A notification before the call (30 minutes by default; Off, 15, 30, 60 or 120
 in Settings > Meeting Sheet) says "Meeting Sheet ready" or "Almost: N gaps" with **Open the gaps**.
+A key document of the call (a SOW, an annex, a contract, a change log) that the preparation did not open is a gap
+("Key source not opened"), so such a sheet is at best Almost; drop the check when that file does not matter for this
+meeting. A sheet never says files could not be read when every source was readable.
+
+**Same-day update (PB-249).** A sheet built the evening before misses what happened earlier on the day of the call.
+In the hour before a prepared call, when a call of the same project took place after the sheet was built and its notes
+are written (an internal sync), Pacenote lays it into the sheet: changed facts are marked as changed (with the old
+value), the team's decisions go in (for example "raise the incident only if asked"), and a decided length or time
+budget replaces the calendar slot for the timer. A rehearsal is a role play: its notes are never read, only its
+coach's lessons, and they change only the speech (My focus, Best outcome, Red lines), never the facts or the
+planned length; a phrase the coach asked to drop leaves the speech. The header says "Updated at hh:mm from
+<call>", and Versions keeps the sheet as it was. The update reuses the sheet (the sources are not read again), runs on
+Sonnet for Claude and costs under 0.10 USD; the cost is written in the sheet's sources report and the spend log. It
+runs by itself, once per new call, and your own edits stay. If the AI's answer comes back cut off or unreadable, the
+sheet is left as it was, without the "Updated at" line, and the update is tried again (the same when the AI fails or
+times out, its cost logged); after two such answers for the
+same calls it stops until you press Refresh. Only the lessons of a rehearsal of this call count, not of a rehearsal of
+another meeting of the project.
+
+**Stand-up.** My update starts from yesterday's calls (the last day with calls, any meeting of the project) and the
+previous stand-up; overdue Tracker items appear as one line ("3 overdue in the Tracker: ..."), not one line each.
 
 **Export.** Export the sheet to **PDF** (new), Google Doc, Notion, Word, Markdown or Copy. The sources go with it, as
 footnotes or as links next to each fact. Choose all blocks, some blocks, or **For a colleague** (without My focus and
@@ -3293,10 +3534,17 @@ or an empty page.
   duplicates skipped, robots.txt respected, a polite pause between pages. Each page read becomes its own source, so a
   fact points to the exact page.
 
+**Prepare twice, built once.** A second Prepare for the same call on the same day, with nothing changed (the same
+sources and their text, context, preset, blocks, method, AI and model), uses the sheet already built instead of asking
+the AI again: no wait for the AI and no cost. Any change builds a new sheet as before. Refresh on the sheet always
+asks the AI again, and so do Prepare again during the call and a Prepare after a build that had a failed pass or
+switched AI.
+
 **During the call.** The tips window takes the sheet directly: Questions become a checklist and an **Ask now** card
 when their topic comes up (never one you already asked; a preset without an Agenda block shows them as the agenda strip
 too, once); Red lines warn only when you sound like promising something
-on the list; facts answer with their source number "[2]"; Best outcome is checked before you close; Structure and
+on the list; every Agenda point that has options, what exists or what to decide gets its own fact card with those lines
+(shown once when the point comes up; the checklist strip stays as it was); an Agenda item that is a list ("3 to confirm") keeps its points in the sheet (the brief and the strip show the item as one line for now); facts answer with their source number "[2]"; Best outcome is checked before you close; Structure and
 roles gives the slides with a colleague's backup text. A stand-up sheet gives one "My update" card in the normal window,
 without Sales or slides. The card lists only real lines of your update (never "not found" and never a sentence about
 the sources); when the sheet has none, it lists your open Tracker items On me. **Prepare again** during the call refreshes the sheet with the transcript so far as a source;
@@ -3722,9 +3970,34 @@ rules, so it shows the guard is consistent, not that it finds every break.
 Since 0.22.0 Pacenote needs an account. The sign-in screen comes first, before onboarding and Home, and comes back
 when the session ends (you signed out, another device signed you out, the password was changed on another Mac, the
 account was deleted); without a session the app offers only Quit. A live call is never cut: the sign-in screen waits
-until the call ends. With a saved session Pacenote works offline as before; a first launch without a network says so
-and offers Retry. Signing in alone sends nothing from your calls: calls go to the server only for projects with Sync
-to Pacenote server on (below). Audio and transcripts stay on your Mac.
+until the call ends. For a project you keep on this Mac only, a saved session lets Pacenote work offline as before; a
+first launch without a network says so and offers Retry. For a project kept on the Pacenote server there is no offline
+mode: a preparation needs the server, while a call still records and its files wait on the Mac until the server has
+them. Signing in alone sends nothing from your calls: what goes to the server depends on the project's mode (below).
+Audio is never sent to an AI; voice prints never leave your Mac.
+
+**Where a project is kept (storage modes).** You choose for each project (with an account default and a one-click
+"same mode for all my projects"; an organization can forbid the first mode for its projects): **on this Mac only** (as
+before, nothing new goes to the server and your team does not see it), **on the Pacenote server**, or **on the server
+with a read-only copy in the project folder** for other apps. On the server, calls and every file of the project go
+there, encrypted on your Mac before they leave it, except the files you exclude (they never leave your Mac); Pacenote
+never deletes or moves your own files in a project folder. A project kept on the server holds Pacenote's only copy of
+its data: the Mac keeps a temporary workspace (wiped after a call or a preparation), or, with the read-only copy, a copy
+that is overwritten from the server. The server also builds a search index of your transcripts, notes and files: it
+reads the words, not the sentences. [PRIVACY.md](../../PRIVACY.md) has the full wording.
+
+**Exclusions, existing projects and the read-only copy.** Exclusions cover your own files in a project folder (files
+Pacenote did not create): an excluded file is never uploaded, never searched on the server and never seen by the team.
+Defaults, editable per project: log folders and `*.log`, developer folders (`.git/`, `node_modules/`), large archives
+and files above a size limit. Pacenote's own data (calls, recordings, the call's working files) cannot be excluded: for
+one call the means is marking it private, for a whole project keeping it on this Mac only. Existing projects stay on
+this Mac until you choose; the first-start screen preselects the read-only-copy mode for existing users and the server
+mode for new accounts, and nothing moves until you confirm. The read-only copy holds the Pacenote-created data of your
+own calls and project in today's folder layout (recordings included, so there a recording also stays in the project
+folder after the server confirms it); a copy file changed outside Pacenote is restored from the server, and the changed
+version is kept aside for 30 days. A file another app creates in the folder counts as your own file. Where this
+document says that a file is "in the project folder" or "on your Mac", it describes a project kept on this Mac only or
+the read-only copy; for a project kept on the server alone the Mac holds a temporary workspace.
 
 - **Continue with Google** opens the browser. Pacenote asks Google only for your email, name and picture. This is not
   one of the Google accounts in Integrations (calendars, Docs, Drive): you can sign in with a work account and keep
@@ -3790,22 +4063,51 @@ to Pacenote server on (below). Audio and transcripts stay on your Mac.
   Macs signed in to your account. **Sign out** next to another Mac ends its session; **Sign out everywhere** ends all
   of them, this one too. Nothing on any Mac is deleted; a signed-out Mac shows the sign-in screen.
 - **Delete server data** asks twice, then deletes your account on the server: your content key is destroyed at once,
-  the rest is purged within 30 days. Calls on your Mac and files in your Google Drive stay.
-- **What goes there.** Your account and your devices. From 0.12.0 also calls, but only for a project with **Sync to
-  Pacenote server** on (Settings > Projects, the project's menu; off by default, available while signed in): the
+  the rest is purged within 30 days, also from backups. The files of your calls are removed from the storage and its
+  backups within 30 days, and cannot be read by anyone once the last backup expires; the search index and graph rows are
+  removed at once. For a project kept on this Mac only, calls on your Mac and files in your Google Drive stay. For a
+  project kept on the server the server holds Pacenote's only copy of its data (a read-only copy in the project folder
+  is removed with it), so Pacenote shows what exists and offers Export first; your own files in your project folders
+  are not touched.
+- **What goes there.** Your account and your devices, and calls by the project's mode (see Where a project is kept
+  above). **For a project kept on the Pacenote server:** every call's transcript, notes, brief, Meeting Sheet (with its
+  Verbatim block), the call's working files (including the text of the live tips, seen only by you, and the web pages
+  researched for the call), the recording if you record, and every file of the project folders except the ones you
+  exclude. Files go as they are, including participants' names and email addresses that they contain, encrypted on your
+  Mac before they leave it; the server holds only encrypted files, plus the evidence graph the app extracted with your
+  own AI account and a search index (the server operator can read its words). Sync is always on there: there is no Sync
+  setting and no Don't sync this call; a private call is stored too and only you can open it. Voice prints never go.
+  Participants' names, whether they are from your company and how long each one spoke are sent inside the call's files,
+  visible only to the people who may open those files. **For a project kept on this Mac only** the rest of this item is
+  as before (the summary sync): leads still see summaries of such a project, but not transcripts or
+  recordings. With Sync to Pacenote server on (Settings > Projects, the project's menu; off by default, available while
+  signed in) the calls go like this: the
   call's title, start, length, type and audience, the call notes as the summary, decisions, tasks, risks (0.12.2, server 0.4.0), the
   Meeting Sheet and links to the recording and transcript in your Drive; since 0.13.0 also the consent record (said,
   copied or off, and when) and the call's numbers: tips shown, tips rated useful and not useful (the last rating per
   tip; "partly" counts as neither), HELP NOW presses, your share of the words, Meeting Sheet questions answered or
-  partly out of all. Participants' names are not sent yet, their emails never. **Don't sync this call** in a call page's menu keeps one call off
-  the server. A call goes after it ends and again when its notes or Sheet change (only the changed parts); without a
+  partly out of all. In this mode participants' names are not sent, their emails never. **Don't sync this call** in a call page's menu keeps one call off
+  the server (this item exists only for a project kept on this Mac only). A call goes after it ends and again when its notes or Sheet change (only the changed parts); without a
   network it waits for the next time. The call page shows a line under the header: synced (when), syncing, not synced yet
   or the error (with **Sync now**), not synced for this call, or deleted on another device. **Delete from server…** in a
-  call page's menu removes that call's copy from the server for good (the files on your Mac and in Drive stay);
+  call page's menu removes that call's copy from the server for good (for a project kept on this Mac only, the files on your Mac and in
+  Drive stay; for a project kept on the server the call disappears from your account at once and its files are removed
+  from the storage and its backups within 30 days, and the dialog offers Export first). For a
+  call of an organization you are not signed in to, it says "Signed in to a different account" and sends nothing; while
+  the call is syncing it says "A sync of this call is running" and deletes nothing, so try again in a moment;
   **Export server data…** in Settings > Account saves everything of yours on the server as a zip (JSON and one Markdown
-  file per call). When your plan's server storage is full, the sync line says so. Never audio, video, transcripts, names from the transcript, voice prints or
-  live tips.
+  file per call). When your plan's server storage is full, the sync line says so. Export also saves the call's files in the folder layout.
+  Never, in any mode: voice prints (also inside the speaker list), settings, keys and the local usage log. For a project
+  kept on this Mac only also never audio, video, transcripts or live tips.
   The server is in the EU; see [PRIVACY](../../PRIVACY.md).
+
+- **Keys belong to the account.** The Notion, HubSpot and AI keys you add are kept in this Mac's Keychain for the
+  Pacenote account that was signed in. Signing out keeps them for that account only. If a different account signs in
+  on a Mac that holds another account's keys, Pacenote asks "Keys from another Pacenote account were found on this
+  Mac": **Start clean** (the default) leaves the new account without keys, **Use them** copies the service keys over.
+  The other account's keys stay where they are. A person with one account sees no question and no new Keychain
+  prompt. **Remove all Pacenote keys** in Settings > Account signs you out and removes the keys of every
+  account from the Keychain, and says which ones were removed.
 
 ### 14.1z4 Google Drive: the folder and the transcript (0.11.0, beta)
 
@@ -3831,13 +4133,23 @@ Settings > Call recording > Google Drive.
   under the same id, so links stay. Renaming the call also renames its recording in Drive.
 - **Required by your organization.** When an organization you belong to in Pacenote requires the transcript in Drive,
   the switch is locked on For every call with "Required by <organization>".
-- Removing a call from Home only hides it, so its Drive files stay. Asking to move them to the trash comes with real
-  deletion of calls, later.
+- Removing a call from Home only hides it, so its Drive files stay. **Delete call…** (14.1z17) does not delete them
+  either in this version; a Drive row in its sheet comes later.
 
 ### 14.1z5 Organizations, private calls and a safer preparation (0.17.0, beta, server 0.6.0)
 
 Everything here needs the Pacenote account (14.1z3) and applies only to projects that sync to the server. People,
 teams, organization projects and invites are managed in the Pacenote console, not in the app.
+
+**What an organization decides for projects kept on the server.** The organization decides whether leads open the
+transcripts and recordings of the calls that are not private (policies `share_transcripts` and `share_recordings`; on by
+default for Team and Enterprise; on Enterprise C-level can open them too; every opening is recorded and shown to the call's owner in Who viewed my calls; admins
+and Pacenote staff never open them), what retention applies to recordings (90 days unless it sets another period; you
+get a notice and a link to Export before a recording expires), whether the first storage mode (this Mac only) is
+allowed, and whether the people preparing for a call in an organization project can search the transcripts, notes and
+project files of every member of that project (policy `project_member_search`, on by default for organization
+projects; not private calls, not recordings; the part they download for a preparation may be sent to their own AI
+account, and you see it in Who viewed my calls). The organization is responsible for telling its people.
 
 - **Invites.** When someone invites your email to an organization, a line on Home and in Settings > Account says
   who invited you and where: **Join...** or **Decline**. Joining asks once whether new calls go there ("Use Acme for
@@ -3852,7 +4164,8 @@ teams, organization projects and invites are managed in the Pacenote console, no
   it is on the server; if you leave an organization (or it is deleted), its calls come back to your personal space.
 - **Who sees a call.** Next to a call (the call page) and its Meeting Sheet a small line says who else sees it:
   "Visible to your team lead", "Visible to leadership" or both. They see the notes, decisions, tasks and the Meeting
-  Sheet, never the transcript, audio or tips.
+  Sheet, never the transcript, audio or tips. The call's analysis (PB-15) they see only while the organization's lead
+  view of call analysis is on, and its own line under the Analysis tab says how much (section 14.1z17).
 - **Team tab (0.20.0, server 0.12.0).** A team lead, and C-level on Enterprise, get a **Team** tab in the Home
   header next to Console (plans with the team view). It lists the calls of the people you see: the members of the
   teams you lead, or everyone in the organization for C-level. Filters: the period (7, 30 or 90 days, this quarter or
@@ -3868,13 +4181,35 @@ teams, organization projects and invites are managed in the Pacenote console, no
   in the period you picked (the latest 2000 calls; pick a shorter period for more). The team's calls are kept in
   memory only and never written to your Mac.
 - **Sales scorecard in the Team tab (PB-113).** A sales call that is not private also sends the server its score by
-  the method: each criterion's score with its short quote (at most 20 words) and time, plan vs fact, whether the next
-  step has a date and an owner, and the kinds of the deal risks. Never what is known, the objections, the next step's
-  text, date or owner or the stakeholders' names; a short quote is what was said on the call, so it may still hold a name.
+  the method: each criterion's score and time, plan vs fact, whether the next step has a date and an owner, and the
+  kinds of the deal risks. Never a quote, what is known, the objections, the next step's text, date or owner or the
+  stakeholders' names. Until PB-15 each score also went with its short quote (at most 20 words); now the quotes stay
+  with your call only (your own Sales card keeps them; for a project kept on the Pacenote server they are in the
+  call's owner-only files there), the next sync of each sales call replaces the server copy, and the
+  colleague's Sales card shows the times without quotes.
   The colleague's call page then has a **Sales** section with that scorecard and the deal risk kinds, a call row shows "plan 50%", and above
   the list **Sales calls: plan vs fact by rep** shows each person's share and its trend by week for the calls in the
   list. It scores the call against the method, not the person. It needs a server that keeps the sales part; an older
   server skips it and the rest of the call syncs as before.
+- **Call analysis in the Team tab (PB-15).** Only while your organization's lead view of call analysis is "Scores and
+  criteria" or "Scores, criteria and evidence", and only for a team lead or C-level: an owner or admin who leads no
+  team sees no analysis. A call row shows the shared analysis as the standard and the percent, for example "Support
+  78%", or "No score" when the analysis gave none; this needs a server that sends it with the call list, until then
+  the rows show no score. A private call never shows one. The
+  colleague's call page has an **Analysis** tab: the standard and its percent (or why there is none) and each
+  criterion with its level mark. At "Scores, criteria and evidence", for a call that carries it, a click on a criterion
+  shows its explanation, the quotes with their times (plain text, there is no link to a transcript) and the suggested
+  phrase; a call that was shared with scores only says "Scores only for this call". Never the analysis's own summary,
+  what went well, what to say differently, or a note only the person sees. The tab is read when you open it, and that read is a
+  line in the person's "Who viewed my calls". At "Nothing" the Team tab has no analysis.
+- **Average score by person in the Team overview (PB-15).** Under the same rules, the Overview has the card **Average
+  score by person**: one column per standard, never mixed, and for each person the average of their scored calls of the
+  period with the number of calls, for example "74%, 9 calls". Calls the analysis gave no score are counted apart ("3
+  without a score"); a person with no scored call shows "No score". People are listed by name. A click on a standard's
+  header sorts by its average (high to low, low to high, then back to names); that order lasts while the Overview is
+  open and is never saved. There are no rank numbers and no "top" or "best" labels. The server computes the averages
+  from what you may read, so private calls and removed analyses never count. It needs a server with call analysis
+  averages; until then the card does not show.
 - **Who viewed my calls (0.20.0).** When a team lead or C-level sees your calls, Settings > Account > **Who viewed my
   calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
   (once a day) and each search are recorded on the server; a search is recorded with the number of results, never
@@ -3958,7 +4293,8 @@ teams, organization projects and invites are managed in the Pacenote console, no
   3) The card: what the project is, the client, the goal, your language and the client's, and terms (spelled right in
   transcripts). 4) Links to where things are: a Drive folder, Notion pages, web pages. 5) For a new organization
   project, the people on it; you are always on it yourself (since 0.26.4). Every step after the first can be skipped. Linking to an organization project turns the
-  project's sync on; otherwise sync stays off until you turn it on.
+  project's sync on; otherwise, for a project kept on this Mac only, sync stays off until you turn it on (a project
+  kept on the Pacenote server always syncs).
 - **The card stays on your Mac** and is on the project's page in Settings > Projects (Card: name, what it is,
   client, goal, terms, links). The links are not added to what the preparation may fetch on its own (SEC-01). A
   project linked to an organization project also shows the shared card (14.1z7).
@@ -3967,6 +4303,8 @@ teams, organization projects and invites are managed in the Pacenote console, no
   the server, even with sync on, until you rename it or change its card; then it is an ordinary project. **Remove
   project from Pacenote** takes it out after asking: the folder stays unless you tick "Also move the project folder to
   the Trash" (this works for every project). Add > **Sample project** makes it again.
+  If you already deleted a project's folder in Finder, the project says "Folder missing" in the list and you can still
+  remove it; the Trash option is not offered then.
 
 ### 14.1z7 Colleagues' changes, the shared project card, setting up an organization (0.17.0, server 0.7.0)
 
@@ -4060,13 +4398,15 @@ teams, organization projects and invites are managed in the Pacenote console, no
 - **Offline nothing is taken away.** Without a connection the last plan info stays as long as you are offline; after
   14 days a quiet line says "Plan info last updated N days ago". If the plan info on this Mac cannot be trusted (another
   account, another Mac, a damaged file) and there is no connection, the Solo plan applies until Pacenote reaches the
-  server. Without signing in, everything on your Mac works as before.
+  server. For a project kept on this Mac only, everything on your Mac works as before, offline too; a project kept on
+  the Pacenote server needs the server for a preparation (14.1z3).
 
 ### 14.1z10 Plans for everyone, your use, Platform in the Console tab, product analytics (0.19.0, beta, server 0.11.0)
 
 - **Compare plans.** Settings > Account > Plan has **Compare plans** (and **Change plan** next to the current plan when
   you can change it; pick another organization in the plans window with **For**): every plan with its planned price (struck through, $0 during the beta), its trial, what it includes and
-  what it does not, and its limits. Everything on your Mac (tips, Meeting Sheet, recording) is in every plan.
+  what it does not, and its limits. Tips, the Meeting Sheet and recording are in every plan; where a project is kept
+  (14.1z3) is your choice, not a plan feature.
 - **Switch plan.** An owner or an admin of an organization switches it here. Before it applies, Pacenote says what the
   new plan adds and what it turns off. A smaller plan applies only when the organization fits it (seats with open
   invites, storage, organization projects, indexed files); otherwise it names what does not fit, and nothing is removed
@@ -4113,6 +4453,22 @@ teams, organization projects and invites are managed in the Pacenote console, no
   scores. A scoring that one of these switches stopped while it waited or ran sends no scores at all, even after the
   switch is back on: its call goes as not scored, with the switch as the reason. Each call is sent once (the file records it): the app looks for final quality files of the last 14 days at
   launch and every hour. Only Pacenote staff see these events.
+  Token numbers per call (PB-170, PB-126 decision 6): from the same final quality file, one `call_usage` per call, to
+  measure the cost of a call hour before any price is public. It carries the call's length and, for each role (the
+  preparation, live classify, live tips, the call picture, the repeated request a slow answer causes, and the
+  after-call jobs), the number of requests, input, output, cache read and cache write tokens and the model id (the one
+  the role used most). For the preparation, the number of requests is the number of runs (its last successful run plus
+  each refresh of it): a successful preparation writes its numbers to a small `<base>.prep-usage.json` (numbers and the
+  model only, no model name on the local route), and the call takes that file with the brief, whether the preparation
+  was chosen, picked up by title or finished during the call. A failed run and a preparation made outside the app
+  are not counted, and on every route but Claude Code the cache reads are part of the input. Wrap-up is every after-call job tagged with the call (notes,
+  Notion page, follow-up and their extra passes) that finished before the event went. Never a prompt, an answer, a
+  transcript or a name: the numbers are read from that file, the engine's log and the local spend ledger through a list
+  of numeric fields. It is not part of `call_ended`, because the after-call jobs run after it goes, and it waits until
+  30 minutes after the call's end so the notes jobs are counted; it is read away from the app's main thread and goes
+  with the next hourly send. Only Help improve Pacenote allows it (an organization's analytics setting does not), and
+  it is sent once: requests of a continued call or notes rewritten after that are not counted. Not counted: a typed
+  question's request, deep lookups, the call agent and the quality judge.
 
 ### 14.1z11 First run and readiness of a call (0.24.1, beta)
 
@@ -4143,6 +4499,14 @@ is relinked to the new folder (its installed libraries stay), the engine paths p
 Settings > Components is checked again: what is missing installs by itself, as with Repair. Pacenote also checks at
 launch, after Repair and after a "No module named" error that its Python has the engine's modules, and switches to the
 one it installed when that one works.
+
+**A finished install stays installed after a restart (PB-187).** Choosing a work folder after the parts were installed (or a
+move that did not run because the work folder has no `Tools` folder yet) used to leave Python and the packages in the old
+app folder while the app looked in the new one, so the next launch installed everything again. The move now runs
+whenever the work folder exists, and at launch Pacenote moves parts it finds in the old folder to the one it uses. When the
+app quits in the middle of an install, the next launch says so in the Setup window and Install continues with what is
+still missing; parts already in place are not downloaded again. `logs/setup.log` has one line per part saying what was
+looked at (the path, the version or the packages that differ) and why it counts as missing.
 
 **The engine of the app you started (PB-156).** Tips, preparation, meeting notes and project memory always run the
 engine of the app that is open now. When the settings point at an engine or a Python inside another copy of the app
@@ -4189,10 +4553,14 @@ was checked.
 
 | Missing | The call |
 |---|---|
-| Python, recorder core, environment, MLX Whisper, the Whisper model, tips engine modules | Does not start; the reason and Install with the loader in place |
+| Python, recorder core, environment, MLX Whisper, the Whisper model | Does not start; the reason and Install with the loader in place. A speech model folder without weights counts as missing |
+| Only the tips engine modules (for example the `jsonschema` package) | Recording and transcript only, with a Fix button that opens Settings > Components |
 | Any connected AI | Recording and transcript only, with Connect AI |
 | The chosen account's program or its sign-in | As above, with Connect or an API key |
 | bge-m3 or speaker identification | Starts; Pacenote offers to install it |
+
+If the tips engine stops during a call, a notice says that tips are off for this call and the recording continues;
+if the notes could not be written, a notice says so and the transcript stays.
 
 End call while the speech model is loading stops at once. A call with no transcript line says "Nothing was
 recorded" with why: the model was still loading, the recorder did not start, or no speech was heard.
@@ -4202,6 +4570,7 @@ every run of a log starts with a header (date and time zone, app, Python and pac
 the date, files are appended and rotated by size. Help > Export diagnostics saves a zip of logs/ and state/ with the
 versions and the components (not your prompt additions or their log); the home folder is written as ~ and anything
 that looks like a key is cut.
+Copy diagnostics is one click away in Settings > About and Settings > Components, next to Retry on every failed component, on the System check screen, in Help and in the menu bar panel; after a click it says what was copied and that it can be pasted into the bug report. It puts a short redacted text on the clipboard instead: app version, macOS, Mac model, the minimum macOS of the audio helpers, the permissions, what the Mac calendars (EventKit) report as an access status with the number of sources and calendars (never their names), and the last lines of logs/recorder.log and logs/app.log. It holds no keys, no transcript lines and no call or meeting titles: recorder.log lines are kept only when they are a run header, a helper failure or an exit, and the call id in a header is replaced.
 Since PB-99 app.log also notes a moment the app could not answer a click for more than about 350 ms (often from 250 ms), as
 `stall: main thread busy 412 ms (screen home)` (the screen's name only, never a call title).
 Since PB-145 stage 2 the notes after a call add one line saying which AI wrote them, as
@@ -4222,7 +4591,7 @@ and the tips window polling timer stops when no call is running. After End call 
 after-call screen (decisions, On me, the Notion link), the last transcript lines and the speaker names coming until the
 window is closed. Get ready reads the call's sheet, the series' earlier sheet and the remembered setup in the
 background before its window opens, so it opens a moment after the click and preparing again keeps the Verbatim and
-custom blocks. Sending a call to the Pacenote server checks Private and Don't sync again before every request, also right
+custom blocks. Sending a call to the Pacenote server checks Private and, for a project kept on this Mac only, Don't sync again before every request, also right
 before a request is repeated after the app renewed its server sign-in: when one of them changed while the call was being sent, the sending stops and the call goes again with the new choice (or not
 at all with Don't sync on). If the call's sync file is
 there but cannot be read (a cloud folder still syncing it), the call is not sent and the file is not changed; it goes
@@ -4380,6 +4749,25 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   (Connect with Notion, with a Sign in button when you are not signed in, then the local copy offer) and HubSpot (the
   key). Nothing there is required: **Skip** moves on while nothing is connected, and every row lives in Settings >
   Integrations later.
+- **Google Calendar for people who sign in with Google (PB-210, 0.32.0).** When you signed in to Pacenote with Google,
+  the step shows a card **Google Calendar (read only)** first. **Add calendar** opens Google for the same address and
+  asks for the calendar only: the list of your calendars and their events (`calendar.calendarlist.readonly`,
+  `calendar.events.readonly`), nothing for Docs, Drive or Meet, and nothing that can create, change or delete an
+  event. Signing in itself gives Pacenote no calendar access, so this is a second, separate consent. Home then lists
+  those meetings even when macOS calendar access is off. The token stays in this Mac's Keychain; the Pacenote server
+  never sees it. Pacenote is in beta and Google has not reviewed it, so Google first shows "Google hasn't verified
+  this app": click **Advanced**, then **Go to Pacenote (unsafe)** if Google offers it (or **Continue**), then allow Calendar. "Access blocked" means your address is
+  not on the beta list yet. If you untick the Calendar box on Google's screen the card says so and you can add it
+  again. While the app is in Google's Testing status, Google ends the access after 7 days: the account then shows
+  "Google access expired: sign in again" with a **Sign in again** button (Settings > Integrations > Google) that renews it.
+  Renewing asks Google only for what that account already allowed, so a calendar-only account stays read only.
+- **Pages as destinations, a fresh list (PB-218, PB-219, 0.32.0).** The database pickers (Settings > Integrations >
+  Notion: Meetings, Tasks, Risks, Decisions, and Tasks database under My tasks in On you) also list pages that are not databases: pick one and Pacenote makes the
+  table inside it (the same layout as Connect with Notion) and uses it. With no database shared, the list says that
+  Pacenote writes into a Notion table and offers your pages for it. After Connect with Notion a shared page is offered
+  too. The list reloads each time a picker or the Notion settings open, and has a Refresh button. Pacenote only sees
+  what Notion shared with it: a page that is not shared cannot appear by itself, and **Choose pages in Notion**
+  reopens the Notion connect page to add pages (your chosen databases stay).
 
 ### 14.1z15 Integration problems on Home, the Platform health badge (PB-13, beta)
 
@@ -4437,6 +4825,231 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   has additions, never the text. The additions themselves are in `state/prompt-additions.json`.
   Neither file goes into Help > Export diagnostics.
 
+### 14.1z17 Call analysis against a standard (beta)
+
+- **What it is.** After a call Pacenote reads its transcript against a standard for your kind of work and shows the
+  result on the call page, in the **Analysis** tab. There are six standards: Regular, Sales, Project and Product,
+  Customer success / Account management, Recruiting, Support. Each is a list of criteria with a weight of 1 to 3,
+  kept as data in `rules/call-analysis.yaml`. Sales takes the criteria of the call's method from `rules/sales.yaml`
+  and adds its own.
+- **What the tab shows.** The standard ("Standard: Support") and where it came from, then the percent of the
+  standard, or why there is none: too little of the call (under 3 minutes, or under 10 lines of your own speech), too
+  little evidence (under half of what applied left a trace in the call), or no criterion applied. One row per
+  criterion with its level (met, partly, not met), "Not observed" when it applied but nothing in the call shows it,
+  "Did not apply" only where the standard allows it (for example "Objections answered" when the client raised none).
+  A click on a row opens the quotes with their times (a time opens the transcript there) and "You could say", a
+  phrase to copy. Below are "What went well" and "Say differently next time", two lines each.
+- **How it is checked.** Every quote the AI gives is searched in your transcript; a quote that is not there is
+  dropped, and a criterion without a found quote cannot be met or partly met. The time comes from the transcript
+  line, not from the AI. The percent is computed by Pacenote from the levels and the weights, never taken from the
+  AI: "Not observed" counts 0 and stays in the count, "Did not apply" leaves it.
+- **Whose call it is.** The analysis is of the person who recorded the call, against the standard. The other side's
+  words are evidence, never judged. A hard flag (in Recruiting, a question that is unlawful or off-topic) shows only
+  to you as a note on that criterion: "Only you see this note. It is never scored or shared."
+- **When it runs.** After the call notes are written, never holding them up, on your own After the call AI and the
+  switching order you set in Settings > AI. The switch is Settings > AI > After the call > **Analyze each call after
+  it ends**: on by default when your organization has set a standard (a team type, an organization default other
+  than Regular, or the type of an organization project), off otherwise and in a personal space until you turn it on.
+  With a Pacenote server that does not send these settings yet, it is on for every member of an organization. With it
+  off, start one from the call's Analysis tab with **Analyse with...**. The first automatic run shows a note
+  once: it sends the transcript to your own AI, about one request per call. A long call is cut to about 24,000
+  characters (the start, the end and the lines around decisions and tasks). On API keys the job has a monthly cap of
+  its own (now $2); a rejected key or no credit ends the run at once with the AI's own words.
+- **Projects that keep call text on this Mac.** When a project's AI permission is off, no cloud AI is asked, also not
+  when automatic switching would fall to one. A model on this Mac is not used for analysis until it passes the
+  quality replay, so the tab says "This project keeps call text on this Mac. Analysis needs an AI that runs here, and
+  none is ready." With no AI connected it says "Connect an AI to analyze this call."
+- **Which standard.** The type of your team, the organization default and the type of an organization project are
+  set on Pacenote's server and come with your account. An organization project with a type decides first; else your
+  team's type (one team, or teams that share a type); else the organization default, when you are in no team or in
+  teams with different types (the tab then says why). A call in your personal space is analyzed against Regular for
+  now. Pacenote
+  keeps the last settings it received, so a Mac without a connection analyzes against the same standard. When the
+  server has sent none yet, a call is analyzed against Regular; pick another standard with **Analyse again with...**.
+- **Settings > Team (PB-15).** A team lead, admin, owner or C-level of a team organization gets a **Team** page in
+  Settings (the Settings search finds it by "team type", "standard", "lead" or "evidence"). With more than one such
+  organization, pick it on top. **Team type** sets the standard of each team you may set: a team lead the teams they
+  lead, an owner, admin or C-level every team; each team has the six standards and "Organization default", with a one
+  line "when to use" under it. An owner, admin or C-level also sets the **Organization default** and the **Lead's view
+  of call analysis**: a switch that is off ("Nothing", the default for every organization) and turns the view on at
+  Scores and criteria; once it is on, choose Scores and criteria or Scores, criteria and evidence. Choosing evidence opens a confirmation that says what team leads will see; **Share evidence** stays off until
+  you tick "I confirm our people have been told and we may use call content for coaching.", and Cancel keeps the level
+  as it was. Going down to scores or Nothing needs no confirmation. Turning the view on needs a plan with the Team tab;
+  without it only Nothing (and going down) can be chosen, and the page says so. A member who opens the page from the
+  search sees "Only team leads, admins, owners and C-level can change this." The page reads the settings from Pacenote's
+  server when it opens, the server checks every change again and records who made it, and this Mac follows the new
+  level at once. The same controls are in the console. Until the owner sets it up, Home shows the owner "Call analysis
+  is available. Set it up" with **Set up...** (opens this page) and **Not now** (hides it for that organization on this
+  Mac).
+- **Analyse again, runs, delete.** **Analyse again with...** lists the six standards: your teams' first, the call's
+  current one marked with where it came from, and every other one labelled "For me only". Each run is one more
+  request to your AI. With two runs or more, **Analyses of this call** switches between them (up to 5 are kept).
+  **Delete analysis** removes every run of the call after a confirmation (from this Mac, or from the call's files on
+  the Pacenote server for a project kept there); the call itself stays. A copy
+  shared with your team lead is then removed from Pacenote's server at the next sync.
+- **Who sees it.** A line under the analysis says who else sees it. "Only you see this analysis." while your
+  organization's lead view of call analysis is off (the default for every organization), in your personal space, for a
+  private call, a call of a project that does not sync to Pacenote's server, a call deleted from the server (here or on
+  another device), a "For me only" run and an older run than
+  the call's latest one with its standard. Then nothing of it is shared through Pacenote's server: the transcript goes only to
+  your own AI, as for the call notes, and the runs stay in the call's `.work/` folder
+  (`<call>.analysis.json`; for a project kept on the Pacenote server that folder goes with the call's files, encrypted,
+  and only you can open it, never your lead). When an owner, admin or C-level turns the lead view on, the line says "Your team lead sees
+  the score and the criteria, never quotes or explanations." If they also turn on evidence, Home and each call page
+  show a notice of it with **Got it**; once you click it, a call made after the switch says "Your team lead sees the
+  score, the criteria, the quotes, the explanations and the suggested phrases." Until you click it, and for projects
+  that keep call text on this Mac, your calls share scores only. A new switch to evidence shows the notice again.
+- **What reaches Pacenote's server (PB-15).** Nothing while the **Lead's view of call analysis** is "Nothing". At
+  "Scores and criteria" the sync of a call that is not private sends its latest run with the call's team standard:
+  the standard and where it came from, the run's time, the state, the percent, and for each criterion its level, the
+  times of its quotes and a code. At "Scores, criteria and evidence" a qualifying call (made after evidence was turned
+  on, the notice confirmed with **Got it**, a project that allows its call text to your AI) also sends each
+  criterion's explanation (at most 3 sentences and 400 characters), up to 2 quotes of at most 20 words each with their
+  times, and the suggested phrase (at most 25 words); any other call sends scores and criteria only, and your lead
+  sees "Scores only for this call". At no level does it send the transcript, the analysis's summary, "What went well",
+  "Say differently next time", a name or a hard flag. Quotes and explanations can hold what other people on the call
+  said. Your team lead (and C-level on Enterprise) sees it in the Team tab (section 14.1z5): the call row, the
+  colleague's Analysis tab and "Average score by person", never as a rank; each time they open the analysis of a call
+  it is a line in your **Who viewed my calls**. Making the call private or **Delete analysis** removes the server copy
+  at the next sync, and the server also removes it from a call made private. When the view goes to "Nothing" the
+  server stops showing it at once and removes the organization's copies within 24 hours; when it goes down from
+  evidence to scores, the text goes within 24 hours and the numbers stay. Turning evidence on again starts from that
+  day, so text of earlier calls never comes back. This needs a server with call analysis; an older server skips the
+  part and the rest of the call syncs as before. Whether call content may be used for coaching is the employer's
+  decision: the confirmation for evidence asks the person who turns it on to confirm that people were told. The
+  privacy policy (PRIVACY.md) says the same.
+- **Quality.** The analysis is checked against a human-written key on 12 synthetic calls before release:
+  docs/en/bench/call-analysis-replay.md.
+
+### 14.1z18 The Questions tab: threads (0.30.0, beta)
+
+- **Where.** The tips window has a **Questions** tab next to Transcript, On me and Brief, with a count of the questions
+  still being searched. Inside it, every question is its own thread, shown as a numbered chip (**1**, **2**, **3**) with
+  the question and its status in the tooltip: Preliminary, Searching, Found, Not found, Needs a detail, Search failed or
+  Spend limit. **+** after the chips opens a new question with an empty field; the tab always has a field, so a first
+  question can be typed right there. In a narrow window the tabs and the chips scroll sideways with the mouse wheel.
+- **Ask without waiting.** The field next to HELP NOW and the field in the compact card under the camera both start a
+  new thread and do not block: type the next question at once. The answer does not go into the tip feed any more. The
+  feed shows one thin line, "Answer in the Questions tab", and the tab carries a mark when a thread got an answer while
+  you were looking at another tab.
+- **Preliminary, then final.** A quick answer from the tips model appears first and is marked **preliminary**. The
+  search then replaces it. If the search disagrees with the quick answer, the thread says what changed (**Updated**, with what it
+  was and what it is now) instead of leaving two answers that contradict each other. If the search breaks off, the
+  thread says **Search failed**, not "not found", and marks the preliminary answer as unchecked: ask again in a moment.
+- **What an answer holds.** A short answer; what to say, in the language of the call; details without the four-line
+  limit of a tip; facts with dates and owners; and sources. A source is a file in your project folder, a Notion page or a
+  web address; one click opens it, and a quote shows why it was used. Only web addresses and files inside your project
+  folders open.
+- **Follow-ups.** The field inside a thread takes follow-ups such as "more detail", "and the price?" or "say it for
+  Mike". The thread remembers its earlier steps. A vague question gets the status "needs a detail" with two or three
+  options to pick from.
+- **Where it searches.** The whole project folder (including past calls and the local Notion copy), the folders you
+  added to the project and the web. Files named like secrets, private keys and certificates, hidden files and folders,
+  folders listed in `.livetipsignore` and another client's files are never read. Jira and Slack are not searched in this version.
+- **Which AI.** The search uses the way and the model you chose for preparation (Settings > AI > Preparation), not the
+  model of the tips. The quick preliminary answer stays on the tips model. With a ChatGPT account (Codex) the model is
+  fixed by Codex, and the thread says so.
+- **Cost.** There is no limit on the number of questions in a call. Only the spending limit from Settings applies; when
+  it is reached the thread shows **Spend limit** and the search stops. Threads have their own workers, so the automatic searches of the call are
+  not slowed down and do not use up the threads.
+- **Web search.** On by default; switch it off in Settings > AI > Questions during a call. With your own API key the
+  web query is cut to 120 characters. With Claude Code or Codex on your account the model searches the web inside its
+  session, which already holds the recent lines of the call, and the app does not limit those queries. The model is
+  told to use only a few keywords of the question, but the app does not check that. See PRIVACY.md.
+- **After the call.** Every thread goes into the notes of the call: the question, the final answer and the sources, in
+  the **Questions during the call** section of the call page, of Copy and Export and of the Notion page. A question
+  without an answer says why: not found in the sources, needs a detail (with the options), the search failed, the
+  spend limit stopped the search, or no answer before the call ended. The preliminary answer is never written there,
+  and a source the search may not read (a secret, a private key, a hidden or ignored folder, another client's file) is
+  never listed. **On me** is
+  unchanged: your promises still come from the summary of the meeting.
+
+### 14.1z19 Ask about Pacenote in Help and About (0.30.0, beta)
+
+- **Where.** Settings > Help and Settings > About have the field **Ask about Pacenote**: type how something works, for
+  example "how do I turn on follow-up emails?", or what to do to reach a result that needs several features. Follow-up
+  questions work in the same conversation; **Clear** empties it.
+- **Any language.** Write in any language. The answer comes in the language of your question, whatever the language
+  of the interface. This guide is written in English and is the source: Pacenote reads the English text and answers
+  from it in your language. **Read in the docs** opens the Ukrainian guide for an answer in Ukrainian and the English
+  guide for any other language.
+- **How it answers.** Two steps. First the AI looks at a short map of this guide and of the built-in help cards and
+  chooses the sections that bear on your question, also from different releases. Then it answers only from those
+  sections, in a shape that fits the question: a setting says what it is and where; a task is a list of steps, **Set up
+  once** and **Before each call**; a choice lists the options and recommends one; a problem lists likely causes and what
+  to check. A question that has nothing to do with Pacenote gets one line saying so.
+- **What you get.** A short answer in plain words. **Open: ...** buttons jump to the setting. A **partial** answer
+  says what the guide does cover and then lists **What I could not find**, so you see where the gap is.
+- **Without AI.** When no AI is connected, you get the matching built-in help card (in the language of the interface)
+  instead, never a raw piece of the docs. It says so under the answer. If no card fits, Pacenote says the answer is not
+  available right now and offers **Write to support**; it does not claim the guide has no answer.
+- **Which AI and what is sent.** The AI chosen for preparation answers. What is sent: your question (cut to 600
+  characters), the last two questions and answers of this conversation, the map of the public guide and the help cards,
+  and the sections and cards chosen for the answer. Nothing from your calls, projects, people, files or settings values.
+- **When the help has no answer.** Pacenote says so and offers **Write to support**: a draft email to the support
+  address with your question and the version of Pacenote already filled in. You send it from your own mail app; the app
+  sends nothing by itself.
+- **Help gaps.** When Help improve Pacenote is on (Settings > General > Privacy), a question the help could not answer,
+  or answered only in part (a partial answer: the guide gave some of it), sends the author only the id of the nearest help card (or
+  "none") and a short hash. The words of your question stay on your Mac, and the hash cannot be turned back into text.
+  With the setting off, nothing is sent. A question that was not answered because no AI was available, or because the
+  AI failed, records no gap at all: nothing read it, so nothing says the guide lacks it. Whatever the setting, the words
+  of a question the help could not answer, or answered in part, are kept in a small local file in Pacenote's data
+  folder on your Mac (`help/docs-gaps.jsonl`, each question cut to 400 characters, older ones dropped once the file
+  passes about 256 KB); it is never sent, and you can delete it.
+
+### 14.1z20 Delete a call everywhere (PB-6, beta)
+
+- **Where.** **Delete call…** in a call page's `...` menu and in the menu of a call on Home, in Past calls and in the
+  Volya lists, next to **Hide here**. Hide here stays the quick way to take a call out of Pacenote's lists only (no
+  file and no copy elsewhere is touched); **Delete from server…** stays for the server copy alone.
+- **The sheet.** It lists only the places where this call has a copy, each with its own tick: **Pacenote (lists,
+  search, project memory)**; **Files on this Mac** with their count and size, moved to the Trash (ticking it also
+  ticks Pacenote); the **Notion page** (moved to Notion's trash) or, when Pacenote wrote into a page of yours,
+  **Pacenote's section on the Notion page** (the page itself stays); the **HubSpot call activity**; the **Copy on the
+  Pacenote server**. Pacenote, the files and the server copy are ticked by default; Notion and HubSpot need your tick.
+  You may tick only Notion or only HubSpot and keep the call in Pacenote. A place that has a copy but cannot be reached
+  now (Notion or HubSpot not connected, HubSpot connected to another portal, signed out or signed in to a different
+  account) is shown greyed out with the reason and a link to the right Settings tab, never hidden, so you know a copy
+  remains.
+  The Notion page of a call written before this version cannot be confirmed as the call's own page: its row offers
+  Open in Notion, and you delete it there. Nothing is deleted until you press **Delete**; Cancel is the default.
+- **Made from this call.** Under the places the sheet lists, by name, what Pacenote created from the call: decision
+  and risk pages in Notion; tasks, notes, the Meeting and contacts in HubSpot (older entries by type and date; the first
+  10, then "and N more"). One box per system, **Also delete what this call made in Notion** and **Also delete what this
+  call made in HubSpot**, off by default; with the box off the sheet says "These stay in Notion." (or HubSpot). Contacts
+  may be linked to other calls and deals: delete them only if they were made by mistake. A HubSpot task, note or
+  contact changed in HubSpot since Pacenote wrote it is not deleted: its row fails with Open in HubSpot. Never deleted
+  here: HubSpot companies, leads, deal changes and the logged email, a Meeting you picked, Notion tasks made from your
+  commitments, and the recording and transcript in Google Drive.
+- **When the call is busy.** During a live call, while its meeting notes are made, or while its Notion page, a sync
+  or a HubSpot update of it is running, the sheet says "This call is still being written (...). Try again in a
+  minute." and deletes nothing.
+- **Result.** One row per place and per item: Deleted, Already gone, Failed with the reason, or Not run. Places in
+  Notion, HubSpot and on the server go first, the files on this Mac last, and one failure does not stop the rest.
+  **Retry** runs only what failed (also when the files are already in the Trash); **Stop retrying** gives up on the
+  rest; **Done** closes. A Notion page Pacenote can no longer open is Failed, not Already gone, because it may only
+  have lost access to it.
+- **Trash and Put Back.** The files stay in the Trash until you empty it. On a disk with no Trash the row fails and
+  nothing is erased instead. Putting the files back from the Trash does not bring the call back: it stays out of the
+  lists, search, project memory, sync and both integrations. Notion and HubSpot may keep what was deleted in their own
+  trash for a while.
+- **Not sent again.** Pacenote remembers on this Mac which places a call was deleted from and never writes it there
+  again by itself: no new Notion page, HubSpot activity, server copy or Drive upload, and no new decision or risk pages,
+  tasks or contacts when you deleted those. After the files are deleted, nothing of that call is sent anywhere by
+  itself. When you start such a write by hand, Pacenote first asks "This call was deleted from Notion on (date). Send
+  it again?"; only **Send again** lets that one place get the call again.
+- **Your data.** Deleting sends Notion, HubSpot and the Pacenote server only the ids of what is deleted, never the
+  transcript. The list of deleted calls (`deleted-calls.json`: the call's key, which holds its date and a short form
+  of its title, the places, the dates and the remote ids) is kept for good, so the call is never sent again. The list
+  of deletions to retry (`delete-journal.json`: the ids, the call's title and the names of the items made from it) is
+  cleared when nothing is left to retry. Both stay in the app's folder on this Mac and are never sent; logs name a
+  call by a short tag, never by its title. See [PRIVACY](../../PRIVACY.md).
+- **A project kept on the Pacenote server.** There the server holds the original of the call's files, so deleting it
+  there deletes the call for good (a read-only copy in the project folder, if the project has one, is removed with
+  it), and the sheet shows what exists and offers Export first. The call disappears from your account at once; its files are removed from the storage and its backups within 30 days. Your
+  own files in your project folders are not touched.
+
 ### 14.2 After the call: the meeting page in Notion
 
 After every call the app writes full call notes next to the transcript (`<call>.notes.md` in the
@@ -4465,7 +5078,7 @@ menu bar: **Send last call to Notion**.
 3. Found: it appends a **Pacenote** section to that page. Not found: it creates a new page with
    the project set in the page's project property (a relation from the project config, or the
    project's name as a select or text) and a real date mention in the title, like the skill.
-4. The transcript goes into a child page of the meeting page ("Transcript (Pacenote) · <call>"), one line per paragraph; the file stays in the project's `live/` folder.
+4. The transcript goes into a child page of the meeting page ("Transcript (Pacenote) · <call>"), one line per paragraph; the file itself is not moved (in the project's `live/` folder, or on the Pacenote server for a project kept there).
 
 What it needs:
 
@@ -4475,7 +5088,9 @@ What it needs:
 - the Meetings database chosen in **Settings > Integrations > Notion > Databases** (or, when none is
   chosen there, `meetings_db` from the project config, section 4, step 7).
 
-Only the transcript text goes to the AI (for the notes) and Notion; audio never leaves the Mac. A finished
+Only the transcript text goes to the AI (for the notes) and Notion; audio is never sent to an AI. For a project kept
+on this Mac only, the audio stays on this Mac (unless you upload a recording to your own Google Drive); for a project kept on the Pacenote server, a call recording (14.1s), if
+you made one, goes to the server encrypted. A finished
 write shows a notice with **Open in Notion** (section 14.1z13). If the skill already wrote a page for the same
 meeting, the app adds its section to that page instead of creating a second one.
 
@@ -4506,7 +5121,8 @@ from a trigger line only (tips, 📌 fact cards and answers, not answers to your
 those tips (a tip whose topic the engine counts as the same as an earlier tip's, `repeats_per_topic`); your ratings (the last per card: used, partly, not useful), pinned and
 hidden cards, the questions you typed (not Shorter, which is counted apart as `shorter`, and not the app's own "refresh context"), HELP NOW; questions to you (`asks`, open at the end, and not heard because the mic
 was muted). `call` holds the lines, the other side's lines, the muted seconds, the minutes, the call type and the
-preparation. The file stays on this Mac (call sync does not send it) and moves with the call. Its numbers go with
+preparation. The file stays with the call and moves with it: call sync does not send it for a project kept on this Mac only, and
+for a project kept on the Pacenote server it goes with the call's other working files in `.work/`, encrypted, owner only. Its numbers go with
 product analytics as `call_quality` (PB-93, above) only once the file is final, which needs the call's scoring
 decision from the judge step (CQ3); until then nothing from it is sent. To measure a saved or replayed call the same
 way:
@@ -4579,7 +5195,8 @@ address", `references/sweep.md`, `references/presentation.md`).
 9. **The last calls in the context.** `lt digest <project> --days 7` lists the questions asked to
    the PM with the answers, the PM's promises, what was typed in the window and the action items
    of the last calls; the app adds it to the call context and the skill's prep turns it into
-   facts.
+   facts. The engine runs it at the same time as the project search (`lt search`), from the
+   moment the call starts, so the context is ready after the slower of the two (PB-174).
 10. **Presentation tracker.** Now / Next follows keywords weighted by how rare they are across
    sections, prefers the current and the next section, moves back only on two matches, uses the
    planned time per slide, and follows a colleague's sections. `slides.json` may hold `qa` per
@@ -4605,14 +5222,35 @@ address", `references/sweep.md`, `references/presentation.md`).
    comes back once after that call; turning off the switch or Help improve Pacenote stops it at once. Everything,
    including the reason a call was skipped (`why`), goes into `<call>.quality.json` next to the call, and the scores
    are not shown in the app. Until the v1/v2 replay on recorded calls (spec 4.5) turns `judge.send_scores` on, every
-   run is written with `send` false (`send_held: not_validated`) and the scores stay on this Mac; after that only the
-   scores as numbers and codes go to Pacenote (PB-93, 14.1z10). A malformed answer counts as one error; an
+   run is written with `send` false (`send_held: not_validated`) and the scores are not sent to analytics; after that
+   only the scores as numbers and codes go to Pacenote's analytics (PB-93, 14.1z10). The file itself stays with the
+   call (section 11). A malformed answer counts as one error; an
    unexpected failure ends the run `failed`, never left `running`. Every call with a
    `<call>.quality.json` ends with a final state there, so its call quality event (PB-93) goes once: a project with the AI off is written as skipped
    (`no_route`, no request); a failure before the first request ends `failed`; and 2 minutes after launch the calls
    of the last 14 days that a quit app left waiting go back to the queue with their real end time
    (`quality_judge --leftover`), where those older than 24 h are skipped as `expired` and a run the quit cut off ends `partial` (with the
    scores so far) or `failed`, never sent.
+   **Every call of the owner's Mac (PB-257).** With the hidden defaults key `qualityEveryCall` on (no switch in the app;
+   turn it on with `defaults write io.github.example.livetips qualityEveryCall -bool YES`, the bundle id of
+   `app/variants/pacenote.json`),
+   the app passes `--owner` and the rules of `rules/quality.yaml > owner` apply: every call of 5 minutes or more is
+   judged, with or without a brief, from 40 transcript lines (few tips, few lines, one-sided and muted calls are still
+   skipped). A rehearsal (its
+   title starts or ends with "rehearsal") is never judged and never takes a cap slot, whatever call type the app sent.
+   A call over the day or week cap is not skipped: it waits (`queued_for: night`, no cap slot), the app reads the queue
+   again at 01:05 and the judge runs it between 01:00 and 06:00 local time, with $0.15 a call, $1.00 a night and $10.00
+   a month on key routes; a call that does not fit tonight's cap waits for the next night, one older than 72 h is
+   closed as `expired`. Every night run adds a row to `state/quality-night.jsonl` (state, requests, cost, estimate,
+   the cap) and one line to `logs/judge.log`, numbers only. After every call, `livetips_m0.quality --said` asks the
+   built-in bge-m3 server on 127.0.0.1 which of the engine's tips the PM said within 60 s (cosine of the tip's phrase or
+   gist with each line of the PM at or above `local.said.min_similarity`, a proposed 0.75 not measured yet) and writes
+   `local.said` and `local.used_any` (the engine's tips rated used or said, each tip once, never more than
+   `local.tip_cards`); a server that is down writes `said_status: unavailable`,
+   never a zero, and `local.used` stays the PM's own ratings. Each leftovers pass (at launch and at night) writes
+   `state/quality-weekly.json`: per call type over 7 days the calls, the judged calls, the useful average (weighted by
+   judged tips, the current rubric version only), the repeat share and the used share, plus a one-line text for the
+   owner's digest (`python -m livetips_m0.quality_weekly --state-dir <state> <live folders>` prints it).
 12. **The speech first.** When the prep has the PM's speech ("Your speech" in the brief), the app
    shows it as the first card the moment the engine starts, without a model call, as the skill does.
 13. **Questions to anyone (0.5.3).** A question asked to anyone on the call gets a tip when the
@@ -4631,7 +5269,11 @@ address", `references/sweep.md`, `references/presentation.md`).
 16. **No audio, said aloud.** Before each call the app checks that the recorder's audio helper
    starts and reinstalls it once if macOS blocks it (after an update a binary overwritten in place
    is killed at launch). If the helper still fails during a call, the window shows a red "not
-   recording" card within 30 s and the menu says so: end the call and start again.
+   recording" card within 30 s and the menu says so: end the call and start again. A helper that
+   does not answer within 4 s counts as failed too (macOS may hold a downloaded helper until you
+   approve it): the call does not start, and the message says to open System Settings > Privacy &
+   Security > Open Anyway.
+   Since 0.32.0 the message names the cause and what to do for it: a helper built for a newer macOS (update macOS or install the build for your macOS; Setup again cannot help), a signature macOS refused (reinstall a fresh copy), a permission, or an unknown cause, each with Copy diagnostics: a button right under the message on Home, in the call form, on the call's page, in the Meeting Sheet and in the menu bar notice (it is also in Settings > About). The first onboarding screen runs the same check (macOS 14.4 or newer, Apple Silicon, the minimum macOS of the bundled helper, read from the file without starting it) before any component installs.
 17. **Preparation by hand (0.5.4).** Start call shows "Preparation": the newest Cowork prep made
    for this call title (the file name or the title in the brief heading). "Use preparation" lists
    every prep of the project's live folder from the last 14 days, so a prep saved under another name
@@ -4664,7 +5306,10 @@ address", `references/sweep.md`, `references/presentation.md`).
    said. The window shows it as a status line ("👂 topic · who · yours / not yours"), an "On me" panel
    (open asks in red, your actions with dates), and the speech card with said points struck through;
    when you are asked for your update the speech opens on top ("Your turn"). A new open ask to you that
-   no tip covered gets one red tip.
+   no tip covered gets one red tip. That tip starts as soon as the picture's asks are written (PB-174), not after
+   the whole picture: on a sales call the rest of the picture takes several more seconds. A picture started early by a
+   question to the room or to you does not restart the ~10 s, so an ask said right after it is not held back; such a
+   question said within 3 s of the last picture gets its picture 3 s after it, also when nobody speaks after it.
 27. **Less noise.** Heard-question lines and unasked fact cards are no longer shown in the stream (facts
    stay in the field search); a prepared card shows once in 10 minutes and not on someone else's topic;
    "Fix it / You can add" tips during other people's talk are off by default (`proactive`); "Who is
@@ -4697,6 +5342,11 @@ address", `references/sweep.md`, `references/presentation.md`).
    workspace by itself; other folders that look like workspaces are listed with Add or Ignore). "Add"
    takes any project or workspace folder, also outside the work folder. A Control Tower config and a
    Notion mirror are optional extras: people, Notion pages, the current state.
+   **The default projects folder (PB-208).** The onboarding folder step makes the folder for you: an existing
+   `~/work` is used, otherwise `~/Pacenote Projects` in the home folder is created and set as the work folder. A folder
+   you already chose is never replaced; if the folder cannot be made, the step says why and "Choose" picks another. New
+   project does the same when no work folder is set. Prepare brief with no project does not stop quietly: the Get
+   ready sheet offers "New project", and the brief starts once it is made.
 35. **Welcome tour.** A new install opens a short onboarding (seven steps since 0.16.0, eight with the optional
    Connect your tools, 14.1z14): welcome, permissions (microphone, system audio), the work folder and its workspaces,
    your AI, what to install, your calls, connect your tools (optional, Skip), ready. The menu bar panel and Help > Welcome tour run it again.
@@ -4716,7 +5366,8 @@ address", `references/sweep.md`, `references/presentation.md`).
    Since 0.13.0 the app keeps a consent record in the call's files: **said** when macOS has spoken the message,
    **posted** when the message was copied for the meeting chat, **off** when both are off. The call page shows it
    under the title ("Consent: said at 10:02"); calls made before 0.13.0 show "not recorded". The record holds only
-   the mode and the time, never the text, and stays on your Mac. The live-tips skill keeps the same record: with
+   the mode and the time, never the text, is kept with the call's files and goes to the Pacenote server with the call
+   (for a project kept on this Mac only, when its Sync is on). The live-tips skill keeps the same record: with
    `consent.chat: true` in its `settings.yaml` (off by default) it shows the message in the chat at the start for you
    to paste and records it as posted; it never sends, says or posts the message itself.
 40. **Notion page date.** The date in the meeting page title is the "Date and time" set in Start call,
@@ -4730,7 +5381,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    and Project properties; "Create Meetings here" on a page creates the database. Any database works: the
    title, date and summary properties are found by type, missing ones are skipped. Since 0.8.7 all projects
    write to the one Meetings database chosen in Settings; a project config's `meetings_db` is used only when
-   none is chosen.
+   none is chosen. Since 0.32 a page can hold a new table too (see 14.1z14, Pages as destinations).
 43. **Active projects.** A tick next to each project (in the welcome tour and in Settings > Projects): only
    active projects are offered in Start call. ⋯ next to a workspace removes it from Live Tips; nothing on
    disk changes.
@@ -4789,7 +5440,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    language, even when that is English, and then marked. On a one-language call the language is forced with no
    detection, so a foreign phrase is written as that language heard it and carries no `translated_from` marker. Whisper's stop-phrases on silence ("Thank you for watching",
    "Дякую за перегляд!") are dropped when the line is short and its speech is near-silent (`silence_stop_phrases` in
-   `rules/asr_filters.yaml`, which also lists "Thank you", "Bye", "Дякую"); the same words in a normal voice ("Thanks", "Bye", "Так") are kept. A marked line that is still Russian or in a wrong script, or any line of a Latin-script language outside the set, is translated in the background: the line is written at once, then a local model (Ollama, when it runs and has the model) or, if none (or if its answer is still Russian or in a wrong script), the AI route you set in Settings > AI translates the text (text only, never audio; the usual route switch and cost display apply; it follows the tips route with the same chain and exclusions as live tips, so it never uses an AI that live tips do not, and runs only when the call may use the AI). The app grants this per launch (`LT_TRANSLATE_ROUTE=1` in the recorder's environment); without it the command is ignored and no key is passed to the recorder, so only the local model translates. The app writes the command for it (`translate_cmd`, `translate_dir`) into the app's own `config.json` and the route settings and key into the recorder's environment; a call request (`control/start.json`) cannot set them. The translation replaces the line at once in the tips window's transcript and for the tips engine (a row with `"event": "translated"` and the line's `seq` in `.timing.jsonl`, which also keeps the original and the `translated_from` marker), and in the saved transcript when the call ends. The live recorder never waits for it (a queue and a worker, a 15 s limit per request); with no route, a failed or slow request, the marked line stays as written, and the log names the route and the reason (never the text). A Latin-script language outside the set is always sent, also French speech that Whisper wrote in English: the model answers SAME when the line is already in the target language, and an answer that only repeats the text is not used. The local model is asked directly, never through a proxy. When the call ends and the saved transcript is replaced with the translated one, the tips window and the tips engine read the new file anew (by its identity, shorter or longer): no row is shown twice or skipped, and each row keeps its own id and speaker (the rows already read are matched by their place in the file, also when the engine joined mid-call). Belarusian or Bulgarian heard on a call is marked and translated as well, into the call's main language, Ukrainian or English, also when Whisper wrote it in Cyrillic on an English call (the model answers SAME when it was Ukrainian after all); Ukrainian heard as Russian stays unmarked. An answer that is still in another language of the same script (French instead of English), or only keeps part of the original ("Bonne soirée" for "Passez une bonne soirée"), is not used: the next route is asked, else the line stays marked.
+   `rules/asr_filters.yaml`: "Thank you", "Bye", "Дякую"); the same words in a normal voice ("Thanks", "Bye", "Так") are kept. Subtitle credits (`subtitle_credits`: "Дякую за перегляд", "Thanks for watching") ignore loudness, since room noise comes out as a confident "Дякую за перегляд!": a line of only them is dropped up to `silence_max_s` of speech, when longer if the decode is unsure or Whisper says no speech, and when it repeats within `silence_repeat_s` (60 s) on one channel; "Subtitles by ..." goes at any length, "Дякую за перегляд вашої презентації" stays. Drops are logged at debug level without text and counted at the call end. Closing phrases ("Дякую за увагу!", "До зустрічі", six languages) are a family (`silence_stop_families`): on a short quiet line they are also dropped when Whisper says no speech, or is unsure and speech is a small share of the line, and counted (`stop_phrases_dropped`); in a normal voice they stay. A marked line that is still Russian or in a wrong script, or any line of a Latin-script language outside the set, is translated in the background: the line is written at once, then a local model (Ollama, when it runs and has the model) or, if none (or if its answer is still Russian or in a wrong script), the AI route you set in Settings > AI translates the text (text only, never audio; the usual route switch and cost display apply; it follows the tips route with the same chain and exclusions as live tips, so it never uses an AI that live tips do not, and runs only when the call may use the AI). The app grants this per launch (`LT_TRANSLATE_ROUTE=1` in the recorder's environment); without it the command is ignored and no key is passed to the recorder, so only the local model translates. The app writes the command for it (`translate_cmd`, `translate_dir`) into the app's own `config.json` and the route settings and key into the recorder's environment; a call request (`control/start.json`) cannot set them. The translation replaces the line at once in the tips window's transcript and for the tips engine (a row with `"event": "translated"` and the line's `seq` in `.timing.jsonl`, which also keeps the original and the `translated_from` marker), and in the saved transcript when the call ends. The live recorder never waits for it (a queue and a worker, a 15 s limit per request); with no route, a failed or slow request, the marked line stays as written, and the log names the route and the reason (never the text). A Latin-script language outside the set is always sent, also French speech that Whisper wrote in English: the model answers SAME when the line is already in the target language, and an answer that only repeats the text is not used. The local model is asked directly, never through a proxy. When the call ends and the saved transcript is replaced with the translated one, the tips window and the tips engine read the new file anew (by its identity, shorter or longer): no row is shown twice or skipped, and each row keeps its own id and speaker (the rows already read are matched by their place in the file, also when the engine joined mid-call). Belarusian or Bulgarian heard on a call is marked and translated as well, into the call's main language, Ukrainian or English, also when Whisper wrote it in Cyrillic on an English call (the model answers SAME when it was Ukrainian after all); Ukrainian heard as Russian stays unmarked. An answer that is still in another language of the same script (French instead of English), or only keeps part of the original ("Bonne soirée" for "Passez une bonne soirée"), is not used: the next route is asked, else the line stays marked.
 53. **Planned at 0.5.8, built since.** Calendars (0.6.6, section 14.1c), the offer to start tips when a call
    app takes the microphone (0.8, section 14.1d) and call notes in the project folder after every call, also
    without Notion (0.8.5, section 14.2). Pacenote never starts recording by itself.
@@ -4852,7 +5503,8 @@ address", `references/sweep.md`, `references/presentation.md`).
    set Team or Client; it is saved with the voice.
 70. **Transcript in Notion as a page (0.6.3).** The meeting page gets a child page with the whole
    transcript (one line per paragraph, time and speaker in bold) instead of an attached .md file. The
-   transcript file itself stays in the project's `live/` folder.
+   transcript file itself is not moved (in the project's `live/` folder, or on the Pacenote server for a project kept
+   there).
 71. **New call from the tips window (0.6.3).** When a call ends, "Ended ✓" keeps its shape and a "New call"
    button closes the window and opens Start call.
 72. **Privacy policy and terms of use (0.6.4).** Settings > About > Your data gives the short version and links to
@@ -5013,6 +5665,24 @@ breaks one is not shown (the model answers). A card that could not be written to
 shown: HELP NOW goes to the model as before and the next press can show the card. A rating you gave the card is not
 carried over to the answer that takes its place.
 
+**HELP NOW holding line (PB-176).** Without a matching answer card the model needs 2-3 seconds, and a silence that long
+is easy to fill with filler. So HELP NOW first shows, at once, a short line to say while the answer comes, labeled
+"Say while waiting" in a dashed card with "Not the answer yet: the answer is coming" under it. The line fits the other
+side's open question: a question about a price or an amount gets "Good question, let me get you the exact figure.",
+about a date or how long "Good question, let me check the exact timing.", a why or how "Good question, give me a
+second to put it clearly.", any other question "Good question, let me check that.", and with no open question of the
+other side "One moment, let me check that.". It is in the call language (your Output language for the call, else the
+language the other side speaks), English or Ukrainian; another language gets no line. It is picked by rules
+(`rules/diet.yaml > help_now_hold`, where the lines and the question patterns live and `enabled: false` turns it off),
+with no model call, never says a number, a yes or a no, and goes through the brief check as every phrase. The answer
+takes its place in the same card, with no "updated" mark (the line was no answer). When the answer card shows at once,
+or the app's API limit is reached (no answer would follow), there is no holding line. When the last HELP NOW answer of
+the call came in under a second (`skip_under_s`, 1.0), the next press shows no line either, since the answer will be
+there first; the first press of a call always shows it. On an interview call as observer or coach, and in Sales Coach
+mode, there is no line: someone else answers the other side. If the request fails and no
+answer comes, the line is taken away. The line is not a tip: it is not counted as shown, is never taken away by the
+topic check, and the HELP NOW timings (`latency_audit`) still measure the answer.
+
 A second rule drops a late tip when the talk has already moved on from its topic. It is off by default, and turned
 on with `enabled: true` in `rules/diet.yaml > moved_on`: a tip that would be shown late
 (more than `late_after_s` after its line, 20 s and never less than `stale_after_s`: so only a red answer or a
@@ -5048,7 +5718,14 @@ answer written for the window, as p50 and p95, per route (card, model), with the
 model's answer that replaces a card is reported apart (update, without the presses where the model kept the card)
 and is not counted as a second press. The time
 from the click to the engine reading it (the engine checks for new presses every 0.15 s) and the window's paint are
-not in it.
+not in it. Per call it also reports the start (`first_tip`, PB-174): from the first speech to the engine ready, to the
+first line written and read, and to the first card, with the 30 s target; the engine's start (waiting for the
+transcript file, building the call context, building the engine) comes from the `engine_ready` row of the call's
+timing log. That row also says whether the project search and the recent-calls digest came back (`context_search`,
+`context_digest`): a run that timed out or failed leaves its part out of the context. Add `--tips <tips.jsonl> ...`
+to count cards from the tips files as the app does. The synthetic bench `spikes/m0/tests/bench_first_tip_pb174.py`
+prints the same numbers for the engine as on main and with PB-174 (run it from `spikes/m0` with
+`python -m pytest tests/bench_first_tip_pb174.py -q -rP`).
 
 ### Agenda continuity and diagnostic audits
 
@@ -5071,4 +5748,4 @@ first gist and final write are engine events, not proof of a screen paint.
 
 During a call, a narrow vertical strip stays above other windows. On top is the Pacenote mark: its dot is green while Pacenote transcribes, orange when the transcription is paused and red while the call is recorded; hover it to see the call's name. Below are Home, Tips, pause/resume transcription, microphone off/on, Record and End call. Record is one button with a menu: record the sound and screen or the sound only; while recording, pause or resume, record another window or screen, stop only the recording (the call goes on) or end the call and save. The running time is shown only in the tips window, not in the strip or the menu bar. Drag the strip by the small grip bar at its top to move it to any place on any display; its position is remembered and buttons never start a drag. Disable it in Settings > General > Show floating call controls, or right-click the mark. During a call the menu bar shows only the icon: the P stays as it is and only its small dot turns red. macOS controls menu bar order; hold Command and drag the icon to the right to keep it within reach.
 
-Before you start listening, the tips window has a Record this call card: Off, Sound, or Sound and screen. For the screen it shows exactly what will be recorded (a small picture, the app, the window and its size); Change opens What to record. The recording then starts together with Start listening. In What to record, pick a window or a screen on the left; the right side shows a live picture of it with its size, and Show on screen draws a blue frame with the name around the real window for a moment, so two similar windows (two Chrome tabs) are easy to tell apart. The frame is never recorded.
+Before you start listening, the tips window has a Record this call card: Off, Sound, or Sound and screen. For the screen it shows exactly what will be recorded (a small picture, the app, the window and its size); Change opens the system window picker (point at the window and click; with a whole screen as the source, with VoiceOver, or with Option held, the What to record list opens instead). The recording then starts together with Start listening. In What to record, pick a window or a screen on the left; the right side shows a live picture of it with its size, and Show on screen draws a blue frame with the name around the real window for a moment, so two similar windows (two Chrome tabs) are easy to tell apart. The frame is never recorded.

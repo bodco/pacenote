@@ -32,12 +32,31 @@ final class ProjectWizardModel: ObservableObject {
     @Published var membersNote = ""
     @Published var busy = false
     @Published var error = ""
+    /// PB-122 app-T4 (SX3, 1A.2): where the new project is kept. Only with the flag `sx3`. The default is the one the
+    /// first-start screen confirmed on this Mac (M1 before that, the app-T1 rule); the organization policy is not fed yet
+    /// (server tasks), so every mode is offered. `sx3` and `storagePolicy` are given by the appshots only.
+    @Published var storageMode: StorageMode = .local
+    let sx3: Bool
+    let storagePolicy: OrgStoragePolicy
 
-    init(settings: SettingsModel, orgID: String = "") {
+    init(settings: SettingsModel, orgID: String = "", sx3: Bool? = nil, storagePolicy: OrgStoragePolicy = OrgStoragePolicy()) {
         self.settings = settings
+        self.sx3 = sx3 ?? SX3Flag.on(settings.config)
+        self.storagePolicy = storagePolicy
+        storageMode = StorageWizardDefault.mode(accountDefault: StorageFirstRunWindow.savedDefault, policy: storagePolicy)
         self.orgID = orgID                    // 0.17.0 (5.3): from the organization setup, already there
         parent = ProjectWizardCore.parent(workRoot: settings.config.workRoot, workspaces: settings.registry.workspaces.map(\.root))
         language = settings.config.uiLanguage.isEmpty ? "en" : settings.config.uiLanguage
+    }
+
+    /// PB-208: no work folder yet: make the default one before the wizard opens (not in init: that runs inside a view update).
+    static func ensureDefaultFolder(_ settings: SettingsModel) {
+        guard settings.config.workRoot.isEmpty, !ShotDemo.active else { return }
+        let fm = FileManager.default
+        let o = DefaultProjectsFolder.resolve(current: "", home: NSHomeDirectory(), exists: { fm.fileExists(atPath: $0) },
+                                              create: { try fm.createDirectory(atPath: $0, withIntermediateDirectories: true) })
+        if !o.workRoot.isEmpty { settings.config.workRoot = o.workRoot }
+        else if let e = o.error { AppLog.app("wizard: default projects folder not created: \(e)") }
     }
 
     var acct: PacenoteAccount { PacenoteAccount.shared }
@@ -134,6 +153,7 @@ final class ProjectWizardModel: ObservableObject {
         p.about = String(about.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
         p.client = client.trimmingCharacters(in: .whitespacesAndNewlines)
         p.goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        if sx3 && folderMode == .new { p.storageMode = storageMode }   // PB-122 app-T4: only a folder the wizard made (empty); an existing one needs the migration (1A.3, app-T7)
         p.defaultLanguage = language; p.clientLanguage = clientLanguage
         p.glossary = ProjectWizardCore.glossary(glossary)
         p.links = ProjectWizardCore.links(linksText)
@@ -161,6 +181,9 @@ struct ProjectWizardView: View {
     init(settings: SettingsModel, orgID: String = "", done: @escaping (String?) -> Void) {
         _m = StateObject(wrappedValue: ProjectWizardModel(settings: settings, orgID: orgID)); self.done = done
     }
+
+    /// PB-122 app-T4: the appshots give a model with the flag on and a step set.
+    init(model: ProjectWizardModel, done: @escaping (String?) -> Void) { _m = StateObject(wrappedValue: model); self.done = done }
 
     var body: some View {
         Group {
@@ -198,7 +221,7 @@ struct ProjectWizardView: View {
                 }
             }
         }
-        .padding(20).frame(width: 520, height: 470)
+        .padding(20).frame(width: 520, height: m.sx3 ? 640 : 470)
         .task { for o in m.teamOrgs where o.orgProjects { await acct.loadOrgProjects(o.id) } }
     }
         .trackScreen("project_wizard", sub: "\(m.step)")
@@ -266,6 +289,11 @@ struct ProjectWizardView: View {
             }
         }
         caption(L("wiz.folder.sub"))
+        if m.sx3 && m.folderMode == .new {
+            Text(L("storage.title")).font(PN.sys(13, .semibold)).padding(.top, 6)
+            StorageModePicker(offered: StorageWizardDefault.offered(policy: m.storagePolicy), suggested: nil, selection: $m.storageMode,
+                              showOrgNoLocalNote: !m.storagePolicy.allowLocalOnly)
+        }
     }
 
     @ViewBuilder var cardStep: some View {
@@ -361,12 +389,18 @@ enum SampleProjectMaker {
 /// 0.17.0 (5.2, 5.1): a project's card on its page in Settings > Projects. The sample project says what it is here.
 struct ProjectCardSection: View {
     @ObservedObject var model: SettingsModel
-    let index: Int
+    let slug: String
     @State private var glossary = ""
     @State private var links = ""
 
     var body: some View {
-        let p = model.registry.projects[index]
+        // PB-196: found by slug; when the project is removed while this body is still alive, nothing is drawn
+        if let p = model.registry.project(slug: slug) { card(p) }
+    }
+
+    private func field(_ k: WritableKeyPath<Project, String>) -> Binding<String> { model.projectBinding(slug, k, "") }
+
+    private func card(_ p: Project) -> some View {
         Section {
             if p.sample {
                 HStack(alignment: .top, spacing: 8) {
@@ -375,10 +409,10 @@ struct ProjectCardSection: View {
                     Text(L("proj.sample.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            TextField(L("proj.card.name"), text: $model.registry.projects[index].name)
-            TextField(L("wiz.card.about"), text: $model.registry.projects[index].about, axis: .vertical).lineLimit(1...5)
-            TextField(L("wiz.card.client"), text: $model.registry.projects[index].client)
-            TextField(L("wiz.card.goal"), text: $model.registry.projects[index].goal)
+            TextField(L("proj.card.name"), text: field(\.name))
+            TextField(L("wiz.card.about"), text: field(\.about), axis: .vertical).lineLimit(1...5)
+            TextField(L("wiz.card.client"), text: field(\.client))
+            TextField(L("wiz.card.goal"), text: field(\.goal))
             TextField(L("wiz.card.glossary"), text: $glossary, prompt: Text(L("wiz.card.glossaryPrompt")))
             TextField(L("proj.card.links"), text: $links, prompt: Text(L("proj.card.linksPrompt")), axis: .vertical).lineLimit(1...5)
             if !p.people.isEmpty {
@@ -389,7 +423,7 @@ struct ProjectCardSection: View {
             }
         } header: { Text(L("proj.card.head")).settingsAnchor("pr.card") }
         .onAppear { glossary = p.glossary.joined(separator: ", "); links = p.links.joined(separator: "\n") }
-        .onChange(of: glossary) { model.registry.projects[index].glossary = ProjectWizardCore.glossary(glossary) }
-        .onChange(of: links) { model.registry.projects[index].links = ProjectWizardCore.links(links) }
+        .onChange(of: glossary) { _ = model.registry.update(slug: slug) { $0.glossary = ProjectWizardCore.glossary(glossary) } }
+        .onChange(of: links) { _ = model.registry.update(slug: slug) { $0.links = ProjectWizardCore.links(links) } }
     }
 }

@@ -51,6 +51,7 @@ enum MainThreadCallGraph {
         "FileManager.default.", "contentsOf:", "contentsOfFile:", "contentsOfDirectory", "contents(atPath",
         ".write(to:", "write(toFile:", "FileHandle(", "createFile(atPath", "attributesOfItem", "fopen(",
         " stat(path", // review round 10: FileStamp.probe, the stamp every cached load takes first
+        "trashItem(", // PB-6 T5: moving a call's files to the Trash waits on the disk like a write
     ]
     /// Round 11 (owner 03.12, "3.3-3.8 s every few seconds while the index ran"): calls that make the calling thread wait
     /// for other work (another queue, a process, a lock held elsewhere, a local server). On the main thread each one is a
@@ -535,8 +536,10 @@ enum MainThreadCallGraph {
 
     /// `cut`: functions whose file access is not counted for the roots (PB-164 r8: the start's later steps, each checked
     /// on its own); the walk stops there.
+    /// `aliases` (PB-183): receiver names that stand for a shared object (`register` for `Register.shared`), so a call on
+    /// them resolves to that type; empty for the PB-164 rules.
     static func hits(sources src: [(String, String)], cut: Set<String> = [], roots named: Set<String>? = nil,
-                     primitives prims: [String] = primitives) -> [Hit] {
+                     primitives prims: [String] = primitives, aliases: [String: String] = [:]) -> [Hit] {
         let decls = index(sources: src)
         var byOwnerName: [String: [Int]] = [:]
         var byName: [String: [Int]] = [:]
@@ -546,7 +549,15 @@ enum MainThreadCallGraph {
         }
         /// (targets, all): `all` means the call reaches the file system only when every target does (unknown receiver).
         /// Overloads: the ones whose first argument label matches the call (all of them when none does).
-        func resolve(_ c: Call, from d: Decl) -> ([Int], Bool) {
+        func aliased(_ c: Call) -> Call {
+            guard !aliases.isEmpty else { return c }
+            var parts = c.receiver.split(separator: ".").map(String.init)
+            if parts.first == "self", parts.count > 1 { parts.removeFirst() }
+            guard let first = parts.first, let t = aliases[first] else { return c }
+            return Call(receiver: ([t] + parts.dropFirst()).joined(separator: "."), name: c.name, label: c.label, property: c.property)
+        }
+        func resolve(_ c0: Call, from d: Decl) -> ([Int], Bool) {
+            let c = aliased(c0)
             if c.property { return (resolveProperty(c, from: d), false) }
             let (all0, all) = resolveName(c, from: d)
             // review round 10: a call `f(` goes to a function; a computed property of the same name only when no function
@@ -702,7 +713,7 @@ func mainThreadCallGraphPB164() {
     }
     // 3. What is left (actions behind a click, AC 1 not closed yet): recorded by name. A new one, or more roots, fails;
     //    the list only shrinks.
-    for s in reached.subtracting(MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6)).sorted() {
+    for s in reached.subtracting(MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6).union(MainThreadIOBaseline.launchPB206)).sorted() {
         let via = hits.filter { $0.sinks.contains(s) }.map(\.root).prefix(3).joined(separator: "; ")
         expect(false, "PB-164 call graph: new main-thread file access \(s) (\(via))")
     }
@@ -754,7 +765,7 @@ func mainThreadCallGraphPB164() {
     }
     expect(hits.count <= MainThreadIOBaseline.maxRoots,
            "PB-164 call graph: \(hits.count) main-thread roots reach the file system, at most \(MainThreadIOBaseline.maxRoots)")
-    let stale = MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6).subtracting(reached)
+    let stale = MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6).union(MainThreadIOBaseline.launchPB206).subtracting(reached)
     expect(stale.isEmpty, "PB-164 call graph: fixed, take off the remaining list: \(stale.sorted().joined(separator: ", "))")
 
     mainThreadCallGraphFixturesPB164()

@@ -15,6 +15,7 @@ public struct SecretStore {
         case seriesSalt = "series_salt"             // 0.20.0 (B9): the salt of the series key sent with a call (TeamCalls)
         case notionOAuth = "notion_oauth"           // INT S2: the Notion OAuth pair and workspace (NotionOAuthRecord JSON)
         case signInLock = "signin_lock"             // PB-12: "1" asks Touch ID or the Mac password before the saved session is used; never sent
+        case sx3DedupKey = "sx3_dedup_key"          // PB-122 (SX3): the person's dedup key (32 bytes, base64) for hmac_plain; to the worker over stdin only
     }
 
     public let service: String
@@ -36,7 +37,12 @@ public struct SecretStore {
     private static var combinedExists: [String: Bool] = [:]
     private static var combinedUnread = Set<String>()    // 0.8.8: exists, but its value could not be read (Deny)
     private static let lock = NSLock()
-    private func ck(_ key: Key) -> String { service + "|" + key.rawValue }
+    // PB-189: the item in use is the active account's (KeyScope). Caches are kept per service AND item, so a switch of
+    // account never shows the other account's values.
+    private var item: String { Self.currentItem }
+    private var scope: String { service + "#" + item }
+    private func ck(_ key: Key) -> String { scope + "|" + key.rawValue }
+    private var isLegacy: Bool { item == KeyScope.legacyItem }
     private static var demo: Bool { ProcessInfo.processInfo.environment["LT_SUPPORT_DIR"] != nil }
 
     // MARK: pure helpers (CoreChecks)
@@ -66,6 +72,87 @@ public struct SecretStore {
     public static func plan(combinedExists: Bool, oldPresent: [String]) -> Plan {
         if combinedExists { return .useCombined }
         return oldPresent.isEmpty ? .nothing : .migrate(oldPresent.sorted())
+    }
+
+    // MARK: PB-189: one item per Pacenote account
+
+    private static var state: KeyScope.State?
+    private static let stateLock = NSLock()     // its own lock: scopeState is read while `lock` is held (ck, scope)
+    private static let stateKey = "pacenote.keyScope"
+
+    /// The scope state (UserDefaults: account ids only, never a secret).
+    public static var scopeState: KeyScope.State {
+        stateLock.lock(); defer { stateLock.unlock() }
+        if let s = state { return s }
+        let loaded = UserDefaults.standard.data(forKey: stateKey).flatMap { try? JSONDecoder().decode(KeyScope.State.self, from: $0) } ?? KeyScope.State()
+        state = loaded
+        return loaded
+    }
+    private static func save(_ s: KeyScope.State) {
+        stateLock.lock(); state = s; stateLock.unlock()
+        if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: stateKey) }
+    }
+    static var currentItem: String { KeyScope.activeItem(scopeState) }
+
+    /// Key names held by the item of an account (attributes only, no Keychain prompt).
+    public func keyNames(of account: String) -> Set<String> {
+        if Self.demo { return [] }
+        let s = Self.scopeState
+        let a = attributes(KeyScope.item(for: account, s))
+        return a.exists ? Self.names(from: a.generic) : []
+    }
+
+    /// An account signs in: picks the item, and says whose keys were found when the new account has none.
+    /// Call before the session is saved. The caller asks the person and then calls `useKeys(from:to:)` for "Use them".
+    public func signIn(account: String) -> String? {
+        if Self.demo { return nil }
+        let before = Self.scopeState
+        let holders = KeyScope.candidates(before).filter { !keyNames(of: $0).intersection(KeyScope.copyable).isEmpty }
+        let d = KeyScope.signIn(account: account, state: before, holders: holders)
+        Self.save(d.state)
+        return d.foreign
+    }
+
+    /// "Use them": the service keys of another account's item are copied to the item in use (the other item stays).
+    @discardableResult
+    public func useKeys(from account: String) -> Bool {
+        if Self.demo { return false }
+        let s = Self.scopeState
+        let src = KeyScope.item(for: account, s)
+        guard src != item, let d = readData(src), let all = Self.unpack(d) else { return false }
+        var values = KeyScope.copy(all)
+        guard readyToWrite() else { return false }
+        for (k, v) in currentValues() where values[k] == nil { values[k] = v }
+        guard writeCombined(values) else { return false }
+        Self.lock.lock()
+        for k in Key.allCases { Self.cache[ck(k)] = values[k.rawValue]; Self.present[ck(k)] = values[k.rawValue] != nil }
+        Self.lock.unlock()
+        return true
+    }
+
+    /// Full reset: removes every Pacenote item of this service (the old item, each account's item, the old per-key
+    /// items) and forgets the scope. Returns the key NAMES that were there (never values), for the message.
+    public func removeEverything() -> [String] {
+        if Self.demo { return [] }
+        let s = Self.scopeState
+        var names = Set<String>()
+        for it in KeyScope.allItems(s) {
+            let a = attributes(it)
+            if a.exists { names.formUnion(Self.names(from: a.generic)) }
+            _ = SecItemDelete(query(it) as CFDictionary)
+        }
+        for k in Key.allCases {
+            if attributes(k.rawValue).exists { names.insert(k.rawValue); _ = SecItemDelete(query(k.rawValue) as CFDictionary) }
+        }
+        Self.lock.lock()
+        Self.cache = Self.cache.filter { !$0.key.hasPrefix(service + "#") }
+        Self.present = Self.present.filter { !$0.key.hasPrefix(service + "#") }
+        Self.combinedLoaded = Self.combinedLoaded.filter { !$0.hasPrefix(service + "#") }
+        Self.combinedExists = Self.combinedExists.filter { !$0.key.hasPrefix(service + "#") }
+        Self.combinedUnread = Self.combinedUnread.filter { !$0.hasPrefix(service + "#") }
+        Self.lock.unlock()
+        Self.save(KeyScope.State())
+        return KeyScope.resetNames(names)
     }
 
     // MARK: Keychain
@@ -110,19 +197,19 @@ public struct SecretStore {
     @discardableResult
     private func loadCombined() -> Bool {
         Self.lock.lock()
-        if Self.combinedLoaded.contains(service) { let e = Self.combinedExists[service] ?? false; Self.lock.unlock(); return e }
+        if Self.combinedLoaded.contains(scope) { let e = Self.combinedExists[scope] ?? false; Self.lock.unlock(); return e }
         Self.lock.unlock()
-        let exists = attributes(Self.combinedAccount).exists
-        let parsed = exists ? readData(Self.combinedAccount).flatMap(Self.unpack) : nil
+        let exists = attributes(item).exists
+        let parsed = exists ? readData(item).flatMap(Self.unpack) : nil
         let values = parsed ?? [:]
         Self.lock.lock()
-        if exists && parsed == nil { Self.combinedUnread.insert(service) } else { Self.combinedUnread.remove(service) }
+        if exists && parsed == nil { Self.combinedUnread.insert(scope) } else { Self.combinedUnread.remove(scope) }
         for k in Key.allCases where exists {
             let v = values[k.rawValue]
             Self.cache[ck(k)] = v
             Self.present[ck(k)] = v != nil
         }
-        Self.combinedLoaded.insert(service); Self.combinedExists[service] = exists
+        Self.combinedLoaded.insert(scope); Self.combinedExists[scope] = exists
         Self.lock.unlock()
         return exists
     }
@@ -136,8 +223,8 @@ public struct SecretStore {
     }
 
     private func writeCombined(_ values: [String: String]) -> Bool {
-        let ok = writeData(Self.combinedAccount, Self.pack(values), generic: Self.namesAttribute(values))
-        if ok { Self.lock.lock(); Self.combinedLoaded.insert(service); Self.combinedExists[service] = true; Self.lock.unlock() }
+        let ok = writeData(item, Self.pack(values), generic: Self.namesAttribute(values))
+        if ok { Self.lock.lock(); Self.combinedLoaded.insert(scope); Self.combinedExists[scope] = true; Self.lock.unlock() }
         return ok
     }
 
@@ -147,8 +234,8 @@ public struct SecretStore {
         DispatchQueue.global(qos: .userInitiated).async {
             let s = SecretStore(service: service)
             if !demo {
-                let exists = s.attributes(combinedAccount).exists
-                let old = Key.allCases.filter { s.attributes($0.rawValue).exists }.map { $0.rawValue }
+                let exists = s.attributes(s.item).exists
+                let old = s.isLegacy ? Key.allCases.filter { s.attributes($0.rawValue).exists }.map { $0.rawValue } : []     // PB-189: old per-key items belong to the old item only
                 switch plan(combinedExists: exists, oldPresent: old) {
                 case .useCombined:
                     s.loadCombined()
@@ -160,7 +247,7 @@ public struct SecretStore {
                     lock.unlock()
                     if !values.isEmpty { _ = s.writeCombined(values) }
                 case .nothing:
-                    lock.lock(); combinedLoaded.insert(service); combinedExists[service] = false
+                    lock.lock(); combinedLoaded.insert(s.scope); combinedExists[s.scope] = false
                     for k in Key.allCases { present[s.ck(k)] = false }
                     lock.unlock()
                 }
@@ -179,8 +266,8 @@ public struct SecretStore {
             Self.lock.lock(); let v = Self.cache[ck(key)]; Self.lock.unlock()
             return v
         }
-        // fallback while the combined item is missing: the old per-key item
-        guard let d = readData(key.rawValue), let v = String(data: d, encoding: .utf8) else { return nil }
+        // fallback while the combined item is missing: the old per-key item (PB-189: only for the old item)
+        guard isLegacy, let d = readData(key.rawValue), let v = String(data: d, encoding: .utf8) else { return nil }
         Self.lock.lock(); Self.cache[ck(key)] = v; Self.present[ck(key)] = true; Self.lock.unlock()
         return v
     }
@@ -191,8 +278,8 @@ public struct SecretStore {
         if Self.demo { return false }
         Self.lock.lock(); let known = Self.present[ck(key)]; Self.lock.unlock()
         if let known { return known }      // 0.8.7.1: the Keychain blocks every call while a prompt is open
-        let c = attributes(Self.combinedAccount)
-        let ok = c.exists ? Self.names(from: c.generic).contains(key.rawValue) : attributes(key.rawValue).exists
+        let c = attributes(item)
+        let ok = c.exists ? Self.names(from: c.generic).contains(key.rawValue) : (isLegacy && attributes(key.rawValue).exists)
         Self.lock.lock(); Self.present[ck(key)] = ok; Self.lock.unlock()
         return ok
     }
@@ -201,22 +288,22 @@ public struct SecretStore {
     /// write never drops the other keys. false when it still cannot be read.
     private func readyToWrite() -> Bool {
         loadCombined()
-        Self.lock.lock(); let unread = Self.combinedUnread.contains(service); Self.lock.unlock()
+        Self.lock.lock(); let unread = Self.combinedUnread.contains(scope); Self.lock.unlock()
         guard unread else { return true }
-        Self.lock.lock(); Self.combinedLoaded.remove(service); Self.lock.unlock()
+        Self.lock.lock(); Self.combinedLoaded.remove(scope); Self.lock.unlock()
         loadCombined()
         Self.lock.lock(); defer { Self.lock.unlock() }
-        return !Self.combinedUnread.contains(service)
+        return !Self.combinedUnread.contains(scope)
     }
 
-    private var combinedThere: Bool { Self.lock.lock(); defer { Self.lock.unlock() }; return Self.combinedExists[service] ?? false }
+    private var combinedThere: Bool { Self.lock.lock(); defer { Self.lock.unlock() }; return Self.combinedExists[scope] ?? false }
 
     @discardableResult
     public func set(_ key: Key, _ value: String) -> Bool {
         if Self.demo { return false }
         guard readyToWrite() else { return false }
         var values = currentValues()
-        if !combinedThere {      // not migrated yet: keep the other old keys in the new item
+        if !combinedThere && isLegacy {      // not migrated yet: keep the other old keys in the new item
             for k in Key.allCases where values[k.rawValue] == nil && k != key { if let v = get(k) { values[k.rawValue] = v } }
         }
         values[key.rawValue] = value

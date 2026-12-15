@@ -12,6 +12,8 @@ Exit codes: 0 ok, 1 invalid sheet or failed action, 2 unknown or not yet impleme
   python -m livetips_m0.sheet build      --request <req.json>   progress lines, then {"done": true, "sheet": path, ...}
   python -m livetips_m0.sheet refresh    --request <req.json>   the same against <base>.sheet.json, with diff
   python -m livetips_m0.sheet derive     --sheet <x.sheet.json> the live files (brief.md, cards, facts, slides, agenda)
+  python -m livetips_m0.sheet sameday    --request <req.json>   PB-249: the hour before the call, the same day's calls
+                                                                laid into the cached sheet ({"done": false, "skipped"} else)
 Exit codes of build / refresh: 4 the sources do not fit one pass (choose passes or compress), 5 the model failed.
 PB-116 (a Drive download, owner 26.11):
   python -m livetips_m0.sheet extract --src <download> --out <live/google/google-file-<id16>.md>
@@ -30,7 +32,7 @@ from . import readiness as R
 from . import schema as S
 
 LATER = {"export": 5}
-PIPELINE = ("sources", "candidates", "size", "build", "refresh", "derive")
+PIPELINE = ("sources", "candidates", "size", "build", "refresh", "derive", "sameday")
 COMMANDS = ("validate", "readiness", "presets", "new") + PIPELINE + tuple(LATER) + ("webplan", "webfetch", "extract")
 
 
@@ -166,6 +168,15 @@ def cmd_refresh(a, req, rules):
     return _build(a, req, True)
 
 
+def cmd_sameday(a, req, rules):
+    """PB-249: the hour before a call, the sheet catches up with the same day's calls (sheet/sameday.py)."""
+    from . import sameday as SD
+    res = SD.run(req)
+    code = res.pop("code", 0) if res.get("error") else 0
+    sys.stdout.write(json.dumps(res, ensure_ascii=False) + "\n")
+    return code
+
+
 def cmd_derive(a, req, rules):
     from . import derive as D
     path = a.sheet or req.get("sheet")
@@ -231,7 +242,7 @@ def main(argv=None):
     try:
         return {"validate": cmd_validate, "readiness": cmd_readiness, "presets": cmd_presets, "new": cmd_new,
                 "sources": cmd_sources, "candidates": cmd_candidates, "size": cmd_size, "build": cmd_build,
-                "refresh": cmd_refresh, "derive": cmd_derive}[a.command](a, req, rules)
+                "refresh": cmd_refresh, "derive": cmd_derive, "sameday": cmd_sameday}[a.command](a, req, rules)
     except (OSError, ValueError) as e:
         return _out({"error": str(e)}, 3)
 

@@ -3,12 +3,14 @@ import Foundation
 /// PB-9 fix round 7 (owner session 04.12): the small rules of the onboarding and service screens that can be checked
 /// without drawing them.
 public enum ServiceLayoutRules {
-    /// The heading of the required parts on the install step and in What to install: "Required · already installing"
-    /// only while the install runs, or while nothing failed and a required part is still installing, waiting or being
-    /// checked. Once every part is installed, or one failed (the later ones then wait with nothing running), the plain
-    /// "Required · can't be removed" (the Settings > Components heading).
+    /// The heading of the required parts on the install step and in What to install. While anything is still ahead
+    /// (the install runs, a part is installing, waiting or being checked, or one failed and Retry will fetch it) the
+    /// PB-207 heading with the download size and the usual minutes (`cl.req.head2`). Once every part is installed, the
+    /// plain "Required · can't be removed" (the Settings > Components heading): no size or time left to promise.
+    /// Merge with main (15.12): `cl.req.head2` replaced "Required · already installing", so no heading claims an
+    /// install that is not running.
     public static func requiredHeadKey(busy: Bool, anyFailed: Bool, anyPending: Bool) -> String {
-        busy || (!anyFailed && anyPending) ? "cl.req.head" : "cmp.required"
+        busy || anyFailed || anyPending ? "cl.req.head2" : "cmp.required"
     }
 
     /// The folder the shot modes show on the onboarding's folder step: a neutral example, never the folder of the

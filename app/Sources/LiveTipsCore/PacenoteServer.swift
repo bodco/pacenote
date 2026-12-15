@@ -92,6 +92,8 @@ public enum PacenoteServer {
         public var visibleTo: [String] = []     // who sees my calls here: team_lead and/or c_level
         /// 0.18.0 (B3, server 0.9.0): changes when the organization's rights change; compared with the entitlements cache.
         public var entitlementsETag = ""
+        /// PB-15 A5: the call analysis block (preset resolution of spec 7.4); nil from a server without it.
+        public var analysis: CallAnalysisTeamType.Block?
         public init(id: String, name: String, kind: String, role: String, plan: String, requireTranscriptInDrive: Bool = false) {
             self.id = id; self.name = name; self.kind = kind; self.role = role; self.plan = plan
             self.requireTranscriptInDrive = requireTranscriptInDrive
@@ -308,6 +310,7 @@ public enum PacenoteServer {
             // heads_departments is deprecated (always []) and not read (D37)
             let vis = ((g["visible_to"] as? [String]) ?? []).filter { ["team_lead", "c_level"].contains($0) }
             org.visibleTo = vis.isEmpty && (g["visible_to_manager"] as? Bool) == true ? ["team_lead"] : vis
+            org.analysis = CallAnalysisTeamType.block(g["analysis"])
             return org
         }
         var me = Me(email: email, name: (u["name"] as? String) ?? "", orgs: orgs, userID: (u["id"] as? String) ?? "",
@@ -471,7 +474,18 @@ public enum PacenoteServer {
     public static func problem(_ data: Data, status: Int) -> String {
         let o = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:]
         let s = (o["detail"] as? String) ?? (o["title"] as? String) ?? ""
+        if s.isEmpty && updateRequired(status: status) { return updateRequiredText }
         return s.isEmpty ? "HTTP \(status)" : String(s.prefix(160))
+    }
+
+    /// PB-122 (SX3, spec 8.4): after the switch the server refuses a client older than the switch release with 426.
+    /// The app shows "Update Pacenote", never "HTTP 426", and the sync stops (no retry loop).
+    public static let updateRequiredText = "Update Pacenote"
+    public static func updateRequired(status: Int) -> Bool { status == 426 }
+    /// A problem body that carries the interface text for a 426, so every caller of `problem` shows it in the user's language.
+    public static func updateRequiredBody(text: String) -> Data {
+        let o: [String: Any] = ["status": 426, "title": text, "detail": text]
+        return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
     }
 
     /// 0.12.1 (B8): a 402 names the plan quota it hit ("storage_mb") and its limit; nil for any other answer.
@@ -520,6 +534,18 @@ public enum PacenoteServer {
     public static func isPlan(_ data: Data, status: Int) -> Bool { planProblem(data, status: status)?.type == "plan" }
     /// After any plan or quota answer the app asks for its entitlements again (contract 2).
     public static func refreshesEntitlements(_ data: Data, status: Int) -> Bool { planProblem(data, status: status) != nil }
+
+    // MARK: PB-122 (SX3) app-T2: the token for the engine worker
+
+    /// Where the SX3 worker gets the server's access token: the app sets it to its account's token source
+    /// (PacenoteAccount.accessToken, which refreshes it); nil until then. The token goes to the worker over stdin only.
+    public static var accessTokenProvider: (() async throws -> String)?
+
+    /// A current access token for the SX3 worker; nil when signed out, unset, or not a Pacenote access token.
+    public static func workerAccessToken() async -> String? {
+        guard let p = accessTokenProvider, let t = try? await p(), t.hasPrefix("pna_"), t.count > 4 else { return nil }
+        return t
+    }
 
     /// What the app does after a failed refresh: 401 means the session ended on the server (signed out elsewhere,
     /// revoked, deleted): forget it here. Anything else (no network, 5xx, 429) keeps it and tries again later.

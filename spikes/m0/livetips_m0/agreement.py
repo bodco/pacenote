@@ -324,12 +324,13 @@ def project_items(register_dir) -> List[dict]:
     that cannot be read is skipped. Writes nothing."""
     from . import call_layout
     from . import commitments as register
+    from . import rehearsal_memory as RM
     d = Path(register_dir)
     live = d.parent if call_layout.is_call_folder(d) else d
     files = [live]
     try:
         files += sorted(p for p in live.iterdir() if p.is_dir() and CALL_FOLDER_RX.match(p.name)
-                        and call_layout.is_call_folder(p))
+                        and call_layout.is_call_folder(p) and not RM.is_rehearsal(p / "x"))   # PB-247
     except OSError:
         pass
     if d not in files:
@@ -342,6 +343,8 @@ def project_items(register_dir) -> List[dict]:
         except Exception:  # noqa: BLE001  (one bad file never empties the index)
             continue
         for it in items:
+            if register.from_rehearsal(it):     # PB-247: an older project register may still hold a rehearsal's items
+                continue
             ids = [str(x) for x in (it.get("ids") or []) + [it.get("id")] if x]
             had = next((seen[x] for x in ids if x in seen), None)
             if had is None:

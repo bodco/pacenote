@@ -18,6 +18,8 @@ final class OnboardingModel: ObservableObject {
         didSet {
             UserDefaults.standard.set(step.rawValue, forKey: Self.stepKey)
             if step != oldValue { AppLog.app("onboarding: step \(step)") }
+            // PB-206: only the permissions and calls steps ask for Screen Recording; leaving them ends the wait for a prompt
+            if !ScreenGrantRelaunch.keepsArmed(stepRaw: step.rawValue, permissions: Step.permissions.rawValue, calls: Step.calls.rawValue) { ScreenGrantFlow.disarm() }
         }
     }
     // PB-2: the shot modes draw the permissions as granted, the same on every Mac and every run.
@@ -26,6 +28,7 @@ final class OnboardingModel: ObservableObject {
     @Published var sysAudio: Bool? = ShotDemo.active ? true : SystemAudioPermission.granted()
     /// 0.9.5: Screen Recording, for call recordings with the screen (optional; asked here so a recording never asks mid-call)
     @Published var screen = ShotDemo.active ? true : ScreenPermission.granted()
+    @Published var folderError = ""      // PB-208: why the default projects folder could not be made
     @Published var apiKey = ""
     @Published var notionToken = ""
     @Published var keyNote = ""
@@ -51,6 +54,7 @@ final class OnboardingModel: ObservableObject {
         micState = AVCaptureDevice.authorizationStatus(for: .audio)
         sysAudio = SystemAudioPermission.granted()
         screen = ScreenPermission.granted()
+        if screen { ScreenGrantFlow.disarm() }      // PB-206: granted while the app is alive, nothing to relaunch
     }
 
     /// Asks macOS now (the same prompt as on the first call); when it was refused, opens System Settings.
@@ -65,10 +69,17 @@ final class OnboardingModel: ObservableObject {
         }
     }
 
+    /// PB-208: an empty work folder becomes ~/work (when it exists) or a new "~/Pacenote Projects". Runs when the step
+    /// is shown (also when onboarding reopens on it, where onChange(of: step) never fires) and again on Continue.
     func defaultWorkFolder() {
-        guard settings.config.workRoot.isEmpty else { return }
-        let w = (NSHomeDirectory() as NSString).appendingPathComponent("work")
-        if FileManager.default.fileExists(atPath: w) { settings.config.workRoot = "~/work" }
+        guard !ShotDemo.active else { return }
+        let fm = FileManager.default
+        let o = DefaultProjectsFolder.resolve(current: settings.config.workRoot, home: NSHomeDirectory(),
+                                              exists: { fm.fileExists(atPath: $0) },
+                                              create: { try fm.createDirectory(atPath: $0, withIntermediateDirectories: true) })
+        if !o.workRoot.isEmpty, o.workRoot != settings.config.workRoot { settings.config.workRoot = o.workRoot }
+        folderError = o.error ?? ""
+        if let e = o.error { AppLog.app("onboarding: default projects folder not created: \(e)") }
     }
 
     func chooseWorkFolder() {
@@ -104,7 +115,6 @@ final class OnboardingModel: ObservableObject {
 struct OnboardingView: View {
     @ObservedObject var m: OnboardingModel
     @State private var tree: [String] = []      // 0.8.7 (L3): the tree made by "Create the structure for me"
-    @State private var keyOpen = false
     @State private var provider = "claude"       // 0.9.0 (owner): Claude or ChatGPT, as in Settings > AI
     @StateObject private var installChoice = ChecklistChoice()      // PB-9 fix round 7: the list and its footer action
     @ObservedObject var settings: SettingsModel
@@ -282,6 +292,7 @@ struct OnboardingView: View {
                     beat("checklist", "after")
                 }
                 Text(L("onb.welcome.audio")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                SystemCheckView()      // PB-205: macOS, Apple Silicon and the helper probe before anything installs
                 // 2026-10-29 (owner): while the beta is not notarized, say why macOS asked for "Open Anyway" and that an
                 // update may ask again. Shown only when this copy is not notarized.
                 if sig.kind == .developer || sig.kind == .unsigned {
@@ -299,42 +310,7 @@ struct OnboardingView: View {
             }
             .onAppear { sig.check() }
         case .permissions:
-            VStack(spacing: 10) {
-                permissionRow("mic", L("onboarding.permissions.mic"), ok: m.micState == .authorized,
-                              button: m.micState == .denied ? L("common.openSettings") : L("onboarding.permissions.micButton")) {
-                    if m.micState == .denied {
-                        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(u) }
-                    } else { m.askMic() }
-                }
-                permissionRow("speaker.wave.2", L("onboarding.permissions.system"), ok: m.sysAudio == true,
-                              button: m.sysAudio == false ? L("common.openSettings") : L("onboarding.permissions.systemButton"),
-                              note: m.sysAudio == false ? L("onboarding.permissions.systemNote") : "") {
-                    m.askSystemAudio()
-                }
-                // 0.8.7 (L3.1): where macOS keeps the switch, and why it says "screen" when Pacenote takes only sound
-                if m.sysAudio != true {
-                    VStack(alignment: .leading, spacing: 6) {
-                        SystemAudioSettingsPicture()
-                        Text(L("onboarding.permissions.screenNote")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, 12)
-                }
-                // 0.9.5 (owner): in the same set, so a call recording never stops to ask
-                permissionRow("record.circle", L("onboarding.permissions.screen"), ok: m.screen,
-                              button: L("onboarding.permissions.screenButton"), note: L("onboarding.permissions.screenOptional")) {
-                    if !ScreenPermission.request() { ScreenPermission.openSettings() }
-                    m.refreshPermissions()
-                }
-                permissionRow("calendar", L("onboarding.permissions.calendars"), ok: cal.access == .granted,
-                              button: cal.access == .denied ? L("common.openSettings") : L("onboarding.permissions.calendarsButton"),
-                              note: L("onboarding.permissions.calendarsNote")) {
-                    cal.connect()
-                }
-                // PB-115 (SX1): said once here; in a team, the Home line then leads to the list of calendars
-                Text(L("onboarding.teamcal")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
-            }
+            PermissionsStep(m: m)      // PB-207: live status per permission and the exact Settings pane
         case .folder:
             VStack(alignment: .leading, spacing: 10) {
                 ServiceCard(section: false) {
@@ -347,6 +323,13 @@ struct OnboardingView: View {
                         Button(settings.config.workRoot.isEmpty ? L("onboarding.folder.choose") : L("onboarding.folder.change")) { m.chooseWorkFolder() }
                             .buttonStyle(.pnSecondary)
                     }
+                }
+                // PB-208: one sentence on what this folder is; and the reason when it could not be made
+                Text(L("onboarding.folder.why")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !m.folderError.isEmpty {
+                    Text(L("onboarding.folder.error", ["e": m.folderError])).font(PN.Font.caption).foregroundStyle(PN.C.pending)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 let cands = settings.folderCandidates
                 if !cands.isEmpty {
@@ -382,7 +365,7 @@ struct OnboardingView: View {
                     Text(L("onb.tree.hint")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 }
             }
-            .onAppear { if !settings.config.workRoot.isEmpty { m.applyFolders() } }
+            .onAppear { m.defaultWorkFolder(); if !settings.config.workRoot.isEmpty { m.applyFolders() } }
             .onChange(of: settings.config.workRoot) { m.applyFolders() }
         case .ai:
             VStack(spacing: 10) {
@@ -431,7 +414,10 @@ struct OnboardingView: View {
             // from the app (no Terminal). With an API key nothing is installed: the app talks to the API itself.
             AccountConnectRow(kind: "claude")
             // 0.8.7 (L3): 1) the account (above), 2) an API key behind a disclosure, 3) continue without Claude, said honestly
-            DisclosureGroup(L("onb.claude.haveKey"), isExpanded: $keyOpen) {
+            // PB-209: the key field is always visible (it was folded away and testers did not find it), one sentence says what to choose
+            VStack(alignment: .leading, spacing: 6) {
+            Text(L("onb.claude.haveKey")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text2)
+            Text(L("onb.claude.keyChoose")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             HStack {
                 SecureField("", text: $m.apiKey, prompt: Text(settings.isSet(.claudeAPIKey) ? L("onboarding.claude.saved") : "sk-ant-…"))
                     .serviceField()      // PB-9 (R6): the field frame of the service windows
@@ -440,6 +426,7 @@ struct OnboardingView: View {
             keyState(settings.keyState[.claudeAPIKey], fallback: m.keyNote)
             Link(L("onboarding.claude.getKey"), destination: URL(string: "https://console.anthropic.com/settings/keys")!).font(PN.Font.caption)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             } else {
             // 0.24.1 (F3): what is connected becomes the default of every job; no "Use ChatGPT for everything" buttons.
             AccountConnectRow(kind: "codex")
@@ -488,10 +475,10 @@ struct OnboardingView: View {
 
     func primary() {
         switch m.step {
-        case .folder: m.applyFolders(); SampleProjectMaker.makeOnce(settings); m.next()   // 0.17.0 (5.1)
+        case .folder: m.defaultWorkFolder(); m.applyFolders(); SampleProjectMaker.makeOnce(settings); m.next()   // 0.17.0 (5.1)
         case .tools: OnboardingToolsStep.anyConnected ? m.next() : m.skip()               // INT S3: optional
         case .done:
-            finish()
+            finish(storageScreen: false)
             UsageLog.log("practice_call", ["from": "onboarding"])
             (NSApp.delegate as? AppDelegate)?.showDemo()     // the tips window on a sample call, nothing recorded or saved
         default: m.next()
@@ -499,12 +486,15 @@ struct OnboardingView: View {
     }
 
     /// Done: the onboarding never comes back by itself, and What's new for this version is not shown to a new person.
-    func finish() {
+    func finish(storageScreen: Bool = true) {
+        let wasOnboarded = StorageFirstRunWindow.onboarded      // PB-122 app-T4: read before "done" is set
         UserDefaults.standard.set(true, forKey: "onboardingDone")
         AppLog.app("onboarding: done")
         if !settings.config.workRoot.isEmpty { SampleProjectMaker.makeOnce(settings) }    // 0.17.0 (5.1)
         WhatsNewStore.markSeen()
         close()
+        // PB-122 app-T4 (flag sx3 only): the storage first-start screen, M2 preselected for a new account; not over a practice call
+        StorageFirstRunWindow.afterOnboarding(onboardedBefore: wasOnboarded, show: storageScreen)
     }
 
     func projectToggle(_ slug: String) -> some View {
@@ -636,13 +626,18 @@ struct OnboardingCallsStep: View {
                     PNSegmented(selection: record, options: [("off", L("onb.calls.rec.off")), ("sound", L("onb.calls.rec.sound")), ("screen", L("onb.calls.rec.screen"))])
                 }
                 if record.wrappedValue == "screen" && !screenOK {
-                    HStack {
-                        Text(L("onb.calls.rec.needsScreen")).font(PN.Font.caption).foregroundStyle(PN.C.onMe)
-                        Spacer()
-                        Button(L("onboarding.permissions.screenButton")) {
-                            if !ScreenPermission.request() { ScreenPermission.openSettings() }
-                            screenOK = ScreenPermission.granted()
-                        }.buttonStyle(.pnTertiary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(L("onb.calls.rec.needsScreen")).font(PN.Font.caption).foregroundStyle(PN.C.onMe)
+                            Spacer()
+                            Button(L("onboarding.permissions.screenButton")) {
+                                ScreenGrantFlow.request()      // PB-206: the relaunch safety net; the warning is the caption below
+                                screenOK = ScreenPermission.granted()
+                            }.buttonStyle(.pnTertiary)
+                        }
+                        // PB-206 design r1: the same caption as on the permissions step, before the person presses the button
+                        Text(L("onboarding.permissions.screenRelaunch", ["app": L("app.name")])).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.bottom, 8)
                 }
@@ -702,7 +697,7 @@ final class OnboardingWindow {
         let d = UserDefaults.standard
         let saved = d.object(forKey: OnboardingModel.stepKey) as? Int
         model.step = resume && !d.bool(forKey: "onboardingDone")
-            ? OnboardingModel.Step(rawValue: OnboardingResume.step(saved: saved, count: OnboardingModel.Step.allCases.count)) ?? .welcome
+            ? OnboardingModel.Step(rawValue: ScreenGrantFlow.resumeStep(saved: saved, count: OnboardingModel.Step.allCases.count)) ?? .welcome
             : .welcome
         WhatsNewStore.markSeen()     // 0.16.0 (D3): the onboarding covers this version; What's new does not follow it
         window?.title = L("onboarding.window.title")

@@ -40,6 +40,9 @@ struct VolyaCtx {
     var surface: Color { c(t.surface) }
     var surface2: Color { c(t.surface2) }
     var frame: Color { c(t.frame) }
+    /// The resting edge of a white control (chip, secondary button): none where the theme lifts controls with a shadow
+    /// (Light: owner, 2026-12-08, no ring around a button), the frame where it has none (Dark).
+    var rest: Color { t.chipShadow == nil ? frame : .clear }
     var rule: Color { inPanel ? t.panelRule.color : c(t.rule) }
     var accent: Color { c(t.accent) }
     var onAccent: Color { c(t.onAccent) }
@@ -91,8 +94,12 @@ private extension View {
         }
     }
 
-    func vShadow(_ s: PNShadow?) -> some View {
-        shadow(color: s?.color.color ?? .clear, radius: (s?.blur ?? 0) / 2, x: 0, y: s?.y ?? 0)
+    /// The shadow of a white or turquoise control: the design's drop (0 12 5) lifted by two thirds, so it sits under the control
+    /// and never rings it (owner, 2026-12-07: the 12 pt drop read as detached; 2026-12-08: the tight 1 pt shadow read as a ring). It is drawn only where the theme has a chip shadow (Volya Light), in the token's colour, or in `tint`
+    /// for an accent control, so a turquoise button and a white one carry the same shadow.
+    func vShadow(_ s: PNShadow?, tint: Color? = nil) -> some View {
+        let base = tint.map { $0.opacity(VM.shadowTintOpacity) } ?? s.map { Color(pnHex: $0.color.rgb).opacity(VM.shadowOpacity) }
+        return shadow(color: s == nil ? .clear : (base ?? .clear), radius: VM.shadowRadius, x: 0, y: VM.shadowY)
     }
 }
 
@@ -304,7 +311,7 @@ struct VChip: View {
             .frame(height: h)
             .background(shape.fill(look.fill))
             .overlay(shape.strokeBorder(hovering && look.hoverable ? v.link : look.border, lineWidth: v.t.border))
-            .vShadow(look.shadow ? v.t.chipShadow : nil)
+            .vShadow(look.shadow ? v.t.chipShadow : nil, tint: kind == .selected ? v.accent : nil)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(kind == .selected ? .isSelected : [])
         }
@@ -312,15 +319,15 @@ struct VChip: View {
         private var style: (fill: Color, border: Color, text: Color, dot: Color?, shadow: Bool, hoverable: Bool) {
             func c(_ x: UInt32) -> Color { Color(pnHex: x) }
             switch kind {
-            case .plain: return (v.surface, v.frame, v.ink, nil, true, true)
-            case .selected: return (v.accent, v.accent, v.onAccent, nil, false, false)
+            case .plain: return (v.surface, v.rest, v.ink, nil, true, true)
+            case .selected: return (v.accent, v.accent, v.onAccent, nil, true, false)
             case .state(let s):
                 switch s {
-                case .ready: return (v.surface, v.frame, c(v.t.readyText), c(v.t.ready), true, true)
+                case .ready: return (v.surface, v.rest, c(v.t.readyText), c(v.t.ready), true, true)
                 case .needs: return (v.surface, c(v.t.notready), c(v.t.notreadyText), c(v.t.notready), true, false)
-                case .rec: return (v.surface, v.frame, c(v.t.recText), c(v.t.rec), true, true)
-                case .off: return (v.surface, v.frame, v.ink2, v.edge, true, true)
-                case .info: return (v.surface, v.frame, v.ink, v.link, true, true)
+                case .rec: return (v.surface, v.rest, c(v.t.recText), c(v.t.rec), true, true)
+                case .off: return (v.surface, v.rest, v.ink2, v.edge, true, true)
+                case .info: return (v.surface, v.rest, v.ink, v.link, true, true)
                 case .error: return (v.surface, v.danger, v.ink, v.danger, true, false)
                 }
             }
@@ -430,10 +437,11 @@ private struct VButtonStyle: ButtonStyle {
                         .frame(height: height)
                         .background(shape.fill(v.accent))
                         .overlay(shape.fill(v.onAccent.opacity(pressed ? VM.pressed : (hovering ? VM.hover : 0))))
+                        .vShadow(kind == .primary && !v.inPanel ? t.chipShadow : nil, tint: v.accent)
                         .vFocusRing(t.radiusButton)
                 case .secondary, .panelSecondary:
                     let panel = kind == .panelSecondary
-                    let border = hovering ? (panel ? v.accent : v.link) : (panel ? t.glassBorder.color : v.frame)
+                    let border = hovering ? (panel ? v.accent : v.link) : (panel ? t.glassBorder.color : v.rest)
                     label.font(font).foregroundStyle(panel ? Color(pnHex: t.panelInk) : v.ink)
                         .frame(minWidth: symbolOnly ? height : nil)
                         .padding(.horizontal, symbolOnly ? 0 : VM.buttonPadH)

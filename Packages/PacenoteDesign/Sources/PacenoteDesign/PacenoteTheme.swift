@@ -90,8 +90,7 @@ public enum PN {
     public static func r(_ v: CGFloat, volya: CGFloat) -> CGFloat { isVolya ? volya : r(v) }
     /// Shadows are Classic's depth; the other two styles have lines only (multiply a shadow's opacity by this).
     public static var depth: Double { classicLook ? 1 : 0 }
-    public enum Space  { public static let x1: CGFloat = 4; public static let x2: CGFloat = 8; public static let x3: CGFloat = 12
-                  public static let x4: CGFloat = 16; public static let x5: CGFloat = 20; public static let x6: CGFloat = 24 }
+    // PN.Space (x1...x6) is generated from design/themes/_shared.js into PNTheme+Tokens.swift.
 
     /// Redesign review (18.11): a literal size and weight that follows the style. Classic: exactly the system font it
     /// replaced. Roadbook and Broadsheet: the style's text face (mono for monospaced), the display face for big bold titles.

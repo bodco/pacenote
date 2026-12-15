@@ -64,9 +64,9 @@ final class UpdateService: NSObject, ObservableObject, SPUUpdaterDelegate, SPUSt
         return !((i["SUPublicEDKey"] as? String) ?? "").isEmpty && !((i["SUFeedURL"] as? String) ?? "").isEmpty
     }
 
-    static var callIsLive: Bool {
-        let st = EngineStatus.load(path: CallEngine.shared.statusPath)
-        return CallEngine.shared.isRunning || ["recording", "standby", "loading_model"].contains(st.state)
+    static var callIsLive: Bool {      // Settings > About / Updates ask this every 3 s: memory only (PB-264)
+        // PB-264: the polled state (memory), not status.json: the Settings timers ask this every 3 s on the main thread
+        CallLiveState.isLive(engineRunning: CallEngine.shared.isRunning, statusState: CallLiveState.polledStatusState)
     }
 
     /// At launch (AppDelegate), never in the shot modes.
@@ -150,6 +150,8 @@ final class UpdateService: NSObject, ObservableObject, SPUUpdaterDelegate, SPUSt
     func later() { dismissedVersion = newVersion }
 
     private func callEnded() {
+        // PB-262: callEnded comes when a call's transcript is complete, which can be during the next call
+        if Self.callIsLive { return }
         if let go = postponedRelaunch { postponedRelaunch = nil; go(); return }
         if installAfterCall { installAfterCall = false; install(); return }
         maybePrompt()       // 0.23.0: a version found during the call opens its window now

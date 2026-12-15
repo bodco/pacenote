@@ -1,0 +1,1734 @@
+{
+ "about": "PB-162 T12 (docs/specs/PB-162-ai-routes-v1.md 6.1, 9, 11.2): the routes object of GET /v1/ai/routes built from RouteState, ai-accounts.json and the spend book. Read by spikes/m0/tests/test_apps_routes_pb162.py and CoreChecks appsRoutesPB162; compare parsed objects, never bytes. `now` is epoch seconds; times out are UTC ISO 8601 with seconds and Z.",
+ "canaries": [
+  "canary-sk-ant-never",
+  "mike@example.com",
+  "canary-window-name"
+ ],
+ "cases": [
+  {
+   "name": "spec_example_6_1",
+   "input": {
+    "now": 1796292930,
+    "tz": "Europe/Kyiv",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "busy": null
+    },
+    "chain": [
+     "code",
+     "codex",
+     "api",
+     "openai",
+     "gemini",
+     "local"
+    ],
+    "chosen_ask": "code",
+    "connected": [
+     "code",
+     "api",
+     "local"
+    ],
+    "local_model": "gemma4:26b",
+    "route_state": {},
+    "accounts": {
+     "code": {
+      "at": 1796292810,
+      "limited": false,
+      "email": "mike@example.com",
+      "windows": [
+       {
+        "name": "canary-window-name",
+        "used_percent": 1.0,
+        "resets_at": 1796302800
+       },
+       {
+        "name": "five_hour",
+        "used_percent": 62.0,
+        "resets_at": 1796302800
+       },
+       {
+        "name": "seven_day",
+        "used_percent": 31.0,
+        "resets_at": 1796634000
+       }
+      ]
+     }
+    },
+    "caps": {
+     "claude": {
+      "monthly_usd": 50,
+      "alert_percent": 80
+     }
+    },
+    "spend": {
+     "claude": {
+      "spent_usd": 41.2,
+      "reserved_usd": 0.4
+     }
+    },
+    "app_ceiling": {
+     "monthly_usd": 10,
+     "spent_usd": 2.1,
+     "reserved_usd": 0.0
+    },
+    "release": {
+     "code": true,
+     "codex": true
+    },
+    "switches": {
+     "code": true
+    }
+   },
+   "expected": {
+    "as_of": "2026-12-03T10:15:30Z",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "online": true,
+     "busy": null,
+     "last_seen_at": "2026-12-03T10:15:30Z"
+    },
+    "chain": [
+     "code",
+     "codex",
+     "api",
+     "openai",
+     "gemini",
+     "local"
+    ],
+    "chosen": {
+     "ask": "code"
+    },
+    "routes": [
+     {
+      "route": "code",
+      "kind": "plan_account",
+      "connected": true,
+      "usable": true,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [
+       {
+        "name": "five_hour",
+        "used_percent": 62.0,
+        "resets_at": "2026-12-03T13:00:00Z"
+       },
+       {
+        "name": "seven_day",
+        "used_percent": 31.0,
+        "resets_at": "2026-12-07T09:00:00Z"
+       }
+      ],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "codex",
+      "kind": "plan_account",
+      "connected": false,
+      "usable": false,
+      "state": "not_offered",
+      "reason": "provider_terms",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "api",
+      "kind": "api_key",
+      "connected": true,
+      "usable": true,
+      "state": "alert",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": {
+       "scope": "executor",
+       "monthly_usd": 50.0,
+       "spent_usd": 41.2,
+       "reserved_usd": 0.4,
+       "left_usd": 8.4,
+       "alert_percent": 80,
+       "resets_at": "2026-12-31T22:00:00Z"
+      },
+      "app_ceiling": {
+       "monthly_usd": 10.0,
+       "spent_usd": 2.1,
+       "reserved_usd": 0.0,
+       "left_usd": 7.9
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "openai",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 10.0,
+       "spent_usd": 2.1,
+       "reserved_usd": 0.0,
+       "left_usd": 7.9
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "gemini",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 10.0,
+       "spent_usd": 2.1,
+       "reserved_usd": 0.0,
+       "left_usd": 7.9
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "local",
+      "kind": "local_model",
+      "connected": true,
+      "usable": true,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": "gemma4:26b",
+      "rejected_status": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "outs_retry_at_rejected_and_past_until",
+   "input": {
+    "now": 1796292930,
+    "tz": "Europe/Kyiv",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "busy": null
+    },
+    "chain": [
+     "code",
+     "codex",
+     "api",
+     "openai",
+     "gemini",
+     "local"
+    ],
+    "chosen_ask": "code",
+    "connected": [
+     "code",
+     "codex",
+     "api",
+     "openai",
+     "gemini",
+     "local"
+    ],
+    "local_model": "gemma4:26b",
+    "route_state": {
+     "code": {
+      "down": true,
+      "reason": "limit",
+      "since": 1796288400,
+      "checked": 1796288400,
+      "until": 1796299200
+     },
+     "codex": {
+      "down": true,
+      "reason": "auth",
+      "since": 1796292000,
+      "checked": 1796292300
+     },
+     "api": {
+      "down": true,
+      "reason": "credit",
+      "since": 1796284800,
+      "checked": 1796292000,
+      "error": "canary-sk-ant-never"
+     },
+     "openai": {
+      "down": true,
+      "reason": "auth",
+      "since": 1796284800,
+      "checked": 1796292300,
+      "rejected": 401
+     },
+     "gemini": {
+      "down": true,
+      "reason": "quota",
+      "since": 1796284800,
+      "checked": 1796288400,
+      "until": 1796290000
+     },
+     "local": {
+      "down": true,
+      "reason": "something new",
+      "since": 1796284800,
+      "checked": 1796292300
+     }
+    },
+    "accounts": {
+     "code": {
+      "at": 1796292330,
+      "limited": false,
+      "email": "mike@example.com",
+      "windows": [
+       {
+        "name": "five_hour",
+        "used_percent": 40.0,
+        "resets_at": 1796292000
+       },
+       {
+        "name": "seven_day",
+        "used_percent": 20.0,
+        "resets_at": 1796634000
+       }
+      ]
+     }
+    },
+    "caps": {},
+    "spend": {},
+    "app_ceiling": null,
+    "release": {
+     "code": true,
+     "codex": true
+    },
+    "switches": {
+     "code": true,
+     "codex": true
+    }
+   },
+   "expected": {
+    "as_of": "2026-12-03T10:15:30Z",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "online": true,
+     "busy": null,
+     "last_seen_at": "2026-12-03T10:15:30Z"
+    },
+    "chain": [
+     "code",
+     "codex",
+     "api",
+     "openai",
+     "gemini",
+     "local"
+    ],
+    "chosen": {
+     "ask": "code"
+    },
+    "routes": [
+     {
+      "route": "code",
+      "kind": "plan_account",
+      "connected": true,
+      "usable": false,
+      "state": "out",
+      "reason": "limit",
+      "retry_at": "2026-12-03T12:00:00Z",
+      "windows": [
+       {
+        "name": "seven_day",
+        "used_percent": 20.0,
+        "resets_at": "2026-12-07T09:00:00Z"
+       }
+      ],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "codex",
+      "kind": "plan_account",
+      "connected": true,
+      "usable": false,
+      "state": "out",
+      "reason": "auth",
+      "retry_at": "2026-12-03T10:20:00Z",
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "api",
+      "kind": "api_key",
+      "connected": true,
+      "usable": false,
+      "state": "out",
+      "reason": "credit",
+      "retry_at": "2026-12-03T10:15:00Z",
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "openai",
+      "kind": "api_key",
+      "connected": true,
+      "usable": false,
+      "state": "key_rejected",
+      "reason": "rejected",
+      "retry_at": "2026-12-03T10:20:00Z",
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": 401
+     },
+     {
+      "route": "gemini",
+      "kind": "api_key",
+      "connected": true,
+      "usable": false,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "local",
+      "kind": "local_model",
+      "connected": true,
+      "usable": false,
+      "state": "out",
+      "reason": null,
+      "retry_at": "2026-12-03T10:20:00Z",
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": "gemma4:26b",
+      "rejected_status": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "capped_no_limit_and_custom_chain",
+   "input": {
+    "now": 1796292930,
+    "tz": "Europe/Kyiv",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "busy": null
+    },
+    "chain": [
+     "api",
+     "openai",
+     "local"
+    ],
+    "chosen_ask": "api",
+    "connected": [
+     "api",
+     "openai",
+     "local"
+    ],
+    "local_model": "gemma4:26b",
+    "route_state": {},
+    "accounts": {},
+    "caps": {
+     "openai": {
+      "monthly_usd": 5,
+      "alert_percent": 80
+     },
+     "claude": {
+      "monthly_usd": 0,
+      "alert_percent": 80
+     }
+    },
+    "spend": {
+     "openai": {
+      "spent_usd": 4.8,
+      "reserved_usd": 0.3
+     },
+     "claude": {
+      "spent_usd": 7.5,
+      "reserved_usd": 0.0
+     }
+    },
+    "app_ceiling": {
+     "monthly_usd": 3,
+     "spent_usd": 3.5,
+     "reserved_usd": 0.0
+    },
+    "release": {
+     "code": true,
+     "codex": true
+    },
+    "switches": {}
+   },
+   "expected": {
+    "as_of": "2026-12-03T10:15:30Z",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "online": true,
+     "busy": null,
+     "last_seen_at": "2026-12-03T10:15:30Z"
+    },
+    "chain": [
+     "api",
+     "openai",
+     "local"
+    ],
+    "chosen": {
+     "ask": "api"
+    },
+    "routes": [
+     {
+      "route": "api",
+      "kind": "api_key",
+      "connected": true,
+      "usable": false,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 3.0,
+       "spent_usd": 3.5,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "openai",
+      "kind": "api_key",
+      "connected": true,
+      "usable": false,
+      "state": "capped",
+      "reason": null,
+      "retry_at": "2026-12-31T22:00:00Z",
+      "windows": [],
+      "cap": {
+       "scope": "executor",
+       "monthly_usd": 5.0,
+       "spent_usd": 4.8,
+       "reserved_usd": 0.3,
+       "left_usd": 0.0,
+       "alert_percent": 80,
+       "resets_at": "2026-12-31T22:00:00Z"
+      },
+      "app_ceiling": {
+       "monthly_usd": 3.0,
+       "spent_usd": 3.5,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "local",
+      "kind": "local_model",
+      "connected": true,
+      "usable": true,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": "gemma4:26b",
+      "rejected_status": null
+     },
+     {
+      "route": "code",
+      "kind": "plan_account",
+      "connected": false,
+      "usable": false,
+      "state": "not_offered",
+      "reason": "provider_terms",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "codex",
+      "kind": "plan_account",
+      "connected": false,
+      "usable": false,
+      "state": "not_offered",
+      "reason": "provider_terms",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "gemini",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 3.0,
+       "spent_usd": 3.5,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "account_at_95_and_limited_until",
+   "input": {
+    "now": 1796292930,
+    "tz": "Europe/Kyiv",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "busy": null
+    },
+    "chain": [
+     "code",
+     "codex",
+     "api",
+     "openai",
+     "gemini",
+     "local"
+    ],
+    "chosen_ask": "code",
+    "connected": [
+     "code",
+     "codex",
+     "local"
+    ],
+    "local_model": "gemma4:26b",
+    "route_state": {},
+    "accounts": {
+     "code": {
+      "at": 1796292870,
+      "limited": false,
+      "windows": [
+       {
+        "name": "five_hour",
+        "used_percent": 95.0,
+        "resets_at": 1796302800
+       },
+       {
+        "name": "seven_day",
+        "used_percent": 50.0,
+        "resets_at": 1796634000
+       }
+      ]
+     },
+     "codex": {
+      "at": 1796292870,
+      "limited": true,
+      "until": 1796302800,
+      "windows": [
+       {
+        "name": "five_hour",
+        "used_percent": 80.0,
+        "resets_at": 1796299200
+       },
+       {
+        "name": "seven_day",
+        "used_percent": 70.0,
+        "resets_at": 1796634000
+       }
+      ]
+     }
+    },
+    "caps": {},
+    "spend": {},
+    "app_ceiling": null,
+    "release": {
+     "code": true,
+     "codex": true
+    },
+    "switches": {
+     "code": true,
+     "codex": true
+    }
+   },
+   "expected": {
+    "as_of": "2026-12-03T10:15:30Z",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "online": true,
+     "busy": null,
+     "last_seen_at": "2026-12-03T10:15:30Z"
+    },
+    "chain": [
+     "code",
+     "codex",
+     "api",
+     "openai",
+     "gemini",
+     "local"
+    ],
+    "chosen": {
+     "ask": "code"
+    },
+    "routes": [
+     {
+      "route": "code",
+      "kind": "plan_account",
+      "connected": true,
+      "usable": true,
+      "state": "alert",
+      "reason": null,
+      "retry_at": null,
+      "windows": [
+       {
+        "name": "five_hour",
+        "used_percent": 95.0,
+        "resets_at": "2026-12-03T13:00:00Z"
+       },
+       {
+        "name": "seven_day",
+        "used_percent": 50.0,
+        "resets_at": "2026-12-07T09:00:00Z"
+       }
+      ],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "codex",
+      "kind": "plan_account",
+      "connected": true,
+      "usable": false,
+      "state": "out",
+      "reason": "limit",
+      "retry_at": "2026-12-03T13:00:00Z",
+      "windows": [
+       {
+        "name": "five_hour",
+        "used_percent": 80.0,
+        "resets_at": "2026-12-03T12:00:00Z"
+       },
+       {
+        "name": "seven_day",
+        "used_percent": 70.0,
+        "resets_at": "2026-12-07T09:00:00Z"
+       }
+      ],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "api",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "openai",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "gemini",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "local",
+      "kind": "local_model",
+      "connected": true,
+      "usable": true,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": "gemma4:26b",
+      "rejected_status": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "release_off_overrides_the_switch",
+   "input": {
+    "now": 1796292930,
+    "tz": "Europe/Kyiv",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "busy": null
+    },
+    "chain": [
+     "code",
+     "codex",
+     "api",
+     "openai",
+     "gemini",
+     "local"
+    ],
+    "chosen_ask": "code",
+    "connected": [
+     "code",
+     "codex",
+     "local"
+    ],
+    "local_model": "gemma4:26b",
+    "route_state": {},
+    "accounts": {
+     "code": {
+      "at": 1796292870,
+      "limited": false,
+      "windows": [
+       {
+        "name": "five_hour",
+        "used_percent": 10.0,
+        "resets_at": 1796302800
+       }
+      ]
+     },
+     "codex": {
+      "at": 1796292870,
+      "limited": false,
+      "windows": [
+       {
+        "name": "five_hour",
+        "used_percent": 100.0,
+        "resets_at": 1796299200
+       },
+       {
+        "name": "seven_day",
+        "used_percent": 70.0,
+        "resets_at": 1796634000
+       }
+      ]
+     }
+    },
+    "caps": {},
+    "spend": {},
+    "app_ceiling": null,
+    "release": {
+     "code": false,
+     "codex": true
+    },
+    "switches": {
+     "code": true,
+     "codex": true
+    }
+   },
+   "expected": {
+    "as_of": "2026-12-03T10:15:30Z",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "online": true,
+     "busy": null,
+     "last_seen_at": "2026-12-03T10:15:30Z"
+    },
+    "chain": [
+     "code",
+     "codex",
+     "api",
+     "openai",
+     "gemini",
+     "local"
+    ],
+    "chosen": {
+     "ask": "code"
+    },
+    "routes": [
+     {
+      "route": "code",
+      "kind": "plan_account",
+      "connected": true,
+      "usable": false,
+      "state": "not_offered",
+      "reason": "provider_terms",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "codex",
+      "kind": "plan_account",
+      "connected": true,
+      "usable": false,
+      "state": "out",
+      "reason": "limit",
+      "retry_at": "2026-12-03T12:00:00Z",
+      "windows": [
+       {
+        "name": "five_hour",
+        "used_percent": 100.0,
+        "resets_at": "2026-12-03T12:00:00Z"
+       },
+       {
+        "name": "seven_day",
+        "used_percent": 70.0,
+        "resets_at": "2026-12-07T09:00:00Z"
+       }
+      ],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "api",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "openai",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "gemini",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "local",
+      "kind": "local_model",
+      "connected": true,
+      "usable": true,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": "gemma4:26b",
+      "rejected_status": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "windows_executor_unsupported_platform",
+   "input": {
+    "now": 1796292930,
+    "tz": "Europe/Kyiv",
+    "executor": {
+     "id": "ex_01",
+     "platform": "windows",
+     "busy": null
+    },
+    "chain": [
+     "code",
+     "codex",
+     "api",
+     "openai",
+     "gemini",
+     "local"
+    ],
+    "chosen_ask": "code",
+    "connected": [
+     "codex",
+     "api",
+     "local"
+    ],
+    "local_model": "gemma4:26b",
+    "route_state": {},
+    "accounts": {},
+    "caps": {},
+    "spend": {},
+    "app_ceiling": null,
+    "release": {
+     "code": true,
+     "codex": true
+    },
+    "switches": {
+     "code": true,
+     "codex": true
+    }
+   },
+   "expected": {
+    "as_of": "2026-12-03T10:15:30Z",
+    "executor": {
+     "id": "ex_01",
+     "platform": "windows",
+     "online": true,
+     "busy": null,
+     "last_seen_at": "2026-12-03T10:15:30Z"
+    },
+    "chain": [
+     "code",
+     "codex",
+     "api",
+     "openai",
+     "gemini",
+     "local"
+    ],
+    "chosen": {
+     "ask": "code"
+    },
+    "routes": [
+     {
+      "route": "code",
+      "kind": "plan_account",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "unsupported_platform",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "codex",
+      "kind": "plan_account",
+      "connected": true,
+      "usable": false,
+      "state": "not_offered",
+      "reason": "provider_terms",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "api",
+      "kind": "api_key",
+      "connected": true,
+      "usable": false,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "openai",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "gemini",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "local",
+      "kind": "local_model",
+      "connected": true,
+      "usable": true,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": "gemma4:26b",
+      "rejected_status": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "month_end_local_month_is_ahead_of_utc",
+   "input": {
+    "now": 1798756200,
+    "tz": "Europe/Kyiv",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "busy": null
+    },
+    "chain": [
+     "api",
+     "local"
+    ],
+    "chosen_ask": "api",
+    "connected": [
+     "api",
+     "local"
+    ],
+    "local_model": "gemma4:26b",
+    "route_state": {},
+    "accounts": {},
+    "caps": {
+     "claude": {
+      "monthly_usd": 20,
+      "alert_percent": 80
+     }
+    },
+    "spend": {
+     "claude": {
+      "spent_usd": 0.0,
+      "reserved_usd": 0.0
+     }
+    },
+    "app_ceiling": null,
+    "release": {
+     "code": true,
+     "codex": true
+    },
+    "switches": {}
+   },
+   "expected": {
+    "as_of": "2026-12-31T22:30:00Z",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "online": true,
+     "busy": null,
+     "last_seen_at": "2026-12-31T22:30:00Z"
+    },
+    "chain": [
+     "api",
+     "local"
+    ],
+    "chosen": {
+     "ask": "api"
+    },
+    "routes": [
+     {
+      "route": "api",
+      "kind": "api_key",
+      "connected": true,
+      "usable": false,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": {
+       "scope": "executor",
+       "monthly_usd": 20.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 20.0,
+       "alert_percent": 80,
+       "resets_at": "2027-01-31T22:00:00Z"
+      },
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "local",
+      "kind": "local_model",
+      "connected": true,
+      "usable": true,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": "gemma4:26b",
+      "rejected_status": null
+     },
+     {
+      "route": "code",
+      "kind": "plan_account",
+      "connected": false,
+      "usable": false,
+      "state": "not_offered",
+      "reason": "provider_terms",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "codex",
+      "kind": "plan_account",
+      "connected": false,
+      "usable": false,
+      "state": "not_offered",
+      "reason": "provider_terms",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "openai",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "gemini",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "month_end_dst_starts_before_it_new_york",
+   "input": {
+    "now": 1804680000,
+    "tz": "America/New_York",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "busy": null
+    },
+    "chain": [
+     "api",
+     "local"
+    ],
+    "chosen_ask": "api",
+    "connected": [
+     "api",
+     "local"
+    ],
+    "local_model": "gemma4:26b",
+    "route_state": {},
+    "accounts": {},
+    "caps": {
+     "claude": {
+      "monthly_usd": 20,
+      "alert_percent": 80
+     }
+    },
+    "spend": {
+     "claude": {
+      "spent_usd": 0.0,
+      "reserved_usd": 0.0
+     }
+    },
+    "app_ceiling": null,
+    "release": {
+     "code": true,
+     "codex": true
+    },
+    "switches": {}
+   },
+   "expected": {
+    "as_of": "2027-03-10T12:00:00Z",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "online": true,
+     "busy": null,
+     "last_seen_at": "2027-03-10T12:00:00Z"
+    },
+    "chain": [
+     "api",
+     "local"
+    ],
+    "chosen": {
+     "ask": "api"
+    },
+    "routes": [
+     {
+      "route": "api",
+      "kind": "api_key",
+      "connected": true,
+      "usable": false,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": {
+       "scope": "executor",
+       "monthly_usd": 20.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 20.0,
+       "alert_percent": 80,
+       "resets_at": "2027-04-01T04:00:00Z"
+      },
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "local",
+      "kind": "local_model",
+      "connected": true,
+      "usable": true,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": "gemma4:26b",
+      "rejected_status": null
+     },
+     {
+      "route": "code",
+      "kind": "plan_account",
+      "connected": false,
+      "usable": false,
+      "state": "not_offered",
+      "reason": "provider_terms",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "codex",
+      "kind": "plan_account",
+      "connected": false,
+      "usable": false,
+      "state": "not_offered",
+      "reason": "provider_terms",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "openai",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "gemini",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "month_end_local_month_is_behind_utc_los_angeles",
+   "input": {
+    "now": 1796101200,
+    "tz": "America/Los_Angeles",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "busy": null
+    },
+    "chain": [
+     "api",
+     "local"
+    ],
+    "chosen_ask": "api",
+    "connected": [
+     "api",
+     "local"
+    ],
+    "local_model": "gemma4:26b",
+    "route_state": {},
+    "accounts": {},
+    "caps": {
+     "claude": {
+      "monthly_usd": 20,
+      "alert_percent": 80
+     }
+    },
+    "spend": {
+     "claude": {
+      "spent_usd": 0.0,
+      "reserved_usd": 0.0
+     }
+    },
+    "app_ceiling": null,
+    "release": {
+     "code": true,
+     "codex": true
+    },
+    "switches": {}
+   },
+   "expected": {
+    "as_of": "2026-12-01T05:00:00Z",
+    "executor": {
+     "id": "ex_01",
+     "platform": "macos",
+     "online": true,
+     "busy": null,
+     "last_seen_at": "2026-12-01T05:00:00Z"
+    },
+    "chain": [
+     "api",
+     "local"
+    ],
+    "chosen": {
+     "ask": "api"
+    },
+    "routes": [
+     {
+      "route": "api",
+      "kind": "api_key",
+      "connected": true,
+      "usable": false,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": {
+       "scope": "executor",
+       "monthly_usd": 20.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 20.0,
+       "alert_percent": 80,
+       "resets_at": "2026-12-01T08:00:00Z"
+      },
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "local",
+      "kind": "local_model",
+      "connected": true,
+      "usable": true,
+      "state": "ok",
+      "reason": null,
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": "gemma4:26b",
+      "rejected_status": null
+     },
+     {
+      "route": "code",
+      "kind": "plan_account",
+      "connected": false,
+      "usable": false,
+      "state": "not_offered",
+      "reason": "provider_terms",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "codex",
+      "kind": "plan_account",
+      "connected": false,
+      "usable": false,
+      "state": "not_offered",
+      "reason": "provider_terms",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": null,
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "openai",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     },
+     {
+      "route": "gemini",
+      "kind": "api_key",
+      "connected": false,
+      "usable": false,
+      "state": "not_connected",
+      "reason": "no_key",
+      "retry_at": null,
+      "windows": [],
+      "cap": null,
+      "app_ceiling": {
+       "monthly_usd": 0.0,
+       "spent_usd": 0.0,
+       "reserved_usd": 0.0,
+       "left_usd": 0.0
+      },
+      "model": null,
+      "rejected_status": null
+     }
+    ]
+   }
+  }
+ ],
+ "signing": {
+  "about": "Ed25519 over 'pacenote/v1/ai/routes' || lp(token_id) || lp(executor_id) || lp(body UTF-8 bytes); lp is a 4-byte big-endian length. The body is sent as these exact bytes (a JSON string field) and verified before it is parsed.",
+  "seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "public_hex": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+  "token_id": "tok_01",
+  "executor_id": "ex_01",
+  "body": "{\"as_of\":\"2026-12-03T10:15:30Z\",\"chain\":[\"code\",\"codex\",\"api\",\"openai\",\"gemini\",\"local\"],\"chosen\":{\"ask\":\"code\"},\"executor\":{\"busy\":null,\"id\":\"ex_01\",\"last_seen_at\":\"2026-12-03T10:15:30Z\",\"online\":true,\"platform\":\"macos\"},\"routes\":[{\"app_ceiling\":null,\"cap\":null,\"connected\":true,\"kind\":\"plan_account\",\"model\":null,\"reason\":null,\"rejected_status\":null,\"retry_at\":null,\"route\":\"code\",\"state\":\"ok\",\"usable\":true,\"windows\":[{\"name\":\"five_hour\",\"resets_at\":\"2026-12-03T13:00:00Z\",\"used_percent\":62.0},{\"name\":\"seven_day\",\"resets_at\":\"2026-12-07T09:00:00Z\",\"used_percent\":31.0}]},{\"app_ceiling\":null,\"cap\":null,\"connected\":false,\"kind\":\"plan_account\",\"model\":null,\"reason\":\"provider_terms\",\"rejected_status\":null,\"retry_at\":null,\"route\":\"codex\",\"state\":\"not_offered\",\"usable\":false,\"windows\":[]},{\"app_ceiling\":{\"left_usd\":7.9,\"monthly_usd\":10.0,\"reserved_usd\":0.0,\"spent_usd\":2.1},\"cap\":{\"alert_percent\":80,\"left_usd\":8.4,\"monthly_usd\":50.0,\"reserved_usd\":0.4,\"resets_at\":\"2026-12-31T22:00:00Z\",\"scope\":\"executor\",\"spent_usd\":41.2},\"connected\":true,\"kind\":\"api_key\",\"model\":null,\"reason\":null,\"rejected_status\":null,\"retry_at\":null,\"route\":\"api\",\"state\":\"alert\",\"usable\":true,\"windows\":[]},{\"app_ceiling\":{\"left_usd\":7.9,\"monthly_usd\":10.0,\"reserved_usd\":0.0,\"spent_usd\":2.1},\"cap\":null,\"connected\":false,\"kind\":\"api_key\",\"model\":null,\"reason\":\"no_key\",\"rejected_status\":null,\"retry_at\":null,\"route\":\"openai\",\"state\":\"not_connected\",\"usable\":false,\"windows\":[]},{\"app_ceiling\":{\"left_usd\":7.9,\"monthly_usd\":10.0,\"reserved_usd\":0.0,\"spent_usd\":2.1},\"cap\":null,\"connected\":false,\"kind\":\"api_key\",\"model\":null,\"reason\":\"no_key\",\"rejected_status\":null,\"retry_at\":null,\"route\":\"gemini\",\"state\":\"not_connected\",\"usable\":false,\"windows\":[]},{\"app_ceiling\":null,\"cap\":null,\"connected\":true,\"kind\":\"local_model\",\"model\":\"gemma4:26b\",\"reason\":null,\"rejected_status\":null,\"retry_at\":null,\"route\":\"local\",\"state\":\"ok\",\"usable\":true,\"windows\":[]}]}",
+  "signature": "SrfonQb0p49jrud+Rx2RpPYrsF9Ef3jq4oug9qWaQeFhckGpEyzsk4hrXHVJgutrSuwQghwOMEpgjlIJicucDQ=="
+ }
+}

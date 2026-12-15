@@ -118,7 +118,9 @@ enum MainThreadIOBaseline {
 
     /// Main-thread functions of the six surfaces that still reach one of `remainingSinks` (or `foundRound10`, or
     /// `fromMain70e60c6`). Round 11: 272 after the merge of main 70e60c6 (one more launch root through its new code).
-    static let maxRoots = 272
+    /// 273 with PB-208: the Prepare brief "Create a project" button makes the default projects folder once, behind a click.
+    /// 274 with PB-206 QA F1: Quit (app menu, menu bar panel button) clears the Screen Recording marker first.
+    static let maxRoots = 274
 
     /// Round 11: main-thread file access that came with the merge of main 70e60c6 (PB-165 store size, PB-167 built-in
     /// mirror, the engine version check). Reached at launch, behind a click (End call, Check for updates, Export
@@ -138,9 +140,25 @@ enum MainThreadIOBaseline {
     /// are memory reads now (`mainServesCache`). maxRoots went from 265 to 279 for the same reason (click and launch
     /// roots that reach these through a property). `FileStamp.probe` is used only by the config and projects load and
     /// save (2026-12-02 grep); on the main thread it is reached only through a save after a click.
+    /// PB-264 took `LocalLLM.appPath`, `.install`, `.onDisk` and `.sizeOnDisk` off this list, but they were not moved off
+    /// the main thread: they are still behind the Components Install click. The graph stopped reaching them because
+    /// `UpdateService.callIsLive` became a memory read, so `UpdateService.install` no longer touches a file, and a call
+    /// `x.install(` on an unknown receiver counts only when every `install` does.
     static let foundRound10: Set<String> = [
         "AppLog.runtimeExtra", "CallEngine.baseMissing", "EvidenceService.callActiveNow", "FileStamp.probe",
-        "LocalAIService.modelInstalled", "LocalLLM.appPath", "LocalLLM.install", "LocalLLM.onDisk", "LocalLLM.sizeOnDisk",
+        "LocalAIService.modelInstalled",
         "Queue.batches", "WhatsNewStore.items",
     ]
+
+    /// PB-206 (0.32.0 S3): one-off launch work, never on a timer, a tick, the menu bar fill or a call start.
+    /// `ScreenGrantFlow.consumeAtLaunch` reads and removes one small marker file once per launch, before the onboarding
+    /// opens (it decides the step, so it cannot wait for a background read). `MoveToApplications.move` runs only after
+    /// the person clicks Move in the first-start question; the copy itself runs off the main thread, and only fileExists on
+    /// the destination, the Trash of an old copy, the final rename and the removal of its own partial copy on failure
+    /// are on the main thread. `ScreenGrantFlow.disarm` (QA F1, now also behind Quit; the graph sees the panel's Quit
+    /// button closure as `MenuBarPanel.body`) touches the disk only when this run armed the marker (its `armed` guard
+    /// returns first otherwise, so the onboarding step change and the permission refresh stay memory-only), and then
+    /// removes that one small file; at Quit it must finish before the process exits, so it cannot move to a background
+    /// queue. Same rule as `remainingSinks`: only shrinks.
+    static let launchPB206: Set<String> = ["MoveToApplications.move", "ScreenGrantFlow.consumeAtLaunch", "ScreenGrantFlow.disarm"]
 }

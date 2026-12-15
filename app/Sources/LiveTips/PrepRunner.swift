@@ -217,9 +217,10 @@ final class PrepRunner: ObservableObject {
 
     /// The live-tips skill folder with SKILL.md and references/ (the prep instructions).
     /// 0.8.5 (owner): one line per preparation in state/spend-ledger.jsonl, next to the Python stages.
-    static func ledger(job: String, route: String, usd: Double?, meta: [String: Any], ok: Bool) {
+    static func ledger(job: String, route: String, usd: Double?, meta: [String: Any], ok: Bool, reason: PrepFailure.Cause? = nil) {
         let f = ISO8601DateFormatter(); f.timeZone = .current
         var row: [String: Any] = ["at": f.string(from: Date()), "job": job, "route": route, "error": !ok]
+        PrepFailure.addReason(to: &row, ok: ok, cause: reason)     // PB-192: why it failed, a code from a closed set, never the error text
         if let u = usd { row["usd"] = (u * 1_000_000).rounded() / 1_000_000 }
         if let t = meta["tokens"] as? [String: Any] { for (k, v) in t { row[k] = v } }
         if let d = meta["duration_s"] { row["duration_s"] = d }
@@ -287,6 +288,73 @@ final class PrepRunner: ObservableObject {
         var googleDone = false
         var googleRead: [String] = []       // "<link> -> <file>"
         var googleProblems: [String] = []
+        /// PB-122 app-T12: the server step (retrieve and download of the selection) is done or does not apply.
+        var serverDone = false
+    }
+
+    // MARK: PB-122 app-T12 (SX3, spec 5.2, decision 7b): preparation through the server for a project in M2 or M3
+
+    private var serverTask: Task<Void, Never>?
+
+    /// The registry's project for a slug and the flag `sx3`, read once per start.
+    private static func sx3Project(slug: String) -> (project: Project?, flagOn: Bool) {
+        (ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == slug }, SX3Flag.on(AppConfig.load(from: AppPaths.config)))
+    }
+
+    /// The real backend: `retrieve` with the signed-in token at this Mac's server address. The download is not wired yet
+    /// (needs a worker op for the core's `transfer.download`), so a non-empty selection still needs the server.
+    private static func liveServerPrep() -> ServerPrep.Backend {
+        let base = PacenoteAccount.shared.base
+        let retrieve = ServerPrep.liveRetrieve(
+            base: base,
+            token: { @MainActor in try? await PacenoteAccount.shared.accessToken() },
+            transport: { req in
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
+            })
+        return ServerPrep.Backend(retrieve: retrieve, fetch: nil)
+    }
+
+    /// Retrieve and download first, then start the same preparation on the workspace. Nothing starts when the server step
+    /// fails: no partial brief, the previous one stays, and the text says the server is needed.
+    private func startServerStep(_ r: Request, project: Project, flagOn on: Bool, route forced: String?) -> String? {
+        // the Up next mark is for the real start after this step; a failure or a Stop must not leave it set
+        let queued = startQueued
+        startQueued = false
+        failure = nil
+        running = true; callID = r.callID; set(0.02, L("prep.st.sources", ["n": "0"]), "")
+        let ev = CalendarService.shared.events.first {
+            abs($0.start.timeIntervalSince(r.date)) < 120 && StartCallModel.slugify($0.title) == StartCallModel.slugify(r.title)
+        }
+        let context = ServerPrep.Context(title: PrepSecurity.oneLine(r.title), date: r.date, series: StartCallModel.slugify(r.title),
+                                         attendees: ev?.attendees ?? [], companies: r.company.isEmpty ? [] : [r.company],
+                                         terms: ServerPrep.terms(agenda: r.context, glossary: project.glossary))
+        let support = AppPaths.support.path
+        let backend = ServerPrepBackend.current ?? Self.liveServerPrep()
+        serverTask = Task { @MainActor in
+            // call_id stays nil: r.callID is the Up next id of this Mac, not the server's call id
+            let out = await ServerPrep.run(project: project, flagOn: on, duringCall: false, context: context,
+                                           call: nil, support: support, backend: backend,
+                                           cancelled: { Task.isCancelled })
+            if Task.isCancelled { return }        // Stop already reported and a new preparation may be running
+            self.serverTask = nil
+            self.running = false
+            var err: String?
+            switch out {
+            case .needsServer: err = L(ServerPrep.needsServerKey)
+            case .notApplicable, .ready:
+                var r2 = r
+                r2.serverDone = true
+                self.startQueued = queued
+                err = self.start(r2, route: forced)
+            }
+            if let err {
+                self.result = err; self.failure = String(err.prefix(160))
+                UpNext.shared.prepFinished(id: r.callID, base: nil, ok: false, stopped: false)
+                UpNext.shared.noteFailReason(id: r.callID, String(err.prefix(160)))
+            }
+        }
+        return nil
     }
 
     /// 0.8.7 (H3, rules/sales.yaml > prep.sections): the sales part of the brief. The web search is the company's
@@ -337,6 +405,7 @@ final class PrepRunner: ObservableObject {
     var startQueued = false
 
     func cancel() {
+        serverTask?.cancel(); serverTask = nil     // PB-122 app-T12: Stop during the server step starts nothing afterwards
         SheetRunner.shared.cancel()            // 0.10.0 (Meeting Sheet, phase 3): a running sheet build stops too
         (process?.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil   // QA: no stage updates after Stop
         process?.terminate()
@@ -355,6 +424,19 @@ final class PrepRunner: ObservableObject {
         // PB-132 fix round 5: every preparation checks the AIs' credit (Get ready, the queue, Freshness, Live prep,
         // the sheet); the 30-minute and no-overlap guards make a repeat free
         AIRoute.checkCredit("preparation")
+        // PB-122 app-T12: a project kept on the server (M2, M3, flag on) is prepared in its workspace folder, also during a
+        // call, so one project has one root; M1 and the flag off keep the project folder
+        var r = r
+        let sx3 = Self.sx3Project(slug: r.slug)
+        if WorkspaceService.applies(sx3.project, flagOn: sx3.flagOn), let wp = sx3.project {
+            r.root = WorkspaceService.projectDir(wp, support: AppPaths.support.path)
+        }
+        // M2 and M3 first ask the server for the selection and download it; M1, the flag off, a live call and a forced
+        // model (the comparison tool) skip this
+        if let proj = sx3.project, ServerPrep.goesThroughServer(proj, flagOn: sx3.flagOn, duringCall: SheetRunner.isLivePrep(r),
+                                                                 forcedRoute: forced, serverDone: r.serverDone) {
+            return startServerStep(r, project: proj, flagOn: sx3.flagOn, route: forced)
+        }
         // 0.10.0 (Meeting Sheet, phase 3, PM 12.11): Prepare builds a Meeting Sheet for every call type except
         // Transcript (no old briefs any more; SheetRunner writes the live files from the sheet). The path below stays
         // 0.10.0 (Meeting Sheet, round 2, L5): Prepare again during the call refreshes the call's sheet too (the
@@ -473,6 +555,7 @@ final class PrepRunner: ObservableObject {
         """)
 
         \(Self.seriesBlock(seriesPrep, live: live, title: r.title))
+        \(Self.rehearsalRule(live: live))
         \(EditLog.promptBlock(title: r.title, project: (r.root as NSString).lastPathComponent))
         Previous meetings (2026-10-28, owner): read the previous calls of this meeting in depth, as the skill's sweep.md \
         step 3b says: what was discussed, every question and whether it was answered fully, partly or not, open items, \
@@ -819,7 +902,9 @@ final class PrepRunner: ObservableObject {
                     meta["context"] = ctx
                     self.resultMeta["context"] = ctx
                 }
-                Self.ledger(job: r.refreshOf == nil ? "prep" : "prep_refresh", route: routeName, usd: self.costUSD, meta: meta, ok: ok)
+                // PB-192: the cause of a failure, for the route that ran (the error line below and the ledger row agree)
+                let failCause: PrepFailure.Cause? = ok ? nil : PrepFailure.runtime(route: route, text: errText + " " + logText)
+                Self.ledger(job: r.refreshOf == nil ? "prep" : "prep_refresh", route: routeName, usd: self.costUSD, meta: meta, ok: ok, reason: failCause)
                 // 0.19.0 (S4): v2 prepare_run (call type and provider, not the route name), its time, and the error area
                 let secs = Int(Date().timeIntervalSince(self.startedAt ?? Date()))
                 let prov = Analytics.provider(route: routeName)
@@ -849,7 +934,8 @@ final class PrepRunner: ObservableObject {
                     if !readList.isEmpty { extra["read"] = readList }
                     extra["model"] = runModel
                     if let c = self.costUSD { extra["cost_usd"] = (c * 10000).rounded() / 10000 }
-                    Freshness.writeSnapshot(base: base, refreshOf: r.refreshOf, extra: extra)      // rules/freshness.json > snapshot
+                    Freshness.writeSnapshot(base: base, refreshOf: r.refreshOf, extra: extra,      // rules/freshness.json > snapshot
+                                            usage: meta, keepModel: !isLocal)                      // PB-170: the call_usage prep numbers
                     PromptAdditions.writeStamps(transcript: base + ".md", ids: ["brief"], store: promptStore)   // PB-8: the prompt it ran with
                     if let res = TalkFiles.after(base: base, deck: r.deck, oldTexts: deckTexts) { self.lastTalk = res }
                     self.progress = 1; self.stage = L("prep.st.done")
@@ -869,6 +955,11 @@ final class PrepRunner: ObservableObject {
                 if !ok, isCodex || isOpenAI || isGemini, let error = self.resultMeta["error"] as? String {
                     self.result = error
                     CodexAccount.shared.refresh()
+                } else if !ok, useAPI, let fc = failCause, fc != .other {
+                    // PB-192: the API route says its own cause (key rejected, credit, network), never Claude Code's sign-in or account limit
+                    self.result = L(PrepFailure.i18nKey(fc))
+                } else if !ok, failCause == .network {
+                    self.result = L("prep.err.network")
                 } else if !ok && (tail.contains("authenticate") || tail.contains("OAuth") || tail.contains("log in") || tail.contains("/login")) {
                     self.result = L("prep.err.notSigned")
                     self.refreshAuth(clearOut: false)
@@ -976,7 +1067,11 @@ final class PrepRunner: ObservableObject {
                 let named = CallLayout.sidecar(r.file.hasSuffix(".md") ? String(r.file.dropLast(3)) : r.file, ".named.md")
                 return fm.fileExists(atPath: named) ? named : r.file
             }
-            let open = CommitmentRegister.sorted(store.items(CommitmentRegister.load(folder: live).filter { $0.status == "open" }, title: title, projects: [s.project]))
+            // PB-247: an older register keeps a rehearsal's items until the owner's cleanup; they are not this series'
+            let real = CommitmentRegister.load(folder: live).filter {
+                $0.status == "open" && (isRehearsal(title) || !isRehearsal(String(CommitmentRegister.callKey($0.call).dropFirst(16))))
+            }
+            let open = CommitmentRegister.sorted(store.items(real, title: title, projects: [s.project]))
             let items = open.prefix(15).map { c in
                 "- " + (c.mine ? "me" : c.owner) + ": " + c.text + (c.due.isEmpty ? "" : " (due " + c.due + ")") + " [" + CommitmentRegister.callKey(c.call) + "]"
             }
@@ -989,7 +1084,9 @@ final class PrepRunner: ObservableObject {
     static func seriesBlock(_ sp: SeriesPrep?, live: String, title: String) -> String {
         guard let sp = sp, let name = sp.name else { return previousCallsBlock(live: live, title: title, exclude: sp?.exclude ?? []) }
         let fm = FileManager.default
-        let list = sp.calls.enumerated().map { (i, path) -> String in
+        // PB-247: a rehearsal in the series gives its coach's lessons (rehearsalRule), never its role play as a call
+        let calls = isRehearsal(title) ? sp.calls : sp.calls.filter { !isRehearsal(((($0 as NSString).lastPathComponent).dropFirst(16)).components(separatedBy: ".").first ?? "") }
+        let list = calls.enumerated().map { (i, path) -> String in
             guard i > 0 else { return path }
             var stem = path.hasSuffix(".md") ? String(path.dropLast(3)) : path
             if stem.hasSuffix(".named") { stem = String(stem.dropLast(6)) }
@@ -1018,6 +1115,7 @@ final class PrepRunner: ObservableObject {
             let stem = String(n.prefix(16 + max(0, n.count - 16 - (n.hasSuffix(".app.md") ? 7 : 3))))
             if picked.contains(where: { ($0 as NSString).lastPathComponent.hasPrefix(stem) }) { continue }   // app and skill copies of one call
             if !exclude.isEmpty, exclude.contains(CommitmentRegister.callKey(full)) { continue }
+            if isRehearsal(String(n.dropFirst(16)).components(separatedBy: ".").first ?? ""), !isRehearsal(title) { continue }   // PB-247
             let named = CallLayout.sidecar(String(full.dropLast(3)), ".named.md")
             picked.append(fm.fileExists(atPath: named) ? named : full)
             if picked.count == 3 { break }
@@ -1032,6 +1130,25 @@ final class PrepRunner: ObservableObject {
             return fm.fileExists(atPath: notes) ? notes + " (its full notes, they keep every detail)" : path
         }
         return "Previous calls of this meeting (read each fully, newest first; the newest is its transcript): " + list.joined(separator: "; ")
+    }
+
+    /// PB-247: a rehearsal (a practice call with an AI client): the first or the last word of its title or slug is
+    /// "rehearsal" (rehearsal_memory.is_rehearsal_title in the engine, the same words).
+    nonisolated static func isRehearsal(_ titleOrSlug: String) -> Bool {
+        let words = titleOrSlug.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        let marks: Set<String> = ["rehearsal", "rehearse", "репетиція", "репетиції"]
+        guard let first = words.first, let last = words.last else { return false }
+        return marks.contains(first) || marks.contains(last)
+    }
+
+    /// PB-247: the Claude route reads the project folder itself, so the prompt says what a rehearsal is and where the
+    /// coach's lessons are (`lt prep-check` then removes every phrase the coach asked to drop, on every route).
+    nonisolated static func rehearsalRule(live: String) -> String {
+        "Rehearsals (owner, 11.12): a call whose title or folder name starts or ends with \"Rehearsal\" was a role play " +
+        "with an AI playing the client. Never take facts, decisions, commitments, open items or questions from a " +
+        "rehearsal. The coach's lessons from rehearsals are in \((live as NSString).appendingPathComponent("rehearsal-lessons.jsonl")) " +
+        "(one JSON line per rehearsal, the last line of a call wins): if one of the last 14 days rehearsed this call, apply " +
+        "its lessons to the brief and the speech, use its \"say\" wording and never write a phrase from its \"drop\" list."
     }
 
     /// Hosts of the http(s) links the PM wrote in the call context (0.17.0, SEC-01: PrepSecurity, no Google).

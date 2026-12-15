@@ -1,6 +1,6 @@
 # live-tips module: Tips window protocol, language switching, the PM's questions, context refresh
 
-Read once early in the call (in a quiet poll after the speech), and again when an `@@SET`, `@@ASK` or rating arrives whose handling you do not remember.
+Read once early in the call (in a quiet poll after the speech), and again when an `@@SET`, `@@ASK`, `@@THREAD` or rating arrives whose handling you do not remember.
 
 ### Tips window (settings.tips.output)
 
@@ -71,6 +71,9 @@ Read once early in the call (in a quiet poll after the speech), and again when a
   like chat messages during the loop (answer first, briefly), and send the answer back to
   the window as `kind: answer` (and to the chat too in `both`). "стоп" typed in the window
   stops the call like in the chat. "онови спіч" regenerates the speech (`references/speech.md`).
+  The window sends every Enter as a thread; `read_delta` turns a command back into `@@ASK` ("стоп", "все",
+  "кінець", "кінець дзвінка", "end live", "фокус: X", "focus: X", "find: X", "онови спіч", "refresh speech",
+  "refresh context", the quick asks, "sos", "off topic"); any other text comes as `@@THREAD`.
 - **`@@ASK find: <query>`** (Enter in the input after the local fact search found nothing useful).
   Search the fact book first, then the local semantic index of the project folder (it
   includes the local Notion mirror): `python3 <tool_root>/bin/lt search "<query>" --root
@@ -80,6 +83,32 @@ Read once early in the call (in a quiet poll after the speech), and again when a
   "{title}: {numbers}" plus the source in `note`, or "Не знайшов: {query}" with where you
   looked. Append the found fact to `facts.json` (read-modify-write) so the next search is
   instant. Target under 15 s; a long lookup goes to the background research team.
+- **Ask threads (`@@THREAD [t] id=<id> parent=<p or -> <text>`)**: a question typed in the Questions tab. In a
+  Cowork call there is no Pacenote engine, so you answer the thread yourself and write the same events the engine
+  writes. The answer is never a `kind: answer` card in the tips feed. One thread = one question with its follow-ups;
+  the thread id is `parent` when it is not `-`, else `id`; the step id is `id`.
+  1. A new thread (`parent=-`) first: one thin row for the feed, once per thread:
+     `{"kind":"thread_ref","thread":"<id>","q":"<text>","t":"<HH:MM:SS of the question>"}`.
+  2. Right away, so the tab shows "searching":
+     `{"kind":"thread","thread":"<thread id>","step":"<id>","event":"status","status":"searching","q":"<text>","parent":"<p, only for a follow-up>"}`.
+  3. Search before you answer: the project folder first (`python3 <tool_root>/bin/lt search "<your own keywords>" --root <project_root> -k 5 --json`, the query built from your own keywords, never the typed text pasted into the command line,
+     then read the files it points to, including the local Notion mirror and `live/`), then the brief and the fact
+     book, then the last ~5 minutes of the call. The earlier steps of the thread are context for a follow-up. Never
+     answer from memory, and when the sources disagree say so and name both.
+  4. Answer with one `final` line (all text in the call's tips language):
+     `{"kind":"thread","thread":"<thread id>","step":"<id>","event":"final","answered":true,"short":"<one line, the answer>","say":"<one or two sentences the PM can say>","details":"<a short paragraph: the why, the dates, the exceptions>","facts":[{"text":"Stripe subscriptions in Phase 2","date":"2026-10-02","owner":"Mike"}],"sources":[{"ref":"<file path or Notion page>","quote":"<the sentence it rests on, up to 300 characters>"}]}`.
+     At most 12 facts and 8 sources; a source without a `ref` is dropped. Every claim needs a source; no source, no
+     claim. Not found: `"answered":false` with a `details` that says where you looked (no `short`). The
+     preliminary answer of the engine does not exist here: do not write `preliminary`.
+  5. The question is too open to search (several readings): `{"kind":"thread","thread":"<thread id>","step":"<id>","event":"clarify","options":["<reading 1>","<reading 2>"]}`, at most 3 short options.
+  `read_delta` writes these lines to `<stem>.threads.jsonl` (the tips file name with `.tips.jsonl` replaced by
+  `.threads.jsonl`, the file the window reads) and adds the closing status row itself (`found`, `not_found`,
+  `clarify`); do not write it. A line with an unknown event or status, no thread id, or an answered final with no
+  `short` is rejected with `@@EMIT_ERROR`. Send the three lines in the same heredoc when the search is quick; for a
+  slow search send the `searching` status first and the `final` in a later poll. While tips are paused a thread is
+  still answered.
+  6. A `@@THREAD` (with `parent=-`) whose text is plainly a command `read_delta` did not catch (for example "стоп
+     будь ласка", "focus Stripe"): handle it as the command, the same as an `@@ASK`, and write no thread lines.
 - **"фокус: X" / "focus: X"** (chat or window): the PM tells where to look now. Start one
   background research job (not blocking) for X: all tracker tickets matching X with
   estimates, status, assignee, dates; decisions; the named document or thread. Merge the
@@ -92,7 +121,8 @@ Read once early in the call (in a quiet poll after the speech), and again when a
   such as "Use Mac mic"). Dock: the agenda as one line with progress (expands on click),
   Now/Next in a presentation, then pinned cards (📌 on any tip, the speech, the checklist,
   the status and the wrap-up; an unpinned card returns to its place). Bottom row: one input
-  (typing searches the fact book locally, Enter sends the text to Claude as `@@ASK`),
+  (typing searches the fact book locally, Enter sends the text to Claude as a thread, `@@THREAD`, or as `@@ASK`
+  for a command),
   ⏸/▶ pause or resume tips (`@@SET tips_paused=on|off`) and 🆘 HELP NOW (`@@SOS`), plus the
   quick-ask chips. A slim line under the top bar shows who is speaking now (from the voice
   clusters: a name or "Speaker 2"); clicking it renames the speaker, fixes one line or merges
@@ -121,7 +151,7 @@ Read once early in the call (in a quiet poll after the speech), and again when a
   `interview` | `transcript`), `@@SET hiring_role=`, `@@SET audience=` (`auto` | `team` | `client` |
   `boss`), `@@SET proactive=` (`on` | `off`), `@@SET comment_rate_seconds=N` (only matters
   with proactive on; overrides `settings.tips.comment_rate_seconds`, `0` = off),
-  `@@SET tips=` (`on` | `off`; off: emit nothing except answers to `@@ASK`, `@@SOS` and acks, keep the
+  `@@SET tips=` (`on` | `off`; off: emit nothing except answers to `@@ASK`, `@@THREAD`, `@@SOS` and acks, keep the
   transcript and the wrap-up; `call_type=transcript` means tips off from the start, rules/meeting.yaml > tips),
   `@@SET call_lang=` (`uk` | `en` | `mix`, or a set like `de+en`; 0.8.5, owner: `uk` and `en` mean that
   language only, as at the start of a call, `mix` is Ukrainian with English) and `@@SET mic_device=`

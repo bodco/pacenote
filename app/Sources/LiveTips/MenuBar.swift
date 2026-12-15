@@ -15,7 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var panel: MenuBarPanelController?      // Pacenote 0.8 (F1): the menu bar panel instead of an NSMenu
     var menuLang = L10n.lang
     var clock: Timer?               // the elapsed time next to the menu bar icon while recording
-    var lastStatus = EngineStatus()
+    /// PB-264: every new status also lands in `CallLiveState.polledStatusState`, so "is a call live" is a memory read anywhere.
+    var lastStatus = EngineStatus() { didSet { CallLiveState.setPolled(state: lastStatus.state) } }
+    private var menuIconKey = ""          // PB-264: the icon and notice dot last set; an unchanged one is not drawn again
     /// PB-164 (fix round 7): true once the background poll has filled `lastStatus`.
     var statusPolled = false
     var floatingControls: FloatingCallController?
@@ -35,6 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var appRoot: String { config.effectiveAppRoot(appSupport: AppPaths.support.path) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // PB-206 (0.32.0 S3): first, before the engine paths and the updater look at this copy: offer to move it to
+        // /Applications (disk image, Downloads, translocated); read the marker a Screen Recording prompt left
+        MainActor.assumeIsolated { ScreenGrantFlow.consumeAtLaunch(); MoveToApplications.offerIfNeeded() }
         NSWindow.allowsAutomaticWindowTabbing = false      // 0.8.7 (A1): "Prefer tabs" never glues the windows together
         _ = PNFonts.once                                    // redesign block 1: Barlow, Inter Tight, JetBrains Mono, IBM Plex Mono (Resources/Fonts)
         MainThreadWatch.start()                             // PB-99: a main-thread stall over 250 ms is a line in logs/app.log
@@ -59,11 +64,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { DriveRecordings.shared.resumeQueue(); CallSyncService.shared.start(); CRMCallLogger.start() } }
         // PB-127 (review 3): Notion pages left at "The meeting notes are being written" get their notes (or the failed line)
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { MainActor.assumeIsolated { CallEngine.shared.retryNotionFills() } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { CallEngine.shared.continueAtLaunch() } }     // PB-130
+        CallEngine.shared.closeDeadCallAtLaunch {}      // PB-172: Home never shows a dead call at launch (off the main thread)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { CallEngine.shared.closeDeadCallAtLaunch { CallEngine.shared.continueAtLaunch() } }     // PB-130; PB-172: a dead call's status first
         // 0.26.2 (call folders, B6): flat calls move into their call folders, a few seconds after launch (move only)
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { CallMigration.runAtLaunch() }
         // PB-92: calls a quit app left waiting for the judge go back to its queue (after the call folders moved)
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { CallEngine.shared.queueJudgeLeftovers() }
+        CallEngine.shared.scheduleNightJudge()      // PB-257: the owner's capped calls, judged at night
         // PB-115 (SX1): the team calendar sync, after the accounts load
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { TeamCalendarSync.shared.start() } }
         SetupModel.healEnginePython()       // 0.26.3: and runs a Python that has the engine's modules
@@ -130,10 +137,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { MeetingEndWatch.shared.start() } // 2026-11-10 (owner): hanging up in the meeting ends the call
         MainActor.assumeIsolated { SheetReminder.shared.start() }   // 0.10.0 (Meeting Sheet, phase 5): N minutes before a call with gaps
         UpdateService.shared.start()      // 0.16.0 (D3): Sparkle 2, at launch and twice a day, never during a call
+        MainActor.assumeIsolated { AppFolderMover.recoverStranded() }   // PB-187: parts left in the old app folder follow the settings
         updateCoreIfNeeded()
         MainActor.assumeIsolated { ComponentRefresher.shared.start() }   // PB-131: own Python and packages after an update
         // Up next (2026-10-27): the switch goes on when the old call's recorder has stopped.
-        NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { [weak self] n in
+        // PB-262: when the call is saved, not when its tail is transcribed: the next call starts at once
+        NotificationCenter.default.addObserver(forName: CallEngine.callSaved, object: nil, queue: .main) { [weak self] n in
             MainActor.assumeIsolated {
                 // Home's Recent calls (2026-10-27): recorded before a switch starts the next call.
                 let ce = CallEngine.shared
@@ -188,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated { self?.takePendingCallLink() }      // PB-117: a link that started the app
                 // 0.16.0 (D3): What's new after an update, once, never during a call
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { WhatsNewWindow.showIfNeeded(callIsLive: CallEngine.shared.isRunning) } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { MainActor.assumeIsolated { StorageFirstRunWindow.showAtStart() } }   // PB-122 app-T4: flag sx3 only
             }
         } else { homeReady = true }      // 2026-10-27 (owner): Home is the app's main window
     }
@@ -431,7 +441,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: L("menubar.home"), action: #selector(openHome), keyEquivalent: "0").target = self
         appMenu.addItem(withTitle: L("menubar.startCall"), action: #selector(startCall), keyEquivalent: "n").target = self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: L("menubar.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        // PB-206 QA F1: the person's own Quit clears the Screen Recording relaunch marker first
+        appMenu.addItem(withTitle: L("menubar.quit"), action: #selector(quitByPerson), keyEquivalent: "q").target = self
         appItem.submenu = appMenu
         let editItem = NSMenuItem()
         main.addItem(editItem)
@@ -459,6 +470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         help.addItem(withTitle: L("settings.how.title"), action: #selector(openHowItWorks), keyEquivalent: "").target = self
         help.addItem(withTitle: L("menubar.welcomeTour"), action: #selector(openOnboarding), keyEquivalent: "").target = self   // 0.8.7.1: also in Help
         help.addItem(withTitle: L("diag.menu"), action: #selector(exportDiagnostics), keyEquivalent: "").target = self   // 0.24.1 (F7)
+        help.addItem(withTitle: L("diag.copy"), action: #selector(copyDiagnostics), keyEquivalent: "").target = self   // PB-205
         help.addItem(NSMenuItem.separator())
         help.addItem(withTitle: L("menubar.demo"), action: #selector(showDemo), keyEquivalent: "").target = self
         help.addItem(withTitle: L("menubar.demoPresentation"), action: #selector(showDemoPresentation), keyEquivalent: "").target = self
@@ -484,6 +496,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             LiveStatusStore.shared.poll(upNextBases: upNextBases, liveFile: liveFile,
                                         engineRunning: ce.isRunning, needRestoreNotion: needRestoreNotion) { [weak self] cfg, reg, st, isLive, month in
                 guard let self else { return }
+                let span = ActionTrail.span("menu_bar.refresh")       // PB-264: the stall line names the last busy step
+                defer { span.end() }
                 let root = cfg.effectiveAppRoot(appSupport: AppPaths.support.path)
                 IndexService.shared.configure(projects: reg.projects, appRoot: root,
                                               python: cfg.engine.python, enabled: cfg.localAI.enabled)
@@ -492,10 +506,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.warnIfNoAudio(st)
                 self.warnIfMicMuted(st)
                 if self.menuLang != L10n.lang { self.menuLang = L10n.lang; self.installMainMenu() }     // the app menu follows the language
+                let fill = ActionTrail.span("menu_bar.fill_panel")
                 self.fillPanel(st, isLive: isLive, month: month, cfg: cfg)
+                fill.end()
+                let strip = ActionTrail.span("floating_controls.refresh")
                 self.floatingControls?.refresh(st, config: cfg)
+                strip.end()
+                let spend = ActionTrail.span("menu_bar.spend_watch")
                 SpendWatch.check(config: cfg)
                 let providerAlert = SpendWatch.anyAlert(config: cfg)
+                spend.end()
                 let nearLimit = st.callSpentUSD >= cfg.budget.callSoftUSD || month >= cfg.budget.monthlyHardUSD * 0.9 || providerAlert
                 let icon: Brand.MenuIconState = st.state == "recording" ? .recording
                     : nearLimit ? .nearLimit
@@ -508,8 +528,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let rejected: NoticeLevel? = s.rejected.isEmpty ? nil : .error
                 let credit: NoticeLevel? = s.creditWarnings.isEmpty ? nil : s.creditWarnings.contains { $0.fallback == nil } ? .error : .warning
                 let dot = [unread, muted, rejected, credit].compactMap { $0 }.max { $0.rank < $1.rank }
-                self.item?.button?.image = Brand.menuBarImage(icon, notice: dot)
-                self.item?.button?.contentTintColor = nil
+                // PB-264: a new image every 2 s made the status item redraw each time; set it only when the icon or dot changed
+                let iconKey = "\(icon)|" + (dot.map { "\($0)" } ?? "-")
+                if iconKey != self.menuIconKey || self.item?.button?.image == nil {
+                    self.menuIconKey = iconKey
+                    self.item?.button?.image = Brand.menuBarImage(icon, notice: dot)
+                    self.item?.button?.contentTintColor = nil
+                }
                 self.setClock(st.state == "recording")      // ticks the panel's elapsed time; nothing is written next to the icon
             }
         }
@@ -586,10 +611,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc func sendToNotion() {
         guard !CallEngine.shared.isRunning, CallEngine.shared.restoreLastCall(), let f = CallEngine.shared.lastFile else { return }
-        CallEngine.shared.writeToNotion(file: f)
+        // PB-6 T4a: the PM's own Send to Notion: a page deleted from Notion asks "Send it again?" first
+        MainActor.assumeIsolated { NotionWriteGate.manual(file: f, origin: .panel) { CallEngine.shared.writeToNotion(file: f) } }
     }
     @objc func openSetup() { MainActor.assumeIsolated { SetupWindow.show() } }
     @objc func exportDiagnostics() { MainActor.assumeIsolated { Diagnostics.export() } }
+    @objc func copyDiagnostics() { MainActor.assumeIsolated { Diagnostics.copyText() } }
     @objc func openOnboarding() { MainActor.assumeIsolated { if gatedToSignIn() { return }; OnboardingWindow.show() } }
     @objc func openSettings() { MainActor.assumeIsolated { if gatedToSignIn() { return }; SettingsWindow.show() } }
     @objc func openHowItWorks() { MainActor.assumeIsolated { HowItWorksWindow.show() } }
@@ -766,6 +793,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateLater
     }
+    @objc func quitByPerson() { MainActor.assumeIsolated { ScreenGrantFlow.disarm(); NSApp.terminate(nil) } }
     @objc func requestMic() { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
 
     @objc func showTips() { showTips(status: nil) }
@@ -878,7 +906,10 @@ final class StartCallModel: ObservableObject {
     @Published var recording = AppConfigStore.shared.config.recording.defaultForCall
     @Published var hiringRole = "observer"      // interview: observer | interviewer | coach (as in the skill)
     @Published var tipModel = ""                // "" = the model from Settings > AI
-    @Published var language = "uk"
+    @Published var language = "uk" { didSet { languageAt = Date() } }
+    /// PB-266: when `language` was set (a series entry or a saved Up Next call: when that was saved), so a later pick in
+    /// the tips window for this project wins at the start.
+    var languageAt = Date()
     @Published var note = ""
     /// 2026-10-26 (owner): a template instead of an empty field; empty lines of it are not sent.
     /// 2026-10-27 (owner): the template follows the interface language; no Ukrainian words in an English UI.
@@ -990,6 +1021,12 @@ final class StartCallModel: ObservableObject {
     /// Open the window now and start recording when the call begins (the other side speaks, or Start).
     @Published var standby = UserDefaults.standard.object(forKey: "standby") as? Bool ?? true {
         didSet { UserDefaults.standard.set(standby, forKey: "standby") }
+    }
+    /// PB-268: this call is an online meeting (its calendar event has a Meet, Zoom or Teams link), so in standby the
+    /// PM's own speech starts the recording too. An event with no link (in person) waits for the other side or Start.
+    var meetingEvent: Bool {
+        guard let id = calEventID, let e = CalendarService.shared.event(id) else { return false }
+        return !(e.link ?? "").trimmingCharacters(in: .whitespaces).isEmpty
     }
     struct MicInput: Decodable, Hashable { var uid: String; var name: String; var builtin: Bool; var `default`: Bool }
 
@@ -1186,9 +1223,16 @@ final class StartCallModel: ObservableObject {
         // QA 26.10: the language follows the project (English client -> English) until the PM picks one.
         guard !languageTouched else { return }
         // 0.25 (R5): otherwise the languages of Settings > Transcription (Ukrainian when not set)
+        // PB-266: the languages last picked in the tips window for this project come first; an English client puts
+        // English first and keeps the other Settings languages (it used to drop them: English only)
         let own = AppConfigStore.shared.config.callLanguage
-        language = (project?.clientLanguage.lowercased().hasPrefix("english") ?? false) ? "en" : (own.isEmpty ? "uk" : own)
+        language = CallLanguageDefaults.start(remembered: rememberedLanguage?.value, settings: own,
+                                              englishClient: project?.clientLanguage.lowercased().hasPrefix("english") ?? false)
     }
+
+    /// PB-266: the key the tips window remembers this call's languages under (the start request's slug).
+    var languageSlug: String { project?.slug ?? workspace?.name.lowercased() ?? "" }
+    var rememberedLanguage: (value: String, at: Date?)? { CallLanguageDefaults.remembered(slug: languageSlug, in: .standard) }
 
     /// `participants`: the people of this call and of the series' earlier calls (StartCallModel.lookUp, read off the main
     /// thread).
@@ -1196,8 +1240,11 @@ final class StartCallModel: ObservableObject {
     /// the start builds its request on the main thread with no file check.
     func requestJSON(participants people: [String], found: StartFound) -> [String: Any]? {
         guard let root = root, !root.isEmpty else { note = L("call.noFolder"); return nil }
-        let langs: (String, [String]) = language == "en" ? ("en", ["en"]) : language == "en+es" ? ("en", ["en", "es"])
-            : language == "uk" ? ("uk", ["uk"]) : ("uk", ["uk", "en"])
+        // PB-266: a pick in the tips window made after this form's languages were set wins (an Up Next call or an open
+        // form made before it); any set is sent in its order (en+uk was sent as uk+en)
+        let r = rememberedLanguage, chosen = CallLanguageDefaults.newer(language, setAt: languageAt, remembered: r?.value, rememberedAt: r?.at)
+        if chosen != language { language = chosen }
+        let langs = CallLanguageDefaults.request(language)
         // PB-164 (fix round 8): the last used project is written on the ordered save queue, as a change of these two
         // fields of the saved registry (never a whole older copy over a Settings save). A file that is there but cannot be
         // read (a cloud folder still syncing it) is left as it is; with no file yet, this window's registry is saved
@@ -1215,10 +1262,13 @@ final class StartCallModel: ObservableObject {
         return ["project_dir": root, "title": title.isEmpty ? (project?.name ?? workspace?.name ?? "Meeting") : title,
                 "slug": project?.slug ?? workspace?.name.lowercased() ?? "", "call_type": callType, "audience": audience,
                 "hiring_role": callType == "interview" ? hiringRole : "", "tip_model": tipModel,
-                "me_lang": langs.0, "langs": langs.1, "me_langs": language == "uk+en" ? ["uk", "en"] : [langs.0],
+                "me_lang": langs.me, "langs": langs.langs, "me_langs": langs.meLangs,
                 "context": cleanContext(dirs: found.folderDirs), "participants": people, "pm_projects": pmProjects,
                 "workspace": workspace?.name ?? registry.workspaces.first { w in w.projects.contains(project?.slug ?? "\u{0}") }?.name ?? "",
                 "scheduled_at": ISO8601DateFormatter().string(from: callDate), "mic_device": micDevice, "standby": standby,
+                // PB-268: the PM's own speech may start a standby call on an online meeting. The mic check runs before
+                // the recorder opens the mic (afterwards it would always be busy).
+                "meeting_event": meetingEvent, "meeting_app": standby && AutoStart.micInUse(),
                 "project_config": project?.config ?? "", "people": people, "people_team": peopleTeam,
                 "voices_remember": !publicCall, "prep_file": found.prepFile ?? "",
                 "crm_base": crmBase(prepFile: found.prepFile, briefPath: found.briefPath) ?? "",       // H2 (PB-58): the HubSpot link this window showed goes with the call
@@ -1359,6 +1409,7 @@ extension AppDelegate {
     /// off the main thread.
     @MainActor
     private func launchReadiness(_ model: StartCallModel, missing: [String]) -> String? {
+        CallEngine.shared.tipsEngineBlocked = false
         switch CallEngine.shared.readiness(missing: missing) {
         case .blocked(let missing):
             AppLog.app("call: not started, missing " + missing.joined(separator: ","))
@@ -1370,6 +1421,7 @@ extension AppDelegate {
             AnalyticsTracker.shared.track("call_blocked", ["reason": why])
             if model.callType != "transcript" { model.callType = "transcript" }
             CallEngine.shared.startReady = false
+            if why == "tips_missing" { CallEngine.shared.tipsEngineBlocked = true }      // PB-190: no tips engine to crash
         case .ready:
             CallEngine.shared.startReady = true
         }
@@ -1494,7 +1546,8 @@ extension AppDelegate {
     func notifySwitchFailed(_ text: String, _ model: StartCallModel) {
         UpNext.shared.save(model)
         // 0.26.0 (block 2): a notice, not an alert; the call stays in Up next
-        NoticeCenter.shared.post(L("sw.failed", ["title": model.effectiveTitle, "why": text]), level: .error)
+        NoticeCenter.shared.post(L("sw.failed", ["title": model.effectiveTitle, "why": text]), level: .error,
+                                 action: SystemProbe.isHelperError(text) ? .copyDiagnostics : nil)     // PB-243: the helper error card
     }
 }
 

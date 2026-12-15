@@ -13,7 +13,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 import jsonschema
 
@@ -24,16 +24,20 @@ from . import usage
 from . import codriver
 from . import topic_gate
 from . import topic_meaning
+from . import tip_filter
 from . import brief_guard
+from . import contested
 from . import agenda as agenda_mod
+from . import time_budget
 from . import agreement
 from . import commitments as register
+from . import rehearsal_memory
 from .cost import cost_usd
 from .prompt import disabled_triggers
 from .providers import HedgedProvider
 from .signals import Detector
-from .situation import jaccard, next_situation
-from .transcript import Line, s_to_hms
+from .situation import jaccard, next_situation, fresh_asks, streamed_head, _dicts_with
+from .transcript import Line, hms_to_s, s_to_hms
 
 WORD = re.compile(r"\w+", re.UNICODE)
 
@@ -206,6 +210,14 @@ def decision_conflict_card(d: dict, c: dict, t: str, uk: bool) -> dict:
     return {"schema_version": 1, "engine": "app", "kind": "decision_conflict", "level": "info", "t": t, "at": t,
             "src": c.get("t") or t, "who": str(c.get("who") or ""), "gist": gist, "items": [remind] if remind else []}
 
+def threads_path(cfg: dict, out_dir: Path, stem: str) -> Path:
+    """Ask threads: <call>.app.threads.jsonl next to the tips file the window reads (live mode passes tips_out)."""
+    tips = str(cfg.get("tips_out") or "")
+    if tips.endswith(".tips.jsonl"):
+        return Path(tips[:-len(".tips.jsonl")] + ".threads.jsonl")
+    return call_layout.sidecar(out_dir / stem, ".app.threads.jsonl")
+
+
 class JsonlWriter:
     def __init__(self, path: Path):
         self.path = path
@@ -217,6 +229,17 @@ class JsonlWriter:
             f.write(json.dumps(obj, ensure_ascii=False, default=lambda o: str(type(o).__name__)) + "\n")
 
 
+def _contested_cfg_of(eng) -> dict:
+    """PB-251: the engine's contested settings (an engine built without __init__ in a test has the defaults)."""
+    return getattr(eng, "contested_cfg", None) or contested.DEFAULTS
+
+
+def _contested_pool_of(eng) -> Tuple[str, str]:
+    """PB-251: the call picture's PREPARED FACTS and FOUND blocks; ("", "") for an object that is no full engine."""
+    pool = getattr(eng, "_contested_pool", None)
+    return pool() if pool is not None and hasattr(eng, "contested_cfg") else ("", "")
+
+
 class PhraseLangWriter(JsonlWriter):
     """PB-106: the tips file's writer; every tip, answer and card with a phrase passes `check` (the phrase language
     backstop) right before it is written, whichever path made it."""
@@ -226,8 +249,13 @@ class PhraseLangWriter(JsonlWriter):
         self.check = check
 
     def write(self, obj: dict) -> None:
-        if isinstance(obj, dict) and obj.get("phrase"):
+        # PB-251: a card with items or a detail passes too (a contested fact is taken out of them, _phrase_backstop);
+        # r6: a gist too, so no path can write a card whose gist states a contested fact
+        if isinstance(obj, dict) and (obj.get("phrase") or obj.get("items") or obj.get("detail") or obj.get("details")
+                                      or obj.get("gist")):
             obj = self.check(obj)
+            if obj is None:          # PB-251 r6: a card whose gist states a contested fact (_phrase_backstop final)
+                return
         super().write(obj)
 
 
@@ -360,6 +388,22 @@ WRAP_EVENT = ("WRAP CHECK: the call may be ending (someone asked whether there i
 
 def not_answered(obj: Optional[dict]) -> bool:
     return (not obj) or bool(obj.get("skip")) or obj.get("answered") is False
+
+
+def search_roots(cfg: Optional[dict]) -> List[str]:
+    """The folders a search may read: the project folder and the folders added to the call, never the Company
+    playbook (PB-118: it has its own block, with no client scope). The one place for it: the engine's own search and
+    the CLI ways of a thread (thread_agent, review PB-179 r3: they took the raw folders) both use this."""
+    from . import company
+    cfg = cfg or {}
+    pb = company.playbook_dir(cfg)
+    roots: List[str] = []
+    for d in [cfg.get("project_root")] + list(cfg.get("extra_dirs") or []):
+        if isinstance(d, str) and d and d not in roots and Path(d).is_dir():
+            if pb and company.inside(d, pb):
+                continue
+            roots.append(d)
+    return roots
 
 
 def no_ready_answer(kind: str, uk: bool, searching: bool = True, playbook: bool = False,
@@ -520,6 +564,31 @@ def _on_topic(key: set, words: set) -> bool:
     return False
 
 
+def help_now_hold(question: str, lang: str, rule: Optional[dict]) -> Optional[Tuple[str, str]]:
+    """PB-176 (rules/diet.yaml > help_now_hold): the holding line HELP NOW shows at once while the model answers, as
+    (kind, line), or None (no line in this language, or no rule). question is the other side's open question ("" when
+    there is none): the first kind whose pattern matches it, else "question"; no question: "other". No model call."""
+    rule = rule or {}
+    lang = str(lang or "")
+    pick = None
+    if question.strip():
+        # the last sentence, its leading fillers off, so "^when" means a question that starts with "when"
+        tail = [s for s in re.split(r"(?<=[.!?])\s+", question.strip()) if s.strip()][-1]
+        fill = "|".join(re.escape(str(w)) for w in (rule.get("fillers") or []))
+        if fill:
+            tail = re.sub(r"^\W*(?:(?:{})\b[\s,]*)+".format(fill), "", tail, flags=re.I)
+        tail = tail.strip(" \t,;:-")
+        for k in rule.get("kinds") or []:
+            if any(re.search(p, tail, re.I) for p in (k.get("match") or [])):
+                pick = (str(k.get("name") or "question"), k)
+                break
+        pick = pick or ("question", rule.get("question") or {})
+    else:
+        pick = ("other", rule.get("other") or {})
+    line = str(pick[1].get(lang) or "").strip()
+    return (pick[0], line) if line else None
+
+
 CYRILLIC = re.compile(r"^[а-щьюяєіїґ'ʼ’]+$")
 # PB-119 review r3: tags that name a kind of card, not its subject (rules/sales.yaml > help_now_card > generic_tags)
 CARD_GENERIC_TAGS = ("competitor", "competitors", "objection", "objections", "answer", "faq", "general", "конкурент",
@@ -619,6 +688,22 @@ def is_backchannel(text: str) -> bool:
         return False
     words = re.findall(r"[\w'ʼ’-]+", t.lower())
     return len(words) <= 1 or (len(words) <= 4 and all(w in BACKCHANNEL for w in words))
+
+
+def question_said(text: str, limit: int = 100) -> str:
+    """PB-169 r1: the question in a line as it was said, for a quote on a card: from the first sentence with "?" to
+    the last one ("... реліз експорту? Так?" keeps the question, not only the tag), the whole line when none has one.
+    Over `limit` the end is kept from a word boundary with a leading "…", so the "?" is never cut off (a long
+    preamble goes instead)."""
+    t = re.sub(r"\s+", " ", text or "").strip()
+    parts = re.split(r"(?<=[.!?…])\s+", t)
+    asked = [n for n, s in enumerate(parts) if "?" in s]
+    s = " ".join(parts[asked[0]:asked[-1] + 1]) if asked else t
+    if len(s) <= limit:
+        return s
+    tail = s[-(limit - 1):]
+    cut = tail.find(" ")
+    return "…" + (tail[cut + 1:] if 0 <= cut < len(tail) - 1 else tail)
 
 
 def last_question_and_answer(hist: List[Line]):
@@ -742,9 +827,11 @@ def find_item(obj: dict, srcs: List[str], text: str, src: str, done: float, uk: 
     return {k: v for k, v in item.items() if v not in ("", [], None)}
 
 
-def ask_span(line: Line, a: dict, now: float) -> dict:
+def ask_span(line: Line, a: dict, now: float, perf: Optional[dict] = None) -> dict:
+    """perf (PB-174): the call picture's stage times (sit_start, sit_asks_at, sit_early), so a replay splits an ask's
+    lag into the wait for the picture, the picture's own model call and the tip (latency_audit asks)."""
     return {"line_id": line.line_id, "src": line.t, "speaker": line.speaker, "seg_end": line.seg_end,
-            "written": line.written, "available_at": now, "route": "situation",
+            "written": line.written, "available_at": now, "route": "situation", **(perf or {}),
             "event": "Open {} to the PM from {}: {}. Give the PM the answer or the next step: gist = what is asked, "
                      "phrase = a ready sentence, items = 1-2 facts from the brief, fact book or call. Skip if the PM "
                      "already answered.".format(a.get("type", "question"), a.get("who", "someone"), a.get("what", "")),
@@ -975,13 +1062,21 @@ class Engine:
         self.pool = ThreadPoolExecutor(max_workers=cfg.get("max_parallel_calls", 4))
         self.futures = []
         self.tips: List[dict] = []
+        self._hold_open: set = set()              # PB-176: uids of HELP NOW holding lines no answer has replaced yet
+        # ask threads (spec 07.12): typed questions as threads, their own file and their own pool (not the 2 slots
+        # and the 12 per call of the automatic searches); only the spend limit stops them
+        self.threads: Dict[str, dict] = {}
+        self.thread_futures: list = []
+        self._thread_pool: Optional[ThreadPoolExecutor] = None
+        self.out_threads = JsonlWriter(threads_path(cfg, out_dir, stem))
         self.last_nonred_emit: Optional[float] = None
         self.last_classify_at: Optional[float] = None
         self.classify_busy = False
         self.classify_pending: Optional[Line] = None
         self.tipped_lines = set()
         self.out_tips = PhraseLangWriter(Path(cfg["tips_out"]) if cfg.get("tips_out") else
-                                         call_layout.sidecar(out_dir / stem, ".app.tips.jsonl"), self._phrase_backstop)
+                                         call_layout.sidecar(out_dir / stem, ".app.tips.jsonl"),
+                                         lambda o: self._phrase_backstop(o, final=True))
         self.out_llm = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.llm.jsonl"))
         self.out_timing = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.timing.jsonl"))
         self.tip_validator = jsonschema.Draft202012Validator(rules.model_tip_schema)
@@ -1025,10 +1120,15 @@ class Engine:
         self.sit_busy = False
         self.sit_pending = False
         self.sit_last_at: Optional[float] = None
+        self.sit_paced_at: Optional[float] = None    # PB-174: the last round that restarted the interval
+        self.sit_pending_paced = False               # PB-174: a line due on the interval waits for the running round
         self.sit_last_line = -1
         self.sit_interval = cfg.get("situation_interval_s", 10)
         self.sit_enabled = cfg.get("situation", True) and bool(self.models.get("classify"))
         self.sit_asks_tipped = set()
+        self.sit_heads: Dict[int, tuple] = {}    # PB-174: last new line id -> (revision, streamed head) until it is in
+        self.sit_on_text = None                  # PB-174: the running picture round's stream callback
+        self.sit_waiting: Optional[bool] = None  # PB-174: a line not yet due waits for tick() (True: a strong one)
         self.mute_spans: List[list] = []         # PB-104: [[start, end or None], ...] HH:MM:SS, the PM's mic muted in Pacenote
         self.speech_items: List[str] = []
         self.speech_item: Optional[dict] = None
@@ -1044,9 +1144,16 @@ class Engine:
         self.agenda_raised: set = set()      # 0.9.7: stable ids of the items that were "now" at least once this call
         self.agenda_manual: Dict[int, str] = {}
         self.agenda_sent: Optional[list] = None
+        # PB-253-B, by stable item id: the points of a list item [(text, ticked)], the covered points ((id, text)),
+        # when the model last changed an item's state (the 120 s hold), and the done items waiting for their hold
+        self.agenda_point_texts: Dict[str, list] = {}
+        self.agenda_covered: set = set()
+        self.agenda_changed: Dict[str, float] = {}
+        self.agenda_pending: set = set()
         self.register_dir = cfg.get("register_dir") or ""
         # 0.8.7 (rules/sales.yaml): sales mode on top of any call type; None = off, nothing changes
         self.t_started = clock()
+        self.time_coach = time_budget.TimeCoach(cfg.get("planned_min"))     # PB-253-C: the real time budget
         self._setup_sales(cfg, rules)
         self.commit_proposed: set = set()
         self.onme_ticked: Dict[str, bool] = {}
@@ -1061,6 +1168,10 @@ class Engine:
         # 0.8.8 (rules/decisions.yaml): the project's active decisions from the local snapshot, never from Notion live
         self.active_decisions = load_active_decisions(cfg.get("project_dir") or "")
         self.conflicts_shown: set = set()
+        # PB-251 (rules/diet.yaml > contested): prepared facts contradicted on this call, each shown once, then kept out
+        self.contested_cfg = contested.cfg(getattr(rules, "diet", None))
+        self.contested: List[dict] = []
+        self.contested_shown: set = set()
         # PB-149: Settings > AI > Tips > Agreement check (owner 29.11: off by default). Off: no index; nothing of the check
         # runs on the live path. PB-153: the call picture is never asked for a kind or a condition; the after-call notes
         # record the terms (callnotes --agreements), the live path only compares them.
@@ -1221,10 +1332,23 @@ class Engine:
         say = call_language.language_name(self._say_lang())
         return tips if say == tips else "{} (the phrase, said aloud to the other side: {})".format(tips, say)
 
-    def _phrase_backstop(self, obj: dict) -> dict:
+    def _phrase_backstop(self, obj: dict, final: bool = False) -> dict:
         """The last check before a card is written: a phrase in the other script than the call's output language
         is never shown, the card goes on without it. The PM's own speech card and a phrase labelled for a teammate
-        ("→ Emily: ...") are left as they are. Logged to the timing file."""
+        ("→ Emily: ...") are left as they are. Logged to the timing file.
+        PB-251: first a contested fact is taken out of its items and sentences, whichever path made the card.
+        r6: final (the tips file writer, every card passes it) also checks the gist, so no path can forget it. A
+        card the PM asked for got its honest gist at the source (_contested_answer: HELP NOW, a typed question, the
+        folder search, the wrap checkpoint, an asked search in _answer_held), and an automatic tip, answer or risk
+        was dropped by its own gate; a gist that still states a contested fact here is a path that skipped both, and
+        its card is not written (None, a timing row with late=True), never a second "no longer holds" card.
+        The call at the source (final=False) leaves the gist to those gates."""
+        if final and obj.get("kind") in self.CONTESTED_KINDS and self._contested_gist(obj):
+            self.out_timing.write({"outcome": "contested_fact", "late": True, "uid": obj.get("uid"),
+                                   "kind": obj.get("kind"), "trigger": obj.get("trigger"), "src": obj.get("src"),
+                                   "emit_at": self.clock()})
+            return None
+        self._contested_scrub(obj)
         phrase = obj.get("phrase")
         if obj.get("kind") == "speech" or not isinstance(phrase, str) or phrase.startswith(say_lang.TEAM_MARK):
             return obj
@@ -1250,7 +1374,7 @@ class Engine:
             obj["phrase"] = re.sub(r"^→\s*(?:[^:\n]{1,40}:\s*)?", "", ph)
 
     def _helper_lang(self, obj: dict, keep: bool, line: Optional[Line] = None, q: str = "",
-                     phrase_ok: Optional[bool] = None, strip: bool = True) -> Optional[str]:
+                     phrase_ok: Optional[bool] = None, strip: bool = True, items: bool = False) -> Optional[str]:
         """The model's helper text before it is shown (PB-106 acceptance 2): gist, detail and note in the tips
         language, never wholly in the other one, never two in one line. A detail or note that fails goes (the card
         stays). A gist that fails: `keep` False, the caller drops the card; `keep` True (a red card, a question to
@@ -1265,6 +1389,10 @@ class Engine:
         for k in ("detail", "why", "note"):
             if isinstance(obj.get(k), str) and say_lang.off_line(obj[k], tips):
                 obj.pop(k)
+        if items and isinstance(obj.get("items"), list):
+            # PB-169: on an answer card a bullet wholly in the other language goes (the card stays); a bullet with
+            # English terms stays, and other card kinds keep their bullets as before (r1)
+            obj["items"] = [i for i in obj["items"] if not say_lang.other_bullet(point_text(i), tips)]
         gist = str(obj.get("gist") or "")
         off = say_lang.off_line(gist, tips)
         if off and keep:
@@ -1273,6 +1401,29 @@ class Engine:
                 phrase_ok = bool(ph) and self._say_ok(ph, line or self._last_theirs())
             obj["gist"] = self._own_gist(gist, line, q, phrase_ok, bool(obj.get("items") or tip_detail(obj)))
         return off
+
+    @staticmethod
+    def _as_said(q: str, line: Optional[Line]) -> str:
+        """PB-169: a question quoted on a card is what was said: when the model translated it (the line is in another
+        script than the quote), the line's own words are quoted instead."""
+        if line is None or not (line.text or "").strip() or not call_language.normalize(line.lang):
+            return q
+        return question_said(line.text) if say_lang.wrong_language(q, line.lang) else q
+
+    _ASKS_QUOTE = re.compile(r"\b(asks|is asking|питає|запитує)(\s*[:,]?\s*)([«“\"])(.+?)([»”\"])", re.I)
+
+    def _requote(self, obj: dict, line: Optional[Line]) -> None:
+        """PB-169: the question after "asks" in a gist ("🟠 Mike asks: «...»") is quoted as it was said, and the word
+        "asks" is in the tips language. Only that quote: a quoted source title or term stays as the model wrote it."""
+        gist = obj.get("gist")
+        if not isinstance(gist, str):
+            return
+        word = {"uk": "питає", "en": "asks"}.get(self._helper_tips() or "")
+
+        def fix(m):
+            q = self._as_said(m.group(4), line) if line is not None else m.group(4)
+            return (word or m.group(1)) + m.group(2) + m.group(3) + q + m.group(5)
+        obj["gist"] = self._ASKS_QUOTE.sub(fix, gist, count=1)
 
     def _own_gist(self, gist: str, line: Optional[Line], q: str, phrase: bool, facts: bool) -> str:
         """The engine's gist in the tips language for a card whose gist failed the language check: the model's
@@ -1317,9 +1468,13 @@ class Engine:
                     obj.pop("phrase", None)
                     run.span["phrase_lang"] = {"dropped": True, "want": want}
         question = run.trigger == "direct_question"
+        answer = run.trigger == "question_any" or obj.get("trigger") == "question_any"
+        if answer:
+            self._requote(obj, run.line)
         keep = obj.get("level") == "red" or question
         off = self._helper_lang(obj, keep, run.line if question else None,
-                                phrase_ok=bool(str(obj.get("phrase") or "").strip()), strip=False)
+                                phrase_ok=bool(str(obj.get("phrase") or "").strip()), strip=False,
+                                items=answer or question)
         if off:
             run.span["gist_lang"] = off + ("_rewritten" if keep else "")
             if keep and not question and not (obj.get("phrase") or obj.get("items") or tip_detail(obj)):
@@ -1422,8 +1577,12 @@ class Engine:
                     m = re.match(r"^\S+\s+(?:decided|вирішили):\s*(.*?)(?:\s+\([^()]*\))?$", str(r.get("gist") or ""))
                     if m:
                         self.conflicts_shown.add(m.group(1)[:60].lower())
+                elif kind == "tip" and r.get("trigger") == "contested_fact" and isinstance(r.get("contested"), dict):
+                    self._contested_add(r["contested"])         # PB-251: contested for the rest of the call
                 elif kind == "tip" and r.get("trigger") == "topic_primer" and r.get("topic"):
                     self.cd_primer_topics.append(str(r["topic"]))
+                elif kind == "tip" and r.get("uid") == time_budget.CARD_UID:
+                    self.time_coach.card_done = True            # PB-253-C: the owner and date card is once a call
                 elif kind == "situation":
                     sit = r
                 elif kind == "deal":
@@ -1431,7 +1590,8 @@ class Engine:
                 if kind == "tip" and r.get("sales") and r.get("uid") and getattr(self, "sales", None) is not None:
                     self.sales.fired.add(str(r["uid"]))
             if sit is not None:
-                self.situation = {k: v for k, v in sit.items() if k not in ("schema_version", "engine", "kind", "t", "at")}
+                self.situation = {k: v for k, v in sit.items() if k not in ("schema_version", "engine", "kind", "t", "at",
+                                                                            "minutes_left", "budget_min", "budget_from")}
                 for a in self.situation.get("asks") or []:
                     if isinstance(a, dict):
                         self.sit_asks_tipped.add((a.get("t"), (a.get("what") or "")[:40]))
@@ -1462,6 +1622,7 @@ class Engine:
             with self.lock:                   # PB-105: the PM or a teammate answered aloud: no follow-up cards
                 self.topic_gate.cover(line.text, now, teammate=line.speaker != "me")
         self._every_fifth_line(line)
+        self._hear_time(line, now)            # PB-253-C: "we have 20 minutes", "I have some time", goodbyes
         sig = self.detector.detect(line)
         span = line_span(line, sig, now)
         if self.paused or self._budget_stops() or self.tips_off():
@@ -1470,6 +1631,7 @@ class Engine:
             with self.lock:
                 self.last_wrap_at = now
             self.on_request("wrap")
+        self._time_card(now)
         self._maybe_situation(line, sig, now)
         # rules/diet.yaml > stale_after_s: an old line still counts for the agenda, the situation and the brief
         # reload above; it only never starts an automatic tip (no model call for speech nobody waits on now)
@@ -1564,9 +1726,9 @@ class Engine:
         _, tail = self._windows(line)
         return ["[{}] {}: {}".format(h.t, self.speakers.who(h), h.text) for h in tail][-60:]
 
-    def _state(self) -> dict:
+    def _state(self, sit_head: Optional[dict] = None) -> dict:
         """tips_given carries the numbers already shown (review 2026-10-23: "63 h" was shown three times
-        because the state held only gists)."""
+        because the state held only gists). sit_head (PB-174): the streamed picture of an early ask tip."""
         with self.lock:
             recent = [t for t in self.tips if not t.get("partial")][-10:]
         given = []
@@ -1577,7 +1739,10 @@ class Engine:
         rated = [r for r in getattr(self, "tip_ratings", {}).values() if r["verdict"] != "used"][-8:]
         if rated:                    # 0.9.4 (rules/learning.yaml > tip_rating): the PM's ratings in this call
             st["pm_ratings"] = [{k: v for k, v in r.items() if v} for r in rated]
-        sit = self.situation
+        rows = contested.state_rows(list(getattr(self, "contested", None) or []))
+        if rows:                     # PB-251: prepared facts contradicted on this call (prompt.py: STATE_RULE)
+            st["contested"] = rows
+        sit = sit_head or self.situation
         if sit:
             st["situation"] = {"topic": sit.get("topic", ""), "owner": sit.get("owner", ""), "mine": sit.get("mine"),
                                "open_asks_to_pm": [a.get("what", "") for a in sit.get("asks") or [] if not a.get("unheard")][:4]}   # PB-104
@@ -1716,7 +1881,8 @@ class Engine:
     def _call(self, role: str, line: Line, event: str, on_text=None, provider=None, model=None):
         if role == "tip" and meeting_role(self.meta()) == "interviewer":
             event += INTERVIEWER_ROLE_NOTE
-        user = self.prompt.user(role, event, self._tail(line), self._state(), self._earlier(line))
+        user = self.prompt.user(role, event, self._tail(line), self._state(self._sit_head(line) if role == "tip" else None),
+                                self._earlier(line))
         max_tokens = self.cfg.get("max_tokens", {}).get(role, 60 if role == "classify" else 300)
         extra = (self.cfg.get("request_extra") or {}).get(role)
         # 2026-11-06 (owner): a typed question goes to the preparation's model (provider + model given)
@@ -1899,8 +2065,8 @@ class Engine:
         if garbled(part):
             run.shown = None                   # wait for the full tip: it is judged (and dropped) there
             return
-        if self.meeting_block(part, run.trigger, run.span):
-            run.shown = None
+        if self.meeting_block(part, run.trigger, run.span) or self._contested_gist(part):
+            run.shown = None                   # PB-251: a gist that states a contested fact waits for its full tip
             return
         if part["level"] == "red" and "topic" not in part and not self._topic_free(run, part):
             return                             # PB-105: a gated red line waits for its topic (streamed next): judged
@@ -1958,8 +2124,10 @@ class Engine:
             if run.kept:
                 why, rep = None, bool(run.span.get("topic_reask"))
             else:
+                hist = getattr(self, "sit_topics", None) or []   # PB-248: the call picture's topic now
                 why, rep = self.topic_gate.judge(obj, run.line.text, now, run.uid, ours=run.side == "team",
-                                                 direct=trigger in topic_gate.DIRECT, question=self._routed_question(run))
+                                                 direct=trigger in topic_gate.DIRECT, question=self._routed_question(run),
+                                                 now_topic=hist[-1][1] if hist else "")
             if not why and full:
                 why = self.topic_gate.contradiction(obj, now, run.uid, run.line.text)
         if why:
@@ -1994,8 +2162,28 @@ class Engine:
                    or (run_trigger and not self.topic_gate.gated(run_trigger)))
         return bool(run.span.get("meeting") or meeting_role(self.meta()) or run.line.speaker == "me" or warning)
 
-    def _topic_record(self, run: "TipRun", obj: dict, now: float) -> None:
-        """Called under self.lock with the card that goes on screen, after its diet: a re-ask becomes orange here."""
+    def _same_point(self, run: "TipRun") -> List[str]:
+        """PB-248 fix round 3: the earlier cards on screen whose point the local embedding model (topic_meaning, the
+        moved_on > meaning server) finds the same as this tip's gist (cosine at least topic_gate > same_point_min).
+        Asked outside self.lock (the model may take up to its timeout); [] when the model is off, down or slow, then
+        the gists' words decide (TopicGate.updates)."""
+        chk = getattr(self, "topic_meaning", None)
+        text = topic_gate.point_text(run.obj)
+        if chk is None or not text or run.line is None or self._topic_free(run, run.obj):
+            return []
+        w = float(self.topic_gate.cfg["window_s"])
+        with self.lock:
+            pts = [(p.uid, p.text) for p in self.topic_gate.points if p.uid != run.uid and run.done - p.at <= w]
+        if not pts:
+            return []
+        sims = chk.similarities(text, [t for _, t in pts])
+        m = float(self.topic_gate.cfg["same_point_min"])
+        return [u for (u, _), s in zip(pts, sims or []) if s >= m]
+
+    def _topic_record(self, run: "TipRun", obj: dict, now: float, final: bool = False,
+                      same: Optional[List[str]] = None) -> None:
+        """Called under self.lock with the card that goes on screen, after its diet: a re-ask becomes orange here.
+        same: the cards the embedding model found on the same point (_same_point)."""
         if run.span.get("meeting"):
             return
         reask = bool(run.span.get("topic_reask"))
@@ -2003,8 +2191,17 @@ class Engine:
             topic_gate.demote(obj)
         theirs = run.line.speaker != "me" and run.side != "team"     # side read in _topic_judge; None: not gated
         # a warning or a tip from the PM's own line answers no topic: kept for the contradiction check only (review r5)
-        self.topic_gate.record(obj, run.line.text, now, run.uid, reask=reask, theirs=theirs and run.side is not None,
+        # PB-248: the card's trigger as the gate reads it (a "what is going on" card from the PM's line is a point too)
+        card = obj if obj.get("trigger") else dict(obj, trigger=self._topic_trigger(run, obj))
+        self.topic_gate.record(card, run.line.text, now, run.uid, reask=reask, theirs=theirs and run.side is not None,
                                opens=not self._topic_free(run, obj))
+        # PB-248: the same point within window_s (the same question again, or the same gist by meaning or words)
+        # updates the earlier card, it is no second card. Only for the full tip, after its last check (_tip_diet is the
+        # last step), so a tip dropped later never leaves the PM with no card
+        if final:
+            for u in self.topic_gate.updates(run.uid, same or ()):
+                self.tips[:] = [t for t in self.tips if t.get("uid") != u]
+                self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "retract", "uid": u, "replaced_by": run.uid})
 
     def _show_early(self, run: "TipRun", part: dict, now: float) -> None:
         line = run.line
@@ -2040,7 +2237,7 @@ class Engine:
                 obj["gist"] = codriver.primer_gist(obj.get("gist"))     # Z3: 📌, never 🟢
         run.obj = obj
         for step in (self._tip_blocked, self._tip_vetoed, self._tip_stale, self._tip_unseen_number, self._tip_lang,
-                     self._tip_brief,
+                     self._tip_brief, self._tip_contested,
                      self._tip_aip_repeat, self._tip_diet):
             outcome = step(run)
             if outcome:
@@ -2111,7 +2308,40 @@ class Engine:
             why = None
         if not why and not run.kept:     # PB-119: a gist already on screen came in time; it is not taken away
             why = self._moved_on(run, run.obj)
+        if not why and not run.kept:
+            why = self._topic_left(run, run.obj)
         return "stale_" + why if why else None
+
+    def _topic_left(self, run: "TipRun", obj: dict) -> Optional[str]:
+        """PB-248 (owner 11.12): the call picture moved to another topic after the trigger line and the tip is not on
+        the new one (tip_filter.topic_left): dropped. A direct question to the PM that is still open (stale() above
+        found no answer of the PM after it) is shown, marked late, while it is at most topic_gate > question_stale_s
+        old (2 minutes); an older one is dropped too (owner: an old question is not repeated once the topic changed).
+        Warnings and the PM's own lines are never dropped. Fix round 3: the topics compared are the call picture's (the
+        model's own words for the talk); before a drop the local embedding model (topic_meaning, as _moved_on_meaning)
+        may still find a real line after the trigger on the tip's subject in other words, and that keeps the tip."""
+        if self._topic_free(run, obj) or run.line is None:
+            return None
+        hist = list(getattr(self, "sit_topics", []) or [])
+        if not hist:
+            return None
+        end = run.line.seg_end if run.line.seg_end is not None else run.line.t_s
+        then = next((tp for at, tp in reversed(hist) if at <= end), "")
+        if not tip_filter.topic_left(str(obj.get("topic") or obj.get("gist") or ""), then, hist[-1][1]):
+            return None
+        chk = getattr(self, "topic_meaning", None)
+        if chk is not None:
+            real = [h.text for h in self._after(run.line) if not is_backchannel(h.text)][-6:]
+            key = " ".join(str(x) for x in (obj.get("topic"), obj.get("gist"), run.line.text) if x)
+            got = chk.same_subject(key, real) if real else {"verdict": "unavailable"}
+            run.span["topic_left_meaning"] = {k: got.get(k) for k in ("verdict", "sim", "ms")}
+            if got.get("verdict") == "same":
+                return None
+        if (self._topic_trigger(run, obj) in topic_gate.DIRECT
+                and self._age(run.line) <= float(self.topic_gate.cfg["question_stale_s"])):
+            run.span["late_topic"] = True
+            return None
+        return "topic_changed"
 
     def _tip_unseen_number(self, run: "TipRun") -> Optional[str]:
         obj = self.validate_facts(run.obj, run.line)
@@ -2239,17 +2469,21 @@ class Engine:
             # a gist already on screen is kept: no diet for its full tip
             verdict = None if run.kept else self._diet(run.obj, run.done, exempt=bool(run.span.get("rate_exempt")))
             if not verdict:
+                same = self._same_point(run)
                 with self.lock:
                     if not run.kept and run.obj.get("level") != "red":
                         self.last_nonred_emit = run.done
-                    self._topic_record(run, run.obj, run.done)
+                    self._topic_record(run, run.obj, run.done, final=True, same=same)
         return "diet_" + verdict if verdict else None
 
     def _emit_tip(self, run: "TipRun") -> None:
         line, span, done = run.line, run.span, run.done
         seg_end = line.seg_end if line.seg_end is not None else line.t_s
-        item = tip_item(run.obj, run.uid, line, run.trigger, done, late=(done - seg_end) > self.stale_s,
+        item = tip_item(run.obj, run.uid, line, run.trigger, done, late=(done - seg_end) > self.stale_s or bool(run.span.get("late_topic")),
                         sources=getattr(self.prompt, "fact_sources", None))
+        for k in ("gist", "phrase", "detail"):     # PB-248: no cluster tag or "Speaker 4" on a card, "the client"
+            if isinstance(item.get(k), str):
+                item[k] = tip_filter.plain_names(item[k], self._ui_uk())
         if not getattr(run, "partial", False):
             usage.log("tip_shown", {"kind": str(item.get("kind", ""))[:40]})     # 0.8.7 (M): the kind only
         with self.lock:
@@ -2607,7 +2841,57 @@ class Engine:
                             **({"card_error": span["card_error"]} if "card_error" in span else {}))
         if self._budget_stops():
             return
+        if kind == "sos" and shown is None and self._hold_line(span, line, uid):
+            # PB-176: the answer takes the holding line's place; if none ever does, the line is taken back
+            self.futures.append(self.pool.submit(self._run_held, kind, text, line, span, uid))
+            return
         self.futures.append(self.pool.submit(self._run_request, kind, text, line, span))
+
+    def _hold_line(self, span: dict, line: Line, uid: str) -> bool:
+        """PB-176 (rules/diet.yaml > help_now_hold): HELP NOW with no card waits 2-3 s for the model; a holding line
+        that fits the open question shows at once, in the call language, as its own kind "hold" (never a tip or an
+        answer: no gist, no level, not in self.tips, so the topic gate, the report and the latency numbers never see
+        it). The answer written later under the same uid replaces it in the window. True when the line was written."""
+        rule = (getattr(getattr(self, "rules", None), "diet", None) or {}).get("help_now_hold") or {}
+        if not rule or rule.get("enabled") is False:
+            return False
+        if meeting_role(self.meta()) in ("observer", "coach") or getattr(getattr(self, "sales", None), "observed", False):
+            return False                       # the PM is not the one who answers the other side: nothing to say
+        last = getattr(self, "_sos_answer_s", None)
+        if last is not None and last < float(rule.get("skip_under_s", 1.0)):
+            # the answers of this call come in under a second: the answer is there before a line would help
+            span["hold_skipped"] = "fast"
+            return False
+        try:
+            lang = self._say_lang(line)
+            pick = help_now_hold(self._card_question(), lang, rule)
+            if not pick:
+                return False
+            now = self.clock()
+            item = {"schema_version": 1, "engine": "app", "kind": "hold", "uid": uid, "t": s_to_hms(now),
+                    "at": s_to_hms(now), "src": span["src"], "phrase": pick[1], "hold": pick[0], "lang": lang}
+            self.guard_phrase(item, {})        # PB-107: a line the brief rules out is not shown
+            if not str(item.get("phrase") or "").strip():
+                return False
+            with self.lock:
+                self._hold_open.add(uid)
+            self.out_tips.write(item)
+            span.update({"hold_uid": uid, "hold": pick[0], "hold_at": self.clock()})
+            return True
+        except Exception as e:  # noqa: BLE001  HELP NOW never fails for its holding line; the model answers as before
+            span["hold_error"] = type(e).__name__
+            return uid in self._hold_open
+
+    def _run_held(self, kind: str, text: str, line: Line, span: dict, uid: str) -> None:
+        """PB-176: the request behind a holding line. Whatever happens in it, the line never stays on screen alone."""
+        try:
+            self._run_request(kind, text, line, span)
+        finally:
+            with self.lock:
+                left = uid in self._hold_open
+                self._hold_open.discard(uid)
+            if left:
+                self._retract(uid)
 
     def _card_pick(self) -> Optional[tuple]:
         """PB-119 (SX10, rules/sales.yaml > help_now_card): the prepared answer card HELP NOW shows at once in sales
@@ -2644,6 +2928,13 @@ class Engine:
         if getattr(sales, "observed", False):     # Coach mode: as every sales tip, addressed to the seller
             pre = (sales.rules.get("coach_prefix") or {}).get("uk" if uk else "en") or ("Продавцю: " if uk else "Seller: ")
             obj["gist"] = "🆘 " + pre + card["title"]
+        ents = self._contested_live()
+        if ents and any(contested.restates_any(str(x), ents, _contested_cfg_of(self)) is not None
+                        for x in [obj["gist"], obj["phrase"]] + list(obj["items"])):
+            # review PB-251 r4: a prepared card that states a contested fact is not shown (scrubbing it could leave
+            # its title alone, with no "no longer holds"); the model answers, through _contested_answer
+            span["card_contested"] = True
+            return None
         done = self.clock()
         item = request_item(obj, "sos", "", span["src"], done)
         if getattr(sales, "observed", False):
@@ -2735,15 +3026,7 @@ class Engine:
     def _search_roots(self) -> List[str]:
         """The project folder and every folder added to the call (2026-11-06: the added ones were searched only by
         the Claude Code lookup, so a typed question never saw them)."""
-        from . import company
-        pb = company.playbook_dir(self.cfg)
-        roots = []
-        for d in [self.cfg.get("project_root")] + list(self.cfg.get("extra_dirs") or []):
-            if isinstance(d, str) and d and d not in roots and Path(d).is_dir():
-                if pb and company.inside(d, pb):
-                    continue     # PB-118: the Company playbook is never searched as a project folder (own block, no client scope)
-                roots.append(d)
-        return roots
+        return search_roots(self.cfg)
 
     def _company_block(self, text: str, only_found: bool = False) -> str:
         """PB-118 (SX9): the Company playbook's passages for the text (org-wide, no client scope, searched here on the
@@ -2907,8 +3190,14 @@ class Engine:
             extra = mem.passages(question) or mem.cached(question) or mem.search(question)
         except Exception:  # noqa: BLE001
             extra = []
+        extra = self._no_contested(extra)     # PB-251 r1: project memory may hold the contested claim too
         seen = {(x.get("src"), (x.get("text") or "")[:60]) for x in snips}
         return [x for x in extra if (x.get("src"), (x.get("text") or "")[:60]) not in seen] + snips
+
+    def _no_contested(self, snips: List[dict]) -> List[dict]:
+        """PB-251: search passages without a contested claim (livetips_m0.contested.drop_snippets)."""
+        ents = list(getattr(self, "contested", None) or [])
+        return contested.drop_snippets(list(snips or []), ents, _contested_cfg_of(self)) if ents and snips else snips
 
     def _project_snippets(self, text: str, budget_chars: int = 14000, k: int = 6, max_s: Optional[float] = None) -> List[dict]:
         roots, lt = self._search_roots(), self.cfg.get("lt_cmd")
@@ -2953,6 +3242,8 @@ class Engine:
         except Exception:  # noqa: BLE001  (over the budget: the answer goes without the folders)
             own = []
         own_ex.shutdown(wait=False)
+        # PB-251: never a contested Sheet fact, nor a sentence that restates it (the Mac search and the index alike)
+        own, idx = self._no_contested(own), self._no_contested(idx)
         if not own:
             return idx
         out, used, seen = [], 0, set()
@@ -2992,6 +3283,279 @@ class Engine:
 
     def _deep_model(self) -> str:
         return self.cfg.get("deep_model_id") or "claude-sonnet-5-5"
+
+    # ---------- ask threads (spec research/spec-pacenote-ask-threads.md, owner 07.12) ----------
+    CLAUDE_FAMILY_IDS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
+
+    def _thread_route(self) -> Tuple[object, str, str, bool]:
+        """(provider, model, route, model_fixed) of a thread's search: the way and model chosen for the preparation
+        (Settings > AI > Preparation) on every way, never the hardcoded deep model. cfg thread_route / thread_model
+        win; no preparation way known: the tips way and model (route "tips")."""
+        ai = self.cfg.get("ai") or {}
+        route = str(self.cfg.get("thread_route") or self._prep_route() or "")
+        prov = None
+        if route:
+            prov = self._prep_provider() if route == self._prep_route() else self._route_provider(route)
+        if not route or prov is None:
+            return self.provider, self.models["tip"], "tips", False
+        model = str(self.cfg.get("thread_model") or "")
+        if not model:
+            if route in ("api", "code"):
+                from .routing import cc_model
+                alias = str((ai.get("claude_models") or {}).get("prep") or "sonnet")
+                model = self.CLAUDE_FAMILY_IDS.get(cc_model(alias), alias)
+            elif route == "openai":
+                from .openai_provider import job_model
+                model = job_model("prep", (ai.get("openai_models") or {}).get("prep"))
+            elif route == "gemini":
+                from .gemini_provider import job_model as gemini_job_model
+                model = gemini_job_model("prep", (ai.get("gemini_models") or {}).get("prep"))
+            elif route == "codex":
+                from .codex_provider import MODEL as CODEX_MODEL
+                model = CODEX_MODEL
+            else:
+                model = self.models["tip"]
+        return prov, model, route, route == "codex"     # the ChatGPT account (Codex) takes no model choice
+
+    def _route_provider(self, route: str):
+        """The provider of a way other than the preparation's (cfg thread_route), built once; None on failure."""
+        cache = self.__dict__.setdefault("_thread_provs", {})
+        if route not in cache:
+            try:
+                from .routing import provider_from_cfg
+                from .secret_store import load_secret
+                ai = dict(self.cfg.get("ai") or {})
+                ai["routes"] = dict(ai.get("routes") or {}, prep=route)
+                cache[route] = provider_from_cfg(dict(self.cfg, ai=ai), lambda n: load_secret(n, self.cfg.get("secrets_file")),
+                                                 job="prep", env_route=False)
+            except Exception:  # noqa: BLE001
+                cache[route] = None
+        return cache[route]
+
+    def _thread_pool_get(self) -> ThreadPoolExecutor:
+        with self.lock:
+            if self._thread_pool is None:
+                self._thread_pool = ThreadPoolExecutor(max_workers=int(self.cfg.get("thread_workers", 12)),
+                                                       thread_name_prefix="thread")
+            return self._thread_pool
+
+    def threads_busy(self) -> bool:
+        return any(not f.done() for f in list(self.thread_futures))
+
+    def thread_state(self, tid: str) -> Optional[dict]:
+        """A thread's current state: status, the one current answer (the final one, else None), the preliminary
+        answer while no final one replaced it, and its steps."""
+        with self.lock:
+            st = self.threads.get(tid)
+            if st is None:
+                return None
+            return {"status": st["status"], "answer": st.get("answer"), "preliminary": st.get("preliminary"),
+                    "steps": [dict(s) for s in st["steps"]]}
+
+    def _thread_event(self, tid: str, sid: str, event: str, **fields) -> None:
+        row = {"schema_version": 1, "engine": "app", "kind": "thread", "thread": tid, "step": sid, "event": event,
+               "at": s_to_hms(self.clock())}
+        row.update({k: v for k, v in fields.items() if v not in ("", [], None)})
+        if event in ("preliminary", "final"):
+            self._contested_thread(row)       # PB-251 r1: a thread's answer never states a contested fact either
+        self.out_threads.write(row)
+
+    def _thread_status(self, tid: str, sid: str, status: str, **fields) -> None:
+        with self.lock:
+            if tid in self.threads:
+                self.threads[tid]["status"] = status
+        self._thread_event(tid, sid, "status", status=status, **fields)
+
+    def on_thread(self, sid: str, text: str, parent: Optional[str] = None) -> None:
+        """A question typed in the Questions tab (inbox kind "thread"). sid: this step's id; parent: the thread it
+        follows up, else it starts its own thread (thread id = sid). The tips feed gets one thin thread_ref row per
+        thread, never an answer card. The tips model's quick answer comes marked preliminary; the search always runs
+        and its final answer replaces it."""
+        usage.log("ask_typed")
+        tid = parent if parent else sid
+        now = self.clock()
+        with self.lock:
+            new = tid not in self.threads
+            st = self.threads.setdefault(tid, {"status": "searching", "steps": [], "answer": None, "preliminary": None})
+            step = {"id": sid, "q": text, "done": threading.Event(), "pre_done": threading.Event()}
+            st["steps"].append(step)
+            st["status"] = "searching"
+        self._thread_event(tid, sid, "status", status="searching", q=text, parent=parent)
+        if new:
+            self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "thread_ref", "thread": tid, "q": text,
+                                 "t": s_to_hms(now), "at": s_to_hms(now), "src": s_to_hms(now)})
+        if self._budget_stops():
+            step["pre_done"].set()
+            step["done"].set()
+            self._thread_status(tid, sid, "limit")
+            return
+        ctx = self._thread_context(tid, sid)
+        pool = self._thread_pool_get()
+        self.thread_futures.append(pool.submit(self._thread_quick, tid, step, text))
+        self.thread_futures.append(pool.submit(self._thread_deep, tid, step, text, ctx))
+
+    def _thread_quick(self, tid: str, step: dict, text: str) -> None:
+        """The tips model's quick answer, shown as preliminary until the search answers (never after it)."""
+        try:
+            with self.lock:
+                last = self.history[-1] if self.history else None
+            line = last or Line(-1, s_to_hms(self.clock()), "them", "", None, "en", "")
+            c = self._call("tip", line, self._ask_event(text))
+            obj = first_json(c.text) if not c.error else None
+            if not obj or obj.get("skip") or not str(obj.get("gist") or "").strip():
+                return
+            self._helper_lang(obj, True, q=text, items=True)
+            with self.lock:
+                if step["done"].is_set():
+                    return                    # the final answer is already there: a late quick answer is dropped
+                pre = {"gist": str(obj.get("gist") or ""), "phrase": str(obj.get("phrase") or ""),
+                       "items": list(obj.get("items") or [])[:4], "model": c.model}
+                step["preliminary"] = pre
+                self.threads[tid]["preliminary"] = pre
+                self._thread_event(tid, step["id"], "preliminary", preliminary=True, **pre)
+        except Exception as e:  # noqa: BLE001  the search still answers
+            self.out_llm.write({"at": s_to_hms(self.clock()), "role": "thread_quick_error", "error": type(e).__name__})
+        finally:
+            step["pre_done"].set()
+
+    def _thread_deep(self, tid: str, step: dict, text: str, ctx: dict) -> None:
+        from . import deep
+        t0 = self.clock()
+        res: dict = {}
+        prov, model, route, fixed = self.provider, self.models["tip"], "tips", False
+        try:
+            prov, model, route, fixed = self._thread_route()
+            # the quick answer usually comes first: the search waits a little for it, so it can say what changed
+            step["pre_done"].wait(float(self.cfg.get("thread_preliminary_wait_s", 8.0)))
+            pre = step.get("preliminary")
+            if pre:
+                ctx = dict(ctx, preliminary=pre["gist"])
+            res = None
+            if not self._thread_files().available():
+                # owner 07.12: the server is the source of truth and its files are not reachable: say so, never
+                # answer from this Mac's copies instead
+                res = {"answered": False, "error": "server_sources_unavailable"}
+            else:
+                # B3: the agentic search (tools over the folders, the registers, the web) on the preparation's way;
+                # a way with no tool loop, or a loop that failed (not the spend limit), falls back to the passages
+                from . import thread_agent
+                res = thread_agent.search(self, prov, model, route, text, ctx, self._lang_spec())
+                if res is not None and res.get("error") and res.get("error") != "limit":
+                    spent = float(res.get("cost_usd") or 0.0)
+                    agent_error = str(res.get("error"))
+                    self.out_llm.write({"at": s_to_hms(self.clock()), "role": "thread_agent_failed", "q": text[:200],
+                                        "route": route, "model": model, "error": res.get("error"), "cost_usd": spent})
+                    billed = float(res.get("billed_usd") or 0.0)
+                    if self.budget is not None and self.budget.state() == "hard" and (
+                            route in self.FAST_PREP_ROUTES or (route == "tips" and self._budget_stops())):
+                        # review PB-179 r2: the fallback is one more paid answer; over the limit the PM sees the limit
+                        res = {"answered": False, "error": "limit", "cost_usd": spent, "billed_usd": billed}
+                    else:
+                        res = dict(deep.thread_lookup(prov, model, text, ctx, self._lang_spec(),
+                                                      self._deep_snippets(text)) or {})
+                        res["cost_usd"] = float(res.get("cost_usd") or 0.0) + spent
+                        res["billed_usd"] = billed
+                        if not res.get("answered") and not res.get("error"):
+                            # the passages alone said nothing, but the real search broke: that is a failure, not
+                            # "not found" (review PB-179 r3, B1)
+                            res["error"] = agent_error
+                elif res is None:
+                    res = deep.thread_lookup(prov, model, text, ctx, self._lang_spec(), self._deep_snippets(text)) or {}
+        except Exception as e:  # noqa: BLE001
+            res = {"error": type(e).__name__}
+        # the agent's loop bills each turn as it ends (thread_agent.run, billed_usd); only the rest is added here
+        rest = round(float(res.get("cost_usd") or 0.0) - float(res.get("billed_usd") or 0.0), 6)
+        if self.budget and rest > 0:
+            try:
+                self.budget.add(rest)
+            except OSError:               # an unwritable ledger never takes the PM's answer away
+                pass
+        done = self.clock()
+        self.out_llm.write({"at": s_to_hms(done), "role": "thread_lookup", "q": text[:200], "secs": round(done - t0, 1),
+                            "route": route, "model": model, "answered": res.get("answered"), "error": res.get("error"),
+                            "cost_usd": res.get("cost_usd"), "tool_calls": res.get("tool_calls"),
+                            "web_queries": res.get("web_queries")})
+        sid = step["id"]
+        clarify = [str(x) for x in (res.get("clarify") or []) if str(x).strip()][:3]
+        with self.lock:
+            step["done"].set()
+            st = self.threads[tid]
+            pre = step.get("preliminary")
+            if res.get("error") == "limit" and not res.get("answered"):
+                # the app's spend limit stopped the search midway: the PM sees the limit, not "not found"
+                st["status"] = "limit"
+                self._thread_event(tid, sid, "status", status="limit", route=route, model=model)
+                return
+            if clarify and not res.get("answered"):
+                st["status"] = "clarify"
+                self._thread_event(tid, sid, "clarify", options=clarify, route=route, model=model)
+                self._thread_event(tid, sid, "status", status="clarify")
+                return
+            ans = {k: res.get(k) for k in ("short", "say", "details", "facts", "sources") if res.get(k)}
+            ans["answered"] = res.get("answered") is True
+            fin = dict(ans, route=route, model=model, model_fixed=fixed or None, error=res.get("error"))
+            if ans["answered"]:
+                fin["replaces"] = "preliminary" if pre else None
+                if pre and res.get("contradicts_preliminary") is True and ans.get("short"):
+                    fin["changed"] = {"was": pre["gist"], "now": ans["short"]}
+                st["preliminary"] = None
+            step["answer"] = ans
+            st["answer"] = ans
+            # review PB-179 r3 (B1): a search that broke (an error, the server's files not reachable) is not "nothing
+            # found": the PM must not read a failure as "the project has no answer"
+            st["status"] = "found" if ans["answered"] else ("failed" if res.get("error") else "not_found")
+            self._thread_event(tid, sid, "final", **fin)
+            self._thread_event(tid, sid, "status", status=st["status"])
+
+    def _thread_files(self):
+        """B3: the files a thread may read: this Mac's project folder and added folders (client scope applied), or
+        the server's project files when Settings make the server the source of truth (cfg sources_of_truth)."""
+        from . import thread_files
+        return thread_files.files_for(self.cfg, self._search_roots(), self._client_scope())
+
+    def _thread_context(self, tid: str, sid: str) -> dict:
+        """The last minutes of the call (cfg thread_context_s, 5 min), the brief, the Meeting Sheet, the agenda and
+        the thread's earlier steps. Everything goes to the model as data inside tags (deep.thread_lookup)."""
+        from .transcript import hms_to_s
+        win = float(self.cfg.get("thread_context_s", 300))
+        now = self.clock() % 86400
+        with self.lock:
+            hist = list(self.history)
+            st = self.threads.get(tid) or {"steps": []}
+            earlier = [{"q": s["q"], "answer": (s.get("answer") or {}).get("short")
+                        or (s.get("preliminary") or {}).get("gist") or ""}
+                       for s in st["steps"] if s["id"] != sid]
+        lines = []
+        for h in hist:
+            try:
+                age = (now - hms_to_s(h.t)) % 86400
+            except (ValueError, AttributeError):
+                continue
+            if age <= win:
+                lines.append("{}: {}".format(h.speaker, h.text))
+        return {"transcript": lines[-80:], "brief": self._thread_brief(), "sheet": self._thread_sheet(),
+                "agenda": self._thread_agenda(), "thread": earlier}
+
+    def _thread_brief(self) -> str:
+        p = getattr(self.prompt, "_brief_path", None)
+        try:
+            return Path(str(p)).read_text(encoding="utf-8")[:20000] if p and Path(str(p)).is_file() else ""
+        except OSError:
+            return ""
+
+    def _thread_sheet(self) -> str:
+        sheet = self._sheet()
+        if not sheet:
+            return ""
+        try:
+            from .sheet.derive import render_md
+            return render_md(sheet)[:12000]
+        except Exception:  # noqa: BLE001
+            return json.dumps(sheet, ensure_ascii=False)[:12000]
+
+    def _thread_agenda(self) -> List[str]:
+        with self.lock:
+            return list(getattr(self, "agenda_full", None) or [t for t, _ in self.agenda_items])
 
     def _economy(self) -> bool:
         """0.9.6 Б1: economy mode (the state/economy file, switched by hand, read on every question)."""
@@ -3045,7 +3609,8 @@ class Engine:
         self._helper_lang(obj, True, q=text)                            # PB-106: the PM's own search
         item = find_item(obj, unique_sources(snips), text, span["src"], done, uk=uk)
         self.guard_phrase(item, span)          # PB-107: the PM's own search keeps its card, a breaking sentence goes
-        self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
+        self._contested_answer(item)           # PB-251 r6: the PM's own search keeps a gist, never the contested fact
+        self._phrase_backstop(item)          # PB-106 r2: at the source, before tips, ask log and gate read it
         with self.lock:
             self.tips.append(item)
         self.out_tips.write(item)
@@ -3146,12 +3711,16 @@ class Engine:
                 self.out_timing.write(span)
                 return
         obj = self._request_answer(c, kind, text, line)
-        self._helper_lang(obj, True, q=text if kind == "ask" else "")     # PB-106: the PM asked, never dropped
+        self._helper_lang(obj, True, q=text if kind == "ask" else "", items=True)     # PB-106: the PM asked, never dropped
         item = request_item(obj, kind, text, span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
+        hold_uid = span.get("hold_uid") if kind == "sos" and not card_uid else None
         if card_uid:                 # PB-119 r6: the answer takes the card's place in the window, marked "updated"
             item.update({"uid": card_uid, "updated": True})
+        elif hold_uid:               # PB-176: the answer takes the holding line's place (no "updated": it was no answer)
+            item["uid"] = hold_uid
         said = bool(str(item.get("phrase") or "").strip())
         self.guard_phrase(item, span)          # PB-107: never held, only the sentence that breaks the brief goes
+        self._contested_answer(item)           # PB-251 r1: the gist too, as the PM asked (never dropped)
         self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
         if card_uid and said and not str(item.get("phrase") or "").strip():
             # merge with PB-107: the guard cut the model's whole answer; the prepared card stays, no empty "updated"
@@ -3182,12 +3751,17 @@ class Engine:
                 gone = self._topic_supersede(item, text or self._open_question(line), done)
         self.out_tips.write(item)
         written = self.clock()
+        if hold_uid:
+            with self.lock:
+                self._hold_open.discard(hold_uid)
         for uid in gone:
-            if uid != card_uid:      # never the card this answer just replaced
+            if uid not in (card_uid, hold_uid):      # never the card or the holding line this answer just replaced
                 self._retract(uid)
         span.update({"outcome": "emitted", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
         if kind == "sos":            # PB-119 (SX10): the answer's first text in the tips file, for latency_audit
             span.update({"route": span.get("route") or "model", "first_text_at": written})
+            if span["route"] == "model":     # PB-176: how fast the model answers HELP NOW on this call (skip_under_s)
+                self._sos_answer_s = written - float(span.get("available_at", written))
         self.out_timing.write(span)
 
     def wrap_event(self) -> str:
@@ -3216,7 +3790,8 @@ class Engine:
         item = request_item(obj, "wrap", "", span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         item.update(kind="tip", level="red", trigger="timer_checkpoint", uid="wrap" + span["src"].replace(":", ""))
         self.guard_phrase(item, span)          # PB-107: the open items stay, a sentence that breaks the brief goes
-        self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
+        self._contested_answer(item)           # PB-251 r6: what is still open, without the contested fact's sentence
+        self._phrase_backstop(item)          # PB-106 r2: at the source, before tips, ask log and gate read it
         with self.lock:
             self.tips.append(item)
         self.out_tips.write(item)
@@ -3234,8 +3809,70 @@ class Engine:
             first = self.history[0].t_s if self.history else line.t_s
         if line.t_s - first < WRAP_MIN_S:        # "anything else I'm forgetting?" 4 min in is about the item, not the end
             return False
+        tc = getattr(self, "time_coach", None)
+        if tc is not None and not tc.wrap_allowed(self.time_budget(), self._elapsed()):
+            return False                         # PB-253-C: not before 85 % of a known budget, unless both said goodbye
         last = getattr(self, "last_wrap_at", None)
         return last is None or self.clock() - last >= WRAP_GAP_S
+
+    # ---------- PB-253-C: the real time budget (logic in livetips_m0/time_budget.py) ----------
+    def _elapsed(self, now: Optional[float] = None) -> float:
+        now = self.clock() if now is None else now
+        return max(0.0, now - getattr(self, "t_started", now)) + float(getattr(self, "prior_seconds", 0.0) or 0.0)
+
+    def time_budget(self, now: Optional[float] = None) -> "time_budget.Budget":
+        return self.time_coach.resolve(self.time_coach.sheet(self._sheet, self.clock() if now is None else now))
+
+    def time_status(self, now: Optional[float] = None) -> dict:
+        """minutes_left, budget_min and budget_from for the window (on the situation record)."""
+        if getattr(self, "time_coach", None) is None:
+            return {}
+        return self.time_coach.status(self.time_budget(now), self._elapsed(now))
+
+    def _hear_time(self, line: Line, now: float) -> None:
+        if getattr(self, "time_coach", None) is None or line.line_id <= getattr(self, "context_until", -1):   # PB-130: an earlier part's line is context only
+            return
+        side = "me" if line.speaker == "me" or self.speakers.side(line) == "team" else "them"   # a teammate is our side
+        try:
+            line_s = line.t_s
+        except Exception:  # noqa: BLE001
+            line_s = None
+        what = self.time_coach.hear(line.text, side, line_s, self._elapsed(now))
+        if what:
+            b = self.time_budget(now)
+            self.out_timing.write({"line_id": line.line_id, "src": line.t, "outcome": "time_budget", "why": what,
+                                   "budget_min": b.minutes, "budget_from": b.source})
+
+    def _time_card(self, now: float) -> None:
+        """Once a call, at 60-70 % of a known budget: the goals and agenda items still without an owner or a date."""
+        tc = getattr(self, "time_coach", None)
+        if tc is None or tc.card_done or self.paused:
+            return
+        b, elapsed = self.time_budget(now), self._elapsed(now)
+        if not tc.ask_due(b, elapsed) or self._budget_stops() or self.tips_off():
+            return
+        tc.card_done = True
+        if meeting_role(self.meta()):         # an interview call (any role) keeps its own cards, as _goal_card
+            return
+        st = agenda_mod.states(self.agenda_items, self.agenda_done, self.agenda_now, self.agenda_manual, self._raised_idx())
+        full = self.agenda_full or [t for t, _ in self.agenda_items]
+        gaps = time_budget.missing(time_budget.goals(zip(full, st), tc.sheet(self._sheet, now)),
+                                   time_budget.promises(self.situation))
+        t = s_to_hms(now)
+        self.out_timing.write({"src": t, "outcome": "time_owner_date", "n": len(gaps), "budget_min": b.minutes,
+                               "budget_from": b.source, "emit_at": now})
+        if not gaps:
+            return
+        txt = time_budget.card_texts(gaps, self._ui_uk(), self._say_lang() == "uk")
+        item = {"schema_version": 1, "engine": "app", "kind": "tip", "level": "orange", "trigger": "timer_checkpoint",
+                "uid": time_budget.CARD_UID, "src": t, "t": t, "at": t, "gist": txt["gist"], "items": txt["items"],
+                "phrase": txt["phrase"], "note": "час дзвінка" if self._ui_uk() else "call time"}
+        self.guard_phrase(item)               # PB-107: a sentence that breaks the brief goes, as in _run_wrap
+        self._contested_answer(item)          # PB-251: agenda text that restates a contested fact
+        self._phrase_backstop(item)
+        with self.lock:
+            self.tips.append(dict(item, _at=now))
+        self.out_tips.write(item)
 
     def _sales_cards_first(self, kind: str, text: str) -> str:
         """0.8.7 (H4.5, rules/sales.yaml > ask_order): in sales mode an ask or HELP NOW sees the matching answer
@@ -3313,7 +3950,7 @@ class Engine:
                                     scope=self._client_scope(sheet))
         except Exception:  # noqa: BLE001
             return ""
-        return codriver.passages_text(snips, budget_chars)
+        return codriver.passages_text(self._no_contested(snips), budget_chars)   # PB-251
 
     def _codriver_gate(self, line: Line, span: dict, obj: dict) -> Optional[str]:
         """question_any: every real question of the others, with passages; reflect: at most one per
@@ -3353,6 +3990,13 @@ class Engine:
         if not codriver.looks_like_question(q):       # Z3 (2026-11-14): never a heard card for a statement
             span["heard"] = "not_question"
             return
+        q = self._as_said(q, line)                    # PB-169: the question as it was said, not a translation of it
+        if not tip_filter.work_question(q):            # PB-248: no project search for a greeting or small talk
+            span["heard"] = "not_work_question"
+            return
+        # PB-248: the name comes from the speaker map (the voice that asked), "the client" when it has none
+        known = self.speakers.name(line.t, line.stag) if line is not None and line.speaker != "me" else None
+        obj = dict(obj, heard=q, who=tip_filter.who_label(known or "", [known] if known else [], self._ui_uk()))
         asked = line.text if line is not None else q
         uid = "h{}-{}".format(span.get("line_id", 0), int(now * 1000) % 1000000)
         ours = line is not None and self.speakers.side(line) == "team"
@@ -3366,8 +4010,10 @@ class Engine:
                 return
             # PB-105: a question on a topic answered on screen a moment ago gets no card and no search
             # a heard card is a question (looks_like_question above); one to the PM may still reopen a covered topic
+            hist = getattr(self, "sit_topics", None) or []
             why, rep = (None, False) if meeting_role(self.meta()) else self.topic_gate.judge(
-                {"q": q}, asked, now, uid, ours=ours, direct=bool(span.get("to_pm")), question=True)
+                {"q": q}, asked, now, uid, ours=ours, direct=bool(span.get("to_pm")), question=True,
+                now_topic=hist[-1][1] if hist else "")
             if why:
                 span["heard"] = why
                 return
@@ -3493,15 +4139,18 @@ class Engine:
         if kind == "quiet" and (res.get("error") or res.get("skipped") or res.get("answered") is not True):
             return                            # a search the model asked for on its own: "not found" stays silent
         if not res.get("error"):
-            self._helper_lang(res, True, q=question.split(" | ")[0])    # PB-106: the model's text, not the engine's
+            self._helper_lang(res, True, q=question.split(" | ")[0], items=True)    # PB-106: the model's text, not the engine's
         body = deep_item(res, uk)
         if kind == "heard":                   # 0.10.0 co-driver: the heard card gets its answer, found or not
             if res.get("error") or res.get("answered") is not True:
-                # PB-106 r2: the bridge phrase in the call's language; a model phrase in the wrong one gives way to it
-                base = {} if res.get("error") else dict(res)
-                if base.get("phrase") and not self._say_ok(str(base["phrase"]), self._last_theirs()):
-                    base.pop("phrase")
-                body = dict(body, **codriver.not_found_card(base, uk, say_uk=self._say_lang(self._last_theirs()) == "uk"))
+                # PB-248 (owner 11.12): never a "No direct answer in the project" card; the heard card goes away
+                with self.lock:
+                    uid, _ = self.__dict__.get("cd_heard_uid", {}).pop(question, ("", ""))
+                if uid:
+                    self._retract(uid)
+                self.out_timing.write({"outcome": "search_error" if res.get("error") else "search_not_found",
+                                       "route": "answer_heard", "emit_at": done})
+                return
             body["trigger"] = "heard_answer"
             with self.lock:           # the answer takes the heard card's place in the window (same uid)
                 uid, who = self.__dict__.get("cd_heard_uid", {}).pop(question, ("", ""))
@@ -3641,7 +4290,7 @@ class Engine:
         # Quiet: a card only when the sources hold the answer (no "not found" noise during the call).
         if res.get("error") or res.get("skipped") or res.get("answered") is not True:
             return
-        off = self._helper_lang(res, False)     # PB-106: a card nobody asked for, in the wrong language: not shown
+        off = self._helper_lang(res, False, items=True)     # PB-106: a card nobody asked for, in the wrong language: not shown
         if off:
             self.out_timing.write({"outcome": "gist_language", "kind": "answer", "gist_lang": off, "q": question[:200],
                                    "emit_at": done})
@@ -3684,12 +4333,18 @@ class Engine:
         gone: List[str] = []
         # PB-107: the brief's rules first; an answer keeps its gist (the answer itself) when its phrase goes
         self.guard_phrase(out)
+        if kind in ("ask", "sos", "typed") or meeting_role(self.meta()):
+            self._contested_answer(out)     # PB-251 r1: an answer the PM asked for keeps a gist, never the contested fact
+        self._contested_scrub(out)          # PB-251: the answer without the items and sentences of a contested fact
         with self.diet_lock, self.lock:
             why, rep = None, False
             if meeting_role(self.meta()):       # an interview call: nothing is held (as its tips, _topic_judge)
                 kind = "typed"
             searched = kind in ("quiet", "proactive", "auto_ask")
-            if searched:                        # no line of its own: shown when it brings a new number or name
+            # PB-251: an answer nobody typed whose gist is a contested fact is not shown (a typed one keeps its gist)
+            if kind not in ("ask", "sos", "typed") and self._contested_gist(out):
+                why = "contested_fact"
+            elif searched:                      # no line of its own: shown when it brings a new number or name
                 why, rep = self.topic_gate.judge(out, question, now, uid, searched=True)
             if not why and (searched or kind == "heard"):
                 why = self.topic_gate.contradiction(out, now, uid, question)
@@ -3722,16 +4377,58 @@ class Engine:
         if line.text.strip().lower().strip(".,! …") in {"mhm", "mm-hmm", "uh-huh", "угу", "мгм", "ага"}:
             return
         strong = strong_line(line, sig)
-        since = None if self.sit_last_at is None else now - self.sit_last_at
-        if not situation_due(since, self.sit_interval, strong):
+        due, paced = self._sit_due(now, strong)
+        if not due:
+            with self.lock:                   # PB-174: tick() runs a strong one when it is due (see tick)
+                self.sit_waiting = bool(self.sit_waiting) or strong
             return
+        self._start_situation(now, paced)
+
+    def _sit_due(self, now: float, strong: bool) -> tuple:
+        """(due, paced): a picture round is due on the interval (paced), or 3 s after any round for a strong line.
+        PB-174 round 1 review: a round started early by a strong line ("Does that sound right to everyone?"), also as
+        a rerun after a busy round, no longer restarts the interval, so a weak ask said seconds after it is still due
+        on the interval instead of waiting for the next line. At most one paced round per interval plus the strong
+        ones, 3 s apart or more; never two at once (a due line during a round reruns after it)."""
+        since = None if self.sit_last_at is None else now - self.sit_last_at
+        if not self.cfg.get("situation_early_off_pace", True):      # the rule before PB-174: every round restarts it
+            return situation_due(since, self.sit_interval, strong), True
+        since_paced = None if self.sit_paced_at is None else now - self.sit_paced_at
+        if since is None or situation_due(since_paced, self.sit_interval, False):
+            return True, True
+        return situation_due(since, self.sit_interval, strong), False
+
+    def _start_situation(self, now: float, paced: bool = True) -> None:
         with self.lock:
+            self.sit_waiting = None
             if self.sit_busy:
                 self.sit_pending = True
+                self.sit_pending_paced = self.sit_pending_paced or paced
                 return
             self.sit_busy = True
             self.sit_last_at = now
+            if paced:
+                self.sit_paced_at = now
         self.futures.append(self.pool.submit(self._run_situation))
+
+    def tick(self) -> None:
+        """PB-174 (lag): called by the live loop and the replay every fraction of a second. A line that came before
+        the picture's interval was over (an ask said 8 s after the last round) used to wait for the next line said
+        after it, seconds later or never on a pause. Now a strong waiting line (a name, "you", a question) gets its
+        round as soon as it is due, 3 s after the last round, and that round does not restart the interval. A weak
+        line still waits for the next line (round 1 review: a timer that also fired on a weak line, "Okay, that makes
+        sense to me.", took the interval just before an ask said seconds later, so the ask waited for the next
+        interval: bench --dense p50 8 s to 13 s; firing only after a pause of a whole interval still cost 9 s / 16 s,
+        because a line arrives only once it is said). Same limits: never two rounds at once."""
+        self._time_card(self.clock())         # PB-253-C: the owner and date card at 60-70 % of the budget
+        if not self.sit_enabled or not self.sit_waiting or self.sit_busy or not self.cfg.get("situation_tick", True):
+            return
+        if self.paused or self._budget_stops() or self.tips_off():
+            return
+        now = self.clock()
+        due, paced = self._sit_due(now, True)
+        if due:
+            self._start_situation(now, paced)
 
     def _run_situation(self) -> None:
         try:
@@ -3744,12 +4441,15 @@ class Engine:
     def _situation_done(self) -> None:
         with self.lock:
             self.sit_busy = False
-            again = self.sit_pending
-            self.sit_pending = False
+            again, paced = self.sit_pending, self.sit_pending_paced
+            self.sit_pending = self.sit_pending_paced = False
         if again:
             with self.lock:
+                self.sit_waiting = None       # this round reads every new line, the waiting ones too
                 self.sit_busy = True
                 self.sit_last_at = self.clock()
+                if paced:                     # PB-174: a rerun for a strong line only keeps the interval running
+                    self.sit_paced_at = self.sit_last_at
             self.futures.append(self.pool.submit(self._run_situation))
 
     def _situation_round(self) -> None:
@@ -3760,37 +4460,101 @@ class Engine:
         new = [h for h in hist if h.line_id > last_done]
         if not new:
             return
-        obj = self._situation_ask([h for h in hist if h.line_id <= last_done][-12:], new)
+        perf = {"sit_start": self.clock()}
+        on_head = None
+        if self.cfg.get("situation_stream_asks", True):
+            # PB-174 (lag): the asks are the fifth key of the picture; the rest (actions, decisions, the sales blocks)
+            # streams on for seconds. An ask's answer tip starts as soon as the asks are complete in the stream.
+            on_head = functools.partial(self._early_asks, hist, new, revision, perf)
+        self.sit_on_text = on_head        # one round at a time (sit_busy); _situation_ask keeps its two arguments
+        try:
+            obj = self._situation_ask([h for h in hist if h.line_id <= last_done][-12:], new)
+        finally:
+            self.sit_on_text = None
+        perf.setdefault("sit_asks_at", self.clock())
         if revision != self.context_revision:
             return
         if not isinstance(obj, dict):
             return
         pm_words = sum(len(h.text.split()) for h in new if h.speaker == "me")
-        self._apply_situation(obj, hist, new, pm_words, revision)
+        self._apply_situation(obj, hist, new, pm_words, revision, perf)
 
-    def _apply_situation(self, obj, hist, new, pm_words, revision):
+    def _apply_situation(self, obj, hist, new, pm_words, revision, perf=None):
         # Revision check and every derived local write form one transaction. No model/network wait here.
         with self.lock:
             if revision != self.context_revision:
                 return
             sit = next_situation(obj, self.situation or {}, pm_words, new[-1].t_s, self.cfg.get("ask_ttl_s", 360))
             self._publish_situation(sit, new[-1].line_id)
+            self.sit_heads.clear()                      # the whole picture is in: tips read it, not a streamed head
             self._maybe_primer(sit, new[-1])
-            self._asks_to_tips(sit, hist)
+            self._asks_to_tips(sit, hist, dict(perf or {}, sit_early=False))
             self._agenda_from_model(obj)
             self._commitments_done(obj)
+            self._contested_cards(obj)          # PB-251: before the risks, so a risk on a contested fact is held
             self._risk_cards(sit)
             self._conflict_cards(obj)
 
+    def _early_asks(self, hist: List[Line], new: List[Line], revision: int, perf: dict, buf: str) -> None:
+        """PB-174 (lag): the streamed picture's asks, once complete, go to their answer tips at once, by the same rules
+        as the whole picture (_asks_to_tips: once per ask, the other side's line, not stale, not tipped); the whole
+        picture later finds them taken. The tip's state reads this head (topic, owner, mine, open asks), as it would
+        read the published picture."""
+        if "sit_asks_at" in perf:
+            return
+        try:
+            self._early_asks_now(hist, new, revision, perf, buf)
+        except Exception as e:  # noqa: BLE001  (never into the provider's stream: the whole picture still comes)
+            perf.setdefault("sit_asks_at", self.clock())
+            self.out_timing.write({"outcome": "early_asks_error", "error": repr(e)[:200], "emit_at": self.clock()})
+
+    def _early_asks_now(self, hist: List[Line], new: List[Line], revision: int, perf: dict, buf: str) -> None:
+        head = streamed_head(buf)
+        if head is None:
+            return
+        perf["sit_asks_at"] = self.clock()
+        with self.lock:
+            if revision != self.context_revision:
+                return
+            asks = fresh_asks(_dicts_with(head.get("asks"), "what", limit=6), new[-1].t_s, self.cfg.get("ask_ttl_s", 360))
+            if not asks:
+                return
+            sit = dict(self.situation or {}, asks=asks)
+            if "topic" in head:                         # the keys before the asks parsed: the head's own picture
+                sit.update(topic=str(head.get("topic") or "")[:80], owner=str(head.get("owner") or "")[:40],
+                           mine=bool(head.get("mine")))
+            self.sit_heads.clear()                      # only the newest head is read (_sit_head); a failed picture
+            self.sit_heads[new[-1].line_id] = (revision, self.mark_unheard(sit))   # leaves one, not one per round
+            self._asks_to_tips({"asks": asks}, hist, dict(perf, sit_early=True))
+
+    def _sit_head(self, line: Line) -> Optional[dict]:
+        """The streamed picture a tip on this line reads while the whole one is still coming (PB-174), else None. A
+        head of an earlier context (a correction, a new brief) is never read."""
+        with self.lock:
+            if not self.sit_heads:
+                return None
+            last = max(self.sit_heads)
+            revision, sit = self.sit_heads[last]
+            ok = revision == self.context_revision and last > self.sit_last_line and line.line_id <= last
+            return sit if ok else None
+
     def _situation_ask(self, ctx: List[Line], new: List[Line]):
-        """One model call for the picture of the call; returns its JSON (or None) and logs what it cost."""
+        """One model call for the picture of the call; returns its JSON (or None) and logs what it cost. The stream
+        goes to sit_on_text (PB-174: the round's early asks)."""
+        on_text = self.sit_on_text
+        max_tokens = int(self.cfg.get("situation_max_tokens", 900))
+        if any(_contested_pool_of(self)):
+            # PB-251 r2: "contested" is the last key; on the 08.12 replay 5 of 59 pictures reached 900 tokens (8 of 60
+            # over 900 with the raise, max 1036) and a cut JSON loses the whole round. Only the tokens written are billed.
+            max_tokens += int(_contested_cfg_of(self).get("extra_tokens", 400))
         c = self._bill(self.provider.complete(model=self.models["classify"], system=[{"text": self._situation_system()}],
                                               user=self._situation_user(ctx, new),
-                                              max_tokens=self.cfg.get("situation_max_tokens", 900), cache_ttl=None,
-                                              extra=(self.cfg.get("request_extra") or {}).get("classify")))
+                                              max_tokens=max_tokens, cache_ttl=None,
+                                              extra=(self.cfg.get("request_extra") or {}).get("classify"),
+                                              on_text=on_text))
         self.out_llm.write({"at": s_to_hms(self.clock()), "role": "situation", "model": c.model, "line_id": new[-1].line_id,
-                            "total_ms": c.ms(c.t_done), "input": c.input_tokens, "output": c.output_tokens,
-                            "usd": c.usd, "error": c.error, "route": getattr(c, "route", None),
+                            "total_ms": c.ms(c.t_done), "ttft_ms": c.ms(c.t_first_token), "input": c.input_tokens,
+                            "output": c.output_tokens, "usd": c.usd, "error": c.error, "route": getattr(c, "route", None),
                             "incomplete": c.incomplete, "text_head": None if c.error else c.text[:160]})
         return first_json(c.text) if not c.error else None
 
@@ -3872,9 +4636,16 @@ class Engine:
             self.sit_last_line = line_id
             changed = sit != self.situation
             self.situation = sit
+            # PB-248: the picture's topic over time, for a tip whose talk moved on (_topic_left); the last 50 are enough
+            topic = str(sit.get("topic") or "").strip()
+            hist = self.__dict__.setdefault("sit_topics", [])
+            if topic and (not hist or hist[-1][1] != topic):
+                hist.append((self.clock(), topic))
+                del hist[:-50]
         if changed:
             now = self.clock()
-            self.out_tips.write(dict(sit, schema_version=1, engine="app", kind="situation", t=s_to_hms(now), at=s_to_hms(now)))
+            self.out_tips.write(dict(sit, schema_version=1, engine="app", kind="situation", t=s_to_hms(now), at=s_to_hms(now),
+                                     **self.time_status(now)))      # PB-253-C: minutes_left from the real budget
             if getattr(self, "sales", None) is not None:
                 self._sales_step(sit, now)
 
@@ -3904,14 +4675,14 @@ class Engine:
             hms = s_to_hms(self.clock())
             self.out_tips.write(dict(self.sales.item(), schema_version=1, engine="app", t=hms, at=hms))
 
-    def _asks_to_tips(self, sit: dict, hist: List[Line]) -> None:
+    def _asks_to_tips(self, sit: dict, hist: List[Line], perf: Optional[dict] = None) -> None:
         """A new open question or request to the PM that no tip covered yet (a third-person request, an
         implicit question) gets one red "answer" tip, once per ask."""
         for a in sit.get("asks") or []:
             line = self._ask_line(a, hist)
             if line is None:
                 continue
-            self._submit_tip(line, "direct_question", ask_span(line, a, self.clock()))
+            self._submit_tip(line, "direct_question", ask_span(line, a, self.clock(), perf))
             # 2026-10-27 (owner): with no preparation, a question to the PM also starts a search of the project
             # folder at once, so the answer may be there before the PM has to ask for it.
             if a.get("type") == "question" and (getattr(self.prompt, "_brief", "") or "(no brief)").strip() == "(no brief)":
@@ -3954,11 +4725,19 @@ class Engine:
         keys.append('"risks": [{"what": "<what may go wrong and on what it depends, max 16 words, in the call\'s language>", "who": "<name>", "t": "<HH:MM:SS>"}]')
         rules.append("- " + rk.get("model_rule", "risks = conditional threats said on this call."))
         if self.agenda_items:
-            keys += ['"agenda_now": <number or -1>', '"agenda_done": [<numbers>]']
+            keys += ['"agenda_now": <number or -1>', '"agenda_done": [<numbers; "<n>.<k>" for a point of a list item>]',
+                     '"agenda_evidence": [{"n": <number or "<n>.<k>">, "t": "<HH:MM:SS>", '
+                     '"quote": "<the exact words of the outcome from the transcript, 3 to 12 words>"}]']
             rules.append("- " + ag.get("model_rule", "agenda_now = the AGENDA item discussed now; agenda_done = items discussed."))
         if self.open_commitments:
             keys.append('"done_commitments": ["<id>"]')
             rules.append("- " + cm.get("model_rule_done", "done_commitments = ids of OPEN COMMITMENTS said to be done."))
+        facts, found = _contested_pool_of(self)
+        if facts or found:      # PB-251: something prepared or found to contradict; the key last and short (max_tokens)
+            keys.append('"contested": [{"id": "<fact id or A<n>>", "who": "<name or PM>", "t": "<HH:MM:SS>", '
+                        '"what": "<claim>", "said": "<against it>", "say": "<honest sentence>"}]')
+            lang = "Ukrainian" if self._ui_uk() else "English"
+            rules.append("- " + " ".join(str(_contested_cfg_of(self).get("model_rule") or "").split()).replace("{lang}", lang))
         return "\nAlso return these keys in the same JSON object: {}.\n{}".format(", ".join(keys), "\n".join(rules))
 
     def rate_tip(self, value) -> None:
@@ -3989,7 +4768,12 @@ class Engine:
                          "unless another speaker's line shows it was answered or dropped.")
         if self.agenda_items:
             full = getattr(self, "agenda_full", None) or [t for t, _ in self.agenda_items]
-            parts.append("AGENDA:\n" + "\n".join("{}. {}".format(i, t) for i, t in enumerate(full)))
+            # review r1: the model sees what needs no more evidence (ticked, proven, or set done or skip by the PM)
+            done = {i for i, s in enumerate(self._agenda_states()) if s in ("done", "skip")} | {
+                i for i, x in enumerate(self.agenda_ids) if x in self.agenda_pending}
+            parts.append("AGENDA:\n" + "\n".join("{}. {}{}".format(i, "[done] " if i in done else "", t) + "".join(  # PB-253-B: points
+                "\n   {}.{} {}{}".format(i, k, "[covered] " if c else "", pt) for k, (_, pt, c) in enumerate(self._agenda_points(i), 1))
+                for i, t in enumerate(full)))
         left = [c for c in self.open_commitments if c["id"] not in self.commit_proposed]
         if left:
             parts.append("OPEN COMMITMENTS (from earlier calls; id | owner | what):\n" + "\n".join(
@@ -3999,6 +4783,20 @@ class Engine:
             parts.append("ACTIVE DECISIONS OF THE PROJECT (number | date | decision | stated by):\n" + "\n".join(
                 "{} | {} | {} | {}".format(i, d.get("date", ""), d.get("title", ""), d.get("stated_by", ""))
                 for i, d in enumerate(self.active_decisions)))
+        facts, found = _contested_pool_of(self)
+        if facts:                   # PB-251: what the PM prepared; a participant may contradict it
+            parts.append("PREPARED FACTS (the Meeting Sheet; id | block | label | text):\n" + facts)
+        if found:                   # PB-251: what the search found on this call; the PM may have said the opposite
+            parts.append("FOUND BY THE PROJECT SEARCH ON THIS CALL (id | found at | what it says):\n" + found)
+        if getattr(self, "contested", None):
+            amap = {contested.found_key(a): aid for aid, a in (getattr(self, "_cfound_ids", None) or {}).items()}
+            ids = [amap.get(e["id"], "") if e["id"].startswith("A:") else e["id"] for e in self.contested]
+            # review PB-251 r2: the Sheet twins of a contested claim and the answers found to say it again
+            ids += sorted((amap.get(i, "") if i.startswith("A:") else i) for i in self.contested_shown
+                          if i not in {e["id"] for e in self.contested})
+            ids = list(dict.fromkeys(ids))
+            if any(ids):
+                parts.append("ALREADY CONTESTED (never return these again): " + ", ".join(i for i in ids if i))
         if self.onme_fixed:          # 0.8.5: the PM's own On me corrections in this call
             parts.append("THE PM CORRECTED HIS ON-ME LIST (never put lines like the removed ones on him again; use his wording):\n" + "\n".join(
                 ("removed: " + k) if not v else ("reworded: {} -> {}".format(k, v)) for k, v in list(self.onme_fixed.items())[-12:]))
@@ -4021,6 +4819,9 @@ class Engine:
             self.context_revision += 1
             self.situation = None
             self.agenda_items, self.agenda_full, self.agenda_done, self.agenda_now, self.agenda_manual, self.agenda_obtain, self.agenda_ids = previous
+            # review r1: a refresh that kept an id but changed its points is undone too
+            self.agenda_point_texts = dict(getattr(self, "_agenda_previous_points", None) or self.agenda_point_texts)
+            self._agenda_previous_points = None
         self.agenda_sent = None
         self._emit_agenda()
 
@@ -4033,16 +4834,21 @@ class Engine:
         """Retain same-call identities and states; ambiguous legacy matches stay open."""
         ag = getattr(self.rules, "agenda", {}) or {}
         full = agenda_mod.full_items(brief_text, int(ag.get("max_items", 20)))
+        pts = agenda_mod.points(brief_text, int(ag.get("max_items", 20)))
+        texts = self.agenda_point_texts
         with self.lock:
-            if full == list(zip(self.agenda_full, [d for _, d in self.agenda_items])):
+            if (full == list(zip(self.agenda_full, [d for _, d in self.agenda_items]))
+                    and pts == [texts.get(x) or [] for x in self.agenda_ids]):
                 self.agenda_obtain = agenda_mod.to_obtain(brief_text)
                 return
             if remember and self.agenda_items:
                 self._agenda_previous = self._agenda_snapshot()
+                self._agenda_previous_points = dict(texts)
             old_strip = self.agenda_strip()
             old_manual = {self.agenda_ids[i]: state for i, state in self.agenda_manual.items()}
             previous = agenda_mod.match_identities(old_strip, brief_text, full)
             self.agenda_ids = agenda_mod.assign_ids(previous, len(full))
+            texts.update(zip(self.agenda_ids, pts))
             self.agenda_items = [(agenda_mod.shorten(t, int(ag.get("max_chars", 60))), d) for t, d in full]
             self.agenda_full = [t for t, _ in full]
             self.agenda_obtain = agenda_mod.to_obtain(brief_text)
@@ -4064,13 +4870,41 @@ class Engine:
         with self.lock:
             st = agenda_mod.states(self.agenda_items, self.agenda_done, self.agenda_now, self.agenda_manual, self._raised_idx())
             full = getattr(self, "agenda_full", None) or [t for t, _ in self.agenda_items]
-            return [dict({"id": identity, "text": t, "done": s == "done", "cur": s == "now", "state": s}, **({"full": f} if f != t else {}))
-                    for (t, _), s, f, identity in zip(self.agenda_items, st, full, self.agenda_ids)]
+            out = [dict({"id": identity, "text": t, "done": s == "done", "cur": s == "now", "state": s}, **({"full": f} if f != t else {}))
+                   for (t, _), s, f, identity in zip(self.agenda_items, st, full, self.agenda_ids)]
+            for i, x in enumerate(out):          # PB-253-B: a list item carries its points, a plain item stays as it was
+                pts = self._agenda_points(i)
+                if pts:
+                    x["points"] = [{"id": key, "text": t, "covered": c} for key, t, c in pts]
+            return out
+
+    def _agenda_points(self, i: int) -> list:
+        """PB-253-B: [(key "<item id>.<k>", text, covered)] for item i's points (k from 1); [] for a plain item."""
+        ids = self.agenda_ids
+        if not 0 <= i < len(ids):
+            return []
+        cov = getattr(self, "agenda_covered", None) or set()
+        pts = (getattr(self, "agenda_point_texts", None) or {}).get(ids[i]) or []
+        # covered is kept by item id and point text, so a refresh that reorders or inserts points moves no mark
+        return [("{}.{}".format(ids[i], k), t, bool(ticked) or (ids[i], t) in cov) for k, (t, ticked) in enumerate(pts, 1)]
+
+    def _agenda_states(self, now: Optional[int] = None) -> List[str]:
+        """PB-253-B: the strip's states without recording anything (the hold compares them; _raised_idx records)."""
+        ids = self.agenda_ids
+        raised = {i for i, x in enumerate(ids) if x in (getattr(self, "agenda_raised", None) or set())}
+        if 0 <= self.agenda_now < len(ids):
+            raised.add(self.agenda_now)         # the current item is raised once it is left
+        return agenda_mod.states(self.agenda_items, self.agenda_done, self.agenda_now if now is None else now,
+                                 self.agenda_manual, raised)
 
     def _emit_agenda(self, final: bool = False) -> None:
         with self.lock:
             if not self.agenda_items and not self.agenda_sent:
                 return
+            if final:                            # PB-253-B: a done still in its hold reaches the final strip
+                pending = getattr(self, "agenda_pending", None) or set()
+                self.agenda_done |= {i for i, x in enumerate(self.agenda_ids) if x in pending}
+                pending.clear()
             strip = self.agenda_strip()
             if strip == self.agenda_sent and not final:
                 return
@@ -4087,20 +4921,80 @@ class Engine:
         if not self.agenda_items:
             return
         n = len(self.agenda_items)
-        done = {int(i) for i in (obj.get("agenda_done") or []) if str(i).lstrip("-").isdigit() and 0 <= int(i) < n}
+        ag = getattr(self.rules, "agenda", {}) or {}
+
+        def num(x):                     # 3 / "3" -> (3, 0); "3.2" -> (3, 2), the second point of item 3
+            if isinstance(x, float) and not x.is_integer():
+                return None             # an unquoted 3.10 reads as 3.1: a point number must be a string
+            m = re.fullmatch(r"\s*(\d{1,3})(?:\.(\d{1,3}))?\s*", str(x))
+            return (int(m.group(1)), int(m.group(2) or 0)) if m and int(m.group(1)) < n else None
+        claimed = {num(x) for x in (obj.get("agenda_done") or [])} - {None}
+        evidence: Dict[tuple, list] = {}
+        for e in (obj.get("agenda_evidence") or [])[:4]:     # rules/agenda.yaml: at most 4 entries per reply
+            if isinstance(e, dict) and num(e.get("n")) is not None:
+                evidence.setdefault(num(e.get("n")), []).append(str(e.get("quote") or ""))
+        min_words = int(ag.get("evidence_min_words", 3))
+        # PB-253-B: an item or a point is done only when the model's quote of its outcome is in the call; the call
+        # is normalised once and searched under the caller's lock (_apply_situation holds the RLock), bounded by 4
+        # quotes and the 20000-start cap in agenda.quote_found
+        with self.lock:
+            lines = [h.text for h in self.history] if evidence else []
+        words = agenda_mod.call_words(lines)
+        found = {key for key, qs in evidence.items() if any(agenda_mod.quote_found(q, lines, min_words, words) for q in qs)}
         # 0.9.2 (rules/agenda.yaml > model_rule, audit 04.11: "agree the Sales priority" ticked with no yes from anyone):
         # an item to agree or decide is done only when the call picture holds a decision on its subject.
         decisions = [str(x) for x in (obj.get("decisions") or []) + list((self.situation or {}).get("decisions") or [])]
         full = getattr(self, "agenda_full", None) or []
         texts = [str(full[i]) if i < len(full) else str(self.agenda_items[i][0]) for i in range(n)]
-        done = {i for i in done if not DECIDE_ITEM.search(texts[i]) or decided_on(texts[i], decisions)}
-        try:
-            now = int(obj.get("agenda_now", -1))
-        except (TypeError, ValueError):
-            now = -1
+        now = (num(obj.get("agenda_now", -1)) or (-1, 0))[0]
         with self.lock:
-            self.agenda_done |= done
-            self.agenda_now = now if 0 <= now < n and now not in self.agenda_done else -1
+            ids, pending = self.agenda_ids, self.agenda_pending
+            proven = found.__contains__
+            refused = set()
+            for i, k in sorted(claimed):
+                pts = self._agenda_points(i)
+                if k:
+                    if k <= len(pts) and not pts[k - 1][2]:
+                        if proven((i, k)):
+                            self.agenda_covered.add((ids[i], pts[k - 1][1]))
+                        else:
+                            refused.add(i)
+                elif i not in self.agenda_done and ids[i] not in pending:
+                    if proven((i, 0)) and (not DECIDE_ITEM.search(texts[i]) or decided_on(texts[i], decisions)):
+                        pending.add(ids[i])
+                    else:
+                        refused.add(i)
+            for i in range(n):                  # a list item is done when all its points are covered
+                pts = self._agenda_points(i)
+                if pts and all(c for _, _, c in pts) and i not in self.agenda_done:
+                    pending.add(ids[i])
+            # PB-253-B (no flicker): the model changes an item's state at most once per hold_s; the PM's states are exempt
+            hold, t = float(ag.get("hold_s", 120)), self.clock()
+            free = lambda i: i in self.agenda_manual or t - self.agenda_changed.get(ids[i], float("-inf")) >= hold  # noqa: E731
+            before = self._agenda_states()
+            for x in list(pending):
+                i = ids.index(x) if x in ids else -1
+                if i < 0 or i in self.agenda_done:
+                    pending.discard(x)
+                elif free(i):
+                    self.agenda_done.add(i)
+                    pending.discard(x)
+            cand = now if 0 <= now < n and now not in self.agenda_done else -1
+            if cand != self.agenda_now:
+                mid, sim = self._agenda_states(), self._agenda_states(cand)
+                if all(free(i) for i in range(n) if mid[i] != sim[i]):
+                    self.agenda_now = cand
+                elif cand >= 0 and free(cand) and ids[cand] not in pending:
+                    # review r1: held back from now, it is still talked about: raised (one change), never "Not raised"
+                    self.agenda_raised.add(ids[cand])
+            for i in refused:                   # discussed but not proven: raised, never done
+                if free(i) and i not in self.agenda_done and ids[i] not in pending:
+                    self.agenda_raised.add(ids[i])
+            self._raised_idx()
+            after = self._agenda_states()
+            for i in range(n):
+                if before[i] != after[i] and i not in self.agenda_manual:
+                    self.agenda_changed[ids[i]] = t
         self._emit_agenda()
 
     def set_agenda_state(self, value: str) -> None:
@@ -4130,7 +5024,11 @@ class Engine:
 
     def _risk_cards(self, sit: dict) -> None:
         """A new risk: one quiet card in Earlier (rules/risks.yaml > during_call), never red. 0.9.6 (owner, 05.11):
-        a risk the PM said himself is not shown, he just said it; it stays in the call picture and the wrap-up."""
+        a risk the PM said himself is not shown, he just said it; it stays in the call picture and the wrap-up.
+        PB-248: a card only for a project risk, one per topic in 5 minutes, none on a daily or a stand-up
+        (tip_filter.RiskGate); the risk itself stays in the call picture and the notes either way."""
+        if getattr(self, "risk_gate", None) is None:
+            self.risk_gate = tip_filter.RiskGate(tip_filter.load_rules())
         for r in sit.get("risks") or []:
             key = r.get("what", "")[:60].lower()
             if key in self.risks_shown:
@@ -4140,10 +5038,20 @@ class Engine:
             self.risks_shown.add(key)
             if self._is_pm(r.get("who", "")):
                 continue
+            if self._contested_gist({"gist": r.get("what", "")}):   # PB-251: a risk built on a contested fact
+                self.out_timing.write({"outcome": "contested_fact", "route": "risk", "src": r.get("t"), "emit_at": self.clock()})
+                continue
+            why = self.risk_gate.why_not(r.get("what", ""), self.clock(), self.meta())
+            if why:
+                self.out_timing.write({"outcome": why, "route": "risk", "src": r.get("t"), "emit_at": self.clock()})
+                continue
             t = s_to_hms(self.clock())
             self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "risk", "level": "info", "t": t, "at": t,
-                                 "src": r.get("t") or t, "who": r.get("who", ""),
-                                 "gist": ("Ризик: " if self._ui_uk() else "Risk: ") + r.get("what", "")})
+                                 "src": r.get("t") or t,
+                                 # PB-248: never "Speaker 4" or a cluster tag, "the client" then (a name stays)
+                                 "who": tip_filter.plain_who(r.get("who", ""), self._ui_uk()),
+                                 "gist": ("Ризик: " if self._ui_uk() else "Risk: ")
+                                 + tip_filter.plain_names(r.get("what", ""), self._ui_uk())})
 
     def _is_pm(self, who: str) -> bool:
         """The call picture names the PM "PM", by the "me" label or by one of the PM's names."""
@@ -4172,11 +5080,260 @@ class Engine:
             t = s_to_hms(self.clock())
             self.out_tips.write(decision_conflict_card(d, c, t, self._ui_uk()))
 
+    # ---------- PB-251: contested facts (rules/diet.yaml > contested, livetips_m0.contested) ----------
+    def _contested_pool(self) -> Tuple[str, str]:
+        """What the call picture may find contradicted: the Meeting Sheet's facts (id | block | label | text) and the
+        project search's answers of this call (A<n>, with the PM's lines just before each). Built once per round."""
+        c = self.contested_cfg
+        if not c.get("enabled", True):
+            return "", ""
+        with self.lock:
+            answers = [t for t in self.tips if t.get("kind") == "answer" and not t.get("partial")
+                       and t.get("trigger") != "heard" and t.get("gist") and not contested.is_honest(t["gist"])]
+            key = (self.sit_last_line, len(answers), self.context_revision)
+            if getattr(self, "_cpool_key", None) == key:
+                return self._cpool
+        facts_text, facts = "", {}
+        sheet = self._sheet()
+        if sheet is not None:
+            from .sheet import sameday
+            facts_text = sameday.facts_text(sheet, int(c.get("facts_chars", 3000)))
+            for ln in facts_text.splitlines():
+                parts = ln.split(" | ", 3)
+                if len(parts) == 4:
+                    facts[parts[0].strip()] = parts[3].replace(" (edited by the person: keep)", "").strip()
+        found = getattr(self, "_cfound", None)
+        if found is None:
+            found = self._cfound = []
+        seen = {(a.get("at"), a.get("q")) for a in found}
+        found.extend(a for a in answers if (a.get("at"), a.get("q")) not in seen)
+        recent = list(enumerate(found, 1))[-int(c.get("found_max", 6)):]
+        pm_lines = {i: self._pm_lines_before(a) for i, a in recent}
+        found_text = contested.found_block(recent, pm_lines)
+        pool = (facts_text, found_text)
+        with self.lock:
+            self._cfacts = facts
+            self._cfound_ids = {"A{}".format(i): a for i, a in enumerate(found, 1)}
+            self._cpool, self._cpool_key = pool, key
+        return pool
+
+    def _pm_lines_before(self, a: dict) -> List[str]:
+        """The PM's lines of found_pm_window_s before an answer's search started, up to its arrival (criterion 3: the
+        PM said "hardcoded" a minute before the search found "editable"). Prompt input only, never logged."""
+        c = self.contested_cfg
+        try:
+            lo = hms_to_s(str(a.get("src") or a.get("at") or "")) - float(c.get("found_pm_window_s", 180))
+            hi = hms_to_s(str(a.get("at") or a.get("t") or ""))
+        except (TypeError, ValueError):
+            return []
+        with self.lock:
+            lines = [h for h in self.history if h.speaker == "me" and lo <= hms_to_s(h.t) <= hi]
+        return ["[{}] {}".format(h.t, h.text[:240]) for h in lines][-int(c.get("found_pm_lines", 4)):]
+
+    def _contested_add(self, rec: dict, pm_vs_search: bool = False) -> Optional[dict]:
+        """Under self.lock: one contested fact for the rest of the call (its card's "contested" record, or the call
+        picture's entry); None when it is already there."""
+        return self._contested_add_why(rec)[0]
+
+    def _contested_add_why(self, rec: dict) -> Tuple[Optional[dict], str]:
+        """_contested_add with the reason a record adds nothing ("no_id", "already", "twin"), for the timing row."""
+        cid = str(rec.get("id") or "").strip()
+        if not cid:
+            return None, "no_id"
+        if cid in self.contested_shown:
+            return None, "already"
+        self.contested_shown.add(cid)
+        e = contested.entry(rec, str(rec.get("fact") or ""), rec.get("filter", True) is not False)
+        c = _contested_cfg_of(self)
+        # review PB-251 r2: every Sheet fact that states the same claim is contested with it (no card of its own)
+        for fid, text in (getattr(self, "_cfacts", None) or {}).items():
+            if fid not in self.contested_shown and contested.twin_sentence(text, e, c):
+                self.contested_shown.add(fid)
+                self._contested_skip(fid, "twin_sheet")
+        twin = contested.same_claim(e, self.contested, c)
+        if twin is not None:            # the same claim under another id: one card a call
+            if e["filter"] and not twin.get("filter", True):
+                twin["filter"] = True   # a participant now contradicts what the PM-vs-search card showed: kept out too
+            return None, "twin"
+        self.contested.append(e)
+        return e, ""
+
+    def _contested_who(self, c: dict, cid: str) -> str:
+        """Under self.lock. review PB-251 r4 (08.12 replay, 2 of 6 runs): the call picture named the PM as the speaker
+        of a client's "today in live it is the same", and the Dec 5 fact was dropped as the PM's own. The speaker is
+        taken from the transcript: the lines within speaker_window_s of the record's t; of a PM line and a
+        participant's line there, the one sharing more words with `said` (a tie: the participant, a fact someone else
+        denied is denied even when the PM agrees; with a PM line near, a participant's line with no word of `said`
+        never wins; no PM line near: the participant's line). Sets c["who"] to that participant's label and
+        writes a timing row (id only). No line near t: the model's `who`."""
+        who = str(c.get("who") or "")
+        if not self._is_pm(who):
+            return who
+        try:
+            t = hms_to_s(str(c.get("t") or ""))
+        except (TypeError, ValueError):
+            return who
+        w = float(_contested_cfg_of(self).get("speaker_window_s", 20))
+        near = [h for h in getattr(self, "history", None) or [] if abs(h.t_s - t) <= w]
+        if not near:
+            return who
+        said = contested.words(str(c.get("said") or ""))
+
+        def best(lines):
+            return max(((len(contested.words(h.text) & said), -abs(h.t_s - t), h) for h in lines),
+                       key=lambda x: (x[0], x[1]), default=None)
+        them = best([h for h in near if h.speaker != "me"])
+        me = best([h for h in near if h.speaker == "me"])
+        if them is None or (me is not None and (me[0] > them[0] or not them[0])):
+            return who              # with a PM line near, the participant's line must share a word with `said`
+        c["who"] = str(them[2].label or "")[:60]
+        self._contested_skip(cid, "who_from_transcript")
+        return c["who"]
+
+    def _contested_skip(self, cid: str, why: str) -> None:
+        """review PB-251 r3: a timing row for every contested record that adds no card (its id and the reason, never
+        its text), once per id and reason a call, so a replay shows what the call picture returned and why it went."""
+        seen = getattr(self, "_contested_skips", None)
+        if seen is None:
+            seen = self._contested_skips = set()
+        key = (str(cid)[:80], why)
+        if key in seen or not hasattr(self, "out_timing"):
+            return
+        seen.add(key)
+        self.out_timing.write({"outcome": "contested_skip", "id": key[0], "why": why, "emit_at": self.clock()})
+
+    def _contested_cards(self, obj: dict) -> None:
+        """PB-251: the call picture's "contested": a participant contradicted a Sheet fact or a found answer (one tip at
+        once, then the fact is kept out of every later card), or the PM said the opposite of a found answer (the tip
+        only: the search found the likely truth). Each fact once a call; an earlier part's line is context only."""
+        if not _contested_cfg_of(self).get("enabled", True) or not hasattr(self, "contested_shown"):
+            return
+        for c in obj.get("contested") or []:
+            if not isinstance(c, dict):
+                continue
+            cid = str(c.get("id") or "").strip()
+            with self.lock:
+                facts, found = getattr(self, "_cfacts", {}) or {}, getattr(self, "_cfound_ids", {}) or {}
+                if cid in found:            # the PM against the search: the tip only, nothing is kept out
+                    # its id is the answer's text, not A<n>: part 2 numbers its answers from A1 again (review r1)
+                    rec = dict(c, id=contested.found_key(found[cid]), fact=str(found[cid].get("gist") or ""), filter=not self._is_pm(c.get("who", "")))
+                elif cid in facts and not self._is_pm(self._contested_who(c, cid)):
+                    # the PM against his own Sheet: a slip or a correction he knows, never a fact kept out of the tips.
+                    # review PB-251 r4: the speaker is the transcript's, not the model's `who` (_contested_who)
+                    what = str(c.get("what") or "")
+                    if what and contested.unbound(what, facts[cid]):
+                        # review r3 (08.12 replay): the right claim under another fact's id; the fact it comes from
+                        to = contested.rebind(what, facts, _contested_cfg_of(self))
+                        if to and to != cid:
+                            self._contested_skip(cid, "rebound")
+                            cid = to
+                    rec = dict(c, id=cid, fact=facts[cid], filter=True)
+                else:
+                    # review r3: every record that adds nothing gets a timing row (id and reason, never its text)
+                    self._contested_skip(cid or "-", "pm_own_sheet" if cid in facts else ("unknown_id" if cid else "no_id"))
+                    continue
+                if self._in_context_time(c.get("t")):
+                    self._contested_skip(cid, "context_time")
+                    continue
+                if rec.get("what") and rec.get("fact") and contested.unbound(str(rec["what"]), str(rec["fact"])):
+                    self._contested_skip(cid, "what_unbound")    # kept, the prepared text is its claim (entry)
+                e, why = self._contested_add_why(rec)
+                if e is None:
+                    self._contested_skip(cid, why)
+            if e is None:
+                continue
+            now = self.clock()
+            self.out_timing.write({"outcome": "contested", "id": cid, "filter": e["filter"], "src": e.get("t"),
+                                   "emit_at": now})
+            if self.paused or self.tips_off():
+                self._contested_skip(cid, "paused")     # contested, no card (review r3: visible in the replay)
+                continue
+            t = s_to_hms(now)
+            card = contested.card(e, "cf{}".format(zlib.crc32(e["id"].encode("utf-8")) % 1000000), t, self._ui_uk(),
+                                  pm_vs_search=cid in found and not e["filter"])
+            with self.lock:
+                self.tips.append(dict(card, _at=now))
+            self.out_tips.write(card)
+
+    def _contested_live(self) -> List[dict]:
+        with self.lock:
+            return [e for e in getattr(self, "contested", None) or [] if e.get("filter", True)]
+
+    def _contested_gist(self, obj: dict) -> bool:
+        """The card's gist states a contested fact (the card is not shown)."""
+        ents = self._contested_live()
+        if not ents or obj.get("trigger") == "contested_fact":
+            return False
+        return contested.restates_any(str(obj.get("gist") or ""), ents, _contested_cfg_of(self)) is not None
+
+    def _contested_answer(self, obj: dict) -> None:
+        """PB-251 r1: an answer the PM asked for (HELP NOW, a typed question, its search, a thread) is never dropped:
+        a gist that states a contested fact loses that sentence, or says the prepared version does not hold."""
+        ents = self._contested_live()
+        if not ents or not isinstance(obj, dict):
+            return
+        hit = contested.honest_gist(obj, ents, self._ui_uk(), _contested_cfg_of(self))
+        if hit is not None:
+            self.out_timing.write({"outcome": "contested_gist", "uid": obj.get("uid"), "kind": obj.get("kind"),
+                                   "id": hit.get("id"), "src": obj.get("src"), "emit_at": self.clock()})
+
+    def _contested_thread(self, row: dict) -> None:
+        """PB-251 r1: a Questions tab answer (the quick one: gist, phrase, items; the search's: short, say, details,
+        facts) is shown as asked, without the contested claim: its headline as _contested_answer, the rest scrubbed."""
+        ents = self._contested_live()
+        if not ents:
+            return
+        c = _contested_cfg_of(self)
+        for head, phrase in (("gist", "phrase"), ("short", "say")):
+            if not row.get(head):
+                continue
+            tmp = {"gist": row[head], "phrase": row.get(phrase) or ""}
+            hit = contested.honest_gist(tmp, ents, self._ui_uk(), c)
+            if hit is not None:
+                row[head] = tmp["gist"]
+                if tmp.get("phrase") and tmp["phrase"] != (row.get(phrase) or ""):
+                    row[phrase] = tmp["phrase"]       # the honest phrase in place of one that states the claim
+                self.out_timing.write({"outcome": "contested_gist", "kind": "thread", "id": hit.get("id"),
+                                       "emit_at": self.clock()})
+        n = contested.scrub(row, ents, c)
+        if n:
+            self.out_timing.write({"outcome": "contested_cut", "kind": "thread", "cut": n, "emit_at": self.clock()})
+
+    # the cards a contested fact is kept out of; the PM's own speech, the agenda and the call summary are his own text
+    CONTESTED_KINDS = ("tip", "answer", "card", "fact", "risk")
+
+    def _contested_scrub(self, obj: dict) -> int:
+        ents = self._contested_live()
+        if not ents or not isinstance(obj, dict) or obj.get("kind") not in self.CONTESTED_KINDS:
+            return 0
+        n = contested.scrub(obj, ents, _contested_cfg_of(self))
+        if n:
+            self.out_timing.write({"outcome": "contested_cut", "uid": obj.get("uid"), "kind": obj.get("kind"),
+                                   "src": obj.get("src"), "cut": n, "emit_at": self.clock()})
+        return n
+
+    def _tip_contested(self, run: "TipRun") -> Optional[str]:
+        """PB-251: a tip whose gist states a contested fact is not shown; one that only has it in an item or a sentence
+        goes on without them, unless nothing of its own is left."""
+        if self._contested_gist(run.obj):
+            return "contested_fact"
+        ents = self._contested_live()
+        if ents:
+            n = contested.scrub(run.obj, ents, _contested_cfg_of(self))
+            if n:
+                run.span["contested_cut"] = n
+                if contested.empty(run.obj):
+                    return "contested_fact"
+        return None
+
     def commitment_closed(self, cid: str) -> None:
         self.commit_proposed.add(str(cid))
 
     def write_register(self) -> List[dict]:
         if not (self.cfg.get("commitments", True) and self.register_dir and self.cfg.get("call_file")):
+            return []
+        if rehearsal_memory.is_rehearsal(self.cfg["call_file"]):    # PB-247: a role play promises nothing
+            self.out_timing.write({"outcome": "rehearsal_isolated", "what": "register"})
             return []
         sit = self.fix_onme(self.situation or {})
         m = self.meta()
@@ -4242,9 +5399,14 @@ class AgentContext:
     def __init__(self, engine):
         self.e = engine
 
+    def _scope(self) -> Optional[dict]:
+        """PB-70: the call's client scope, so the tools leave another client's files and calls out."""
+        f = getattr(self.e, "_client_scope", None)
+        return f() if callable(f) else None
+
     def search(self, query: str) -> str:
         from . import pn_tools
-        return pn_tools.search(self.e._search_roots(), query, self.e.cfg.get("lt_cmd"))
+        return pn_tools.search(self.e._search_roots(), query, self.e.cfg.get("lt_cmd"), scope=self._scope())
 
     def transcript(self, query: str, last: int = 40) -> str:
         from . import pn_tools
@@ -4262,19 +5424,19 @@ class AgentContext:
             return ""
         from . import pn_tools
         lt = self.e.cfg.get("lt_cmd")
-        return pn_tools.past_calls(root, 3, query, lt if isinstance(lt, list) else None)
+        return pn_tools.past_calls(root, 3, query, lt if isinstance(lt, list) else None, scope=self._scope())
 
     def commitments(self, open_only: bool = True) -> str:
         from . import pn_tools
-        return pn_tools.commitments(self.e.cfg.get("project_root"), open_only)
+        return pn_tools.commitments(self.e.cfg.get("project_root"), open_only, scope=self._scope())
 
     def decisions(self, area=None) -> str:
         from . import pn_tools
-        return pn_tools.decisions(self.e.cfg.get("project_root"), area)
+        return pn_tools.decisions(self.e.cfg.get("project_root"), area, scope=self._scope())
 
     def project_state(self) -> str:
         from . import pn_tools
-        return pn_tools.project_state(self.e.cfg.get("project_root"))
+        return pn_tools.project_state(self.e.cfg.get("project_root"), scope=self._scope())
 
 
 class SpeakerNames:

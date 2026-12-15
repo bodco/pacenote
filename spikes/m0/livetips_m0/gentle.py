@@ -126,14 +126,17 @@ def hold_active(path, now: Optional[float] = None) -> bool:
         pid = int(json.loads(p.read_text(encoding="utf-8") or "{}").get("pid") or 0)
     except (OSError, ValueError, TypeError, AttributeError):
         pid = 0
-    if pid > 0:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            pass
+    if pid > 0 and not _pid_alive(pid):     # never os.kill(pid, 0): on Windows it terminates the process
+        return False
     return True
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        from . import filelock
+    except ImportError:                     # loaded as a top-level module
+        import filelock
+    return filelock.pid_alive(pid)
 
 
 def _pmset() -> str:

@@ -10,6 +10,8 @@
               off by default), --no-extract (the switch "Use AI to read sources" off)
     estimate  the pending segments and the cost of extracting them on --route, typical to cap
     exclude   the state-only pass: --hidden-calls and/or --revoked (full current lists), --request-id
+    forget    PB-6: --calls (the app's deleted calls, the list only grows), --request-id: every source of those calls
+              goes `forgotten` and their text is purged at once (queued like exclude while a pass holds the lock)
     override  one pm_override row: --target --key --field --value --at --via, --request-id (any field is stored;
               in S1 search applies only reject and supersede)
     search    --query, --as-of, --exclude, --mode, --k, scope from --scope-json or --title/--companies (decide)
@@ -25,8 +27,14 @@
               in g3-measure/<uid>.jsonl; --answers u,n,c,f,o,s instead of asking)
     measure   PB-53 G3 S4: --report, the summary of the count-only measure log (spec 12.5 step 4)
     rebuild   derived tables again from the files; pm_override rows and source states are kept
-    vacuum    purge revoked sources and superseded snippets nobody cites, then facts left without evidence
+    vacuum    purge revoked and forgotten sources and superseded snippets nobody cites, then facts left without
+              evidence
     delete    the store file, its WAL, lock, log, snapshots and ledgers
+    export-batch  PB-122 graph-T10 (PB-56 section 9): the local store as batches for the server graph. --object-map
+              (the app's source uri -> object, roster, id map), --out <dir> (batch files and manifest.json),
+              --dry-run (counts, excluded, unmapped and predicted rejects, writes nothing), --responses <answers by
+              ingest_id> (verify against the manifest, queue every rejected revision for re-extraction, print the rejects
+              list and whether the local store may go). It never sends and never deletes the store (evidence/upload.py)
 
 Refuses without --project-uid or --store (never derives a key from a path) and when the flag evidence_store is off.
 `exclude` and `override` wait at most 2 seconds for the project lock; while a pass holds it they append the request
@@ -99,7 +107,9 @@ def cmd_status(a) -> dict:
            "segments_truncated": c("SELECT count(DISTINCT seg_hash) FROM run_item WHERE error LIKE 'truncated%'"),
            "last_extract": dict(st.one("SELECT id, status, route, model, usd, pct_before, pct_after, seconds, error, ended_at FROM run"
                                        " WHERE kind='extract' ORDER BY id DESC LIMIT 1") or {}),
-           "applied_requests": sorted(st.applied_ids()), "pending_requests": [r["request_id"] for r in st.pending_requests()]}
+           "applied_requests": sorted(st.applied_ids()), "pending_requests": [r["request_id"] for r in st.pending_requests()],
+           # PB-6: the deleted calls this store forgot; the app sends the forget again for a ledger key not listed here
+           "forgotten_calls": sorted(st.meta_json("forgotten_calls", []) or [])}
     if a.request_id:
         out["request"] = {"id": a.request_id, "applied": a.request_id in st.applied_ids()}
     if not st.fts:
@@ -302,6 +312,13 @@ def cmd_exclude(a) -> dict:
     return out[0] if len(out) == 1 else {"ok": True, "requests": out}
 
 
+def cmd_forget(a) -> dict:
+    """PB-6: a call deleted with its files leaves project memory (spec 4.4 Pacenote)."""
+    if a.calls is None:
+        return {"ok": False, "error": "forget needs --calls"}
+    return _state_request(a, "forgotten_calls", {"calls": _list(a.calls)})
+
+
 def cmd_override(a) -> dict:
     if not (a.key and a.field):
         return {"ok": False, "error": "override needs --key and --field"}
@@ -378,7 +395,10 @@ def rebuild(st: S.Store, root: str, **kw) -> dict:
 def vacuum(st: S.Store) -> dict:
     """Purge revoked sources and superseded snippets nobody cites, then, in the same transaction, every claim and
     edge left with no evidence and every llm alias with no alias_seen row (spec sections 6 and 13.4). A claim or edge
-    a revoked source quotes goes first, with all its evidence, even when another file quotes it too (spec 13.4)."""
+    a revoked source quotes goes first, with all its evidence, even when another file quotes it too (spec 13.4).
+    PB-6: forgotten sources (deleted calls) are purged first (IG.purge_forgotten); the final VACUUM drops the freed
+    pages, so their text is not left in the file."""
+    forgot = IG.purge_forgotten(st)
     with st.conn:
         c = st.conn
         c.execute("DROP TABLE IF EXISTS _gone")
@@ -411,8 +431,9 @@ def vacuum(st: S.Store) -> dict:
     st.conn.execute("VACUUM")
     from .related import vacuum_snapshots
     snaps = vacuum_snapshots(st)        # PB-53 G3 (7.2, 7.5): snapshots after 30 days, ledgers of stems with no sheet
-    return {"revisions": n_rev, "snippets": n_sn, "claims": n_cl, "edges": n_ed, "snapshots": snaps["snapshots"],
-            "ledgers": snaps["ledgers"]}
+    return {"revisions": n_rev + forgot["revisions"], "snippets": n_sn + forgot["snippets"],
+            "claims": n_cl + forgot["claims"], "edges": n_ed + forgot["edges"], "snapshots": snaps["snapshots"],
+            "ledgers": snaps["ledgers"], "forgotten": forgot}
 
 
 def cmd_rebuild(a) -> dict:
@@ -453,6 +474,51 @@ def cmd_delete(a) -> dict:
             shutil.rmtree(d)
             gone.append(sub + "/" + path.stem)
     return {"ok": True, "deleted": gone}
+
+
+def _json_arg(v: str):
+    return json.loads(Path(v[1:]).read_text(encoding="utf-8") if v.startswith("@") else v)
+
+
+def cmd_export_batch(a) -> dict:
+    """PB-122 graph-T10: plan, write or verify the migration batches (see upload.py); the app owns the transport."""
+    from . import upload as UP
+    if not a.object_map:
+        return {"ok": False, "error": "export-batch needs --object-map"}
+    ctx = UP.Ctx.from_json(_json_arg(a.object_map), max_items=a.max_items)
+    st = _store(a, create=False)
+    out = Path(a.out) if a.out else None
+    lk = st.project_lock(2.0)
+    if not lk:
+        return {"ok": False, "status": "busy", "why": "the project is locked"}
+    with S.held(lk):
+        IG.apply_pending(st)            # a hide still in the request log must not leave the Mac
+        if a.responses:
+            if not out or not (out / "manifest.json").exists():
+                return {"ok": False, "error": "--responses needs the --out folder of the export (manifest.json)"}
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            pl = {"manifest": manifest, "rejects": manifest.get("predicted_rejects") or []}
+            led = UP._ledger(st)
+            res = UP._apply(st, pl, _json_arg(a.responses), led)
+            led["verified"] = res["verified"]
+            UP._save(st, led)
+            return {"ok": True, "status": "verified" if res["verified"] else "not verified", "verified": res["verified"],
+                    "rejects": res["rejects"], "mismatches": res["mismatches"], "pending": res["pending"],
+                    "accepted": res["accepted"], "item_rejects": res["item_rejects"],
+                    "requeued": led["requeued"], "overrides_local": UP.overrides_left(st),
+                    "delete_local": UP.can_delete_local(st, res, manifest.get("unmapped") or [])}
+        pl = UP.plan(st, ctx)
+    rep = {"ok": True, "dry_run": bool(a.dry_run), "manifest": pl["manifest"], "excluded": pl["excluded"],
+           "unmapped": pl["unmapped"], "rejects": pl["rejects"], "batches": [b["ingest_id"] for b in pl["batches"]]}
+    if not a.dry_run:
+        if not out:
+            return {"ok": False, "error": "export-batch needs --out (or --dry-run)"}
+        out.mkdir(parents=True, exist_ok=True)
+        for b in pl["batches"]:
+            (out / "batch-{}.json".format(b["ingest_id"])).write_text(json.dumps(b, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        extra = dict(pl["manifest"], unmapped=pl["unmapped"], predicted_rejects=pl["rejects"])
+        (out / "manifest.json").write_text(json.dumps(extra, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    return rep
 
 
 def cmd_related(a) -> dict:
@@ -520,9 +586,9 @@ def cmd_measure(a) -> dict:
 
 
 COMMANDS = {"status": cmd_status, "measure": cmd_measure, "related": cmd_related, "ingest": cmd_ingest, "pass": cmd_ingest, "exclude": cmd_exclude,
-            "override": cmd_override, "search": cmd_search, "card": cmd_card, "rebuild": cmd_rebuild,
+            "override": cmd_override, "forget": cmd_forget, "search": cmd_search, "card": cmd_card, "rebuild": cmd_rebuild,
             "vacuum": cmd_vacuum, "delete": cmd_delete, "estimate": cmd_estimate, "topics": cmd_topics,
-            "global": cmd_global, "meeting": cmd_meeting}
+            "global": cmd_global, "meeting": cmd_meeting, "export-batch": cmd_export_batch}
 
 
 def parser() -> argparse.ArgumentParser:
@@ -535,6 +601,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--config", default="")
     ap.add_argument("--hidden-calls", action="append")
     ap.add_argument("--revoked", action="append")
+    ap.add_argument("--calls", action="append", help="forget: the deleted calls' stems or file names (PB-6)")
     ap.add_argument("--web-dirs", action="append")
     ap.add_argument("--tracker", default=None)
     ap.add_argument("--valid-from", default="")
@@ -572,6 +639,12 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--review", default="", help="the call's stem: print its block and record the owner's answers")
     ap.add_argument("--answers", action="append", help="with --review: one answer per item in order (u, n, c, f, o, s)")
     ap.add_argument("--report", action="store_true", help="with measure: the summary of the measure log")
+    # PB-122 graph-T10: evidence export-batch --object-map @map.json --out <dir> [--dry-run | --responses @answers.json]
+    ap.add_argument("--object-map", default="", help="export-batch: project id, uploader id, roster, id map, objects by source uri")
+    ap.add_argument("--out", default="", help="export-batch: the folder of batch files and manifest.json")
+    ap.add_argument("--dry-run", action="store_true", help="export-batch: counts and predicted rejects, nothing written")
+    ap.add_argument("--responses", default="", help="export-batch: the server's answers by ingest_id; verifies, queues rejects")
+    ap.add_argument("--max-items", type=int, default=200, help="export-batch: items per batch when the map sets none")
     ap.add_argument("--sizes", action="store_true", help="with status: what fills the store (PB-165; reads every snippet)")
     return ap
 

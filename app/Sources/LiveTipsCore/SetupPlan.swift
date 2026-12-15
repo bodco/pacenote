@@ -101,7 +101,9 @@ public enum SetupPlan {
 /// CoreChecks can test it; the app runs setup.sh (ComponentRefresher, SetupModel.refreshAfterUpdate).
 public enum ComponentRefresh {
     /// The steps checked and, when out of date, installed again after an app update, in this order.
-    public static let order = ["python", "venv", "recorder", "tips"]
+    /// PB-263 fix round 2: whisper last, only to measure the speech model's speed once (and fetch the lighter model this
+    /// Mac wants); its check says OK with SpeechModel.measureMark, so a call never waits for it.
+    public static let order = ["python", "venv", "recorder", "tips", "whisper"]
     public static let ytdlpEvery: TimeInterval = 7 * 86_400
 
     /// Due when this app version has not been refreshed yet (the stamp is written only after a refresh that worked).
@@ -116,7 +118,7 @@ public enum ComponentRefresh {
     /// What one setup.sh `check` line means for the refresh: OK, out of date (installed, but not as the app wants it),
     /// or not installed at all (skip: a first install is Setup's, never a silent download in the background).
     public static func action(_ check: String) -> Action {
-        if check.hasPrefix("OK") { return .ok }
+        if check.hasPrefix("OK") { return check.hasSuffix(SpeechModel.measureMark) ? .update : .ok }
         guard check.hasPrefix("MISSING") else { return .skip }
         let d = check.dropFirst("MISSING".count).trimmingCharacters(in: .whitespaces)
         if d.isEmpty || d.hasPrefix("Python ") || d.hasPrefix("not installed") || d.hasPrefix("not checked") { return .skip }
@@ -182,9 +184,86 @@ public enum ComponentRefresh {
 
     /// yt-dlp: at most once a week (the last attempt counts, so a Mac without internet does not retry every launch;
     /// fix round 1: an attempt Setup was too busy for, or a call stopped, is not counted).
+    /// PB-263 fix round 2: the speech model's speed measure (setup.sh install:whisper, only when its check carries
+    /// SpeechModel.measureMark) is looked at after every call (a call may have measured this Mac slower) and else once
+    /// a day. It never holds a call: a call that starts stops it (yieldsToCall), and it runs again later.
+    public static let speechEvery: TimeInterval = 86_400
+    public static func speechDue(afterCall: Bool, last: Date?, now: Date) -> Bool {
+        guard !afterCall, let last else { return true }
+        return now.timeIntervalSince(last) >= speechEvery || now < last
+    }
+    public static func yieldsToCall(_ step: String?) -> Bool { step == "whisper" }
+
     public static func ytdlpDue(last: Date?, now: Date) -> Bool {
         guard let last else { return true }
         return now.timeIntervalSince(last) >= ytdlpEvery || now < last
+    }
+}
+
+/// PB-187: the app folder holds the installed parts (Python, venv, packages). When the work folder (or the app folder
+/// override) changes, the effective app folder changes with it and the parts must follow; a move that was dropped
+/// (its parent folder did not exist yet, or the app quit before it ran) left them behind and the next launch started
+/// the whole install again. Pure, so CoreChecks can test it; the app moves the files (AppFolderMover).
+public enum AppFolderRecovery {
+    /// How much of the Python environment a folder holds: Pacenote's own Python and the venv (the large part).
+    public static func parts(_ root: String, exists: (String) -> Bool) -> Int {
+        (exists(root + "/python/bin/python3") ? 1 : 0) + (exists(root + "/.venv/bin/python") || exists(root + "/.venv/pyvenv.cfg") ? 1 : 0)
+    }
+
+    /// The folder whose installed parts the effective app folder lost: the first candidate (the default folder, the
+    /// folder of an earlier setting) that holds more of them. Nil when the effective folder is as complete as any.
+    public static func stranded(effective: String, candidates: [String], exists: (String) -> Bool) -> String? {
+        let eff = (effective as NSString).standardizingPath
+        let have = parts(eff, exists: exists)
+        for c in candidates {
+            let s = (c as NSString).standardizingPath
+            if s != eff && parts(s, exists: exists) > have { return s }
+        }
+        return nil
+    }
+
+    /// A move waits until its target can be made: with a work folder the work folder must exist (the app folder
+    /// inside it, "Tools/LiveTips", is created by the move); with an app folder override its parent must exist, so
+    /// typing a path never creates folders. A clean user has no "Tools" folder, which dropped the move for good.
+    public static func moveReady(to: String, workRoot: String, appRoot: String, exists: (String) -> Bool) -> Bool {
+        if appRoot.isEmpty && !workRoot.isEmpty { return exists((workRoot as NSString).expandingTildeInPath) }
+        return exists((to as NSString).deletingLastPathComponent)
+    }
+}
+
+/// PB-187: an install that was cut short (the app quit during a download) is noticed at the next launch. The marker
+/// file `install.pending` lists the steps a run set out to install; it is written when the run starts and removed
+/// when it ends. A marker found at launch means the run did not end; the steps that are still missing are the ones
+/// the next Install continues with (the finished ones are never installed again). Pure, so CoreChecks can test it.
+public enum InstallResume {
+    public static let markerName = "install.pending"
+
+    public static func marker(for steps: [String]) -> String { steps.filter { SetupPlan.base.contains($0) }.joined(separator: ",") }
+
+    /// The steps to continue with: named by the marker and still missing, in install order. Empty without a marker.
+    public static func remaining(marker: String?, missing: [String]) -> [String] {
+        guard let marker else { return [] }
+        let named = Set(marker.split(whereSeparator: { $0 == "," || $0 == "\n" }).map { String($0).trimmingCharacters(in: .whitespaces) })
+        return SetupPlan.base.filter { named.contains($0) && missing.contains($0) }
+    }
+
+    /// Scratch folders of an install (`.install-<id>`) that a killed app left behind.
+    public static func isScratch(_ name: String) -> Bool { name.hasPrefix(".install-") && name.count > ".install-".count }
+}
+
+/// PB-187: what one `setup.sh check` printed: "WHY <step>: <what was looked at>" lines and the verdict (the last other
+/// line, "OK ..." or "MISSING ..."). The verdict is what the row shows; the reason goes to logs/setup.log.
+public struct CheckReading: Equatable {
+    public var verdict = ""
+    public var why: String?
+    public init() {}
+    public mutating func feed(_ line: String) {
+        if line.hasPrefix("WHY ") { why = String(line.dropFirst(4)) } else { verdict = line }
+    }
+    /// One line for setup.log: "check python: <reason> -> <verdict>".
+    public func logLine(step: String) -> String {
+        let reason = why.map { $0.hasPrefix(step + ": ") ? String($0.dropFirst(step.count + 2)) : $0 } ?? "no reason given"
+        return "check \(step): \(reason) -> \(verdict.isEmpty ? "no answer" : verdict)"
     }
 }
 
@@ -245,6 +324,9 @@ public enum CallReadiness {
     /// `missing`: the base steps not in place; `connected`: the AIs that can run now; `routes`: the AI of each job.
     public static func check(missing: [String], connected: Set<String>, routes: [String]) -> Verdict {
         let block = SetupPlan.callBlocking.filter { missing.contains($0) }
+        // PB-190: only the tips modules missing (a venv without jsonschema): record and transcribe, no tips engine.
+        // The speech model is never part of this: it is not fetched at call start, so its absence blocks.
+        if block == ["tips"] { return .transcriptOnly("tips_missing") }
         if !block.isEmpty { return .blocked(block) }
         if connected.isEmpty {
             return .transcriptOnly(routes.contains { accountRoutes.contains($0) } ? "account_tool" : "no_ai")
@@ -282,7 +364,10 @@ public enum BaseFiles {
         if !exists(p(".venv/bin/python")) { out.append("venv") }
         if !pkg("mlx_whisper", "numpy") { out.append("recorder") }
         if !pkg("anthropic", "yaml", "jsonschema", "onnxruntime", "tokenizers") { out.append("tips") }
-        if list(hub).isEmpty { out.append("whisper") }
+        // PB-190: a snapshot folder without weights (a download that stopped) is not a model: setup.sh check:whisper asks
+        // for *.safetensors or *.npz too. Without it the recorder would fetch the model at call start.
+        let hasWeights = list(hub).contains { snap in list(hub + "/" + snap).contains { $0.hasSuffix(".safetensors") || $0.hasSuffix(".npz") } }
+        if !hasWeights { out.append("whisper") }
         if !exists(p("models/bge-m3-int8/model_quantized.onnx")) { out.append("localai") }
         if !(pkg("sherpa_onnx") && exists(p("models/wespeaker_en_voxceleb_resnet34_LM.onnx"))) { out.append("voices") }
         return out

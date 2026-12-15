@@ -167,7 +167,7 @@ final class GoogleService: ObservableObject {
 
     // MARK: sign-in
 
-    func addAccount(hint: String? = nil) {
+    func addAccount(hint: String? = nil, scopes: [String] = GoogleScopes.all) {
         guard let client = GoogleClientConfig.load() else { signIn = .failed(L("google.err.noClient")); return }
         receiver?.cancel()
         let r = LoopbackReceiver(); receiver = r
@@ -177,7 +177,7 @@ final class GoogleService: ObservableObject {
             guard let self else { return }
             guard let port else { self.signIn = .failed(L("google.err.loopback")); return }
             let redirect = "http://127.0.0.1:\(port)"
-            let url = GoogleOAuth.authURL(client: client.clientID, redirect: redirect, scopes: GoogleScopes.all, state: state,
+            let url = GoogleOAuth.authURL(client: client.clientID, redirect: redirect, scopes: scopes, state: state,
                                           challenge: GoogleOAuth.challenge(verifier), hint: hint)
             NSWorkspace.shared.open(url)
             self.pendingRedirect = redirect

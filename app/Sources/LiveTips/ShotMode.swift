@@ -527,7 +527,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         for st in PNStyle.allCases {
             let tt = st.rawValue + "-" + theme
             steps.append { [unowned self] in PNThemeModel.shared.style = st; self.next(after: 0.6) }
-            for tab in ["summary", "discussed", "decisions", "tasks", "risks", "followup", "transcript", "sales", "none"] {
+            for tab in ["summary", "discussed", "decisions", "tasks", "risks", "followup", "transcript", "sales", "analysis", "none"] {
                 steps.append { [unowned self] in self.r2Past(tab, tt) }
             }
             for tab in ["setup", "sheet", "tasks", "earlier"] {
@@ -764,6 +764,36 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         "asks": ["budget": "Is there a budget for this already?", "timeline": "When would you like this to be live?"]
     ]
 
+    /// PB-15 A8: the Analysis tab's run (Regular, 64%), with every level mark, quotes and phrases.
+    static let r2Analysis: [String: Any] = [
+        "version": 1,
+        "runs": [[
+            "id": "shot-run-1", "at": "2026-11-17T10:45:00Z", "preset": "regular", "preset_source": "personal",
+            "route": "claude", "model": "claude",
+            "result": [
+                "state": "scored", "score": 64,
+                "summary": "A pilot scoping call with Emily: the goal and the decisions were clear, the tasks had no dates.",
+                "went_well": ["goal", "decisions"], "next_time": ["tasks", "recap"],
+                "criteria": [
+                    ["criterion": "goal", "level": 2, "code": "", "explanation": "The goal was said in the first minute.",
+                     "evidence": [["quote": "Today I'd like us to agree on the pilot scope", "t": "10:01:12"]], "better": ""],
+                    ["criterion": "agenda", "level": "na", "code": "", "explanation": "A short call with one topic.", "evidence": [], "better": ""],
+                    ["criterion": "everyone_heard", "level": 1, "code": "", "explanation": "Emily spoke for a third of the call and was asked one question.",
+                     "evidence": [["quote": "Emily, does that work for your security team?", "t": "10:22:40"]],
+                     "better": "Emily, what would your security team need to see before January?"],
+                    ["criterion": "decisions", "level": 2, "code": "", "explanation": "The pilot team and the start month were said out loud.",
+                     "evidence": [["quote": "So we start with the reporting team in January", "t": "10:31:05"]], "better": ""],
+                    ["criterion": "tasks", "level": 0, "code": "", "explanation": "Mike offered to send the security pack, but no date was given.",
+                     "evidence": [], "better": "I'll send the security pack by Thursday."],
+                    ["criterion": "open_questions", "level": 1, "code": "", "explanation": "The price question was parked, the owner was not named.",
+                     "evidence": [["quote": "Let's come back to the price next week", "t": "10:36:20"]], "better": "Emily, can you check the budget before our next call?"],
+                    ["criterion": "recap", "level": "not_observed", "code": "no_evidence", "explanation": "", "evidence": [],
+                     "better": "To recap: the reporting team in January, the security pack by Thursday."]
+                ]
+            ]
+        ]]
+    ]
+
     /// One past call shot: the tab, with the Sales picture for "sales" and the notes moved away for "none".
     func r2Past(_ tab: String, _ tt: String, width: CGFloat = 1280, prefix: String = "r2") {
         guard let r = demoCall else { next(); return }
@@ -771,6 +801,11 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         let sales = CallLayout.sidecar(Self.r2Stem(r.file), ".sales.json")
         let notes = CallNotes.path(r.file), aside = notes + ".r2aside"
         if tab == "sales", let d = try? JSONSerialization.data(withJSONObject: Self.r2Sales, options: [.prettyPrinted]) { try? d.write(to: URL(fileURLWithPath: sales)) }
+        let analysis = CallAnalysisRuns.path(transcript: r.file)      // PB-15 A8
+        if tab == "analysis", let d = try? JSONSerialization.data(withJSONObject: Self.r2Analysis, options: [.prettyPrinted]) {
+            try? fm.createDirectory(atPath: (analysis as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try? d.write(to: URL(fileURLWithPath: analysis))
+        }
         if tab == "none", fm.fileExists(atPath: notes) { try? fm.moveItem(atPath: notes, toPath: aside) }
         CallPageView.shotTab = tab == "none" ? "summary" : tab
         HomeNav.shared.path = []; HomeNav.shared.followUp = nil
@@ -782,6 +817,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if let win = HomeWindow.window { capture(win, "\(prefix)-past-\(tab)-\(tt)\(L10n.lang == "uk" ? "-uk" : "")") }
             CallPageView.shotTab = nil
             if tab == "sales" { try? fm.removeItem(atPath: sales) }
+            if tab == "analysis" { try? fm.removeItem(atPath: analysis) }
             if tab == "none", fm.fileExists(atPath: aside) { try? fm.moveItem(atPath: aside, toPath: notes) }
             next()
         }

@@ -29,12 +29,12 @@ Updated: 23 November 2026. Visual version: https://pacenote.bodco.pm/roadmap/
 ### Now
 
 - **Better briefs and tips.** Every call is reviewed after it ends: which tips helped, which were noise, what was missed. The prompts change from that.
+- **Call analysis against a standard.** Coming in 0.29: six standards by kind of work (Regular, Sales, Project and Product, Customer success, Recruiting, Support), an analysis of each call on your own AI, private to you by default. Where an organization turns it on, team leads see the scores in the Team tab, with each person's average.
 
 ### Next
 
 - **Two-factor sign-in.** A code from any authenticator app, backup codes, and an organization policy that makes it required. Touch ID or a passcode when you sign in.
 - **Service emails.** Emails for invites, a sign-in from a new device and getting back into two-factor sign-in.
-- **Call analysis against a standard.** Presets by team type (Sales, PM, Recruiting and more), a scorecard for each kind of call, a score after the call and an overview for team leads.
 - **Prompts you can see.** The prompts behind your brief, preparation and notes in Settings, with your own additions, and which prompt wrote a note.
 - **Delete a call everywhere.** Remove a call you did not mean to record from Pacenote, Notion, your Mac and HubSpot, and pick where it goes from.
 - **Security hardening.** Fixes from our own security review of the app and the update channel, before the team version grows.

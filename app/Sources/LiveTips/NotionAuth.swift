@@ -133,10 +133,12 @@ final class NotionAuth: ObservableObject {
             let missing = !NotionBlueprint.toCreate(chosen: ["meetings": m.config.notionMeetingsDB, "tasks": m.config.notionTasks.database,
                                                              "decisions": m.config.notionDecisionsDB, "risks": m.config.notionRisksDB],
                                                     tracker: NotionWorkspaceSetup.trackerOn).isEmpty
-            let shared = ((try? await NotionAPI.search(r.accessToken)) ?? []).filter { $0.kind == "data_source" }
-            if missing && !shared.isEmpty {
+            // PB-218: pages that are not databases count too (not the Pacenote page itself), so they are offered
+            let shared = NotionDestinationOffer.choiceCount(((try? await NotionAPI.search(r.accessToken)) ?? [])
+                .map { NotionOfferItem(id: $0.id, kind: $0.kind, title: $0.title) }, rootPage: r.rootPageID)
+            if missing && shared > 0 {
                 offerChoice = true; state = .idle
-                note = L("ntauth.choice.note", ["n": "\(shared.count)", "ws": r.workspaceName])
+                note = L("ntauth.choice.note", ["n": "\(shared)", "ws": r.workspaceName])
                 NotionDestinationModel.shared.find()
             } else {
                 await setUp()
@@ -269,7 +271,7 @@ enum NotionWorkspaceSetup {
     }
 
     /// The new database becomes the choice in Settings, with the property names the blueprint gave it.
-    private static func apply(_ kind: String, _ ds: String, name: String, _ m: SettingsModel) {
+    static func apply(_ kind: String, _ ds: String, name: String, _ m: SettingsModel) {
         switch kind {
         case "meetings":
             m.config.notionMeetingsDB = ds; m.config.notionMeetingsName = name; m.config.notionMeetingsProp = "Project"

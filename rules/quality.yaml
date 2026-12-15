@@ -23,6 +23,15 @@ local:
   late_lag_s: 20                   # a tip shown more than 20 s after its trigger line counts as late
   # every shown kind counts (tips_shown equals the sum of call_ended.tips over the call's parts: PB-130, a continued
   # call sends one call_ended per part); by_kind and lags come from <stem>.app.tips.jsonl
+  # PB-257: a tip counts as used (local.said, local.used_any) when the PM said a line close to its phrase or gist within
+  # window_s after it was shown, by bge-m3 cosine on the built-in embedding server (127.0.0.1 only, nothing leaves the
+  # Mac). A server that is down or slow writes said_status unavailable, never a zero. local.used stays the PM's ratings.
+  said:
+    enabled: true
+    window_s: 60
+    min_similarity: 0.75           # PROPOSED, not measured: a paraphrase is about 0.8 on bge-m3, the same topic about 0.5
+    timeout_s: 30                  # the whole check, one batch request
+    port: 11435                    # LocalAI.builtinPort
 
 # --- which calls are judged (CQ3) --------------------------------------------------------------------------------------
 # A call is judged only when every rule passes and the caps leave room. The rules are checked in the order of the keys
@@ -49,6 +58,30 @@ eligibility:
   # checked again when the judge starts (spec 6): a switch turned off or a route changed while the call waited
   recheck_at_start: ['off', analytics_off, day_cap, week_cap, local_route, no_route, economy, near_limit, budget]
   stop_on_switch_off: true         # either switch off during a run: stop at once, no tip_scored for that call
+
+# --- every call of the owner (PB-257) ----------------------------------------------------------------------------------
+# Only on a Mac where the hidden defaults key qualityEveryCall is on (the app passes --owner to the judge). Owner call:
+# any call of that Mac that is not a rehearsal (rehearsals are found by their title, as rehearsal_memory, PB-247). The
+# keys below replace the eligibility ones; the other rules (few_tips, few_lines, one_sided, muted, the app's rules)
+# stay. A day or week cap no longer skips the call: it waits for the night window (judge.queued_for night, no cap slot)
+# and runs there with the night budget; a night run whose cost would pass the night cap stays queued for the next night.
+owner:
+  min_minutes: 5
+  brief_kinds: [none, chosen, auto, late]
+  min_lines: 40                    # PROPOSED: a 5 to 6 minute call has about 55 to 65 lines, 60 would drop some of them
+  night:
+    start_hour: 1                  # local time, the window is start_hour <= hour < end_hour
+    end_hour: 6
+    expire_hours: 72               # a night-queued call older than this is closed as expired (the Mac slept through)
+    per_call_usd: 0.15             # metered routes, as judge.budget.per_call_usd
+    per_night_usd: 1.00            # metered routes: the judge spend of one night, from state/quality-night.jsonl
+    per_month_usd: 10.00           # metered routes: replaces judge.budget.per_month_usd for the owner's calls
+    log_file: state/quality-night.jsonl  # one row per night run: night, stem, state, requests, usd, estimate, cap
+# The weekly line (quality_weekly.py) for the owner's digest and the app: state/quality-weekly.json, written on every
+# leftovers pass (launch and the night). useful_avg is weighted by judged tips and counts only the current rubric version.
+weekly:
+  days: 7
+  file: state/quality-weekly.json
 
 # --- the judge (CQ3) ---------------------------------------------------------------------------------------------------
 judge:
@@ -97,6 +130,26 @@ rubric:
   useful: {min: 1, max: 5}         # 5 exactly what was needed ... 1 wrong or noise (spec 4.2)
   correct: ['yes', 'no', unknown]  # quoted: YAML 1.1 (safe_load) reads bare yes, no, off as booleans; against the transcript; unknown when the transcript cannot tell
   reasons: [good, generic, redundant, off_topic, late, wrong_fact, too_long, noise, unclear]
+
+# --- judge calibration (CQ6, PB-95; livetips_m0/judge_calibration.py, research/pacenote-judge-calibration-2026-12-04.md)
+# Rule: any change to what decides a score (quality_judge.SYSTEM_V2, the presentation and interview parts, the rubric
+# block above, the code that builds the request and reads the answer: judge.window, quality_judge.tip_user, system_v2,
+# parse_v2; judge.window_before_s, window_after_s, max_output_tokens) changes the fingerprint. Then rubric.version is
+# bumped, the new version and its fingerprint are added below (old rows stay), and the golden set is run again on every
+# judge model before the console compares numbers of the new version with each other. Scores of two rubric versions
+# are never averaged together. tests/test_judge_calibration_pb95.py fails when the fingerprint is not recorded.
+calibration:
+  fingerprints:                    # rubric version: rubric_fingerprint() at the time it was frozen
+    v2: 836e92dfeec0f5ea
+  golden:
+    g0: spikes/m0/bench/g0/judge_golden.yaml   # invented hints on the G0 target calls, team labels (not the owner's)
+    owner: [edits.jsonl tip_rating, manual labels file]   # read from this Mac at run time, never committed
+  # tip_rated is three-level: a 1 to 5 score is compared with it as a band (4 and 5 used, 3 partly, 1 and 2 not_useful)
+  # the bottom of `used` (4) is also the useful threshold an owner '+' label is compared with (judge_calibration binary)
+  bands: {used: [4, 5], partly: [3], not_useful: [1, 2]}
+  min_owner_scores: 30             # owner 1 to 5 scores a model needs before it gets a correction offset
+  # the judge models of the user routes (spec 4.4 and the owner's list): the report shows "not run" for a missing one
+  models: [claude-haiku-5-5, claude-sonnet-5-5, gpt-6.1-sol, codex/default]
 
 # --- events (CQ4 copies these into rules/analytics.yaml) ---------------------------------------------------------------
 # Types are names from rules/analytics.yaml (types or enums) or the new enums below.

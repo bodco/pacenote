@@ -129,6 +129,9 @@ class Item(dict):
 def _excluded_reason(root: str, name: str, is_dir: bool) -> Optional[str]:
     if name.startswith("."):
         return "hidden"
+    from . import rehearsal_memory as RM
+    if RM.is_rehearsal(name if is_dir else os.path.join(root, name)):
+        return "rehearsal"                     # PB-247: a rehearsal's role play is never a source of a preparation
     low = name.lower()
     if is_dir:
         if low in EXCLUDE_DIRS:

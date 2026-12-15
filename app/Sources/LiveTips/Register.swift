@@ -8,8 +8,14 @@ import LiveTipsCore
 final class Register: ObservableObject {
     static let shared = Register()
     @Published private(set) var version = 0
-    private var cache: [String: (mtime: Date, checkedAt: Date, items: [Commitment])] = [:]
+    /// PB-183: `keys` (the order's keys by item id) and `day` (the day they were worked out for) are made with the load,
+    /// off the main thread; the order on the main thread only compares them.
+    private var cache: [String: (mtime: Date, checkedAt: Date, items: [Commitment], keys: [String: CommitmentRegister.SortKey], day: Date)] = [:]
     private var loading = Set<String>()
+    /// PB-183: the last answers of open(), valid for one version and one day (a body reads them on every redraw).
+    private var openMemo: (version: Int, day: Date, rows: [String: [Commitment]]) = (-1, .distantPast, [:])
+
+    nonisolated static func today() -> Date { Calendar.current.startOfDay(for: ShotDemo.now) }
 
     /// The live folders of every active project and workspace (each once).
     var folders: [String] {
@@ -26,19 +32,22 @@ final class Register: ObservableObject {
 
     func items(in folder: String) -> [Commitment] {
         if let c = cache[folder] {
-            if Date().timeIntervalSince(c.checkedAt) >= 5 { loadInBackground(folder) }
+            if c.day != Self.today() { loadInBackground(folder, rekey: true) }        // overdue moves at midnight
+            else if Date().timeIntervalSince(c.checkedAt) >= 5 { loadInBackground(folder) }
             return c.items
         }
         loadInBackground(folder)
         return []
     }
 
-    private func loadInBackground(_ folder: String, force: Bool = false) {
+    /// `rekey`: read again even when the file did not change (a new day), but not while a read is on its way.
+    private func loadInBackground(_ folder: String, force: Bool = false, rekey: Bool = false) {
         guard !folder.isEmpty else { return }
         if !force, loading.contains(folder) { return }
         loading.insert(folder)
-        let prevMtime = force ? nil : cache[folder]?.mtime
+        let prevMtime = force || rekey ? nil : cache[folder]?.mtime
         let prevItems = cache[folder]?.items
+        let prevKeys = cache[folder]?.keys
 
         BackgroundIO.registerQueue.async {
             let p = CommitmentRegister.path(folder: folder)
@@ -56,11 +65,14 @@ final class Register: ObservableObject {
                 return
             }
             let loaded = m == .distantPast ? [] : CommitmentRegister.load(folder: folder)
+            let now = ShotDemo.now
+            let keys = CommitmentRegister.sortKeys(loaded, now: now)
+            let day = Calendar.current.startOfDay(for: now)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.loading.remove(folder)
-                    let changed = prevItems == nil || prevItems != loaded
-                    self.cache[folder] = (m, Date(), loaded)
+                    let changed = prevItems == nil || prevItems != loaded || prevKeys != keys
+                    self.cache[folder] = (m, Date(), loaded, keys, day)
                     if changed { self.version += 1 }
                 }
             }
@@ -68,14 +80,31 @@ final class Register: ObservableObject {
     }
 
     /// Open items, sorted by rules/commitments.yaml > order. `mine`: nil both, true the PM's, false on them.
-    func open(mine: Bool? = true, folder: String? = nil, series: String? = nil) -> [Commitment] {
-        let all = (folder.map { [$0] } ?? folders).flatMap { items(in: $0) }
-        var seen = Set<String>()
-        let open = all.filter { c in
-            c.status == "open" && (mine == nil || c.mine == mine!) && (series == nil || c.series == series!) && seen.insert(c.id).inserted
+    /// `project`: one project's items only. PB-183: views call this from their bodies, so no date is parsed here: the
+    /// order compares the keys made with the load, and the answer is kept until the register or the day changes.
+    func open(mine: Bool? = true, folder: String? = nil, series: String? = nil, project: String? = nil) -> [Commitment] {
+        let fs = folder.map { [$0] } ?? folders
+        let lists = fs.map { ($0, items(in: $0)) }          // also starts the reread of a folder not checked lately
+        let day = Self.today()
+        if openMemo.version != version || openMemo.day != day { openMemo = (version, day, [:]) }
+        let who = mine.map { $0 ? "me" : "them" } ?? "all"
+        let key = ([who, project ?? "*", series ?? "*"] + fs).joined(separator: "\n")
+        if let hit = openMemo.rows[key] { return hit }
+        var seen = Set<String>(), rows: [(Commitment, CommitmentRegister.SortKey)] = []
+        for (f, list) in lists {
+            let keys = cache[f]?.keys ?? [:]
+            for c in list where c.status == "open" && (mine == nil || c.mine == mine!) && (series == nil || c.series == series!)
+                && (project == nil || c.project == project!) && seen.insert(c.id).inserted {
+                rows.append((c, keys[c.id] ?? CommitmentRegister.SortKey(rank: 2, value: 0)))
+            }
         }
-        return CommitmentRegister.sorted(open)
+        let out = CommitmentRegister.ordered(rows)
+        openMemo.rows[key] = out
+        return out
     }
+
+    /// PB-183: overdue from the key made with the load (CommitmentRegister.isOverdue parses dates; not for a body).
+    func isOverdue(_ c: Commitment) -> Bool { cache[c.folder]?.keys[c.id]?.overdue ?? false }
 
     func mark(_ c: Commitment, _ op: String = "done", source: String = "manual", call: String = "") {
         let folder = c.folder, id = c.id
@@ -179,9 +208,17 @@ final class Register: ObservableObject {
     /// The due date as people say it: an ISO date becomes "27 Oct"; free text ("Friday") stays as it is.
     nonisolated static func dueText(_ due: String) -> String {
         guard due.range(of: "^\\d{4}-\\d{2}-\\d{2}$", options: .regularExpression) != nil else { return due }
-        let i = DateFormatter(); i.dateFormat = "yyyy-MM-dd"; i.locale = Locale(identifier: "en_US_POSIX")
+        // PB-183: a row of a list calls this on every redraw; the formatters are made once per thread and language
+        let i = CommitmentRegister.perThread("pn.register.dueIn") { () -> DateFormatter in
+            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = .autoupdatingCurrent; return f
+        }
         guard let d = i.date(from: due) else { return due }
-        let o = DateFormatter(); o.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); o.setLocalizedDateFormatFromTemplate("dMMM")
+        let loc = L10n.lang == "uk" ? "uk_UA" : "en_US"
+        let o = CommitmentRegister.perThread("pn.register.dueOut." + loc) { () -> DateFormatter in
+            let f = DateFormatter(); f.locale = Locale(identifier: loc); f.setLocalizedDateFormatFromTemplate("dMMM")
+            f.timeZone = .autoupdatingCurrent; return f
+        }
         return o.string(from: d)
     }
 

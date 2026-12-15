@@ -22,10 +22,510 @@ Pacenote. Earlier versions are described in the commit messages and in
   gate (new `pb9-*` shots, no baselines yet). On every onboarding step the primary button sits in the same footer
   slot with the status line under it: on What to install, "Install selected" or "Continue without extras" moved there from the list, and an
   install error, the loader or the missing-Python hint is a banner above the footer, so the button never moves. The
-  required parts heading says "already installing" only while a part is on its way, otherwise "Required · can't be
-  removed". In the sign-in window "Quit Pacenote" and the policy links move to their own rows when one row does not
+  required parts heading gives the size and the usual minutes while a part is still to install (also after a failure,
+  before Retry) and says "Required · can't be removed" once all is installed. The permission rows, the folder's
+  "why" line and error, and Copy diagnostics next to Retry and in the Components window come along in the new layouts. In the sign-in window "Quit Pacenote" and the policy links move to their own rows when one row does not
   fit (Ukrainian), instead of clipping. The shot pictures show a neutral example folder on the folder step. Tests:
   `tools/tests/test_service_layouts_pb9.py`, CoreChecks `shotRotationPB9` and `serviceLayoutRulesPB9`.
+- **The recorder no longer crashes after a call ends.** It used to end with "mutex lock failed" in the log (and a macOS crash report) after the transcript was saved; it now flushes its output and exits without running the speech libraries' shutdown code. The transcript and the speaker names were and stay complete (PB-265).
+- **A webinar no longer stops by itself while it still plays.** The call now stops when the meeting ends only if the meeting app let go of the microphone and the system sound has also been quiet for 60 seconds (a webinar holds no microphone); otherwise app.log says "microphone released but system audio is playing, not stopping". The macOS speech service no longer counts as a meeting app (PB-269).
+- **The upcoming call page no longer freezes the app.** It reloaded the Meeting Sheet and redrew the whole page every 5 seconds (about 4 s busy out of every 4.5 s); now the sheet file is watched by its stamp, the page changes only when the sheet really changed, and then only the changed blocks are redrawn (PB-270).
+- **"Дякую за перегляд!" no longer fills the transcript.** Subtitle credits Whisper invents on room noise ("Дякую за перегляд", "Thanks for watching", "Продовження буде") are dropped on any short line whatever its loudness, on a longer line when the decode is unsure, and when one repeats within a minute on the same side; short real replies ("Дякую", "Bye") and a clear "Дякую за увагу" stay. The recorder log gives the count at the end of the call (PB-275).
+- **Settings, the menu bar icon and the floating strip no longer freeze for a second or more, and the app log names the cause.** Settings' 3 second "is a call live" checks read the recorder's status file on the main thread; they now use the last status the menu bar poll saw, and the menu bar icon is redrawn only when it changes. A stall line in `logs/app.log` now adds the last action before it ("stall: main thread busy 612 ms (screen settings, last action update.live_check 598 ms)"), and `tools/stall_report.py` lists the stalls per action (PB-264).
+- **The call languages you pick in the tips window are kept for the project's next call.** A switch to English and Ukrainian during a call becomes that project's default (a series or Up Next call takes it too when the switch came later), and the tips are told the call's languages instead of English; a project with an English client starts with English first and keeps your other Settings languages instead of English only, and a set such as English and Ukrainian reaches the recorder in its order (PB-266).
+- **A call where only you talk now starts.** In standby your own speech starts the recording on an online meeting (the calendar event has a Meet, Zoom or Teams link, or a meeting app was using the microphone when you started), never from chatter in the room; the last 120 s of both sides are kept and transcribed (was 30 s); the tips window says "Waiting for the call, recording starts when someone speaks", the floating controls get Start now, and after 30 s of your speech the window asks "You are speaking, start recording?" (PB-268).
+- **Live transcription keeps up on slower Macs.** Pacenote measures how fast this Mac transcribes and, when Large v3 Turbo has no headroom (never a heavier model on battery than on power), uses the lighter Small model (a Mac updated from an earlier version is measured once after the update, in the background; a file transcription keeps the full model); Settings > Components > Speech model shows the model, its measured speed and lets you choose it. When phrases wait during a call, each side's waiting phrases are transcribed together in longer pieces instead of queueing, so the transcript stays close to live and nothing is lost (PB-263).
+- **End call ends the call at once, also when the transcript is behind.** The call shows Call ended (saved) as soon as its audio is saved instead of after up to a minute; the last minutes are transcribed in the background ("Finishing transcript" on the call page, the notes follow), the next call can be prepared and started meanwhile and gets the speech model first, and a quit keeps the audio still to transcribe and finishes it at the next launch (PB-262).
+- **The agenda no longer flickers and ticks an item only with proof.** The model changes an item's state at most once per 2 minutes (your clicks still apply at once), an item is marked discussed only when the words of its outcome are found in the transcript, otherwise it stays raised. A checklist line indented under an item now counts as a point of that item, not as a separate item (PB-253-B).
+- **The time coach uses the real time budget.** The call's planned time now comes from the Meeting Sheet's internal decision, a line on the call ("we have 20 minutes", "I need to leave at 3"; "I have some time" adds 15 minutes), the calendar, then the setting; "Anything else?" no longer says the call may be ending before 85 % of it unless both sides said goodbye, and at 60-70 % one card lists the goals still without an owner or a date (PB-253).
+- **The agenda window shows the points of a list item with a covered mark, "k of n", and the time left from the real budget.** An item such as "3 to confirm" opens into its points; the "N min left" card counts from the call's budget (sheet plan, said time) and uses the calendar end only without one; the owner and date card at 60 to 70% shows like any other card (PB-253).
+- **Slow answers from the local model no longer switch matching by meaning off for the call.** A line the model did not answer in time is skipped and does not count toward the breaker (a call had 83 timeouts and no hits); matching goes off only when the connection is refused, the model is missing or hard errors repeat, comes back by itself, and the project index waits while live lines time out (PB-258).
+- **An agenda item that is a list keeps its points.** The Meeting Sheet now asks for the points of an item such as "3 to confirm" and keeps them with the item in the sheet and its agenda file; the brief and the live agenda strip are unchanged for now (items without points are unchanged).
+- **A fact card for every agenda point.** The Meeting Sheet now asks, per agenda point, for the options, what exists and what to decide, and the call shows one card with those lines when the point comes up (once; the agenda strip is unchanged).
+- **Prepared cards of the Meeting Sheet fire on meaning.** An "ask now" or red-line card used to fire only when the call
+  said two or three of its exact content words; with Local AI on, a paraphrase now fires it too (once per call), and the exact words stay the fallback.
+- **A prepared fact the client contradicts is no longer repeated.** When someone on the call says the opposite of a Meeting Sheet fact or prepared answer ("today in live it is the same" against "fixed on Dec 5"), one orange tip says at once that the prepared answer no longer holds, with an honest sentence to say, and for the rest of the call (part 2 too) no tip, answer, card or risk states that fact again; an answer you asked for (HELP NOW, a typed question, a folder search) and the "still open" checkpoint card are still shown, without it. When you say the opposite of what the project search just found ("the templates are hardcoded" against "editable in the Admin Panel"), one tip shows it once. Who said it comes from the transcript, and a participant disagreeing with your proposal (scope, plan, estimate) contests nothing. A prepared HELP NOW answer card that states the claim is not shown; the model answers instead (PB-251).
+- **The Meeting Sheet catches up with the day before the call.** In the hour before a prepared call, a call of the same
+  project held after the sheet was built (an internal sync, a rehearsal's coach lessons, which change only the speech) is laid into the sheet: changed
+  facts are marked, the team's decisions and the planned length are applied, and the header says "Updated at hh:mm from
+  <call>"; it reuses the sheet and costs a few cents. A stand-up's My update starts from yesterday's calls with the
+  overdue Tracker items on one line, a sheet no longer says files could not be read when they were readable, and a key
+  document (SOW, annex, change log) that was not opened keeps the sheet at Almost (PB-249).
+- **Call notes are checked against the transcript.** Each decision and action item is looked up by its quote and moved to Unclear when the transcript does not hold it or no quote was given (an answer with no quotes at all is asked once more, then keeps no item); action items lose repeats and status lines, "tomorrow", "Friday" or "ASAP" become dates and a due that is no date ("within two weeks") moves to Unclear, "Speaker 2" or a company as owner becomes "us" or "them"; the notes have one Decisions and one Action items (a list written twice is joined and checked whole), their date, length and participants come from the transcript, and an internal call's notes are in Ukrainian with an optional English Client recap (PB-256).
+- **Promises are checked too.** Every promise of the notes is looked up in the transcript by its quote like decisions and action items: one the transcript does not hold, or without a quote, moves to Unclear; a found one gets its time, repeats (also of an action item) and status lines go, "tomorrow", "next week" or "Tuesday" become dates (a quoted phrase stays as said, with its date after it), and the owner is a named person of the call or "us"/"them". An owner who is nowhere in the call (not among the people of the Meeting Sheet, including its tracker and facts, not on the notes' participants line, in the transcript, your names or the project names) becomes "us" or "them" in action items too, and when the Meeting notes step fails the full lists still get this clean-up (PB-259).
+- **Copy diagnostics is easy to find.** It is now in Settings > About and Settings > Components, next to Retry on every failed component, next to Fix on the cards that say a call cannot start, and under the audio helper error when a call does not start (the helper messages now point to Settings > About instead of the Help menu); after a click it says what was copied and that it can be pasted into the bug report (PB-243).
+- **The disk image shows how to install.** Opening the DMG shows a window with Pacenote on the left, Applications on the right, an arrow and "Drag Pacenote to Applications" (Ukrainian under it), instead of a plain folder. It is made by `tools/make_dmg.py` without Finder and checked by `tools/check_dmg.py` (PB-244).
+- **"Can't hear the other side" now also covers a call that was never heard, and standby keeps 30 s.** Call audio that is pure digital silence for 45 s while the sound output is in use is now reported in `status.json` (`call_audio`) and the log, in standby too, and after the start it shows "Can't hear the other side" even if the call was never heard at all. Standby also now keeps all 30 s of speech it counts toward the automatic start (it kept 20 s), and `transcriber.log` records when each side's first audio, first sound, first speech and first line arrived, to find out why a tester saw the other side's lines only after speaking (PB-245, cause still open).
+- **Closing phrases invented on silence or noise ("Дякую за увагу!", "Thank you for watching", "До зустрічі") no longer land in the transcript.** They are matched as a phrase family in six languages and dropped when the line is short and quiet and Whisper says no speech or is unsure about a line with little speech; said in a normal voice they stay, and the recorder counts the dropped ones per call (PB-246).
+- **A recorded rehearsal no longer pollutes the project's memory.** A call titled "Rehearsal ..." (or "... rehearsal") adds nothing to the commitments and decision registers, project memory, What changed, the live project search or the next preparation's sources; the coach's debrief is kept as lessons that the next preparation of the rehearsed call applies, and a phrase the coach asked to drop is removed from the speech. Older rehearsal records are listed by `livetips_m0.rehearsal_cleanup` and removed only with `--apply --owner-ok`; until then the tips' open items, the Tracker and a series' open commitments already skip them (PB-247).
+- **Fewer and fresher live cards.** One card per topic for 10 minutes (a card on the same point takes the earlier
+  one's place), no tip once the talk moved on (an open question to you shows late for 2 minutes at most), risk cards only
+  for project money, deadline, scope, access or dependencies and never for everyday causes (none on dailies and
+  stand-ups), "❓" only on real questions, no project search card for small talk or with no answer, "the client"
+  instead of "Speaker 4" on cards (PB-248).
+
+- **One window is picked by pointing at it.** Choosing One window opens the macOS window picker: hover a window, click it, and exactly that window is recorded (not another window of the same app); Cancel changes nothing. The list stays for VoiceOver, Option on Change, Choose from a list in the recording menu, and when the system picker fails (PB-186).
+- **Tip quality is measured on every call of the owner's Mac.** With the hidden `qualityEveryCall` switch on, every
+  call of 5 minutes or more gets the judge, and a call over the day or week cap is judged that night (01:00 to 06:00,
+  with its own cost cap and log) instead of skipped. On every Mac a rehearsal never takes the real call's slot, a tip
+  counts as used when the PM said something close to it within 60 s (checked on this Mac only), and a weekly summary
+  per call type is written to `state/quality-weekly.json` (PB-257).
+- **An app that is too old for the server now says "Update Pacenote".** When the server refuses an old version (HTTP 426), sync stops cleanly and the account and sync lines show "Update Pacenote" (Ukrainian: "Оновіть Pacenote") instead of "HTTP 426" (PB-122, SX3 prerequisite).
+- **Choose where each project is kept: on this Mac only, on the Pacenote server, or on the server with a read-only copy
+  in the project folder (PB-122, SX3).** For a project kept on the server, calls, notes, the Meeting Sheet with its
+  Verbatim block, the call's working files (the text of the live tips and the researched web pages), the recording and
+  your project files are stored there encrypted, and the server is the single source of truth: audio is still never
+  sent to an AI, a recording is kept 90 days by default (your organization can set another period) and, once the server
+  confirms it, removed from the Mac (or kept as part of the read-only copy, if the project has one), files you exclude never leave the Mac, there is no Sync setting and no "Don't sync
+  this call", and there is no offline mode (a call still records and its files wait on the Mac). Voice prints never
+  leave the Mac. Your organization decides whether leads open transcripts and recordings and whether project members can
+  search each other's transcripts, notes and files. Existing projects stay on this Mac until you choose, and nothing
+  moves until you confirm. README, the user docs and the team docs say so, in English and Ukrainian.
+- **An app that is too old for the server now says "Update Pacenote".** When the server refuses an old version (HTTP 426), sync stops cleanly and the account and sync lines show "Update Pacenote" (Ukrainian: "Оновіть Pacenote") instead of "HTTP 426" (PB-122, SX3 prerequisite).
+- **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
+  account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
+  for that account only, and Settings > Account has Remove all Pacenote keys. One-account setups see no change (PB-189).
+- **Project memory no longer retries the same error every 15 seconds.** A failed index run is tried again after 30 s,
+  1 min and 5 min, then waits until the components change; no run starts while components install, and the messages
+  point to Settings > Components instead of Terminal commands.
+- **Usage analytics no longer stall behind one refused batch.** A batch the server refuses for good (403, 404, 405, 410, 422) no longer holds back the newer ones, and every send is written to logs/app.log (host, status, event count, never the content).
+- **A failed preparation names the real cause.** A missing API key, Claude Code not installed or signed out, no credit and no network each get their own line for the AI used, the call's card shows "No brief for this call" with Retry and Start anyway, and the spend ledger row carries the reason.
+
+## 0.32.0 (2026-12-10)
+
+- **A Notion page that is not a database can be a destination.** The database pickers in Settings > Integrations >
+  Notion (Meetings, Tasks, Risks, Decisions, and Tasks database under My tasks in On you) now list the pages Pacenote sees below the databases. Picking a page
+  makes the table inside it, with the same layout Connect with Notion makes, uses it and says so. With no database
+  shared, the list says that Pacenote writes into a Notion table and offers your pages for it. After Connect with
+  Notion, a shared page (not only a shared database) is offered too.
+- **New Notion pages show up without reconnecting.** The list of what Pacenote sees was loaded once and kept, so a
+  page shared later appeared only after a reconnect. It now reloads each time a picker or the Notion settings open,
+  and there is a Refresh button. Notion shows Pacenote only the pages shared with it, so the picker says that plainly
+  and offers Choose pages in Notion, which reopens the Notion connect page and keeps your chosen databases.
+- **Pacenote offers to move itself to Applications.** Started from the disk image, from Downloads or from a
+  temporary location macOS made, it offers to copy itself to the Applications folder and open the copy, because from
+  those places it cannot update itself. The copy is checked before it is used, the original stays where it is, and
+  nothing is deleted (an older copy in Applications goes to the Trash, after a question).
+- **The Screen Recording permission no longer loses your place.** The onboarding says before the button that macOS
+  may quit and reopen Pacenote, opens on the same step afterwards, and opens Pacenote itself when macOS quits it
+  without reopening. A Quit you choose from the Pacenote menu or the menu bar panel is never undone.
+- **A helper that hangs at start is reported, not taken as working.** The check before a call took an audio helper that
+  was still running after 4 seconds as healthy. A downloaded helper that macOS holds for approval does exactly that, so
+  a call could start and record nothing. Now only a helper that answers counts: the check stops it, the call does not
+  start, and the message says macOS security is waiting and to open System Settings > Privacy &
+  Security > Open Anyway.
+- The Volya build opens in the Volya style. After the update, a Volya app on Roadbook or Broadsheet moves to Volya once; a style picked after that is kept (Settings > General > Appearance).
+- **A restored recorder helper no longer waits for macOS approval.** When Pacenote puts a changed core file back from
+  the downloaded app, the copy kept the download mark, and macOS can hold a marked helper that it has not approved, so a
+  call could record nothing without an error. The mark is now removed from every restored file, as
+  setup already does.
+- **The projects folder is made by itself.** The onboarding folder step only used `~/work` when it already existed,
+  so a Mac without it had no work folder at all (and onboarding that reopened on this step never ran the default), and the sample project quietly was not made. Now an
+  empty setting becomes `~/work` when that exists, otherwise a new `~/Pacenote Projects` in the home folder; a folder
+  you already chose is never replaced, and if the folder cannot be made the step says why. The step also explains in
+  one sentence what the folder is.
+- **Prepare brief with no project offers to make one.** Instead of a quiet "Choose a project first", the Get ready
+  sheet shows a "New project" button; the brief starts as soon as the project is created.
+- **Setup says what it installs in plain words.** The What to install step names the parts as speech recognition, the
+  local search model and the recorder and tips engine, shows their total size (about 2.5 GB) and the usual time (5-10
+  min), and keeps Python, MLX Whisper and bge-m3 under Details. The loader uses the same names. The time left no longer
+  grows when a part stalls or a download's size is corrected.
+- **Permissions show a live status and open the exact Settings pane.** Microphone, system audio, screen recording and
+  calendars each show Allowed, Not allowed yet or Turned off, which updates when you come back from System Settings, and
+  a button opens the matching Privacy & Security pane.
+- **Google Calendar in onboarding for people who sign in with Google (read only).** The "Connect your tools" step
+  offers the calendar first, asks Google for the calendar only (the list of calendars and their events, nothing for
+  Docs, Drive or Meet, nothing that can change an event) and explains Google's "hasn't verified this app" screen
+  and "Access blocked" before the click. Home lists those meetings without macOS calendar access. A calendar box
+  unticked on Google's screen is reported instead of shown as connected. "Sign in again" on a Google account now
+  asks only for what that account already allowed (and the Drive picker adds only Drive file access), so a
+  calendar-only account stays read only.
+- **Recording works on every supported macOS, from 14.4.** The audio helper was built for the
+  macOS of the Mac that built the release, so on any older Mac macOS stopped it at launch and Get ready showed "The
+  audio helper is blocked by macOS". Every binary in the app is now built for macOS 14.4, the oldest supported
+  version, and the build stops if one of them needs a newer macOS.
+- **Home says why it is empty after the Mac calendar is connected.** It now names the concrete cause with a button to
+  the right place: calendar access not asked or off, "Add events only" (write-only) access, no calendar account on the
+  Mac (the Google account is not in Internet Accounts), or every calendar unticked. When the connection is fine it
+  shows which calendars and accounts it reads (and how many are unticked) and offers the refresh arrow. Access switched on in System Settings is picked up without a
+  restart.
+- **The Claude API key field is visible in the AI step of the first-run setup.** It was folded away; it is now always shown with one sentence
+  on what to choose (sign in with your Claude account, or paste an API key).
+- **The reason a blocked audio helper failed goes to the log.** The recorder log (logs/recorder.log) now says how the
+  helper stopped and what it printed, so the cause can be read without Console.
+- **Ask about Pacenote reasons over the guide (PB-193).** Help > Ask about Pacenote now takes a question in any
+  language and answers in the language you wrote in, from the English guide. The AI first picks the sections that bear
+  on the question, also from different releases, then answers only from them: a task comes as steps (**Set up once**,
+  **Before each call**), a choice as options with a recommendation, a problem as likely causes and what to check. When
+  the guide covers only part, the answer says what is missing. A question that was not answered because no AI worked
+  no longer counts as a gap in the guide. The user guide section 14.1z19 and the Ask help card describe it.
+
+- **A blocked audio helper names its cause.** The message says whether the helper was built for a newer macOS than
+  this Mac runs, macOS refused its signature, a permission stopped it, or the cause is unknown, with the step for that
+  cause. It no longer says "Run Setup again" where that cannot help (a binary for a newer macOS stays the same after a
+  reinstall).
+- **Help > Copy diagnostics.** One short text for support on the clipboard: app version, macOS, Mac model, the minimum
+  macOS of the helpers, permissions, what the Mac calendars report (status and counts), and the last lines of
+  recorder.log and app.log. No keys, transcripts or call titles.
+- **The first onboarding screen checks this Mac.** macOS 14.4 or newer, Apple Silicon and a probe of the audio helper
+  run before any component installs, and a failure says what to do.
+
+## 0.31.1 (2026-12-09)
+
+- **Tips window: the buttons of the confirm strip work.** End call, End and start, Remove and Cancel shared a message
+  name with the typed question, so the app dropped the answer and only a second press of the first End call ended the
+  call. They now have their own name; the second press of End call still ends the call.
+- **Tips window: its settings are remembered between calls.** The speakers panel open or collapsed, the first-call
+  hint and the deck options never reached the code that saves them, so they reset every call. The usage events of the
+  window (a tip used, hidden, pinned or rated) were dropped the same way and are now written to the usage log, under
+  the same usage and analytics settings as the rest of the app; the demo window writes none.
+- **A call no longer starts blind when the tips engine is broken.** When only the tips engine modules are missing (a
+  Python environment without `jsonschema`), the call is recorded and transcribed, the engine is not started, and a Fix
+  button opens Settings > Components. If the engine keeps stopping during a call, or the notes could not be written, a
+  notice says so instead of silence. A speech model folder without its weights now counts as missing, so the start is
+  blocked instead of downloading it. The server's copy of `analytics_events.yaml` must get `tips_missing` in
+  `call_blocked.reason` before it accepts that reason.
+
+## 0.31.0 (2026-12-09)
+
+- **Delete a call everywhere (PB-6).** "Delete call…" in a call page's menu and in the call menus of Home, Past calls
+  and the Volya lists opens one sheet with the places where the call has a copy: Pacenote (lists, search, project
+  memory), the files on this Mac (moved to the Trash), the Notion page, the HubSpot call activity and the copy on the
+  Pacenote server. Your own data is ticked by default; Notion and HubSpot need your tick, and a place Pacenote cannot
+  reach now is shown with the reason. "Made from this call" lists the decision and risk pages, HubSpot tasks, notes,
+  the Meeting and contacts Pacenote created, kept unless you tick "Also delete…". Nothing is deleted before you
+  confirm; the result shows each place and item with Retry for what failed. A deleted call is never sent to Notion,
+  HubSpot, the server or Drive again by itself, also after Put Back from the Trash; a write you start by hand asks
+  "Send it again?" first. "Hide here" and "Delete from server…" stay. Docs: section 14.1z20 (EN and UK), PRIVACY.
+  Tests: CoreChecks `callDeleteSheetPB6`, `callDeleteStringsDocsPB6` and the PB-6 delete checks.
+- **Delete from server says when a sync is running (PB-6).** "Delete from server…" on a call that was syncing at that
+  moment quietly did nothing; it now says "A sync of this call is running" and deletes nothing, so you can try again.
+  For a call of an organization you are not signed in to, it now says "Signed in to a different account" and sends
+  nothing, and a call whose organization cannot be named in the request is never deleted from your personal space
+  instead. Test: CoreChecks `callDeleteServerPlacePB6`.
+- **Undo of the tasks added after a call now shows in the call's HubSpot sync log (PB-6).** When the toast's Undo
+  deletes the tasks Pacenote added to HubSpot after a call, their lines in the call's sync log now say undone (also
+  for a delete that waited offline and went through later), and an undo line is added. A task HubSpot refused to
+  delete stays as it was. Test: CoreChecks `hflow`.
+- **Removing a project whose folder is already gone no longer crashes (PB-196).** If you deleted a project's folder in
+  Finder and then removed the project in Settings > Projects, the app crashed. It now removes the project, and a project
+  whose folder disappears while the app runs says "Folder missing" in the list and "The folder is missing" on its page.
+  The remove dialog no longer offers to move a missing folder to the Trash.
+- **A past scheduled call without a recording no longer waits on Home forever.** It leaves the list 2 hours after its end; a call with a recording stays until it is processed (PB-197).
+- **A finished install stays installed after a restart (PB-187).** Components no longer start installing again when the work folder was chosen after the install: the move to the new app folder runs even when the work folder has no `Tools` folder yet, and a launch moves parts left in the old folder. An install cut short says so in the Setup window and continues with what is missing, and `logs/setup.log` gets one line per component with why it counts as missing.
+- **Search calls finds a finished call and its summary (PB-195).** A word search in a project folder found nothing from
+  a call filed there, and in a workspace the call came back as an empty card. The search read only the transcript
+  lines of one `live/` folder and let an index older than the call fill every result slot: words that only the summary
+  has were never looked at, a new call was pushed out by older indexed calls, a workspace read only its own calls (or
+  its "General" folder) and never its projects, a summary hit opened the notes file instead of the call, and a finished
+  call did not queue a reindex until another file of the project changed. Now the summary is searched with the
+  transcript, the index leaves room for the new call, a workspace reads its own calls and its projects' calls in every
+  folder layout, a summary hit opens its call, and a finished call is indexed soon after it.
+
+
+## 0.30.2 (2026-12-08)
+
+- **Volya: one shadow under buttons, no ring around them.** In the light Volya theme buttons, chips and tabs drew three
+  different ways: a tight shadow that read as an outline in Home, a gray 2 px frame with no shadow in the tips window,
+  and no shadow at all on the turquoise buttons. All of them now carry the same soft shadow under the control (the
+  design's drop, lifted by two thirds), turquoise ones in the accent tint, and the gray frame around them is gone. The
+  dark Volya theme keeps its frame and no shadow, as in the design; the orange On me frame stays as a status mark.
+
+## 0.30.1 (2026-12-08)
+
+- **The side tabs scroll sideways (PB-185).** In a narrow tips window Transcript, Questions, On me and Brief no longer
+  hide behind the edge: the row scrolls with the mouse wheel or trackpad, with no scrollbar, and the picked tab comes
+  into view.
+- **Questions: its own field and numbered chips (PB-185).** The Questions tab has a field for a question, so it is
+  clear where to type. Each question is a chip, **1**, **2**, **3**, with the question in the tooltip, and **+** opens
+  a new question next to them. A follow-up stays in its own question's chip.
+- **Volya: buttons, fields and chips outside Home are rounded (PB-184).** Get ready, the call pages, call setup,
+  Tracker, Statistics and Sales still drew their bordered buttons, fields, pickers, preset chips and panels with square
+  corners in Volya. They now take the theme's radii (buttons and chips 16 pt, pickers 12 pt, fields 8 pt). Classic
+  keeps its own corners; Roadbook and Broadsheet stay square.
+
+## 0.30.0 (2026-12-07)
+
+- **Questions tab: a question you type gets a thread of its own (PB-179).** A question typed next to HELP NOW or in the
+  compact card no longer lands in the tip feed between fifteen other cards. It opens a thread in the new **Questions**
+  tab of the tips window, and you can type the next question at once. The feed keeps one thin line, "Answer in the
+  Questions tab", and the tab shows a mark when an answer arrives. Docs EN and UK (14.1z18).
+- **A quick answer first, then the checked one (PB-179).** A quick answer shows in the thread marked **preliminary**.
+  The search result replaces it, and when the search disagrees, the thread says what changed instead of leaving two
+  answers that contradict each other.
+- **Answers with sources you can open (PB-179).** An answer has a short version, what to say in the call's language,
+  details without the four-line limit, facts with dates and owners, and sources (a file, a Notion page or a web
+  address) with a short quote; one click opens a source.
+- **Follow-ups in a thread (PB-179).** Ask "more detail" or "and the price?" inside the thread and it remembers its
+  earlier steps. A vague question gets two or three options to pick from.
+- **Questions search the whole project, with the AI you chose for preparation (PB-179).** The search reads the project
+  folder, the folders you added, the local Notion copy and, if allowed, the web, on the way and model chosen for
+  preparation (with a ChatGPT account, Codex shows that its model is fixed). There is no limit on questions per call,
+  only the spending limit. Jira and Slack are not searched yet. Web search can be switched off in Settings > AI >
+  Questions during a call; PRIVACY EN and UK say what it sends.
+- **The questions you asked during the call are in its notes (PB-179).** The meeting notes get a section "Questions
+  during the call": every question you typed in the Questions tab, with its time, the final answer of the search and
+  its sources. A question the search could not answer says why: not found in the sources, needs a detail (with the
+  options), the search failed, the spend limit stopped it, or no answer before the call ended. The quick preliminary
+  answer never goes in. Sources the search may not read (secrets, private keys, hidden folders, another client's
+  files) are never listed. The section is on the call page, in Copy and Export and on the Notion page; it is written
+  from the call's own question log with no AI call. "On me" does not change.
+- **Ask about Pacenote in Settings > Help and About (PB-178).** Type how something works and get a short answer from
+  Pacenote's own help, in the language of the interface, with a button that opens the setting and a link to the
+  matching heading of the docs on GitHub. Follow-ups and Clear work in the same conversation. Only your question, the
+  earlier turns and the help text it needs go to the AI chosen for preparation, never anything from your calls; with no
+  AI you get the built-in help card. When the help has no answer, **Write to support** opens a draft email with your
+  question and the app version filled in, and you send it yourself. With Help improve Pacenote on, an unanswered
+  question sends only the id of the nearest help card and a short hash, never its words. Docs EN and UK (14.1z19), PRIVACY EN and UK updated.
+- **For developers: judge calibration (PB-95, CQ6).** `python -m livetips_m0.judge_calibration` builds a golden set
+  (17 invented hints on the G0 benchmark calls, labelled by the team, plus the owner's own tip ratings and 1 to 5
+  labels read on the owner's Mac, never committed), runs the tip judge of rubric v2 on it per judge model, and reports
+  exact, within-1, band and timely agreement with a correction offset or a comparability note per model
+  (`research/pacenote-judge-calibration-2026-12-04.md`). A rubric change now needs a version bump: the rubric's
+  fingerprint is recorded per version in `rules/quality.yaml > calibration` and a test fails when it changes alone.
+  Its `binary` command compares the owner's plus or minus and late labels with the judge's 1 to 5 scores; the first
+  numbers (tips of two calls scored by the old quick judge, rubric v1, all marked useful by the owner) are in the
+  research report. Nothing changes in
+  the app.
+- **The meeting page no longer freezes the app when a project has many open commitments (PB-183).** The page of an
+  upcoming call (and Get ready from it) sorted every open commitment again on each redraw, reading two dates with new
+  date readers on both sides of every comparison; with a register of 230+ items the app stopped answering until Force
+  Quit. The order is now worked out once, when the register is read, off the main thread, and the page only reads it.
+  The tips window's On me list (refreshed every 10 s during a call) uses the same quick order; Home's On you list
+  reads each item's dates once instead of on every comparison.
+  The order itself is unchanged. Measured in CoreChecks (release build) on 1000 made-up items: 9.2 s before, 72 ms
+  now, and the meeting page itself no longer reads any date to show the list. Checked with `swift build` and
+  `swift run CoreChecks`, not yet in the running app.
+- **Volya: button shadows hug the button (PB-180).** White buttons and chips had a shadow 12 pt below them that read as
+  detached; it is now tight (2 pt radius, 1 pt down), and turquoise buttons and the selected chip get the same
+  shadow tinted in the accent. Volya Light only: Volya Dark and the other themes are unchanged.
+
+## 0.29.0 (2026-12-07)
+
+- **A second Prepare of an unchanged call no longer builds the sheet again (PB-174).** A tester's call was prepared
+  twice within 3 minutes, 78 s of AI time each, for one calendar event with nothing changed. A plain Prepare now
+  compares what the AI would read (every source's text, the context, preset, blocks, method, AI and model, the day)
+  with the last build of that call; when it is the same, the built sheet is used: no AI call and no cost. Measured on
+  an instant test model: 2 AI calls before, 1 after (first build 135 ms, second request 216 ms, sources are still
+  read to compare); the AI time of the build (78 s in the tester's call) is not spent a second time.
+  Any change builds again, as do Refresh, Prepare again during the call and a build with a failed pass or a switched
+  AI. The second Prepare of one event also no longer counts the call's own sheet as an earlier call (a sales intro
+  no longer turns into a repeat call). A reused sheet keeps its prepared time and usage numbers and is not counted as
+  a build in telemetry. Docs EN and UK (Meeting Sheet, Prepare twice). Checked with
+  `pytest tests/test_prep_reuse_pb174.py` (also two separate sidecar processes with the app's request shape); the
+  app side compiles (`swift build`, `swift run CoreChecks` green) but is not checked in the running app.
+
+- **The tips engine prepares the call context while the speech model loads (PB-174).** The tips engine reads the
+  call only after it has built the call context (your note, the project's state and two project searches, which took
+  up to 35 s; up to 25 s with the next entry). It began building it only when the transcript file appeared, which is
+  after the speech model has loaded (9 s on the tester's call), so when the searches were slow the first lines waited
+  for them. The context is now built from the moment the engine starts, during the model load; it is the same context
+  as before, nothing is dropped and no model changes. The engine now logs how long its start took (`engine_ready`,
+  with whether the project search and the digest came back) and the first line it read (`first_line`) in the call's
+  timing log, and `livetips_m0.latency_audit` reports per call the first speech to the engine ready, to the first line
+  read and to the first card (target 30 s); docs EN and UK.
+- **A question asked in the first seconds of a call gets its tip (PB-174).** The two project searches of the call
+  context (`lt search`, up to 25 s, and the recent-calls digest `lt digest`, up to 10 s) ran one after the other, and
+  the engine reads no line before the context is ready. A line read more than 20 s after its speech ended starts no
+  automatic tip, so on a slow project folder the first question was dropped and the first tip waited for the next
+  one. The two searches now run at the same time: the same context in the same order, no model change, nothing
+  dropped.
+- **Numbers for both entries above (PB-174), synthetic bench only, not a real call:** `cd spikes/m0 && python -m pytest
+  tests/bench_first_tip_pb174.py -q -rP` (Mike asked by name 1 s after the transcript file and again 30 s later, a
+  9 s model load, stand-in searches of 15 s and 8 s, a 2 s model answer, the 20 s stale limit; good to about 1 s).
+  From the first speech to the first card: before 33.9 s (target missed: the first question was dropped, the card
+  came for the second one), with the early context alone 17.1 s, with both changes 8.7 s; the context itself took
+  23.1 s, now 15.0 s. With a 1 s model load the early context alone does not help (35.7 s, 35.6 s, the first question
+  dropped in both) and the searches at the same time do (18.5 s). With a 3 s model load and two 1.5 s searches the first line waited 2.2 s to be read, now 0.1 s.
+  On a call without a project folder nothing changes (3.3 s before, 3.1 s after), so this does not explain the rest
+  of the 70 s on the tester's call; the new `first_tip` report will measure that on the next real call.
+
+- **After-call notes are ready sooner (PB-174, part 1).** A 27-minute call took 2 min 17 s from its end to its notes.
+  Three changes, same model and same content: the parts of a long transcript are written at the same time and are
+  now of even size, and the Meeting Sheet check starts with them, because none of them needs anything but the
+  transcript; the coverage fix (the details the notes missed) now asks the model only for the missing lines and puts
+  each under its heading, instead of a second full writing of the notes, and falls back to the full writing when the
+  lines cannot be placed or cover nothing more. Merge, the fix and the meeting notes still wait for the step before
+  them. On the synthetic bench (a simulated model, so the shape and not a real time) a 27-minute call goes from 131 s
+  to about 79 s and a 30-minute call from 141 s to about 85 s. With the model on this Mac the requests stay one at a
+  time. The notes log (`logs/notes.log`) now has one line with each step's time ("notes steps (ms): ..."), so a real
+  call shows where the rest of the time goes.
+
+- **The lead's view of call analysis in the guide and the privacy policy (PB-15).** The privacy policy (English and
+  Ukrainian) has a Call analysis paragraph: the transcript never reaches Pacenote's server; with the lead's view on, the
+  server gets the scores and criterion levels of your shared analyses, and only with evidence turned on and after you
+  were told in the app also the explanations, short quotes (at most 20 words) and suggested phrases of later calls,
+  never of private calls or projects that keep call text on your Mac; how the copy is removed; and the principle "tips
+  never score people; the call analysis scores a call against a standard, only where the team turns it on". The guide
+  (section 14.1z17) says what reaches the server at each level and how it is removed, "Who sees a call" points to it,
+  and the 0.8.7 principle no longer says only you see the analysis. What's new has a note for team leads, the roadmap
+  lists call analysis for 0.29. Tests: `spikes/m0/tests/test_docs_call_analysis_lead_pb15.py`.
+
+- **Settings > Team for call analysis (PB-15).** A team lead, admin, owner or C-level gets a Team page in Settings
+  (also in the Settings search): the team type of each team they may set (a lead their own teams), and for an owner,
+  admin or C-level the organization default and the lead's view of call analysis (a switch that turns it on at Scores
+  and criteria, then Scores and criteria or Scores, criteria and evidence). Evidence asks for a confirmation whose Share evidence button stays off until its box
+  is ticked; going down needs none; turning the view on needs a plan with the Team tab. A member who opens the page sees
+  who can change it. The owner sees "Call analysis is available. Set it up" on Home until the view is set or Not now.
+  Needs a server with the call analysis settings. Texts in English and Ukrainian. Tests: CoreChecks
+  `callAnalysisTeamSettingsPB15`.
+
+- **Average score by person in the Team overview (PB-15).** For a team lead or C-level, while the organization's lead
+  view of call analysis is on: the Overview has the card "Average score by person", one column per standard, each
+  person's average of their scored calls with the number of calls ("74%, 9 calls"), the calls without a score counted
+  apart ("3 without a score") and "No score" for a person with none. People are in name order; a click on a standard's
+  header sorts by it while the Overview is open, and that order is never saved. No rank numbers or "top" labels. Needs a
+  server that sends the averages. Texts in English and Ukrainian. Tests: CoreChecks `callAnalysisVisibilityPB15`
+  (overview part).
+
+- **Call analysis in the Team tab: the call rows and the colleague's call page (PB-15).** For a team lead or C-level,
+  while the organization's lead view of call analysis is on (an owner or admin who leads no team sees none): a call
+  row shows the shared analysis as "Support 78%" or "No score", never for a private call (this needs a server that
+  sends it with the call list; until then rows show no score); the colleague's call page has an **Analysis** tab with the standard, the percent or the state and each
+  criterion's level. At evidence, for a call that carries it, a criterion opens its explanation, the quotes with plain
+  times and the suggested phrase; a call shared at scores says "Scores only for this call". The tab is read only when
+  opened (that read is a "Who viewed my calls" line). At "Nothing" the Team tab shows no analysis. Texts in English
+  and Ukrainian. Tests: CoreChecks `callAnalysisVisibilityPB15` (calls part).
+
+- **The Analysis tab says who else sees it, and the evidence notice (PB-15).** The line under a call's analysis now
+  follows your organization's lead view of call analysis and what the sync really sends: "Your team lead sees the score
+  and the criteria, never quotes or explanations." at scores; "Your team lead sees the score, the criteria, the quotes,
+  the explanations and the suggested phrases." at evidence for a call that qualifies (made after evidence was turned
+  on, notice confirmed, a project that allows its call text to your AI); "Only you see this analysis." otherwise (lead
+  view off, personal space, a private call, a call that does not sync, a "For me only" run or an older run). When an
+  organization turns on evidence, Home and each call page show "Your organization now shares the evidence of call
+  analysis with your team lead..." with **Got it**, until you click it and once more after each new switch to
+  evidence; until then your calls share scores only. With several organizations at evidence one **Got it** confirms
+  them all. Texts in English and Ukrainian. Tests: CoreChecks `callAnalysisNoticePB15`.
+
+- **Call analysis uses your organization's standard, also offline (PB-15).** The app now reads the call analysis
+  settings Pacenote's server sends with your account: the standard resolved for you, your teams' types, the type of
+  each organization project, the organization default, and the lead-view level with its date and epoch. A call in an
+  organization is analyzed against that standard instead of Regular. Pacenote keeps the last settings it received for
+  the signed-in account (removed at sign-out), so a Mac without a connection analyzes against the same standard. The
+  default of **Analyze each call after it ends** follows them too: on when your organization has set a team type, an
+  organization default other than Regular or an organization project's type, off otherwise; with a server that does
+  not send them yet it stays on for every member of an organization. Tests: CoreChecks `callAnalysisMeBlockPB15` and
+  `callAnalysisTeamTypePB15`.
+
+- **The Sales scorecard sends no quotes (PB-15).** The scorecard a sales call sends for the Team tab now carries each
+  criterion's score and time without its quote, for every call and organization. Your own Sales card on the Mac keeps
+  the quotes; the next sync of each sales call replaces the server copy, and a lead's Sales card in the Team tab shows
+  the times without quotes, also for a copy an older app sent. Tests: CoreChecks `callAnalysisPayloadPB15` (the sales
+  half) and `salesScorePB113`.
+- **HELP NOW gives you something to say at once (PB-176).** Without a ready answer card the answer still takes 2-3
+  seconds. HELP NOW now shows a short holding line right away, in the call language (English or Ukrainian), that fits
+  the question ("Good question, let me get you the exact figure." for a price, "Good question, let me check the exact
+  timing." for a date, "Good question, let me check that." otherwise). It is picked by rules with no model call, sits
+  in a dashed card labeled "Say while waiting", never says a number, a yes or a no, and the answer replaces it in the
+  same card. No line when the answer card is already there, when this call's last HELP NOW answer came in under a
+  second, when the API limit is reached, or when someone else answers (interview observer or coach, Sales Coach mode);
+  the lines live in `rules/diet.yaml > help_now_hold`.
+- **Answers to questions come sooner (PB-174).** A question or request to you that only the call picture catches (said
+  in the third person, or with no "you" in it) waited for two things. First, the whole picture: on a sales call the
+  picture goes on with actions, decisions and deal fields after the asks. The answer tip now starts as soon as the
+  picture's asks are written in its stream, with the same model, prompt and rules, and reads the picture's new topic
+  and asks as before. Second, the picture's 10 s interval: a question to the room ("Does that sound right to
+  everyone?") starts an early picture, and that picture used to restart the interval, so an ask said seconds later
+  waited for the next line said after it. An early picture no longer restarts the interval, and a strong line (your
+  name, "you", a question) said within 3 s of the last picture gets its picture 3 s after it, also when nobody speaks
+  after it. A plain line still waits for the next line, as before: a timer on it would take the interval from an ask
+  said right after it. Measured on the synthetic bench (`python -m livetips_m0.ask_lag_bench`: an invented 9-minute
+  sales call with 16 asks and a fake model that streams 110 tokens a second, so the numbers are the bench's, not a
+  real model's): answers to these asks went from p50 14 s, p90 15 s to p50 8 s, p90 9 s (three runs, 12 of the 16
+  asks answered, 39 pictures in every mode); with a short line in every longer gap (`--dense`) from 14 s / 15 s to
+  8 s / 9 s, the timer included, with as many pictures (41); with a question to the room 4 s before each ask
+  (`--busy`) from p50 19 s, p90 24.6 s (only 3 of 16 asks answered, so a weak baseline) to p50 12.5 s, p90 20 s (12
+  of 16). On `--busy` the streamed asks alone give 22 s / 23 s, and adding the 3 s timer changes nothing; the gain comes from
+  the early picture no longer restarting the interval, and it costs 48 paid pictures instead of 40. What is left is
+  the client's own sentence and speech recognition (5.8 s p50 on the bench, counted from the start of the line) and,
+  on `--busy`, the wait for the picture's interval (4.25 s p50, 12.3 s p90): a plain ask said within the interval
+  waits for the next line. The target of p50 under 6 s is not reached on the bench: speech and recognition alone
+  take 5.8 s.
+  `latency_audit` now splits an ask's lag into these stages (`asks`), from new fields on its timing row. Docs EN and UK
+  (section on the call picture).
+
+- **A call with no HubSpot contact says so and lets you pick one (PB-175).** A call from an event with no guests, or
+  whose guests match no HubSpot contact, used to log nothing and say nothing. Pacenote now never logs such a call to
+  a guess (no contact, company or deal means no HubSpot Call). The call page shows a HubSpot line that says why (no
+  guests, or no guest matches) and Pick contact or company: search HubSpot (read only), choose a record, and the Call
+  is logged to exactly that record. Auto shows a notice when it has nothing to log to, and Apply in Update HubSpot says
+  the same instead of leaving a failed line to retry. When the calendar event is no longer loaded, the line does not
+  claim the event had no guests. English and Ukrainian texts;
+  docs EN and UK (section on the call in HubSpot). Checked with `swift run CoreChecks` (`crmPicker`); the call page
+  line itself is a SwiftUI view not checked here.
+
+- **Token numbers per role for every call (PB-170, telemetry).** To measure the cost of a call hour before any price
+  is public (PB-126 decision 6), Pacenote now sends one `call_usage` event per call: its length and, for each role
+  (the preparation the call used, live classify, live tips, the call picture, the repeated request of a slow answer,
+  the after-call jobs), the number of requests, input, output, cache read and cache write tokens and the model id. A
+  successful preparation keeps its numbers in a small `<base>.prep-usage.json` that the call takes with the brief
+  (chosen, picked up by title or finished late); for it the number of requests is the number of runs, a refresh adds
+  one. Never a prompt, an answer, a transcript or a name (a list of numeric fields only). It goes with the call's
+  quality file once that is final, because the after-call jobs run after `call_ended` (it waits 30 minutes after the
+  call's end so the notes jobs are counted); `call_ended` itself is unchanged. Not counted: a typed question's
+  request, deep lookups, the call agent and the quality judge. Only Help improve Pacenote allows it: with it off
+  nothing is sent, an organization's analytics setting does not turn it on, and the call is not sent later when the
+  switch comes back. It is read away from the app's main thread. The server's copy of `analytics_events.yaml` must get
+  `call_usage` (with the `prep_*` fields) and the `tokens` type before it accepts the event. PRIVACY and docs EN and UK
+  updated. Tests: CoreChecks `callUsagePB170`,
+  `spikes/m0/tests/test_call_usage_pb170.py`.
+- **Transcribe a recording no longer forces the interface language (PB-173).** With the interface in English, a
+  Ukrainian recording came out as an English transcript, because the Language chips defaulted to the interface language
+  and Whisper was told to use only that. The chips now start with your call languages from Settings (several mean
+  auto-detect among them; Ukrainian and English together while Settings has none), are shown before Start and are
+  remembered per project or workspace once you change them.
+
+- **End call always closes the call, also when the recorder died while the speech model loaded (PB-172).** A tester
+  started a call by mistake, the recorder ended by itself after 14 s in the model load, and the call stayed "running":
+  End call did nothing in the tips window, the notes after the call ran 19 s on an empty call, and after a force quit and
+  a relaunch Home still showed a running call. The cause: a recorder that dies in the load never writes "stopped", so the
+  status stayed `loading_model`. Now the app closes that status the moment the recorder is gone, End call closes a call
+  whose recorder is gone at once (and stops an orphan recorder that is still loading, waiting at most 1.5 s for it to
+  exit, then closes its call on the first press), and right at launch a status with no recorder behind it (no live pid)
+  is closed, so Home shows no running call. A live recorder of another run is never
+  closed behind its back. A call with 0 lines gets no notes after the call, no Notion page and no judge; its page shows
+  why nothing was recorded. Tests: CoreChecks `deadCallPB172`.
+
+- **The unused after-call Claude model picker is gone (PB-126).** On Claude (the account or the API key) the
+  after-call notes (summary and analysis) have run on Sonnet since PB-127, whatever Settings > AI > After the call >
+  Model showed, so that picker changed nothing. It is removed; the section now says the notes are written with
+  Sonnet. The OpenAI and Gemini model choices for this job stay. Saved configs still load as before.
+- **The ANSWER card is Ukrainian on a Ukrainian call also when the source is English (PB-169).** A colleague's
+  question on a call held in Ukrainian with tips in Ukrainian could come back as an English card: the question line,
+  the headline, the explanation and the bullets. The requests for answers (the tip, the project search, the call
+  agent) now name the tips language for every field and say that a source in another language does not change it
+  (source titles stay as they are); on an answer card a bullet wholly in the other language is not shown (a bullet
+  with English terms stays, other cards keep their bullets); and the question on the card is quoted as it was said,
+  not as the model translated it, the question itself when the line is long. Tips in English stay English.
+- **Call analysis on the call page (PB-15).** A call with an analysis gets an **Analysis** tab: the standard it was
+  analyzed against and where it came from, the percent of the standard (or why there is none: too little of the call,
+  too little evidence, no criterion applied), one row per criterion with its level mark and a one-line explanation, and
+  a click on a row opens the quotes (their times open the transcript there) and a "You could say" phrase to copy. Below
+  are what went well and what to say differently next time, and the line "Only you see this analysis". While the
+  analysis runs, or when it could not run (no AI connected, a project that keeps call text on this Mac, the AI's
+  error), the tab says so. Texts in English and Ukrainian. Tests: CoreChecks `callAnalysisSectionPB15`.
+
+- **Analyse a call again, switch between runs, delete an analysis (PB-15).** The Analysis tab has **Analyse again
+  with...** (**Analyse with...** before the first run): the presets of your teams come first, the call's current
+  standard is marked with where it came from, and every other standard is labelled "For me only". With two runs or
+  more, **Analyses of this call** switches between them (up to 5 are kept). **Delete analysis** removes every run of
+  the call from this Mac after a confirmation; the call itself stays. Both wait while a run of the call is going. The
+  first time an analysis appears where it runs on its own, a note says it sends the transcript to your own AI, about
+  one request per call. Settings > AI > After the call has the switch **Analyze each call after it ends**. The tab now
+  also shows on a call without an analysis, so you can start one. Texts in English and Ukrainian. Tests: CoreChecks
+  `callAnalysisAgainPB15`.
+
+- **Call analysis in the guide, the principle amended, What's new (PB-15).** The user guide has a new section 14.1z17
+  in English and Ukrainian: the six standards, what the Analysis tab shows, how quotes are checked and the percent is
+  computed, when the analysis runs and on which AI, projects that keep call text on this Mac, and that only you see it
+  unless your organization turns on the lead's view. The 0.8.7 principle "never score people" now reads: tips never
+  score people; the call analysis scores a call against a standard, only where the team turns it on, after the call
+  and never during it.
+  The guide says plainly that the analysis runs after each call by itself for members of an organization (off in a
+  personal space until turned on), about one request per call to your own AI. What's new has a note about the
+  Analysis tab. Tests: `spikes/m0/tests/test_docs_call_analysis_pb15.py`.
+
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from
@@ -1061,7 +1561,9 @@ saw only the brief and the live conversation.
   place and settings on Refresh and takes the new text when the file changed. During the call it sits at the top of
   the Brief tab in the tips window, folded; Show text opens it as a large scrollable teleprompter that keeps its place
   while tips arrive. Headings, lists and emphasis are kept on the sheet page, in the tips window and in the exports.
-  The block stays on this Mac: call sync does not send it, and when the next call of the series (or project memory)
+  For a project kept on this Mac only, the block stays on this Mac: call sync does not send it. For a project kept on
+  the Pacenote server it is uploaded with the call's Meeting Sheet, encrypted, visible only to you, like the rest of
+  the sheet (the sheet copy a lead sees never includes it). When the next call of the series (or project memory)
   reads this sheet again (also the search during that call), it reads it without the Verbatim text.
 - **Product analytics: call and tip quality events (CQ4, PB-93).** Two new events in the catalog
   `rules/analytics.yaml`: `call_quality`, one per live call once its quality file `<stem>.quality.json` is final

@@ -358,6 +358,7 @@ struct MenuBarPanel: View {
                 Button(L("menubar.setup")) { model.run { $0.openSetup() } }
                 Button(L("menubar.welcomeTour")) { model.run { $0.openOnboarding() } }
                 Button(L("diag.menu")) { model.run { _ in Diagnostics.export() } }      // 0.24.1 (F7)
+                Button(L("diag.copy")) { model.run { _ in Diagnostics.copyText() } }      // PB-205
                 Button(L("feat.title")) { model.run { _ in FeaturesWindow.show() } }
                 Button(L("settings.how.title")) { model.run { _ in HowItWorksWindow.show() } }
                 Divider()
@@ -367,7 +368,7 @@ struct MenuBarPanel: View {
                 Button(L("menubar.demoPresentation")) { model.run { $0.showDemoPresentation() } }
                 if !model.isLive {
                     Divider()
-                    Button(L("menubar.quit")) { NSApp.terminate(nil) }.keyboardShortcut("q")
+                    Button(L("menubar.quit")) { ScreenGrantFlow.quitByPerson() }.keyboardShortcut("q")
                 }
             }
             .menuStyle(.borderlessButton).fixedSize().font(PN.Font.caption)
@@ -419,7 +420,12 @@ struct MenuBarPanel: View {
         model.run { app in
             let m = c.ahead.setup()
             m.startFrom = "menu_bar"        // PB-89: call_started.from
-            app.launchAsync(m, busyAnswer: true) { e in if let e { CallEngine.shared.notify(e, level: .error) } }   // PB-164
+            app.launchAsync(m, busyAnswer: true) { e in     // PB-164
+                guard let e else { return }
+                // PB-243: the helper error card carries Copy diagnostics as its action
+                if SystemProbe.isHelperError(e) { NoticeCenter.post(e, level: .error, action: .copyDiagnostics) }
+                else { CallEngine.shared.notify(e, level: .error) }
+            }
         }
     }
 

@@ -25,6 +25,7 @@ final class DriveRecordings: ObservableObject {
     private var checking = Set<String>()                    // PB-164 (fix round 8): the state is being read for an upload
     private var transcriptRunning = Set<String>()
     private var transcriptAgain: [String: Bool] = [:]       // PB-164 (fix round 7): asked again while running (create)
+    private var fetching = Set<String>()                    // PB-122 app-T14: "<project>/<ref>" being fetched from Drive
     private let chunk = 8 * 1024 * 1024
     private let queueKey = "recUploadQueue"
     private var started = false
@@ -110,6 +111,16 @@ final class DriveRecordings: ObservableObject {
         // nothing
         guard checking.insert(t).inserted else { return }
         Task {
+            // PB-6 T4b: a call whose files were deleted is never uploaded again (also after a Put Back): it leaves the
+            // queue, so it is not tried at every launch, and the call page's button says why. An unreadable ledger
+            // keeps (or puts) the call in the queue: the next launch tries again (fix round 1, spec 4.3: block, not drop)
+            let d = await CallWriteGate.autoDecision(file: t, place: nil, what: "drive")
+            guard d.allows else {
+                checking.remove(t)
+                if CallDeleteGate.retriesLater(d) { enqueue(t) } else { dequeue(t) }
+                if !auto { CallEngine.shared.notify(L("call.delete.notSent", ["place": CallWriteGate.to(nil)]), level: .error) }
+                return
+            }
             let read = await Task.detached(priority: .utility, operation: { RecordingMeta.load(mp) }).value
             checking.remove(t)
             guard !running.contains(t) else { return }
@@ -286,6 +297,8 @@ final class DriveRecordings: ObservableObject {
                 transcriptRunning.remove(t)
                 if let again = transcriptAgain.removeValue(forKey: t) { syncTranscript(t, create: again) }
             }
+            // PB-6 T4b: a call whose files were deleted gets no transcript copy and no update of one
+            guard await CallWriteGate.auto(file: t, place: nil, what: "drive transcript") else { return }
             guard let job = await Task.detached(priority: .utility, operation: {
                 Self.transcriptJob(t, create: create, account: acct, record: rec)
             }).value else { return }
@@ -373,6 +386,8 @@ final class DriveRecordings: ObservableObject {
                 }
                 return (out, DriveTranscriptMeta.load(tp)?.fileID.isEmpty == false)
             }.value
+            // PB-6 T4b: the Drive copies of a call whose files were deleted are not renamed either
+            guard await CallWriteGate.auto(file: t, place: nil, what: "drive rename") else { return }
             if let m = saved { renameParts(m, title: title) }
             if hasCopy { syncTranscript(t, create: false) }
         }
@@ -746,6 +761,46 @@ final class DriveRecordings: ObservableObject {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 out[id] = code == 200 && (json(d)["trashed"] as? Bool) == true ? "trashed" : "http \(code): \(message(json(d)))"
             } else { out[id] = "network error" }
+        }
+        return out
+    }
+
+    // MARK: PB-122 app-T14: the Drive fallback of the SX3 migration (spec 8.2 item 2)
+
+    /// The real Drive client of `SX3DriveFetch`: one GET downloaded to a file (a recording can be large, so never into
+    /// memory). It has no other request: the migration never deletes or trashes a Drive file.
+    struct MigrationDriveClient: SX3DriveClient {
+        func get(_ request: URLRequest, to file: URL) async -> Int {
+            guard request.httpMethod == "GET" else { return 0 }
+            guard let (tmp, resp) = try? await URLSession.shared.download(for: request) else { return 0 }
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200 else { return code }
+            do { try FileManager.default.moveItem(at: tmp, to: file) } catch { return 0 }
+            return code
+        }
+    }
+
+    /// The engine's `needs_fetch` for `ref` of a project: the copy Pacenote uploaded to Drive comes back into the
+    /// fetch folder and goes to the engine through `handBack` (the worker's `fetched` line). The Google token stays in
+    /// the request to Google. A failure leaves the file pending; the engine asks again on its next run.
+    func fetchForMigration(ref: String, project: String, root: String, fetchRoot: String,
+                           handBack: @escaping (String, String) async -> Bool) async -> SX3DriveFetch.Outcome {
+        let key = project + "/" + ref
+        guard fetching.insert(key).inserted else { return .notAccepted }     // the same file is already on its way
+        defer { fetching.remove(key) }
+        let fallback = account
+        let out = await SX3DriveFetch.fetch(ref: ref, project: project, root: root, fetchRoot: fetchRoot, client: MigrationDriveClient(),
+                                            token: { acct in
+                                                let a = acct.isEmpty ? fallback : acct
+                                                guard let a else { return nil }
+                                                return try? await GoogleService.shared.accessToken(a)
+                                            },
+                                            handBack: handBack)
+        switch out {
+        case .handedBack, .localCopy, .notAccepted, .refused: break     // nothing the person can act on
+        case .noDriveCopy, .noToken, .drive, .badFile:
+            CallEngine.shared.notify(L("storage.driveFetch.failed", ["file": (ref as NSString).lastPathComponent]), level: .error)
         }
         return out
     }

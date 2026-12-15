@@ -71,7 +71,77 @@ def load_rules(root: Path = RULES) -> dict:
     p = root / "quality.yaml"
     q = yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {}
     return {"eligibility": q.get("eligibility") or {}, "judge": q.get("judge") or {}, "rubric": q.get("rubric") or {},
-            "schema": q.get("schema_version", 1)}
+            "owner": q.get("owner") or {}, "weekly": q.get("weekly") or {}, "schema": q.get("schema_version", 1)}
+
+
+# --- PB-257: the owner's calls, rehearsals and the night window ---------------------------------------------------------
+
+try:                                                    # PB-247's rule when it is there, else the same rule here
+    from .rehearsal_memory import is_rehearsal as _is_rehearsal
+except ImportError:                                     # pragma: no cover (depends on the branch)
+    _is_rehearsal = None
+
+_REH_WORDS = {"rehearsal", "rehearse", "репетиція", "репетиції"}
+_REH_KEY = re.compile(r"^(?:prep-)?\d{4}-\d{2}-\d{2}(?:-\d{4})?-([^.]+)")
+_REH_TOK = re.compile(r"[^\W_]+", re.U)
+
+
+def is_rehearsal(path) -> bool:
+    """A rehearsal call (rehearsal_memory.is_rehearsal, PB-247): the first or last word of the title in the file name,
+    its folder or that folder's parent is "rehearsal" (or rehearse, репетиція, репетиції). The app may send its type
+    as general (a rehearsal started as auto), so the judge looks at the name itself."""
+    if _is_rehearsal is not None:
+        return bool(_is_rehearsal(path))
+    p = Path(str(path or ""))
+    for part in (p.name, p.parent.name, p.parent.parent.name):
+        m = _REH_KEY.match(part)
+        if m:
+            t = _REH_TOK.findall(m.group(1).lower())
+            return bool(t) and (t[0] in _REH_WORDS or t[-1] in _REH_WORDS)
+    return False
+
+
+def in_night(now: _dt.datetime, night: dict) -> bool:
+    h = now.astimezone().hour
+    return int(night.get("start_hour", 1)) <= h < int(night.get("end_hour", 6))
+
+
+def night_expired(ended, now: _dt.datetime, night: dict) -> bool:
+    """A night-queued call older than owner.night.expire_hours (the Mac slept through the nights): closed as expired
+    at any hour, so it still gets a final state for CQ4."""
+    t = _parse(ended) if ended else None
+    return t is not None and (now - t).total_seconds() > float(night.get("expire_hours", 72)) * 3600
+
+
+def owner_eligibility(el: dict, owner: dict) -> dict:
+    """The eligibility rules with the owner's minimum minutes, brief kinds and lines (rules/quality.yaml > owner)."""
+    return dict(el, **{k: owner[k] for k in ("min_minutes", "brief_kinds", "min_lines") if k in owner})
+
+
+def night_spent(path: Path, night: str) -> float:
+    return sum(float(r.get("usd") or 0.0) for r in (jl(path) if path.exists() else []) if r.get("night") == night)
+
+
+def log_night(path: Path, row: dict) -> None:
+    """One row per night run in state/quality-night.jsonl (this Mac only: night, stem, state, numbers, as
+    state/quality-slots.jsonl) and one line in logs/judge.log with numbers and codes only, no call name or transcript
+    text."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row) + "\n")
+    print("judge night %s: %s, %d requests, $%.4f, night total $%.4f of $%.2f" % (
+        row["night"], row["state"], row["requests"], row["usd"], night_spent(path, row["night"]), row["cap_usd"]),
+        file=sys.stderr, flush=True)
+
+
+class NoSlots:
+    """A night run holds no cap slot: the day's calls keep theirs."""
+
+    def caps(self, *_a, **_k):
+        return None
+
+    def put(self, *_a, **_k):
+        return None
 
 
 # --- the call's facts --------------------------------------------------------------------------------------------------
@@ -448,6 +518,8 @@ def mark(qpath: Path, slots: Slots, stem: str, why: str) -> dict:
     d = read_quality(qpath)
     j = d.get("judge") or {}
     now = _now()
+    if j.get("night"):                                  # PB-257: a night run never holds a slot
+        slots = NoSlots()
     if not j.get("requests"):
         slots.put(stem, j.get("decided", ""), None, now)
         j["state"] = "not_eligible"
@@ -476,7 +548,8 @@ def fail(a, e: BaseException) -> dict:
     now = _now()
     j.update(state="failed", why="failed", error=type(e).__name__, send=False)
     j.setdefault("decided", _iso(now))
-    slots.put(stem, j["decided"], "failed" if j.get("requests") else None, now)
+    if not j.get("night"):                              # PB-257: a night run never holds a slot
+        slots.put(stem, j["decided"], "failed" if j.get("requests") else None, now)
     write_quality(qpath, {"judge": j})
     return j
 
@@ -490,8 +563,14 @@ def leftovers(lives: List[Path], state_dir: Path, now: Optional[_dt.datetime] = 
     now = now or _now()
     rules = load_rules()
     el = rules["eligibility"]
+    night_cfg = rules["owner"].get("night") or {}
     slots = Slots(state_dir / Path(el.get("slots_file", "state/quality-slots.jsonl")).name, el)
     cutoff = (now - _dt.timedelta(days=days)).strftime("%Y-%m-%d")
+    try:                                                # PB-257: the weekly line, never in the way of the queue
+        from . import quality_weekly
+        quality_weekly.weekly(lives, state_dir, now=now, rules=rules)
+    except Exception as e:
+        log_failure(e)
     out = []
     for live in lives:
         live = Path(live)
@@ -513,16 +592,20 @@ def leftovers(lives: List[Path], state_dir: Path, now: Optional[_dt.datetime] = 
                     continue
                 if not md.exists():
                     continue
+                call = d_q.get("call") if isinstance(d_q.get("call"), dict) else {}
+                ended = call.get("ended") or _iso(_dt.datetime.fromtimestamp(md.stat().st_mtime).astimezone())
+                if j.get("state") == "queued" and j.get("queued_for") == "night" and not in_night(now, night_cfg) \
+                        and not night_expired(ended, now, night_cfg):
+                    continue                            # PB-257: waits for the night window (an over-age one expires)
                 if j.get("state") == "running":
                     t = _parse(j.get("started") or j.get("decided"))
                     if t is None or (now - t).total_seconds() > 1800:
                         j.update(state="partial" if j.get("tips") else "failed", send=False)
                         j["why"] = j["state"]
-                        slots.put(stem, j.get("decided", ""), j["state"], now)
+                        if not j.get("night"):          # PB-257: a night run never holds a slot
+                            slots.put(stem, j.get("decided", ""), j["state"], now)
                         write_quality(q, {"judge": j})
                     continue
-                call = d_q.get("call") if isinstance(d_q.get("call"), dict) else {}
-                ended = call.get("ended") or _iso(_dt.datetime.fromtimestamp(md.stat().st_mtime).astimezone())
                 row = {"md": str(md), "ended": ended}
                 if isinstance(call.get("minutes"), int) and not isinstance(call.get("minutes"), bool):
                     row["minutes"] = call["minutes"]        # CQ2 kept call_ended's facts: the same rules as at the end
@@ -546,6 +629,23 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
         return mark(qpath, slots, stem, a.mark)
     now = now or _now()
     prev = read_quality(qpath).get("judge") or {}
+    # PB-257: the owner's calls (--owner, or a call already queued for the night) take rules/quality.yaml > owner
+    night_cfg = rules.get("owner", {}).get("night") or {}
+    night_job = prev.get("state") == "queued" and prev.get("queued_for") == "night"
+    was_queued = night_job
+    owner =bool(getattr(a, "owner", False)) or night_job
+    if owner:
+        el = owner_eligibility(el, rules.get("owner") or {})
+    if night_job:
+        if not in_night(now, night_cfg) and not night_expired(a.ended, now, night_cfg):
+            return prev                                 # waits for the night window, nothing is written
+        slots = NoSlots()
+        # the call's own arguments kept at queue time (the leftovers row carries only minutes, type and brief)
+        kept = prev.get("args") if isinstance(prev.get("args"), dict) else {}
+        if a.call_type == "auto" and kept.get("call_type"):
+            a.call_type = kept["call_type"]
+        a.role = a.role or kept.get("role", "")
+        a.app_tips = a.app_tips or kept.get("app_tips")
     resumed = prev.get("state") == "queued" and int(prev.get("stops", 0)) >= 1
     route = os.environ.get("LT_AI_ROUTE", "") or a.route or ""
     lines = load_call(md, a.me_label)
@@ -573,17 +673,38 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
         write_quality(qpath, sec)
         return j
 
-    facts = call_facts(md, lines, tip_recs, a.minutes, a.brief, a.type)
+    def queue_night(why: str) -> dict:
+        """PB-257: a capped owner call waits for the night; it holds no slot and is not final (CQ4 waits)."""
+        if was_queued:
+            return prev
+        j = {"state": "queued", "why": why, "queued_for": "night", "decided": decided,
+             "args": {"call_type": a.call_type, "role": a.role or "", "app_tips": str(a.app_tips) if a.app_tips else ""}}
+        write_quality(qpath, {"judge": j, "eligibility": {
+            "eligible": True, "why": why, "rule": "quality.yaml schema {}".format(rules["schema"]), "decided": decided,
+            "facts": facts}})
+        return j
+
+    # PB-257: a rehearsal is never judged and never takes the slot of the real call, whatever type the app sent
+    facts = call_facts(md, lines, tip_recs, a.minutes, a.brief, "rehearsal" if is_rehearsal(md) else a.type)
     ended = _parse(a.ended) if a.ended else None
-    if ended and (now - ended).total_seconds() > float(el.get("expire_hours", 24)) * 3600:
+    expire_h = float(night_cfg.get("expire_hours", 72) if night_job else el.get("expire_hours", 24))
+    if ended and (now - ended).total_seconds() > expire_h * 3600:
         return skip("expired")
     app_why = a.app_why if a.app_why in APP_WHY else None
     if app_why in APP_EARLY:
         return skip(app_why)
+    capped = None
     if not resumed:
-        why = call_rule(facts, el) or slots.caps(now, stem, el)
+        why = call_rule(facts, el)
         if why:
             return skip(why, give_back=False)
+        capped = slots.caps(now, stem, el)
+        if capped and not owner:
+            return skip(capped, give_back=False)
+        if capped and not in_night(now, night_cfg):
+            return queue_night(capped)
+        if capped:                                      # capped inside the night window: a night run right away
+            night_job, slots = True, NoSlots()
     if app_why:
         return skip(app_why)
     if route in (el.get("skip_routes") or ["local"]):           # a pin the app missed: never the model on this Mac
@@ -600,11 +721,19 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
     real_model = provider.describe(model)["model"] if hasattr(provider, "describe") else model
     system = system_v2(a.call_type, a.role)
     out_t = int(jr.get("max_output_tokens", 300))
-    budget = jr.get("budget") or {}
+    budget = dict(jr.get("budget") or {})
+    if owner:                                           # PB-257: the owner's month cap and, at night, the night caps
+        budget["per_month_usd"] = night_cfg.get("per_month_usd", budget.get("per_month_usd", 1.0))
+    if night_job:
+        budget["per_call_usd"] = night_cfg.get("per_call_usd", budget.get("per_call_usd", 0.15))
     per_call = float(budget.get("per_call_usd", 0.15)) - (float(prev.get("cost_usd") or 0.0) if resumed else 0.0)
     month = now.strftime("%Y-%m")
     ledger = state_dir / "spend-ledger.jsonl"
     month_left = float(budget.get("per_month_usd", 1.0)) - month_judge_usd(ledger, month)
+    night_key = now.astimezone().strftime("%Y-%m-%d")
+    night_log = state_dir / Path(night_cfg.get("log_file", "state/quality-night.jsonl")).name
+    per_night = float(night_cfg.get("per_night_usd", 1.0))
+    night_left = per_night - night_spent(night_log, night_key) if night_job else float("inf")
     metered = route in METERED or (not route and not str(real_model).startswith(PLAN_PAID))
     missed_cfg = jr.get("missed") or {}
     do_missed = bool(missed_cfg.get("enabled", True)) and not (resumed and "missed" in prev)
@@ -616,7 +745,7 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
         est = estimate_usd(real_model, system, users, out_t)
         if est is None:
             return skip("budget")                               # an unpriced model: the judge does not run
-        cap = min(per_call, month_left)
+        cap = min(per_call, month_left, night_left)
         if do_missed:
             m_est = estimate_usd(real_model, missed_sys, [missed_u], out_t * 2) or 0.0
             if est + m_est > cap:
@@ -628,6 +757,8 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
             items = sample_even(items, len(items) - 1)
             users = [tip_user(lines, it) for it in items]
             est = estimate_usd(real_model, system, users, out_t)
+        if est > cap and night_job and not resumed and night_left < min(per_call, month_left):
+            return queue_night(capped or "day_cap")             # PB-257: tonight's cap is spent, the next night
         if est > cap:
             return skip("budget")                               # not even min_tips_shown tips fit the cap
     if not items and not do_missed:
@@ -639,6 +770,8 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
              started=_iso(now), estimate_usd=round(est, 4) if est is not None else None, send=send_ok)
     if not send_ok:
         j["send_held"] = "not_validated"                # the scores stay in quality.json on this Mac (spec 4.5)
+    if night_job:
+        j.update(queued_for="night", night=night_key)   # PB-257: no slot, the night budget
     j.setdefault("tips", [])
     j.setdefault("requests", 0)
     j.setdefault("cost_usd", 0.0)
@@ -685,7 +818,7 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
             write_quality(qpath, {"judge": j})
             if route_out:
                 break
-            if metered and (spent >= per_call or spent >= month_left):
+            if metered and (spent >= per_call or spent >= month_left or spent >= night_left):
                 cap_hit = True
                 break
         if do_missed and not cap_hit and not route_out and not j.get("error"):
@@ -725,6 +858,12 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
             j["stopped_by"] = "budget"
     slots.put(stem, decided, j["state"], now)
     write_quality(qpath, {"judge": j})
+    if night_job:
+        log_night(night_log, {"night": night_key, "at": _iso(now), "stem": stem, "state": j["state"],
+                              "requests": int(j["requests"]) - int(prev.get("requests", 0) if resumed else 0),
+                              "usd": round(float(j["cost_usd"]) - (float(prev.get("cost_usd") or 0.0) if resumed else 0.0), 6),
+                              "estimate_usd": round(est, 4) if est is not None else None,
+                              "cap_usd": per_night})
     if restore:                                         # main() keeps them ignored until the process ends
         for s, h in old.items():
             signal.signal(s, h)
@@ -750,6 +889,8 @@ def main(argv=None, provider=None) -> int:
     ap.add_argument("--ended", default="", help="when the call ended (ISO time), for expire_hours")
     ap.add_argument("--state-dir", default="", help="the app's state folder (default: next to LT_AI_STATE)")
     ap.add_argument("--route", default="", help="the planned route when LT_AI_ROUTE is not set (tests)")
+    ap.add_argument("--owner", action="store_true",
+                    help="PB-257: the owner's Mac (every call over 5 minutes, capped calls wait for the night)")
     ap.add_argument("--mark", default="", choices=["", "off", "analytics_off"], help="a Privacy switch stopped the run")
     ap.add_argument("--leftover", nargs="*", type=Path, default=None,
                     help="live folders: print the recent calls with no final quality state (at launch)")
@@ -769,7 +910,9 @@ def main(argv=None, provider=None) -> int:
             provider = provider_from_env(job="after", background=False)
         j = run(a, provider, restore=False)
         print(json.dumps({"state": j.get("state"), "why": j.get("why"), "tips": len(j.get("tips") or [])}))
-        return REQUEUE_EXIT if j.get("state") == "queued" else 0
+        # PB-257: a call waiting for the night is not requeued by the app (the night pass reads it again)
+        waits = j.get("queued_for") == "night" and not j.get("stops")
+        return REQUEUE_EXIT if j.get("state") == "queued" and not waits else 0
     except Stop as e:                                   # before any request: a call goes back to the queue once
         return REQUEUE_EXIT if e.kind == "call" else 0
     except Exception as e:                              # never left without a final state (CQ4 waits for one)

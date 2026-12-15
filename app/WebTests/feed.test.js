@@ -134,6 +134,16 @@ test('status: standby is ready, recording is live, problems become one alert', (
   assert.strictEqual(get().call.title, 'New name');
 });
 
+test('PB-268: after 30 s of the PM speaking in standby the window asks to start', () => {
+  const { f, get } = make();
+  f.setStatus({ state: 'standby', standby: true, standby_me_s: 12 });
+  assert.strictEqual(get().call.meSpeaking, false);
+  f.setStatus({ state: 'standby', standby: true, standby_me_s: 31.5 });
+  assert.strictEqual(get().call.meSpeaking, true);
+  f.setStatus({ state: 'recording', standby: false, standby_me_s: 31.5 });     // live: nothing to ask
+  assert.strictEqual(get().call.meSpeaking, false);
+});
+
 test('0.26.0 (C): a cold standby start is Ready with "Getting ready", Start pressed then is Starting', () => {
   const { f, get } = make();
   f.setStatus({ state: 'loading_model', standby: true, started_at: '2026-10-28T10:00:00+02:00' });
@@ -414,6 +424,23 @@ test('recording problems: a system state after 30 s, cleared by itself (rules/re
   assert.strictEqual(get().sys, null);
 });
 
+test('PB-245: a call never heard (exact zeros while the output runs) still gets Can\'t hear while recording', () => {
+  const { f, get } = make();
+  // never heard, no zeros report: quiet as before (the call may not have started)
+  f.setStatus({ state: 'recording', system_audio: 'silent', call_audio: 'ok', mic_silent_s: 20, call_silent_s: 50 });
+  assert.strictEqual(get().sys, null);
+  // standby: never a strip, the zeros may be a call app holding the output open before anyone talks
+  f.setStatus({ state: 'standby', standby: true, system_audio: 'silent', call_audio: 'zeros', call_zero_s: 60, mic_silent_s: 60, call_silent_s: 60 });
+  assert.strictEqual(get().sys, null);
+  // recording, never heard, zeros reported: the owner's 15 s rule still holds
+  f.setStatus({ state: 'recording', system_audio: 'silent', call_audio: 'zeros', call_zero_s: 60, mic_silent_s: 2, call_silent_s: 60, mic_level: 0.3 });
+  assert.strictEqual(get().sys, null);
+  f.setStatus({ state: 'recording', system_audio: 'silent', call_audio: 'zeros', call_zero_s: 60, mic_silent_s: 16, call_silent_s: 60 });
+  assert.strictEqual(get().sys.kind, 'cantHear');
+  f.setStatus({ state: 'recording', system_audio: 'ok', call_audio: 'ok', mic_silent_s: 0, call_silent_s: 0, call_level: 0.1 });
+  assert.strictEqual(get().sys, null);
+});
+
 test('speakers: the voice library suggestions of a speaker_ask are kept for one-click naming', () => {
   const { f, get } = make();
   f.setSpeakers({ clusters: { S4: { name: null, seconds: 19 } }, roster: [{ name: 'Anton S.', side: 'team' }] });
@@ -518,7 +545,8 @@ test('0.8.7 Sales: a deal item gives the Deal state with the chip numbers; witho
   assert.strictEqual(d.criteria[1].state, 'unknown', 'an unknown state falls back to unknown');
   assert.deepStrictEqual(d.objections, ['Price is high']); assert.strictEqual(d.nextStep, 'Demo on Friday');
   const src = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
-  assert.ok(/S\.deal \? \['transcript', 'onme', 'deal', 'brief'\]/.test(src), 'the Deal tab only when there is a deal');
+  assert.ok(/S\.deal \? \['transcript', 'questions', 'onme', 'deal', 'brief'\] : \['transcript', 'questions', 'onme', 'brief'\]/.test(src),
+    'the Deal tab only when there is a deal; the Questions tab always');
   assert.ok(/deal_fix/.test(src), 'a criterion edit goes to the engine');
   f.addItems([{ t: '10:05:00', kind: 'tip', sales: 'objection', uid: 'sales-objection-price', level: 'orange', gist: 'Price is high', phrase: 'Compare with the cost of the delay.' }]);
   assert.ok(get().cards.some((c) => c.kind === 'objection'), 'a sales tip keeps its kind for the label');
@@ -1076,6 +1104,29 @@ test('PB-119: a rating of the HELP NOW card does not carry over to its update', 
   assert.strictEqual(get().cards[0].rating.v, 'used');
 });
 
+// PB-176 (tester 04.12): HELP NOW's holding line shows at once as its own kind, and the answer under its uid replaces it
+test('PB-176: the holding line is its own card and the answer takes its place', () => {
+  const { f, get } = make();
+  const hold = { t: '10:40:00', at: '10:40:00', kind: 'hold', uid: 'sos7-123', hold: 'question', lang: 'en', phrase: 'Good question, let me check that.' };
+  f.addItems([hold]);
+  let c = get().cards.find((x) => x.id === 'u:sos7-123');
+  assert.strictEqual(c.kind, 'hold');
+  assert.strictEqual(c.say, 'Good question, let me check that.');
+  assert.strictEqual(c.key, 'Good question, let me check that.');
+  f.mark('u:sos7-123', { state: 'hidden' });
+  f.addItems([{ t: '10:40:02', kind: 'tip', level: 'red', uid: 'sos7-123', gist: '\u{1F198} A seat is 40 USD', phrase: 'A seat is 40 USD a month.' }]);
+  const cards = get().cards.filter((x) => x.id === 'u:sos7-123');
+  assert.strictEqual(cards.length, 1, 'one card: the answer replaced the line');
+  c = cards[0];
+  assert.strictEqual(c.kind, 'answer');
+  assert.strictEqual(c.updated, false, 'not marked updated: the line was no answer');
+  assert.strictEqual(c.state, 'active', 'hiding the line never hides the answer');
+  f.addItems([hold]);
+  assert.strictEqual(get().cards.find((x) => x.id === 'u:sos7-123').kind, 'answer', 'a repeated line never goes back over the answer');
+  f.addItems([{ t: '10:41:00', at: '10:41:00', kind: 'hold', uid: 'sos8-1', phrase: 'One moment, let me check that.' }, { kind: 'retract', uid: 'sos8-1' }]);
+  assert.strictEqual(get().cards.find((x) => x.id === 'u:sos8-1'), undefined, 'a line with no answer is taken back');
+});
+
 // PB-107 review round 2: the window holds the same "card" name back for 10 minutes, so the engine names each goal
 // card by its line; a second goal card 6 minutes later is shown, a repeat of one name is not.
 test('PB-107: each goal card has its own name and passes', () => {
@@ -1087,6 +1138,230 @@ test('PB-107: each goal card has its own name and passes', () => {
   t += 6 * 60 * 1000;
   assert.strictEqual(f.cardPasses(goal('100610')), true);
   assert.strictEqual(f.cardPasses(goal('100610')), false);
+});
+
+// ---------- ask threads, B2 (spec 07.12): the engine's .threads.jsonl events become the window's threads ----------
+const TEV = (o) => Object.assign({ schema_version: 1, engine: 'app', kind: 'thread', at: '10:40:00' }, o);
+const STRIPE = [
+  TEV({ thread: 'q1', step: 'q1', event: 'status', status: 'searching', q: 'Was Stripe in Phase 2?' }),
+  TEV({ thread: 'q1', step: 'q1', event: 'preliminary', preliminary: true, gist: 'No, Stripe was not in Phase 2', phrase: 'Stripe was not part of Phase 2.', model: 'claude-haiku-5-5' }),
+  TEV({ thread: 'q1', step: 'q1', event: 'final', answered: true, short: 'Yes, Stripe subscriptions were in Phase 2', say: 'Yes, Stripe subscriptions were part of Phase 2.',
+    details: 'Phase 2 covered subscriptions.\n\nThe price sync moved to Phase 3.', facts: [{ text: 'Stripe subscriptions in Phase 2', date: '2026-10-02', owner: 'Mike' }],
+    sources: [{ ref: 'research/phase-2-scope.md', quote: 'Stripe subscriptions: in scope' }], route: 'api', model: 'claude-opus-5-5',
+    replaces: 'preliminary', changed: { was: 'No, Stripe was not in Phase 2', now: 'Yes, Stripe subscriptions were in Phase 2' } }),
+  TEV({ thread: 'q1', step: 'q1', event: 'status', status: 'found' })
+];
+
+test('threads: events build one thread with one current answer that replaced the preliminary', () => {
+  const { f, get } = make();
+  f.addThreadEvents(STRIPE.slice(0, 2));
+  let th = get().threads;
+  assert.strictEqual(th.length, 1);
+  assert.strictEqual(th[0].id, 'q1'); assert.strictEqual(th[0].q, 'Was Stripe in Phase 2?'); assert.strictEqual(th[0].status, 'searching');
+  assert.strictEqual(th[0].steps[0].preliminary.gist, 'No, Stripe was not in Phase 2');
+  assert.strictEqual(th[0].steps[0].answer, null);
+  f.addThreadEvents(STRIPE.slice(2));
+  th = get().threads;
+  const st = th[0].steps[0];
+  assert.strictEqual(th[0].status, 'found');
+  assert.strictEqual(st.answer.short, 'Yes, Stripe subscriptions were in Phase 2');
+  assert.strictEqual(st.preliminary, null, 'the final answer replaced the preliminary one');
+  assert.deepStrictEqual(st.changed, { was: 'No, Stripe was not in Phase 2', now: 'Yes, Stripe subscriptions were in Phase 2' });
+  assert.strictEqual(st.answer.sources[0].ref, 'research/phase-2-scope.md');
+  assert.strictEqual(th[0].finalAt > 0, true);
+});
+
+test('threads: a preliminary after the final never comes back', () => {
+  const { f, get } = make();
+  f.addThreadEvents([STRIPE[0], STRIPE[2], STRIPE[1]]);
+  const st = get().threads[0].steps[0];
+  assert.strictEqual(st.preliminary, null);
+  assert.strictEqual(st.answer.short, 'Yes, Stripe subscriptions were in Phase 2');
+});
+
+test('threads: a follow-up is a step of its thread; clarify options; the newest thread first', () => {
+  const { f, get } = make();
+  f.addThreadEvents(STRIPE);
+  f.addThreadEvents([TEV({ thread: 'q1', step: 'q2', event: 'status', status: 'searching', q: 'and the price sync?', parent: 'q1' }),
+    TEV({ thread: 'q1', step: 'q2', event: 'clarify', options: ['Phase 2 price', 'Pilot price'] }),
+    TEV({ thread: 'q1', step: 'q2', event: 'status', status: 'clarify' }),
+    TEV({ thread: 'q3', step: 'q3', event: 'status', status: 'searching', q: 'Who signed the NDA?', at: '10:41:00' })]);
+  const th = get().threads;
+  assert.deepStrictEqual(th.map((x) => x.id), ['q3', 'q1']);
+  const q1 = th[1];
+  assert.strictEqual(q1.steps.length, 2); assert.strictEqual(q1.steps[1].q, 'and the price sync?');
+  assert.deepStrictEqual(q1.steps[1].clarify, ['Phase 2 price', 'Pilot price']);
+  assert.strictEqual(q1.status, 'clarify');
+  assert.strictEqual(get().threadsOpen, 2, 'threads at work: searching or clarify');
+});
+
+test('threads: Codex says its model is fixed; a not found answer keeps the preliminary visible', () => {
+  const { f, get } = make();
+  f.addThreadEvents([TEV({ thread: 'q4', step: 'q4', event: 'status', status: 'searching', q: 'Budget left?' }),
+    TEV({ thread: 'q4', step: 'q4', event: 'preliminary', preliminary: true, gist: 'About 40 hours' }),
+    TEV({ thread: 'q4', step: 'q4', event: 'final', answered: false, short: 'Nothing on the budget in the folders', route: 'codex', model: 'codex/default', model_fixed: true }),
+    TEV({ thread: 'q4', step: 'q4', event: 'status', status: 'not_found' })]);
+  const th = get().threads[0], st = th.steps[0];
+  assert.strictEqual(th.status, 'not_found');
+  assert.strictEqual(st.answer.modelFixed, true);
+  assert.strictEqual(st.preliminary.gist, 'About 40 hours', 'nothing found does not take the quick answer away');
+});
+
+test('threads: the spend limit in the middle of a search ends it with status limit and no answer (PB-179 r1)', () => {
+  const { f, get } = make();
+  f.addThreadEvents([TEV({ thread: 'q5', step: 'q5', event: 'status', status: 'searching', q: 'Budget left?' }),
+    TEV({ thread: 'q5', step: 'q5', event: 'preliminary', preliminary: true, gist: 'About 40 hours' }),
+    TEV({ thread: 'q5', step: 'q5', event: 'status', status: 'limit', route: 'api', model: 'claude-sonnet-5-5' })]);
+  const th = get().threads[0], st = th.steps[0];
+  assert.strictEqual(th.status, 'limit');
+  assert.ok(!st.answer, 'no final answer');
+  assert.strictEqual(st.preliminary.gist, 'About 40 hours');
+  assert.strictEqual(get().threadsOpen, 0, 'a thread stopped by the limit is not at work');
+});
+
+test('threads: a search that broke is status failed with its error, not at work, never "not found" (PB-179 r3, B1)', () => {
+  const { f, get } = make();
+  f.addThreadEvents([TEV({ thread: 'q6', step: 'q6', event: 'status', status: 'searching', q: 'Who owns the rollout?' }),
+    TEV({ thread: 'q6', step: 'q6', event: 'preliminary', preliminary: true, gist: 'Mike owns it' }),
+    TEV({ thread: 'q6', step: 'q6', event: 'final', answered: false, error: 'server_sources_unavailable', route: 'api', model: 'claude-opus-5-5' }),
+    TEV({ thread: 'q6', step: 'q6', event: 'status', status: 'failed' })]);
+  const th = get().threads[0], st = th.steps[0];
+  assert.strictEqual(th.status, 'failed');
+  assert.strictEqual(st.answer.error, 'server_sources_unavailable');
+  assert.strictEqual(st.preliminary.gist, 'Mike owns it', 'the quick answer stays, marked preliminary');
+  assert.strictEqual(get().threadsOpen, 0, 'a failed search is not at work');
+  // the window says so in both languages: its own status, a line for a broken search, its own line for the server
+  const src = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
+  assert.ok(/failed: 'Search failed'/.test(src) && /failed: 'Пошук не вдався'/.test(src), 'status label EN and UK');
+  assert.strictEqual((src.match(/serverNA: '/g) || []).length, 2, 'server line EN and UK');
+  assert.ok(/!a\.answered && a\.error\)/.test(src) && /'server_sources_unavailable' \? th\.serverNA : th\.failed/.test(src), 'the error line is drawn');
+});
+
+test('threads: thread_ref is a thin quiet row in the feed, never an answer card or the hero', () => {
+  const { f, get } = make();
+  f.addItems([{ schema_version: 1, engine: 'app', kind: 'thread_ref', thread: 'q1', q: 'Was Stripe in Phase 2?', t: '10:40:00', at: '10:40:00' }]);
+  const cards = get().cards;
+  assert.strictEqual(cards.length, 1);
+  assert.strictEqual(cards[0].kind, 'threadref'); assert.strictEqual(cards[0].thread, 'q1');
+  assert.strictEqual(cards[0].question, 'Was Stripe in Phase 2?'); assert.strictEqual(cards[0].quiet, true);
+});
+
+// ---------- PB-253-D: agenda points, the engine's time budget, the owner and date card ----------
+const LIST_BRIEF = '# Brief\n\n## Checklist\n- [ ] **Open items:** walk the 3 to confirm <!-- agenda:g1 -->\n  - [ ] Pilot date <!-- agenda:g1.1 -->\n  - [x] Test accounts <!-- agenda:g1.2 -->\n\t- [ ] Invoice owner <!-- agenda:g1.3 -->\n- [ ] Pricing <!-- agenda:g2 -->\n';
+
+test('PB-253-D brief checklist: indented sub-lines are points of the item above, not items; markers never show', () => {
+  const { f, get } = make();
+  f.setPrepDoc({ text: LIST_BRIEF, at: '09:40' });
+  const ag = get().agenda;
+  assert.strictEqual(ag.length, 2);
+  assert.deepStrictEqual(ag[0].points.map((p) => [p.text, p.covered]), [['Pilot date', false], ['Test accounts', true], ['Invoice owner', false]]);
+  assert.strictEqual(ag[0].k, 1); assert.strictEqual(ag[0].n, 3);
+  assert.strictEqual(ag[1].points.length, 0); assert.strictEqual(ag[1].n, 0);
+  assert.ok(!JSON.stringify(ag).includes('agenda:'));
+  assert.ok(!JSON.stringify(get().brief).includes('agenda:'));
+});
+
+test('PB-253-D brief checklist: an evenly indented list stays items; a heading ends the item above', () => {
+  const { f, get } = make();
+  f.setPrepDoc({ text: '## A\n  - [ ] One\n  - [ ] Two\n## B\n    - [ ] Three\n      - [ ] Three a\n', at: '09:40' });
+  assert.deepStrictEqual(get().agenda.map((a) => a.title), ['One', 'Two', 'Three']);
+  assert.deepStrictEqual(get().agenda[2].points.map((p) => p.text), ['Three a']);
+});
+
+test('PB-253-D engine agenda: points with covered marks come through; a plain item has none; k of n counts covered', () => {
+  const { f, get } = make();
+  f.addItems([{ kind: 'agenda', items: [
+    { id: 'g1', text: 'Open items', cur: true, points: [{ id: 'g1.1', text: 'Pilot date', covered: true }, { id: 'g1.2', text: 'Accounts', covered: false }] },
+    { id: 'g2', text: 'Pricing' }] }]);
+  const ag = get().agenda;
+  assert.deepStrictEqual(ag[0].points, [{ id: 'g1.1', text: 'Pilot date', covered: true }, { id: 'g1.2', text: 'Accounts', covered: false }]);
+  assert.strictEqual(ag[0].k, 1); assert.strictEqual(ag[0].n, 2);
+  assert.strictEqual(ag[1].n, 0); assert.deepStrictEqual(ag[1].points, []);
+  assert.strictEqual(ag[0].state, 'now');
+});
+
+function makeAt() {
+  let last = null, t = NOW;
+  const f = new Feed({ setState: (s) => { last = s; }, tr, now: () => t });
+  return { f, get: () => last, tick: (ms) => { t += ms; f.emit(); } };
+}
+const REC = { state: 'recording', system_audio: 'ok', started_at: new Date(NOW - 50 * 60000).toISOString() };
+
+test('PB-253-D minutes_left: the engine budget wins over the calendar end, and counts down between records', () => {
+  const { f, get, tick } = makeAt();
+  f.setStatus(Object.assign({ minutes_left: 3 }, REC));                  // the calendar says 3
+  assert.strictEqual(get().call.minutesLeft, 3);
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 20, budget_min: 70, budget_from: 'said' }]);
+  assert.strictEqual(get().call.minutesLeft, 20);                         // the engine says 20: no finish card
+  tick(5 * 60000 + 1000);
+  assert.strictEqual(get().call.minutesLeft, 15);
+  tick(30 * 60000);
+  assert.ok(get().call.minutesLeft < 0);                                  // past the budget: no "N min left" card
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 0, budget_min: 70, budget_from: 'said' }]);
+  assert.ok(get().call.minutesLeft < 0);                                  // the engine's 0 does not bring it back
+});
+
+test('PB-253-D minutes_left: a record replayed from earlier counts from its own time', () => {
+  const { f, get } = make();                                              // now is 10:45:00
+  f.setStatus(Object.assign({ minutes_left: 3 }, REC));
+  f.addItems([{ kind: 'situation', topic: 'x', t: '10:30:00', at: '10:30:00', minutes_left: 20, budget_from: 'sheet' }]);
+  assert.strictEqual(get().call.minutesLeft, 5);
+});
+
+test('PB-253-D minutes_left: an engine budget from the calendar does not beat the app calendar end', () => {
+  // Event 10:00-10:30, recording from 10:08: at 10:25 the app says 5 (wall clock), the engine 13 (length from the start).
+  const { f, get } = makeAt();
+  f.setStatus(Object.assign({ minutes_left: 3 }, REC));
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 13, budget_min: 30, budget_from: 'calendar' }]);
+  assert.strictEqual(get().call.minutesLeft, 3);
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 13, budget_min: 30, budget_from: 'config' }]);
+  assert.strictEqual(get().call.minutesLeft, 3);
+  const g = makeAt(); g.f.setStatus(REC);                                 // no calendar end in the app: the engine value
+  g.f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 13, budget_min: 30, budget_from: 'config' }]);
+  assert.strictEqual(g.get().call.minutesLeft, 13);
+});
+
+test('PB-253-D minutes_left: without the engine field (guessed budget) the calendar end stays', () => {
+  const { f, get } = makeAt();
+  f.setStatus(Object.assign({ minutes_left: 7 }, REC));
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 20 }]);      // no budget_from: not better than the calendar
+  assert.strictEqual(get().call.minutesLeft, 7);
+  f.addItems([{ kind: 'situation', topic: 'x', minutes_left: 20, budget_from: 'said' }]);
+  assert.strictEqual(get().call.minutesLeft, 20);
+  f.addItems([{ kind: 'situation', topic: 'y' }]);                        // the latest record has no budget field
+  assert.strictEqual(get().call.minutesLeft, 7);
+  const g = makeAt(); g.f.setStatus(REC); g.f.addItems([{ kind: 'situation', topic: 'z' }]);
+  assert.strictEqual(g.get().call.minutesLeft, null);
+});
+
+test('PB-253-D owner and date card: an ordinary orange card, one per uid', () => {
+  const { f, get } = make();
+  const card = { kind: 'tip', level: 'orange', trigger: 'timer_checkpoint', uid: 'timecoach-owner-date', src: '11:30:00', t: '11:30:00', at: '11:30:00',
+    gist: '\u23F1 No owner or date yet: 2', items: ['Pilot date (no owner, no date)', 'Invoice owner (no date)'], phrase: 'While we have time: who takes "Pilot date" and by when?', note: 'call time', engine: 'app' };
+  f.addItems([card]); f.addItems([Object.assign({}, card)]);
+  assert.strictEqual(get().cards.length, 1);
+  assert.strictEqual(get().cards[0].items.length, 2);
+  assert.ok(/No owner or date yet: 2/.test(get().cards[0].question));
+  assert.ok(!/\u23F1/.test(get().cards[0].question));
+});
+
+test('PB-253-D the opened agenda: "k of n" and the points with a covered mark, no click on a point, text escaped', () => {
+  const src = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
+  const at = src.indexOf('function agendaRowHtml');
+  const body = src.slice(at, src.indexOf('\n  }\n', at) + 4);
+  const esc = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const row = new Function('esc', body + '\nreturn agendaRowHtml;')(esc);
+  const en = { agState: { todo: 'not raised', now: 'now' }, agPoints: (k, n) => `${k} of ${n}`, agPointState: (c) => c ? 'covered' : 'not covered yet' };
+  const a = { id: 'g1', title: 'Open items', full: 'Open items', state: 'now', k: 1, n: 2,
+    points: [{ id: 'g1.1', text: 'Pilot <b>date</b>', covered: true }, { id: 'g1.2', text: 'Accounts', covered: false }] };
+  const html = row(a, en);
+  assert.ok(html.includes('<span class="kn">1 of 2</span>'));
+  assert.ok(html.includes('class="pt covered"') && html.includes('class="pt open"'));
+  assert.ok(html.includes('Pilot &lt;b&gt;date&lt;/b&gt;') && !html.includes('<b>'));
+  assert.strictEqual((html.match(/data-act=/g) || []).length, 1);          // the item only
+  assert.ok(html.includes('covered&quot;') === false && html.includes('Accounts, not covered yet'));
+  const plain = row({ id: 'g2', title: 'Pricing', state: 'todo', k: 0, n: 0, points: [] }, en);
+  assert.ok(!plain.includes('kn') && !plain.includes('pts'));
 });
 
 console.log(`feed tests: ${passed} passed, ${failures} failed`);

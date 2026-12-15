@@ -80,6 +80,20 @@ func qualityJudgePB92() {
            && Array(args.suffix(4)) == ["--minutes", "42", "--brief", "chosen"], "PB-92: the judge gets the call, its end and its facts")
     if let i = args.firstIndex(of: "--app-why") { expect(args[i + 1] == "economy", "PB-92: the app's reason goes to the judge") }
     else { expect(false, "PB-92: --app-why is passed") }
+    // PB-257: the owner's Mac passes --owner (before the call facts); other Macs do not
+    let own = QualityJudge.args(job, appWhy: "", meLabel: "Me", stateDir: "/s", owner: true)
+    expect(own.contains("--owner") && !args.contains("--owner") && Array(own.suffix(4)) == ["--minutes", "42", "--brief", "chosen"],
+           "PB-257: --owner only on the owner's Mac, the facts stay last")
+    // PB-257: the night pass reads the queue at 01:05 local time, the next one after now
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "Europe/Kyiv")!
+    let at = { (s: String) in ISO8601DateFormatter().date(from: s)! }
+    expect(QualityJudge.nextNight(after: at("2026-12-08T15:00:00+02:00"), calendar: cal) == at("2026-12-09T01:05:00+02:00"),
+           "PB-257: an afternoon call waits for 01:05 the next night")
+    expect(QualityJudge.nextNight(after: at("2026-12-09T00:30:00+02:00"), calendar: cal) == at("2026-12-09T01:05:00+02:00"),
+           "PB-257: after midnight it is the same night")
+    expect(QualityJudge.nextNight(after: at("2026-12-09T01:05:00+02:00"), calendar: cal) == at("2026-12-10T01:05:00+02:00"),
+           "PB-257: at 01:05 the next pass is the next night")
     // The i18n texts exist in both languages (the Settings row)
     for lang in ["en", "uk"] {
         let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

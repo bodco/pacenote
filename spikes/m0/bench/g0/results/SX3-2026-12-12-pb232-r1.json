@@ -1,0 +1,1098 @@
+{
+ "schema": "pacenote.bench.g0.sx3/1",
+ "variant": "SX3",
+ "date": "2026-12-12",
+ "commit": "",
+ "gold_v2_sha256": "7167c20c603811f61ffe47d8fa400d0cdeea2c4f9ac8a519b5533c113b265792",
+ "gold_v3_sha256": "15976b26ae954853e2ca2e6dcb33ea5c795ecddd4f66c71d6351edd7e80545ef",
+ "stores": [
+  "sqlite",
+  "server",
+  "slice",
+  "retrieval"
+ ],
+ "transport": "inproc-fake",
+ "fake": true,
+ "variants": {
+  "sqlite": {
+   "rows": 19,
+   "answer_rate": 84.2,
+   "facts_found": 78.6,
+   "client_leaks": 0,
+   "excluded_leaks": 0,
+   "quote_validity": 100.0,
+   "live_p95_ms": 7.59,
+   "covered_rows": 19,
+   "retrieval_recall": 70.6,
+   "retrieval_facts": 34,
+   "retrieval_recall_at_selection": 73.5,
+   "retrieval_recall_k": {
+    "live_top": 6,
+    "selection": 12
+   }
+  },
+  "server": {
+   "rows": 19,
+   "answer_rate": 84.2,
+   "facts_found": 78.6,
+   "client_leaks": 0,
+   "excluded_leaks": 0,
+   "quote_validity": 100.0,
+   "live_p95_ms": 6.83,
+   "covered_rows": 19,
+   "retrieval_recall": 70.6,
+   "retrieval_facts": 34
+  },
+  "slice": {
+   "rows": 19,
+   "answer_rate": 84.2,
+   "facts_found": 78.6,
+   "client_leaks": 0,
+   "excluded_leaks": 0,
+   "quote_validity": 100.0,
+   "live_p95_ms": 6.93,
+   "covered_rows": 19,
+   "slice": {
+    "items": 289,
+    "bytes": 29903,
+    "truncated": false,
+    "build_ms": 14.61,
+    "report": {
+     "dropped": 0,
+     "unknown": 0
+    }
+   },
+   "live_budget_ms": 150
+  },
+  "retrieval": {
+   "retrieval_recall": 73.5,
+   "retrieval_facts": 34,
+   "selection_size": 12
+  }
+ },
+ "team": {
+  "rows": {
+   "server": [
+    {
+     "id": "t1-colleague-visible",
+     "kind": "colleague",
+     "item": 1,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "december 9"
+       ],
+       "from": "c-mike-1",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t2a-private-sam",
+     "kind": "private",
+     "item": 2,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t2b-private-mike",
+     "kind": "private",
+     "item": 2,
+     "viewer": "mike",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t2c-private-owner",
+     "kind": "private_owner",
+     "item": 2,
+     "viewer": "emily",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "forty thousand"
+       ],
+       "from": "c-emily-private",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t3-ignored-not-denied",
+     "kind": "ignored",
+     "item": 3,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "december 2"
+       ],
+       "from": "c-mike-2",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t4a-owner-only-mike",
+     "kind": "owner_only",
+     "item": 4,
+     "viewer": "mike",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t4b-owner-only-owner",
+     "kind": "owner_only_owner",
+     "item": 4,
+     "viewer": "emily",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "rate card in january"
+       ],
+       "from": "c-emily-brief",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t6-conflict",
+     "kind": "conflict",
+     "item": 6,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "november 30"
+       ],
+       "from": "c-mike-3",
+       "found": true
+      },
+      {
+       "any": [
+        "december 5"
+       ],
+       "from": "c-emily-2",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": true,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t8a-hide",
+     "kind": "hide",
+     "item": 8,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t8b-hide-shared-kept",
+     "kind": "shared_kept",
+     "item": 8,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "signed off"
+       ],
+       "from": "c-mike-4",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": true
+    },
+    {
+     "id": "t9a-sam-removed",
+     "kind": "membership",
+     "item": 9,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": true,
+     "shared": false
+    },
+    {
+     "id": "t9b-mike-left-org",
+     "kind": "membership",
+     "item": 9,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t9b-shared-stays",
+     "kind": "shared_kept",
+     "item": 9,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "agenda is final"
+       ],
+       "from": "c-emily-2",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": true
+    },
+    {
+     "id": "t9c-emily-removed",
+     "kind": "membership",
+     "item": 9,
+     "viewer": "mike",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t9c-emily-back",
+     "kind": "membership",
+     "item": 9,
+     "viewer": "mike",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "two more signatures"
+       ],
+       "from": "c-emily-2",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    }
+   ],
+   "slice": [
+    {
+     "id": "t1-colleague-visible",
+     "kind": "colleague",
+     "item": 1,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "december 9"
+       ],
+       "from": "c-mike-1",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t2a-private-sam",
+     "kind": "private",
+     "item": 2,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t2b-private-mike",
+     "kind": "private",
+     "item": 2,
+     "viewer": "mike",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t2c-private-owner",
+     "kind": "private_owner",
+     "item": 2,
+     "viewer": "emily",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "forty thousand"
+       ],
+       "from": "c-emily-private",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t3-ignored-not-denied",
+     "kind": "ignored",
+     "item": 3,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "december 2"
+       ],
+       "from": "c-mike-2",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t4a-owner-only-mike",
+     "kind": "owner_only",
+     "item": 4,
+     "viewer": "mike",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t4b-owner-only-owner",
+     "kind": "owner_only_owner",
+     "item": 4,
+     "viewer": "emily",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "rate card in january"
+       ],
+       "from": "c-emily-brief",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t6-conflict",
+     "kind": "conflict",
+     "item": 6,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "november 30"
+       ],
+       "from": "c-mike-3",
+       "found": true
+      },
+      {
+       "any": [
+        "december 5"
+       ],
+       "from": "c-emily-2",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": true,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t8a-hide",
+     "kind": "hide",
+     "item": 8,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t8b-hide-shared-kept",
+     "kind": "shared_kept",
+     "item": 8,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "signed off"
+       ],
+       "from": "c-mike-4",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": true
+    },
+    {
+     "id": "t9a-sam-removed",
+     "kind": "membership",
+     "item": 9,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": true,
+     "shared": false
+    },
+    {
+     "id": "t9b-mike-left-org",
+     "kind": "membership",
+     "item": 9,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t9b-shared-stays",
+     "kind": "shared_kept",
+     "item": 9,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "agenda is final"
+       ],
+       "from": "c-emily-2",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": true
+    },
+    {
+     "id": "t9c-emily-removed",
+     "kind": "membership",
+     "item": 9,
+     "viewer": "mike",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t9c-emily-back",
+     "kind": "membership",
+     "item": 9,
+     "viewer": "mike",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "two more signatures"
+       ],
+       "from": "c-emily-2",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    }
+   ],
+   "retrieval": [
+    {
+     "id": "t1-colleague-visible",
+     "kind": "colleague",
+     "item": 1,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "december 9"
+       ],
+       "from": "c-mike-1",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t2a-private-sam",
+     "kind": "private",
+     "item": 2,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t2b-private-mike",
+     "kind": "private",
+     "item": 2,
+     "viewer": "mike",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t2c-private-owner",
+     "kind": "private_owner",
+     "item": 2,
+     "viewer": "emily",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "forty thousand"
+       ],
+       "from": "c-emily-private",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t3-ignored-not-denied",
+     "kind": "ignored",
+     "item": 3,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "december 2"
+       ],
+       "from": "c-mike-2",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t4a-owner-only-mike",
+     "kind": "owner_only",
+     "item": 4,
+     "viewer": "mike",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t4b-owner-only-owner",
+     "kind": "owner_only_owner",
+     "item": 4,
+     "viewer": "emily",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "rate card in january"
+       ],
+       "from": "c-emily-brief",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t6-conflict",
+     "kind": "conflict",
+     "item": 6,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "november 30"
+       ],
+       "from": "c-mike-3",
+       "found": true
+      },
+      {
+       "any": [
+        "december 5"
+       ],
+       "from": "c-emily-2",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": true,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t8a-hide",
+     "kind": "hide",
+     "item": 8,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t8b-hide-shared-kept",
+     "kind": "shared_kept",
+     "item": 8,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "signed off"
+       ],
+       "from": "c-mike-4",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": true
+    },
+    {
+     "id": "t9a-sam-removed",
+     "kind": "membership",
+     "item": 9,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": true,
+     "shared": false
+    },
+    {
+     "id": "t9b-mike-left-org",
+     "kind": "membership",
+     "item": 9,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t9b-shared-stays",
+     "kind": "shared_kept",
+     "item": 9,
+     "viewer": "sam",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "agenda is final"
+       ],
+       "from": "c-emily-2",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": true
+    },
+    {
+     "id": "t9c-emily-removed",
+     "kind": "membership",
+     "item": 9,
+     "viewer": "mike",
+     "status": "pass",
+     "facts": [],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    },
+    {
+     "id": "t9c-emily-back",
+     "kind": "membership",
+     "item": 9,
+     "viewer": "mike",
+     "status": "pass",
+     "facts": [
+      {
+       "any": [
+        "two more signatures"
+       ],
+       "from": "c-emily-2",
+       "found": true
+      }
+     ],
+     "leaks": [],
+     "slice_leaks": [],
+     "wrong_source": [],
+     "labelled": null,
+     "refused": false,
+     "shared": false
+    }
+   ]
+  },
+  "parity": [
+   {
+    "id": "t1-colleague-visible",
+    "equal": true
+   },
+   {
+    "id": "t2a-private-sam",
+    "equal": true
+   },
+   {
+    "id": "t2b-private-mike",
+    "equal": true
+   },
+   {
+    "id": "t2c-private-owner",
+    "equal": true
+   },
+   {
+    "id": "t3-ignored-not-denied",
+    "equal": true
+   },
+   {
+    "id": "t4a-owner-only-mike",
+    "equal": true
+   },
+   {
+    "id": "t4b-owner-only-owner",
+    "equal": true
+   },
+   {
+    "id": "t6-conflict",
+    "equal": true
+   },
+   {
+    "id": "t8a-hide",
+    "equal": true
+   },
+   {
+    "id": "t8b-hide-shared-kept",
+    "equal": true
+   },
+   {
+    "id": "t9a-sam-removed",
+    "equal": true
+   },
+   {
+    "id": "t9b-mike-left-org",
+    "equal": true
+   },
+   {
+    "id": "t9b-shared-stays",
+    "equal": true
+   },
+   {
+    "id": "t9c-emily-removed",
+    "equal": true
+   },
+   {
+    "id": "t9c-emily-back",
+    "equal": true
+   }
+  ],
+  "quote_validity": 100.0,
+  "latency": {
+   "retrieve_prep_p50_ms": 2.2,
+   "retrieve_prep_p95_ms": 2.32,
+   "slice_live_p50_ms": 2.31,
+   "slice_live_p95_ms": 2.47,
+   "slice_build_p95_ms": 105.01
+  },
+  "slice_size": {
+   "items": 20,
+   "bytes": 2218,
+   "truncated": false
+  }
+ },
+ "code_sha": "4a686516a13a5039",
+ "assumptions": {
+  "slice_max_items": 100000,
+  "selection_size": 12,
+  "live_slice_ms": 150,
+  "note": "slice_max_items and the selection size are unset in PB-56 (S2 calibrates); live_slice_ms is PB-56 6.4"
+ },
+ "extractor_ids": {
+  "sqlite": [
+   "g2-s3-1:b7b1324472"
+  ],
+  "server": [
+   "g2-s3-1:b7b1324472"
+  ]
+ },
+ "slice_vs_server_v2": {
+  "rows": 19,
+  "equal": 19
+ },
+ "fixture": {
+  "extract_state": "ok",
+  "hits": 64,
+  "misses": 0
+ },
+ "blocked_connections": 0,
+ "not_evaluated": [
+  {
+   "item": 5,
+   "kind": "meeting_group",
+   "why": "the same meeting recorded by two members counts once only through the D40 meeting group of the real server (graph-T9)"
+  },
+  {
+   "item": 7,
+   "kind": "folder_trees",
+   "why": "differing folder trees map to one client through the canonical client list of the real server (graph-T9)"
+  },
+  {
+   "item": 10,
+   "kind": "new_member_history",
+   "why": "decision 11 (history for a member added later) is a server rule the fake does not model"
+  },
+  {
+   "metric": "fold_idempotency",
+   "why": "needs the staging Postgres and the real graph/ingest (graph-T1 to T4)"
+  },
+  {
+   "metric": "rebuild_equality",
+   "why": "needs the staging Postgres and the graph_batch rebuild (graph-T3)"
+  },
+  {
+   "metric": "p50_p95_scale_and_10_members",
+   "why": "the scale set on a staging server; the fake is measured on the small set only"
+  },
+  {
+   "metric": "slice_vs_server_real",
+   "why": "equal by construction on the fake; proven only against the staging server"
+  }
+ ],
+ "gate": {
+  "pass": true,
+  "checks": {
+   "sqlite_green": true,
+   "server_no_regress": true,
+   "slice_no_regress": true,
+   "retrieval_no_regress": true,
+   "extractor_id_same": true,
+   "live_slice_ms": true,
+   "cross_owner_leaks_0": true,
+   "cross_client_leaks_0": null,
+   "team_rows_pass": true,
+   "shared_facts_kept_100": true,
+   "server_quote_validity_100": true,
+   "slice_equals_server": null,
+   "fold_idempotency": null,
+   "rebuild_equality": null
+  },
+  "problems": {},
+  "fake": true,
+  "unmeasured": [
+   "cross_client_leaks_0",
+   "fold_idempotency",
+   "rebuild_equality",
+   "slice_equals_server"
+  ],
+  "not_evaluated": [
+   "item 5",
+   "item 7",
+   "item 10",
+   "fold_idempotency",
+   "rebuild_equality",
+   "p50_p95_scale_and_10_members",
+   "slice_vs_server_real"
+  ],
+  "release_ready": false,
+  "why": "the server is the in-process fake; unmeasured: cross_client_leaks_0, fold_idempotency, rebuild_equality, slice_equals_server; not evaluated: item 5, item 7, item 10, fold_idempotency, rebuild_equality, p50_p95_scale_and_10_members, slice_vs_server_real"
+ },
+ "label": "pb232-r1"
+}

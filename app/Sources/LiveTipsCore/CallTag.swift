@@ -9,7 +9,12 @@ public enum CallTag {
     public static func of(_ file: String) -> String {
         var name = (file as NSString).lastPathComponent
         for s in [".named.md", ".md"] where name.hasSuffix(s) { name = String(name.dropLast(s.count)); break }
-        return SHA256.hash(data: Data(name.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
+        return of(stem: name)
+    }
+
+    /// PB-170: the tag from a stem (the file name without `.md`), as the call's sidecar names carry it.
+    public static func of(stem: String) -> String {
+        SHA256.hash(data: Data(stem.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
     }
 
     /// The tag of the call a tool run is for: the value after `--md` (notes, Notion page, follow-up) or `--call-file`

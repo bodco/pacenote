@@ -21,6 +21,8 @@ final class SetupModel: ObservableObject {
     /// The command line tools of the accounts (Claude Code, Codex): not components, installed when an account is connected.
     @Published var tools: [Step] = SetupPlan.accountTools.map { Step(id: $0, optional: true) }
     @Published var log: [String] = []
+    /// PB-187: set when the last install did not end and the missing parts are continued (shown under the parts list).
+    @Published var resumeNote: String?
     /// 0.26.3: a move of the app folder waits for the install and runs when it ends.
     @Published var busy = false { didSet { if oldValue && !busy && pinDepth == 0 { AppFolderMover.runPending() } } }
     /// 0.26.3: the app folder of the running installs and checks: every step goes to the same folder even when the
@@ -46,7 +48,13 @@ final class SetupModel: ObservableObject {
     @Published var stepBytes: (done: Int64, total: Int64)?
     @Published var runSteps: [String] = []
     @Published var runDone: Set<String> = []
-    @Published var runStarted: Date?
+    @Published var runStarted: Date? { didSet { etaHold = EtaHold() } }
+    /// PB-207: the time left only goes down (fed by progress events, read by every loader on screen).
+    private var etaHold = EtaHold()
+    private func feedEta() {
+        guard let s = runStarted else { return }
+        etaHold.feed(raw: SetupPlan.eta(fraction: overall, elapsed: Date().timeIntervalSince(s)))
+    }
 
     var config: AppConfig { AppConfig.load(from: AppPaths.config) }
     var appRoot: String { pinnedRoot ?? config.effectiveAppRoot(appSupport: AppPaths.support.path) }
@@ -59,7 +67,7 @@ final class SetupModel: ObservableObject {
     var overall: Double {
         SetupPlan.overall(steps: runSteps, done: runDone, running: running, fraction: stepFraction)
     }
-    var etaSeconds: TimeInterval? { runStarted.flatMap { SetupPlan.eta(fraction: overall, elapsed: Date().timeIntervalSince($0)) } }
+    var etaSeconds: TimeInterval? { runStarted == nil ? nil : etaHold.value }
 
     func step(_ id: String) -> Step? { steps.first { $0.id == id } ?? tools.first { $0.id == id } }
     func update(_ id: String, _ f: (inout Step) -> Void) {
@@ -90,6 +98,9 @@ final class SetupModel: ObservableObject {
         // Foundation launches Process in its own group. Check before signaling descendants.
         kill(getpgid(pid) == pid ? -pid : pid, SIGKILL)
     }
+
+    /// PB-187: the install marker (install.pending) is read, written and removed only here, in order, off the main thread.
+    nonisolated static let markerIO = DispatchQueue(label: "pm.bodco.pacenote.setup.marker", qos: .utility)
 
     static var whisperHub: URL {
         let env = ProcessInfo.processInfo.environment
@@ -171,13 +182,61 @@ final class SetupModel: ObservableObject {
         defer { unpinRoot() }
         for id in steps.map(\.id) + tools.map(\.id) {
             update(id) { $0.state = .checking }
-            var out = ""
-            _ = await run("check", id) { out = $0 }
-            setState(id, from: out)
+            setState(id, from: await checkStep(id))
         }
         if allRequiredOK { applyEngineSettings() }
         Self.checkEngineVersion()
-        AppLog.app("components checked: " + steps.map { "\($0.id)=\($0.state == .ok ? "ok" : "missing")" }.joined(separator: " "))
+        noteInterruptedInstall()
+        AppLog.app("components checked (app folder \(appRoot)): " + steps.map { "\($0.id)=\($0.state == .ok ? "ok" : "missing")" }.joined(separator: " "))
+    }
+
+    /// PB-187: one `setup.sh check`; the verdict line is returned, and setup.log gets one line saying why the part is OK
+    /// or missing (the path or the versions that were looked at). Secrets are never part of it (paths and versions only).
+    private func checkStep(_ id: String) async -> String {
+        var reading = CheckReading()
+        _ = await run("check", id) { reading.feed($0) }
+        AppLog.setup(reading.logLine(step: id))
+        return reading.verdict
+    }
+
+    /// PB-187: a run that did not end (the app quit during a download) leaves install.pending in the app folder. The
+    /// next launch says so in the window: what is still missing is installed, what is in place is not downloaded again.
+    /// Scratch folders of the killed run are cleared (only when nothing installs now).
+    private func noteInterruptedInstall() {
+        guard !busy, processes.isEmpty, pinDepth <= 1 else { return }
+        let root = appRoot, hub = Self.whisperHub
+        let missing = steps.filter { $0.state != .ok }.map(\.id)
+        Self.markerIO.async { [weak self] in      // file access stays off the main thread (PB-164), in order with the run's marker
+            let marker = URL(fileURLWithPath: root).appendingPathComponent(InstallResume.markerName)
+            let text = try? String(contentsOf: marker, encoding: .utf8)
+            if text != nil { try? FileManager.default.removeItem(at: marker) }
+            // scratch of a killed run, only when this launch found its marker (another Pacenote copy's live stage is never touched)
+            for dir in text == nil ? [] : [URL(fileURLWithPath: root), hub] {
+                for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where InstallResume.isScratch(name) {
+                    let url = dir.appendingPathComponent(name)
+                    let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                    if modified.map({ Date().timeIntervalSince($0) > 120 }) ?? false { try? FileManager.default.removeItem(at: url) }
+                }
+            }
+            let remaining = InstallResume.remaining(marker: text, missing: missing)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, !self.busy else { return }
+                    if !remaining.isEmpty {
+                        // PB-207: plain names (the group of each part), once each
+                        var names: [String] = []
+                        for r in remaining {
+                            let n = RequiredGroup.all.first { $0.steps.contains(r) }?.title ?? self.step(r)?.title ?? r
+                            if !names.contains(n) { names.append(n) }
+                        }
+                        let note = L("setup.interrupted", ["steps": names.joined(separator: ", ")])
+                        self.resumeNote = note
+                        self.log.append(note)
+                        AppLog.setup("interrupted install found, continues with: " + remaining.joined(separator: ","))
+                    } else if text != nil { self.resumeNote = nil }
+                }
+            }
+        }
     }
 
     /// One install step with its output in the window, in logs/setup.log, and the loader's numbers. Returns ok.
@@ -195,14 +254,14 @@ final class SetupModel: ObservableObject {
             if let p = SetupPlan.parse(l) {
                 self.stepFraction = p.fraction
                 if let b = p.bytes, let t = p.total { self.stepBytes = (b, t) }
-                return                                  // progress lines stay out of the log
+                self.feedEta()
+                return                                 // progress lines stay out of the log
             }
             self.log.append(l); lines.append(l)
             if self.log.count > 400 { self.log.removeFirst(100) }
             AppLog.setup("  " + l)
         }
-        var out = ""
-        _ = await run("check", id) { out = $0 }
+        let out = await checkStep(id)
         setState(id, from: out)
         let ok = out.hasPrefix("OK")
         if stopping {
@@ -219,6 +278,7 @@ final class SetupModel: ObservableObject {
         if !ok { props["code"] = code }
         AnalyticsTracker.shared.track("install_component", props)
         runDone.insert(id); running = nil; stepFraction = 0; stepBytes = nil
+        feedEta()
         return ok
     }
 
@@ -249,12 +309,25 @@ final class SetupModel: ObservableObject {
         let todo = steps.filter { $0.state != .ok }.map(\.id)
         guard !todo.isEmpty, await confirmDownload(todo) else { return }
         cancelled = false
+        resumeNote = nil
         runSteps = todo; runDone = []; runStarted = Date()
         AppLog.header("setup.log", "install \(todo.joined(separator: ","))", extra: AppLog.runtimeExtra)
+        // PB-187: written now, removed when the run ends; a file found at the next launch means it was cut short.
+        // Off the main thread (PB-164) on one serial queue, so the launch read, this write and the remove keep their order.
+        let markerRoot = appRoot, markerText = InstallResume.marker(for: todo)
+        Self.markerIO.async {
+            let marker = URL(fileURLWithPath: markerRoot).appendingPathComponent(InstallResume.markerName)
+            try? markerText.write(to: marker, atomically: true, encoding: .utf8)
+        }
+        defer {
+            Self.markerIO.async {
+                try? FileManager.default.removeItem(at: URL(fileURLWithPath: markerRoot).appendingPathComponent(InstallResume.markerName))
+            }
+        }
         var failed = Set<String>()
         for id in todo {
             if let b = SetupPlan.blockedBy(id, failed: failed) {
-                let need = step(b)?.title ?? b
+                let need = RequiredGroup.all.first { $0.steps.contains(b) }?.title ?? step(b)?.title ?? b
                 update(id) { $0.state = .failed; $0.detail = L("setup.blocked", ["step": need]) }
                 failed.insert(id); runDone.insert(id)
                 log.append(L("setup.blocked", ["step": need]) + ": " + (step(id)?.title ?? id))
@@ -292,9 +365,7 @@ final class SetupModel: ObservableObject {
         cancelled = false
         var logged = false
         let r = await ComponentRefresh.run(canRun: canRun, installing: installing, check: { id in
-            var out = ""
-            _ = await self.run("check", id) { out = $0 }
-            return out
+            return await self.checkStep(id)
         }, install: { id in
             if !logged { AppLog.header("setup.log", "update after app update", extra: AppLog.runtimeExtra); logged = true }
             self.runSteps = [id]; self.runDone = []; self.runStarted = Date()
@@ -309,9 +380,7 @@ final class SetupModel: ObservableObject {
         if logged {
             let failed: String? = { if case .failed(let id, _) = r { return id }; return nil }()
             for id in steps.map(\.id) where id != failed {
-                var out = ""
-                _ = await run("check", id) { out = $0 }
-                setState(id, from: out)
+                setState(id, from: await checkStep(id))
             }
         }
         return r
@@ -486,6 +555,7 @@ struct SetupView: View {
                 HStack(spacing: 10) {
                     Button(L("about.components.check")) { Task { await model.checkAll() } }.buttonStyle(.pnTertiary).foregroundStyle(PN.C.text3)
                         .disabled(model.busy)
+                    if !model.failureShown { CopyDiagnosticsButton() }     // PB-243: a failed part shows its own, next to Retry
                     Spacer()
                     let symbol: String? = model.allRequiredOK ? "checkmark" : (model.busy ? nil : "arrow.down")
                     Button { Task { await model.installMissing() } } label: {
@@ -530,6 +600,9 @@ struct SetupLoader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if !model.busy, !model.allRequiredOK, let note = model.resumeNote {
+                Text(note).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+            }
             if model.busy, model.running != nil {
                 ProgressView(value: model.overall).tint(PN.C.brand)
                     .accessibilityLabel(L("setup.loader.a11y", ["pct": "\(Int(model.overall * 100))"]))
@@ -542,7 +615,10 @@ struct SetupLoader: View {
                 }
             } else if model.cancelled && !model.busy && showButton && !model.allRequiredOK {
                 Text(L("download.cancelled")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+                HStack(alignment: .top, spacing: 8) {     // PB-243: a part that also failed keeps Copy diagnostics (failureShown)
+                    Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+                    if !failed.isEmpty { CopyDiagnosticsButton() }
+                }
             } else if !model.busy && !failed.isEmpty {
                 // PB-9 (R6): in the service windows what failed sits on their error block, Retry with it;
                 // Settings, the call banner and the AI account connection keep the plain rows until their own step
@@ -556,20 +632,28 @@ struct SetupLoader: View {
     }
 
     @ViewBuilder var failedRows: some View {
-        ForEach(failed) { s in
+        ForEach(failed.filter { f in    // PB-207: one row per plain-named group (the first failed step is the cause)
+            guard let g = RequiredGroup.all.first(where: { $0.steps.contains(f.id) }) else { return true }
+            return failed.first { g.steps.contains($0.id) }?.id == f.id
+        }) { s in
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(PN.C.danger).accessibilityHidden(true)
-                Text(s.title + (s.detail.isEmpty ? "" : ": " + s.detail)).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                Text((RequiredGroup.all.first { $0.steps.contains(s.id) }?.title ?? s.title) + (s.detail.isEmpty ? "" : ": " + s.detail)).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                     .lineLimit(compact ? 1 : 3).fixedSize(horizontal: false, vertical: !compact)
             }
         }
-        Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+        HStack(alignment: .top, spacing: 8) {     // PB-243: Copy diagnostics next to Retry
+            Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+            CopyDiagnosticsButton()
+        }
     }
 
     var nowLine: String {
         guard let id = model.running, let s = model.step(id) else { return L("setup.installing") }
         let n = model.runSteps.firstIndex(of: id).map { $0 + 1 } ?? 1
-        return L("setup.loader.now", ["step": s.title, "n": "\(n)", "total": "\(model.runSteps.count)"])
+        // PB-207: the loader names the part in plain words (the group it belongs to); the Setup window keeps the technical title
+        let name = RequiredGroup.all.first { $0.steps.contains(id) }?.title ?? s.title
+        return L("setup.loader.now", ["step": name, "n": "\(n)", "total": "\(model.runSteps.count)"])
     }
 
     var rightLine: String {
@@ -597,6 +681,8 @@ struct PythonInstallHint: View {
 }
 
 extension SetupModel {
+    /// PB-243: SetupLoader is drawing failed parts with their own Copy diagnostics, so the screen adds no second one.
+    var failureShown: Bool { !busy && steps.contains { $0.state == .failed } }
     var pythonMissing: Bool { steps.first { $0.id == "python" }.map { $0.state == .missing || $0.state == .failed } ?? false }
 }
 

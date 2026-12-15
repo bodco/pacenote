@@ -60,6 +60,14 @@ public struct Project: Codable, Equatable {
     /// (EvidenceUID.mint). A rename or a folder change in the app keeps it. nil until minted, and then not written at all,
     /// so projects.json does not change while the flag is off. Stored as `evidence_uid`.
     public var evidenceUid: String? = nil
+    /// PB-122 SX3 (1A.2): where the project is kept, as stored. nil = M1 (This Mac only) and not written at all, so
+    /// projects.json does not change for a project that stays in M1 (as `evidenceUid`). Stored as `storage_mode`.
+    public fileprivate(set) var storageModeValue: StorageMode? = nil
+    /// The mode of the project; a missing or unknown stored value is M1.
+    public var storageMode: StorageMode {
+        get { storageModeValue ?? .local }
+        set { storageModeValue = newValue == .local ? nil : newValue }
+    }
     public var linkedToOrgProject: Bool { !orgProjectID.isEmpty && !orgProjectOrg.isEmpty }
     /// Where the project's new calls go: its organization project's organization, else the one it was moved to, else
     /// "" (where new calls go, Settings > Account).
@@ -72,6 +80,7 @@ public struct Project: Codable, Equatable {
              apiAllowed, serverSync, index, notionValue, salesEnabled, salesMethod, crmCompanyId, crmCompanyName,
              orgProjectID, orgProjectOrg, orgProjectName, privateByDefault, orgID, about, client, goal, glossary, links, sample
         case evidenceUid = "evidence_uid"
+        case storageModeValue = "storage_mode"
     }
 
     /// 0.8.7: every field but the name is optional in the file, so new fields never drop a saved project.
@@ -108,6 +117,9 @@ public struct Project: Codable, Equatable {
         links = (try? c.decode([String].self, forKey: .links)) ?? []
         sample = (try? c.decode(Bool.self, forKey: .sample)) ?? false
         evidenceUid = (try? c.decode(String.self, forKey: .evidenceUid)).flatMap { $0.isEmpty ? nil : $0 }
+        // an unknown name, a wrong type or an explicit "local" all read as M1 (nil)
+        let mode = StorageMode.parse(try? c.decode(String.self, forKey: .storageModeValue))
+        storageModeValue = mode == .local ? nil : mode
     }
 }
 
@@ -147,6 +159,58 @@ public struct ProjectRegistry: Codable, Equatable {
         projects.sort { $0.name.lowercased() < $1.name.lowercased() }
     }
 
+    /// PB-196: views find their project by slug, never by a stored index. After a removal the list shrinks and the
+    /// indices shift before SwiftUI drops the old body: an index then traps or points at the neighbouring project.
+    public func project(slug: String) -> Project? {
+        projects.first { $0.slug == slug }
+    }
+
+    /// PB-196: change one project by slug; false (and nothing changes) when it is no longer in the list.
+    @discardableResult
+    public mutating func update(slug: String, _ change: (inout Project) -> Void) -> Bool {
+        guard let i = projects.firstIndex(where: { $0.slug == slug }) else { return false }
+        change(&projects[i])
+        return true
+    }
+
+    /// PB-196: remove a project and remember its folder as excluded, whether or not the folder still exists
+    /// (the PM may already have deleted it in Finder). Returns false when the slug is unknown.
+    @discardableResult
+    public mutating func exclude(slug: String) -> Bool {
+        guard let p = projects.first(where: { $0.slug == slug }) else { return false }
+        if !p.root.isEmpty, !excluded.contains(p.root) { excluded.append(p.root) }
+        projects.removeAll { $0.slug == slug }
+        return true
+    }
+
+    /// PB-196: a project whose folder is gone (removed in Finder while the app runs) is shown as missing, not crashed on.
+    public static func folderMissing(_ p: Project, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Bool {
+        !p.root.isEmpty && !exists(norm(p.root))
+    }
+
+    /// PB-195: the project folders Search calls also reads when the target is a workspace. Workspace.root is its call
+    /// folder (WorkspaceScanner.callFolder): the workspace folder, its "* General" folder or the target of a live/ link,
+    /// so the projects may sit beside it. A member is a project of the workspace's list or one inside its folder;
+    /// archived projects are left out. A project target gets none, so a project search never reads another project.
+    public func searchAlso(target: String) -> [String] {
+        let t = Self.norm(target)
+        guard !t.isEmpty, !projects.contains(where: { Self.norm($0.root) == t }),
+              let ws = workspaces.first(where: { Self.norm($0.root) == t }) else { return [] }
+        var dirs = [t]
+        let parent = (t as NSString).deletingLastPathComponent
+        // the "<Workspace> General" folder: its parent is the workspace folder (never the work folder of every workspace)
+        if (t as NSString).lastPathComponent.lowercased().hasSuffix(" general"), (parent as NSString).lastPathComponent == ws.name {
+            dirs.append(parent)
+        }
+        var out: [String] = []
+        for p in projects where p.status != "archived" {
+            let r = Self.norm(p.root)
+            guard !r.isEmpty, r != t, !out.contains(r) else { continue }
+            if ws.projects.contains(p.slug) || dirs.contains(where: { (r + "/").hasPrefix($0 + "/") }) { out.append(r) }
+        }
+        return out
+    }
+
     public static func norm(_ path: String) -> String {
         var p = (path as NSString).expandingTildeInPath
         while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
@@ -162,6 +226,7 @@ public struct ProjectRegistry: Codable, Equatable {
             if !key.isEmpty, let i = out.firstIndex(where: { Self.norm($0.root) == key }) {
                 var keep = out[i].config.isEmpty && !p.config.isEmpty ? p : out[i]
                 if keep.evidenceUid == nil { keep.evidenceUid = out[i].evidenceUid ?? p.evidenceUid }   // PB-52 S5: one folder, one store
+                if keep.storageModeValue == nil { keep.storageModeValue = out[i].storageModeValue ?? p.storageModeValue }   // PB-122: the folder keeps its mode
                 if out[i].status != "archived" || p.status != "archived" { keep.status = "active" }
                 keep.root = key
                 out[i] = keep
@@ -332,6 +397,7 @@ public struct ProjectRegistry: Codable, Equatable {
                 p.notionValue = old.notionValue; p.salesEnabled = old.salesEnabled; p.salesMethod = old.salesMethod
                 p.crmCompanyId = old.crmCompanyId; p.crmCompanyName = old.crmCompanyName
                 if p.evidenceUid == nil { p.evidenceUid = old.evidenceUid }      // PB-52 S5: matched by slug, same store
+                p.storageModeValue = old.storageModeValue                        // PB-122: a re-import never resets the mode (set in the app)
                 if !old.workspace.isEmpty { p.workspace = old.workspace }
                 if p.root.isEmpty { p.root = old.root }
                 projects[i] = p

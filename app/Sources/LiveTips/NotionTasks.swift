@@ -333,10 +333,10 @@ final class NotionTasks: ObservableObject {
     /// tasks, as the page's setOnYou payload.
     func callPayload(folder: String, target: String?, callFile: String) -> [String: Any] {
         let key = CommitmentRegister.callKey(callFile)
-        let reg = Register.shared
-        let items = reg.items(in: folder).filter { $0.status == "open" && CommitmentRegister.callKey($0.call) != key }
+        // PB-183: the register's order (keys made with the load); this runs on the tips window's timer every 10 s
+        let items = Register.shared.open(mine: nil, folder: folder).filter { CommitmentRegister.callKey($0.call) != key }
         let notionIds = Set(tasks.map { $0.id })
-        let open: [[String: Any]] = CommitmentRegister.sorted(items).prefix(20).compactMap { c in
+        let open: [[String: Any]] = items.prefix(20).compactMap { c in
             if !c.notionPage.isEmpty && notionIds.contains(c.notionPage) { return nil }    // shown once, as the Notion task
             return ["id": c.id, "text": c.text, "due": Register.dueText(c.due), "done": false, "mine": c.mine, "owner": c.owner,
                     "badge": "CALL", "note": c.notionNote]

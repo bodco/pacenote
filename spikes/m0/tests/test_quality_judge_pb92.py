@@ -381,7 +381,7 @@ def _stopping(sig, after):
     class P(FakeProvider):
         def complete(self, **kw):
             if len(self.calls) == after:
-                os.kill(os.getpid(), sig)
+                signal.raise_signal(sig)      # in-process on every OS (os.kill on Windows terminates pytest)
             return super().complete(**kw)
     return P(_answer)
 
@@ -599,7 +599,7 @@ def test_signals_are_ignored_after_the_run_until_main_ends(tmp_path):
     j = qj.run(_parse(_args(md, tmp_path)), FakeProvider(_answer), now=NOW, restore=False)
     try:
         assert j["state"] == "done" and signal.getsignal(signal.SIGINT) is signal.SIG_IGN    # a late SIGINT is harmless
-        os.kill(os.getpid(), signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)     # in-process on every OS (os.kill on Windows terminates pytest)
         assert _q(md)["judge"]["state"] == "done"
     finally:
         signal.signal(signal.SIGINT, before)
@@ -643,7 +643,8 @@ def test_leftovers_at_launch(tmp_path):
     assert '"failed"' in (tmp_path / "quality-slots.jsonl").read_text()                # it sent requests: slot kept
 
 
-def test_leftover_cli_prints_the_list(tmp_path, capsys):
+def test_leftover_cli_prints_the_list(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(qj, "_now", lambda: dt.datetime(2026, 11, 26, 15, 0, tzinfo=dt.timezone.utc))  # fixed clock
     live = tmp_path / "live"
     _qfile(live, "2026-11-26-1000-x.app", {"format_version": 1})
     (live / "2026-11-26-1000-x.app.md").write_text("x")

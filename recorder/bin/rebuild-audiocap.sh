@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 umask 077
 TMPD="$(mktemp -d)"; trap 'rm -rf "$TMPD"' EXIT
-xcrun swiftc -O -o bin/audiocap.new src/audiocap.swift \
+xcrun swiftc -O -target arm64-apple-macos14.4 -o bin/audiocap.new src/audiocap.swift \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$ROOT/src/Info.plist"
 codesign -s - -f --identifier com.pm-control-tower.live-transcriber.audiocap bin/audiocap.new
 for mode in builtin default; do

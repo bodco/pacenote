@@ -1,7 +1,8 @@
 """PB-91 (CQ2 of docs/specs/PB-90-cq1-call-quality.md, section 5): the local quality numbers of one call, from the
 call's own files, with no model and no network. They are the "before" numbers for the live tips work: how late the
 tips came (lag p50 and p90), how often a topic came back (repeats), what the PM did with the tips (adoption) and the
-questions to the PM (asks).
+questions to the PM (asks). PB-257: with --said (the app passes it) it also asks the built-in bge-m3 server on 127.0.0.1 which tips the PM
+said within 60 s (local.said, used_any); nothing leaves the Mac and a server that is down leaves said_status unavailable.
 
     python -m livetips_m0.quality --md <call>.app.md            # prints {"call": ..., "local": ...}
     python -m livetips_m0.quality --md <call>.app.md --write    # also merges them into <call>.app.quality.json
@@ -23,8 +24,8 @@ What each number covers (the notes that rules/quality.yaml > local leaves to thi
 - Adoption reads the inbox (ratings, the last per card) and .actions.jsonl (hide and pin, written by the tips window:
   a short hash of every card id, never the text).
 - asks are questions to the PM, from the situation rows (asks_open and asks_muted from the last one, as the call
-  page). typed is the PM's own typed questions (call_ended.asks): the inbox lines the engine takes as an ask or a
-  find, without the app's "refresh context", the old "off topic" and Shorter, which is counted as shorter
+  page; call_ended.asks is the same count, PB-177). typed is the PM's own typed questions (the ask_typed events):
+  the inbox lines the engine takes as an ask or a find, without the app's "refresh context", the old "off topic" and Shorter, which is counted as shorter
   (request_kind, checked against live.py).
 - With --write it merges format_version, rules_version, app_version, call and local into the quality file; the
   sections other steps own (eligibility, judge, sent) are kept as they are. It writes no eligibility, so main's
@@ -56,6 +57,8 @@ SHOWN_KINDS = {"tip", "answer", "agenda", "coach_money", "coach_question", "comm
 TIP_KINDS = ("tip", "fact", "answer")       # judge.shown_tip: the tips the engine offers by itself from a trigger line
 VERDICTS = ("used", "partly", "not_useful")
 DAY = 86400
+STORAGE_MODES = ("local", "server", "server_copy")     # rules/analytics.yaml > enums > storage_mode
+DEFAULT_STORAGE_MODE = "local"                          # M1 is the only mode the app has until the server modes ship
 
 
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)     # the C loader reads the catalog in ms, not half a second
@@ -72,9 +75,14 @@ def load_rules(root: Path = RULES) -> dict:
     cat = _y(root, "analytics.yaml")
     kinds = ((cat.get("values") or {}).get("tip_shown.kind")) or []
     version = (root / "VERSION").read_text(encoding="utf-8").strip() if (root / "VERSION").exists() else ""
+    said_cfg = dict(SAID_DEFAULTS, **(q.get("said") or {}))
     return {"lag_cap_s": int(q.get("lag_cap_s", 600)), "late_lag_s": int(q.get("late_lag_s", 20)),
             "topic_sim": float(_y(root, "diet.yaml").get("topic_similarity_min", 0.5)),
-            "shown_kinds": (set(kinds) - NOT_CARDS) or set(SHOWN_KINDS), "rules_version": version}
+            "shown_kinds": (set(kinds) - NOT_CARDS) or set(SHOWN_KINDS), "rules_version": version, "said": said_cfg}
+
+
+# PB-257: rules/quality.yaml > local.said, used when the file has no such block
+SAID_DEFAULTS = {"enabled": True, "window_s": 60, "min_similarity": 0.75, "timeout_s": 30, "port": 11435}
 
 
 def _secs(v) -> Optional[float]:
@@ -226,7 +234,7 @@ def request_kind(text: str) -> str:
     """What one inbox text line is, by the rules of live.handle_request (the engine) plus the window's Shorter:
     sos (HELP NOW), refresh (the app or the window reloads the context), off_topic (the old Not this topic button,
     nothing for the engine), shorter, typed (a question the PM typed: an ask or a find, what the window's ask action
-    writes and call_ended.asks counts), or "" for a line the engine drops. tests/test_quality_pb91.py checks it
+    writes and ask_typed counts), or "" for a line the engine drops. tests/test_quality_pb91.py checks it
     against live.handle_request."""
     low = str(text or "").strip().lower()
     if not low or (low.startswith("find:") and not low[5:].strip()):
@@ -242,27 +250,33 @@ def request_kind(text: str) -> str:
     return "typed"
 
 
-def adoption(inbox: List[dict], actions: List[dict]) -> dict:
-    """What the PM did with the tips. Ratings: tip_feedback settings, 'verdict|card key[|r=..][|c=..]', the last per
-    card wins (as the engine and CallSyncCore.analysis); Said is a 'used'. Typed questions, HELP NOW and Shorter: the
-    inbox's text lines by request_kind (the app's own lines are not the PM's questions). Hidden and pinned:
-    .actions.jsonl, a card counts once; a pin taken back does not count."""
+def ratings(inbox: List[dict]) -> Dict[str, str]:
+    """card key -> verdict: tip_feedback settings, 'verdict|card key[|r=..][|c=..]', the last per card wins (as the
+    engine and CallSyncCore.analysis)."""
     verdicts: Dict[str, str] = {}
+    for o in inbox:
+        if o.get("kind") != "setting" or o.get("key") != "tip_feedback":
+            continue
+        verdict, sep, rest = str(o.get("value") or "").partition("|")
+        if not sep or verdict not in VERDICTS:
+            continue
+        for mark in ("|c=", "|r="):
+            i = rest.rfind(mark)
+            if i >= 0:
+                rest = rest[:i]
+        verdicts.pop(rest, None)
+        verdicts[rest] = verdict
+    return verdicts
+
+
+def adoption(inbox: List[dict], actions: List[dict]) -> dict:
+    """What the PM did with the tips. Ratings: `ratings` (the last per card wins); Said is a 'used'. Typed questions,
+    HELP NOW and Shorter: the inbox's text lines by request_kind (the app's own lines are not the PM's questions).
+    Hidden and pinned: .actions.jsonl, a card counts once; a pin taken back does not count."""
+    verdicts = ratings(inbox)
     typed = help_now = shorter = 0
     for o in inbox:
-        if o.get("kind") == "setting":
-            if o.get("key") != "tip_feedback":
-                continue
-            verdict, sep, rest = str(o.get("value") or "").partition("|")
-            if not sep or verdict not in VERDICTS:
-                continue
-            for mark in ("|c=", "|r="):
-                i = rest.rfind(mark)
-                if i >= 0:
-                    rest = rest[:i]
-            verdicts.pop(rest, None)
-            verdicts[rest] = verdict
-        elif o.get("kind") is None:
+        if o.get("kind") is None:
             what = request_kind(o.get("text"))
             if what == "sos":
                 help_now += 1
@@ -283,6 +297,76 @@ def adoption(inbox: List[dict], actions: List[dict]) -> dict:
     return {"rated": len(v), "used": v.count("used"), "partly": v.count("partly"), "not_useful": v.count("not_useful"),
             "pinned": sum(1 for on in pins.values() if on), "hidden": len(hidden), "typed": typed, "help_now": help_now,
             "shorter": shorter}
+
+
+def _card_key(kind, at) -> tuple:
+    return (str(kind or ""), str(at or "")[:8])
+
+
+def rated_tips(recs: List[dict], verdicts: Dict[str, str]) -> set:
+    """PB-257 r1: indexes into tip_cards(recs) of the engine's tips the PM rated used. The window's key is
+    'card|t|gist' (tips.js cardKey): `card` is empty for the engine's tips, `t` is the row the window showed last
+    (the partial gist or the full tip, feed.js put), so a rating is joined to a tip card by any time its uid had, the
+    gist prefix breaking a tie. A rating on another card (an answer to a typed question, a risk) is not a tip card."""
+    cards = tip_cards(recs)
+    times: List[set] = []
+    for c in cards:
+        uid = c.get("uid")
+        rows = [r for r in recs if uid and r.get("uid") == uid] or [c]
+        times.append({str(r.get(k) or "")[:8] for r in rows for k in ("t", "at") if r.get(k)})
+    last: Dict[int, str] = {}                           # the last verdict per tip card wins (gist and full tip: 2 keys)
+    for key, verdict in verdicts.items():               # ratings() keeps the order of the last rating per key
+        parts = key.split("|", 2) + ["", ""]
+        t, gist = parts[1][:8], parts[2].strip()
+        hits = [i for i, ts in enumerate(times) if t and t in ts]
+        if len(hits) > 1 and gist:
+            hits = [i for i in hits if str(cards[i].get("gist") or "").strip()[:len(gist)] == gist] or hits[:1]
+        if hits:
+            last.pop(hits[0], None)
+            last[hits[0]] = verdict
+    return {i for i, v in last.items() if v == "used"}
+
+
+def said(recs: List[dict], lines, embed, cfg: dict) -> dict:
+    """PB-257: the engine's own tips (tip_cards) the PM said: a line of the PM within window_s after the card was first
+    shown whose bge-m3 cosine with the tip's phrase or gist is at least min_similarity. One batch request to `embed`
+    (texts -> vectors, None when the server is down). said_keys: (kind, shown time) of each said card, no text."""
+    status, hits = _said_hits(recs, lines, embed, cfg)
+    cards = tip_cards(recs)
+    keys = [list(_card_key(cards[i].get("kind"), cards[i].get("at"))) for i in hits]
+    return {"said": None if status != "ok" else len(hits), "said_status": status, "said_keys": keys}
+
+
+def _said_hits(recs: List[dict], lines, embed, cfg: dict):
+    """(said_status, indexes into tip_cards(recs) of the said tips): the same identity as rated_tips."""
+    from .topic_meaning import _cos                     # PB-139's cosine, the same vectors as the moved-on check
+    window = float(cfg.get("window_s", 60))
+    first = first_shown(recs)
+    pm = [(ln.t_s, ln.text.strip()) for ln in lines if ln.speaker == "me" and ln.text.strip()]
+    pairs = []                                          # (tip card index, tip texts, PM lines in the window)
+    for i, c in enumerate(tip_cards(recs)):
+        at = _secs(first.get(c.get("uid")) or c.get("at"))
+        texts = [t for t in (str(c.get("phrase") or "").strip(), str(c.get("gist") or "").strip()) if t]
+        if at is None or not texts:
+            continue
+        near = [t for s, t in pm if 0 <= (s - at) % DAY <= window]
+        if near:
+            pairs.append((i, texts, near))
+    if not pairs:
+        return "ok", []
+    uniq = sorted({t for _, a, b in pairs for t in a + b})
+    vecs = embed(uniq)
+    if not vecs or len(vecs) != len(uniq):
+        return "unavailable", []
+    vec = dict(zip(uniq, vecs))
+    return "ok", [i for i, texts, near in pairs
+                  if max(_cos(vec[a], vec[b]) for a in texts for b in near) >= float(cfg.get("min_similarity", 0.75))]
+
+
+def loopback_embed(cfg: dict):
+    """The built-in bge-m3 server (topic_meaning.loopback_embedder: 127.0.0.1 only, None when it is down or slow)."""
+    from .topic_meaning import loopback_embedder
+    return loopback_embedder(int(cfg.get("port", 11435)), float(cfg.get("timeout_s", 30)))
 
 
 def call_numbers(md: Path, me_label: str) -> dict:
@@ -311,8 +395,9 @@ def call_numbers(md: Path, me_label: str) -> dict:
 
 
 def compute(md: Path, tips: Optional[Path] = None, inbox: Optional[Path] = None, actions: Optional[Path] = None,
-            me_label: str = "Me", rules: Optional[dict] = None) -> dict:
-    """{"call": {...}, "local": {...}} of one call. Pure: files in, numbers out."""
+            me_label: str = "Me", rules: Optional[dict] = None, embed=None) -> dict:
+    """{"call": {...}, "local": {...}} of one call. Pure: files in, numbers out. `embed` (PB-257, texts -> vectors):
+    the said check; without it no server is asked and said_status is not_checked."""
     r = rules or load_rules()
     md = Path(md)
     tips = Path(tips) if tips else call_layout.sidecar_of(md, ".tips.jsonl")
@@ -339,8 +424,19 @@ def compute(md: Path, tips: Optional[Path] = None, inbox: Optional[Path] = None,
                       prefix + "lag_p90_s": None if p90 is None else int(round(p90)),
                       prefix + "late": sum(1 for x in lags if x > r["late_lag_s"])})
     local.update(repeats(tips_only, r["topic_sim"]))
-    local.update(adoption(jl(inbox), jl(actions)))
+    inbox_rows = jl(inbox)
+    local.update(adoption(inbox_rows, jl(actions)))
     local.update(asks(recs))
+    # PB-257: used_any = the engine's tips the PM rated used or said (local.used stays the ratings alone)
+    local["tip_cards"] = len(tips_only)
+    status, hits = "not_checked", []
+    if embed is not None and r["said"].get("enabled", True) and md.exists():
+        status, hits = _said_hits(recs, load_call(md, me_label), embed, r["said"])
+    # one identity for both sides (the index of the tip card), so a tip rated used and said counts once and a rating
+    # on another card never counts: used_any <= tip_cards (review r1)
+    keys = [list(_card_key(tips_only[i].get("kind"), tips_only[i].get("at"))) for i in hits]
+    local.update(said=len(hits) if status == "ok" else None, said_status=status, said_keys=keys,  # kind and time, no text
+                 used_any=len(rated_tips(recs, ratings(inbox_rows)) | set(hits)))
     return {"call": call_numbers(md, me_label), "local": local}
 
 
@@ -382,12 +478,17 @@ def main(argv=None) -> int:
     ap.add_argument("--type", default="", help="call_ended's call type (rules/analytics.yaml call_type)")
     ap.add_argument("--brief", default="", help="call_ended.brief: none, chosen, auto, late")
     ap.add_argument("--sheet", default="", help="call_started.sheet: quick, expert, none")
+    ap.add_argument("--storage-mode", default="", choices=["", *STORAGE_MODES],
+                    help="where the project's material lives when the call ends (SX3 5.6); local when never set")
     ap.add_argument("--app-version", default="")
     ap.add_argument("--rules", type=Path, default=RULES)
     ap.add_argument("--write", action="store_true", help="merge into <stem>.quality.json next to the call")
+    ap.add_argument("--said", action="store_true",
+                    help="PB-257: ask the built-in bge-m3 server (127.0.0.1) which tips the PM said (local.said)")
     a = ap.parse_args(argv)
     r = load_rules(a.rules)
-    res = compute(a.md, a.tips, a.inbox, a.actions, a.me_label, r)
+    res = compute(a.md, a.tips, a.inbox, a.actions, a.me_label, r,
+                  embed=loopback_embed(r["said"]) if a.said and r["said"].get("enabled", True) else None)
     call = res["call"]
     span = call.pop("span_min")
     target = call_layout.sidecar_of(a.md, ".quality.json")
@@ -406,6 +507,9 @@ def main(argv=None) -> int:
         v = getattr(a, k) or old.get(k)
         if v and isinstance(v, str):
             call[k] = v
+    # SX3 5.6: always present (the server rejects an event without it); a rerun keeps the mode the call ended with
+    prev = old.get("storage_mode")
+    call["storage_mode"] = a.storage_mode or (prev if prev in STORAGE_MODES else DEFAULT_STORAGE_MODE)
     if a.md.exists():          # the transcript's last write is the call's end, so a saved call gets the same value
         call["ended"] = _dt.datetime.fromtimestamp(a.md.stat().st_mtime, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = {"format_version": FORMAT_VERSION, "rules_version": r["rules_version"], "call": call, "local": res["local"]}

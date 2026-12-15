@@ -126,21 +126,38 @@ func crmTaskFlowChecks() async {
     box.settings.autoAdd = true
     await flow.afterCall(file: call2, folder: folder, destination: "notion", draft: draft)
     expect(hs.log.isEmpty, "hflow: auto add on but Notion the destination: nothing to HubSpot")
-    await flow.afterCall(file: call2, folder: folder, destination: "hubspot", draft: draft)
+    let callFile = folder + "/" + call2          // a full path: the call's sync log lives in the test folder
+    let stem2 = String(callFile.dropLast(3))
+    await flow.afterCall(file: callFile, folder: folder, destination: "hubspot", draft: draft)
     let ids = [p1, p2, p3].map { item($0)?.crmTask ?? "" }
     expect(ids.allSatisfy { !$0.isEmpty } && hs.writes().filter { $0 == "POST /crm/v3/objects/tasks" }.count == 3, "hflow: auto add on makes the tasks")
+    // PB-6 T8: the lines of the automatic add name each task by the subject HubSpot got and list it as made by the call
+    func listed() -> [String] { CallDelete.hubspotExtras(CRMSyncLog.read(path: CRMSyncLog.path(stem: stem2)) ?? []).map(\.id).sorted() }
+    let autoLines = CRMSyncLog.read(path: CRMSyncLog.path(stem: stem2)) ?? []
+    expect(autoLines.first { $0.hubspotId == ids[0] }?.label == "Send the contract draft" && autoLines.allSatisfy { $0.source == "auto" },
+           "PB-6 T8: the automatic add labels its lines with the task subject")
+    expect(listed() == ids.sorted(), "PB-6 T8: the tasks of the automatic add are listed as made by the call: \(listed())")
     hs.fail["DELETE /crm/v3/objects/tasks/" + ids[1]] = 403
     hs.offline = ["DELETE /crm/v3/objects/tasks/" + ids[2]]
-    let undo = await flow.undoAdds(ids, folder: folder, at: flow.portal)
-    expect(undo[ids[0]] == .sent && item(p1)?.crmTask == "" && hs.tasks[ids[0]] == nil, "hflow: Undo deletes the task and unlinks the item")
+    // the toast's own Undo (the closure the PM clicks), so the stem it hands over is checked too
+    guard case .added(3, let toastUndo?)? = box.notes.last(where: { if case .added = $0 { return true }; return false }) else {
+        expect(false, "hflow: the automatic add shows a toast with Undo"); return
+    }
+    toastUndo()
+    for _ in 0..<200 where !box.notes.contains(where: { if case .undoRefused = $0 { return true }; return false }) {
+        try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+    expect(item(p1)?.crmTask == "" && hs.tasks[ids[0]] == nil, "hflow: Undo deletes the task and unlinks the item")
     expect(item(p2)?.crmTask == ids[1] && hs.tasks[ids[1]] != nil && flow.shown.contains { $0.id == ids[1] }
            && box.notes.contains { if case .undoRefused(1, _) = $0 { return true }; return false }, "hflow: a refused Undo keeps the link and says so")
     expect(item(p3)?.crmTask == ids[2] && !flow.shown.contains { $0.id == ids[2] } && flow.pending.contains { $0["task"] == ids[2] },
            "hflow: an offline Undo keeps the delete queued")
+    expect(listed() == [ids[1], ids[2]].sorted(),
+           "PB-6 T8: a task the toast's Undo deleted is no longer listed; a refused or queued one still is: \(listed())")
     hs.offline = []
     await flow.sync()
     expect(hs.tasks[ids[2]] == nil && item(p3)?.crmTask == "" && item(p3)?.status == "open", "hflow: the queued Undo is sent and unlinks the item")
-
+    expect(listed() == [ids[1]], "PB-6 T8: a queued Undo sent later takes its task off the list: \(listed())")
     // 6. a refused tick gives the item back
     let k = CommitmentRegister.add(folder: folder, text: "Confirm the pilot dates", project: "orbit", title: "Orbit", call: call) ?? ""
     let kt = await flow.add(item(k)!, properties: props("Confirm the pilot dates"), refs: [CRMRef("deals", "D1")], linkPortal: "111")

@@ -29,37 +29,36 @@ def keys(src):
 
 
 SCREENS = ["Onboarding.swift", "OnboardingTools.swift", "SignInWindow.swift", "WhatsNewWindow.swift", "Setup.swift",
-           "ComponentsChecklist.swift"]
+           "ComponentsChecklist.swift", "PermissionsStep.swift", "SystemCheckView.swift"]
 
-# The text keys each screen file used before PB-9 (main at a616f5b): the same texts, nothing added, nothing dropped.
+# The text keys each screen file uses on main (fa27dec4, merged 15.12; before that main at a616f5b): the same texts,
+# nothing added, nothing dropped. PB-207 moved the permissions step into PermissionsStep.swift and PB-205 added
+# SystemCheckView.swift to the welcome step; both are drawn inside the onboarding, so they are screens here too.
 BEFORE = {
     'Onboarding.swift': [
-        'about.components.check', 'common.checking', 'common.continue', 'common.openSettings', 'common.save',
-        'common.works', 'keys.openai.hint', 'keys.openai.title', 'onb.ai.body', 'onb.calls.body', 'onb.calls.consent',
+        'about.components.check', 'app.name', 'common.checking', 'common.continue', 'common.save', 'common.works',
+        'keys.openai.hint', 'keys.openai.title', 'onb.ai.body', 'onb.calls.body', 'onb.calls.consent',
         'onb.calls.consent.off', 'onb.calls.consent.on', 'onb.calls.foot', 'onb.calls.rec',
         'onb.calls.rec.needsScreen', 'onb.calls.rec.off', 'onb.calls.rec.off.sub', 'onb.calls.rec.screen',
         'onb.calls.rec.screen.sub', 'onb.calls.rec.sound', 'onb.calls.rec.sound.sub', 'onb.calls.sheet',
         'onb.calls.sheet.expert', 'onb.calls.sheet.quick', 'onb.calls.tips', 'onb.calls.tips.ask',
         'onb.calls.tips.ask.sub', 'onb.calls.tips.useful', 'onb.calls.tips.useful.sub', 'onb.calls.title',
         'onb.chain.always', 'onb.chain.foot', 'onb.chain.local', 'onb.chain.rules', 'onb.chain.sub',
-        'onb.chain.title', 'onb.changeLater', 'onb.claude.haveKey', 'onb.claude.without', 'onb.done.body',
-        'onb.done.home', 'onb.done.keyHelp', 'onb.done.keyTips', 'onb.done.menubar', 'onb.done.practice',
-        'onb.done.practiceCta', 'onb.install.body', 'onb.install.title', 'onb.later', 'onb.stepOf', 'onb.tools.body',
-        'onb.tools.skip', 'onb.tools.title', 'onb.tree.create', 'onb.tree.hint', 'onb.welcome.audio',
-        'onb.welcome.body', 'onb.welcome.cta', 'onb.welcome.title', 'onboarding.back', 'onboarding.changeLater',
-        'onboarding.claude.continueNoKey', 'onboarding.claude.getKey', 'onboarding.claude.saved',
-        'onboarding.claude.title', 'onboarding.done.title', 'onboarding.folder.body', 'onboarding.folder.change',
-        'onboarding.folder.choose', 'onboarding.folder.chooseMessage', 'onboarding.folder.empty',
-        'onboarding.folder.none', 'onboarding.folder.projectFolders', 'onboarding.folder.title',
+        'onb.chain.title', 'onb.changeLater', 'onb.claude.haveKey', 'onb.claude.keyChoose', 'onb.claude.without',
+        'onb.done.body', 'onb.done.home', 'onb.done.keyHelp', 'onb.done.keyTips', 'onb.done.menubar',
+        'onb.done.practice', 'onb.done.practiceCta', 'onb.install.body', 'onb.install.title', 'onb.later',
+        'onb.stepOf', 'onb.tools.body', 'onb.tools.skip', 'onb.tools.title', 'onb.tree.create', 'onb.tree.hint',
+        'onb.welcome.audio', 'onb.welcome.body', 'onb.welcome.cta', 'onb.welcome.title', 'onboarding.back',
+        'onboarding.changeLater', 'onboarding.claude.continueNoKey', 'onboarding.claude.getKey',
+        'onboarding.claude.saved', 'onboarding.claude.title', 'onboarding.done.title', 'onboarding.folder.body',
+        'onboarding.folder.change', 'onboarding.folder.choose', 'onboarding.folder.chooseMessage',
+        'onboarding.folder.empty', 'onboarding.folder.error', 'onboarding.folder.none',
+        'onboarding.folder.projectFolders', 'onboarding.folder.title', 'onboarding.folder.why',
         'onboarding.folder.workspaces', 'onboarding.install.details', 'onboarding.install.progress',
         'onboarding.install.ready', 'onboarding.keySaved', 'onboarding.permissions.body',
-        'onboarding.permissions.calendars', 'onboarding.permissions.calendarsButton',
-        'onboarding.permissions.calendarsNote', 'onboarding.permissions.mic', 'onboarding.permissions.micButton',
-        'onboarding.permissions.screen', 'onboarding.permissions.screenButton', 'onboarding.permissions.screenNote',
-        'onboarding.permissions.screenOptional', 'onboarding.permissions.system',
-        'onboarding.permissions.systemButton', 'onboarding.permissions.systemNote', 'onboarding.permissions.title',
-        'onboarding.pic.a11y', 'onboarding.pic.general', 'onboarding.pic.pane', 'onboarding.pic.privacy',
-        'onboarding.pic.sound', 'onboarding.projects.title', 'onboarding.teamcal', 'onboarding.unsigned.body',
+        'onboarding.permissions.screenButton', 'onboarding.permissions.screenRelaunch',
+        'onboarding.permissions.title', 'onboarding.pic.a11y', 'onboarding.pic.general', 'onboarding.pic.pane',
+        'onboarding.pic.privacy', 'onboarding.pic.sound', 'onboarding.projects.title', 'onboarding.unsigned.body',
         'onboarding.unsigned.title', 'onboarding.window.title', 'setup.python.missing', 'sheet.ui.expert',
         'sheet.ui.quick', 'telemetry.onb.sub', 'telemetry.toggle',
     ],
@@ -73,31 +72,43 @@ BEFORE = {
     'SignInWindow.swift': [
         'account.2fa.required', 'account.privacy', 'account.signIn', 'account.signIn.email', 'account.signOut',
         'account.terms', 'app.name', 'auth.2fa.gate.title', 'auth.2fa.lost', 'auth.2fa.submit', 'auth.2fa.title',
-        'auth.cancel', 'auth.code.back', 'auth.code.exists', 'auth.code.field', 'auth.code.other', 'auth.code.resend',
-        'auth.code.resendIn', 'auth.code.resent', 'auth.code.sent', 'auth.code.title', 'auth.create.legal',
-        'auth.email', 'auth.err.locked', 'auth.forgot', 'auth.google.sub', 'auth.link.body', 'auth.link.submit',
-        'auth.link.title', 'auth.lock.sub', 'auth.lock.unlock', 'auth.name', 'auth.name.hint', 'auth.password',
-        'auth.password.rule', 'auth.reset.intro', 'auth.reset.new', 'auth.reset.send', 'auth.reset.submit',
-        'auth.reset.title', 'auth.tab.create', 'auth.tab.signIn', 'gate.intro', 'gate.offline', 'gate.quit',
-        'gate.retry', 'gate.title', 'google.err.noClient', 'google.waiting',
+        'auth.cancel', 'auth.code.back', 'auth.code.exists', 'auth.code.field', 'auth.code.other',
+        'auth.code.resend', 'auth.code.resendIn', 'auth.code.resent', 'auth.code.sent', 'auth.code.title',
+        'auth.create.legal', 'auth.email', 'auth.err.locked', 'auth.forgot', 'auth.google.sub', 'auth.link.body',
+        'auth.link.submit', 'auth.link.title', 'auth.lock.sub', 'auth.lock.unlock', 'auth.name', 'auth.name.hint',
+        'auth.password', 'auth.password.rule', 'auth.reset.intro', 'auth.reset.new', 'auth.reset.send',
+        'auth.reset.submit', 'auth.reset.title', 'auth.tab.create', 'auth.tab.signIn', 'gate.intro', 'gate.offline',
+        'gate.quit', 'gate.retry', 'gate.title', 'google.err.noClient', 'google.waiting',
     ],
     'WhatsNewWindow.swift': [
-        'feat.try', 'wn.choose', 'wn.done', 'wn.foot', 'wn.hide', 'wn.history', 'wn.later', 'wn.open', 'wn.stepDone',
-        'wn.sub', 'wn.sub.setup', 'wn.title', 'wn.updated', 'wn.window',
+        'feat.try', 'wn.choose', 'wn.done', 'wn.foot', 'wn.hide', 'wn.history', 'wn.later', 'wn.open',
+        'wn.stepDone', 'wn.sub', 'wn.sub.setup', 'wn.title', 'wn.updated', 'wn.window',
     ],
     'Setup.swift': [
         'about.components.check', 'download.cancelled', 'download.localSetup', 'home.week.details',
-        'setup.allInstalled', 'setup.blocked', 'setup.installAll', 'setup.installing', 'setup.loader.a11y',
-        'setup.loader.eta', 'setup.loader.mb', 'setup.loader.now', 'setup.log.allSet', 'setup.log.someFailed',
-        'setup.python.own', 'setup.retry', 'setup.subtitle', 'setup.title', 'setup.window.title', 'sign.developer',
-        'sign.notarized', 'sign.unsigned',
+        'setup.allInstalled', 'setup.blocked', 'setup.installAll', 'setup.installing', 'setup.interrupted',
+        'setup.loader.a11y', 'setup.loader.eta', 'setup.loader.mb', 'setup.loader.now', 'setup.log.allSet',
+        'setup.log.someFailed', 'setup.python.own', 'setup.retry', 'setup.subtitle', 'setup.title',
+        'setup.window.title', 'sign.developer', 'sign.notarized', 'sign.unsigned',
     ],
     'ComponentsChecklist.swift': [
-        'cl.later', 'cl.note.agent', 'cl.note.agentClaudeOnly', 'cl.note.model', 'cl.note.model.ollama',
-        'cl.opt.head', 'cl.python.need', 'cl.python.ok', 'cl.req.a11y', 'cl.req.head', 'cl.req.locked',
-        'cl.state.checking', 'cl.state.failed', 'cl.state.installed', 'cl.state.installing', 'cl.state.mismatch',
-        'cl.state.waiting', 'cl.sum', 'cl.sum.none', 'comp.installed', 'download.continue',
-        'download.installSelected', 'download.localOllama',
+        'cl.later', 'cl.note.agent', 'cl.note.agentClaudeOnly', 'cl.note.link', 'cl.note.model',
+        'cl.note.model.ollama', 'cl.opt.head', 'cl.req.a11y', 'cl.req.head2', 'cl.req.locked', 'cl.state.checking',
+        'cl.state.failed', 'cl.state.installed', 'cl.state.installing', 'cl.state.mismatch', 'cl.state.waiting',
+        'cl.sum', 'cl.sum.none', 'cl.time.note', 'comp.installed', 'download.continue', 'download.installSelected',
+        'download.localOllama', 'onboarding.install.details',
+    ],
+    'PermissionsStep.swift': [
+        'app.name', 'onboarding.permissions.calendars', 'onboarding.permissions.calendarsButton',
+        'onboarding.permissions.calendarsNote', 'onboarding.permissions.mic', 'onboarding.permissions.micButton',
+        'onboarding.permissions.reopened', 'onboarding.permissions.screen', 'onboarding.permissions.screenButton',
+        'onboarding.permissions.screenNote', 'onboarding.permissions.screenOptional',
+        'onboarding.permissions.screenRelaunch', 'onboarding.permissions.system',
+        'onboarding.permissions.systemButton', 'onboarding.permissions.systemNote', 'onboarding.teamcal',
+        'perm.openSettings', 'perm.pane',
+    ],
+    'SystemCheckView.swift': [
+        'sys.check.running',
     ],
 }
 
@@ -117,6 +128,8 @@ def test_every_screen_is_built_from_the_service_pieces():
         "Setup.swift": ["ServiceHead(title: L(\"setup.title\")", "ServiceCard(", "ServiceFooter {", "ServiceProblem {"],
         "ComponentsChecklist.swift": ["ServiceCard(padding: 0)", "if chip && theme.style == .volya { volyaBody }",
                                       "ComponentStatePill(status: g.status(setup), chip: true)"],
+        "PermissionsStep.swift": ["return ServiceCard(section: false) {", "PermissionStatePill(state: s)",
+                                  "if theme.style == .volya { volyaBody } else { standardBody }"],
     }
     for f, pieces in want.items():
         src = code(f)
@@ -147,6 +160,7 @@ def test_each_piece_branches_to_its_volya_half():
     assert "if t.style == .volya {\n                volyaBody(" in layout                    # the field frame
     assert re.search(r"^extension ServiceFieldFrame \{", volya, re.M)
     assert re.search(r"^extension ComponentStatePill \{", volya, re.M)
+    assert re.search(r"^extension PermissionStatePill \{", volya, re.M)      # merge 15.12: PB-207's permission states
 
 
 def test_the_board_halves_reuse_the_r3_pieces():
@@ -204,8 +218,9 @@ def test_the_failed_parts_block_only_in_the_service_windows():
 
 # --- acceptance 2: no behaviour change (the same steps, texts and checks) ---
 
-# Fix round 7 (owner 04.12): the required heading takes the existing Settings > Components heading once nothing is
-# installing; no new text, an existing key reused.
+# Fix round 7 (owner 04.12), merged with PB-207 on 15.12: the required heading takes the existing Settings > Components
+# heading once every part is installed (PB-207's size and minutes heading before that); no new text, an existing key
+# reused.
 REUSED = {"ComponentsChecklist.swift": {"cmp.required"}}
 
 
@@ -229,8 +244,8 @@ def test_the_same_steps():
 def test_the_same_actions_and_checks():
     want = {
         "Onboarding.swift": ["Button { m.back() }", "Button(L(\"onb.later\")) { close() }", "Button { primary() }",
-                             "finish(); (NSApp.delegate as? AppDelegate)?.openHome()", "m.askMic()", "m.askSystemAudio()",
-                             "cal.connect()", "m.chooseWorkFolder()", "checkComponents()", ".keyboardShortcut(.defaultAction)",
+                             "finish(); (NSApp.delegate as? AppDelegate)?.openHome()", "PermissionsStep(m: m)",
+                             "m.chooseWorkFolder()", "checkComponents()", ".keyboardShortcut(.defaultAction)",
                              "if m.step == .permissions { m.refreshPermissions() }", ".trackScreen(\"onboarding\", sub: \"\\(m.step)\")",
                              "if ![.welcome, .permissions, .done].contains(m.step)", "if m.step == .install {",
                              "ComponentsChecklistList(provider: provider, choice: installChoice, footerAction: true) { m.next() }",
@@ -248,7 +263,13 @@ def test_the_same_actions_and_checks():
                                  "doneSteps.insert(\"addons\"); open = nil"],
         "Setup.swift": ["Task { await model.installMissing() }", "Task { await model.checkAll() }",
                         ".disabled(model.busy || model.allRequiredOK)", ".keyboardShortcut(.defaultAction)",
-                        "Button(L(\"setup.retry\")) { Task { await model.installMissing() } }"],
+                        "Button(L(\"setup.retry\")) { Task { await model.installMissing() } }",
+                        "if !model.failureShown { CopyDiagnosticsButton() }"],
+        # merge with main 15.12: PB-207's permissions step, PB-206's relaunch safety net, PB-205's system check
+        "PermissionsStep.swift": ["case .microphone: m.askMic()", "case .systemAudio: m.askSystemAudio()",
+                                  "case .calendars: cal.connect()", "ScreenGrantFlow.request()", "ScreenGrantFlow.arm()",
+                                  "Button(askLabel(k)) { ask(k) }", "Button(L(\"perm.openSettings\")) { open(k) }"],
+        "SystemCheckView.swift": ["if !r.allOK { CopyDiagnosticsButton() }"],
         "ComponentsChecklist.swift": ["Button { install() }", "done()", ".disabled(choice.installingSelection || hasDownloads",
                                       "ComponentsChecklistAction(provider: provider, compact: compact, choice: choice, done: done)",
                                       ".disabled(installed || !allowed || submitted || (!compact && !setup.allRequiredOK))"],
@@ -367,18 +388,21 @@ def test_install_step_uses_the_shared_footer_slot():
 
 
 def test_required_heading_follows_the_state():
-    """Item 2: "Required · already installing" only while a part is installing, waiting or checking."""
+    """Item 2, merged with PB-207 (15.12): the size and minutes heading (cl.req.head2) while a part is still ahead
+    (installing, waiting, checking or failed), the plain Required heading once all is installed; no heading says
+    "already installing"."""
     cl = code("ComponentsChecklist.swift")
     head = _body(cl, "var requiredHead", "var requiredCard")
     assert "anyPending: states.contains { [.installing, .waiting, .checking].contains($0) }" in head
     assert "ServiceLayoutRules.requiredHeadKey(busy: setup.busy, anyFailed: states.contains(.failed)," in head
-    assert "Text(requiredHead).pnLabel()" in cl and 'Text(L("cl.req.head")).pnLabel()' not in cl
+    assert 'L("cl.req.head2", ["size":' in head and '"min": ComponentCatalog.installMinutes' in head
+    assert "Text(requiredHead).pnLabel()" in cl and 'L("cl.req.head")' not in cl
     core = (APP / "Sources" / "LiveTipsCore" / "ServiceLayoutRules.swift").read_text()
-    # one part failed and the later ones wait with nothing running: not "already installing" (CoreChecks cases)
-    assert 'busy || (!anyFailed && anyPending) ? "cl.req.head" : "cmp.required"' in core
-    for k in ("cl.req.head", "cmp.required"):
+    assert 'busy || anyFailed || anyPending ? "cl.req.head2" : "cmp.required"' in core
+    for k in ("cl.req.head2", "cmp.required"):
         assert k in EN and k in UK, k
-    assert "install" not in EN["cmp.required"].lower() and "встановлю" not in UK["cmp.required"].lower()
+    for t in (EN["cl.req.head2"], UK["cl.req.head2"], EN["cmp.required"], UK["cmp.required"]):
+        assert "install" not in t.lower() and "встановлю" not in t.lower(), t
     assert "serviceLayoutRulesPB9()" in (APP / "Sources" / "CoreChecks" / "main.swift").read_text()
 
 

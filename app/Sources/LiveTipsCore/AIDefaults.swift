@@ -61,3 +61,20 @@ public enum AIDefaults {
         return out
     }
 }
+
+/// Ask threads (spec 07.12): a typed question's search runs on the preparation's way and model. The OpenAI and
+/// Gemini models already reach the engine (`openai_models`, `gemini_models`); this is the Claude one (Settings > AI >
+/// Preparation: sonnet, opus or haiku), for the engine config's `claude_models`. Pure, for CoreChecks.
+public enum ThreadModel {
+    public static let families = ["sonnet", "opus", "haiku"]
+
+    /// The Claude family the preparation uses: the saved choice when it is one of the families, else sonnet.
+    public static func claudePrep(_ saved: String?) -> String {
+        let m = (saved ?? "").lowercased()
+        return families.first { m.contains($0) } ?? "sonnet"
+    }
+
+    public static func claudeModels(prepModel saved: String?) -> [String: String] {
+        ["prep": claudePrep(saved)]
+    }
+}

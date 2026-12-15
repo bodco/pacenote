@@ -10,6 +10,7 @@ Nothing here leaves the Mac except as part of the prompt for a project with API 
 """
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import List, Optional
 
@@ -94,8 +95,14 @@ def build(context: str, project_root: Optional[str], lt_cmd: Optional[List[str]]
     if project_root:
         root = Path(project_root)
         parts.append(state_part(root))
-        parts.append(hits_part(index_snippets(lt_cmd or [], root, context) if context.strip() else []))
-        digest = recent_calls(lt_cmd or [], root)
+        # PB-174: `lt search` (up to 25 s) and `lt digest` (up to 10 s) are two independent read-only runs; they ran one
+        # after the other and the engine reads no line before the context is built, so the first lines of a call aged
+        # past stale_after_s and started no tip. Now they run at the same time: the same text in the same order.
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="pacenote-context-lt") as ex:
+            hits_f = ex.submit(index_snippets, lt_cmd or [], root, context) if context.strip() else None
+            digest_f = ex.submit(recent_calls, lt_cmd or [], root)
+            parts.append(hits_part(hits_f.result() if hits_f else []))
+            digest = digest_f.result()
         if digest:
             parts.append("RECENT CALLS (digest; what the PM already said, answered or promised on this project's "
                          "last calls; newer than the Notion state when they disagree):\n" + digest)

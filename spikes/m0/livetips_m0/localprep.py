@@ -22,6 +22,7 @@ from typing import List, Optional
 
 from . import call_language, call_layout, prompt_additions as PA
 from . import untrusted as UT
+from . import rehearsal_memory as RM
 
 PACK_CHARS = 120_000          # about 35-40K tokens: what a 26-35B model on a 32 GB Mac can hold with room to answer
 NUM_CTX = 65_536
@@ -72,6 +73,8 @@ def previous_calls(live: str, title: str, n: int = 3, exclude=()) -> List[str]:
             continue
         if m.group(1) in stems or m.group(1) in exclude:
             continue
+        if RM.is_rehearsal(full) and not RM.is_rehearsal_title(title):   # PB-247: practice is not a previous call
+            continue
         stems.add(m.group(1))
         named = str(call_layout.sidecar(full[:-3], ".named.md"))
         out.append(named if os.path.exists(named) else full)
@@ -109,14 +112,34 @@ def series_previous(r: dict, n: int = 3) -> List[str]:
     """PB-109: the previous calls of this call for the brief. The app sends `series_calls` for a series the PM put
     together by hand (its calls can have other titles; an empty list means none, no title fallback) and
     `series_exclude` for calls taken out of the series; without them it is the old pick by title."""
-    if isinstance(r.get("series_calls"), list):
-        return [p for p in r["series_calls"] if isinstance(p, str) and p][:n]
+    if isinstance(r.get("series_calls"), list):         # PB-247: a rehearsal in the series gives its lessons only
+        keep = RM.is_rehearsal_title(r.get("title", ""))
+        return [p for p in r["series_calls"] if isinstance(p, str) and p and (keep or not RM.is_rehearsal(p))][:n]
     return previous_calls(r["live"], r["title"], n, exclude=r.get("series_exclude") or ())
+
+
+def rehearsal_lessons(r: dict) -> str:
+    """PB-247: the coach's lessons of a rehearsal of this call (rehearsal_memory.for_call: the series the app sent,
+    else a rehearsal whose title names this call, last 14 days), as a prompt block; "" when there are none."""
+    try:
+        return RM.prompt_block(RM.for_call(r.get("live") or "", r.get("title", ""), calls=r.get("series_calls") or ()))
+    except Exception:  # noqa: BLE001  (lessons never fail a preparation)
+        return ""
+
+
+_OPEN_CALL = re.compile(r"\[([^\[\]]+)\]\s*$")
+
+
+def _open_of_rehearsal(line: str) -> bool:
+    """PB-247: a series_open line of an item a rehearsal added (an older register keeps them until the cleanup)."""
+    m = _OPEN_CALL.search(line)
+    return bool(m) and RM.is_rehearsal(m.group(1))
 
 
 def series_open_text(r: dict) -> str:
     """PB-109: the open commitments of a series the PM put together, as the app lists them (listed first)."""
-    lines = [str(x) for x in (r.get("series_open") or []) if str(x).strip()]
+    keep = RM.is_rehearsal_title(r.get("title", ""))     # PB-247: the app ends each line with " [<call key>]"
+    lines = [str(x) for x in (r.get("series_open") or []) if str(x).strip() and (keep or not _open_of_rehearsal(str(x)))]
     if not lines:
         return ""
     name = r.get("series_name") or r.get("title", "")
@@ -137,6 +160,9 @@ def build_pack_ex(r: dict, route: str = "local") -> tuple:
     the manifest (prep.json)."""
     from . import prepcontext
     previous = []
+    lessons = rehearsal_lessons(r)
+    if lessons:
+        previous.append(("Lessons from the rehearsal of this call", lessons))
     if r.get("use_project_folder", True) and series_open_text(r):
         previous.append(("Open commitments of this series", series_open_text(r)))
     if r.get("use_project_folder", True) and r.get("include_prev", True):
@@ -450,7 +476,8 @@ def main(argv=None) -> int:
         # Pass 3: the speech with full texts, then the cards and the facts
         say(stage="model", pass_="speech")
         speech = ask("speech", SPEECH_SYS.format(BRIEF_LANG=brief_lang, CALL_LANG=call_lang),
-                     f"{call}\n\n## The brief\n{brief}\n\n## Notes of the last call\n{notes[0] if notes else '(none)'}")
+                     f"{call}\n\n## The brief\n{brief}\n\n## Notes of the last call\n{notes[0] if notes else '(none)'}"
+                     + ("\n\n## " + rehearsal_lessons(r) if rehearsal_lessons(r) else ""))      # PB-247
         brief = insert_speech(brief, speech)
         say(stage="model", pass_="cards")
         rules = read_text(os.path.join(r["skill"], "references/sweep.md"), 40_000)

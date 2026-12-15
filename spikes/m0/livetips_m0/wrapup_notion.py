@@ -93,7 +93,7 @@ def header_info(md: Path) -> dict:
 
 TXT = {
     "uk": {"actions": "Action items", "decisions": "Рішення", "agenda": "Агенда", "commit": "Зобов'язання з нашого боку",
-           "new": "Нові вимоги (кандидати на зміну обсягу)", "open": "Відкриті питання", "risks": "Ризики",
+           "new": "Нові вимоги (кандидати на зміну обсягу)", "open": "Відкриті питання", "threads": "Питання під час дзвінка", "risks": "Ризики",
            "tips": "Підказки: показано {shown}, карток {cards}, фактів {facts}, запізнілих {late}; затримка медіана {med} с, макс {mx} с",
            "prep": "Підготовка: ", "prep_yes": "використана", "prep_no": "не було",
            "tr": "Транскрипт: {n} рядків, мови {langs}, локальний файл {f}", "summary": "Підсумок", "transcript": "Транскрипт",
@@ -101,6 +101,7 @@ TXT = {
            "next": "Наступний крок", "objection": "Заперечення", "topics": "Теми", "unclear": "Під питанням", "recap": "Що було",
            "stage": "Стадія", "stakeholder": "Стейкхолдер", "map": "План дій", "competitor": "Конкурент",
            "price": "Ціна", "over_limit": "Понад межу", "us": "ми", "them": "вони",
+           "client_recap": "Recap для клієнта (англійською)",
            # PB-113 (SX6): the score by the method
            "sx_score": "Оцінка за методом {method}", "sx_na": "н/з (пропущено)",
            "sx_plan": "План і факт: {share} (у плані {planned}: покрито {covered}, частково {partly}; поза планом {bonus})",
@@ -117,7 +118,7 @@ TXT = {
            "failed": "Нотатки зустрічі не записано. Відкрий дзвінок у Pacenote і натисни «Зробити нотатки зустрічі»: "
                      "ця сторінка оновиться."},
     "en": {"actions": "Action items", "decisions": "Decisions", "agenda": "Agenda", "commit": "Our commitments",
-           "new": "New requests (possible scope changes)", "open": "Open questions", "risks": "Risks",
+           "new": "New requests (possible scope changes)", "open": "Open questions", "threads": "Questions during the call", "risks": "Risks",
            "tips": "Tips: shown {shown}, cards {cards}, facts {facts}, late {late}; delay median {med} s, max {mx} s",
            "prep": "Preparation: ", "prep_yes": "used", "prep_no": "none",
            "tr": "Transcript: {n} lines, languages {langs}, local file {f}", "summary": "Summary", "transcript": "Transcript",
@@ -125,6 +126,7 @@ TXT = {
            "next": "Next step", "objection": "Objection", "topics": "Topics", "unclear": "Unclear", "recap": "What happened",
            "stage": "Stage", "stakeholder": "Stakeholder", "map": "Mutual plan", "competitor": "Competitor",
            "price": "Price", "over_limit": "Over the limit", "us": "us", "them": "them",
+           "client_recap": "Client recap",
            # PB-113 (SX6): the score by the method
            "sx_score": "Score by {method}", "sx_na": "N/A (skipped)",
            "sx_plan": "Plan vs fact: {share} (planned {planned}: covered {covered}, partly {partly}; outside the plan {bonus})",
@@ -289,9 +291,11 @@ def meeting_blocks(m: dict, md: Path, stats: dict, prep_used: bool, lang: str = 
             "actions": [rt(str(x)) for x in actions if str(x).strip()] if actions is not None else   # [] = all dropped
                        [owned_line(x.get("t", ""), x["owner"], task_line(dict(x, owner=""))) for x in L["tasks"]],
             "open": [timed(it) for it in m.get("open") or []],
+            "threads": [timed(it) for it in m.get("threads") or []],   # ask threads B4
             "risks": [timed(it) for it in L["risk_items"]]}
     for title, key, kind in ((T["decisions"], "decisions", "bulleted_list_item"), (T["actions"], "actions", "to_do"),
-                             (T["open"], "open", "bulleted_list_item"), (T["risks"], "risks", "bulleted_list_item")):
+                             (T["open"], "open", "bulleted_list_item"), (T["threads"], "threads", "bulleted_list_item"),
+                             (T["risks"], "risks", "bulleted_list_item")):
         if rows[key]:
             b.append(h(3, title))
             for r in rows[key]:
@@ -310,6 +314,9 @@ def meeting_blocks(m: dict, md: Path, stats: dict, prep_used: bool, lang: str = 
     if m.get("unclear"):
         b.append(h(3, T["unclear"]))
         b += [bullet(it["text"]) for it in m["unclear"]]
+    if m.get("client_recap"):      # PB-256: an internal call's recap for the client, in English, its own block
+        b.append(h(3, T["client_recap"]))
+        b += [para(x) for x in m["client_recap"]]
     return b + extra_blocks(md, stats, prep_used, T, lang)
 
 

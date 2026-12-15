@@ -45,6 +45,7 @@
     this.local = {};            // id -> {state, pinned, rating} set in the window
     this.cardSeen = {};
     this.sit = null;
+    this.engineLeft = null;     // PB-253-D: {min, at, from} from the engine's situation record, else null
     this.onMeDone = {};
     this.onMeFix = {};          // 0.8.5: id -> the PM's own wording, or '' for "not mine"
     this.agendaEngine = null;   // from the engine's "agenda" item (wins over the brief's checklist)
@@ -190,7 +191,11 @@
         && x.level !== 'red' && x.topic === c.topic && x.trigger === c.trigger && c.at - x.at >= 0 && c.at - x.at < 90000);
       if (old) delete this.byId[old.id];
     }
-    if (old) {
+    if (old && old.kind === 'hold') {
+      // PB-176: the answer takes the holding line's place; nothing done to the line (hidden, pinned, rated) carries over
+      if (c.kind !== 'hold' && this.local[c.id]) { delete this.local[c.id]; c.state = 'active'; c.pinned = false; delete c.rating; }
+      this.cards[this.cards.indexOf(old)] = c;
+    } else if (old) {
       // An update (the full tip after its gist, an edit) keeps the place, the pin and the state.
       c.at = Math.min(old.at, c.at);
       c.pinned = old.pinned; if (old.state !== 'active') c.state = old.state;
@@ -248,6 +253,35 @@
         this.cardSeen = {};
         this.agendaEngine = []; this.agendaCanUndo = false; this.prep = 'running';
         return true;
+      case 'hold': {
+        // PB-176 (rules/diet.yaml > help_now_hold): HELP NOW's holding line while the answer comes. A sentence that only
+        // buys time, never an answer: its own kind and label, no actions. The answer written later under the same uid
+        // takes its place (put by id); a late repeat of the line never goes back over an answer already there.
+        const id = this.idOf(it), say = clean(it.phrase);
+        if (!it.uid || !say || this.byId[id]) return false;
+        this.put({
+          id, kind: 'hold', who: '', question: '', say, key: say, line: '', qline: '', sayIsKey: true, why: '', detail: '',
+          source: '', meta: '', unverified: false, items: [], fulls: [], at: hmsToMs(it.at || it.t, this.now()), state: 'active',
+          pinned: false, partial: false, late: false, updated: false, card: '', t: it.t || '', trigger: '', topic: '', level: '',
+          raw: { kind: 'hold', gist: '', why: '', phrase: it.phrase || '', items: [] }
+        });
+        return true;
+      }
+      case 'thread_ref': {
+        // ask threads (spec 07.12): the answer to a typed question lives in the Questions tab; the feed gets one thin,
+        // quiet row that opens it (never the hero, never an answer card)
+        const q = clean(it.q || '');
+        if (!it.thread || !q) return false;
+        const id = 'thr:' + it.thread;
+        if (this.byId[id]) return false;
+        this.put({
+          id, kind: 'threadref', thread: String(it.thread), who: '', question: q, say: '', key: q, line: '', qline: '', sayIsKey: false,
+          why: '', detail: '', source: '', meta: '', unverified: false, items: [], fulls: [], at: hmsToMs(it.at || it.t, this.now()),
+          state: 'active', pinned: false, partial: false, late: false, updated: false, card: '', t: it.t || '', trigger: '', topic: '',
+          level: '', quiet: true, raw: { kind: 'thread_ref', gist: '', why: '', phrase: '', items: [] }
+        });
+        return true;
+      }
       case 'question': return false;                      // heard-question lines are not shown (2026-10-26 review)
       case 'ask': return false;                           // echoes of what the PM typed: the field already shows it
       case 'consent': return false;                       // 0.13.0: the consent record of the call, for the call page only
@@ -284,7 +318,11 @@
           const full = typeof x === 'object' && x && x.full ? clean(String(x.full)) : text;   // 2026-11-02: the whole item on a click
           const skip = typeof x === 'object' && x && x.state === 'skip';
           const raised = typeof x === 'object' && x && x.state === 'raised';   // 0.9.7: discussed, not decided
-          return { id: (x && x.id) || 'a' + i, title: text, full, done, skip, raised, cur: typeof x === 'object' && x && !!x.cur };
+          const id = (x && x.id) || 'a' + i;
+          // PB-253-D: a list item carries its points [{id, text, covered}]; a plain item has none
+          const points = (typeof x === 'object' && x && Array.isArray(x.points) ? x.points : []).filter((p) => p && clean(p.text))
+            .map((p, k) => ({ id: String(p.id || id + '.' + (k + 1)), text: clean(p.text), covered: !!p.covered }));
+          return { id, title: text, full, done, skip, raised, points, cur: typeof x === 'object' && x && !!x.cur };
         });
         return true;
       case 'commitment_done': {
@@ -415,6 +453,18 @@
   Feed.prototype.situation = function (s) {
     const wasTurn = !!(this.sit && (this.sit.asks || []).some((a) => a.type === 'update'));
     this.sit = s;
+    // PB-253-D: the engine's real time budget (sheet plan, said time, calendar, config) when the record has it; a guessed
+    // budget sends no field, then the calendar end from the status stays. The record is a snapshot: it counts down from `at`.
+    // The anchor is the record's own time (a replayed record from earlier must not show a fresh value); a record of 0 while the
+    // call is already past its budget keeps the older anchor, so the count goes on below 0 and the finish card goes away.
+    if (s.minutes_left != null && isFinite(+s.minutes_left)) {
+      const min = Math.max(0, +s.minutes_left);
+      const alreadyPast = !!this.engineLeft && this.engineCountdown() <= 0;
+      const keepOldAnchor = min === 0 && alreadyPast;
+      const from = String(s.budget_from || '');
+      if (keepOldAnchor) this.engineLeft.from = from;
+      else this.engineLeft = { min, at: Math.min(this.now(), hmsToMs(s.at || s.t, this.now())), from };
+    } else this.engineLeft = null;
     const turn = (s.asks || []).some((a) => a.type === 'update');
     if (turn && !wasTurn) {
       // Your turn: the speech card (or a plain turn card) becomes the newest and the hero.
@@ -455,7 +505,9 @@
     if (cur < 0) cur = src.findIndex((a) => !a.done);
     return src.map((a, i) => {
       const manual = this.agendaManual[a.id];
-      return { id: a.id, title: a.title, full: a.full || a.title, state: manual || (a.skip ? 'skip' : a.done ? 'done' : i === cur ? 'now' : a.raised ? 'raised' : 'todo') };
+      const points = (a.points || []).map((p) => Object.assign({}, p));
+      const k = points.filter((p) => p.covered).length;
+      return { id: a.id, title: a.title, full: a.full || a.title, points, k, n: points.length, state: manual || (a.skip ? 'skip' : a.done ? 'done' : i === cur ? 'now' : a.raised ? 'raised' : 'todo') };
     });
   };
 
@@ -515,11 +567,14 @@
     if (s.state !== 'recording' || this.ending) return null;
     const mic = s.mic_silent_s, call = s.call_silent_s, lvl = { mic: +s.mic_level || 0, call: +s.call_level || 0 };
     const since = (sec) => { const d = new Date(this.now() - sec * 1000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+    // PB-245: a call that gave only exact zeros while the output device runs (call_audio) was never "heard", so
+    // Can't hear stayed quiet for a route that was broken from the start; the owner's 15 s rule still holds.
+    const heard = this.heard || s.call_audio === 'zeros';
     if (mic != null && call != null) {
       // 2026-11-02 (owner): while the PM talks nobody interrupts, so a silent call then is normal; the warning waits
       // until the PM has been quiet for 15 s and the call silent for 45 s. Nothing at all for 60 s = not recording.
       if (mic >= 60 && call >= 60) return Object.assign({ kind: 'notRecording', at: since(Math.min(mic, call)) }, lvl);
-      if (call >= 45 && mic >= 15 && this.heard) return Object.assign({ kind: 'cantHear', at: since(call) }, lvl);
+      if (call >= 45 && mic >= 15 && heard) return Object.assign({ kind: 'cantHear', at: since(call) }, lvl);
       return null;
     }
     // An older recorder without the levels: the system audio silent for 30 s after it was heard.
@@ -665,18 +720,25 @@
     let sec = null, checklist = [];
     // 0.8.5 (owner): the whole brief, not only bullet lines: numbered items, paragraphs, a wrapped line joined to
     // its item and table rows as "a · b · c", so each point keeps its sentences.
-    let lastItem = false;
+    let lastItem = false, base = null;   // PB-253-D: base = the indent of the checklist item above (a deeper line is its point)
+    const indentOf = (r) => { const x = r.replace(/	/g, '    '); return x.length - x.trimStart().length; };
     const add = (t) => { if (!sec) { sec = { title: '', items: [], fulls: [] }; b.sections.push(sec); } sec.items.push(clean(t.replace(/\*\*/g, ''))); sec.fulls.push(''); lastItem = true; };
     for (const raw of this.briefText.split('\n')) {
-      const line = raw.replace(/<!--\s*agenda:[a-zA-Z0-9_-]{1,80}\s*-->/g, '').trim();
+      const line = raw.replace(/<!--\s*agenda:[a-zA-Z0-9_.-]{1,90}\s*-->/g, '').trim();
       let m;
       if (!line) { lastItem = false; continue; }
-      if (/^#\s/.test(line)) { lastItem = false; continue; }      // the document title
+      if (/^#\s/.test(line)) { lastItem = false; base = null; continue; }      // the document title
       if ((m = /^\*\*(?:goal|мета|ціль)\s*:?\*\*\s*:?\s*(.+)$/i.exec(line))) { b.goal = clean(m[1].replace(/\*\*/g, '')); lastItem = false; continue; }
-      if ((m = /^#{2,4}\s+(.+)$/.exec(line))) { sec = { title: clean(m[1].replace(/\*\*/g, '')), items: [], fulls: [] }; b.sections.push(sec); lastItem = false; continue; }
+      if ((m = /^#{2,4}\s+(.+)$/.exec(line))) { sec = { title: clean(m[1].replace(/\*\*/g, '')), items: [], fulls: [] }; b.sections.push(sec); lastItem = false; base = null; continue; }
       if ((m = /^[-*]\s+\[( |x|X)\]\s+(.+)$/.exec(line))) {
         const text = clean(m[2].replace(/\*\*/g, ''));
-        checklist.push({ id: 'b' + checklist.length, title: text, done: m[1] !== ' ', cur: false });
+        const ind = indentOf(raw), last = checklist[checklist.length - 1];
+        if (base !== null && last && ind > base) {          // PB-253-D: an indented check line is a point of the item above
+          if (text) last.points.push({ id: last.id + '.' + (last.points.length + 1), text, covered: m[1] !== ' ' });
+        } else {
+          base = ind;
+          checklist.push({ id: 'b' + checklist.length, title: text, done: m[1] !== ' ', cur: false, points: [] });
+        }
         add(m[2]);
         continue;
       }
@@ -721,6 +783,21 @@
   Feed.prototype.toggleOnMe = function (id, done) { this.onMeDone[id] = !!done; this.emit(); };
   /** 0.8.5: Edit ('new words') or Not mine ('') on an On me line. */
   Feed.prototype.fixOnMe = function (id, text) { this.onMeFix[id] = String(text == null ? '' : text).trim(); this.emit(); };
+  /** PB-253-D: the engine's budget counted down since its record (may go below 0), or null. */
+  Feed.prototype.engineCountdown = function () {
+    const e = this.engineLeft;
+    return e ? e.min - Math.floor(Math.max(0, this.now() - e.at) / 60000) : null;
+  };
+  /** PB-253-D: minutes to the end of the call. A sheet plan or a said time from the engine wins; a calendar or config
+   * budget from the engine counts from the recording start, so the app's calendar end (wall clock) wins over it, and the
+   * engine value is used only when the app has no calendar end. */
+  const BETTER_THAN_CALENDAR = { sheet: true, said: true };
+  Feed.prototype.minutesLeft = function (s) {
+    const e = this.engineLeft, cal = s.minutes_left != null ? +s.minutes_left : null;
+    if (e && (BETTER_THAN_CALENDAR[e.from] || cal == null)) return this.engineCountdown();
+    return cal;
+  };
+
   Feed.prototype.setAgendaState = function (id, state) { this.agendaManual[id] = state; this.emit(); };
   /** The PM pressed Mark done on a commitment card. */
   Feed.prototype.commitDone = function (cardId) { const c = this.byId[cardId]; if (c) { c.state = 'done'; this.local[cardId] = Object.assign({}, this.local[cardId], { state: 'done' }); this.emit(); } };
@@ -750,6 +827,7 @@
     return {
       call: {
         title: this.title || clean(s.title), state: ready ? 'ready' : st === 'stopped' ? 'ended' : 'live',
+        meSpeaking: ready && (+s.standby_me_s || 0) >= 30,     // PB-268: the PM spoke 30 s in standby: ask to start
         ending: st !== 'stopped' && (this.ending || st === 'stopping'),   // 0.27.2: End call confirmed, the recorder is finishing
         // PB-130: a continued call's timer counts from part 2 (resumed_at); started_at stays the call's original start
         startedAt: (s.resumed_at || s.started_at) ? Date.parse(s.resumed_at || s.started_at) : null, startsAt: '',
@@ -757,7 +835,7 @@
         tipsOff: s.tips === 'off' || s.call_type === 'transcript' && s.tips !== 'on',   // rules/meeting.yaml > tips
         proactive: s.proactive == null ? null : (s.proactive === true || s.proactive === 'on' || s.proactive === 'true' || s.proactive === '1'),
         standup: !!this.standup,
-        micOff: s.mic === 'muted', minutesLeft: s.minutes_left != null ? +s.minutes_left : null,
+        micOff: s.mic === 'muted', minutesLeft: this.minutesLeft(s),
         recap: this.recap, briefLine, prep: this.prep, prepInfo: this.prepInfo || { made: '', before: false, progress: 0 }, alert: this.alert(), presentable: steps.length > 0 || presType, presenting, presType
       },
       sys: this.sysState(),
@@ -774,8 +852,47 @@
       verbatim: (this.verbatim || []).map((v) => Object.assign({}, v)),
       steps,
       deckMeta: { talkMin: this.slides && +this.slides.talk_min || 0, qaMin: this.slides && +this.slides.qa_min || 0 },
-      toast: this.toast || null
+      toast: this.toast || null,
+      threads: this.threadList(), threadsOpen: this.threadList().filter((th) => THREAD_WORK.includes(th.status)).length
     };
+  };
+
+  // ---------- ask threads (spec 07.12): the engine's <call>.app.threads.jsonl events, one thread per typed question ----------
+  const THREAD_WORK = ['searching', 'clarify'];
+  Feed.prototype.addThreadEvents = function (events) {
+    this.threadMap = this.threadMap || {};
+    this.threadSeq = this.threadSeq || 0;
+    for (const ev of events || []) {
+      if (!ev || ev.kind !== 'thread' || !ev.thread) continue;
+      const tid = String(ev.thread), sid = String(ev.step || ev.thread);
+      let th = this.threadMap[tid];
+      if (!th) th = this.threadMap[tid] = { id: tid, q: '', status: 'searching', steps: [], seq: ++this.threadSeq, finalAt: 0 };
+      let st = th.steps.find((x) => x.id === sid);
+      if (!st) { st = { id: sid, q: '', parent: ev.parent || null, preliminary: null, answer: null, clarify: null, changed: null }; th.steps.push(st); }
+      if (ev.q) { st.q = String(ev.q); if (!th.q) th.q = st.q; }
+      if (ev.event === 'status' && ev.status) th.status = String(ev.status);
+      else if (ev.event === 'preliminary') {
+        if (st.answer && st.answer.answered) continue;          // a late quick answer never goes back over the final one
+        st.preliminary = { gist: String(ev.gist || ''), phrase: String(ev.phrase || ''), items: Array.isArray(ev.items) ? ev.items.map(String) : [], model: ev.model || '' };
+      } else if (ev.event === 'final') {
+        st.answer = { answered: ev.answered === true, short: String(ev.short || ''), say: String(ev.say || ''), details: String(ev.details || ''),
+          facts: Array.isArray(ev.facts) ? ev.facts.map((f) => (f && typeof f === 'object') ? { text: String(f.text || ''), date: String(f.date || ''), owner: String(f.owner || '') } : { text: String(f), date: '', owner: '' }) : [],
+          sources: Array.isArray(ev.sources) ? ev.sources.filter((x) => x && x.ref).map((x) => ({ ref: String(x.ref), quote: String(x.quote || '') })) : [],
+          route: ev.route || '', model: ev.model || '', modelFixed: ev.model_fixed === true, error: ev.error || '' };
+        if (st.answer.answered) st.preliminary = null;
+        st.changed = ev.changed && ev.changed.was ? { was: String(ev.changed.was), now: String(ev.changed.now || '') } : null;
+        st.clarify = null;
+        th.finalAt = this.now();
+      } else if (ev.event === 'clarify') {
+        st.clarify = Array.isArray(ev.options) ? ev.options.map(String).filter(Boolean) : [];
+        th.finalAt = this.now();
+      }
+    }
+    this.emit();
+  };
+  Feed.prototype.threadList = function () {
+    return Object.values(this.threadMap || {}).sort((a, b) => b.seq - a.seq)
+      .map((th) => Object.assign({}, th, { steps: th.steps.map((x) => Object.assign({}, x)) }));
   };
 
   Feed.prototype.emit = function () { if (this.setState) this.setState(this.state()); };

@@ -126,21 +126,31 @@ enum NotionCallMove {
             p != nil ? NotionTargets.projectArgs(c, p, kind: kind) : NotionTargets.workspaceArgs(c, ws, kind: kind)
         }
         // A live call's meeting page is written after the call with the new project already (CallEngine.retarget).
+        // PB-6 T4a: the call's own page only when the gate lets it (a call deleted from Notion is not written again)
         if !live {
             var a = ["--kind", "meetings", "--md", file] + link("meetings")
             if let u = CallHistory.shared.records.first(where: { $0.file == file })?.notionURL, !u.isEmpty { a += ["--page", u] }
             if !c.notionMeetingsDB.isEmpty { a += ["--meetings-db", c.notionMeetingsDB] }
             if let op = reg.projects.first(where: { $0.root == oldRoot }), !op.config.isEmpty { a += ["--from-config", op.config] }
-            PyTool.run("notion_move", a, notion: true, needsAI: false) { r in
-                if (r["other_db"] as? Bool) == true {
-                    askNewPage(file: file, oldURL: (r["url"] as? String) ?? "", link: link("meetings"), c: c)
-                } else if (r["ok"] as? Bool) != true {
-                    CallEngine.shared.notify(failure(r), level: .error)
-                } else if (r["updated"] as? Int ?? 0) > 0 {
-                    UsageLog.log("call_reassign_notion", ["kind": "meetings"])
+            let args = a
+            NotionWriteGate.auto(file: file, what: "project move") { pass, _ in
+                guard pass != nil else { return }
+                PyTool.run("notion_move", args, notion: true, needsAI: false) { r in
+                    if (r["other_db"] as? Bool) == true {
+                        askNewPage(file: file, oldURL: (r["url"] as? String) ?? "", link: link("meetings"), c: c)
+                    } else if (r["ok"] as? Bool) != true {
+                        CallEngine.shared.notify(failure(r), level: .error)
+                    } else if (r["updated"] as? Int ?? 0) > 0 {
+                        UsageLog.log("call_reassign_notion", ["kind": "meetings"])
+                    }
                 }
             }
         }
+        moveRegisterPages(file: file, link: link)
+    }
+
+    /// Decisions and risks of this call: Project and Workspace on their pages (the D2 extras; their ledger check is T9).
+    private static func moveRegisterPages(file: String, link: (String) -> [String]) {
         for kind in ["decisions", "risks"] {
             PyTool.run("notion_move", ["--kind", kind, "--md", file] + link(kind), notion: true, needsAI: false) { r in
                 if (r["ok"] as? Bool) != true {
@@ -167,8 +177,15 @@ enum NotionCallMove {
         }
     }
 
-    private static func writeNewPage(file: String, oldURL: String, link: [String], c: AppConfig) {
+    /// PB-6 T4a: `pass` comes only from NotionWriteGate; without it the write asks the gate first.
+    private static func writeNewPage(file: String, oldURL: String, link: [String], c: AppConfig, pass: NotionGatePass? = nil) {
         guard !c.engine.python.isEmpty else { return }
+        guard let pass, pass.covers(file) else {
+            NotionWriteGate.auto(file: file, what: "project move page") { p, _ in
+                if let p { writeNewPage(file: file, oldURL: oldURL, link: link, c: c, pass: p) }
+            }
+            return
+        }
         let appRoot = c.effectiveAppRoot(appSupport: AppPaths.support.path)
         var args = ["--md", file, "--lt", c.engine.python, (appRoot as NSString).appendingPathComponent("bin/lt"),
                     "--model", c.models.analysis] + link
@@ -177,10 +194,11 @@ enum NotionCallMove {
         if !title.isEmpty { args += ["--title", title] }
         PyTool.run("wrapup_notion", args, notion: true, needsAI: false) { r in     // PB-127: no model request, no AI keys
             if let usd = r["cost_usd"] as? Double, usd > 0 { SpendDays.add(usd); CallHistory.shared.addCost(file: file, usd) }
-            guard (r["ok"] as? Bool) == true, let url = r["url"] as? String else {
+            guard let page = CallDelete.notionCapture(r) else {      // PB-6 T3: url, page id and created
                 CallEngine.shared.notify(failure(r), level: .error); return
             }
-            CallHistory.shared.setNotion(file: file, url: url)
+            let url = page.url
+            CallHistory.shared.setNotion(file: file, capture: page)
             UsageLog.log("call_reassign_notion", ["kind": "new_page"])
             guard !oldURL.isEmpty else { return }
             PyTool.run("notion_move", ["--moved-to", url, "--page", oldURL, "--lang", L10n.lang == "uk" ? "uk" : "en"],

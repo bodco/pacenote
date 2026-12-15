@@ -173,8 +173,20 @@ final class HubSpotTasks: ObservableObject {
     /// HubSpot task, once. When Notion tasks are set up too, only when the PM chose HubSpot for new tasks.
     func afterCall(file: String) {
         let dest = destination
-        Task { await flow.afterCall(file: file, folder: CallLayout.liveFolder(of: file), destination: dest, draft: draft) }
+        Self.afterCallRunning.insert(file)
+        Task {
+            defer { Self.afterCallRunning.remove(file) }
+            // PB-6 T4b: a call whose files were deleted makes no tasks by itself
+            guard await CallWriteGate.auto(file: file, place: nil, what: "hubspot tasks") else { return }
+            // PB-6 T9: nor one whose HubSpot extras were deleted (the ledger's `hubspotExtras`)
+            guard await CallWriteGate.autoExtras(file: file, system: .hubspot, what: "hubspot tasks") else { return }
+            await flow.afterCall(file: file, folder: CallLayout.liveFolder(of: file), destination: dest, draft: draft)
+        }
     }
+
+    /// PB-6 T10a fix round 2 (spec 4.3 step 1): calls whose after-call HubSpot tasks are being made (they write the
+    /// call's `.crm-log.json` outside `CRMCallQueue`). "Delete call…" refuses while its call is here. Main actor only.
+    static var afterCallRunning: Set<String> = []
 
     // MARK: the call window
 

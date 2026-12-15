@@ -7,8 +7,28 @@ import PacenoteCallsCore
 /// M1-M2 core is Python (see SPEC 2.0); the protocol is the call files and app_root/control|state.
 final class CallEngine {
     static let shared = CallEngine()
+    init() { workspaceAppStart() }         // PB-122 app-T3: the app-start wipe (spec 4.2 item 5), off the main thread
     var recorder: Process?
     var sidecar: Process?
+    /// PB-190: the error code (Analytics.errorCode) of the last 2 KB of one of the app's logs; never the text.
+    func logTailCode(_ name: String) -> String {
+        guard let h = FileHandle(forReadingAtPath: (appRoot as NSString).appendingPathComponent("logs/" + name)) else { return "other" }
+        defer { try? h.close() }
+        let size = (try? h.seekToEnd()) ?? 0
+        try? h.seek(toOffset: size > 2048 ? size - 2048 : 0)
+        return Analytics.errorCode(message: String(decoding: (try? h.readToEnd()) ?? Data(), as: UTF8.self))
+    }
+    /// PB-190: shows `key` (or `key.other`) as an error notice; the log is read off the main thread (PB-164).
+    func notifyFromLogTail(_ log: String, key: String) {
+        DispatchQueue.global(qos: .utility).async {
+            let missing = self.logTailCode(log) == "module_missing"
+            DispatchQueue.main.async {
+                self.notify(L(missing ? key : key + ".other"), level: .error, settingsTab: missing ? "components" : nil)
+            }
+        }
+    }
+    /// PB-190: the start found the tips modules missing: the call is recorded and transcribed, the tips engine is not started.
+    var tipsEngineBlocked = false
     var poll: Timer?
     var onReady: ((EngineStatus) -> Void)?
 
@@ -53,6 +73,9 @@ final class CallEngine {
     private var judgeFactsFile: String?
     var sidecarRestarts = 0
     var projectRoot = ""
+    /// Ask threads (07.12): the call's project folder and the folders added to it; a source the PM clicks in a thread
+    /// opens only inside them (ThreadSource.resolve).
+    var threadRoots: [String] = []
     /// 2026-10-23: a visible confirmation that the call ended and the transcript is saved (menu, tips window).
     var lastCallSummary = ""
     var lastLines = 0
@@ -119,6 +142,9 @@ final class CallEngine {
         return L("menubar.lastCall.detail", ["tips": String(format: "%.2f", tips), "notes": String(format: "%.2f", notes)])
     }
     static let callEnded = Notification.Name("LiveTipsCallEnded")
+    /// PB-262: the call is saved and over for the PM (tips window, menu, history, Up next switch); callEnded follows
+    /// when the transcript is complete (at once when nothing was left to transcribe).
+    static let callSaved = Notification.Name("LiveTipsCallSaved")
 
     /// 0.24.1 (F6): the base set's missing steps, from its files (fast; setup.sh check is the exact one).
     var baseMissing: [String] {
@@ -156,7 +182,7 @@ final class CallEngine {
         let fm = FileManager.default
         guard fm.fileExists(atPath: (core as NSString).appendingPathComponent("VERSION")) else { return }   // dev build
         var restored: [String] = []
-        for rel in ["src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py", "src/translate.py", "bin/lt", "bin/read_delta.py", "bin/audiocap"] {
+        for rel in ["src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py", "src/rehearsal_memory.py", "src/translate.py", "src/asr_choice.py", "bin/lt", "bin/read_delta.py", "bin/audiocap"] {
             let src = (core as NSString).appendingPathComponent(rel), dst = (appRoot as NSString).appendingPathComponent(rel)
             guard let a = fm.contents(atPath: src) else { continue }
             if fm.contents(atPath: dst) == a { continue }
@@ -164,6 +190,9 @@ final class CallEngine {
             try? fm.removeItem(atPath: tmp)
             do {
                 try fm.copyItem(atPath: src, toPath: tmp)
+                // PB-214: copyItem keeps com.apple.quarantine of a downloaded bundle, and a quarantined helper that
+                // the user has not approved waits for Gatekeeper (setup.sh strips it the same way).
+                removexattr(tmp, "com.apple.quarantine", 0)
                 _ = try fm.replaceItemAt(URL(fileURLWithPath: dst), withItemAt: URL(fileURLWithPath: tmp))
                 try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dst)
                 restored.append(rel)
@@ -181,19 +210,59 @@ final class CallEngine {
     func ensureAudioHelper() -> String? {
         let bin = (appRoot as NSString).appendingPathComponent("bin/audiocap")
         guard FileManager.default.isExecutableFile(atPath: bin) else { return nil }
+        // PB-200: a failed probe writes why to logs/recorder.log (signal, exit code, the helper's stderr tail),
+        // so "blocked by macOS" can be explained without Console.app (dyld: "built for a newer macOS", AMFI, etc.).
+        func note(_ s: String) {
+            let logs = (appRoot as NSString).appendingPathComponent("logs/recorder.log")
+            FileHandle.forAppending(path: logs)?.write("\n\(Date()) audio helper probe failed: \(s)\n".data(using: .utf8)!)
+        }
+        // PB-205: the cause the card names comes from SystemCheck.classify of what macOS did to the helper.
+        // PB-216: only an exit with code 0 is healthy. A helper still running at the deadline waits for macOS approval
+        // (Gatekeeper, PB-214): it is killed and counted as a failure (HelperProbe.Failure.blockedBySecurity).
+        var last: SystemCheck.Probe?
+        var lastFailure: HelperProbe.Failure?
         func probe() -> Bool {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: bin)
             p.arguments = ["--help"]
             p.standardOutput = FileHandle.nullDevice
-            p.standardError = FileHandle.nullDevice
-            do { try p.run() } catch { return false }
-            let deadline = Date().addingTimeInterval(4)
+            let err = Pipe()
+            p.standardError = err
+            do { try p.run() } catch {
+                lastFailure = .notStarted; last = SystemCheck.Probe(startErrno: SystemProbe.errnoOf(error))
+                note("could not start: \(error.localizedDescription)"); return false
+            }
+            let deadline = Date().addingTimeInterval(HelperProbe.probeSeconds)
             while p.isRunning && Date() < deadline { usleep(50_000) }
-            if p.isRunning { p.terminate(); return true }
-            return !(p.terminationReason == .uncaughtSignal)
+            let running = p.isRunning
+            if running {
+                p.terminate(); usleep(200_000)
+                if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+            }
+            let signaled = !running && p.terminationReason == .uncaughtSignal
+            let o = HelperProbe.outcome(started: true, running: running, signaled: signaled,
+                                        status: running ? 0 : p.terminationStatus)
+            lastFailure = HelperProbe.failure(of: o)
+            if HelperProbe.isHealthy(o) { return true }
+            // dyld names the needed macOS near the top of stderr: classify on up to 4 KB, log the last 600 bytes
+            let all = running ? "" : String(decoding: err.fileHandleForReading.availableData.prefix(4096), as: UTF8.self)
+            if !running { last = signaled ? SystemCheck.Probe(signal: p.terminationStatus, stderr: all)
+                                          : SystemCheck.Probe(exitCode: p.terminationStatus, stderr: all) }
+            note(HelperProbe.logNote(o, stderrTail: String(decoding: Array(all.utf8.suffix(600)), as: UTF8.self)))
+            return false
         }
         if probe() { return nil }
+        // a bundled helper that needs a newer macOS is the same file after a reinstall: copying the core again cannot
+        // help. A stale copy left by an older version can (the bundle holds a build for this macOS), so it is tried.
+        var cause = last.map { SystemCheck.classify($0) } ?? .other
+        if case .newerMacOS = cause {
+            // read here, not in SystemProbe: this function is the known off-main file reader of the call start (PB-164 baseline)
+            let inApp = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/audiocap")
+            let os = ProcessInfo.processInfo.operatingSystemVersion
+            let running = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+            if let d = try? Data(contentsOf: inApp, options: .mappedIfSafe),
+               SystemCheck.minos(ofMachO: d).contains(where: { SystemCheck.isNewer($0, than: running) }) { return SystemProbe.helperMessage(cause) }
+        }
         if let res = Bundle.main.resourcePath {
             let s = Process()
             s.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -205,7 +274,12 @@ final class CallEngine {
             try? s.run()
             s.waitUntilExit()
         }
-        return probe() ? nil : L("eng.helperBlocked")
+        if probe() { return nil }
+        // PB-216: a helper that did not answer is never taken as working (no silent empty recording); a hang gets its own text
+        if lastFailure == .blockedBySecurity { return SystemProbe.helperError(L("eng.helperWaitingApproval")) }     // PB-243: gets Copy diagnostics
+        // PB-205: otherwise the card names the cause and its fix (falls back to L("eng.helperBlocked") for .other)
+        cause = last.map { SystemCheck.classify($0) } ?? cause
+        return SystemProbe.helperMessage(cause)
     }
 
     /// PB-30: translate_cmd and translate_dir in <app folder>/config.json; empty when this call may not use the AI route.
@@ -286,6 +360,7 @@ final class CallEngine {
         let project: Project?
         let tipFrequency: String
         let sheet: String            // PB-89: the Meeting Sheet mode of the chosen preparation (call_started.sheet)
+        var projectDir: String? = nil   // PB-122 app-T3: the recorder's project directory (the workspace in M2 and M3)
     }
     enum StartPrep { case ready(StartFiles), refused(String) }
 
@@ -319,6 +394,10 @@ final class CallEngine {
         try? FileManager.default.removeItem(atPath: (root as NSString).appendingPathComponent("state/status.json"))
         let tipFrequency = TipFrequency.clean(c.tipFrequency)     // PB-121: read once per call
         var req = resume?.startRequest() ?? request       // PB-130 (AC17): the stored part 1 request plus resume_file
+        req = WorkspaceService.startRequest(req, project: project, flagOn: SX3Flag.on(c), support: AppPaths.support.path)   // PB-122 app-T3: M2 and M3 record into the workspace
+        if WorkspaceService.applies(project, flagOn: SX3Flag.on(c)), let d = req["project_dir"] as? String {
+            try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
+        }
         req["prompter"] = false            // Live Tips shows its own window
         req["stem_suffix"] = ".app"        // own files (<stem>.app.*): the skill can record the same call
         if tipFrequency == "off" { req["tip_frequency"] = "off" }   // PB-121: the call starts with the Tips switch off
@@ -344,7 +423,8 @@ final class CallEngine {
         // PB-52 G2 (S5): call-active.json, no indexing request while it exists. Written here, before the recorder runs,
         // so the end of the call (which removes it on the main thread) always comes after it
         EvidenceService.callStarted()
-        return .ready(StartFiles(process: p, project: project, tipFrequency: tipFrequency, sheet: CallBriefSignal.sheet(request)))
+        return .ready(StartFiles(process: p, project: project, tipFrequency: tipFrequency, sheet: CallBriefSignal.sheet(request),
+                                 projectDir: req["project_dir"] as? String))
     }
 
     /// PB-164 (fix round 8): the start's last step on the main thread: the engine's state, the recorder's run and the
@@ -373,7 +453,7 @@ final class CallEngine {
             AnalyticsTracker.onMain { AnalyticsTracker.shared.callStarted(request: request, tipsRoute: tipsRoute, from: from, sheet: sheet) }     // 0.19.0 (S4): v2 call_started
         }
         sidecarRestarts = 0
-        projectRoot = resume?.projectRoot ?? (request["project_dir"] as? String) ?? ""
+        projectRoot = resume?.projectRoot ?? files.projectDir ?? (request["project_dir"] as? String) ?? ""   // PB-122 app-T3: the recorder's folder
         projectConfig = resume?.projectConfig ?? (request["project_config"] as? String) ?? ""
         // 0.8.8 (rules/decisions.yaml > snapshot): refresh the active decisions; the engine reads the file, never Notion
         let project = files.project
@@ -404,13 +484,25 @@ final class CallEngine {
             state.reading = true
             let lastKnownFile = self?.lastFile
             Self.statusQueue.async {
-                let ended = !p.isRunning
-                let st = EngineStatus.load(path: path)
+                let exited = !p.isRunning
+                var st = EngineStatus.load(path: path)
+                // PB-262: the recorder saved the call and transcribes its tail in the background: the call ends now
+                let ended = exited || (st.state == "stopped" && st.finishing)
+                // PB-172: a recorder that died in the model load left its status live; close it at once (the load it
+                // died in still counts for the NothingRecorded reason and rec_model_load ok=false)
+                var diedLoading = false
+                if exited, DeadCall.closeIfDead(statusPath: path, engineRunning: false) {
+                    diedLoading = st.state == "loading_model"; st.state = "stopped"
+                }
                 // A last known file is captured on main before the status read starts.
                 let saved = ended && (st.file ?? lastKnownFile).map { FileManager.default.fileExists(atPath: $0) } == true
                 DispatchQueue.main.async {
                     state.reading = false
                     guard let self, t.isValid, self.poll === t else { return }
+                    if diedLoading {
+                        self.sawLoading = true
+                        if self.loadingSince == nil { self.loadingSince = self.usageStart ?? Date() }
+                    }
                     self.pollTick(t, st, state, ended: ended, saved: saved)
                 }
             }
@@ -462,6 +554,7 @@ final class CallEngine {
             if !p.sidecarStarted, let file = st.file, ["recording", "loading_model", "standby"].contains(st.state),
                p.resume == nil || p.accepted != nil {
                 p.sidecarStarted = true
+                self.workspaceRegister(file: file)      // PB-122 app-T3: the call's first files are pending from the start
                 if let r = p.resume, let n = p.accepted {
                     // PB-130 (R4): the first engine of a continued part reads the earlier parts as context only
                     self.onReady?(st)
@@ -489,12 +582,19 @@ final class CallEngine {
                let sc = self.sidecar, !sc.isRunning, self.sidecarRestarts < 5 {
                 self.sidecarRestarts += 1
                 self.startSidecar(file: file, status: st, fromStart: false)
+                // PB-190: the engine keeps dying (a missing module, a broken install): say so once instead of silence
+                if self.sidecarRestarts == 5 {
+                    AppLog.app("tips engine: stopped 5 times, tips are off for this call (see tips-engine.log)")
+                    self.notifyFromLogTail("tips-engine.log", key: "preflight.tipsDown")
+                }
             }
     }
 
     /// PB-164 (fix round 11): the recorder ended. Runs once per call part (the poll's timer is invalidated first).
     func pollEnded(_ t: Timer, _ st: EngineStatus, _ p: CallPoll, saved: Bool) {
             t.invalidate()
+            // PB-262: a recorder still running here saved the call and transcribes its tail in the background
+            let tail = self.recorder.flatMap { $0.isRunning ? $0 : nil }
             self.recorder = nil
             self.meetingLock?.release(); self.meetingLock = nil      // PB-145: the meeting is free for another app
             // PB-130: a Continue the recorder refused (or that never got going) recorded no part: no call_ended, no rebuild
@@ -505,15 +605,9 @@ final class CallEngine {
                                    priorSeconds: p.resume?.recordedSeconds)
             }
             CallRecorder.shared.callEnded()       // 0.9.5: the recording ends with the call (and goes to Drive if set)
-            // The tips engine ends by itself a few seconds after the recorder and writes the call summary
-            // card; it is stopped only if it hangs (P2 26.10).
-            let sc = self.sidecar
-            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { if sc?.isRunning == true { sc?.terminate() } }
-            // PB-91; PB-130: a refused Continue recorded nothing, so part 1's quality facts stay as they are
-            if !refused, let file = st.file ?? self.lastFile { self.writeQuality(file: file, after: sc, facts: self.qualityArgs) }
-            IndexService.shared.resume()
-            LocalAIService.shared.holdForCall(false)   // 0.26.3: from now on it quits after its idle minutes
             if let r = p.resume, refused {
+                IndexService.shared.resume()
+                LocalAIService.shared.holdForCall(false)
                 // no callEnded for a part never recorded: what that observer would end is ended here (PB-52 S5:
                 // call-active.json, or project memory indexing waits until the next call or app restart)
                 EvidenceService.callEnded()
@@ -541,19 +635,90 @@ final class CallEngine {
             if let h = ResumableCall.historyAtPartEnd(ended, continued: p.resume != nil) {
                 info["recorded_seconds"] = h.recordedSeconds; info["resumed"] = h.resumed
             }
+            info["finishing"] = tail != nil
+            // PB-262: the tips window and the menu end the call now (callSaved); what reads the whole transcript (the
+            // notes, the server copy, quality, the tips engine's wrap-up) runs once the recorder has exited (callEnded)
+            NotificationCenter.default.post(name: CallEngine.callSaved, object: nil, userInfo: info)
+            let snap = AfterTail(file: st.file ?? self.lastFile, prior: prior, partLines: self.lastLines, info: info, poll: p,
+                                 sidecar: self.sidecar, quality: self.qualityArgs, ctx: self.liveContext,
+                                 request: self.callRequest, tips: self.appTipsFile,
+                                 judgeFacts: self.judgeFacts, judgeFactsFile: self.judgeFactsFile)
+            guard let tail else { afterTail(snap); return }
+            AppLog.app("call: saved, the transcript is finished in the background")
+            if let f = snap.file { Self.tailsRunning.insert(f) }
+            let root = appRoot
+            DispatchQueue.global(qos: .utility).async {
+                while tail.isRunning { Thread.sleep(forTimeInterval: 1) }
+                let rec = snap.file.flatMap { CallTail.record(appRoot: root, file: $0) }
+                DispatchQueue.main.async {
+                    var s = snap
+                    if let r = rec, r.lines > s.partLines { s.partLines = r.lines }
+                    AppLog.app("call: the transcript is finished (\(s.prior + s.partLines) lines)")
+                    if let f = s.file { Self.tailsRunning.remove(f) }
+                    self.afterTail(s)
+                }
+            }
+    }
+
+    /// PB-262: the transcripts whose tail this app's recorder still writes (Continue waits for them; memory only).
+    static let tailsRunning = LockedSet()
+
+    /// PB-262: what the end of a call holds for its notes, taken at the saved moment (an Up next start replaces the
+    /// live fields while the tail runs).
+    struct AfterTail {
+        let file: String?
+        let prior: Int
+        var partLines: Int
+        let info: [String: Any]
+        let poll: CallPoll
+        let sidecar: Process?
+        let quality: [String]
+        let ctx: CallContext
+        let request: [String: Any]
+        let tips: String?
+        let judgeFacts: [String]
+        let judgeFactsFile: String?
+    }
+
+    /// PB-262: the second half of the end of a call, once its transcript is complete (at once when there was no tail).
+    func afterTail(_ s: AfterTail) {
+            let p = s.poll, lines = s.prior + s.partLines
+            if let f = s.file { self.workspaceAfterCall(file: f) }   // PB-122 app-T3: pending, wiped only when confirmed
+            // The tips engine ends by itself a few seconds after the recorder and writes the call summary
+            // card; it is stopped only if it hangs (P2 26.10).
+            let sc = s.sidecar
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { if sc?.isRunning == true { sc?.terminate() } }
+            if let file = s.file { self.writeQuality(file: file, after: sc, facts: s.quality) }      // PB-91
+            if !self.isRunning {           // PB-262: a next call started meanwhile keeps them paused until it ends
+                IndexService.shared.resume()
+                LocalAIService.shared.holdForCall(false)   // 0.26.3: from now on it quits after its idle minutes
+            }
+            var info = s.info
+            info["lines"] = lines
+            info["finishing"] = false
             NotificationCenter.default.post(name: CallEngine.callEnded, object: nil, userInfo: info)
-            if let file = st.file ?? self.lastFile {
-                if p.resume != nil {
+            if let file = s.file {
+                if DeadCall.skipsNotes(lines: lines) {
+                    // PB-172: nothing was recorded (the recorder ended in the model load): no notes, no Notion page, no judge.
+                    // The call page shows why (NothingRecorded).
+                    AppLog.app("call: no lines, the notes after the call are skipped")
+                } else if p.resume != nil {
                     // PB-130 (R2): the entry written by partEnded drives it (rebuild, or only the held add; nothing
                     // for a project without the AI permission); today's three calls never run for a continued part
                     MainActor.assumeIsolated { self.runRebuild(file: file) }
                 } else if p.apiAllowed {
-                    self.writeToNotion(file: file, lines: self.lastLines)
-                    self.runJudge(file: file)          // background, optional: never blocks the UI or the call
+                    self.writeToNotion(file: file, lines: s.partLines, ctx: s.ctx, done: {})
+                    self.judgeFacts = s.judgeFacts; self.judgeFactsFile = s.judgeFactsFile
+                    self.runJudge(file: file, request: s.request, tips: s.tips)   // background, optional: never blocks the UI or the call
                     self.notionTasksAfterCall(file: file)
                 } else {
-                    self.runJudge(file: file, why: "no_route")     // PB-92: AI off for the project, only the skip is written
+                    self.judgeFacts = s.judgeFacts; self.judgeFactsFile = s.judgeFactsFile
+                    self.runJudge(file: file, why: "no_route", request: s.request, tips: s.tips)     // PB-92: AI off, only the skip is written
                 }
+                // PB-15 A7: the person's call analysis joins its queue at the notes' moment and runs after them, never
+                // blocking them; a project with the AI off gets the local-only state there with no request (A6)
+                // (a continued part is analyzed as a whole call when its rebuild ends, CallEngineContinue.runSteps)
+                if p.resume == nil { MainActor.assumeIsolated { CallAnalysisService.shared.afterCall(file: file, apiAllowed: p.apiAllowed) } }
             }
     }
 
@@ -568,8 +733,11 @@ final class CallEngine {
         if fm.fileExists(atPath: CallLayout.sidecar(stem, ".brief.md")), fm.fileExists(atPath: CallLayout.sidecar(base, ".brief.md")) {
             try? fm.removeItem(atPath: CallLayout.sidecar(stem, ".brief.prev.md")); try? fm.copyItem(atPath: CallLayout.sidecar(stem, ".brief.md"), toPath: CallLayout.sidecar(stem, ".brief.prev.md"))
         }
+        // PB-170: the replaced preparation's numbers never stay with the call (the late one may have none)
+        if !fm.fileExists(atPath: CallLayout.sidecar(base, CallUsageEvents.prepSuffix)) { try? fm.removeItem(atPath: CallLayout.sidecar(stem, CallUsageEvents.prepSuffix)) }
         // 0.10.0 (Meeting Sheet, phase 7): + .sheet.json, live takes the sheet as its base
-        for ext in [".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json", PromptAdditions.stampSuffix] where fm.fileExists(atPath: CallLayout.sidecar(base, ext)) {
+        for ext in [".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json", PromptAdditions.stampSuffix,
+                    CallUsageEvents.prepSuffix] where fm.fileExists(atPath: CallLayout.sidecar(base, ext)) {
             let dst = CallLayout.sidecar(stem, ext)
             let tmp = dst + ".tmp"
             try? fm.removeItem(atPath: tmp)
@@ -614,7 +782,8 @@ final class CallEngine {
             auto = false
             let base = String(chosen.dropLast(chosen.hasSuffix(".sheet.json") ? ".sheet.json".count : ".brief.md".count))
             let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
-            for ext in [".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json", PromptAdditions.stampSuffix] {
+            for ext in [".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json", PromptAdditions.stampSuffix,
+                        CallUsageEvents.prepSuffix] {      // PB-170: the preparation's numbers for call_usage
                 let dst = CallLayout.sidecar(stem, ext)
                 if FileManager.default.fileExists(atPath: CallLayout.sidecar(base, ext)), !FileManager.default.fileExists(atPath: dst) {
                     try? FileManager.default.copyItem(atPath: CallLayout.sidecar(base, ext), toPath: dst)
@@ -660,6 +829,14 @@ final class CallEngine {
         return ["uk", "en"].contains(r) ? r : "en"
     }
 
+    /// PB-266: the tips engine's call languages (its prompt says "Languages: ..." and keeps a one-language call in that
+    /// language) are this call's, not config.json's: with no "langs" there every call was told English only.
+    nonisolated static func sidecarLangs(_ req: [String: Any], core: [String: Any]) -> [String] {
+        if let l = req["langs"] as? [String], !l.isEmpty { return l }
+        if let l = core["langs"] as? [String], !l.isEmpty { return l }
+        return ["en"]
+    }
+
     /// PB-32 S5 (D56, owner answer 3A): the languages the tips window may switch between. Only a mixed call (two or
     /// more of uk/en chosen in Start call) has a switch; a one-language call has none, whatever the interface language is.
     nonisolated static func tipsLangs(_ req: [String: Any]) -> [String] {
@@ -684,7 +861,7 @@ final class CallEngine {
             "periodic_classify_s": 20, "max_parallel_calls": 4, "max_tokens": ["classify": 60, "tip": 900],
             "request_extra": ["classify": ["thinking": ["type": "disabled"]], "tip": ["thinking": ["type": "between_tools"]]],
             "me_label": core["me_label"] ?? "Me", "them_label": core["them_label"] ?? "Other",
-            "name_aliases": c.nameAliases, "langs": core["langs"] ?? ["en"], "tips_lang": Self.tipsLang(callRequest, ui: c.uiLanguage),      // 0.8.5 (owner): the meeting's language
+            "name_aliases": c.nameAliases, "langs": Self.sidecarLangs(callRequest, core: core), "tips_lang": Self.tipsLang(callRequest, ui: c.uiLanguage),      // 0.8.5 (owner): the meeting's language
             "budget": ["ledger": SpendLedger.defaultPath, "call_soft_usd": c.budget.callSoftUSD,
                        "call_hard_usd": c.budget.callHardUSD, "monthly_hard_usd": c.budget.monthlyHardUSD]]
         // Call context: the PM's note, the project's current state and local files found for it (lt search).
@@ -745,11 +922,17 @@ final class CallEngine {
         // the playbook folder (or a folder inside it) added to the call is never searched as a project folder
         for d in ws + dirs where !extra.contains(d) && !CompanyPlaybook.inside(d, pbDir) { extra.append(d) }
         if !extra.isEmpty { sc["extra_dirs"] = extra }
+        threadRoots = ([projectRoot] + extra).filter { !$0.isEmpty }     // ask threads: where a clicked source may open
         if let pb { sc["company_playbook"] = pb }
         if let d = try? JSONSerialization.data(withJSONObject: sc, options: [.prettyPrinted]) {
             try? d.write(to: URL(fileURLWithPath: cfgPath), options: .atomic)
         }
         let stem = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
+        if tipsEngineBlocked {
+            sidecar = nil       // no finished process of an earlier call to be "restarted" as a crash
+            AppLog.app("tips engine not started: its modules are missing (Settings > Components)")
+            return
+        }
         let tipsOut = status.tipsFile ?? CallLayout.sidecar(file, ".tips.jsonl")
         appTipsFile = tipsOut
         let p = Process()
@@ -864,6 +1047,11 @@ final class CallEngine {
             let actual = switched.map { Analytics.provider(route: $0) }
             // PB-145 stage 2: which route wrote the notes, as the calls package's route report (route names only)
             AppLog.app("AI route: " + AIRouteAdapter.report(job: "after_notes", chosen: ran, switchedTo: switched, ok: ok).line)
+            // PB-190: notes that did not come say so (the log has the reason), instead of writing nothing
+            if !ok {
+                AppLog.app("notes: failed call=\(AppLog.stem(file)) exit=\(proc.terminationStatus) (see notes.log)")
+                CallEngine.shared.notifyFromLogTail("notes.log", key: "preflight.notesFailed")
+            }
             AnalyticsTracker.onMain {
                 AnalyticsTracker.shared.perf("notes_after", ms: ms, provider: actual ?? prov, ok: ok)
                 if !ok { AnalyticsTracker.shared.error("ai", code, provider: prov, fallbackTo: actual) }
@@ -919,10 +1107,24 @@ final class CallEngine {
     /// --fill). Nothing when the call has no page yet: the page write itself then fills in what is there.
     /// PB-130: `page` (the recorded page id when CallHistory has no URL), `resumed` (a continued call: the transcript
     /// sub-page is replaced too; a gone page answers page_gone) and `done` (the second end's next step) are its additions.
-    @MainActor func fillNotionNotes(file: String, page: String? = nil, resumed: Bool? = nil, done: (@MainActor ([String: Any]) -> Void)? = nil) {
+    /// PB-6 T4a: `pass` comes only from NotionWriteGate; without it the fill asks the gate first and runs again with it.
+    @MainActor func fillNotionNotes(file: String, page: String? = nil, resumed: Bool? = nil, pass: NotionGatePass? = nil,
+                                    done: (@MainActor ([String: Any]) -> Void)? = nil) {
         let c = config
         guard let url = page ?? CallHistory.shared.records.first(where: { $0.file == file })?.notionURL, !url.isEmpty,
               !c.engine.python.isEmpty else { done?([:]); return }
+        guard let pass, pass.covers(file) else {
+            NotionWriteGate.auto(file: file, what: "notes fill") { [weak self] p, d in
+                guard let self else { done?([:]); return }
+                if let p { self.fillNotionNotes(file: file, page: page, resumed: resumed, pass: p, done: done); return }
+                // a page deleted for good, or a deleted call, is never filled: it leaves the launch queue (a pending or
+                // unreadable answer keeps it, so a cancelled deletion still gets its notes)
+                if d == .callDeleted { self.notionFillQueue.remove(file) }
+                if case .deleted = d { self.notionFillQueue.remove(file) }
+                done?(["ok": false, "code": "deleted"])
+            }
+            return
+        }
         if Self.notionFills.contains(file) {
             if let done {       // PB-130: the second end waits for the running fill, then runs its own
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
@@ -1160,86 +1362,93 @@ final class CallEngine {
             notionResult = L("notion.err.noDatabase"); notify(notionResult, level: .error, settingsTab: "notion"); skip(); return
         }
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { skip(); return }
-        rememberLastCall(file: file, ctx: ctx)
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
-        let projectName = ((callRequest["project_dir"] as? String).map { ($0 as NSString).lastPathComponent }) ?? ""
-        var args: [String] = ["-m", "livetips_m0.wrapup_notion", "--md", file,
-                              "--lt", c.engine.python, (appRoot as NSString).appendingPathComponent("bin/lt"),
-                              "--model", c.models.analysis]   // 0.8.2: the "After the call" model
-        if proj != nil {
-            args += NotionTargets.projectArgs(c, proj)
-        } else {
-            args += ["--project-name", projectName]
-            if hasConfig { args += ["--project-config", projectConfig] }
-            // 0.8.8: a workspace call: its Workspace value (the workspace whose call folder holds the transcript)
-            let wsDir = (CallLayout.liveFolder(of: file) as NSString).deletingLastPathComponent
-            args += NotionTargets.workspaceArgs(c, ProjectRegistry.load(from: AppPaths.projects).workspaces.first { $0.root == wsDir }, kind: "meetings")
-        }
-        if !meetingsDB.isEmpty { args += ["--meetings-db", meetingsDB] }
-        if let r = renamed { args += ["--title", r] }
-        if let w = callRequest["scheduled_at"] as? String { args += ["--when", w] }   // the date and time set in Start call
-        // PB-127: the page is written at once, with no model request; notes still being written show a line that the
-        // notes fill in when they are ready (fillNotionNotes)
-        if notesComing { args += ["--notes", "pending"] }
-        if Thread.isMainThread { args += MainActor.assumeIsolated { Self.actionsArg(file) } }   // the call page's own task lines
-        p.arguments = args
-        p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
-        // PB-127 (review): no model request in this child, so it gets no AI keys, only the Notion token
-        var env = ProcessInfo.processInfo.environment
-        for k in ["CLAUDE_API", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "CLAUDE_WORKSPACE"] { env.removeValue(forKey: k) }
-        env["LT_AI_STAGE"] = "after_notion"
-        env["LT_CALL"] = CallTag.of(file)        // PB-127: the page reports the call's after-call model requests (ai_calls)
-        env["LT_AI_STATE"] = AIRoute.statePath   // the ledger it reads sits next to this file
-        env["NOTION_TOKEN"] = notionToken          // passed to the child only, never written or logged
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        p.environment = env
-        let out = Pipe()
-        p.standardOutput = out
-        let log = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/notion.log"))
-        p.standardError = log
-        notionResult = L("notion.writing")
-        p.terminationHandler = { [weak self] proc in
-            Self.notionWrites.remove(file)
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            log?.write(data)
-            let line = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map(String.init) ?? ""
-            let d = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
-            DispatchQueue.main.async {
-                guard let self = self else { done?(); return }
-                if let c = d["cost_usd"] as? Double, c > 0 {
-                    var lc = self.lastCall; lc["notes_usd"] = c; self.lastCall = lc
-                    SpendDays.add(c)
-                    MainActor.assumeIsolated { CallHistory.shared.addCost(file: file, c) }
-                }
-                if (d["ok"] as? Bool) == true, let url = d["url"] as? String {
-                    self.notionResult = url; UsageLog.log("notion_page_written")
-                    IntegrationIssues.shared.clear(.notion)      // PB-13: a written page is a good answer
-                    let ai = Self.aiCallsNote(d)
-                    if !ai.isEmpty { AppLog.app("notion: page written call=\(AppLog.stem(file))" + ai) }
-                    MainActor.assumeIsolated {
-                        CallHistory.shared.setNotion(file: file, url: url)
-                        if (d["notes"] as? String) == "pending" {
-                            self.notionFillQueue.add(file)      // PB-127 (review 3): kept until a fill lands, across a relaunch
-                            // PB-127: the notes ended while the page was being written: fill them in now
-                            if !Self.notesInWork.contains(CallNotes.path(file)) { self.fillNotionNotes(file: file) }
-                        }
-                    }
-                    // 2026-11-10 (owner): no modal on success; it stole focus after every call. The link is on the call page.
-                } else {
-                    self.notionFailed((d["error"] as? String) ?? "", file: file)
-                    let code = Analytics.errorCode(message: (d["error"] as? String) ?? "")      // S5: the code, never the text
-                    AnalyticsTracker.onMain { AnalyticsTracker.shared.error("notion", code, provider: "notion") }
-                }
-                done?()
+        // PB-6 T4a: a call deleted from Notion (or whose deletion runs or failed, or whose files were deleted) gets no
+        // page; the notes above are local and still written
+        NotionWriteGate.auto(file: file, what: "page write") { [weak self] pass, _ in
+            guard let self, pass != nil else { skip(); return }
+            rememberLastCall(file: file, ctx: ctx)
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
+            let projectName = ((callRequest["project_dir"] as? String).map { ($0 as NSString).lastPathComponent }) ?? ""
+            var args: [String] = ["-m", "livetips_m0.wrapup_notion", "--md", file,
+                                  "--lt", c.engine.python, (appRoot as NSString).appendingPathComponent("bin/lt"),
+                                  "--model", c.models.analysis]   // 0.8.2: the "After the call" model
+            if proj != nil {
+                args += NotionTargets.projectArgs(c, proj)
+            } else {
+                args += ["--project-name", projectName]
+                if hasConfig { args += ["--project-config", projectConfig] }
+                // 0.8.8: a workspace call: its Workspace value (the workspace whose call folder holds the transcript)
+                let wsDir = (CallLayout.liveFolder(of: file) as NSString).deletingLastPathComponent
+                args += NotionTargets.workspaceArgs(c, ProjectRegistry.load(from: AppPaths.projects).workspaces.first { $0.root == wsDir }, kind: "meetings")
             }
-        }
-        Self.notionWrites.insert(file)
-        do { try p.run() } catch {
-            Self.notionWrites.remove(file)
-            notionResult = L("notion.err.start", ["why": error.localizedDescription])
-            notify(notionResult, level: .error, retry: { [weak self] in self?.writeToNotion(file: file) })
-            skip()
+            if !meetingsDB.isEmpty { args += ["--meetings-db", meetingsDB] }
+            if let r = renamed { args += ["--title", r] }
+            if let w = callRequest["scheduled_at"] as? String { args += ["--when", w] }   // the date and time set in Start call
+            // PB-127: the page is written at once, with no model request; notes still being written show a line that the
+            // notes fill in when they are ready (fillNotionNotes)
+            if notesComing { args += ["--notes", "pending"] }
+            if Thread.isMainThread { args += MainActor.assumeIsolated { Self.actionsArg(file) } }   // the call page's own task lines
+            p.arguments = args
+            p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
+            // PB-127 (review): no model request in this child, so it gets no AI keys, only the Notion token
+            var env = ProcessInfo.processInfo.environment
+            for k in ["CLAUDE_API", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "CLAUDE_WORKSPACE"] { env.removeValue(forKey: k) }
+            env["LT_AI_STAGE"] = "after_notion"
+            env["LT_CALL"] = CallTag.of(file)        // PB-127: the page reports the call's after-call model requests (ai_calls)
+            env["LT_AI_STATE"] = AIRoute.statePath   // the ledger it reads sits next to this file
+            env["NOTION_TOKEN"] = notionToken          // passed to the child only, never written or logged
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            p.environment = env
+            let out = Pipe()
+            p.standardOutput = out
+            let log = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/notion.log"))
+            p.standardError = log
+            notionResult = L("notion.writing")
+            p.terminationHandler = { [weak self] proc in
+                Self.notionWrites.remove(file)
+                self?.workspaceRegister(file: file)      // PB-122 app-T3: the notes the run wrote are pending too
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                log?.write(data)
+                let line = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map(String.init) ?? ""
+                let d = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
+                DispatchQueue.main.async {
+                    guard let self = self else { done?(); return }
+                    if let c = d["cost_usd"] as? Double, c > 0 {
+                        var lc = self.lastCall; lc["notes_usd"] = c; self.lastCall = lc
+                        SpendDays.add(c)
+                        MainActor.assumeIsolated { CallHistory.shared.addCost(file: file, c) }
+                    }
+                    if let page = CallDelete.notionCapture(d) {     // PB-6 T3: url, page id and created
+                        let url = page.url
+                        self.notionResult = url; UsageLog.log("notion_page_written")
+                        IntegrationIssues.shared.clear(.notion)      // PB-13: a written page is a good answer
+                        let ai = Self.aiCallsNote(d)
+                        if !ai.isEmpty { AppLog.app("notion: page written call=\(AppLog.stem(file))" + ai) }
+                        MainActor.assumeIsolated {
+                            CallHistory.shared.setNotion(file: file, capture: page)
+                            if (d["notes"] as? String) == "pending" {
+                                self.notionFillQueue.add(file)      // PB-127 (review 3): kept until a fill lands, across a relaunch
+                                // PB-127: the notes ended while the page was being written: fill them in now
+                                if !Self.notesInWork.contains(CallNotes.path(file)) { self.fillNotionNotes(file: file) }
+                            }
+                        }
+                        // 2026-11-10 (owner): no modal on success; it stole focus after every call. The link is on the call page.
+                    } else {
+                        self.notionFailed((d["error"] as? String) ?? "", file: file)
+                        let code = Analytics.errorCode(message: (d["error"] as? String) ?? "")      // S5: the code, never the text
+                        AnalyticsTracker.onMain { AnalyticsTracker.shared.error("notion", code, provider: "notion") }
+                    }
+                    done?()
+                }
+            }
+            Self.notionWrites.insert(file)
+            do { try p.run() } catch {
+                Self.notionWrites.remove(file)
+                notionResult = L("notion.err.start", ["why": error.localizedDescription])
+                notify(notionResult, level: .error, retry: { [weak self] in self?.retryNotionPage(file: file) })
+                skip()
+            }
         }
     }
 
@@ -1252,8 +1461,17 @@ final class CallEngine {
         notionResult = L(k == .tooShort ? "notion.tooShort" : "notion.err." + k.rawValue)
         switch k.fix {
         case .settings: notify(notionResult, level: k.level, settingsTab: "notion")
-        case .retry: notify(notionResult, level: k.level, retry: { [weak self] in self?.writeToNotion(file: file) })
+        case .retry: notify(notionResult, level: k.level, retry: { [weak self] in self?.retryNotionPage(file: file) })
         case .none: notify(notionResult, level: k.level)
+        }
+    }
+
+    /// PB-6 T4a: Retry on a failed page write is the PM's click: a page deleted from Notion since asks "Send it again?".
+    func retryNotionPage(file: String) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                NotionWriteGate.manual(file: file, origin: .window) { [weak self] in self?.writeToNotion(file: file) }
+            }
         }
     }
 
@@ -1291,7 +1509,9 @@ final class CallEngine {
     /// call is judged (the skip reason goes into <stem>.quality.json). Any failure only leaves a line in logs/judge.log.
     /// PB-130: the whole-call rebuild of a continued call passes its snapshot's request and tips file.
     func runJudge(file: String, why: String = "", request: [String: Any]? = nil, tips: String? = nil) {
-        let callRequest = request ?? self.callRequest, appTipsFile = tips ?? self.appTipsFile
+        // PB-262 (review r1): a snapshot caller (request given) takes its tips as given, nil included: the live tips file
+        // may be a next call's by then
+        let callRequest = request ?? self.callRequest, appTipsFile = request != nil ? tips : (tips ?? self.appTipsFile)
         let ct = ((callRequest["call_type"] as? String) ?? "").lowercased()
         var facts = judgeFacts.isEmpty || judgeFactsFile != file
             ? ["--brief", CallBriefSignal.atEnd(transcript: file, chosen: false, late: false)]     // an orphan call: no call_ended
@@ -1353,6 +1573,19 @@ final class CallEngine {
         }
     }
 
+    /// PB-257: on the owner's Mac (QualityJudge.ownerKey) the calls a day or week cap sent to the night are read again
+    /// at 01:05 local time (queueJudgeLeftovers lists them only inside the night window, or when over 72 h old to close
+    /// them as expired) and judged one by one while no call is on. A wall-clock deadline: a Mac asleep at 01:05 does it
+    /// on a wake before 06:00, otherwise the next night. Started once at launch.
+    func scheduleNightJudge() {
+        guard UserDefaults.standard.bool(forKey: QualityJudge.ownerKey) else { return }
+        let wait = max(60, QualityJudge.nextNight(after: Date()).timeIntervalSinceNow)
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + wait) { [weak self] in
+            self?.queueJudgeLeftovers()
+            self?.scheduleNightJudge()
+        }
+    }
+
     /// Starts the judge for the first waiting call, unless one runs or a call is on.
     func pumpJudge() {
         guard judgeRunning?.isRunning != true, !isRunning, !judgeQueue.isEmpty else { return }
@@ -1367,7 +1600,8 @@ final class CallEngine {
         let core = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (appRoot as NSString).appendingPathComponent("config.json"))))) as? [String: Any] ?? [:]
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
-        p.arguments = QualityJudge.args(job, appWhy: why, meLabel: (core["me_label"] as? String) ?? "Me", stateDir: stateDir)
+        p.arguments = QualityJudge.args(job, appWhy: why, meLabel: (core["me_label"] as? String) ?? "Me", stateDir: stateDir,
+                                        owner: UserDefaults.standard.bool(forKey: QualityJudge.ownerKey))     // PB-257
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         p.qualityOfService = .background
         // the keys go to the child only when the judge may send a request; a skip only writes the reason
@@ -1423,7 +1657,8 @@ final class CallEngine {
     }
 
     /// PB-91 (CQ2, rules/quality.yaml > local): the call's quality numbers (tip lag, repeated topics, ratings, pins and
-    /// hides, questions to the PM) into <stem>.quality.json, from the call's own files: no AI, no network, every call.
+    /// hides, questions to the PM) into <stem>.quality.json, from the call's own files: no AI, every call; PB-257: the
+    /// said check only talks to the built-in embedding server on 127.0.0.1, nothing leaves the Mac.
     /// Starts once the tips engine has ended (it writes its last cards then, 25 s at most), in the background; the notes
     /// and Notion never wait for it. Any failure only leaves a line in logs/quality.log.
     func writeQuality(file: String, after engine: Process?, facts: [String]) {
@@ -1431,7 +1666,8 @@ final class CallEngine {
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
         let core = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (appRoot as NSString).appendingPathComponent("config.json"))))) as? [String: Any] ?? [:]
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        var args = ["-m", "livetips_m0.quality", "--md", file, "--write", "--me-label", (core["me_label"] as? String) ?? "Me"] + facts
+        // PB-257: --said asks the built-in bge-m3 server on 127.0.0.1 which tips the PM said (nothing leaves the Mac)
+        var args = ["-m", "livetips_m0.quality", "--md", file, "--write", "--said", "--me-label", (core["me_label"] as? String) ?? "Me"] + facts
         if !version.isEmpty { args += ["--app-version", version] }
         let python = c.engine.sidecarPython, dir = c.engine.sidecarDir
         let logPath = (appRoot as NSString).appendingPathComponent("logs/quality.log")
@@ -1474,6 +1710,7 @@ final class CallEngine {
         let deadline = ProcessInfo.processInfo.systemUptime + 60
         var reading = false
         let path = statusPath
+        let root = ((path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent  // <app>/state/status.json
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
             guard let self else { t.invalidate(); return }
             guard !reading else { return }
@@ -1484,6 +1721,39 @@ final class CallEngine {
                 let st = EngineStatus.load(path: path)
                 guard st.state == "stopped" || timedOut else {
                     DispatchQueue.main.async { reading = false }
+                    return
+                }
+                // PB-262 (review r1): the call is saved (stopped + finishing) and its recorder transcribes the tail. The
+                // call ends now; the notes wait for this call's own tail record (state/tails/<key>.json), never for
+                // status.json again: a next call started meanwhile owns that file.
+                if CallTail.savedWithTail(state: st.state, finishing: st.finishing), let file = st.file ?? lastKnownFile, !file.isEmpty {
+                    let saved = FileManager.default.fileExists(atPath: file)
+                    let written = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+                    let project = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }
+                    DispatchQueue.main.async {
+                        t.invalidate()
+                        // what the notes read, taken now: onDone may start the next call, which replaces the live fields
+                        let cfg = self.projectConfig.isEmpty ? (project?.config ?? "") : self.projectConfig
+                        let api = project?.apiAllowed ?? true
+                        let snap = OrphanSnap(ctx: CallContext(request: self.callRequest, renamed: self.renamed, projectConfig: cfg,
+                                                               projectRoot: self.projectRoot, apiAllowed: api),
+                                              tips: self.appTipsFile)
+                        onDone(file, saved, st.lines)
+                        DispatchQueue.global(qos: .utility).async {
+                            var rec = CallTail.record(appRoot: root, file: file)
+                            while CallTail.orphanNotes(rec) == .wait {
+                                Thread.sleep(forTimeInterval: 2)
+                                rec = CallTail.record(appRoot: root, file: file)
+                            }
+                            guard CallTail.orphanNotes(rec) == .publish else {
+                                AppLog.app("call: the orphan's tail stopped before the end, the next launch finishes it")
+                                return
+                            }
+                            var whole = st
+                            if let r = rec, r.lines > whole.lines { whole.lines = r.lines }
+                            DispatchQueue.main.async { self.publishOrphanEnd(whole, file: file, saved: saved, written: written, snap: snap) }
+                        }
+                    }
                     return
                 }
                 // PB-130: the recorder's own last write, before a dead recorder is marked stopped below (the part's end)
@@ -1512,21 +1782,37 @@ final class CallEngine {
         }
     }
 
-    private func publishOrphanEnd(_ st: EngineStatus, file: String, saved: Bool, written: Date?) {
-        if self.projectConfig.isEmpty, let slug = st.slug {
+    /// PB-262 (review r1): what an orphan call's notes read, taken at its saved moment (its tail may finish during a next
+    /// call, whose start replaces the live fields).
+    struct OrphanSnap {
+        let ctx: CallContext
+        let tips: String?
+    }
+
+    private func publishOrphanEnd(_ st: EngineStatus, file: String, saved: Bool, written: Date?, snap: OrphanSnap? = nil) {
+        if snap == nil, self.projectConfig.isEmpty, let slug = st.slug {
             let reg = ProjectRegistry.load(from: AppPaths.projects)
             self.projectConfig = reg.projects.first { $0.slug == slug }?.config ?? ""
         }
-        let api = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
+        let api = snap?.ctx.apiAllowed
+            ?? ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
         if saved { self.writeQuality(file: file, after: nil, facts: []) }     // PB-91: the call facts died with the old app
         if saved, st.resumedN != nil {      // PB-130: an orphaned continued part runs the second end, never the normal chain
-            MainActor.assumeIsolated { self.orphanPartEnded(file: file, status: st, apiAllowed: api, statusWritten: written) }
+            MainActor.assumeIsolated { self.orphanPartEnded(file: file, status: st, apiAllowed: api, statusWritten: written,
+                                                            projectConfig: snap?.ctx.projectConfig) }
         } else if saved && api {
-            self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil)
-            self.runJudge(file: file)
+            if let s = snap {
+                self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil, ctx: s.ctx, done: {})
+                self.runJudge(file: file, request: s.ctx.request, tips: s.tips)
+            } else {
+                self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil)
+                self.runJudge(file: file)
+            }
             self.notionTasksAfterCall(file: file)
+            MainActor.assumeIsolated { CallAnalysisService.shared.afterCall(file: file, apiAllowed: true) }      // PB-15 A7
         } else if saved {
-            self.runJudge(file: file, why: "no_route")     // PB-92: AI off for the project, only the skip is written
+            self.runJudge(file: file, why: "no_route", request: snap?.ctx.request, tips: snap?.tips)     // PB-92: AI off for the project, only the skip is written
+            MainActor.assumeIsolated { CallAnalysisService.shared.afterCall(file: file, apiAllowed: false) }     // PB-15 A7: local only
         }
     }
 
@@ -1642,6 +1928,49 @@ final class CallEngine {
         }
     }
 
+    /// PB-172: orphan cleanup at launch: a status still live after a recorder that died (force quit, a crash in the model
+    /// load) is closed off the main thread, so Home shows no running call; `then` runs on the main thread afterwards (a
+    /// continued part left open takes its finish there).
+    func closeDeadCallAtLaunch(then: @escaping @MainActor () -> Void) {
+        let status = statusPath
+        let root = appRoot, python = config.engine.python
+        Self.statusQueue.async {
+            if DeadCall.closeIfDead(statusPath: status, engineRunning: false) { AppLog.app("launch: closed the status of a dead call") }
+            Self.finishLeftTails(root: root, python: python)
+            DispatchQueue.main.async { MainActor.assumeIsolated { then() } }
+        }
+    }
+
+    /// PB-262: a quit during a call's background tail left its audio in state/tails; the recorder finishes it now, in
+    /// the background, one speech model at a time and after any live call (`transcriber.py --finish-tails`).
+    nonisolated static func finishLeftTails(root: String, python: String) {
+        // Continue waits for every tail still written at launch (an earlier app's recorder, or the finisher below)
+        let busy = CallTail.records(appRoot: root).filter { $0.running || $0.leftover }.map(\.file)
+        if !busy.isEmpty {
+            busy.forEach { tailsRunning.insert($0) }
+            DispatchQueue.global(qos: .utility).async {
+                var waited = 0           // at most an hour: a finisher that never ran does not hold Continue for good
+                while waited < 720, busy.contains(where: { CallTail.finishing(appRoot: root, file: $0) }) {
+                    Thread.sleep(forTimeInterval: 5); waited += 1
+                }
+                busy.forEach { tailsRunning.remove($0) }
+            }
+        }
+        guard !python.isEmpty, CallTail.leftAtLaunch(appRoot: root) else { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: python)
+        p.arguments = [(root as NSString).appendingPathComponent("src/transcriber.py"), "--finish-tails"]
+        p.currentDirectoryURL = URL(fileURLWithPath: root)
+        p.qualityOfService = .utility
+        p.environment = TranslateRoute.recorderEnv(allowed: false, base: ProcessInfo.processInfo.environment, route: [:])
+        let log = FileHandle.forAppending(path: (root as NSString).appendingPathComponent("logs/recorder.log"))
+        p.standardOutput = log
+        p.standardError = log
+        p.terminationHandler = { _ in try? log?.close() }
+        do { try p.run(); AppLog.app("launch: finishing the transcript a quit left") }
+        catch { try? log?.close(); AppLog.app("launch: tail finisher not started (\(error.localizedDescription))") }
+    }
+
     func stop(done: (@MainActor () -> Void)? = nil) {
         stopAt = Date()
         lastCallSummary = ""
@@ -1652,12 +1981,31 @@ final class CallEngine {
             defer { if let done { DispatchQueue.main.async { done() } } }
             let state = EngineStatus.load(path: status).state
             AppLog.app("call: End call pressed (state \(state))")
+            // PB-172: End call always closes: a recorder that is gone leaves a live status behind, which is closed now
+            // (Home, the menu and the tips window stop showing a running call at once)
+            let alive = process?.isRunning == true
+            if DeadCall.closeIfDead(statusPath: status, engineRunning: alive) {
+                AppLog.app("call: End call closed a call whose recorder was gone (state \(state))")
+                return
+            }
             if let process, !process.isRunning { return }
+            // PB-262: the call is saved and its tail runs in the background: a second End call stops nothing (a stop file
+            // written now would end the next call)
+            if CallTail.secondStopIgnored(state: state) {
+                AppLog.app("call: End call again while the transcript finishes, nothing to stop")
+                return
+            }
             FileManager.default.createFile(atPath: stopFile, contents: Data())
             // The recorder does not read its stop file until the speech model is loaded.
-            if state == "loading_model", let process, process.isRunning {
-                AppLog.app("call: stopped during the model load")
-                process.terminate()
+            if state == "loading_model" {
+                if let process, process.isRunning {
+                    AppLog.app("call: stopped during the model load")
+                    process.terminate()
+                } else if process == nil {
+                    // an orphan recorder of an earlier app run: no poll watches it, so End call closes its status itself
+                    let closed = DeadCall.stopOrphan(statusPath: status)
+                    AppLog.app("call: stopped an orphan recorder during the model load (status closed: \(closed))")
+                }
             }
         }
     }
@@ -1686,7 +2034,7 @@ final class CallEngine {
             judgeFacts = ["--minutes", String(callMins), "--brief", brief,                     // PB-92
                           "--type", Analytics.callType(callRequest["call_type"] as? String)]
             judgeFactsFile = file
-            AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief, resumed: resumed) }
+            AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief, resumed: resumed, tipsFile: file.map { CallLayout.sidecar(of: $0, ".tips.jsonl") }) }   // PB-177: the file quality.py reads
             qualityArgs = ["--minutes", "\(callMins)", "--brief", brief]   // PB-91: the same values for quality.json
         }
         qualityArgs += ["--type", Analytics.callType(callRequest["call_type"] as? String), "--sheet", CallBriefSignal.sheet(callRequest)]
@@ -1707,6 +2055,60 @@ extension FileHandle {
         let h = FileHandle(forWritingAtPath: path)
         _ = try? h?.seekToEnd()
         return h
+    }
+}
+
+/// PB-122 (SX3) app-T3: the workspace hooks of a call (spec 4.2, 4.3). Each one is a short run of the Python core off the
+/// main thread; none waits on the server, and none runs for an M1 project or with the flag `sx3` off (the call's file is
+/// then not inside the workspace, or the workspace does not exist).
+extension CallEngine {
+    static let workspaceQueue = DispatchQueue(label: "pacenote.sx3.workspace", qos: .utility)
+    /// What waits for the server and the banner it gives (spec 4.3); the view that shows it reads this.
+    static var workspaceWaiting = WorkspaceService.Waiting()
+
+    private func workspaceBridge(_ c: AppConfig) -> WorkspaceService.Bridge {
+        WorkspaceService.Bridge(python: c.engine.sidecarPython, coreDir: c.engine.sidecarDir)
+    }
+
+    private func workspaceNote(_ what: String, _ r: WorkspaceService.Report) {
+        if let e = r.error { AppLog.app("workspace: \(what) failed (\(e)), nothing wiped") }
+        else if !r.wiped.isEmpty || !r.blocked.isEmpty || !r.added.isEmpty {
+            AppLog.app("workspace: \(what) added=\(r.added.count) wiped=\(r.wiped.count) kept=\(r.blocked.count)")
+        }
+        let w = WorkspaceService.waiting(r.entries)
+        if r.error == nil { DispatchQueue.main.async { CallEngine.workspaceWaiting = w } }
+    }
+
+    func workspaceRegister(file: String) {
+        let c = config
+        guard SX3Flag.on(c) else { return }
+        let root = WorkspaceService.root(support: AppPaths.support.path)
+        guard let call = WorkspaceService.callKey(transcript: file, root: root) else { return }
+        let bridge = workspaceBridge(c)
+        Self.workspaceQueue.async {
+            self.workspaceNote("register", WorkspaceService.register(files: WorkspaceService.callFiles(transcript: file), call: call, root: root, bridge: bridge))
+        }
+    }
+
+    func workspaceAfterCall(file: String) {
+        let c = config
+        guard SX3Flag.on(c) else { return }
+        let root = WorkspaceService.root(support: AppPaths.support.path)
+        guard WorkspaceService.callKey(transcript: file, root: root) != nil else { return }
+        let bridge = workspaceBridge(c)
+        Self.workspaceQueue.async {
+            guard let r = WorkspaceService.afterCall(transcript: file, root: root, bridge: bridge) else { return }
+            self.workspaceNote("after call register", r.registered)
+            self.workspaceNote("after call wipe", r.wipe)
+        }
+    }
+
+    func workspaceAppStart() {
+        let c = rawConfig
+        guard SX3Flag.on(c) else { return }
+        let root = WorkspaceService.root(support: AppPaths.support.path)
+        let bridge = workspaceBridge(c)
+        Self.workspaceQueue.async { self.workspaceNote("app start", WorkspaceService.appStart(root: root, bridge: bridge)) }
     }
 }
 

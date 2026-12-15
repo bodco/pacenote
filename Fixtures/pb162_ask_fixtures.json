@@ -1,0 +1,107 @@
+{
+  "about": "PB-162 T7 (docs/specs/PB-162-ai-routes-v1.md 5.1, 5.5): the request and result JSON of one ask, read by spikes/m0/tests/test_apps_ask_pb162.py and CoreChecks aiRoutesPB162. Both sides parse, dump and compare parsed objects (never bytes).",
+  "envelope": {"token_id": "tok_01", "executor_id": "ex_01", "sealed": "c2VhbGVk", "stream": false},
+  "requests": [
+    {
+      "token_id": "tok_01",
+      "executor_id": "ex_01",
+      "client_request_id": "b3a0c1d2",
+      "issued_at": "2026-12-03T10:15:00Z",
+      "reply_key": "cmVwbHkga2V5",
+      "job": "ask",
+      "messages": [
+        {"role": "system", "content": "You answer in one sentence."},
+        {"role": "user", "content": "What should I ask Emily Clark about the pilot?"}
+      ],
+      "max_output_tokens": 800,
+      "fallback": {"mode": "free_only"},
+      "routes": null,
+      "proof": "cHJvb2Y="
+    },
+    {
+      "token_id": "tok_02",
+      "executor_id": "ex_01",
+      "client_request_id": "c4d5e6f7",
+      "issued_at": "2026-12-03T10:16:00Z",
+      "reply_key": "cmVwbHkga2V5IDI=",
+      "job": "ask",
+      "messages": [{"role": "user", "content": "Ask Mike about the café rollout / the pilot"}],
+      "max_output_tokens": 200,
+      "fallback": {"mode": "chosen_only"},
+      "routes": ["code", "local"],
+      "proof": "cHJvb2YgMg=="
+    },
+    {
+      "token_id": "tok_03",
+      "executor_id": "ex_01",
+      "client_request_id": "d8e9f0a1",
+      "issued_at": "2026-12-03T10:17:00Z",
+      "reply_key": "cmVwbHkga2V5IDM=",
+      "job": "ask",
+      "messages": [{"role": "user", "content": "One line on the pilot."}],
+      "max_output_tokens": 800,
+      "fallback": {"mode": "chain"},
+      "routes": [],
+      "proof": "cHJvb2YgMw=="
+    }
+  ],
+  "invalid_requests": [
+    {"why": "job is not ask", "change": {"job": "tips"}},
+    {"why": "unknown fallback mode", "change": {"fallback": {"mode": "paid"}}},
+    {"why": "unknown route", "change": {"routes": ["claude"]}},
+    {"why": "no messages", "change": {"messages": []}},
+    {"why": "unknown role", "change": {"messages": [{"role": "tool", "content": "x"}]}},
+    {"why": "zero output tokens", "change": {"max_output_tokens": 0}},
+    {"why": "missing proof", "drop": "proof"},
+    {"why": "unknown field", "change": {"tools": []}}
+  ],
+  "results": [
+    {
+      "ask_id": "ask_01",
+      "status": "answered",
+      "answer": {"text": "Ask whether the pilot accounts are open.", "finish": "stop"},
+      "route": {"used": "codex", "model": "gpt-5", "chosen": "code"},
+      "attempts": [
+        {"route": "code", "kind": "answer", "result": "out", "reason": "limit", "at": "2026-12-03T10:15:01Z", "paid": false},
+        {"route": "codex", "kind": "answer", "result": "answered", "reason": null, "at": "2026-12-03T10:15:02Z", "paid": false}
+      ],
+      "usage": {"input_tokens": 41, "output_tokens": 18, "cost_usd": 0.0, "billed": false},
+      "limits": {"as_of": "2026-12-03T10:15:03Z", "routes": [{"route": "code", "state": "out", "retry_at": null, "nested": {"n": [1, 2.5, true]}}]},
+      "executor": {"id": "ex_01", "platform": "macos", "app_version": "0.29.0"}
+    },
+    {
+      "ask_id": "ask_02",
+      "status": "answered",
+      "answer": {"text": "Ask Mike how the café rollout went.", "finish": "length"},
+      "route": {"used": "local", "model": "gemma4:26b", "chosen": "api"},
+      "attempts": [
+        {"route": "api", "kind": "probe", "result": "out", "reason": "credit", "at": "2026-12-03T10:16:01Z", "paid": true},
+        {"route": "openai", "kind": "answer", "result": "error", "reason": null, "at": "2026-12-03T10:16:02Z", "paid": true},
+        {"route": "gemini", "kind": "answer", "result": "refused", "reason": "paid_fallback_not_allowed", "at": "2026-12-03T10:16:02Z", "paid": true},
+        {"route": "local", "kind": "quota_pass", "result": "answered", "reason": null, "at": "2026-12-03T10:16:09Z", "paid": false}
+      ],
+      "usage": {"input_tokens": 12, "output_tokens": 200, "cost_usd": null, "billed": true},
+      "limits": {"as_of": "2026-12-03T10:16:10Z", "routes": []},
+      "executor": {"id": "ex_01", "platform": "macos", "app_version": "0.29.0"}
+    },
+    {
+      "ask_id": "ask_03",
+      "status": "error",
+      "answer": null,
+      "route": {"used": null, "model": null, "chosen": "code"},
+      "attempts": [
+        {"route": "code", "kind": "answer", "result": "error", "reason": null, "at": "2026-12-03T10:17:01Z", "paid": false}
+      ],
+      "usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "billed": false},
+      "limits": {"as_of": "2026-12-03T10:17:02Z", "routes": []},
+      "executor": {"id": "ex_01", "platform": "macos", "app_version": "0.29.0"}
+    }
+  ],
+  "order_cases": [
+    {"chosen": "code", "chain": ["code", "codex", "api", "openai", "gemini", "local"], "connected": ["code", "codex", "api", "openai", "gemini", "local"], "auto": true, "expected": ["code", "codex", "api", "openai", "gemini", "local"]},
+    {"chosen": "local", "chain": ["code", "codex", "api", "openai", "gemini", "local"], "connected": ["code", "api", "local"], "auto": true, "expected": ["local", "code", "api"]},
+    {"chosen": "api", "chain": ["gemini", "local", "api", "code", "codex", "openai"], "connected": ["code", "codex", "api", "openai", "gemini", "local"], "auto": true, "expected": ["api", "gemini", "code", "codex", "openai", "local"]},
+    {"chosen": "codex", "chain": ["code", "codex", "api", "openai", "gemini", "local"], "connected": ["code", "codex", "api", "openai", "gemini", "local"], "auto": false, "expected": ["codex"]},
+    {"chosen": "openai", "chain": ["code", "codex", "api", "openai", "gemini", "local"], "connected": ["openai"], "auto": true, "expected": ["openai"]}
+  ]
+}

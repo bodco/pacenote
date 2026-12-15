@@ -63,7 +63,10 @@ def env(tmp_path):
 def run(env, mode, step, script=SETUP, **extra):
     r = subprocess.run(["/bin/bash", str(script), mode, step], env={**env["env"], **extra},
                        capture_output=True, text=True, timeout=60)
-    return r.returncode, r.stdout + r.stderr
+    out = r.stdout + r.stderr
+    if mode == "check":     # PB-187: "WHY <step>: ..." lines go to setup.log; the app's row and these tests read the verdict
+        out = "".join(ln for ln in out.splitlines(keepends=True) if not ln.startswith("WHY "))
+    return r.returncode, out
 
 
 def own_version(env):

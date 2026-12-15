@@ -175,10 +175,10 @@ window, even at low opacity.
 - **Do I need Cowork open during the call?** No. Pacenote calls the Claude API itself with your key from Keychain. Cowork is only needed for the prep and for the wrap-up you ask for later.
 - **Can I change the microphone during the call?** Yes, in the tips window (Mic menu). "System default" follows macOS; choosing a device keeps it even if macOS switches.
 - **What is Local AI?** A small model on this Mac (built-in bge-m3, or your Ollama) that matches facts and cards by meaning and powers HELP NOW and project search. Settings > AI explains the engines and how to add another one.
-- **Which "❓" cards are shown?** Only for a line that names you and asks something, a line with a work word (estimate, deadline, status, price, release…), or a question about time or amount ("when…?", "how much…?"). Rule: `rules/triggers.yaml` > `question_card`.
+- **Which "❓" cards are shown?** Only for a line that really asks (a "?" or a question word first; never a greeting, small talk, an exclamation or a cut sentence, PB-248) and that names you, has a work word (estimate, deadline, status, price, release…), or a question about time or amount ("when…?", "how much…?"). Rule: `rules/triggers.yaml` > `question_card`.
 - **What does it cost?** Usually $0.10 to $1.20 per hour of a call; the menu shows this call and this month against the limits from Settings.
 - **Does it write to Notion?** Yes, if Settings > General > "Write the call summary to Notion" is on and the Notion token in Keys can see the project's Meetings DB. After the call it appends a "Live Tips" section (wrap-up and the transcript file) to this meeting's page, found by `Date` within 20 min of the start, or creates the page. Menu bar > "Send last call to Notion" does it later. Details: docs, section 14.2.
-- **Can the app and the Cowork skill record the same call?** Yes. The app writes only `<call>.app.*` files with its own recorder, so nothing is shared; expect about twice the CPU. `livetips_m0.report` and `livetips_m0.judge` compare the two afterwards (docs, section 14.3). `livetips_m0.judge` (rubric v1, app and skill) is now a developer command only; the app runs the selective judge v2 `livetips_m0.quality_judge` (PB-92, `rules/quality.yaml`, tests `spikes/m0/tests/test_quality_judge_pb92.py` and CoreChecks `qualityJudgePB92`).
+- **Can the app and the Cowork skill record the same call?** Yes. The app writes only `<call>.app.*` files with its own recorder, so nothing is shared; expect about twice the CPU. `livetips_m0.report` and `livetips_m0.judge` compare the two afterwards (docs, section 14.3). `livetips_m0.judge` (rubric v1, app and skill) is now a developer command only; the app runs the selective judge v2 `livetips_m0.quality_judge` (PB-92, `rules/quality.yaml`, tests `spikes/m0/tests/test_quality_judge_pb92.py` and CoreChecks `qualityJudgePB92`). How far its scores can be trusted is measured with `livetips_m0.judge_calibration` (PB-95: golden set, agreement per judge model, `research/pacenote-judge-calibration-2026-12-04.md`); a change to the judge's prompt, rubric or request code needs a `rubric.version` bump and a new row in `rules/quality.yaml > calibration.fingerprints`, or `test_judge_calibration_pb95.py` fails.
 - **Speakers?** As in the skill: the "Who is speaking?" card offers the project's people, names you give appear in tips and in the Notion summary and are remembered in `<app folder>/voices`. On or off: Settings > AI > Speakers.
 - **Interviews?** Start call > Meeting type Interview > Your role: Observer (someone else interviews a candidate), Interviewer (you ask) or Coach (you are the one being interviewed). Tips follow the role, as in the skill.
 - **A different model for one call?** Start call > Tip model. Settings > AI sets the default.
@@ -597,6 +597,84 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
   (`SupportFolder`): `LiveTips` for an id ending in `.livetips` (Pacenote's existing folder), `LiveTips-<last part>` for
   any other. `variant.py validate` stops when two variants with different ids would share a folder.
 
+## Artifact gate (PB-202)
+
+`tools/release/artifact_gate.py` checks a built app without AI tokens and without the network. Run it on the Mac, after
+`bundle.sh`, on the integration build once per release:
+
+```bash
+python3 tools/release/artifact_gate.py ~/Library/Caches/livetips-build/LiveTips.app [variant]   # pacenote by default
+python3 tools/release/artifact_gate.py --dmg <Pacenote.dmg> [--app-name Pacenote.app] [--no-readme]   # PB-244, the image
+```
+
+Notarization decides how `helpers-quarantine` runs. On the Mac, the quarantined helpers of an ad-hoc signed test app
+did not answer `--help` within 20 s. PB-214 (`docs/qa/PB-214-qa.md`) showed why with the unified log: Gatekeeper presents
+its "not from an identified developer" prompt (`show prompt: 1`, `type=NotDeveloperID`, `CoreServicesUIAgent: present
+code-evaluation prompt`) and the helper waits in `_dyld_start` for the answer, which Open Anyway gives; from a copy in
+Applications and from the mounted DMG alike. With no quarantine, or with the approved flag, it starts at once, and an
+unapproved run can put a prompt on that Mac's screen. The app never runs such a helper (the recorder uses
+`APPROOT/bin/audiocap`; `setup.sh install core` and `CallEngine.verifyCore` both strip the quarantine from what they
+copy there; `tools/tests/test_pb214_quarantine_first_open.py` guards both). So the gate
+first asks `spctl -a -t exec -vv` (read only, no dialog). Only `source=Notarized Developer ID` with rc 0 counts as
+notarized. Anything else, including a missing `spctl` or a timeout, counts as not notarized: the helpers then run from
+the temp copy with any quarantine removed, and the line says `quarantine part skipped, build not notarized (...)`.
+The beta is not notarized (see Install above), so today's builds take that path and the gate stays green on a healthy
+build without dialogs. A notarized build runs the helpers from a second temp copy that carries the quarantine
+attribute; that path is not yet verified on a real notarized build.
+
+One line per check, `PASS <check>: <detail>` or `FAIL <check>: <detail>`, then a summary line that names the failed
+checks (a runner that keeps only the tail of the output still shows them). Every check runs even after a
+failure; exit 0 only when all pass, 1 when a check failed, 2 for a bad argument or a machine that is not a Mac. A crash,
+a missing tool or a timeout is a FAIL line. The app is never written to or launched: copies go to a temp folder.
+
+| Check | What it proves |
+|---|---|
+| `files` | the files `bundle.sh` always copies are in the app: `REQUIRED_FILES` (the paths it names) plus `GLOB_COPIES` (fonts, `<lang>.lproj/InfoPlist.strings`, `skill/references/*.md`, expanded from the repo; a wildcard that matches nothing fails) |
+| `minos` | every Mach-O slice (found by magic bytes, dylibs and frameworks too) has a minimum macOS <= `MIN_OS`, read from `app/buildtools/bundle.sh` (the only copy); a Mach-O with no minimum OS fails |
+| `codesign` | `codesign --verify --deep --strict` |
+| `identifiers` | the app is `<bundleID>`, `Helpers/audiocap` is `<bundleID>.audiocap`, `core/bin/audiocap` is `<bundleID>.recorder-audiocap` (`bundleID` from the variant file, or `LIVETIPS_BUNDLE_ID` as in `bundle.sh`) |
+| `info-plist` | `CFBundleIdentifier` and `LSMinimumSystemVersion` match the variant and `MIN_OS` |
+| `helpers-quarantine` | both `audiocap` helpers run `--help` (exit 0, `usage`, within 20 s): from a copy that carries `com.apple.quarantine` when the build is notarized, otherwise without quarantine and the line says the quarantine part was skipped |
+| `fresh-approot` | in an empty temp APPROOT `setup.sh install core` works, `setup.sh check core` says `OK` and the installed `bin/audiocap --help` runs (the network steps of setup, Python and packages, are not part of it) |
+
+`probe` means `setup.sh check core` plus the installed helper; the engine's Python module probe is left out because it needs the network installs. The quarantine value (notarized builds only) is `0083` in the `flags;hex time;agent;uuid` shape (PB-214 compared the shape with real downloads on the Mac: Chrome writes
+`0081`; a Safari download was not available, so the Safari value itself is not observed); a DMG tagged with it passes the
+attribute on to the app copied out of it.
+
+Not checked on purpose: files `bundle.sh` writes only when something is set (`google_oauth.json`, the icon, Sparkle's
+optional XPC parts). Tests: `tools/tests/test_artifact_gate_pb202.py` (parsers, version compare and the file list run
+anywhere); with `ARTIFACT_GATE_APP=<built app>` on a Mac it also runs the real gate and three broken copies (newer
+minos, a missing file, a changed sealed resource). On any Mac with clang (so in `mac_build.py --steps tools`) the
+`test_fixture_app_*` tests build a tiny ad-hoc signed app for `MIN_OS` and prove that `minos`, `codesign` and
+`identifiers` pass on it and fail on a raised minos (`vtool`), a changed sealed resource and a wrong helper identifier,
+and that `helpers-quarantine` passes on it without writing the quarantine attribute (it is not notarized) and fails on
+a helper that prints no usage. Tests with a fake `sh` (they run anywhere) cover the notarized and the not notarized
+path, a missing or timed out `spctl` and a helper that times out. `test_no_required_entry_is_stale_against_bundle_sh` fails when
+`bundle.sh` stops copying a required name. The release gate will run the command above once on the integration build,
+once the owner session wires it into `private/team/gate.py`.
+
+### The disk image (PB-244)
+
+`tools/make_dmg.py --app <Pacenote.app> --volname "Pacenote <version>" --out <file>.dmg --readme "app/buildtools/dmg/Read
+me first.txt" --version <version>` makes the image every build line ships: the app, an `Applications` link, "Read me
+first.txt", `.background/background.tiff` (the 1x and 2x pictures of `tools/dmg/` joined by `tiffutil`) and a
+`.DS_Store` that fixes the window (640 x 468, no toolbar or sidebar; everything sits in the top 440 pt because Finder's
+bounds may count the title bar), Pacenote on the left and Applications on the right. The `.DS_Store` is written by the script (`tools/dmg/vendor/`: `ds_store` and `mac_alias`, MIT, with their
+licenses; the same pair dmgbuild uses) on a writable copy and the copy is converted to UDZO, so no Finder AppleScript or
+GUI session is needed and it runs over SSH. The layout numbers live in `make_dmg.py` only; `tools/dmg/make_background.py`
+redraws the pictures from them (standard library only). `tools/check_dmg.py <dmg or mounted folder>` is the release gate
+check (format UDZO, `.DS_Store`, `.background`, the link to /Applications, one app with the right name, the first step of
+"Read me first", the layout in the `.DS_Store`, the background set; `--app-name` and `--no-readme` for the own build
+line). `python3 tools/release/artifact_gate.py --dmg <Pacenote.dmg> [--app-name ...] [--no-readme]` is the artifact
+gate step for the image: it gives a copy the quarantine attribute (as a download has), checks the format is UDZO,
+mounts it with hdiutil the way Finder does (no `-readonly`, no `-mountpoint`, so it lands under `/Volumes` and a
+writable image shows up as a writable volume), checks that the app there is what `AppLocation.classify` calls a disk
+image (PB-206's Move to Applications offer: a path under `/Volumes/` on a read-only volume), then runs the
+`check_dmg` checks on the mounted folder. It launches nothing; the offer on screen is checked by a person on the Mac.
+The build scripts in `private/` and the release gate call these tools once the owner session wires them. Tests: `tools/tests/test_pb244_dmg_layout.py`; the
+last test builds and checks a real image and runs on a Mac only (`mac_build.py --steps tools`). How Finder draws the
+window is not observable from a script: look at it once on a Mac after a layout change.
+
 ## Updates (0.16.0, Sparkle 2)
 
 - Sparkle comes from SwiftPM (`app/Package.swift`, pinned in `Package.resolved`); `buildtools/bundle.sh` copies
@@ -670,8 +748,19 @@ One folder per call: `<project>/live/<YYYY-MM-DD>-<slug>/`, made by `CallLayout.
 three implementations are checked against it). On top only what a person reads (`.md`, `.app.md`, `.notes.md`,
 `.app.notes.md`, `.brief.md`, `.app.brief.md`, `prep-*.sheet.md`); everything else of the call is in `.work/`.
 `CallLayout.place(name, in:)` decides where a name goes, `sidecar(of:_:)` replaces `stem + suffix` everywhere, `files(live:)`
-lists both layouts. In `live/` itself stay `commitments.jsonl`, `lessons.md`, `sources/`. Code never builds a call path
-by hand and never lists `live/` directly.
+lists both layouts. In `live/` itself stay `commitments.jsonl`, `rehearsal-lessons.jsonl`, `lessons.md`, `sources/`. Code
+never builds a call path by hand and never lists `live/` directly.
+
+PB-247: a rehearsal (title or slug opens or closes with "rehearsal") never feeds project memory. The rule and the
+lessons store are one module in two identical copies, `recorder/src/rehearsal_memory.py` and
+`spikes/m0/livetips_m0/rehearsal_memory.py` (pytest compares them; the bundle lists the recorder copy). A new reader of
+past calls or of a register filters with `rehearsal_memory.is_rehearsal` / `commitments.from_rehearsal`; a reader of
+the folded register for a real call uses `commitments.load_real` (no rehearsal item, tick or join; `open_items` for the
+tips and `sheet/tracker.collect` do), while writers and the cleanup keep `commitments.load`. The live lookup
+(`sheet/lookup.py`: `walk_files`, `deep_files`, `_register_scoped`) skips rehearsal folders, `rehearsal-lessons.jsonl`
+and the register events a rehearsal wrote. `prepcontext._excluded_reason` and `sheet/sources.folder_files` (the
+preparation's folder sources and the evidence ingest) skip a rehearsal folder or file kept outside `live/` (excluded
+reason "rehearsal").
 
 - **Migration.** `CallMigration.runAtLaunch()` (`LiveTips/CallMigration.swift`, 8 s after launch, off the main thread) runs
   `CallLayout.migrate(live:)` for every active project, workspace and the app's own `live/`. Move only; a call with a file
@@ -704,6 +793,34 @@ are checked against it (CoreChecks `promptAdditionsPB8`, pytest `spikes/m0/tests
   `prompt_additions {prompt, has_additions}` only.
 - **Default text.** `python -m livetips_m0.prompt_additions --defaults` reads the live constants; Settings shows that.
 
+## Help cards (PB-178)
+
+Two card files exist today, and they are not the same (65 cards in `docs/help/cards.yaml`, 64 in `rules/help_cards.yaml`,
+the last one added by PB-193). **The model reads `rules/help_cards.yaml`** (`docs_ask.py`, `CARDS_FILE`): its cards are the
+pieces Help > Ask about Pacenote hands to the AI and the answer when no AI route works. **`docs/help/cards.yaml`** is the
+source of `tools/gen_help_cards.py`, which writes `app/Sources/LiveTipsCore/HelpCatalog.swift`; CoreChecks
+`helpCardsPB178` checks that file, and `AskAbout` does not read it. Reconciling the two files is a separate chore.
+
+**The docs map (PB-193).** Before the model picks anything, `docs_map.py` builds a short map from the English guide
+`docs/en/live-tips.md` (one line per heading, large headings split into labeled parts) and from `rules/help_cards.yaml`
+(one line per card with its words in both languages). Step 1 reads the map and names sections by short ids, code turns
+the ids into the text of those sections, and step 2 answers from that text. The map is rebuilt from the two files on
+every run, so after a docs or card edit nothing else needs refreshing. Spec: `docs/specs/PB-193-ask-reasons-over-docs.md`.
+
+`docs/help/cards.yaml` holds one card per feature or settings group (what it does, how to turn it on and off, where,
+limits, setting ids, docs anchor, topic; EN and UK). How to write a card: `docs/help/README.md`; the full rules: spec
+`docs/specs/PB-178-ask-about-pacenote.md`, sections 3 and 9.
+
+- **After every change to the cards or to the headings of `docs/<lang>/live-tips.md`:** `python3 tools/gen_help_cards.py`
+  (checks, then writes `app/Sources/LiveTipsCore/HelpCatalog.swift`; never edit that file by hand).
+- **At every release** (the CHANGELOG and docs step): `python3 tools/gen_help_cards.py --report` lists settings entries
+  with no card and docs headings no card links to; `--seed` adds a stub card for each new entry. Write the stub's text, set
+  `status: reviewed`, run the sync. A stub is never shipped.
+- **Checks.** `tools/check_help_cards.py` (pytest `tools/tests/test_help_cards.py`): setting ids exist, docs anchors are
+  live headings and EN/UK keep the same headings, card shape in both languages (320 characters, no em dash, no code, no
+  Ukrainian first names), `help.ask.*` strings in both languages, the generated catalog is current. CoreChecks
+  `helpCardsPB178` (`HelpCardsChecks.swift`) repeats the ids against the compiled `SettingsSearch.entries` and the freshness.
+
 ## Responsiveness (PB-99, owner 25.11)
 
 The target: a click shows something within 100 ms, and the main thread is not busy for more than 250 ms on Home and
@@ -734,14 +851,15 @@ Get ready. How to check it on a real Mac: use those screens, then `grep "stall:"
 One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/README.uk.md](Packages/PacenoteDesign/README.uk.md).
 
 - **Source.** `design/themes/` holds the themes, the only copy in git: `_themes.js` (Roadbook, Broadsheet),
-  `themes.volya.js` (Volya) and `_web.js` (Classic on the web, the web-only radii and type). Each style has Light and
-  Dark. Classic in the app is hand-written in `PNTheme.swift` (the look before the redesign) and is not generated.
+  `themes.volya.js` (Volya), `_web.js` (the web-only tokens: borders, hero type, the web-only Classic values) and `_shared.js` (the spacing
+  scale `SPACE` and the CSS stack of each font family `FONT_STACK`, written into `PN.Space`, `--space-1..6` of the
+  tips `tokens.css` and the web font stacks; the lock covers it) and `_classic.js` (Classic, the app's values: `PNTheme.classicLight` and `classicDark` in `PNTheme+Tokens.swift` and the shared-role variables of the tips `:root`, in the GENERATED CLASSIC block of `tokens.css`; the lock covers it; the web Classic takes its published colours, fonts, caps and radii from it too, PB-160 task 4). Each style has Light and Dark.
 - **Generator.** `python3 scripts/gen-theme.py` writes `Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift`,
   the generated block of `app/Resources/tips/tokens.css`, the web console theme `design/themes/web/theme.css` and
   `design/themes/web/webtheme_tokens.py`, and `Packages/PacenoteDesign/themes.lock`. `--check` exits 1 when any of
   them is out of date; `tools/tests/test_design_package.py` and `test_theme_volya.py` run it.
 - **Version.** The package version is `Packages/PacenoteDesign/VERSION` with a section per version in its
-  `CHANGELOG.md`. A changed source under an unchanged version stops the generator (exit 2): bump the version, add the
+  `CHANGELOG.md`. A changed source, or a changed generated JSON (a rule of the generator such as `NEW_DEFAULTS`; `themes.lock` records both hashes), under an unchanged version stops the generator (exit 2): bump the version, add the
   section, run it again. A bumped version without its `## VERSION` section in the package `CHANGELOG.md`, or a missing
   or unreadable `themes.lock`, stops it too. So a new theme reaches a client app only with a new version.
 - **Package.** `Packages/PacenoteDesign` has `PNTheme`, `PNStyle`, `PNThemeModel`, `PN` (colours, radii, spacing,
@@ -761,8 +879,8 @@ One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/R
   (`REPO.parent / "app" / "design" / "themes"` in the workspace layout, or `PACENOTE_REDESIGN_SRC`). Its output then
   equals `design/themes/web/` except the header comment; the alternative is to copy the two generated files.
 - **Boards.** The canvas board generator is `design/boards/build.py`. It embeds `design/themes/_themes.js` in every
-  board, and an `%%INCLUDE(name)%%` of a file that exists in `design/themes/` (the web boards include `_web.js`) is
-  read from the repo, not from the board sources:
+  board, and an `%%INCLUDE(name)%%` of a file that exists in `design/themes/` (the web boards include `_web.js`, and
+  `_classic.js` comes in right before it) is read from the repo, not from the board sources:
   `python3 design/boards/build.py --src <folder with NAME.src.html> --out <folder> NAME...`. The board sources stay
   with the boards.
 

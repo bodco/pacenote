@@ -30,9 +30,10 @@ def test_both_variants_are_complete():
     assert run("validate").returncode == 0
 
 
-def test_volya_defaults_to_broadsheet_and_its_own_server():
+def test_volya_defaults_to_the_volya_style_and_its_own_server():
     cfg = v.load("volya")
-    assert cfg["defaultStyle"] == "broadsheet"
+    assert cfg["defaultStyle"] == "volya"   # owner 10.12: the Volya app opens in the Volya theme
+    assert "defaultStyle" not in cfg["shared"]
     assert cfg["urls"]["api"] == "https://pacenote-volya-api.bodco.pm"
     assert cfg["urls"]["console"] == "https://pacenote-volya-admin.bodco.pm"
     assert list(cfg["entitlementKeys"]) == ["pn-ent-volya-1"]
@@ -182,7 +183,7 @@ def test_env_is_shell_safe_and_complete():
     assert out.returncode == 0
     vals = dict(shlex.split(line)[0].split("=", 1) for line in out.stdout.splitlines())
     assert vals == {"VARIANT_ID": "volya", "VARIANT_NAME": "Pacenote", "VARIANT_BUNDLE_ID": "io.github.example.livetips",
-                    "VARIANT_STYLE": "broadsheet",
+                    "VARIANT_STYLE": "volya",
                     "VARIANT_APPCAST": "https://pacenote-volya-api.bodco.pm/updates/appcast.xml",
                     "VARIANT_MARK": "route-p #1C1D21 #0A6CFF #FFFFFF #E6E8ED"}
 
@@ -239,3 +240,18 @@ def test_make_icon_takes_the_mark():
     s = (ROOT / "app/buildtools/make_icon.swift").read_text()
     assert "args.count == 7" in s and 'args[2] == "route-p"' in s
     assert not re.search(r"rgb\(0x(1C1D21|0A6CFF|FFFFFF|E6E8ED)\)", s)
+
+
+def test_support_address_reaches_the_plist_and_must_be_an_email(tmp_path):
+    """PB-178: Help > Ask about Pacenote > Write to support. Pacenote has an address, Volya none; a bundled app reads the plist only."""
+    import plistlib
+    for vid, want in (("pacenote", True), ("volya", False)):
+        frag = run("plist", vid).stdout
+        d = plistlib.loads(('<?xml version="1.0"?><plist version="1.0"><dict>' + frag + "</dict></plist>").encode())["PNVariant"]
+        assert d["support"] == v.load(vid).get("support", "") and ("@" in d["support"]) is want
+    cfg = json.loads((ROOT / "app/variants/pacenote.json").read_text())
+    for bad in ("not-an-email", "a@b.c?cc=x@y.z", "two words@x.y"):
+        cfg["support"] = bad
+        (tmp_path / "pacenote.json").write_text(json.dumps(cfg))
+        with pytest.raises(v.VariantError, match="support"):
+            v.load("pacenote", tmp_path)

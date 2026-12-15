@@ -44,7 +44,7 @@ links:
     source then says "an uploaded file stored in Drive" (status not_native) with "Confirm in Google"; once confirmed,
     its Picker copy is read whenever the API cannot read the link.
   accounts: each link is tried with every connected account until one can open it
-  copy: <project>/live/google/google-<kind>-<id>.md, a Markdown copy with the link and time in the first line; kept on this Mac
+  copy: <project>/live/google/google-<kind>-<id>.md, a Markdown copy with the link and time in the first line; for a project kept on the Pacenote server it is stored with the call there, encrypted, owner only, and not kept on this Mac after the call; for a project kept on this Mac only it stays in that folder
   prompt: >-
     The preparation gets the copies as files the PM added and the line "Google links already read through the PM's
     Google account: <link> -> <file>"; it never fetches those links. Links no account could open keep the old rule:

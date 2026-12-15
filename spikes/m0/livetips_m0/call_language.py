@@ -13,7 +13,6 @@ project client_language (hint) > Settings > "en".
 from __future__ import annotations
 
 import collections
-import fcntl
 import json
 import os
 import re
@@ -21,6 +20,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from . import call_layout
+from . import filelock
 
 DEFAULT = "en"
 SPOKEN_MIN_SHARE = 0.10
@@ -191,18 +191,19 @@ def read_sidecar(transcript) -> dict:
 
 
 def write_sidecar(transcript, output_language=None, artifact=None, written_in=None, *,
-                  followup_uses_client_language=False) -> dict:
+                  followup_uses_client_language=False, set_by: str = "user") -> dict:
     """Set the PM's choice (`output_language`) and/or record the language an artifact was written in. Atomic; keeps
-    what is already there; returns what was written."""
+    what is already there; returns what was written. PB-256: `set_by` "internal" when the notes of an internal call
+    chose it (the owner's language rule), not the PM."""
     p = sidecar_path(transcript)
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p.with_name(p.name + ".lock"), "a") as lk:     # one lock for the whole read-merge-replace (the app takes the same flock)
-        fcntl.flock(lk, fcntl.LOCK_EX)
+        filelock.lock(lk)
         cur = read_sidecar(transcript)
         if output_language is not None:
             c = normalize(output_language)
             if c:
-                cur["output_language"], cur["set_by"] = c, "user"
+                cur["output_language"], cur["set_by"] = c, set_by if set_by in ("user", "internal") else "user"
         if artifact in ARTIFACTS and normalize(written_in):
             cur["artifacts"][artifact] = normalize(written_in)
             if artifact == "followup":

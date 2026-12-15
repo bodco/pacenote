@@ -64,6 +64,13 @@ extension ComponentStatePill {
     }
 }
 
+extension PermissionStatePill {
+    /// The permission state as a chip with its word (never colour alone), as the component states above.
+    var volyaBody: some View {
+        VChip(text: label, kind: .state(state == .granted ? .ready : state == .denied ? .error : .needs), small: true)
+    }
+}
+
 /// A label line (spec 3.5: 12 pt semibold, label tracking, ink3).
 struct VolyaServiceLabel: View {
     let text: String

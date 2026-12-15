@@ -88,10 +88,14 @@ public enum SettingsSearch {
         .init("acc.orgs", "account", adv("account"), title: "org.head", words: "organization team invite join manage default private організація команда запрошення приєднатися керувати приватний"),
         .init("acc.plan", "account", title: "plan.head", words: "plan plans compare switch team beta price trial limit seats storage request upgrade план плани порівняти змінити команда бета ціна тріал ліміт місця сховище запит"),
         .init("acc.usage", "account", adv("account"), title: "usage.head", words: "usage use overview calls hours active days використання огляд дзвінки години активні дні"),
+        // PB-15 A19 (spec 10.3): Settings > Team, call analysis standards and the lead's view
+        .init("team.type", "team", title: "team.type", words: "team type standard preset call analysis organization default тип команди стандарт пресет аналіз дзвінків типово організації"),
+        .init("team.leadView", "team", title: "team.lead_view", words: "lead view call analysis scores criteria evidence quotes policy manager керівник аналіз дзвінків оцінки критерії докази цитати політика"),
         .init("mod.tracker", "modules", title: "modules.tracker", words: "tracker tasks module трекер задачі модуль"),
         // Components (0.16.0, D3)
         .init("comp.disk", "components", title: "cmp.disk", words: "disk space size storage free gb місце диск розмір вільно"),
         .init("comp.optional", "components", title: "settings.tab.components", words: "components remove uninstall delete add-on ollama gemma local model agent yt-dlp компоненти видалити прибрати додаткові модель агент"),
+        .init("comp.speech", "components", title: "cmp.speech.title", words: "speech model whisper turbo small slow behind battery speed модель мовлення розпізнавання повільно відстає батарея швидкість"),
         .init("comp.required", "components", title: "cmp.repair", words: "repair reinstall whisper speech required відновити перевстановити мовлення обовʼязкові"),
         .init("help.whatsnew", "help", title: "wn.history", words: "what's new changes release notes update що нового зміни оновлення"),
         // after Components: "видалити" / "remove" open Components first
@@ -103,13 +107,14 @@ public enum SettingsSearch {
         .init("ai.gemini", "ai", title: "keys.gemini.title", words: "gemini google api key ключ"),
         .init("ai.prep", "ai", adv("ai"), title: "ai.job.prep", words: "prep preparation model brief підготовка модель"),
         .init("ai.tips", "ai", adv("ai"), title: "ai.job.tips", words: "tips model hints підказки модель"),
-        .init("ai.after", "ai", adv("ai"), title: "ai.job.after", words: "summary notes after model нотатки підсумок"),
+        .init("ai.after", "ai", adv("ai"), title: "ai.job.after", words: "summary notes after model analysis analyze нотатки підсумок аналіз"),
         .init("ai.chain", "ai", adv("ai"), title: "ai.chain.header", words: "fallback out backup chain резерв ланцюг"),
         .init("ai.spend", "ai", adv("ai"), title: "set.spendingLimits", words: "limit spend budget money cost витрати ліміт гроші"),
         .init("ai.economy", "ai", adv("ai"), title: "economy.header", words: "economy cheap save економ"),
         .init("ai.local", "ai", adv("ai"), title: "local.section", words: "ollama gemma local offline локальна модель"),
         .init("ai.localLayer", "ai", adv("ai"), title: "set.localAi", words: "embedding bge search index пошук індекс"),
         .init("ai.salesWeb", "ai", adv("ai"), title: "ai.salesWeb.header", words: "web search company research пошук компанія"),
+        .init("ai.threadWeb", "ai", adv("ai"), title: "ai.threadWeb.header", words: "web search questions threads internet питання інтернет пошук"),
         .init("ai.agent", "ai", adv("ai"), title: "agent.header", words: "agent call agent агент"),
         // Integrations
         .init("int.notion.token", "integrations", integration: "notion", title: "keys.notion.title", words: "notion token key connect ключ токен"),
@@ -145,6 +150,13 @@ public enum SettingsSearch {
         .init("pr.orgIndex", "projects", projectPage: true, title: "orgctx.idx.head", words: "file index search files embeddings індекс файлів пошук"),
         .init("pr.orgHistory", "projects", projectPage: true, title: "orgctx.hist.head", words: "history restore undo changes історія відновити зміни"),
     ]
+
+    /// PB-122 app-T5a: the Settings > Storage pane. Kept out of `entries` so a search with the flag `sx3` off never finds it;
+    /// `entries(sx3:)` adds it. Its path text needs `SettingsSearchUI.swift` (another pipeline) to use that list and to
+    /// read the pane title from `storage.pane.title` (there is no `settings.tab.storage` key).
+    public static let storageEntry = SettingsSearchEntry("sx3.storage", "storage", title: "storage.pane.title",
+        words: "storage server copy mode local mac voices voice default where kept projects overwritten сховище зберігання сервер копія режим локально голоси типово де проєкти")
+    public static func entries(sx3: Bool) -> [SettingsSearchEntry] { sx3 ? entries + [storageEntry] : entries }
 
     /// Lower case, no accents, one kind of apostrophe, single spaces.
     public static func normalize(_ s: String) -> String {

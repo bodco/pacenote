@@ -59,6 +59,10 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
   Mac. Mac builds, GUI QA, signing, notarization, Sparkle and releases run on the Mac when it is on.
 - Every new Mac feature goes to the parity checklist `docs/parity.md` (from W3).
 - The app must adapt to the hardware (first-run benchmark, model choice: MLX, CUDA, OpenVINO or CPU int8).
+- The Python core runs on Windows too. File locks and process checks go through `spikes/m0/livetips_m0/filelock.py`
+  (`lock`, `try_lock`, `locked`, `pid_alive`); no top-level `fcntl`, `resource`, `termios` or `pwd`; never `os.kill(pid, 0)`
+  (on Windows it terminates the process); `os.killpg` only behind `hasattr`; tests signal themselves with
+  `signal.raise_signal`. `tests/test_windows_portability.py` guards this.
 
 ## Reply format
 Short: what was done or found, then the changed files or the diff, then risks and questions for Bohdan. If a request

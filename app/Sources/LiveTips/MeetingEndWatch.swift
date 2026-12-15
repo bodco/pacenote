@@ -13,6 +13,10 @@ import LiveTipsCore
 /// The microphone coming back hides it; otherwise the call stops as End call does. Pacenote's own recorder and screen
 /// recording never count (also the macOS capture service replayd, 2026-11-17); a call with no meeting app (in person) is never stopped. Settings > Integrations >
 /// Calendars > "Stop the call when the meeting ends" (on by default).
+/// PB-269 (13.12: a webinar stopped by itself while it played): the microphone being released is not enough. The call
+/// stops only when the system channel has also been quiet for 60 s (status.json call_silent_s; unknown counts as
+/// playing); app.log says "microphone released but system audio is playing, not stopping". The decision is
+/// MeetingEndPolicy in LiveTipsCore; corespeechd never counts as a meeting app.
 @MainActor
 final class MeetingEndWatch {
     static let shared = MeetingEndWatch()
@@ -20,20 +24,14 @@ final class MeetingEndWatch {
     static let notificationId = "pn-meetend"
     static let category = "pn-meetend-cat"
     static let keepAction = "pn-meetend-keep"
-    static let step: TimeInterval = 2
-    static let meetingSeen: TimeInterval = 10   // another app held the microphone this long: there is a meeting
-    static let releasedFor: TimeInterval = 4    // it let go for this long: ask
-    static let grace: TimeInterval = 5          // then stop, unless the microphone comes back or the PM keeps recording
+    static let step = MeetingEndPolicy.step
+    static let grace = MeetingEndPolicy.grace
 
     var enabled: Bool { UserDefaults.standard.object(forKey: Self.defaultsKey) as? Bool ?? true }
     private var timer: Timer?
     private var callKey = ""
-    private var seen: TimeInterval = 0
-    private var releasedSince: Date?
+    private var policy = MeetingEndPolicy()     // PB-269: the decision lives in LiveTipsCore (CoreChecks drive it)
     private var asking = false
-    private var done = false
-    private var loggedSeen = false      // 0.27.2: what the watcher saw goes to app.log once per call and per release
-    private var loggedRelease = false
 
     func start() {
         let keep = UNNotificationAction(identifier: Self.keepAction, title: L("meetend.keep"), options: [])
@@ -50,34 +48,29 @@ final class MeetingEndWatch {
         let live = CallEngine.shared.isRunning || ["recording", "standby"].contains(st.state)
         guard enabled, live else { if asking { hideAsk() }; callKey = ""; return }
         let key = CallEngine.shared.appTipsFile ?? st.tipsFile ?? ""
-        if key != callKey { if asking { hideAsk() }; callKey = key; seen = 0; releasedSince = nil; done = false; loggedSeen = false; loggedRelease = false }
-        if done { return }
+        if key != callKey { if asking { hideAsk() }; callKey = key; policy.reset() }
         let holders = Self.micHolders()
-        let held: Bool = holders == nil || !(holders ?? []).isEmpty     // CoreAudio cannot say: held (never stop on a guess)
-        if held {
-            seen += Self.step
-            if releasedSince != nil, loggedRelease { AppLog.app("meeting end: the microphone is back (\(Self.names(holders)))") }
-            releasedSince = nil; loggedRelease = false
-            if seen >= Self.meetingSeen, !loggedSeen { loggedSeen = true; AppLog.app("meeting end: a meeting holds the microphone (\(Self.names(holders)))") }
-            if asking { hideAsk() }
-            return
+        let o = policy.tick(holders: holders, callSilentS: st.callSilentS, now: Date())
+        for n in o.notes {
+            switch n {
+            case .meetingHolds: AppLog.app("meeting end: a meeting holds the microphone (\(Self.names(holders)))")
+            case .micBack: AppLog.app("meeting end: the microphone is back (\(Self.names(holders)))")
+            case .released: AppLog.app("meeting end: the microphone was released")
+            case .systemPlaying: AppLog.app("meeting end: microphone released but system audio is playing, not stopping")
+            }
         }
-        guard seen >= Self.meetingSeen else { return }
-        let now = Date()
-        guard let r = releasedSince else {
-            releasedSince = now
-            if !loggedRelease { loggedRelease = true; AppLog.app("meeting end: the microphone was released") }
-            return
+        if o.hideAsk, asking { hideAsk() }
+        switch o.action {
+        case .none: break
+        case .ask(let left): showAsk(left: left)
+        case .stop: stop()
         }
-        let quiet = now.timeIntervalSince(r)
-        if quiet >= Self.releasedFor + Self.grace { stop(); return }
-        if quiet >= Self.releasedFor { showAsk(left: Int((Self.releasedFor + Self.grace - quiet).rounded(.up))) }
     }
 
     /// Keep recording (the tips window or the notification): no more questions on this call.
     func keepRecording() {
         guard asking else { return }
-        done = true; hideAsk()
+        policy.done = true; hideAsk()
         UsageLog.log("meeting_end", ["action": "keep"])
         AppLog.app("meeting end: keep recording")
     }
@@ -86,7 +79,7 @@ final class MeetingEndWatch {
 
     private func stop() {
         hideAsk()
-        done = true
+        policy.done = true
         UsageLog.log("meeting_end", ["action": "stop"])
         AppLog.app("meeting end: stopping the call")
         CallEngine.shared.endReason = "meeting_end"     // PB-130: the call can be continued (no notice from this)
@@ -117,11 +110,13 @@ final class MeetingEndWatch {
     func noteManualEnd() {
         guard enabled else { AppLog.app("meeting end: off in Settings"); return }
         var state: String
-        if done {
+        if policy.done {
             state = "kept recording"
-        } else if seen < Self.meetingSeen {
-            state = "no meeting app held the microphone (" + String(Int(seen)) + " s)"
-        } else if let r = releasedSince {
+        } else if policy.seen < MeetingEndPolicy.meetingSeen {
+            state = "no meeting app held the microphone (" + String(Int(policy.seen)) + " s)"
+        } else if policy.waitingOnSystem {
+            state = "the microphone was released but system audio is playing, not stopping"
+        } else if let r = policy.releasedSince {
             state = "the microphone was released " + String(Int(Date().timeIntervalSince(r))) + " s ago"
         } else {
             state = "a meeting still holds the microphone (" + Self.names(Self.micHolders()) + ")"
@@ -164,7 +159,9 @@ final class MeetingEndWatch {
             guard AudioObjectGetPropertyData(o, &a, 0, nil, &s, &pid) == noErr else { return nil }
             if pid == me || isOurs(pid, me: me) || isScreenCapture(pid) { continue }
             var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-            out.append(proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? (String(cString: buf) as NSString).lastPathComponent : "pid \(pid)")
+            let hasPath = proc_pidpath(pid, &buf, UInt32(buf.count)) > 0
+            if hasPath, MeetingEndPolicy.isSystemDaemon(path: String(cString: buf)) { continue }   // PB-269: corespeechd
+            out.append(hasPath ? (String(cString: buf) as NSString).lastPathComponent : "pid \(pid)")
         }
         return out
     }

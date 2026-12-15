@@ -3,7 +3,8 @@ import Foundation
 
 /// 0.12.0 (B8b, server ADR 8 and 9): what a call sends to the Pacenote server and how the Mac remembers it.
 /// Only what D27 allows: metadata, the call notes as the summary, decisions, tasks, the Meeting Sheet and Drive links;
-/// since 0.13.0 the consent record and the call's numbers. Never audio, video, the transcript, speaker names from the
+/// since 0.13.0 the consent record and the call's numbers; since PB-15 A14 the call analysis part at the organization's
+/// lead-view level (CallAnalysisSync: scores, and capped evidence text only for a qualifying call). Never audio, video, the transcript, speaker names from the
 /// transcript, participants' emails or tip texts. The Mac stays the source of
 /// truth: every request replaces the server's copy, and a part is sent again only when its body changed.
 /// Off by default: a project sends nothing until its "Sync to Pacenote server" is on (owner, 2026-11-15).
@@ -30,7 +31,27 @@ public enum CallSync {
         /// 0.17.0 (server 0.7.0, D40): decisions, tasks, risks -> item key (CallSync.itemKey) -> the item's stable id and
         /// the rev the server last answered. Sent with every PUT so a colleague's change in the project registers survives.
         public var items: [String: [String: ItemRef]] = [:]
+        /// PB-15 A14 (6.5): the `rev` the server answered for the call's `analysis` part, sent back as `base_rev` on the
+        /// next write; nil before the first accepted write.
+        public var analysisRev: Int?
+        /// PB-15 A15 (6.5, CallAnalysisRevoke): the policy epoch of the `/v1/me` block and the call's privacy last seen
+        /// with the part; a change sends the part anew. `analysisHeld`: the hash of a body the server refused (409
+        /// `analysis_off`, a `stale` it may not override), not sent again until the body, epoch or privacy changes.
+        /// `analysisScoresOnly`: the server refused text for this call (409 `analysis_text_off`), until the epoch changes.
+        public var analysisEpoch: Int?
+        public var analysisPrivate = false
+        public var analysisHeld: String?
+        public var analysisScoresOnly = false
+        /// PB-15 A15: the run id the server refused as `stale` (its run newer, or the analysis removed there): that run is
+        /// never sent again, whatever the epoch or level.
+        public var analysisRefusedRun: String?
         public init() {}
+
+        /// PB-15 A15: the server's side of the analysis part is unknown again (the call deleted from the server, moved to
+        /// another organization, sent anew).
+        public mutating func forgetAnalysisServer() {
+            analysisRev = nil; analysisEpoch = nil; analysisHeld = nil; analysisScoresOnly = false; analysisRefusedRun = nil
+        }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -47,6 +68,12 @@ public enum CallSync {
             isPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .isPrivate)) ?? nil ?? false
             serverPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .serverPrivate)) ?? nil ?? false
             items = (try? c.decodeIfPresent([String: [String: ItemRef]].self, forKey: .items)) ?? nil ?? [:]
+            analysisRev = (try? c.decodeIfPresent(Int.self, forKey: .analysisRev)) ?? nil
+            analysisEpoch = (try? c.decodeIfPresent(Int.self, forKey: .analysisEpoch)) ?? nil
+            analysisPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .analysisPrivate)) ?? nil ?? false
+            analysisHeld = (try? c.decodeIfPresent(String.self, forKey: .analysisHeld)) ?? nil
+            analysisScoresOnly = (try? c.decodeIfPresent(Bool.self, forKey: .analysisScoresOnly)) ?? nil ?? false
+            analysisRefusedRun = (try? c.decodeIfPresent(String.self, forKey: .analysisRefusedRun)) ?? nil
         }
 
         /// nil when there is no state yet, and also when it could not be read (see `read` for the difference).
@@ -428,15 +455,16 @@ public enum CallSync {
     /// 0.12.2 (L3): a server older than 0.4.0 has no risks part (404 or 405): skip it quietly, never treat it as
     /// "the call is gone".
     /// PB-113: the same for the sales part, which a server before the scorecard does not have.
+    /// PB-15 A14: and for the call analysis part, which a server before S3 does not have.
     public static func partMissing(_ name: String, status: Int) -> Bool {
-        ["risks", "sales"].contains(name) && (status == 404 || status == 405)
+        ["risks", "sales", "analysis"].contains(name) && (status == 404 || status == 405)
     }
 
     /// PB-113 (SX6): <stem>.sales.json, written after a call with Sales on.
     public static func salesPath(transcript t: String) -> String { CallLayout.sidecar(stem(t), ".sales.json") }
 
-    /// PB-113 (SX6): the sales part (SalesScore.teamBody: scores, short quotes, plan vs fact; no names, no "what is
-    /// known"), so a team lead sees the scorecard in the Team tab. nil with Sales off (no file), for a private call or
+    /// PB-113 (SX6): the sales part (SalesScore.teamBody: scores and times, plan vs fact; no quotes since PB-15 A12, no
+    /// names, no "what is known"), so a team lead sees the scorecard in the Team tab. nil with Sales off (no file), for a private call or
     /// a file without criteria.
     public static func salesBody(_ data: Data?, isPrivate: Bool) -> [String: Any]? {
         guard !isPrivate, let data, let d = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
@@ -534,7 +562,8 @@ public enum CallSync {
             }
         }
         let known = Set(sources.compactMap { $0["id"] as? String })
-        // PB-102: a Verbatim block (its copy, pasted text and file path) stays on this Mac: it is not sent at all
+        // PB-102, SX3 owner answer 2d: the Postgres sheet copy (the one leads see) never holds a Verbatim block (its copy,
+        // pasted text and file path); the block travels only in the owner-only `sheet_md` object, never through this body
         var blocks = ((o["blocks"] as? [[String: Any]]) ?? []).filter { ($0["type"] as? String) != BlockType.verbatim.rawValue }
             .map { only($0, blockKeys) }
         let allFacts = blocks.flatMap { ($0["facts"] as? [[String: Any]]) ?? [] }
@@ -630,10 +659,52 @@ public enum CallSync {
         return .waiting
     }
 
+    /// PB-15 A16: the call is still sent by itself: not skipped, not deleted from the server here or elsewhere. The one gate
+    /// of the sync queue (CallSyncService.run) and of the who-sees-it line of the Analysis tab.
+    public static func sends(_ st: State) -> Bool { !st.skip && !st.removed && !st.deletedElsewhere }
+
+    // PB-122 app-T6 (SX3, spec 1A.1, decision 3, owner answer 8): sync by storage mode. M1 keeps today's per-project
+    // toggle and "Don't sync this call". In M2 and M3 sync is always on and neither choice exists.
+
+    /// The mode a project acts in: the stored one while the flag `sx3` is on, M1 while it is off (nothing changes then).
+    public static func mode(of p: Project, flagOn: Bool) -> StorageMode { flagOn ? p.storageMode : .local }
+
+    /// Whether the project's calls go to the server: always in M2 and M3, by the project's toggle in M1.
+    public static func syncs(_ p: Project, flagOn: Bool) -> Bool { mode(of: p, flagOn: flagOn).onServer || p.serverSync }
+
+    /// Whether the Sync toggle and "Don't sync this call" are offered: M1 only.
+    public static func offersSyncChoices(_ mode: StorageMode) -> Bool { !mode.onServer }
+
+    /// Whether `setSkip(skip)` may change anything. Allowing a call again always works; skipping one is M1 only.
+    public static func skipAllowed(_ mode: StorageMode, skip: Bool) -> Bool { !skip || offersSyncChoices(mode) }
+
+    /// The call page's "where the call is" key (spec 1A.6).
+    public static func whereKey(_ mode: StorageMode) -> String {
+        switch mode {
+        case .local: return "call.where.local"
+        case .server: return "call.where.server"
+        case .serverCopy: return "call.where.copy"
+        }
+    }
+
+    /// The state a call acts on in `mode`: a Don't sync left from M1 does not apply in M2 and M3 (sync is always on).
+    public static func effective(_ st: State, mode: StorageMode) -> State {
+        guard mode.onServer, st.skip else { return st }
+        var s = st; s.skip = false
+        return s
+    }
+
     /// 0.12.1: "Delete from server" may be offered: the server has a copy of this call and it is not gone yet.
     public static func canDelete(_ st: State?) -> Bool {
         guard let st else { return false }
         return !st.callID.isEmpty && !st.removed && !st.deletedElsewhere
+    }
+
+    /// PB-122 app-T10 (spec 4.5): the call page's quick "Delete from server…" skips the Export first choice, so it is
+    /// offered in M1 only. In M2 and M3 the server copy goes through "Delete call…", which asks Export first or Delete
+    /// everywhere.
+    public static func canQuickDelete(_ st: State?, mode: StorageMode) -> Bool {
+        canDelete(st) && !SX3Delete.needsChoice(mode)
     }
 
     /// 0.12.1: the answer to DELETE /v1/calls/{id}: 204 deleted, 410 already deleted, 404 the server no longer has it.
@@ -642,6 +713,7 @@ public enum CallSync {
         guard [200, 204, 404, 410].contains(status) else { return (st, problem.isEmpty ? "HTTP \(status)" : problem) }
         var s = st
         s.removed = true; s.callID = ""; s.version = ""; s.hashes = [:]; s.items = [:]; s.error = ""; s.syncedAt = nil
+        s.forgetAnalysisServer()
         return (s, nil)
     }
 
@@ -651,6 +723,7 @@ public enum CallSync {
         switch status {
         case 200, 201: return .ok
         case 410: return .deletedElsewhere
+        case 426: return .stop(problem.isEmpty || problem == "HTTP 426" ? PacenoteServer.updateRequiredText : problem)   // PB-122 (8.4)
         case 0, 408, 429, 500...599: return .retryLater(problem.isEmpty ? "HTTP \(status)" : problem)
         default: return .stop(problem.isEmpty ? "HTTP \(status)" : problem)
         }

@@ -546,6 +546,44 @@ func keychain088() {
     expect(SecretStore.combinedAccount == "pacenote_secrets", "account name")
 }
 
+/// PB-189: keys per Pacenote account. Mike and Emily share one Mac.
+func keyScopePB189() {
+    let legacy = KeyScope.legacyItem
+    // upgrade, one account: the old item is Mike's, no question, the item name does not change (no new Keychain prompt)
+    let up = KeyScope.signIn(account: "mike-id", state: KeyScope.State(), holders: ["mike-id"])
+    expect(up.foreign == nil && up.state.legacyOwner == "mike-id" && up.state.active == "mike-id", "PB-189: the first account owns the old item")
+    expect(KeyScope.activeItem(up.state) == legacy && up.state.scoped.isEmpty, "PB-189: migration keeps the old item, nothing is moved")
+    expect(KeyScope.activeItem(KeyScope.State()) == legacy, "PB-189: no account known yet reads the old item")
+    // Mike signs out and in again: still no question
+    let again = KeyScope.signIn(account: "mike-id", state: up.state, holders: ["mike-id"])
+    expect(again.foreign == nil && again.state == up.state, "PB-189: the same account signs in again, no question")
+    // sign-in path 1: Emily on Mike's Mac with Mike's keys: the question, her own item is a different one
+    let em = KeyScope.signIn(account: "Emily-ID", state: up.state, holders: ["mike-id"])
+    expect(em.foreign == "mike-id", "PB-189: Mike's keys are found when Emily signs in")
+    expect(KeyScope.activeItem(em.state) == legacy + ".emily-id" && em.state.scoped == ["Emily-ID"], "PB-189: Emily gets her own item")
+    expect(KeyScope.item(for: "mike-id", em.state) == legacy, "PB-189: Mike's item is untouched")
+    // sign-in path 2: Emily has her own keys already: no question
+    let emOwn = KeyScope.signIn(account: "Emily-ID", state: up.state, holders: ["Emily-ID", "mike-id"])
+    expect(emOwn.foreign == nil, "PB-189: an account with keys of its own is not asked")
+    // no keys anywhere: no question
+    expect(KeyScope.signIn(account: "Emily-ID", state: up.state, holders: []).foreign == nil, "PB-189: no keys on the Mac, no question")
+    // Mike signs back in after Emily: his item again; Emily's stays
+    let back = KeyScope.signIn(account: "mike-id", state: em.state, holders: ["Emily-ID", "mike-id"])
+    expect(back.foreign == nil && KeyScope.activeItem(back.state) == legacy && back.state.scoped == ["Emily-ID"], "PB-189: sign-out keeps keys for that account only")
+    expect(KeyScope.candidates(back.state) == ["mike-id", "Emily-ID"], "PB-189: the last account is looked at first")
+    // "Use them" copies service keys only, never the session or the sign-in lock
+    let all = ["notion_token": "n", "hubspot_service_key": "h", "claude_api_key": "c", "pacenote_session": "s", "signin_lock": "1", "series_salt": "x", "google_accounts": "g", "openai_api_key": ""]
+    expect(KeyScope.copy(all) == ["notion_token": "n", "hubspot_service_key": "h", "claude_api_key": "c"], "PB-189: Use them copies the service keys only")
+    // an account id cannot break the item name
+    expect(KeyScope.item(for: "../x y", em.state) == legacy + ".xy", "PB-189: the id is cleaned in the item name")
+    // full reset: every item, and the names (never values) that were there
+    expect(KeyScope.allItems(em.state) == [legacy, legacy + ".emily-id"], "PB-189: reset covers the old item and each account's item")
+    expect(KeyScope.resetNames(["notion_token", "pacenote_session", "hubspot_service_key", "google_accounts"]) == ["notion_token", "hubspot_service_key", "google_accounts"], "PB-189: reset says which keys")
+    // the scope state is plain JSON of ids
+    let enc = (try? JSONEncoder().encode(em.state)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    expect(enc.contains("Emily-ID") && (try? JSONDecoder().decode(KeyScope.State.self, from: Data(enc.utf8))) == em.state, "PB-189: state round trip")
+}
+
 /// 0.8.8 (rules/decisions.yaml): the 0.8.6 tasks switch keeps its value, new switches are off, the workspace value.
 func decisions088() {
     func cfg(_ json: String) -> AppConfig? { try? JSONDecoder().decode(AppConfig.self, from: Data(json.utf8)) }
@@ -673,6 +711,10 @@ func settings087() {
     let e = try? JSONDecoder().decode(AppConfig.self, from: Data(old.utf8))
     expect(e?.notionMeetingsDB == "z" && e?.notionMigrationNote == "all", "an old config migrates silently on load")
     expect(AppConfig().models.tip.contains("haiku"), "Haiku is the default tip model")
+    // PB-126: the after-call picker is gone, but a saved config with the old stored analysis model still decodes
+    let oldAnalysis = #"{"models":{"classify":"claude-haiku-5-5","tip":"claude-haiku-5-5","analysis":"claude-opus-5-5"}}"#
+    let oldCfg = try? JSONDecoder().decode(AppConfig.self, from: Data(oldAnalysis.utf8))
+    expect(oldCfg?.models.analysis == "claude-opus-5-5", "PB-126: a config with a stored after-call model still loads, the key kept as is")
     expect(AppConfig().salesWebSearch && AppConfig().usageLog && !AppConfig().crm.transcriptInNote, "0.8.7 defaults")
     // a project saved before 0.8.7 (no new keys) still decodes
     let pj = #"{"name":"Orbit","slug":"orbit","root":"/tmp/orbit"}"#
@@ -2171,6 +2213,7 @@ func google091() {
 }
 
 keychain088()
+keyScopePB189()
 google091()
 settings087()
 await part2_087()
@@ -2184,6 +2227,7 @@ await crmDeals()
 await crmTasksChecks()
 await crmTaskFlowChecks()
 await crmTimeline()
+await crmPicker()
 floatingStripPlacement()
 learningPatterns()
 enginePathsFollowTheApp()
@@ -2718,6 +2762,12 @@ func meetingLaunch096() {
     expect(CallSync.json(["b": 1, "a": 2]) == Data("{\"a\":2,\"b\":1}".utf8), "sync: stable json")
     expect(CallSync.outcome(status: 201) == .ok && CallSync.outcome(status: 410) == .deletedElsewhere, "sync: outcome ok/gone")
     expect(CallSync.outcome(status: 503) == .retryLater("HTTP 503") && CallSync.outcome(status: 403, problem: "plan") == .stop("plan"), "sync: outcome retry/stop")
+    // PB-122 (SX3, 8.4): a 426 is "Update Pacenote", not "HTTP 426", and it stops (never retries)
+    expect(CallSync.outcome(status: 426) == .stop("Update Pacenote") && CallSync.outcome(status: 426, problem: "HTTP 426") == .stop("Update Pacenote")
+           && CallSync.outcome(status: 426, problem: "Оновіть Pacenote") == .stop("Оновіть Pacenote"), "PB-122: 426 maps to the update message and stops")
+    expect(PacenoteServer.problem(Data(), status: 426) == "Update Pacenote" && PacenoteServer.problem(Data(), status: 500) == "HTTP 500"
+           && PacenoteServer.problem(PacenoteServer.updateRequiredBody(text: "Оновіть Pacenote"), status: 426) == "Оновіть Pacenote",
+           "PB-122: problem() for 426 is the update text, other codes unchanged")
     let sd = try! JSONDecoder().decode(CallSync.State.self, from: Data("{\"callID\":\"x\"}".utf8))
     expect(sd.callID == "x" && !sd.skip && sd.hashes.isEmpty, "sync: old state decodes")
     let pj = try! JSONDecoder().decode(Project.self, from: Data("{\"name\":\"Orbit\"}".utf8))
@@ -2884,11 +2934,12 @@ func verbatimPB102() {
             expect(m.blocks[1].verbatim?.text == text && m.blocks[1].verbatim?.sha256 == "abc", "verbatim: a save patch keeps the copy")
         } else { expect(false, "verbatim: patch") }
     } else { expect(false, "verbatim: encode") }
-    // call sync: a Verbatim block is not sent at all (no copy, pasted text, file path, not even the block); others go
+    // call sync (SX3 answer 2d): the Postgres sheet copy leaves the Verbatim block out (no copy, pasted text, file path,
+    // not even the block); the block goes only in the owner-only `sheet_md` object. Others go
     let synced = String(data: CallSync.json(CallSync.sheetBody(Data(json.utf8)) ?? [:]), encoding: .utf8) ?? ""
     expect(synced.contains("b-my_focus") && !synced.contains("Demo script") && !synced.contains("Exports run")
            && !synced.contains("PASTED-SECRET-7731") && !synced.contains("demo-script.md") && !synced.contains("\"verbatim\""),
-           "verbatim: the block stays on this Mac")
+           "verbatim: the Postgres sheet copy leaves the block out (it goes only in sheet_md)")
     let md = SheetExport.markdown(s)
     expect(md.contains("## Demo script\n\n## 2. Export\r\n\r\nExports run **every** night.\r\n- CSV  and PDF\n\n") && md.contains("> Not copied: file not found: gone.md")
            && !md.contains("## Broken\n\n- Not found") && !md.contains("## Demo script\n\n- Not found"), "verbatim: Markdown export holds the copy as it is")
@@ -3113,6 +3164,7 @@ func browserCapture0100() {
 }
 
 callRecording()
+windowPickPB186()
 meetingNotes0952()
 prepAgent096()
 meetingLaunch096()
@@ -4519,7 +4571,7 @@ func settingsSearchD2() {
     }
     let en = load("en"), uk = load("uk")
     let es = SettingsSearch.entries
-    let panes: Set<String> = ["account", "general", "projects", "sheet", "recording", "transcription", "integrations", "ai", "modules", "components", "usage", "help", "about"]
+    let panes: Set<String> = ["account", "team", "general", "projects", "sheet", "recording", "transcription", "integrations", "ai", "modules", "components", "usage", "help", "about"]
     expect(Set(es.map(\.id)).count == es.count, "d2: search ids are unique")
     for e in es {
         expect(panes.contains(e.pane), "d2: \(e.id) pane \(e.pane) exists")
@@ -5723,6 +5775,21 @@ func analyticsS4() {
     // clean: unknown event out; a bad parameter loses only itself; a screen event needs a known screen
     expect(A.clean("no_such_event", [:], scr: nil) == nil && A.clean("screen_view", ["from": "home"], scr: nil) == nil
            && A.clean("screen_view", [:], scr: "nowhere") == nil, "analytics: events dropped whole")
+    // PB-199: one batch the server answers with a permanent 4xx other than 400/413 must not hold back every newer batch
+    // (before the fix these were `.retry`: the loop stopped at the first one and waited up to an hour, for ever)
+    expect(A.outcome(status: 403) != .retry && A.outcome(status: 404) != .retry && A.outcome(status: 422) != .retry,
+           "PB-199: a permanent 4xx does not stop the queue")
+    expect(A.outcome(status: 0) == .retry && A.outcome(status: 401) == .retry && A.outcome(status: 429) == .retry
+           && A.outcome(status: 503) == .retry && A.outcome(status: 202) == .done && A.outcome(status: 400) == .drop,
+           "PB-199: offline, signed out, rate limit and 5xx still retry")
+    let nowB = Date(timeIntervalSince1970: 1_796_000_000)
+    let oldName = String(format: "%013.0f", nowB.addingTimeInterval(-15 * 86400).timeIntervalSince1970 * 1000) + "-x.json"
+    let newName = String(format: "%013.0f", nowB.addingTimeInterval(-13 * 86400).timeIntervalSince1970 * 1000) + "-x.json"
+    expect(A.stale(fileName: oldName, now: nowB) && !A.stale(fileName: newName, now: nowB) && !A.stale(fileName: "junk.json", now: nowB),
+           "PB-199: a skipped batch older than 14 days goes")
+    let sl = A.sendLine(route: "events", url: URL(string: "https://pacenote-volya-api.bodco.pm/v1/telemetry/events?token=SECRET")!, status: 422, events: 7)
+    expect(sl == "telemetry send: host=pacenote-volya-api.bodco.pm route=events status=422 events=7" && !sl.contains("SECRET"),
+           "PB-199: the send line has host, status and count, no path, query or token")
     let c = A.clean("call_ended", ["minutes": 30, "title": "Acme renewal", "tips": -1], scr: nil)
     expect(c?.p.count == 1 && c?.p["minutes"] as? Int == 30 && c?.dropped == 2, "analytics: no free text survives")
     // sessions: new at launch and after 30 minutes idle, seq from 1
@@ -6545,6 +6612,8 @@ whatsNewD3()
 updatesD3()
 orgsB6b()
 callQualityPB93()
+callUsagePB170()
+callAsksPB177()
 prepSecuritySEC01()
 projectsWizard0170()
 // MARK: 2026-11-19 (theme pass, stage 1): the preparation estimate on Home ("Prepare brief · ~40 s")
@@ -6831,6 +6900,21 @@ func appearanceStyleR1() {
         expect(AppConfig.resolvedStyle(stored: s, passDone: done, buildDefault: def) == want,
                "PB-152: style \(s ?? "none"), pass done \(done), build \(def) -> \(want)")
     }
+    // 0.32.0 (owner 10.12): the Volya build opens in the Volya style; once per config its old defaults move there,
+    // a style picked after that is kept, and no other build moves anything
+    typealias V = (String?, Bool, String, String)
+    let volya: [V] = [("roadbook", false, "volya", "volya"), ("broadsheet", false, "volya", "volya"),
+                      ("broadsheet", true, "volya", "broadsheet"), ("roadbook", true, "volya", "roadbook"),
+                      ("broadsheet", false, "broadsheet", "broadsheet"), ("roadbook", false, "roadbook", "roadbook"),
+                      (nil, false, "volya", "volya")]
+    for (s, done, def, want) in volya {
+        expect(AppConfig.resolvedStyle(stored: s, passDone: true, buildDefault: def, volyaPassDone: done) == want,
+               "0.32.0 Volya style: style \(s ?? "none"), Volya pass done \(done), build \(def) -> \(want)")
+    }
+    let fresh = AppConfig()
+    expect(fresh.appearanceStyleVolyaPass, "0.32.0: a fresh config has the Volya pass done")
+    let saved = (try? JSONEncoder().encode(fresh)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    expect(saved.contains("\"appearanceStyleVolyaPass\":true"), "0.32.0: the Volya pass flag is saved")
 }
 
 // MARK: 2026-11-18 (0.23.0): the update window on every launch, once per launch and version
@@ -6845,6 +6929,42 @@ func updatePromptR() {
     expect(!show("0.23.1", signedIn: false) && !show("0.23.1", onboarded: false), "up: not before the sign-in or the onboarding")
     expect(!show("0.23.1", live: true), "up: never during a call")
     expect(!show("0.23.1", other: true), "up: not over another first-run window")
+}
+
+// MARK: 2026-12-07 ask threads B2: the window's thread line for the engine inbox, and a source the PM clicked
+func threadWindowChecks() {
+    let a = ThreadInbox.line(id: "q1", text: "Was Stripe in Phase 2?", parent: nil, t: "10:00:01")
+    let d = (try? JSONSerialization.jsonObject(with: Data(a.utf8))) as? [String: Any] ?? [:]
+    expect(d["kind"] as? String == "thread" && d["id"] as? String == "q1" && d["text"] as? String == "Was Stripe in Phase 2?"
+           && d["t"] as? String == "10:00:01" && d["parent"] == nil, "threads b2: a new thread line")
+    let f = ThreadInbox.line(id: "q2", text: "and the price?", parent: "q1", t: "10:00:05")
+    expect(((try? JSONSerialization.jsonObject(with: Data(f.utf8))) as? [String: Any])?["parent"] as? String == "q1", "threads b2: a follow-up names its thread")
+    expect(!a.contains("\n"), "threads b2: one line")
+    expect(ThreadInbox.threadsFile(forTips: "/w/c/.work/x.app.tips.jsonl") == "/w/c/.work/x.app.threads.jsonl"
+           && ThreadInbox.threadsFile(forTips: "/w/x.json") == "", "threads b2: the threads file next to the tips file")
+    expect(ThreadInbox.line(id: "", text: "x", parent: nil, t: "10:00:00").isEmpty && ThreadInbox.line(id: "q", text: "  ", parent: nil, t: "10:00:00").isEmpty,
+           "threads b2: no id or no text, no line")
+
+    let roots = ["/w/Northpoint", "/w/Extra"]
+    let have: Set<String> = ["/w/Northpoint/research/phase-2.md", "/w/Extra/notes.md", "/w/Northpoint/live/a b.md"]
+    let ex: (String) -> Bool = { have.contains($0) }
+    expect(ThreadSource.resolve("research/phase-2.md", roots: roots, exists: ex) == .file("/w/Northpoint/research/phase-2.md"), "threads b2: a relative file in the project")
+    expect(ThreadSource.resolve("notes.md", roots: roots, exists: ex) == .file("/w/Extra/notes.md"), "threads b2: a file in an added folder")
+    expect(ThreadSource.resolve("/w/Northpoint/live/a b.md", roots: roots, exists: ex) == .file("/w/Northpoint/live/a b.md"), "threads b2: an absolute path inside the project")
+    expect(ThreadSource.resolve("../../etc/passwd", roots: roots, exists: { _ in true }) == nil, "threads b2: never outside the project folders")
+    expect(ThreadSource.resolve("/etc/passwd", roots: roots, exists: { _ in true }) == nil, "threads b2: no absolute path outside")
+    expect(ThreadSource.resolve("/w/Northpoint2/x.md", roots: roots, exists: { _ in true }) == nil, "threads b2: a sibling folder with the same prefix is outside")
+    expect(ThreadSource.resolve("missing.md", roots: roots, exists: ex) == nil, "threads b2: a file that is not there")
+    expect(ThreadSource.resolve("https://www.notion.so/Phase-2-abc", roots: roots, exists: ex) == .web("https://www.notion.so/Phase-2-abc"), "threads b2: a web page")
+    expect(ThreadSource.resolve("javascript:alert(1)", roots: roots, exists: { _ in true }) == nil
+           && ThreadSource.resolve("file:///etc/passwd", roots: roots, exists: { _ in true }) == nil, "threads b2: no other schemes")
+}
+
+// MARK: 2026-12-07 ask threads: the Claude model of the preparation reaches the engine
+func threadModelChecks() {
+    expect(ThreadModel.claudeModels(prepModel: "opus") == ["prep": "opus"], "threads: the saved prep model goes to the engine")
+    expect(ThreadModel.claudePrep("haiku") == "haiku" && ThreadModel.claudePrep("claude-opus-5-5") == "opus", "threads: a family or a model id")
+    expect(ThreadModel.claudePrep(nil) == "sonnet" && ThreadModel.claudePrep("gemma4:26b") == "sonnet", "threads: no Claude choice reads as sonnet, the prep default")
 }
 
 // MARK: 2026-11-18 (0.24.1, F3): the AI of every job follows what is connected
@@ -7036,6 +7156,8 @@ func hotfixF1() {
 }
 
 aiDefaultsF3()
+threadModelChecks()
+threadWindowChecks()
 
 /// PB-96: the Claude account stays usable after signing in again; the out line ends at its next check; a launch does
 /// not move the jobs away from an account and back before its sign-in check answers.
@@ -7098,6 +7220,13 @@ func hotfixF2F6() {
     expect(R.check(missing: ["localai", "voices"], connected: ["api"], routes: ["api"]) == .ready, "f6: bge-m3 and voices do not block")
     expect(R.check(missing: [], connected: [], routes: ["api", "api", "api"]) == .transcriptOnly("no_ai"), "f6: no AI: transcript only")
     expect(R.check(missing: [], connected: [], routes: ["code", "api", "code"]) == .transcriptOnly("account_tool"), "f6: an account without its tool")
+    // PB-190: the tips modules alone missing (a venv without jsonschema) no longer blocks: the call is recorded and
+    // transcribed, the tips engine is not started. The speech model is never fetched at call start: whisper still blocks.
+    expect(R.check(missing: ["tips"], connected: ["api"], routes: ["api"]) == .transcriptOnly("tips_missing"), "PB-190: tips alone: record and transcript")
+    expect(R.check(missing: ["tips"], connected: [], routes: ["api"]) == .transcriptOnly("tips_missing"), "PB-190: tips alone, no AI: tips_missing wins")
+    expect(R.check(missing: ["whisper"], connected: ["api"], routes: ["api"]) == .blocked(["whisper"]), "PB-190: no speech model: blocked, never fetched at start")
+    expect(R.check(missing: ["recorder", "tips"], connected: ["api"], routes: ["api"]) == .blocked(["recorder", "tips"]), "PB-190: tips with another missing base step: blocked")
+    expect(R.reason(.transcriptOnly("tips_missing")) == "tips_missing", "PB-190: telemetry reason")
     expect(R.degraded(missing: ["voices", "tips"]) == ["voices"] && R.reason(.blocked(["tips"])) == "base_missing" && R.reason(.ready) == nil, "f6: degraded and reasons")
     // the base by its files
     let root = "/A", home = "/H", site = "/A/.venv/lib/python3.13/site-packages"
@@ -7106,10 +7235,19 @@ func hotfixF2F6() {
                               site + "/onnxruntime", site + "/tokenizers", site + "/sherpa_onnx",
                               "/A/models/bge-m3-int8/model_quantized.onnx", "/A/models/wespeaker_en_voxceleb_resnet34_LM.onnx"]
     let hub = "/H/.cache/huggingface/hub/models--mlx-community--whisper-large-v3-turbo/snapshots"
-    var dirs: [String: [String]] = ["/A/.venv/lib": ["python3.13"], hub: ["abc"]]
+    var dirs: [String: [String]] = ["/A/.venv/lib": ["python3.13"], hub: ["abc"], hub + "/abc": ["config.json", "weights.safetensors"]]
     func miss() -> [String] { BaseFiles.missing(appRoot: root, home: home, exists: { files.contains($0) }, list: { dirs[$0] ?? [] }) }
     expect(miss().isEmpty, "f6: everything in place \(miss())")
-    files.remove(site + "/jsonschema"); dirs[hub] = []
+    // PB-190 (AC5): a venv with only jsonschema missing is the tips part alone, and that call is record and transcript
+    files.remove(site + "/jsonschema")
+    expect(miss() == ["tips"], "PB-190: only jsonschema missing gives tips alone \(miss())")
+    expect(R.check(missing: miss(), connected: ["api"], routes: ["api"]) == .transcriptOnly("tips_missing"), "PB-190: that venv starts a record-only call")
+    // PB-190 (AC3): a snapshot folder with no weights (a stopped download) is a missing speech model
+    dirs[hub + "/abc"] = ["config.json"]
+    expect(miss() == ["tips", "whisper"], "PB-190: a snapshot without weights is missing \(miss())")
+    dirs[hub + "/abc"] = ["config.json", "weights.npz"]
+    expect(miss() == ["tips"], "PB-190: npz weights count \(miss())")
+    dirs[hub] = []
     expect(miss() == ["tips", "whisper"], "f6: the first user's case \(miss())")
     dirs["/A/.venv/lib"] = []
     expect(miss().contains("recorder") && miss().contains("voices"), "f6: no venv packages without site-packages")
@@ -7381,6 +7519,47 @@ func notionOAuthINT2() {
     expect(B.dataSourceID(["data_sources": [["id": "ds-9"]]]) == "ds-9" && B.dataSourceID([:]) == nil, "int2: data source id")
     let kids: [String: Any] = ["results": [["type": "paragraph", "id": "p"], ["type": "child_database", "id": "db-1", "child_database": ["title": "Meetings"]]]]
     expect(B.childDatabases(kids) == ["Meetings": "db-1"], "int2: databases under the root")
+    do {   // PB-218 / PB-219: what the Notion destination pickers offer
+        typealias O = NotionDestinationOffer
+        let db = NotionOfferItem(id: "ds-1", kind: "data_source", title: "Calls")
+        let p1 = NotionOfferItem(id: "pg-1", kind: "page", title: "Notes")
+        let p2 = NotionOfferItem(id: "pg-2", kind: "page", title: "Archive")
+        let o = O.offer([p1, db, p2])
+        expect(o.databases == [db] && o.pages == [p2, p1], "pb218: databases first, pages sorted after them")
+        // the old picker filtered kind == data_source: a workspace with only pages looked empty and offered nothing
+        expect(O.offer([p1, p2]).pages.count == 2 && O.emptyState([p1, p2]) == .onlyPages, "pb218: a page that is not a database is offered")
+        expect(O.emptyState([]) == .nothingShared && O.emptyState([db, p1]) == .fine, "pb218: empty states")
+        expect(O.offer([db, p1, p2], query: "arch").pages == [p2] && O.offer([db, p1], query: "zzz").databases.isEmpty, "pb218: search covers both")
+        for kind in ["meetings", "tasks", "decisions", "risks"] {
+            let body = O.createBody(kind: kind, parentPage: "pg-1")
+            let want = NotionBlueprint.databaseBody(B.databases(tracker: true).first { $0.kind == kind }!, parentPage: "pg-1")
+            expect(body != nil && NSDictionary(dictionary: body!).isEqual(to: want), "pb218: \(kind) table made in a page uses the Connect schema")
+        }
+        expect(O.createBody(kind: "nope", parentPage: "pg-1") == nil && O.createBody(kind: "meetings", parentPage: "") == nil, "pb218: no body for an unknown kind or page")
+        expect(O.tableTitle(kind: "tasks") == "Tasks" && O.tableTitle(kind: "x") == nil, "pb218: table title")
+        // PB-219: the old guards reloaded only when never loaded or empty; a loaded list must reload on open
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        expect(O.shouldReload(connected: true, busy: false, loadedAt: nil, now: t0), "pb219: first open loads")
+        expect(O.shouldReload(connected: true, busy: false, loadedAt: t0, now: t0.addingTimeInterval(60)), "pb219: a loaded list reloads on open")
+        expect(!O.shouldReload(connected: true, busy: false, loadedAt: t0, now: t0.addingTimeInterval(1)), "pb219: two openers at once load once")
+        expect(!O.shouldReload(connected: true, busy: true, loadedAt: nil, now: t0) && !O.shouldReload(connected: false, busy: false, loadedAt: nil, now: t0), "pb219: not while loading or not connected")
+        expect(O.shouldReload(connected: true, busy: false, loadedAt: t0.addingTimeInterval(500), now: t0), "pb219: a clock that went back reloads")
+        // the onboarding choice: a page counts, the Pacenote page Pacenote made does not
+        let mine = NotionOfferItem(id: "AAAA-bbbb", kind: "page", title: "Pacenote")
+        expect(O.choiceCount([p1], rootPage: nil) == 1 && O.choiceCount([db], rootPage: nil) == 1, "pb218: a shared page or database is offered at Connect")
+        expect(O.choiceCount([mine, NotionOfferItem(id: "aaaabbbb", kind: "page", title: "x")], rootPage: "aaaa-BBBB") == 0 && O.choiceCount([mine], rootPage: nil) == 0, "pb218: the Pacenote page itself is not a choice")
+        // wiring (the checks above cannot see the views): the old filter and the load-once guards must not come back
+        let srcDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
+        func code(_ f: String) -> String { (try? String(contentsOf: srcDir.appendingPathComponent(f), encoding: .utf8)) ?? "" }
+        let targets = code("NotionTargets.swift")
+        let pop = targets.components(separatedBy: "struct NotionDBSearchPopover").last?.components(separatedBy: "struct NotionDBRow").first ?? ""
+        expect(!pop.isEmpty && !pop.contains("kind == \"data_source\"") && pop.contains("o.pages") && pop.contains("NotionNotSharedNote"), "pb218: the picker offers pages and does not filter to databases")
+        expect(targets.contains("dest.reloadIfStale()") && !targets.contains("dest.items.isEmpty && !dest.busy"), "pb219: the database row reloads on open")
+        let tasksSrc = code("NotionTasksSettings.swift")
+        expect(tasksSrc.contains("dest.reloadIfStale()") && !tasksSrc.contains("dest.items.isEmpty && model.notionConnected"), "pb219: the task settings reload on open")
+        let sv = code("SettingsView.swift")
+        expect(!sv.contains("!dest.searched && !dest.busy { dest.find() }") && !sv.contains("if !m.searched && !m.busy { m.find() }") && sv.contains("NotionNotSharedNote()"), "pb219: the Notion pane reloads on open and says what is not shared")
+    }
     let found: [String: Any] = ["results": [
         ["object": "page", "id": "x", "parent": ["type": "page_id"], "properties": ["title": ["type": "title", "title": [["plain_text": "Pacenote"]]]]],
         ["object": "page", "id": "trash", "in_trash": true, "parent": ["type": "workspace"], "properties": ["title": ["type": "title", "title": [["plain_text": "Pacenote"]]]]],
@@ -7438,11 +7617,41 @@ func meetingRecap0261() {
     guard let m = MeetingNotes.parse(notes) else { expect(false, "0.26.1: recap section read"); return }
     expect(m.recap == ["**Prod.** I wanted to show it, but they had tested it already.", "**Priority.** Transactions first; affinity groups wait.", "**Table.** A separate one."], "0.26.1: recap points \(m.recap)")
     expect(m.recapNote == "Overall no blockers." && m.decisions.count == 1 && m.tldr == "The export is merged.", "0.26.1: recap note, the rest unchanged")
+    let internalNotes = notes + "\n### Client recap\n- The export reaches production on Tuesday.\nMike sends the release notes.\n### Unclear\n- one name"
+    let ci = MeetingNotes.parse(internalNotes)
+    expect(ci?.clientRecap == ["The export reaches production on Tuesday.", "Mike sends the release notes."] && ci?.unclear.count == 1
+           && ci?.recap.count == 3, "PB-259: ### Client recap read as callnotes.parse_meeting reads it \(ci?.clientRecap ?? [])")
     let lab = MeetingNotes.Labels(title: "", tldr: "Summary", decisions: "Decisions", actions: "A", open: "O", topics: "T", unclear: "U")
     let md = MeetingNotes.markdown(m, lab.withRecap("What happened"))
     expect(md.contains("## What happened\n\n1. **Prod.**") && md.contains("3. **Table.**") && md.contains("Overall no blockers."), "0.26.1: recap in Markdown")
     expect(md.range(of: "## Summary")!.lowerBound < md.range(of: "## What happened")!.lowerBound, "0.26.1: recap after the summary")
     expect(!MeetingNotes.markdown(m, lab).contains("What happened"), "0.26.1: no recap without its label")
+}
+
+/// Ask threads B4: "### Questions during the call" (callnotes.with_threads) is read, copied with its label, never without it.
+func meetingThreadsB4() {
+    let notes = """
+    # Notes
+
+    ## Meeting notes
+    ### TL;DR
+    Scope agreed.
+    ### Open questions
+    - [10:30:00] Who signs?
+    ### Questions during the call
+    - [10:41:02] Was Stripe in Phase 2? → Yes, Stripe subscriptions were in Phase 2 (sources: research/phase-2-scope.md)
+    - [10:50:00] Budget left? → not found in the sources
+    ### Unclear
+    - [10:31:00] a noise
+    """
+    guard let m = MeetingNotes.parse(notes) else { expect(false, "B4: threads section read"); return }
+    expect(m.threads.count == 2 && m.threads[0].t == "10:41:02" && m.threads[0].text.hasPrefix("Was Stripe in Phase 2?"), "B4: threads \(m.threads)")
+    expect(m.open.count == 1 && m.unclear.count == 1, "B4: open and unclear unchanged")
+    let lab = MeetingNotes.Labels(title: "", tldr: "Summary", decisions: "D", actions: "A", open: "Open", topics: "T", unclear: "U")
+    let md = MeetingNotes.markdown(m, lab.withThreads("Questions during the call"))
+    expect(md.contains("## Questions during the call\n\n- [10:41] Was Stripe"), "B4: threads in Markdown \(md)")
+    expect(md.range(of: "## Open")!.lowerBound < md.range(of: "## Questions during the call")!.lowerBound, "B4: after the open questions")
+    expect(!MeetingNotes.markdown(m, lab).contains("Questions during the call"), "B4: no threads without their label")
 }
 
 /// Call folders (rules/call_layout.yaml, 19.11): layout, sidecar paths, migration of the real pacenote-sync file set.
@@ -7675,6 +7884,7 @@ notionOAuthINT2()
 modelCatalog0262()
 notionINT3()
 meetingRecap0261()
+meetingThreadsB4()
 callFolders()
 callFoldersB4()
 callSpeakersB2()
@@ -7929,7 +8139,7 @@ func regenerateLaunchPB64() async {
     let resolved = py.range(of: "let launcher = RegenerateLaunch.resolve(launcher)"), token = py.range(of: "NotionAuth.ensureFresh")
     expect(resolved != nil && token != nil && resolved!.lowerBound < token!.lowerBound,
            "outlang launch: PyTool.run takes the task's launcher before the Notion token check")
-    expect(ol.contains("RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page) })"),
+    expect(ol.contains("RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page, pass: pass) })"),
            "outlang launch: Regenerate's Notion page write runs with its launcher")
 }
 await regenerateLaunchPB64()
@@ -8606,6 +8816,14 @@ func salesMethodEverywherePB111() {
 }
 salesMethodEverywherePB111()
 continueCallPB130()
+deadCallPB172()
+callTailPB262()
+meetingEndPB269()
+standbyPMSpeechPB268()
+speechModelPB263()
+projectRemoveMissingFolderPB196()
+defaultProjectsFolderPB208()
+defaultProjectsFolderQAPB208()
 do {   // PB-135: after Solo -> Team Settings lists one current plan
     let solo = PacenoteServer.Org(id: "p1", name: "Mike", kind: "personal", role: "owner", plan: "solo")
     let team = PacenoteServer.Org(id: "t1", name: "Acme", kind: "team", role: "owner", plan: "team")
@@ -8701,8 +8919,8 @@ func salesPrepPB112() {
 salesPrepPB112()
 
 /// PB-113 (SX6, rules/sales.yaml > after_call > method_score): the score by the method gives the same answers as the
-/// Python one on the shared table (Fixtures/sales_score_cases.json); the sales part for the Team tab (short quotes,
-/// nothing for a private call or Sales off, a server without the part is skipped); the per-rep trend.
+/// Python one on the shared table (Fixtures/sales_score_cases.json); the sales part for the Team tab (no quotes since
+/// PB-15 A12, nothing for a private call or Sales off, a server without the part is skipped); the per-rep trend.
 func salesScorePB113() {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("Fixtures/sales_score_cases.json")
@@ -8731,7 +8949,7 @@ func salesScorePB113() {
                                       .init(kind: "next_step", key: "", what: "")], "PB-113: next call \(SalesScore.nextCall(d))")
     d["objections"] = (0..<9).map { ["what": "o\($0)"] }
     expect(SalesScore.nextCall(d).count == 5 && SalesScore.nextCall(d).last?.kind == "next_step", "PB-113: at most 5, next step kept")
-    // the sales part: scores and short quotes only; private or no file: none
+    // the sales part: scores and times only; private or no file: none
     let long = (0..<30).map { "w\($0)" }.joined(separator: " ")
     let file: [String: Any] = ["method": "bant", "plan": ["budget"], "next_step": ["what": "Demo with Emily", "due": "Thu after David's review", "owner": "Emily"],
                                "criteria": [["criterion": "budget", "state": "known", "what": "40k approved by the board", "quote": long, "t": "00:04:12"],
@@ -8740,8 +8958,8 @@ func salesScorePB113() {
     let fd = CallSync.json(file)
     guard let b = CallSync.salesBody(fd, isPrivate: false) else { expect(false, "PB-113: a sales file gives a part"); return }
     let crit = (b["criteria"] as? [[String: Any]]) ?? []
-    expect(((crit.first?["quote"] as? String) ?? "").split(separator: " ").count == 20 && crit.first?["score"] as? Int == 2
-           && crit.last?["score"] is NSNull, "PB-113: part has scores, a 20-word quote, N/A as null")
+    expect(crit.allSatisfy { $0["quote"] == nil } && crit.first?["t"] as? String == "00:04:12" && crit.first?["score"] as? Int == 2
+           && crit.last?["score"] is NSNull, "PB-113: part has scores and times, no quote (PB-15 A12), N/A as null")
     let text = String(data: CallSync.json(b), encoding: .utf8) ?? ""
     expect(!text.contains("40k approved") && !text.contains("Emily") && !text.contains("Mike") && !text.contains("Price is high")
            && !text.contains("David"), "PB-113: the part has no what is known, no names, no objections, no next step due text")
@@ -8781,6 +8999,8 @@ func salesScorePB113() {
 }
 salesScorePB113()
 setupPageExitPB134()
+tipsActionNamesPB194()
+tipsAgendaPointsPB253D()
 aiCreditPB132()
 volyaAccentPB75()
 tipFrequencyPB121()
@@ -8795,7 +9015,7 @@ func pythonCurrentPB131() {
     // once per app version, the stamp only after it worked
     expect(ComponentRefresh.due(app: "0.28.0 (280)", refreshed: nil) && ComponentRefresh.due(app: "0.28.0 (281)", refreshed: "0.28.0 (280)"), "PB-131: due after an update")
     expect(!ComponentRefresh.due(app: "0.28.0 (280)", refreshed: "0.28.0 (280)") && !ComponentRefresh.due(app: "", refreshed: nil), "PB-131: not due again")
-    expect(ComponentRefresh.order == ["python", "venv", "recorder", "tips"], "PB-131: python, venv, recorder, tips in that order")
+    expect(ComponentRefresh.order == ["python", "venv", "recorder", "tips", "whisper"], "PB-131: python, venv, recorder, tips in that order (PB-263: whisper last, for the speed)")
     expect(ComponentRefresh.order.allSatisfy { SetupPlan.base.contains($0) }, "PB-131: refreshed steps are base steps")
     // what a check line means: out of date is updated, never installed for the first time in the background
     typealias A = ComponentRefresh.Action
@@ -8925,9 +9145,11 @@ shotRotationPB9()
 serviceLayoutRulesPB9()
 mainThreadRound10PB164()
 mainThreadRound11PB164()
+commitmentSortPB183()
 recordingMetaLockPB164()
 switchTimingPB164()
 supportFolderPB155()
+googleCalendarOfferPB210()
 evidenceEnginePB165()
 gentleIndexPB166()
 
@@ -8983,10 +9205,403 @@ func gentleIndexPB166() {
            && y.contains("log_every_s: \(Int(G.logEvery))"), "PB-166: budget as in rules/index.yaml")
 }
 
+/// PB-15 A1 (spec 4.2, 9, 10.2): rules/call-analysis.yaml is valid. Six presets in order with the names of 10.2,
+/// the criteria and weights of 4.2 (Regular's weights are the A2 score fixture's), `na_allowed` exactly where 4.2
+/// allows it and with its condition, the Recruiting hard flag never weighted, EN and UK for every text, no long dash,
+/// no sentence over the file's cap, Sales on existing rules/sales.yaml methods with keys of its own. The same table as
+/// pytest test_call_analysis_presets_pb15.
+func callAnalysisPresetsPB15() {
+    typealias P = CallAnalysisPresets
+    // the parser on a small text: quotes, comments, nesting
+    let q = P.parse("""
+    # head
+    schema_version: 1
+    default_preset: regular # c
+    max_sentence_words: 30
+    presets:
+      - key: a
+        name_en: "A: \\"one\\" # not a comment"
+        name_uk: "А"
+        criteria:
+          - key: x
+            weight: 2
+            na_allowed: true
+            na_when_en: "when none"
+          - key: f
+            kind: flag
+      - key: b
+        method_criteria: true
+        method_weight: 3
+    """)
+    expect(q.schemaVersion == 1 && q.defaultPreset == "regular" && q.maxSentenceWords == 30, "PB-15 A1: parse top level")
+    expect(q.presets.map(\.key) == ["a", "b"] && q.presets[0].name.en == "A: \"one\" # not a comment" && q.presets[0].name.uk == "А",
+           "PB-15 A1: parse quotes and comments: \(q.presets.map(\.name))")
+    expect(q.presets[0].criteria.map(\.key) == ["x", "f"] && q.presets[0].criteria[0].weight == 2 && q.presets[0].criteria[0].naAllowed
+           && q.presets[0].criteria[0].naWhen.en == "when none" && q.presets[0].criteria[1].isFlag && q.presets[1].criteria.isEmpty
+           && q.presets[1].methodCriteria && q.presets[1].methodWeight == 3, "PB-15 A1: parse criteria")
+    expect(P.longestSentence("One two. Three four five! Six?") == 3 && P.longestSentence("Version 1.5 is here") == 4, "PB-15 A1: sentence words")
+
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    guard let text = try? String(contentsOf: repo.appendingPathComponent("rules/call-analysis.yaml"), encoding: .utf8) else {
+        expect(false, "PB-15 A1: rules/call-analysis.yaml not found"); return
+    }
+    let f = P.parse(text)
+    expect(f.schemaVersion == 1 && f.defaultPreset == "regular", "PB-15 A1: schema 1, default preset regular")
+    expect(f.maxSentenceWords > 0 && f.maxSentenceWords <= 30, "PB-15 A1: a sentence cap of at most 30 words: \(f.maxSentenceWords)")
+    // spec 10.2: keys, order and names
+    let names: [(String, String, String)] = [
+        ("regular", "Regular", "Звичайний"), ("sales", "Sales", "Продажі"), ("project", "Project and Product", "Проєкт і продукт"),
+        ("cs", "Customer success / Account management", "Клієнтський успіх / акаунт-менеджмент"),
+        ("recruiting", "Recruiting", "Рекрутинг"), ("support", "Support", "Підтримка")]
+    expect(f.presets.map(\.key) == names.map(\.0), "PB-15 A1: six presets in order: \(f.presets.map(\.key))")
+    for (k, en, uk) in names { expect(f.preset(k)?.name == P.Text(en: en, uk: uk), "PB-15 A1: \(k) name as in 10.2") }
+    // spec 4.2: criteria with weights in order; true = may be N/A
+    let table: [String: [(String, Int, Bool)]] = [
+        "regular": [("goal", 2, false), ("agenda", 1, true), ("everyone_heard", 2, false), ("decisions", 3, false),
+                    ("tasks", 3, false), ("open_questions", 1, true), ("recap", 2, false)],
+        "sales": [("pain_value", 3, false), ("objections_answered", 3, true), ("talk_share", 2, false), ("next_step_dated", 3, false)],
+        "project": [("status", 2, false), ("blockers", 3, true), ("scope_decisions", 3, false), ("risks", 2, false),
+                    ("estimates", 2, true), ("stakeholder_questions", 2, true), ("next_step", 3, false)],
+        "cs": [("goals_restated", 3, false), ("value_shown", 3, false), ("health_signals", 2, false), ("risks_acknowledged", 3, true),
+               ("expansion", 2, true), ("commitments", 3, false), ("next_touchpoint", 2, false)],
+        "recruiting": [("role_explained", 1, false), ("questions_tied", 3, false), ("follow_ups", 3, false), ("candidate_talks", 2, false),
+                       ("evidence_captured", 3, false), ("candidate_questions", 2, true), ("next_step", 2, false)],
+        "support": [("problem_restated", 3, false), ("clarifying_questions", 2, false), ("empathy", 2, false), ("cause_or_workaround", 3, false),
+                    ("confirmed", 3, false), ("expectations", 2, false), ("escalation", 2, true)]]
+    var naCount = 0
+    for p in f.presets {
+        let scored = p.criteria.filter { !$0.isFlag }
+        let want = table[p.key] ?? []
+        expect(scored.map(\.key) == want.map(\.0), "PB-15 A1: \(p.key) criteria as in 4.2: \(scored.map(\.key))")
+        expect(scored.map(\.weight) == want.map(\.1), "PB-15 A1: \(p.key) weights as in 4.2: \(scored.map(\.weight))")
+        expect(scored.map(\.naAllowed) == want.map(\.2), "PB-15 A1: \(p.key) na_allowed as in 4.2")
+        expect(Set(p.criteria.map(\.key)).count == p.criteria.count, "PB-15 A1: \(p.key) criterion keys unique")
+        naCount += scored.filter(\.naAllowed).count
+        var texts: [(String, P.Text)] = [("name", p.name), ("when", p.when)]
+        for c in p.criteria {
+            expect(c.isFlag || (1...3).contains(c.weight), "PB-15 A1: \(p.key).\(c.key) weight 1 to 3")
+            expect(c.kind.isEmpty || c.isFlag, "PB-15 A1: \(p.key).\(c.key) kind is empty or flag")
+            if c.isFlag { expect(c.weight == 0 && !c.naAllowed, "PB-15 A1: \(p.key).\(c.key) a hard flag has no weight and no N/A") }
+            expect(c.naAllowed == !(c.naWhen.en.isEmpty && c.naWhen.uk.isEmpty), "PB-15 A1: \(p.key).\(c.key) na_when only and always with na_allowed")
+            texts += [("\(c.key).name", c.name), ("\(c.key).standard", c.standard), ("\(c.key).test", c.test), ("\(c.key).phrase", c.phrase)]
+            if c.naAllowed { texts.append(("\(c.key).na_when", c.naWhen)) }
+        }
+        for (what, t) in texts {
+            expect(!t.en.isEmpty && !t.uk.isEmpty, "PB-15 A1: \(p.key) \(what) in EN and UK")
+            expect(!(t.en + t.uk).contains("\u{2014}"), "PB-15 A1: \(p.key) \(what) no long dash")
+            expect(max(P.longestSentence(t.en), P.longestSentence(t.uk)) <= f.maxSentenceWords, "PB-15 A1: \(p.key) \(what) sentence cap")
+        }
+    }
+    expect(naCount == 10, "PB-15 A1: ten criteria may be N/A, as 4.2: \(naCount)")
+    expect(!text.contains("\u{2014}"), "PB-15 A1: no long dash in the file")
+    // section 8: the Recruiting hard flag, the only one
+    let flags = f.presets.flatMap { p in p.criteria.filter(\.isFlag).map { p.key + "." + $0.key } }
+    expect(flags == ["recruiting.unlawful_questions"], "PB-15 A1: one hard flag, in Recruiting: \(flags)")
+    // 4.2: the tone criterion checks a behavior
+    expect(f.preset("support")?.criteria.first { $0.key == "empathy" }?.test.en.contains("in their own words before") == true,
+           "PB-15 A1: empathy has the behavior test of 4.2")
+    // Sales: the method criteria from rules/sales.yaml (3 each), its own keys never a method's key
+    let s = f.preset("sales")
+    expect(s?.methodCriteria == true && s?.methodWeight == 3, "PB-15 A1: Sales adds the method criteria with weight 3")
+    expect(f.presets.filter(\.methodCriteria).map(\.key) == ["sales"], "PB-15 A1: only Sales takes method criteria")
+    let sales = (try? String(contentsOf: repo.appendingPathComponent("rules/sales.yaml"), encoding: .utf8)) ?? ""
+    expect(!(s?.methodDefault ?? "").isEmpty && sales.contains("\n  " + (s?.methodDefault ?? "-") + ":\n"),
+           "PB-15 A1: Sales method_default is a method of rules/sales.yaml: \(s?.methodDefault ?? "")")
+    expect(sales.contains("\ndefault_method: " + (s?.methodDefault ?? "-") + "\n"), "PB-15 A1: Sales method_default is sales.yaml's default_method")
+    let methodKeys = Set(sales.components(separatedBy: "\n").compactMap { l -> String? in
+        let t = l.trimmingCharacters(in: .whitespaces)
+        return t.hasPrefix("- key: ") ? String(t.dropFirst(7)).trimmingCharacters(in: .whitespaces) : nil
+    })
+    expect(methodKeys.contains("pain") && methodKeys.contains("next_step"), "PB-15 A1: sales.yaml criterion keys read")
+    expect(Set(s?.criteria.map(\.key) ?? []).isDisjoint(with: methodKeys), "PB-15 A1: Sales keys never a method criterion's key")
+}
+
+/// PB-15 A2 (spec 4.1, 9): the run's state and score from the levels and weights, computed by the app and never read
+/// from the model. The same table as pytest test_call_analysis_pb15 (Fixtures/call_analysis_score_cases.json): the
+/// four worked examples of 4.1, `not_observed` counting 0 in the denominator, `na` out of it, the 50% edge, `too_short`,
+/// rounding half up, a hard flag never scored.
+func callAnalysisScorePB15() {
+    typealias C = CallAnalysis
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/call_analysis_score_cases.json")
+    guard let data = try? Data(contentsOf: url), let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let cases = root["cases"] as? [[String: Any]] else { expect(false, "PB-15 A2: fixture table not found"); return }
+    expect(cases.count >= 18, "PB-15 A2: the table is read")
+    for c in cases {
+        let i = (c["input"] as? [String: Any]) ?? [:], e = (c["expect"] as? [String: Any]) ?? [:], n = (c["name"] as? String) ?? ""
+        let r = C.runScore(criteria: (i["criteria"] as? [[String: Any]]) ?? [], durationS: (i["duration_s"] as? Double) ?? -1,
+                           ownLines: (i["own_lines"] as? Int) ?? -1)
+        expect(r.state.rawValue == (e["state"] as? String) && r.score == (e["score"] as? Int) && r.applicable == (e["applicable"] as? Int)
+               && r.observed == (e["observed"] as? Int) && r.points == (e["points"] as? Int), "PB-15 A2: \(n) \(r)")
+    }
+    expect(C.minDurationS == 180 && C.minOwnLines == 10, "PB-15 A2: too_short under 3 minutes or 10 own lines")
+    let empty = C.runScore(criteria: [], durationS: 1800, ownLines: 40)
+    expect(empty.state == .noApplicable && empty.score == nil, "PB-15 A2: no criteria, no_applicable, no division")
+    // a stray level never raises the score: it counts as not_observed (A3 normalizes the model's answer before this)
+    let odd = (try? JSONSerialization.jsonObject(with: Data("[null, 3, \"2\", true, 2.0, \"unknown\"]".utf8))) as? [Any] ?? []
+    expect(odd.count == 6, "PB-15 A2: odd levels parsed")
+    for v in odd {
+        let r = C.runScore(criteria: [["weight": 2, "level": 2], ["weight": 2, "level": v]], durationS: 1800, ownLines: 40)
+        expect(r.state == .scored && r.score == 50 && r.applicable == 4 && r.observed == 2 && r.points == 4, "PB-15 A2: odd level \(v) \(r)")
+    }
+    // the typed entry gives the same as the JSON one
+    let typed = C.runScore([(2, .two), (1, .na), (2, .one), (3, .two), (3, .zero), (1, .na), (2, .notObserved)], durationS: 1800, ownLines: 40)
+    expect(typed.state == .scored && typed.score == 50, "PB-15 A2: typed entry, example 1")
+}
+
+/// PB-15 A6 (spec 5.4, 9, Decision 7 (b)): the route of the `call_analysis` job. A stub route records every request:
+/// the job uses only the After the call AI and the user's switching order; no AI connected gives the "Connect an AI"
+/// state and no request; with `apiAllowed = false` no cloud request for the automatic run and for a re-analysis, also
+/// when switching would fall to a cloud AI; an allowed local route is used; none allowed gives the "keeps call text on
+/// this Mac" state and zero requests.
+func callAnalysisRoutePB15() {
+    typealias R = CallAnalysisRoute
+    let chain = AIChain.defaults()
+    var routes = AppConfig.AIRoutes()
+    routes.after = "api"
+    expect(R.job == "call_analysis" && AIRouteAdapter.job(R.job).name == "call_analysis", "PB-15 A6: the job is call_analysis")
+    expect(AIRouteAdapter.job(R.job).runsLocally == false && !AIChain.allowed("local", job: R.job),
+           "PB-15 A6: the model on this Mac is refused for call_analysis (Decision 7 (b))")
+    expect(routes.route(R.job) == "api", "PB-15 A6: the job follows the After the call AI")
+    // other jobs keep their local rule
+    expect(AIChain.allowed("local", job: "after") && AIChain.allowed("local", job: "prep") && !AIChain.allowed("local", job: "tips"),
+           "PB-15 A6: the local rule of the other jobs is unchanged")
+
+    final class Stub { var asked: [String] = []; var answer: Set<String> = [] }
+    func run(_ p: R.Plan, _ s: Stub) -> CallAIRouteReport {
+        R.run(p) { r in s.asked.append(r); return s.answer.contains(r) ? .answered : .failed("error") }
+    }
+    for trigger in [R.Trigger.auto, .rerun] {
+        let t = "\(trigger)"
+        // the After the call AI first, then the user's switching order; local never (refused)
+        let all: Set<String> = Set(AIChain.defaultOrder)
+        let p1 = R.plan(trigger: trigger, after: "api", chain: chain, connected: all, auto: true, apiAllowed: true)
+        expect(p1 == .routes(["api", "code", "codex", "openai", "gemini"]), "PB-15 A6 \(t): After the call AI, then the switching order: \(p1)")
+        let s1 = Stub(); s1.answer = ["code"]
+        let r1 = run(p1, s1)
+        expect(s1.asked == ["api", "code"] && r1.answeredBy?.id == "code" && r1.job == "call_analysis", "PB-15 A6 \(t): stops at the first answer \(s1.asked)")
+        // the user's own order is followed
+        let mine = [AIChain.Entry("gemini"), AIChain.Entry("code", on: false), AIChain.Entry("openai")] + AIChain.defaults()
+        expect(R.plan(trigger: trigger, after: "codex", chain: mine, connected: all, auto: true, apiAllowed: true)
+               == .routes(["codex", "gemini", "openai", "api"]), "PB-15 A6 \(t): the user's switching order, off entries skipped")
+        // automatic switching off: the After the call AI only
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: all, auto: false, apiAllowed: true) == .routes(["api"]),
+               "PB-15 A6 \(t): switching off, the chosen AI only")
+        // no AI connected: Connect an AI, no request
+        for after in ["api", "local", ""] {
+            let p = R.plan(trigger: trigger, after: after, chain: chain, connected: [], auto: true, apiAllowed: true)
+            let s = Stub()
+            let r = run(p, s)
+            expect(p == .noAI && p.stateKey == "analysis.no_ai" && s.asked.isEmpty && r.attempts.isEmpty,
+                   "PB-15 A6 \(t): nothing connected (\(after)) gives no_ai and no request")
+        }
+        // a call without a project (nil) follows the live-tips default: allowed
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: ["api"], auto: true, apiAllowed: nil) == .routes(["api"]),
+               "PB-15 A6 \(t): a call without a project is allowed")
+        // the After the call AI is not connected: switching goes on, or nothing with switching off
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: ["openai"], auto: true, apiAllowed: true) == .routes(["openai"]),
+               "PB-15 A6 \(t): the chosen AI not connected, the next one")
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: ["openai"], auto: false, apiAllowed: true) == .noAI,
+               "PB-15 A6 \(t): the chosen AI not connected and switching off, no_ai")
+        // only the model on this Mac connected, the project allows the API: refused, so no AI to use
+        expect(R.plan(trigger: trigger, after: "local", chain: chain, connected: ["local"], auto: true, apiAllowed: true) == .noAI,
+               "PB-15 A6 \(t): only the refused local route, no_ai")
+        // After the call = local with clouds connected: local skipped, the switching order goes on
+        expect(R.plan(trigger: trigger, after: "local", chain: chain, connected: ["local", "api", "code"], auto: true, apiAllowed: true)
+               == .routes(["code", "api"]), "PB-15 A6 \(t): local chosen and refused, the clouds in order")
+
+        // apiAllowed = false with a cloud AI connected: no cloud request, also when switching would fall to one
+        for after in ["api", "code", "local"] {
+            for auto in [true, false] {
+                let p = R.plan(trigger: trigger, after: after, chain: chain, connected: all, auto: auto, apiAllowed: false)
+                let s = Stub(); s.answer = all
+                let r = run(p, s)
+                expect(p == .localOnly && p.stateKey == "analysis.local_only" && s.asked.isEmpty && r.attempts.isEmpty && r.answeredBy == nil,
+                       "PB-15 A6 \(t): apiAllowed false (\(after), auto \(auto)), no cloud request, local_only, zero requests")
+            }
+        }
+        // apiAllowed = false and nothing connected: the project's state, not "Connect an AI"
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: [], auto: true, apiAllowed: false) == .localOnly,
+               "PB-15 A6 \(t): apiAllowed false and nothing connected, local_only")
+        // with a local route allowed (after the quality replay passes) it is used, never a cloud
+        let pl = R.plan(trigger: trigger, after: "api", chain: chain, connected: all, auto: true, apiAllowed: false, localAllowed: true)
+        let sl = Stub(); sl.answer = all
+        let rl = run(pl, sl)
+        expect(pl == .routes(["local"]) && sl.asked == ["local"] && rl.answeredBy?.kind == .localModel,
+               "PB-15 A6 \(t): an allowed local route is used for a local-only project: \(pl)")
+        // a failing local route never falls to a cloud AI
+        let sf = Stub()
+        let rf = run(pl, sf)
+        expect(sf.asked == ["local"] && rf.answeredBy == nil, "PB-15 A6 \(t): a failing local route does not fall to a cloud AI")
+        // local allowed but switching off and a cloud AI chosen: the switch the user turned off is not made
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: all, auto: false, apiAllowed: false, localAllowed: true) == .localOnly,
+               "PB-15 A6 \(t): switching off, a cloud AI chosen, local_only")
+        expect(R.plan(trigger: trigger, after: "local", chain: chain, connected: all, auto: false, apiAllowed: false, localAllowed: true)
+               == .routes(["local"]), "PB-15 A6 \(t): switching off, local chosen and allowed, local")
+        // local allowed and the project allows the API: local last, as in the chain
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: ["api", "local"], auto: true, apiAllowed: true, localAllowed: true)
+               == .routes(["api", "local"]), "PB-15 A6 \(t): local allowed, last")
+        // a local route allowed but the chain has it off: not a candidate
+        expect(R.plan(trigger: trigger, after: "api", chain: AIChain.defaults(localOn: false), connected: all, auto: true, apiAllowed: false,
+                      localAllowed: true) == .localOnly, "PB-15 A6 \(t): local off in the chain, local_only")
+    }
+    // the trigger never changes the plan
+    expect(R.plan(trigger: .auto, after: "code", chain: chain, connected: ["code", "api"], auto: true, apiAllowed: false)
+           == R.plan(trigger: .rerun, after: "code", chain: chain, connected: ["code", "api"], auto: true, apiAllowed: false),
+           "PB-15 A6: the automatic run and a re-analysis share the route rules")
+}
+
+/// PB-15 A3 (spec 5.1 step 5, 4.3, 9): the evidence validator on a fixture transcript and canned model answers, the
+/// same table as pytest test_call_analysis_evidence_pb15 (Fixtures/call_analysis_evidence_cases.json): a quote found
+/// with other case, spacing and punctuation anchors to its line's time; an invented quote is dropped; 1 or 2 without a
+/// found quote becomes `not_observed` / `no_evidence`; level 0 stands; `na` without `na_allowed` becomes
+/// `not_observed` / `na_not_allowed`; explanation cut to 3 sentences and 400 characters; better cut to 25 words and
+/// empty at 2 and `na`; unknown keys and extra fields dropped; missing criteria `not_observed`.
+func callAnalysisEvidenceTable() -> [String: Any]? {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/call_analysis_evidence_cases.json")
+    guard let data = try? Data(contentsOf: url) else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+}
+
+func callAnalysisEvidenceInputs(_ t: [String: Any]) -> (specs: [CallAnalysis.Spec], lines: [CallAnalysis.Line], roles: [String: String]) {
+    let specs = ((t["criteria"] as? [[String: Any]]) ?? []).map {
+        CallAnalysis.Spec(key: ($0["key"] as? String) ?? "", weight: ($0["weight"] as? Int) ?? 0, naAllowed: ($0["na_allowed"] as? Bool) ?? false)
+    }
+    let lines = ((t["transcript"] as? [[String: Any]]) ?? []).map { CallAnalysis.Line(t: ($0["t"] as? String) ?? "", text: ($0["text"] as? String) ?? "") }
+    return (specs, lines, (t["roles"] as? [String: String]) ?? [:])
+}
+
+func callAnalysisEvidencePB15() {
+    typealias C = CallAnalysis
+    guard let t = callAnalysisEvidenceTable(), let cases = t["cases"] as? [[String: Any]] else {
+        expect(false, "PB-15 A3: evidence fixture not found"); return
+    }
+    let (specs, lines, roles) = callAnalysisEvidenceInputs(t)
+    let dur = (t["duration_s"] as? Double) ?? 0, own = (t["own_lines"] as? Int) ?? 0
+    expect(cases.count >= 3 && specs.count == 8 && lines.count == 8, "PB-15 A3: the table is read")
+    for c in cases {
+        let n = (c["name"] as? String) ?? ""
+        guard let answer = C.parseAnswer((c["answer"] as? String) ?? ""),
+              let run = C.validate(answer, criteria: specs, lines: lines, roles: roles, durationS: dur, ownLines: own) else {
+            expect(false, "PB-15 A3: \(n) did not validate"); continue
+        }
+        let got = run.json as NSDictionary, want = ((c["expect"] as? [String: Any]) ?? [:]) as NSDictionary
+        expect(got.isEqual(to: want as! [AnyHashable: Any]), "PB-15 A3: \(n)\n got \(got)\n want \(want)")
+        for r in run.criteria {
+            // the word caps hold on the normalized form too: a word joined with "-", "/" or "." is several words there
+            let nw = { (s: String) in C.normalized(s).split(separator: " ").count }
+            expect(r.explanation.unicodeScalars.count <= C.explanationMaxChars && r.better.split(whereSeparator: \.isWhitespace).count <= C.betterMaxWords
+                   && nw(r.better) <= C.betterMaxWords && r.evidence.count <= C.maxEvidence
+                   && r.evidence.allSatisfy { $0.quote.split(whereSeparator: \.isWhitespace).count <= C.quoteMaxWords && nw($0.quote) <= C.quoteMaxWords },
+                   "PB-15 A3: \(n) \(r.key) within the caps")
+        }
+    }
+    expect(C.explanationMaxChars == 400 && C.explanationMaxSentences == 3 && C.betterMaxWords == 25 && C.quoteMaxWords == 20 && C.maxEvidence == 2,
+           "PB-15 A3: the caps of 4.3 and 5.1")
+    // the time always comes from the transcript line, never from the model
+    if let a = C.parseAnswer((cases.first?["answer"] as? String) ?? ""),
+       let run = C.validate(a, criteria: specs, lines: lines, roles: roles, durationS: dur, ownLines: own) {
+        expect(run.criteria.first?.evidence.first?.t == "00:00:05", "PB-15 A3: the quote's time is its line's")
+        expect(run.score.state == .scored && run.score.score == 35, "PB-15 A3: the state and score are the app's, not the model's 99")
+    }
+    // the normalizer: case, spaces, punctuation, NFKC, a curly apostrophe
+    expect(C.normalized("  Budget\u{00a0}is UP 15%!  ") == "budget is up 15" && C.normalized("п\u{2019}ятниці") == C.normalized("п'ятниці")
+           && C.normalized("?!") == "", "PB-15 A3: normalizer")
+    // no known criterion: nil (malformed), never an empty run
+    expect(C.validate(["criteria": []], criteria: specs, lines: lines, roles: roles, durationS: dur, ownLines: own) == nil,
+           "PB-15 A3: an answer with no known criterion is not a run")
+}
+
+/// PB-15 A3 (spec 5.1 step 4, 9): a malformed answer is asked again once, then the run is `failed` with a code and no
+/// run (so nothing partial can be shown or written); the second answer replaces the first, never merged. A level
+/// outside the five of 4.3 ("2", true, 5, null, 1.5, missing) on a kept criterion makes the whole answer malformed.
+func callAnalysisMalformedPB15() {
+    typealias C = CallAnalysis
+    guard let t = callAnalysisEvidenceTable(), let cases = t["malformed"] as? [[String: Any]] else {
+        expect(false, "PB-15 A3: malformed table not found"); return
+    }
+    let (specs, lines, roles) = callAnalysisEvidenceInputs(t)
+    expect(cases.count >= 20, "PB-15 A3: the malformed table is read")
+    for c in cases {
+        let n = (c["name"] as? String) ?? "", answers = (c["answers"] as? [String]) ?? [], e = (c["expect"] as? [String: Any]) ?? [:]
+        var asked = 0
+        let out = C.askValidated(criteria: specs, lines: lines, roles: roles, durationS: 1800, ownLines: 40) {
+            asked += 1; return answers[asked - 1]
+        }
+        expect(asked == (e["attempts"] as? Int), "PB-15 A3: \(n) asked \(asked) times")
+        switch out {
+        case .run(let run, let attempts):
+            let goal = run.criteria.first { $0.key == "goal" }
+            expect(e["ok"] as? Bool == true && attempts == asked && (goal?.level.json as? NSObject)?.isEqual(e["goal"]) == true,
+                   "PB-15 A3: \(n) gives a run \(String(describing: goal))")
+        case .failed(let code, let attempts):
+            expect(e["ok"] as? Bool == false && code == (e["code"] as? String) && attempts == asked, "PB-15 A3: \(n) fails with \(code)")
+        }
+    }
+    expect(C.parseAnswer("{\"criteria\": [{\"criterion\": \"goal\", \"level\": Infinity}]}") == nil && C.parseAnswer("not json") == nil
+           && C.parseAnswer("{\"criteria\": []}") != nil, "PB-15 A3: parse refuses what is not the schema")
+}
+
+callAnalysisPresetsPB15()
+callAnalysisScorePB15()
+callAnalysisEvidencePB15()
+callAnalysisMalformedPB15()
+callAnalysisRoutePB15()
+callAnalysisRerunPB15()
+callAnalysisTeamTypePB15()
+callAnalysisMeBlockPB15()
+callAnalysisJobPB15()
+callAnalysisSectionPB15()
+callAnalysisAgainPB15()
+callAnalysisPromptPB15()
+callAnalysisPayloadPB15()
+callAnalysisOldServerPB15()
+callAnalysisRevokePB15()
+callAnalysisNoticePB15()
+callAnalysisVisibilityPB15()
+callAnalysisTeamSettingsPB15()
 indexLocationPB168()
+indexRetryPB191()
+indexWatchPB195()
+searchAlsoPB195()
 upNextWindowPB163()
 notionMirrorBuiltinPB167()
 startLinkPB161()
+transcribeLanguagesPB173()
+callLanguageDefaultsPB266()
 variantPB23()
+helpCardsPB178()
+askAboutPB178()
+callDeleteSelectionPB6()
+callDeleteRunPB6()
+callDeleteLocalPB6()
+callDeleteNotionKindPB6()
+callDeleteNotionPlacePB6()
+callDeleteGatePB6()
+callDeleteExtrasPB6()
+callDeletePacenotePB6()
+await callDeleteGateCRMPB6()
+await callDeleteHubSpotPlacePB6()
+await callDeleteServerPlacePB6()
+await callDeleteExtrasRunPB6()
+callDeleteSheetPB6()
+calendarEmptyPB209()
+callDeleteStringsDocsPB6()
+setupRelaunchPB187()
+systemCheckPB205()
+systemCheckQAPB205()
+appLocationPB206()
+setupWordsPB207()
+helperProbePB216()
+helperProbeQAPB216()
+prepFailurePB192()
+copyDiagnosticsPlacesPB243()
+await sx3Checks()   // PB-122 (SX3): the runner of SX3Checks.swift and SX3Checks/*.swift
+appsCryptoPB162()
+aiRoutesPB162()
+appsRoutesPB162()
+sheetSyncPB270()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

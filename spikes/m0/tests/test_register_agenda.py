@@ -51,7 +51,7 @@ def test_engine_agenda_theirs_done_card_and_register(tmp_path):
             assert "AGENDA:" in user and "c-old" in user
             return ('{"topic": "release", "owner": "Dana", "mine": false, "floor": "Dana", "asks": [], '
                     '"actions": [{"id": "m1", "what": "check the release notes", "due": "Monday"}], "decisions": [], "speech_done": [], '
-                    '"agenda_now": 1, "agenda_done": [0], "theirs": [{"who": "Dana", "what": "send the export spec", "due": "Friday"}], '
+                    '"agenda_now": 1, "agenda_done": [0], "agenda_evidence": [{"n": 0, "t": "10:00:05", "quote": "The release date is fine"}], "theirs": [{"who": "Dana", "what": "send the export spec", "due": "Friday"}], '
                     '"done_commitments": ["c-old"]}')
         return '{"need_tip": false, "level": "none", "trigger": "none", "topic": "x"}'
     eng, clock = _meeting_engine(tmp_path, resp, situation=True, proactive=False, register_dir=str(tmp_path),

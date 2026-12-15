@@ -170,10 +170,10 @@ def test_states_of_spec_6():
 
 def test_state_chips_follow_rule_3_of_the_layout_rules():
     s = COMPONENTS.read_text()
-    assert "case .ready: return (v.surface, v.frame, c(v.t.readyText), c(v.t.ready)" in s
+    assert "case .ready: return (v.surface, v.rest, c(v.t.readyText), c(v.t.ready)" in s
     assert "case .needs: return (v.surface, c(v.t.notready), c(v.t.notreadyText), c(v.t.notready)" in s
-    assert "case .rec: return (v.surface, v.frame, c(v.t.recText), c(v.t.rec)" in s
-    assert "case .off: return (v.surface, v.frame, v.ink2, v.edge" in s
+    assert "case .rec: return (v.surface, v.rest, c(v.t.recText), c(v.t.rec)" in s
+    assert "case .off: return (v.surface, v.rest, v.ink2, v.edge" in s
     assert "case .error: return (v.surface, v.danger, v.ink, v.danger" in s
     # selected = accent fill with onAccent text; capsule at 24 to 28 pt; chip shadow only where the token has one
     assert "case .selected: return (v.accent, v.accent, v.onAccent" in s

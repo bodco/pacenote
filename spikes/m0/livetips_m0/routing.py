@@ -39,7 +39,8 @@ from .providers import AnthropicProvider, Completion, Provider, gist_closed, use
 ROUTES = ("api", "code", "local", "openai", "codex", "gemini")   # 0.8.5: "local" = a model on this Mac (rules/ai.yaml)
 # PB-103 (GraphRAG G2 S3b, behind the flag evidence_store): "evidence" is the project memory's extraction job; its
 # chain steps only to the model on this Mac, never to another cloud AI (rules/ai.yaml > chain, evidence)
-JOBS = ("prep", "tips", "after", "evidence")
+# PB-162 T2: "ask" is a question a client app sends through /v1 (docs/specs/PB-162-ai-routes-v1.md 5.2); it follows prep
+JOBS = ("prep", "tips", "after", "evidence", "ask")
 # 0.10.0 (AI chain, owner 12.11): an AI out without a known reset time is checked again every 15 minutes
 PROBE_EVERY_S = 900
 # 0.10.0 (AI chain, owner 12.11): one fallback chain for every job (LiveTipsCore/AIChain.swift, rules/ai.yaml > chain):
@@ -53,20 +54,30 @@ def other(route: str) -> str:
     return route if route in ("openai", "codex", "gemini") else "code" if route == "api" else "api"
 
 
+# PB-162 T10 (6.4): the gate words of a spend refusal (the ask's spend book), answered as a refused attempt
+SPEND_REFUSALS = ("monthly_cap_reached", "app_ceiling_reached")
+
+
+def ledger_row(job: str, route: str, c) -> dict:
+    """One spend-ledger line for completion `c` (PB-162 T10: the ask's spend book writes the same row)."""
+    from .cost import cost_usd
+    g = lambda k: int(getattr(c, k, 0) or 0)  # noqa: E731
+    usd = cost_usd(c.model, g("input_tokens"), g("cache_write_5m"), g("cache_write_1h"), g("cache_read"), g("output_tokens")) \
+        if route in ("api", "openai", "gemini") else (0.0 if route == "local" else getattr(c, "equiv_usd", None))
+    row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "job": os.environ.get("LT_AI_STAGE") or job, "route": route,
+           "model": c.model, "input": g("input_tokens"), "output": g("output_tokens"), "cache_read": g("cache_read"),
+           "cache_write": g("cache_write_5m") + g("cache_write_1h"), "usd": round(usd, 6) if usd is not None else None,
+           "error": bool(getattr(c, "error", None))}
+    if os.environ.get("LT_CALL"):       # PB-127: the call's tag (a short hash, never its name), set by the app
+        row["call"] = os.environ["LT_CALL"]
+    return row
+
+
 def spend_ledger(job: str, route: str, c, state_path) -> None:
     """0.8.5 (owner: what each stage costs through the API): one line per model request in
     <state>/spend-ledger.jsonl; the app adds the preparation (job "prep"). Never the prompt or the reply."""
     try:
-        from .cost import cost_usd
-        g = lambda k: int(getattr(c, k, 0) or 0)  # noqa: E731
-        usd = cost_usd(c.model, g("input_tokens"), g("cache_write_5m"), g("cache_write_1h"), g("cache_read"), g("output_tokens")) \
-            if route in ("api", "openai", "gemini") else (0.0 if route == "local" else getattr(c, "equiv_usd", None))
-        row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "job": os.environ.get("LT_AI_STAGE") or job, "route": route,
-               "model": c.model, "input": g("input_tokens"), "output": g("output_tokens"), "cache_read": g("cache_read"),
-               "cache_write": g("cache_write_5m") + g("cache_write_1h"), "usd": round(usd, 6) if usd is not None else None,
-               "error": bool(getattr(c, "error", None))}
-        if os.environ.get("LT_CALL"):       # PB-127: the call's tag (a short hash, never its name), set by the app
-            row["call"] = os.environ["LT_CALL"]
+        row = ledger_row(job, route, c)
         p = Path(state_path).with_name("spend-ledger.jsonl")
         with open(p, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
@@ -123,7 +134,9 @@ def cc_model(model: str) -> str:
 
 def chain_allowed(route: str, job: str) -> bool:
     """0.10.0 (AI chain): live tips never run on the model on this Mac (19-59 s). PB-103: the evidence job steps
-    only to the model on this Mac (the chosen AI still goes first)."""
+    only to the model on this Mac (the chosen AI still goes first). PB-162: "ask" has the rules of "prep"."""
+    if job == "ask":
+        job = "prep"
     if job == "evidence":
         return route == "local"
     return not (job == "tips" and route == "local")
@@ -629,6 +642,35 @@ class ClaudeCodeProvider(Provider):
         return cc_finish(c, result, p.returncode, err)
 
 
+class CallRecorder:
+    """PB-162 T2 (spec 5.3, 5.5): one ask's provider calls, in order, as `attempts[]` entries {route, kind, result,
+    reason, at, paid}. kind: "answer", "probe" or "quota_pass" (the call of the quota_error hop); result: "answered",
+    "out" (an out_reason) or "error" (a passing error). Words of the engine only: never the error text, the question or
+    the answer. One recorder per ask (a RoutedProvider built for that ask, background off)."""
+
+    def __init__(self, on_call: Optional[Callable[[str, str], None]] = None):
+        self.attempts: list = []
+        # PB-162 T11 (5.6): told (route, kind) right before each leg.complete, after the gate and the reservation;
+        # the ask record writes its `call` line there, so a crash leaves the last route and whether a paid call began
+        self.on_call = on_call
+
+    def before(self, route: str, kind: str) -> None:
+        if self.on_call is not None:
+            self.on_call(route, kind)
+
+    def note(self, route: str, kind: str, c: Completion) -> None:
+        reason = out_reason(route, c.error) if c.error else None
+        self.attempts.append({"route": route, "kind": kind,
+                              "result": "answered" if not c.error else "out" if reason else "error",
+                              "reason": reason, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                              "paid": route in KEY_ROUTES})
+
+    def refuse(self, route: str, kind: str, reason: str) -> None:
+        """PB-162 T9 (6.3): the gate said no, no call was made."""
+        self.attempts.append({"route": route, "kind": kind, "result": "refused", "reason": reason,
+                              "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "paid": route in KEY_ROUTES})
+
+
 class RoutedProvider(Provider):
     """One job's provider: the chosen route, and with auto-switch the other route when the chosen one is out."""
     name = "routed"
@@ -636,8 +678,13 @@ class RoutedProvider(Provider):
     def __init__(self, job: str, preferred: str, legs: Dict[str, Optional[Provider]], auto: bool = True,
                  state: Optional[RouteState] = None, probe_every: float = PROBE_EVERY_S, background: bool = False,
                  api_blocked: Optional[Callable[[], bool]] = None, gemini_fallback: bool = False, caps=None,
-                 chain: Optional[list] = None):
+                 chain: Optional[list] = None, recorder: Optional[CallRecorder] = None, gate=None):
         self.job = job
+        # PB-162 T9 (spec 6.3): an ask's call gate (ask_gate.AskGate); None for the app's own jobs (nothing changes)
+        self.gate = gate
+        self.would_use: Optional[str] = None      # T9: the paid route the gate refused where the chain ended
+        self._refused: set = set()
+        self.recorder = recorder      # PB-162 T2: sees every leg.complete (_call); None for the app's own jobs
         # 0.10.0 (AI chain, owner 12.11): the enabled AIs in the PM's order (LT_AI_CHAIN, sidecar ai.chain). None: an
         # older app, the switching rules of 0.9.x below. With a chain every chosen AI may switch, on its own outage.
         self.chain = list(chain) if chain is not None else None
@@ -677,7 +724,10 @@ class RoutedProvider(Provider):
         return {"route": r, "model": m, "available": leg is not None}
 
     def capped(self, route: str) -> bool:
-        """0.9.6: the provider of this API way reached its monthly limit (Settings > AI > Spending limits)."""
+        """0.9.6: the provider of this API way reached its monthly limit (Settings > AI > Spending limits).
+        PB-162 T10: for an ask the spend book of its gate is the only cap authority (6.4), not this 30 s snapshot."""
+        if self.gate is not None:
+            return False
         return bool(self.caps is not None and self.caps.capped_route(route))
 
     def usable(self, route: str) -> bool:
@@ -695,9 +745,29 @@ class RoutedProvider(Provider):
 
     def order(self) -> list:
         """0.10.0 (AI chain): the AIs this job tries, in order (the chosen one first)."""
+        full = self.full_order()
+        return [r for r in full if self._refusal(r, "answer") is None] if self.gate is not None else full
+
+    def full_order(self) -> list:
+        """The order before the call gate (the order the app's own job would use)."""
         connected = {r for r, leg in self.legs.items() if leg is not None}
         return chain_order("tips" if self.background else self.job, self.preferred, self.chain or (), connected,
                            self.chain_auto)
+
+    def _refusal(self, route: str, kind: str) -> Optional[str]:
+        return None if self.gate is None else self.gate.reason(route, kind, self.preferred)
+
+    def _note_refused(self, upto: Optional[str]) -> None:
+        """PB-162 T9: one `refused` entry per route, once per ask, for each refused route the walk passes: every one
+        before `upto` in the order (all of them when None) that the app's own job would have taken (_try_now)."""
+        for r in self.full_order():
+            if r == upto:
+                return
+            why = self._refusal(r, "answer")
+            if why and r not in self._refused and self._try_now(r):
+                self._refused.add(r)
+                if self.recorder is not None:
+                    self.recorder.refuse(r, "answer", why)
 
     def _try_now(self, route: str) -> bool:
         """An AI of the chain worth a request now: usable, and not out (or out with its check due)."""
@@ -706,6 +776,9 @@ class RoutedProvider(Provider):
     def _pick_chain(self) -> str:
         order = self.order()
         p = order[0]
+        if self.gate is not None and p != self.preferred:
+            # T9: the chosen route is refused; the first allowed route is not probed (the app would never probe it)
+            return next((r for r in order if self._ready(r)), next((r for r in order if self._try_now(r)), p))
         if self._ready(p) or self._recheck(p):
             return p
         for r in order[1:]:
@@ -720,12 +793,30 @@ class RoutedProvider(Provider):
         """0.10.0 (AI chain): the job's AI, and on an outage (a limit, no credit, a bad key, signed out; never a plain
         rate limit or a timeout) the next AI of the chain, until one answers. The out AI is marked until its reset
         time when the error names one (else checked again in 15 minutes); every switch is written down."""
+        self.would_use = None               # T9: a reused provider never returns a stale 409
+        self._refused = set()
         order = self.order()
         tried = []
+        if not order:                      # T9: the gate refused every route of the order: no call at all
+            return self._gate_end(tried, kw)
         r = self._pick_chain()
+        if self.gate is not None and not self._try_now(r) and any(
+                x in KEY_ROUTES and self._refusal(x, "answer") and self._try_now(x) for x in self.full_order()):
+            # T9 (6.3, paths (a) and (d)): no allowed route is worth a request, and the app's own job would send this
+            # one to a refused paid route: the ask makes no call (not even a last-resort call to an out route)
+            return self._gate_end(tried, kw)
+        kind = "answer"
         while True:
-            c = self._run(r, **kw)
+            self._note_refused(r)
+            c = self._run(r, kind, **kw)
             tried.append(r)
+            if getattr(c, "refused", None):
+                # T10 (6.4): the spend book refused the reservation; no call was made and the route is not marked
+                nxt = next((x for x in order if x not in tried and self._try_now(x)), None)
+                if nxt is None:
+                    return self._gate_end(tried, kw, c)
+                r, kind = nxt, "answer"
+                continue
             reason = out_reason(r, c.error)
             if not reason:
                 if not c.error:
@@ -741,15 +832,30 @@ class RoutedProvider(Provider):
                 nxt = next((x for x in order if x not in tried and self._try_now(x)), None) \
                     if quota_error(r, c.error) and not c.text else None
                 if nxt is None:
-                    return c
-                r = nxt
+                    return self._gate_end(tried, kw, c) if quota_error(r, c.error) and not c.text else c
+                r, kind = nxt, "quota_pass"
                 continue
             self.state.mark_down(r, reason, c.reset_at or reset_time(c.error), error=c.error)
             nxt = next((x for x in order if x not in tried and self._try_now(x)), None)
             if nxt is None:
-                return c
+                return self._gate_end(tried, kw, c)
             note_switch(self.job, r, nxt, reason, self.state.path)
-            r = nxt
+            r, kind = nxt, "answer"
+
+    def _gate_end(self, tried: list, kw, c: Optional[Completion] = None) -> Completion:
+        """T9: the allowed order is used up. With a gate, the refused routes the walk would still take are noted and
+        `would_use` is the first paid one (a plan route never is, 6.3): the ask answers paid_fallback_not_allowed."""
+        if self.gate is None:
+            return c
+        self._note_refused(None)
+        # T10: a key route refused for its cap or the app ceiling is a 429 problem of its own (run()), not a would_use
+        self.would_use = next((x for x in self.full_order() if x not in tried and x in KEY_ROUTES
+                               and self._refusal(x, "answer") == "paid_fallback_not_allowed" and self._try_now(x)), None)
+        if c is None:
+            c = Completion(model=kw.get("model", ""), t_start=time.monotonic(), t_done=time.monotonic(),
+                           error="Refused: no route the ask may use")
+            c.route = None
+        return c
 
     def pick(self) -> str:
         """The chosen route while it answers; with auto-switch the other one while it is out."""
@@ -794,6 +900,11 @@ class RoutedProvider(Provider):
         Fix round 5: `models` (precheck, an API key route only, PRECHECK_JOB_MODEL_ROUTES): the models the jobs use on
         this route, each asked once; the first failure stops the check, so a pass on a small model never clears a daily
         quota of the notes model (Gemini's quotas are per model)."""
+        why = self._refusal(route, "probe")
+        if why:                             # T9: a refused probe is no call, no touch, no mark
+            if self.recorder is not None:
+                self.recorder.refuse(route, "probe", why)
+            return False
         leg = self.legs.get(route)
         if leg is None:
             if not precheck:
@@ -805,8 +916,10 @@ class RoutedProvider(Provider):
             # PB-132 fix round 6 (review, 45): a precheck on an OpenAI or Gemini key is one billed request
             # (single_request: no second, longer ask; the Claude API key passes extra to its SDK, so not there)
             one = precheck and route in PRECHECK_JOB_MODEL_ROUTES
-            c = leg.complete(model=model, system=[{"text": "Reply with OK."}], user="OK?", max_tokens=5,
-                             cache_ttl=None, extra={"single_request": True} if one else None)
+            c = self._call(route, "probe", leg, model=model, system=[{"text": "Reply with OK."}], user="OK?",
+                           max_tokens=5, cache_ttl=None, extra={"single_request": True} if one else None)
+            if getattr(c, "refused", None):     # T10: the spend book said no; no call, no mark
+                return False
             note_account_usage(route, c.account_usage, self.state.path)
             # and an answer cut by the output limit (a reasoning model thinking past its 16 tokens) is an answer: the
             # key has credit
@@ -837,7 +950,45 @@ class RoutedProvider(Provider):
                     self._probing.discard(route)
         threading.Thread(target=run, daemon=True).start()
 
-    def _run(self, route, **kw) -> Completion:
+    def _call(self, route: str, kind: str, leg: Provider, **kw) -> Completion:
+        """PB-162 T2: the one place a leg is called (an answer, a probe, the quota_error pass), so a per-request
+        recorder sees every provider call; the call gate of an ask (spec 6.3, T9) goes here too."""
+        why = self._refusal(route, kind)
+        if why and why not in SPEND_REFUSALS:   # T9 backstop: never reached through order(), probe() or _run
+            raise RuntimeError("call gate: refused call reached _call")
+        hold, book = None, None
+        if self.gate is not None and route in KEY_ROUTES:
+            # PB-162 T10 (6.4): reserve the worst case in the spend book before a paid call of an ask. The OpenAI
+            # and Gemini legs make one billed request (single_request), so the worst case holds. The book can fill
+            # up between order() and here (another ask, an app job's row): that is a refusal, not an error.
+            if route in ("openai", "gemini"):
+                kw = dict(kw, extra=dict(kw.get("extra") or {}, single_request=True))
+            book = getattr(self.gate, "spend", None)
+            model = leg.describe(kw.get("model"))["model"] if route in ("openai", "gemini") else kw.get("model")
+            if not why:
+                hold, why = book.reserve(route, kind, model, kw.get("system"), kw.get("user"), kw.get("max_tokens")) \
+                    if book is not None else (None, "app_ceiling_reached")
+            if why:
+                self._refused.add(route)
+                if self.recorder is not None:
+                    self.recorder.refuse(route, kind, why)
+                c = Completion(model=kw.get("model", ""), t_start=time.monotonic(), t_done=time.monotonic(),
+                               error="Refused: " + why)
+                c.refused = why
+                return c
+        if self.recorder is not None:
+            self.recorder.before(route, kind)   # T11: a failed record write raises here, before any call
+        c = leg.complete(**kw)              # a raising leg keeps its reservation: it counts at its worst case
+        if hold is not None:
+            book.settle(hold, route, c)
+            c.booked = True
+            if self.caps is not None:
+                self.caps.invalidate()
+        if self.recorder is not None:
+            self.recorder.note(route, kind, c)
+        return c
+
+    def _run(self, route, kind: str = "answer", **kw) -> Completion:
         leg = self.legs.get(route)
         if leg is not None and self.capped(route):          # 0.9.6: never past a provider's monthly limit
             from .cost import ROUTE_PROVIDER
@@ -857,18 +1008,21 @@ class RoutedProvider(Provider):
                 kw = dict(kw, extra=None)
             if route == "local":
                 kw = dict(kw, model=os.environ.get("LT_LOCAL_MODEL", "gemma4:26b"))   # the Claude model name means nothing here
-            c = leg.complete(**kw)
+            c = self._call(route, kind, leg, **kw)
         c.route = route
         self.last_route = route
+        if getattr(c, "refused", None):     # T10: the spend book refused; no call, no ledger row
+            return c
         if leg is not None:
-            spend_ledger(self.job, route, c, self.state.path)
+            if not getattr(c, "booked", False):     # T10: the spend book already wrote this call's row
+                spend_ledger(self.job, route, c, self.state.path)
             note_account_usage(route, getattr(c, "account_usage", None), self.state.path)   # 0.10.0 (AI chain)
         return c
 
     def complete(self, *, model, system, user, max_tokens, cache_ttl, on_text=None, extra=None):
         kw = dict(model=model, system=system, user=user, max_tokens=max_tokens, cache_ttl=cache_ttl,
                   on_text=on_text, extra=extra)
-        if self.chain is not None:
+        if self.chain is not None or self.gate is not None:     # T9: an ask never takes the 0.9.x switch rules
             return self._complete_chain(kw)
         r = self.pick()
         c = self._run(r, **kw)

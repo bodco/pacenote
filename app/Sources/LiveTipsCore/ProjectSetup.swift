@@ -1,5 +1,33 @@
 import Foundation
 
+/// PB-208 (0.32.0 S4 A6): the default projects folder. Why testers had none: the onboarding folder step took "~/work" only
+/// when that folder already existed and otherwise left the work folder empty, so no project had a place to go (the sample
+/// project got an empty parent and was quietly not made, "New project" said to set the work folder). Now an empty setting is filled: an
+/// existing ~/work is kept as before, otherwise "~/Pacenote Projects" is created. A setting that is already there is
+/// never replaced. A failure to create the folder is returned, never swallowed.
+public enum DefaultProjectsFolder {
+    public static let name = "Pacenote Projects"
+
+    public struct Outcome: Equatable {
+        public var workRoot: String     // what the setting should be ("~/..." form); unchanged when nothing was needed
+        public var created = false
+        public var error: String?
+        public init(workRoot: String, created: Bool = false, error: String? = nil) {
+            self.workRoot = workRoot; self.created = created; self.error = error
+        }
+    }
+
+    public static func resolve(current: String, home: String, exists: (String) -> Bool,
+                               create: (String) throws -> Void) -> Outcome {
+        if !current.isEmpty { return Outcome(workRoot: current) }
+        if exists((home as NSString).appendingPathComponent("work")) { return Outcome(workRoot: "~/work") }
+        let path = (home as NSString).appendingPathComponent(name)
+        if exists(path) { return Outcome(workRoot: "~/" + name) }
+        do { try create(path) } catch { return Outcome(workRoot: "", error: error.localizedDescription) }
+        return Outcome(workRoot: "~/" + name, created: true)
+    }
+}
+
 /// 0.17.0 (spec 5.2, D39): the pure part of the "New project" wizard. The window is in the app (ProjectWizard.swift).
 public enum ProjectWizardCore {
     public enum Step: Int, CaseIterable { case name, folder, card, sources, people }

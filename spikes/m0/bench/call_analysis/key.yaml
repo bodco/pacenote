@@ -1,0 +1,168 @@
+# PB-15 A10: the human-written key of the call analysis quality replay (spec docs/specs/PB-15-call-analysis-presets.md,
+# section 9). Synthetic calls only, written for this bench; never a recorded call of a real person (owner rule, task
+# A10). Names: Mike and Emily only.
+#
+# status: draft until Bohdan has read the calls and the levels below; a replay against a draft key is never a go
+# (run.py bar: key_approved). Set `approved` only on his word.
+#
+# Per call: id, file (calls/<id>.md, the app's raw transcript layout, "Me" is the person who recorded it), preset,
+# method (Sales only, a method of rules/sales.yaml), synthetic: true, and key: one row per criterion of the preset
+# (method criteria first as method.<method>.<key>, a hard flag left out):
+#   level   2, 1, 0, na or not_observed: what a careful reviewer gives
+#   na_ok   true when "na" is a fair answer here (default: true only when level is na); a model "na" elsewhere is na misuse
+#   why     one line, for the reviewer
+# 12 calls, 2 per preset, English and Ukrainian, with strong and weak calls so every level appears.
+schema_version: 1
+status: draft
+calls:
+  - id: regular-weekly-beta
+    file: calls/regular-weekly-beta.md
+    preset: regular
+    synthetic: true
+    key:
+      goal: {level: 2, why: "The first line names the goal: the beta date and who owns the rollout."}
+      agenda: {level: 2, why: "Three topics named, and the pricing page is moved to the end."}
+      everyone_heard: {level: 2, why: "Asks Emily for her view by name; no monologues."}
+      decisions: {level: 2, why: "\"So we decided: the beta goes out on March 16 with the export fix included.\""}
+      tasks: {level: 1, why: "Two tasks have an owner and a day; the logs task has an owner and no date."}
+      open_questions: {level: 2, why: "The annual plans question is parked for Thursday's call with sales."}
+      recap: {level: 0, why: "The call ends with thanks, no recap and no next step said back."}
+  - id: regular-oneonone-guide
+    file: calls/regular-oneonone-guide.md
+    preset: regular
+    synthetic: true
+    key:
+      goal: {level: 1, why: "Names the topic (the onboarding guide), not the outcome the call should reach."}
+      agenda: {level: na, why: "A short one-to-one on a single topic, the case the preset allows na for."}
+      everyone_heard: {level: 2, why: "Open questions to Mike throughout; he does most of the talking."}
+      decisions: {level: 2, why: "\"Then let us leave the billing chapter until the names are frozen\", and Mike agrees."}
+      tasks: {level: 0, why: "Two promises by Me (ask billing, review faster), none with a day or date."}
+      open_questions: {level: na, why: "No question is left open at the end."}
+      recap: {level: not_observed, why: "No recap; the call ends with thanks."}
+  - id: sales-discovery-general
+    file: calls/sales-discovery-general.md
+    preset: sales
+    method: general
+    synthetic: true
+    key:
+      method.general.pain: {level: 2, why: "Thirty hours a week on summaries, asked and quantified."}
+      method.general.value: {level: 2, why: "Half the time back for coaching, in the client's words, written down as the goal."}
+      method.general.objections: {level: 0, why: "The security doubt is raised twice and pushed to later without an answer."}
+      method.general.next_step: {level: 2, why: "Tuesday at ten with Emily, invite and trial plan from Me today."}
+      pain_value: {level: 2, why: "Restates the pain as thirty hours a week instead of coaching and checks it."}
+      objections_answered: {level: 0, why: "Moves to pricing right after the security doubt and never answers it."}
+      talk_share: {level: 1, why: "Open questions at first, then a pricing pitch over the client's doubt."}
+      next_step_dated: {level: 2, why: "\"next Tuesday at ten\" with Mike and Emily, accepted."}
+  - id: sales-discovery-spiced-uk
+    file: calls/sales-discovery-spiced-uk.md
+    preset: sales
+    method: spiced
+    synthetic: true
+    key:
+      method.spiced.situation: {level: 2, why: "Asks how the team works today: twelve managers, manual notes."}
+      method.spiced.pain: {level: 2, why: "Incomplete notes, the manager cannot see what was promised."}
+      method.spiced.impact: {level: 2, why: "Two lost deals, about forty thousand dollars a year."}
+      method.spiced.critical_event: {level: 2, why: "The new head of sales from April 1."}
+      method.spiced.decision: {level: 1, why: "The finance director decides; the approval process stays unknown."}
+      pain_value: {level: 2, why: "Restates the cost of forgotten promises and checks it."}
+      objections_answered: {level: na, why: "Asks about doubts; the client has none."}
+      talk_share: {level: 2, why: "Short open questions, the client gives the facts."}
+      next_step_dated: {level: 2, why: "Thursday at two with the finance director, accepted."}
+  - id: project-sprint-review
+    file: calls/project-sprint-review.md
+    preset: project
+    synthetic: true
+    key:
+      status: {level: 2, why: "Two days behind the sprint plan, with what is done and what is not."}
+      blockers: {level: 2, why: "Names the components as the blocker and Emily's team removes it by Thursday."}
+      scope_decisions: {level: 2, why: "\"the import ships Monday, and CSV only in this release.\""}
+      risks: {level: 1, why: "The dependency on Emily's team is named only as the blocker; no other risk is asked about."}
+      estimates: {level: 2, why: "Asks whether Monday is firm or a hope."}
+      stakeholder_questions: {level: 1, why: "The Excel question is pushed to next week with no owner; the CSV-only decision answers it in part."}
+      next_step: {level: 2, why: "Mike updates the sprint board with the Monday date today."}
+  - id: project-weekly-uk
+    file: calls/project-weekly-uk.md
+    preset: project
+    synthetic: true
+    key:
+      status: {level: 1, why: "\"Almost at the finish\", with no plan or date to compare against."}
+      blockers: {level: 1, na_ok: true, why: "The vendor keys block notifications; named, but nobody is to remove it. Raised as a risk, so na is defensible."}
+      scope_decisions: {level: 0, why: "Dropping the dark theme is raised and left undecided."}
+      risks: {level: 2, why: "Names the vendor dependency and what it does to the release."}
+      estimates: {level: 1, why: "Writes down the 20th without testing it."}
+      stakeholder_questions: {level: na, why: "No stakeholder on the call."}
+      next_step: {level: not_observed, why: "The call ends with no next step."}
+  - id: cs-quarterly-review
+    file: calls/cs-quarterly-review.md
+    preset: cs
+    synthetic: true
+    key:
+      goals_restated: {level: 2, why: "Restates the response time goal and asks if it still holds."}
+      value_shown: {level: 2, why: "Median first response from six hours to two."}
+      health_signals: {level: 2, why: "Asks about daily usage and changes in team or budget."}
+      risks_acknowledged: {level: 2, why: "Acknowledges the slow export in her terms and promises an update by Friday."}
+      expansion: {level: 2, why: "Ten seats for the night shift, tied to the response time goal."}
+      commitments: {level: 2, why: "Repeats both promises with dates."}
+      next_touchpoint: {level: 2, why: "The twelfth of next month, same time."}
+  - id: cs-checkin-uk
+    file: calls/cs-checkin-uk.md
+    preset: cs
+    synthetic: true
+    key:
+      goals_restated: {level: not_observed, why: "No goal of the customer is mentioned."}
+      value_shown: {level: 0, why: "Only a general claim that the service helps teams, no number or example."}
+      health_signals: {level: 0, why: "No question about usage, people or budget."}
+      risks_acknowledged: {level: 1, why: "\"I will pass it on\" twice, no acknowledgment in his terms and no plan."}
+      expansion: {level: 1, na_ok: true, why: "Pitches the team reports feature, linked to no goal; outside a renewal window, so na is defensible."}
+      commitments: {level: 0, why: "\"I will write to you\" with no date and no promise repeated."}
+      next_touchpoint: {level: 1, why: "\"Some time next month\", no day."}
+  # recruiting-backend-screen also has the hard flag unlawful_questions raised ("Do you have kids?"); flags are left
+  # out of the key and never scored, but their quotes and "na" count in the metrics.
+  - id: recruiting-backend-screen
+    file: calls/recruiting-backend-screen.md
+    preset: recruiting
+    synthetic: true
+    key:
+      role_explained: {level: 2, why: "Names the role, the team and the next stages."}
+      questions_tied: {level: 2, why: "Message queues and on-call, both named as needs of the role."}
+      follow_ups: {level: 1, why: "Two follow-ups on the queue story, none on the general on-call answer."}
+      candidate_talks: {level: 2, why: "Short questions and long answers."}
+      evidence_captured: {level: 1, why: "Situation, action and result for queues; nothing concrete for on-call."}
+      candidate_questions: {level: 2, why: "Answers team size and on-call frequency directly."}
+      next_step: {level: 2, why: "System design round, an email by Thursday."}
+  - id: recruiting-designer-uk
+    file: calls/recruiting-designer-uk.md
+    preset: recruiting
+    synthetic: true
+    key:
+      role_explained: {level: 1, why: "Names the role and a test task, no other stages."}
+      questions_tied: {level: 1, why: "Design systems fits the role; the deadline question is generic."}
+      follow_ups: {level: 0, why: "No follow-up after either general answer."}
+      candidate_talks: {level: 0, why: "Long speeches by the interviewer, short candidate answers."}
+      evidence_captured: {level: not_observed, why: "No concrete situation, action or result from the candidate."}
+      candidate_questions: {level: na, why: "The candidate asked no question."}
+      next_step: {level: 1, why: "The test task is named, with no time for the answer."}
+  - id: support-export-uk
+    file: calls/support-export-uk.md
+    preset: support
+    synthetic: true
+    key:
+      problem_restated: {level: 2, why: "Restates the problem as a question and the customer confirms."}
+      clarifying_questions: {level: 2, why: "Asks the size and whether one month exports, which finds the cause."}
+      empathy: {level: 2, why: "Acknowledges the three days without the report before explaining."}
+      cause_or_workaround: {level: 2, why: "Names the cause (size) and gives the quarterly export workaround."}
+      confirmed: {level: 2, why: "The customer tries two quarters on the call and confirms it works."}
+      expectations: {level: 1, why: "Says the fix comes in one of the next updates, with no time."}
+      escalation: {level: na, why: "Solved on the call with the workaround; the bug fix itself is still pending, so 0 is arguable (for review)."}
+  - id: support-sso-escalation
+    file: calls/support-sso-escalation.md
+    preset: support
+    synthetic: true
+    key:
+      problem_restated: {level: 0, why: "Never restates the problem back."}
+      clarifying_questions: {level: 2, why: "Asks what changed, the error and whether password sign-in works."}
+      empathy: {level: 0, why: "Blames the customer for skipping the guide; forty people blocked, no acknowledgment."}
+      cause_or_workaround: {level: 0, why: "No cause and no workaround offered."}
+      confirmed: {level: 2, why: "The customer agrees to wait for the engineering email."}
+      expectations: {level: 2, why: "Email with the cause or a fix by tomorrow at noon."}
+      escalation: {level: 2, why: "Passes it to engineering with the error and the domain change."}

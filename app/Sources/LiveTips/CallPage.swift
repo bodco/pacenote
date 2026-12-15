@@ -46,6 +46,9 @@ final class CallPageModel: ObservableObject {
     @Published private(set) var recordingMeta: RecordingMeta?
     @Published private(set) var followUpLanguage = CallLanguage.defaultCode
     @Published private(set) var notionLinks: [String: [String: [String: String]]] = [:]
+    /// PB-15 A8: the call's analysis runs (<stem>.analysis.json, latest first) and the rules they are read with.
+    @Published private(set) var analysisRuns: [CallAnalysisRuns.Stored] = []
+    @Published private(set) var analysisRules = CallAnalysisPresets.File()
 
     private var seq = 0
     private var agendaWrite = 0
@@ -110,6 +113,9 @@ final class CallPageModel: ObservableObject {
             let transcriptText = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
             let fuLang = CallLanguage.outputLanguage(transcript: path, text: transcriptText)
             let nLinks = NotionCallLinks.all(path)
+            let aRuns: [CallAnalysisRuns.Stored]
+            if case .runs(let r) = CallAnalysisRuns.load(path: CallAnalysisRuns.path(transcript: path)) { aRuns = r } else { aRuns = [] }
+            let aRules = callAnalysisRules      // PB-15 A9: also without a run, for "Analyse with..."
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.seq == mySeq else { return }
@@ -128,6 +134,8 @@ final class CallPageModel: ObservableObject {
                     self.recordingMeta = recMeta
                     self.followUpLanguage = fuLang
                     self.notionLinks = nLinks
+                    self.analysisRuns = aRuns
+                    self.analysisRules = aRules
                     self.loaded = true
                     if logFirst {
                         let shown = ProcessInfo.processInfo.systemUptime
@@ -146,6 +154,7 @@ struct CallPageView: View {
     @ObservedObject var history = CallHistory.shared
     @ObservedObject var sync: CallPageSync
     @ObservedObject private var serverSync = CallSyncService.shared
+    @ObservedObject private var analysis = CallAnalysisService.shared     // PB-15 A8: running, the last outcome
     @ObservedObject private var regStore = ProjectRegistryStore.shared
     @State private var note = ""
     @State private var added: [String: String] = [:]     // risk text -> its Notion page URL ("" when none came back)
@@ -168,6 +177,8 @@ struct CallPageView: View {
     @State private var serverDeleteError = ""
     @ObservedObject private var nav = HomeNav.shared       // 0.25 (R2): Follow-up is a tab of the page
     @State private var riskAsk: RiskAsk?                    // 0.25 (R2 tail): the risk waiting for "Add to Tracker"
+    @State private var remoteSession = RemoteOpen.newSession()   // PB-122 app-T16: an old M2 or M3 call reopened from the server
+    @State private var remoteDown = false
     @Environment(\.pnTheme) private var t
 
     /// Shot mode only: the tab the page opens on.
@@ -212,6 +223,44 @@ struct CallPageView: View {
         CallSeriesStore.shared.records(of: r)
     }
 
+    /// PB-122 app-T16 (spec 4.2 item 6): an old call of an M2 or M3 project whose files were wiped is downloaded into
+    /// the workspace (purpose own) when the page opens, and wiped again when it closes. A call still on disk is read as is.
+    private func remoteOpenOwn() {
+        remoteDown = false
+        guard let env = RemoteOpen.appEnv(), let rel = WorkspaceService.relative(file, root: env.root), let folder = rel.split(separator: "/").first.map(String.init),
+              let p = ProjectRegistryStore.shared.registry.projects.first(where: { $0.storageMode.onServer && WorkspaceService.projectID($0) == folder }),
+              let uid = p.evidenceUid else { return }
+        let prefixes = RemoteOpen.ownPrefixes(transcript: file, projectDir: (env.root as NSString).appendingPathComponent(folder))
+        let target = RemoteOpen.Target.own(projectID: uid, folder: folder, prefixes: prefixes)
+        remoteSession = RemoteOpen.newSession()
+        let session = remoteSession, shown = file
+        RemoteOpen.activate(session)
+        Task {
+            // a call still on disk is read as it is (the check runs off the main thread)
+            guard await Task.detached(operation: { !FileManager.default.fileExists(atPath: shown) }).value else { return }
+            switch await RemoteOpen.list(target, env: env) {
+            case .offline:
+                RemoteOpen.serverDown(session: session, env: env)
+                if remoteSession == session { remoteDown = true }
+            case .items(let items):
+                // the text first, so a long recording download never holds back the notes and the transcript
+                let all = RemoteOpen.picks(items, target: target)
+                for part in [all.filter { $0.item.kind != "recording" }, all.filter { $0.item.kind == "recording" }] where !part.isEmpty {
+                    let out = await RemoteOpen.open(session: session, target: target, picks: part, env: env)
+                    guard remoteSession == session, RemoteOpen.isActive(session) else { return }     // the page moved on meanwhile
+                    if out == .serverDown { remoteDown = true; return }
+                    page.reload()
+                }
+            case .refused: break
+            }
+        }
+    }
+
+    private func remoteClose() {
+        guard let env = RemoteOpen.appEnv() else { return }
+        RemoteOpen.close(session: remoteSession, env: env)
+    }
+
     @State private var width: CGFloat = 1000      // 2026-11-05 (redesign): two columns on a wide window
     @State private var allQuotes = false
     @State private var openQuotes = Set<Int>()
@@ -231,6 +280,10 @@ struct CallPageView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock(proj, ws, o)
                     statusLines(o)
+                    if remoteDown {                    // PB-122 app-T16: nothing stale is shown, the page says why
+                        Text(L("storage.serverDown")).font(t.homeText(13)).foregroundStyle(PN.C.recText)
+                            .padding(.horizontal, PageMetrics.side).padding(.bottom, 8)
+                    }
                     if exportOpen {
                         ExportPanel(file: file, title: Self.title(file), outcome: o, commitments: items) { exportOpen = false }
                             .padding(.horizontal, PageMetrics.side).padding(.bottom, 16)
@@ -256,6 +309,10 @@ struct CallPageView: View {
                             }
                         case "sales":
                             salesSection(cardRoot(proj, ws))
+                        case "analysis":
+                            CallAnalysisSectionView(file: file, runs: page.analysisRuns, rules: page.analysisRules, status: analysisStatus) { at in
+                                transcriptAt = at; tab = "transcript"
+                            }
                         case "discussed":
                             summaryTab(o, agenda)        // 0.9.5.2: the former Summary, as it was
                         default:
@@ -277,15 +334,19 @@ struct CallPageView: View {
         .onReceive(NotificationCenter.default.publisher(for: CallReassignService.changed)) { _ in tick += 1; page.reload() }   // 0.10.1 (A3)
         .onChange(of: seriesPicking) { if !seriesPicking { tick += 1 } }      // PB-109: the series' count after the picker
         .onReceive(NotificationCenter.default.publisher(for: NotesRewrite.finished)) { n in if (n.object as? String) == file { tick += 1; page.reload() } }
+        .onReceive(NotificationCenter.default.publisher(for: CallAnalysisService.finished)) { n in if (n.object as? String) == file { page.reload() } }   // PB-15 A8
+        .onReceive(NotificationCenter.default.publisher(for: CallEngine.callEnded)) { n in if (n.userInfo?["file"] as? String) == file { page.reload() } }   // PB-262: the tail landed
         .onChange(of: tick) { page.reload() }
         .onChange(of: links.n) { page.reload() }
-        .onChange(of: file) { page.reload(timed: true) }     // PB-164: a page view reused for another call times it too
+        .onChange(of: file) { page.reload(timed: true); remoteClose(); remoteOpenOwn() }     // PB-164; PB-122 app-T16
         .onAppear {
             page.reload(timed: true)          // PB-164: the switch timing line (acceptance 6)
             DriveRecordings.shared.syncTranscript(file, create: false)   // 0.11.0 (B7b): a changed transcript in Drive
             CallSyncService.shared.sync(file)                            // 0.12.0 (B8b): changed notes to the server
             takeFollowUp()
+            remoteOpenOwn()
         }
+        .onDisappear { remoteClose() }
         .onChange(of: nav.followUp) { _, _ in takeFollowUp() }
         .onReceive(NotificationCenter.default.publisher(for: .pnShotTab)) { n in if let s = n.object as? String { tab = s } }
         .textSelection(.enabled)      // 2026-11-10 (owner): the call's title and every text on the page can be selected and copied
@@ -304,7 +365,8 @@ struct CallPageView: View {
         }
         .sheet(item: $riskAsk) { r in
             PageConfirmSheet(title: L("risk.confirm.title"), text: L("risk.confirm.body", ["risk": r.text, "project": proj?.name ?? ""]),
-                             go: L("risk.add"), onCancel: { riskAsk = nil }, onGo: { riskAsk = nil; addRiskNow(r.text, proj) })
+                             go: L("risk.add"), onCancel: { riskAsk = nil },
+                             onGo: { riskAsk = nil; CallWriteGate.manualExtras(file: file, system: .notion, origin: .window) { addRiskNow(r.text, proj) } })
         }
     }
         .trackScreen("call_page", sub: tab, o: CallSyncService.shared.callOrg(of: file))
@@ -428,10 +490,13 @@ struct CallPageView: View {
     @ViewBuilder private func statusLines(_ o: CallOutcome) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             CallPageSyncLine(sync: sync)       // 0.8.7 (E5)
+            CRMNoTargetLine(file: file)        // PB-175: no HubSpot contact or company for this call: why, and a picker
             CallConsentLine(file: file)        // 0.13.0 (B8 part 2): the consent record of the call
             RecordingRow(file: file)           // 0.9.5: the call recording, if there is one
             ServerSyncRow(file: file)          // 0.12.1 (B8): the call's copy on the Pacenote server
+            SX3CallNote(file: file)            // PB-122 app-T11: M1 and an organization project: what the team does not see
             CallOrgRow(file: file)             // 0.17.0 (B6b): its organization, who sees it, Private
+            EvidenceNoticePageLine()           // PB-15 A16 (6.1): the evidence notice on each call page until Got it
             OrgStateUpdateLine(file: file, decisions: decisions(o), risks: o.risks).padding(.top, 10)   // 0.17.0 (contract 9 block 5)
             OutputLanguageBar(file: file, minutes: record?.minutes)     // PB-32 (FB2): only for a call with 2-3 languages
             PromptStampLine(transcript: file).padding(.top, 6)          // PB-8: which prompt wrote what (default or your additions)
@@ -656,6 +721,14 @@ struct CallPageView: View {
         [("summary", L("page.tab.summary")), ("discussed", L("page.sum.discussed")), ("decisions", L("page.tab.decisions")), ("tasks", L("page.tab.nextSteps")),
          ("risks", L("page.tab.risks")), ("followup", L("page.tab.followup")), ("transcript", L("call.page.transcript"))]
             + (hasSales ? [("sales", L("sales.section"))] : [])
+            + (CallAnalysisSection.visible(hasRuns: !page.analysisRuns.isEmpty, status: analysisStatus,
+                                           canAnalyse: !(CallEngine.shared.isRunning && CallEngine.shared.lastFile == file)
+                                               && !page.analysisRules.presets.isEmpty) ? [("analysis", L("analysis.title"))] : [])   // PB-15 A9
+    }
+
+    /// PB-15 A8: the analysis job's state line for this call (running, or how the last run of this session ended).
+    private var analysisStatus: CallAnalysisSection.Text? {
+        CallAnalysisSection.status(running: analysis.runningFile == file, last: analysis.last[file], rerun: analysis.lastRerun.contains(file))
     }
 
     /// "2/4": the criteria of the sales method known so far (board SL).
@@ -829,7 +902,13 @@ struct CallPageView: View {
                 ForEach(Array(m.open.enumerated()), id: \.offset) { _, it in timedRow(it) }
             }
         }
-        if lists.isEmpty && items.isEmpty && m.open.isEmpty {
+        if !m.threads.isEmpty {     // ask threads B4: the questions asked in the tips window during the call
+            VStack(alignment: .leading, spacing: 0) {
+                PageSectionHead(title: L("page.mn.threads"), count: "\(m.threads.count)")
+                ForEach(Array(m.threads.enumerated()), id: \.offset) { _, it in timedRow(it) }
+            }
+        }
+        if lists.isEmpty && items.isEmpty && m.open.isEmpty && m.threads.isEmpty {
             Text(L("page.sum.nothingDecided")).font(t.homeText(15)).foregroundStyle(PN.C.text3)
         }
     }
@@ -1153,7 +1232,7 @@ struct CallPageView: View {
                 Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)]) }
                 Button(L("reassign.menu")) { reassigning = true }       // 0.10.1 (A3)
                 // 0.12.0 (B8b): one call kept off the server in a project that syncs
-                if serverSync.project(for: file) != nil {
+                if serverSync.project(for: file) != nil, serverSync.offersSkip(file) {     // PB-122 app-T6: M1 only
                     let skipped = serverSync.isSkipped(file)
                     Button(L(skipped ? "sync.call.allow" : "sync.call.skip")) { serverSync.setSkip(!skipped, transcript: file) }
                 }
@@ -1163,6 +1242,8 @@ struct CallPageView: View {
                 }
                 Button(L("call.page.transcript")) { TranscriptWindow.show(file: file) }
                 if let r = record, Self.series(of: r).count > 1 { Button(L("call.page.series", ["n": "\(Self.series(of: r).count)"])) { SeriesWindow.show(record: r) } }
+                // PB-6 T10a: the call everywhere (Pacenote, files, Notion, HubSpot, server), from one sheet
+                if record != nil { Button(L("call.delete.menu")) { DeleteCallPanel.show(file: file) } }
                 Divider()
                 // 0.8.7 (I5, L2): Update <CRM> is always listed; without a connection it leads to Settings
                 if CRMService.shared.connected {
@@ -1464,7 +1545,10 @@ struct CallPageView: View {
         PageCard(spacing: 2) {
             PageSectionHead(title: L("call.page.decisions"), count: decs.isEmpty ? "" : "\(decs.count)") {
                 if hasDB && pending.count > 1 {
-                    Button(L("dec.addAll", ["n": "\(pending.count)"])) { addDecisions(pending, proj, owners: o) }
+                    // PB-6 T9: decision pages deleted with the call ask "Send it again?" first
+                    Button(L("dec.addAll", ["n": "\(pending.count)"])) {
+                        CallWriteGate.manualExtras(file: file, system: .notion, origin: .window) { addDecisions(pending, proj, owners: o) }
+                    }
                         .buttonStyle(.pnBar).disabled(!adding.isEmpty)
                 }
             }
@@ -1478,7 +1562,7 @@ struct CallPageView: View {
             ForEach(Array(decs.enumerated()), id: \.offset) { i, d in
                 let url = page.notionURL("decisions", d)
                 let add = PageRowAction(title: L("dec.add"), icon: "checkmark.seal", enabled: hasDB && !adding.contains(d), note: reason,
-                                        run: { _ in addDecisions([d], proj, owners: o) })
+                                        run: { _ in CallWriteGate.manualExtras(file: file, system: .notion, origin: .window) { addDecisions([d], proj, owners: o) } })
                 EditableRow(text: d, copy: d,
                             menu: (url == nil ? [add] : []) + [saveCardAction("", d, root: root), .separator,
                                   PageRowAction(title: L("callEdit.delete"), destructive: true, run: { _ in
@@ -1664,6 +1748,7 @@ struct TranscriptView: View {
     @State private var typed = ""
     @State private var notesWritten: Date? = nil
     @State private var nothingReason: String? = nil
+    @State private var tailFinishing = false          // PB-262: Finishing transcript
     @Environment(\.pnTheme) private var t
 
     private var lines: [CallSpeakers.Line] { sp.lines }
@@ -1795,6 +1880,8 @@ struct TranscriptView: View {
     }
         .trackScreen("call_page", sub: "transcript", o: CallSyncService.shared.callOrg(of: file))
         .onReceive(NotificationCenter.default.publisher(for: NotesRewrite.finished)) { n in if (n.object as? String) == file { load() } }
+        // PB-262: the call's tail is transcribed: the rest of the lines, and the Finishing note goes
+        .onReceive(NotificationCenter.default.publisher(for: CallEngine.callEnded)) { n in if (n.userInfo?["file"] as? String) == file { load() } }
     }
 
     // MARK: speakers (0.26.2)
@@ -1869,6 +1956,7 @@ struct TranscriptView: View {
     @ViewBuilder private var notes: some View {
         let items: [String] = {
             var out: [String] = []
+            if tailFinishing { out.append(L("cp.tailFinishing")) }      // PB-262
             if let f = failed { out.append(L("transcript.spk.failed", ["error": f])) }
             if live && sp.editable { out.append(L("transcript.spk.live")) }
             if canEdit {
@@ -1893,7 +1981,9 @@ struct TranscriptView: View {
 
     private func load() {
         let path = file
+        let root = CallEngine.shared.appRoot
         BackgroundIO.workQueue.async {
+            let finishing = CallTail.finishing(appRoot: root, file: path)      // PB-262: the tail still runs
             let md = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
             func json(_ suffix: String) -> [String: Any]? {
                 FileManager.default.contents(atPath: CallLayout.sidecar(of: path, suffix))
@@ -1907,6 +1997,7 @@ struct TranscriptView: View {
                     sp = parsed
                     notesWritten = written
                     nothingReason = reason
+                    tailFinishing = finishing
                     if let w = who, !lines.contains(where: { key($0) == w }) { who = nil }   // a merged speaker's chip is gone
                 }
             }
@@ -1952,7 +2043,7 @@ struct TranscriptView: View {
     private func chip(_ label: String, on: Bool, _ tap: @escaping () -> Void) -> some View {
         let fill: Color = on ? (t.hlBg.map { Color(pnHex: $0) } ?? PN.C.text) : .clear
         let ink: Color = on ? (t.hlBg != nil ? Color(pnHex: t.hlFg) : PN.C.bg) : PN.C.text2
-        let shape = RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0)
+        let shape = PNRoundRect(radius: t.corner(6, .chip))
         return Button(action: tap) {
             Text(t.caps ? label.uppercased() : label).font(t.homeMono(12, .semibold)).lineLimit(1)
                 .foregroundStyle(ink)
@@ -2048,7 +2139,7 @@ struct FollowUpView: View {
                     .padding(.horizontal, 12).padding(.vertical, 10)
                     .frame(minHeight: 280)
                     .background(PN.C.surface)
-                    .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+                    .overlay(PNRoundRect(radius: t.corner(6, .field)).strokeBorder(PN.C.field, lineWidth: 1.5))
                 HStack(spacing: 8) {
                     TextField("", text: $instruction, prompt: Text(L("after.instruct"))).pageField(32)
                         .onSubmit { model.revise(instruction); instruction = "" }

@@ -56,6 +56,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     var window: NSWindow!
     var web: WKWebView!
     var tips: TailReader?
+    var threads: TailReader?          // ask threads (07.12): the engine's <call>.app.threads.jsonl, pushed to the Questions tab
     var pageReady = false
     var pending: [String] = []
     var lastStatus = ""
@@ -137,8 +138,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         // 2026-11-12 (owner): the title bar stayed white after a switch to the dark theme: the layer colours are
         // CGColors fixed at creation, so they are resolved again whenever the window's appearance changes.
         observeAppearance()
-        NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { [weak self] n in
+        // PB-262: Call ended (saved) as soon as the call is saved; the tail's end only adds a line
+        NotificationCenter.default.addObserver(forName: CallEngine.callSaved, object: nil, queue: .main) { [weak self] n in
             MainActor.assumeIsolated { self?.showCallEnded(n.userInfo ?? [:]) }
+        }
+        NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { [weak self] n in
+            MainActor.assumeIsolated { self?.showTailDone(n.userInfo ?? [:]) }
         }
         NotificationCenter.default.addObserver(forName: NotesRewrite.finished, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -175,6 +180,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         }
 
         if !args.tips.isEmpty { tips = TailReader(path: args.tips) }
+        let thf = ThreadInbox.threadsFile(forTips: args.tips)
+        if !thf.isEmpty { threads = TailReader(path: thf) }
         ticker = Timer.scheduledTimer(timeInterval: 0.5, target: self, selector: #selector(tick),
                              userInfo: nil, repeats: true)
         // 0.25 (review 5): the feed keeps moving in the common modes (menus, scroll tracking, a file panel)
@@ -211,6 +218,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             if let t = self.tips {
                 newTipLines = t.newLines().filter(isJSONObject)
             }
+            let newThreadLines = self.threads?.newLines().filter(isJSONObject) ?? []
 
             var statusRawJSON: String?
             var statusDict: [String: Any]?
@@ -285,8 +293,11 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.tickInFlight = false
+                let span = ActionTrail.span("tips_window.tick")      // PB-264: the main-thread half of the 0.5 s tick
+                defer { span.end() }
 
                 self.pushTipLines(newTipLines, isDemo: isDemo)
+                self.pushThreadLines(newThreadLines)
 
                 if let st = statusState {
                     self.hasSeenStatus = true
@@ -374,6 +385,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         }
     }
 
+    /// Ask threads (07.12): the engine's thread events, in order, to the window's Questions tab.
+    func pushThreadLines(_ lines: [String]) {
+        guard !lines.isEmpty else { return }
+        push("window.addThreadEvents && window.addThreadEvents([" + lines.joined(separator: ",") + "])")
+    }
+
     /// PB-30: a replaced file (the end-of-call rewrite with the translations) is shown anew, never appended; the
     /// translation events after the rows, so each finds its row by seq.
     func pushTranscript(_ lines: [String], replaced: Bool, translations: [String]) {
@@ -424,6 +441,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                 status = (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? raw
             }
             let tipLines = self.tips?.newLines().filter(isJSONObject) ?? []
+            let threadLines = self.threads?.newLines().filter(isJSONObject) ?? []
             var lines: [String] = [], replaced = false, events: [String] = []
             if let tr = self.transcript {
                 lines = tr.newLines()
@@ -443,6 +461,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                 self.afterDrainInFlight = false
                 if let s = status, s != self.lastStatus { self.lastStatus = s; self.push("window.setStatus(" + s + ")") }
                 self.pushTipLines(tipLines, isDemo: isDemo)
+                self.pushThreadLines(threadLines)
                 self.pushTranscript(lines, replaced: replaced, translations: events)
                 if let sp = speakers {
                     self.speakersMtime = sp.mtime
@@ -461,6 +480,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
 
     func push(_ js: String) {
         if pageReady {
+            let span = ActionTrail.span("tips_window.push")      // PB-264: the script's size shows when one push is the stall
+            defer { span.end() }
             web.evaluateJavaScript(js, completionHandler: nil)
         } else {
             pending.append(js)
@@ -693,6 +714,10 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                 UserDefaults.standard.set(prefs, forKey: "prompterPrefs")
             }
             guard !args.inbox.isEmpty else { return }
+            if key == "call_lang", !args.demo, let v = d["value"] as? String {
+                // PB-266: the languages picked during the call are this project's default for its next call
+                CallLanguageDefaults.remember(v, slug: (CallEngine.shared.callRequest["slug"] as? String) ?? "", in: .standard)
+            }
             let inbox = args.inbox, st = stem, (ct, cp) = Self.callNames()
             ioQueue.async {      // PB-164 (fix round 3): written off the main thread, in order with the other edits
                 appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": key, "value": d["value"] ?? NSNull()]), to: inbox)
@@ -1117,12 +1142,29 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         let file = ((info["file"] as? String ?? "") as NSString).lastPathComponent
         let lines = info["lines"] as? Int ?? 0
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        // PB-262: the rest of the transcript is written in the background; the window can be closed, nothing is lost
+        tailShown = saved && (info["finishing"] as? Bool ?? false)
+        let rows = saved ? [L("tw.linesFile", ["n": "\(lines)", "file": file])] + (tailShown ? [L("tw.tailFinishing")] : [])
+            + [L("tw.canClose")] : [L("tw.checkLive")]
         let item: [String: Any] = ["kind": "wrapup", "level": "info", "t": f.string(from: Date()), "at": f.string(from: Date()),
-                                   "gist": saved ? L("tw.endedOK") : L("tw.endedNoFile"),
-                                   "items": saved ? [L("tw.linesFile", ["n": "\(lines)", "file": file]), L("tw.canClose")] : [L("tw.checkLive")]]
+                                   "gist": saved ? L("tw.endedOK") : L("tw.endedNoFile"), "items": rows]
         if let d = try? JSONSerialization.data(withJSONObject: [item]), let js = String(data: d, encoding: .utf8) {
             push("window.addItems && window.addItems(\(js))")
         }
+    }
+
+    /// PB-262: the call's tail is transcribed (callEnded after callSaved): one line with the final count.
+    var tailShown = false
+    func showTailDone(_ info: [AnyHashable: Any]) {
+        guard tailShown, callEnded else { return }
+        tailShown = false
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        let item: [String: Any] = ["kind": "wrapup", "level": "info", "t": f.string(from: Date()), "at": f.string(from: Date()),
+                                   "gist": L("tw.tailDone", ["n": "\((info["lines"] as? Int) ?? 0)"]), "items": [String]()]
+        if let d = try? JSONSerialization.data(withJSONObject: [item]), let js = String(data: d, encoding: .utf8) {
+            push("window.addItems && window.addItems(\(js))")
+        }
+        pushAfter()
     }
 }
 
@@ -1130,6 +1172,16 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
 
 extension PrompterController {
     /// One handler for the page: {"action": ..., ...} (REDESIGN-SPEC 3.10). Old behaviour is reused through handle(_:_:).
+    /// The demo window (--prompter-demo): a typed thread gets a found answer, so the Questions tab can be tried.
+    static func demoThread(_ d: [String: Any]) -> [String] {
+        let id = d["id"] as? String ?? "", tid = (d["parent"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
+        let t = nowHMS(), q = d["text"] as? String ?? ""
+        return [jsonLine(["kind": "thread", "thread": tid, "step": id, "event": "status", "status": "searching", "q": q, "at": t]),
+                jsonLine(["kind": "thread", "thread": tid, "step": id, "event": "final", "answered": true, "at": t,
+                          "short": L("tw.demoQ"), "say": L("tw.demoA"), "route": "tips", "model": "demo"]),
+                jsonLine(["kind": "thread", "thread": tid, "step": id, "event": "status", "status": "found", "at": t])]
+    }
+
     func handleAction(_ d: [String: Any]) {
         let act = d["action"] as? String ?? ""
         switch act {
@@ -1142,6 +1194,26 @@ extension PrompterController {
             else { try? Data(line.utf8).write(to: url) }
         case "ask":
             if let t = d["text"] as? String { handle("ask", t); if !args.demo { AnalyticsTracker.shared.tipsWindow("ask") } }
+        case "thread":
+            // ask threads (07.12): a question typed in the window (or a follow-up in a thread) becomes a thread line
+            let line = ThreadInbox.line(id: d["id"] as? String ?? "", text: d["text"] as? String ?? "", parent: d["parent"] as? String, t: nowHMS())
+            guard !line.isEmpty, !args.inbox.isEmpty else { return }
+            let inbox = args.inbox, thf = args.demo ? ThreadInbox.threadsFile(forTips: args.tips) : ""
+            let demo = args.demo ? Self.demoThread(d) : []
+            ioQueue.async {
+                appendLine(line, to: inbox)
+                if !thf.isEmpty { for l in demo { appendLine(l, to: thf) } }
+            }
+            if !args.demo { AnalyticsTracker.shared.tipsWindow("ask") }
+        case "open-source":
+            // ask threads: a file inside the call's project folders, or a web page; nothing else opens
+            let ref = d["ref"] as? String ?? ""
+            let roots = MainActor.assumeIsolated { CallEngine.shared.threadRoots }
+            switch ThreadSource.resolve(ref, roots: roots, exists: { FileManager.default.fileExists(atPath: $0) }) {
+            case .file(let p): NSWorkspace.shared.open(URL(fileURLWithPath: p))
+            case .web(let u): if let url = URL(string: u) { NSWorkspace.shared.open(url) }
+            case nil: push("window.toastMsg && window.toastMsg(" + jsString(L("tw.sourceMissing")) + ")")
+            }
         case "help":
             handle("ask", "sos")                                   // HELP NOW, as before
             if !args.demo { AnalyticsTracker.shared.tipsWindow("help") }
@@ -1319,7 +1391,7 @@ extension PrompterController {
             push("window.LiveTips && LiveTips.setFollow(null)")
         case "attach-deck":
             attachDeckLive()
-        case "ask":           // 0.26.0 (block 2): a button of the open question (End call, End and start, Remove, Cancel)
+        case "ask-answer":    // 0.26.0 (block 2; PB-194: own name, "ask" is the typed question): a button of the open question (End call, End and start, Remove, Cancel)
             if let id = (d["id"] as? String).flatMap(UUID.init(uuidString:)), let b = d["b"] as? String {
                 MainActor.assumeIsolated { AskCenter.shared.answer(id, b) }
             }
@@ -1379,6 +1451,11 @@ extension PrompterController {
             var row: [String: Any] = ["t": nowHMS(), "action": act, "id": TipActionID.stored(id)]
             if act == "pin" { row["on"] = (d["pinned"] as? Bool) ?? true }
             appendLine(jsonLine(row), to: CallLayout.sidecar(stem, ".actions.jsonl"))
+        case "pref", "usage":
+            // PB-194: window settings and the local usage log; the old handler reads {k, v} and {e, p}. Only these two
+            // names go there ("pin" has another payload in handle()). The demo window writes no usage lines.
+            if act == "usage" && args.demo { return }
+            handle(act, d)
         default:
             break                                                  // present, ready: the window keeps them itself
         }

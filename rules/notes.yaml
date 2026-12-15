@@ -7,18 +7,89 @@ language: >-
 when: after every recorded call, whether or not Notion is set up (with the meeting page when it is), on the "After the call" way (model claude-sonnet-5-5,
   or the model on this Mac when that way is On this Mac); a call of the Transcript type too
 content: |
-  Header (date and time, length, participants with sides), Summary (5-8 lines), Topics (who said what by name,
+  Header (PB-256: written by code, livetips_m0.notes_check.header: the date, the start ("call started" mark, else the
+  first line) and end time and the length from the transcript, the participants by side from the Meeting Sheet, else
+  the named speakers), Summary (5-8 lines), Topics (who said what by name,
   numbers, dates, decisions, 1-3 short quotes in the original language), Questions (who asked whom, answered
   fully / partly / not, and what), Decisions, Action items (owner, what, by when), Promises (ours and theirs),
   Concerns and mood, Open after the call, Facts and numbers (every number, date, ticket key, address said).
+  PB-256: once the Meeting notes are written, the full notes' own Decisions and Action items are taken out
+  (notes_check.drop_full_lists): the file has one of each, those of the Meeting notes, also when the check left one
+  empty (the unchecked full list never stands in for it); a Meeting notes answer without that heading keeps the full one.
+check: |
+  PB-256 (call review 11.12): the Meeting notes request also writes ### Evidence, one JSON line per decision and action
+  item {"list", "n", "t", "quote", "side", "person", "status"}; the code (notes_check.verify) then, with no model:
+  looks each quote up in the transcript (case, punctuation and spaces aside, 80% of its words on 1-3 lines counts) and
+  moves an item it cannot find to ### Unclear ("Not found in the transcript"), never into the register; gives a found
+  item the time of its line; drops a repeated item (same owner, similar words and the same numbers) and an action
+  item marked status; writes a due said in words as YYYY-MM-DD from the call day (today, tomorrow, a weekday, next
+  week, the end of the week or month; a weekday abbreviation such as "Fri" or "Tue next week" too); a due that is
+  then neither YYYY-MM-DD nor a date by itself (a month: "end of January", "15 січня"; "15.01"; a year; a quarter)
+  leaves the due whatever its words ("within two weeks", "протягом тижня", "до наступної зустрічі", "next sprint"):
+  the item stays without it and the words go to ### Unclear ("Due ... is no date"), fail-closed (fix round 6); a day
+  said in the item text ("send it tomorrow", "до п'ятниці", "next Tuesday", "на наступний тиждень", and a bare
+  weekday that ends a clause or comes before a part of the day: "send it Monday", "Friday morning") becomes the due
+  when it ends a clause, else its date is written in place (mid-sentence, another day than the due, a past day such
+  as "yesterday", a start such as "з понеділка" or "from Monday", or a day after "and", "to", "is" or "than");
+  "next Friday" is the nearest Friday after the call day; a day after "every" or "last" ("every Friday", "минулої
+  п'ятниці") is no date and stays; an abbreviation in the item text is not read; "in two weeks", "через
+  тиждень", "this week" and "next month" are dated too, "in a few days" is only counted (undated_relative); a day in
+  a decision's text is written in place as a date; a day word that is part of a name stays ("the Friday release
+  notes", "tomorrow's demo", "Monday.com"); the replay counts (counts()) see every relative word the wide pattern
+  finds and every due that is no date; a repeated ### Decisions or ### Action items heading (also "###  Decisions:")
+  joins the first before the check, and a line under them that is no bullet is checked as an item, so the check reads
+  what the notes parser reads (fix round 6); weekdays are whole words, never a prefix ("серед", "четвертий"); and
+  gives an owner that is no person ("Speaker 2", "Speaker A", "SPEAKER_01", "Unknown speaker", a channel name, empty, or
+  marked person false) the side word
+  "us"/"them" (ми/вони) from the evidence, else from the speaker of its line. A name heard on the call stays. The
+  Decision register and the Agreement terms follow the checked lists. The check is fail-closed (fix round 5): an item
+  without its own evidence line goes to ### Unclear too ("No quote from the transcript given"), whether the answer has
+  ### Evidence or not; an answer with items and no ### Evidence at all is asked once more first, and when the second
+  answer has none either, no item of it stays. ### Evidence comes right after ### Action items (a cut answer keeps it),
+  "## Evidence" or "**Evidence**" is read too, and an evidence line JSON cannot read is read field by field.
+  notes_check.clean() is the same clean-up without the quote check, only for notes already saved (the replay of
+  criterion 6), never for a new answer. The Meeting notes list every action item (no
+  cap), since they are the call's only task list. notes.log gets one line of counts ("notes check: ..."), never text.
+  In the register (rules/commitments.yaml) "us" is on the PM, and a call window item owned by a speaker label takes
+  the name of the notes' similar task instead of becoming a second item.
+  PB-259: the full notes' ## Promises go through the same check (notes_check.check_promises). The code numbers the
+  promises (one line each; a label-only line such as "**Ours (Mike):**" or "### З боку команди" gives its owner and side
+  to the lines under it, and a line that says there were none has no number and goes) and gives the list to the Meeting
+  notes request as # PROMISES; ### Evidence has one line per promise {"list": "promise", "n", "t", "quote", "side",
+  "person", "status"}, and a missing one is asked once more as above. A promise without its line, or whose quote is not
+  in the transcript, goes to the Meeting notes' ### Unclear; a found one takes the time of its line, one marked status
+  goes; then, also in clean() mode for saved notes: a promise whose words another promise before it or an action item
+  of the Meeting notes already holds (same owner) goes, its relative days are written as YYYY-MM-DD in place (a bare
+  weekday mid-sentence too; a quote stays as said, with its date after it), and it is written "- [HH:MM:SS] **Owner**:
+  text" with the label's person, else "us"/"them" from the label's side, the evidence or the line's speaker. The
+  section stays in the full notes. Owners (action items and promises) are limited to the names of the call: the
+  people of the Meeting Sheet (every person field: participants, tracker, facts' owners, leads), the notes' participants line, the named speakers,
+  the PM's aliases, the words said in the transcript and the project's names and terms (names_block); another
+  name becomes "us"/"them". When the Meeting notes step fails, notes_check.clean_full gives the full ## Decisions,
+  ## Action items and ## Promises the clean-up without the quote check.
+internal: |
+  PB-256 (owner decision): an internal call has no external attendee: the Meeting Sheet's audience is team, or its
+  invite (meeting_ref.event_id) lists nobody on their side. Its notes are in Ukrainian (notes_check.INTERNAL_LANGUAGE,
+  the owner's rule for internal notes) unless the PM chose a language for the call; when that differs from the PB-32
+  language it is kept as the call's choice (set_by internal, rules/output_language.yaml). Only on an internal call the
+  Meeting notes may add ### Client recap: 3-6 lines in English ready for the client, its own block on the Notion page;
+  on any other call the code removes a Client recap the model wrote.
+  Every other call keeps the PB-32 output language.
 names: the PM's name aliases and the project config's names and terms are given, so a garbled word is written as the
   real name with what was heard in brackets ("Sentry (heard \"Send Trends\")")
 lossless:
-  parts: a long transcript is read in parts of about 25,000 characters, then merged by topic without shortening
+  parts: >-
+    a long transcript is read in parts of at most 25,000 characters (PB-174: as many as that needs, of even size),
+    then merged by topic without shortening. PB-174: the parts (up to 4 at once) and the Meeting Sheet check (it needs
+    only the transcript and the sheet) are asked at the same time; merge, the coverage fix and the meeting notes
+    follow in order, each waits for the one before. The notes log one line with each step's time ("notes steps (ms):
+    ...").
   coverage: >-
     every number, date, time, ticket key, domain or address and every question of the transcript is looked
-    up in the notes; the missing ones go back to the model with their lines once; the notes end with the coverage
-    line ("Coverage: numbers 41/42, keys 6/6, questions 14/15")
+    up in the notes; the missing ones go back to the model with their lines once (PB-174: it answers only the lines
+    to add, each under a heading of the notes, and the code puts them there without changing any other line; when
+    they cannot be placed or cover nothing more, the old request for the full notes runs); the notes end with the
+    coverage line ("Coverage: numbers 41/42, keys 6/6, questions 14/15")
 preparation: |
   The last 3 calls of the meeting: the newest is read in full (its transcript), the older ones from their notes
   when the notes exist (they keep every detail and cost far fewer steps), else from their transcripts. The skill's

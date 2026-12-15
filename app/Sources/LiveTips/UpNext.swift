@@ -52,10 +52,13 @@ final class UpNext: ObservableObject {
         if let id = m.calEventID, let e = CalendarService.shared.events.first(where: { $0.id == id }) { return e.end }
         return m.callEnd
     }
-    /// Missed calls, newest first (not the one being recorded; a held one is taken off by pruneHeld).
+    /// Missed calls, newest first (not the one being recorded). PB-197: the same rule as pruneHeld, so a held call or
+    /// one past the grace window leaves Home while Home stays open, before the next prune.
     var missed: [StartCallModel] {
         let callLive = LiveStatusStore.shared.isLive
-        return items.filter { !isLive($0, callLive: callLive) && isMissed($0) }.sorted { $0.callDate > $1.callDate }
+        let held = CallHistory.shared.records, now = ShotDemo.now
+        return items.filter { isMissed($0, now: now) && !isLive($0, callLive: callLive) && place($0, held: held, now: now) == .missed }
+            .sorted { $0.callDate > $1.callDate }
     }
 
     /// The same call as the live one: its own setup, the same calendar event, or the same title within 2 hours.
@@ -197,13 +200,19 @@ final class UpNext: ObservableObject {
     func pruneHeld() {
         let held = CallHistory.shared.records
         let before = items.count
-        items.removeAll { m in
-            if UpNextWindow.isStale(start: m.callDate, calendarEnd: endOf(m), now: ShotDemo.now) { return true }      // PB-163
-            guard m.callDate < ShotDemo.now.addingTimeInterval(-30 * 60) else { return false }
-            let key = EditLog.seriesKey(m.effectiveTitle)
-            return held.contains { EditLog.seriesKey($0.title) == key && abs($0.start.timeIntervalSince(m.callDate)) < 3 * 3600 }
+        items.removeAll { m in      // PB-197: held (its recording lives in Recent calls) or missed past the grace window
+            let p = place(m, held: held, now: ShotDemo.now)
+            return p == .recentCalls || p == .gone
         }
         if items.count != before { persist() }
+    }
+
+    /// PB-197: where the call shows on Home (UpNextWindow.place). A recording is a transcript of the same meeting
+    /// within 3 hours of the call time.
+    private func place(_ m: StartCallModel, held: [CallHistory.Record], now: Date) -> UpNextWindow.Place {
+        let key = EditLog.seriesKey(m.effectiveTitle)
+        let recorded = held.contains { EditLog.seriesKey($0.title) == key && abs($0.start.timeIntervalSince(m.callDate)) < 3 * 3600 }
+        return UpNextWindow.place(start: m.callDate, calendarEnd: endOf(m), hasRecording: recorded, now: now)
     }
 
     /// Adds or updates a call; the list is ordered by the call time. False: upnext.json could not be written (PB-134).
@@ -329,6 +338,7 @@ final class UpNext: ObservableObject {
         var deck: DeckSetup?              // 0.8.5; older files have none
         var callEnd: Date?                // PB-163; older files have none (a fallback length is used)
         var prepFailReason: String?       // PB-163
+        var languageAt: Date?             // PB-266; older files have none (a later tips window pick wins)
     }
 
     /// False when the list could not be encoded or written (PB-134, review 1: the page's Save must not close then).
@@ -365,7 +375,7 @@ final class UpNext: ObservableObject {
                   context: m.context, folders: m.folders, useProjectFolder: m.useProjectFolder, callDate: m.callDate,
                   chosenPrep: m.chosenPrep, prepBase: m.prepBase, prepFailed: m.prepFailed, pickedPrep: m.pickedPrep,
                   calEventID: m.calEventID, seriesKey: m.seriesKey, deck: m.deck.phase == .none ? nil : m.deck,
-                  callEnd: m.callEnd, prepFailReason: m.prepFailReason)
+                  callEnd: m.callEnd, prepFailReason: m.prepFailReason, languageAt: m.languageAt)
         }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
         do { return try enc.encode(list) } catch {
@@ -386,6 +396,7 @@ final class UpNext: ObservableObject {
             m.useProjectFolder = s.useProjectFolder; m.callDate = s.callDate; m.chosenPrep = s.chosenPrep; m.pickedPrep = s.pickedPrep
             m.prepBase = s.prepBase; m.prepFailed = s.prepFailed; m.calEventID = s.calEventID; m.seriesKey = s.seriesKey
             m.callEnd = s.callEnd; m.prepFailReason = s.prepFailReason
+            m.languageAt = s.languageAt ?? .distantPast
             if var dk = s.deck { if case .reading = dk.phase { dk.phase = dk.info == nil ? .none : .ready }; m.deck = dk }
             return m
         }

@@ -424,10 +424,13 @@ public enum CRMCallDeal {
     public static func write(_ entry: CRMCallLog, connector c: CRMConnector, queue: CRMCallQueue = .shared,
                              fallback: (target: CRMCallTarget, managed: String),
                              allowed: @escaping () async -> Bool = { true }, checked: @escaping (String) -> Void = { _ in },
+                             gate: @escaping () async -> DeleteGateDecision = { .allow },
                              load: @escaping () -> (target: CRMCallTarget, managed: String)?,
-                             save: @escaping (_ callId: String, _ managed: String) -> Void) async throws -> Move {
+                             save: @escaping (_ callId: String, _ managed: String) -> Void,
+                             requireTarget: Bool = false) async throws -> Move {
         try await queue.run(entry.key) {
             guard await allowed() else { throw CRMError(code: CRMCallSync.notAllowedCode, message: "", scope: "auto") }
+            try await CRMCallSync.checkGate(gate)     // PB-6 T4b: the deleted-call ledger, asked when the turn comes
             let loaded = load()
             let stored = loaded ?? fallback
             let t = stored.target
@@ -435,6 +438,8 @@ public enum CRMCallDeal {
             guard t.callKey == entry.key, t.portalId == fallback.target.portalId else {
                 throw CRMError(code: CRMPortal.mismatchCode, message: "This call was linked again while it was written. Try again.", scope: "portal")
             }
+            // PB-175: a call with no contact, company or deal is never logged to a guess: the PM picks one first
+            guard !requireTarget || CRMTargetGap.reason(targets: t.associations, guests: 0) == nil else { throw CRMTargetGap.error() }
             checked(t.portalId)
             try await CRMPortal.verify(link: t.portalId, connector: c)
             var savedOnce = false

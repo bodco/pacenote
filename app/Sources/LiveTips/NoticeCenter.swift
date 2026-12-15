@@ -15,6 +15,7 @@ struct Notice: Identifiable, Equatable {
         case retry                           // the closure kept by the center
         case finder(String)                  // a file or folder
         case unmute                          // PB-104: turn the mic on in Pacenote again
+        case copyDiagnostics                 // PB-243: the helper error card (Diagnostics.copyText)
     }
     let id = UUID()
     let level: NoticeLevel
@@ -32,6 +33,7 @@ struct Notice: Identifiable, Equatable {
         case .retry: return L("notice.tryAgain")
         case .finder: return L("notice.showInFinder")
         case .unmute: return L("notice.unmute")
+        case .copyDiagnostics: return L("diag.copy")
         case nil: return nil
         }
     }
@@ -124,6 +126,7 @@ final class NoticeCenter: ObservableObject {
         case .retry: retry?()
         case .finder(let p): NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)])
         case .unmute: Self.unmuteMic()
+        case .copyDiagnostics: Diagnostics.copyText()     // its own notice says what was copied
         }
     }
 

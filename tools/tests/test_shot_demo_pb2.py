@@ -42,9 +42,10 @@ REAL_CLOCK_ALLOWED = {
     "HomeInsights.swift": (3, "cache ages (checkedAt), not drawn"),
     "HomeData.swift": (5, "Up next savedAt, recordEnd of a real call, SpendDays.add of a real cost"),
     "HomeStats.swift": (3, "cache ages (checkedAt), not drawn"),
-    "MenuBar.swift": (11, "call, invite and start links (PB-161: arrival stamp, still-wanted check, meeting match;"
+    "MenuBar.swift": (13, "call, invite and start links (PB-161: arrival stamp, still-wanted check, meeting match;"
                           " set only when a URL opens the app, never in a shot run), the no-audio warning,"
-                          " a call start stamp: live calls only"),
+                          " a call start stamp: live calls only; the stamp of the call language choice (PB-266),"
+                          " compared with the tips window pick at the start, never drawn"),
     "MenuBarPanel.swift": (2, "the click that closed the panel (0.25 s)"),
     "Memory.swift": (2, "search duration for analytics"),
     "Rehearsal.swift": (6,"a rehearsal the user starts and saves; the shot shows the first step"),
@@ -52,7 +53,7 @@ REAL_CLOCK_ALLOWED = {
     "Deck.swift": (2, "a deck read and a file name, user actions"),
     "CalendarService.swift": (4, "EventKit fetch windows, lastSync, reminders; the shots use useDemo"),
     "Freshness.swift": (3, "freshness cache ages and the prepared_at stamp of a user refresh"),
-    "Prompter.swift": (2, "the wrap-up line of a real call end"),
+    "Prompter.swift": (4, "the wrap-up lines of a real call end and of its background tail (PB-262)"),
     "TeamTab.swift": (4, "request durations for analytics"),
     "CallPageEdit.swift": (5, "edit stamps and the date picker of a user edit"),
     "ConsoleTab.swift": (3, "handoff debounce"),
@@ -81,7 +82,8 @@ def test_shot_screens_read_the_frozen_clock():
 
 # `x.timeIntervalSinceNow` reads the real clock too ("in 37 min", starts_in_min, minutes left, the reminder window).
 # Only a dispatch delay is left, it never reaches a picture.
-SINCE_NOW_ALLOWED = {"EvidenceService.swift": (1, "the delay of the next evidence pass, not drawn")}
+SINCE_NOW_ALLOWED = {"EvidenceService.swift": (1, "the delay of the next evidence pass, not drawn"),
+                     "CallEngine.swift": (1, "the delay of the night quality judge (PB-257), not drawn")}
 
 
 def test_no_real_clock_offsets_in_the_app():

@@ -357,3 +357,123 @@ items:
     title_uk: "Локальна копія Notion усередині Pacenote"
     body_en: "Pacenote keeps it up to date by itself every 2 hours. Settings > Integrations > Notion."
     body_uk: "Pacenote сам оновлює її кожні 2 години. Налаштування > Інтеграції > Notion."
+  - id: call_analysis
+    version: 0.29.0
+    title_en: "Call analysis against a standard"
+    title_uk: "Аналіз дзвінка за стандартом"
+    body_en: "The Analysis tab of a call shows each criterion of your kind of work with quotes and a phrase you could say. The analysis runs on your own AI, and a line under it says who else sees it. Settings > AI > After the call."
+    body_uk: "Вкладка Аналіз дзвінка показує кожен критерій вашого типу роботи з цитатами і фразою, яку можна сказати. Аналіз працює на вашому власному AI, а рядок під ним каже, хто ще його бачить. Налаштування > AI > Після дзвінка."
+  - id: call_analysis_lead
+    version: 0.29.0
+    title_en: "Call analysis for team leads"
+    title_uk: "Аналіз дзвінків для керівників команд"
+    body_en: "In a team organization the owner, an admin or C-level can let team leads see the scores of shared call analyses in the Team tab, with each person's average and no ranks. Off until they turn it on. Settings > Team."
+    body_uk: "У командній організації власник, адмін чи C-level може дозволити керівникам команд бачити оцінки спільних аналізів дзвінків у вкладці Команда, із середньою оцінкою кожної людини і без рейтингу. Вимкнено, доки його не ввімкнуть. Налаштування > Команда."
+  - id: faster_tips
+    version: 0.29.0
+    title_en: "Tips and notes come sooner"
+    title_uk: "Підказки і нотатки приходять швидше"
+    body_en: "The first tip of a call, answers to questions and the notes after the call are ready sooner, and a second Prepare of an unchanged call reuses the sheet at no cost."
+    body_uk: "Перша підказка дзвінка, відповіді на питання і нотатки після дзвінка готові швидше, а повторний Prepare незміненого дзвінка бере вже готовий лист без витрат."
+  - id: help_now_holding
+    version: 0.29.0
+    title_en: "HELP NOW gives you something to say at once"
+    title_uk: "HELP NOW одразу дає, що сказати"
+    body_en: "A short holding line that fits the question shows right away in the call language, and the full answer replaces it when it arrives."
+    body_uk: "Коротка фраза, що пасує до питання, з'являється одразу мовою дзвінка, а повна відповідь замінює її, щойно надходить."
+  - id: ask_threads
+    version: 0.30.0
+    title_en: "Questions tab: answers that do not get buried"
+    title_uk: "Вкладка Питання: відповіді, які не губляться"
+    body_en: "A question you type during a call becomes a thread in the new Questions tab. A quick answer shows first, marked preliminary, and the search result replaces it with sources you can open. Ask follow-ups in the thread; it goes into the call notes."
+    body_uk: "Питання, яке ви пишете під час дзвінка, стає тредом у новій вкладці Питання. Спершу з'являється швидка відповідь із позначкою «попередньо», а результат пошуку замінює її, з джерелами, які можна відкрити. Уточнюйте в треді; він потрапляє в нотатки дзвінка."
+  - id: ask_about_pacenote
+    version: 0.30.0
+    title_en: "Ask about Pacenote"
+    title_uk: "Запитати про Pacenote"
+    body_en: "Type how something works and get a short answer from Pacenote's help, with a button to open the setting and a link to the docs. Settings > Help and About."
+    body_uk: "Напишіть, як щось працює, і отримайте коротку відповідь із довідки Pacenote, з кнопкою відкрити налаштування і посиланням на документацію. Налаштування > Довідка і Про застосунок."
+  - id: questions_chips
+    version: 0.30.1
+    title_en: "Questions: one chip per question"
+    title_uk: "Питання: чіп на кожне питання"
+    body_en: "The Questions tab has its own field. Each question is a numbered chip, and + starts a new one. In a narrow window the side tabs scroll sideways with the mouse wheel."
+    body_uk: "У вкладці Питання є своє поле. Кожне питання - чіп з номером, а + починає нове. У вузькому вікні бічні вкладки прокручуються вбік коліщатком миші."
+  - id: volya_shadows
+    version: 0.30.2
+    title_en: "Volya: even button shadows"
+    title_uk: "Volya: однакові тіні кнопок"
+    body_en: "In the light Volya theme buttons, chips and tabs now have one soft shadow underneath, with no gray ring around them, in Home and in the tips window."
+    body_uk: "У світлій темі Volya кнопки, чіпи і вкладки тепер мають одну м'яку тінь знизу, без сірої обводки, і в Home, і у вікні підказок."
+  - id: delete_call_everywhere
+    version: 0.31.0
+    title_en: "Delete a call everywhere"
+    title_uk: "Видалити дзвінок звідусіль"
+    body_en: "Delete call… in a call's menu removes the call from Pacenote, this Mac and the server, and from Notion and HubSpot when you tick them. A delete cut short can be retried."
+    body_uk: "Видалити дзвінок… у меню дзвінка прибирає його з Pacenote, цього Мака і сервера, а також з Notion і HubSpot, якщо їх позначити. Перерване видалення можна повторити."
+  - id: fixes_0310
+    version: 0.31.0
+    title_en: "Search and setup fixes"
+    title_uk: "Виправлення пошуку і встановлення"
+    body_en: "Search calls finds a finished call by words from its summary. Components no longer reinstall after a restart, and removing a project whose folder is gone no longer crashes."
+    body_uk: "Пошук дзвінків знаходить завершений дзвінок за словами з підсумку. Компоненти більше не встановлюються знову після перезапуску, а видалення проєкту без папки не призводить до збою."
+  - id: end_call_strip
+    version: 0.31.1
+    title_en: "End call works from the confirm strip"
+    title_uk: "Завершення дзвінка зі смужки підтвердження"
+    body_en: "End call in the tips window's confirm strip now ends the call at once. A call no longer starts without tips when the tips engine is missing: Fix opens Settings > Components."
+    body_uk: "Кнопка End call у смужці підтвердження вікна підказок тепер одразу завершує дзвінок. Дзвінок більше не стартує без підказок, коли немає рушія підказок: Fix відкриває Налаштування > Компоненти."
+  - id: recording_14_4
+    version: 0.32.0
+    title_en: "Recording works on macOS 14.4 to 15"
+    title_uk: "Запис працює на macOS 14.4-15"
+    body_en: "On a Mac with macOS 14.4 to 15, Get ready no longer says the audio helper is blocked by macOS. Every part of Pacenote now supports macOS 14.4 and newer."
+    body_uk: "На Маку з macOS 14.4-15 Get ready більше не каже, що аудіопомічник заблоковано macOS. Усі частини Pacenote тепер підтримують macOS 14.4 і новіші."
+  - id: default_projects_folder
+    version: 0.32.0
+    title_en: "Your projects folder is made for you"
+    title_uk: "Папка проєктів створюється сама"
+    body_en: "If your Mac has no work folder, Pacenote makes Pacenote Projects in your home folder. Prepare brief offers to create a project when you have none."
+    body_uk: "Якщо на Маку немає робочої папки, Pacenote створює Pacenote Projects у домашній папці. «Підготувати бриф» пропонує створити проєкт, якщо його ще немає."
+  - id: blocked_helper_cause
+    version: 0.32.0
+    title_en: "A check of this Mac, and a clear cause"
+    title_uk: "Перевірка цього Мака і зрозуміла причина"
+    body_en: "Setup first checks macOS, the chip and the audio helper. If the helper is blocked, Pacenote says why and what to do. Help > Copy diagnostics puts a short text for support on the clipboard, with no keys or transcripts."
+    body_uk: "Перше налаштування спершу перевіряє macOS, чип і аудіопомічник. Якщо помічника заблоковано, Pacenote каже чому і що робити. Довідка > Скопіювати діагностику кладе в буфер короткий текст для підтримки, без ключів і транскриптів."
+  - id: move_to_applications
+    version: 0.32.0
+    title_en: "Move to Applications, and no lost place"
+    title_uk: "Перенесення в Програми і без втраченого місця"
+    body_en: "If you open Pacenote from the disk image or Downloads, it offers to copy itself to Applications so it can update itself. Setup also warns that macOS may reopen Pacenote after you allow Screen Recording, and returns you to the same step."
+    body_uk: "Якщо ви відкрили Pacenote з образу диска або із Завантажень, він пропонує скопіювати себе в Програми, щоб міг оновлюватися. Налаштування також попереджає, що macOS може перезапустити Pacenote після дозволу на запис екрана, і повертає вас на той самий крок."
+  - id: setup_plain_words
+    version: 0.32.0
+    title_en: "Setup in plain words"
+    title_uk: "Налаштування простими словами"
+    body_en: "The install step names what it installs, with the total size (about 2.5 GB) and the usual time. Each permission shows Allowed or Not allowed yet and opens the right pane in System Settings."
+    body_uk: "Крок встановлення називає, що саме встановлюється, із загальним розміром (близько 2,5 ГБ) і звичним часом. Кожен дозвіл показує «Дозволено» або «Ще не дозволено» і відкриває потрібну панель у Системних налаштуваннях."
+  - id: home_empty_reason
+    version: 0.32.0
+    title_en: "Home says why it is empty"
+    title_uk: "Home каже, чому порожній"
+    body_en: "If Home shows no meetings after you connect the Mac calendar, it names the cause and opens the right place. The Claude API key field is now always visible in setup."
+    body_uk: "Якщо Home не показує зустрічей після підключення календаря Мака, він називає причину і відкриває потрібне місце. Поле ключа Claude API у налаштуванні тепер завжди видно."
+  - id: google_calendar
+    version: 0.32.0
+    title_en: "Google Calendar, read only"
+    title_uk: "Google Calendar, лише читання"
+    body_en: "If you sign in with Google, setup's Connect your tools offers Google Calendar first. Pacenote only reads your calendars and events and cannot change them, and Home lists those meetings without macOS calendar access."
+    body_uk: "Якщо ви входите через Google, крок «Підключіть свої інструменти» першим пропонує Google Calendar. Pacenote лише читає ваші календарі й події і не може їх змінювати, а Home показує ці зустрічі без доступу до календаря macOS."
+  - id: notion_pages_as_tables
+    version: 0.32.0
+    title_en: "Any Notion page can hold your notes"
+    title_uk: "Будь-яка сторінка Notion підійде для нотаток"
+    body_en: "Pick a plain or empty Notion page for meetings, tasks, risks or decisions and Pacenote makes the table in it. New pages show up without reconnecting; Choose pages in Notion adds the ones you have not shared yet."
+    body_uk: "Оберіть звичайну чи порожню сторінку Notion для зустрічей, задач, ризиків або рішень, і Pacenote створить у ній таблицю. Нові сторінки з'являються без перепідключення; Choose pages in Notion додає ті, якими ви ще не поділилися."
+  - id: ask_pacenote_any_language
+    version: 0.32.0
+    title_en: "Ask about Pacenote in any language"
+    title_uk: "Питайте про Pacenote будь-якою мовою"
+    body_en: "Help > Ask about Pacenote answers in the language you wrote in: steps for a task, options for a choice, likely causes for a problem. If the guide covers only part, it says what is missing."
+    body_uk: "Довідка > Запитати про Pacenote відповідає мовою, якою ви написали: кроками для задачі, варіантами для вибору, ймовірними причинами для проблеми. Якщо посібник покриває лише частину, відповідь каже, чого бракує."

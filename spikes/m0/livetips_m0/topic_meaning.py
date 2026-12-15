@@ -61,6 +61,21 @@ class MeaningCheck:
         self.embedder = embedder or loopback_embedder(int(c["port"]), self.timeout_s)
         self.clock = clock
 
+    def similarities(self, key: str, texts: List[str]) -> Optional[List[float]]:
+        """PB-248: the cosine of key with each text (the same-point update of a card), within timeout_s; None when
+        the model is off, slow or broken (the caller then decides by words)."""
+        if not texts:
+            return None
+        fut = _POOL.submit(self.embedder, [key] + list(texts))
+        try:
+            vecs = fut.result(timeout=self.timeout_s)
+        except Exception:
+            fut.cancel()
+            return None
+        if not vecs or len(vecs) != len(texts) + 1:
+            return None
+        return [_cos(vecs[0], v) for v in vecs[1:]]
+
     def same_subject(self, key: str, lines: List[str]) -> dict:
         """Waits at most timeout_s in all (fix r1: urlopen's timeout is per socket read and the --model-dir model had
         none): the model runs on a worker thread and a late answer is left behind, the tip kept."""

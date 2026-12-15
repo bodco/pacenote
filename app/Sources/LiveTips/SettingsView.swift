@@ -114,7 +114,9 @@ final class SettingsModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, let from = self.moveFrom else { return }
                 let to = self.config.effectiveAppRoot(appSupport: AppPaths.support.path)
-                guard FileManager.default.fileExists(atPath: (to as NSString).deletingLastPathComponent) else { return }
+                // PB-187: with a work folder it is the work folder that must exist ("Tools" in it is made by the move)
+                guard AppFolderRecovery.moveReady(to: to, workRoot: self.config.workRoot, appRoot: self.config.appRoot,
+                                                  exists: { FileManager.default.fileExists(atPath: $0) }) else { return }
                 self.moveFrom = nil
                 AppFolderMover.relocate(from: from, to: to)
             }
@@ -327,6 +329,13 @@ final class SettingsModel: ObservableObject {
 
     func removeProject(_ slug: String) { registry.projects.removeAll { $0.slug == slug } }
 
+    /// PB-196: a binding to one field of a project, found by slug. When the project is removed while a view still
+    /// holds the binding, it reads the fallback and writes nothing (an index binding trapped here).
+    func projectBinding<T>(_ slug: String, _ key: WritableKeyPath<Project, T>, _ fallback: T) -> Binding<T> {
+        Binding(get: { self.registry.project(slug: slug)?[keyPath: key] ?? fallback },
+                set: { v in _ = self.registry.update(slug: slug) { $0[keyPath: key] = v } })
+    }
+
     /// PB-97: the status of KeyTester's "HTTP 401" message; 0 for anything else (offline, a timeout).
     static func httpStatus(_ msg: String) -> Int { msg.hasPrefix("HTTP ") ? Int(msg.dropFirst(5)) ?? 0 : 0 }
 
@@ -537,10 +546,7 @@ final class SettingsModel: ObservableObject {
     }
 
     func excludeProject(_ slug: String) {
-        if let p = registry.projects.first(where: { $0.slug == slug }), !p.root.isEmpty, !registry.excluded.contains(p.root) {
-            registry.excluded.append(p.root)
-        }
-        removeProject(slug)
+        registry.exclude(slug: slug)     // PB-196: same path whether or not the folder still exists
         rescanWorkspaces()
     }
 
@@ -900,12 +906,15 @@ struct SettingsView: View {
     @State private var aiChecking = false     // 0.8.2: Check now on the ways that are out
     @State private var aiTick = 0
     @ObservedObject var dest = NotionDestinationModel.shared
+    @ObservedObject private var acct = PacenoteAccount.shared       // PB-15 A19: the Team page follows the roles in /v1/me
 
     struct Pane: Identifiable { let id: String; let title: String; let symbol: String; let subtitle: String }
     static var panes: [Pane] { [   // titles follow the interface language
         Pane(id: "account", title: "Account", symbol: "person.crop.circle", subtitle: "Sign in to Pacenote: optional, your devices."),   // B7
+        Pane(id: "team", title: "Team", symbol: "person.3", subtitle: "Call analysis standards and what team leads see."),   // PB-15 A19 (spec 10.3)
         Pane(id: "general", title: "General", symbol: "gearshape", subtitle: "Your name on calls, folders, Notion and how the app behaves."),
         Pane(id: "projects", title: "Projects", symbol: "folder", subtitle: "Your workspaces and projects. Ticked ones show up in Start call."),
+        Pane(id: "storage", title: "Storage", symbol: "externaldrive", subtitle: "Where your projects are kept."),   // PB-122 app-T5a (flag sx3 only)
         Pane(id: "integrations", title: "Integrations", symbol: "point.3.connected.trianglepath.dotted", subtitle: "Notion, calendars and your CRM."),
         Pane(id: "ai", title: "AI", symbol: "cpu", subtitle: "Models, spending limits, the local AI layer and the preparation."),
         Pane(id: "recording", title: "Call recording", symbol: "record.circle", subtitle: "Record the sound or the screen of your calls."),   // 0.9.5
@@ -916,12 +925,12 @@ struct SettingsView: View {
         Pane(id: "usage", title: "Usage", symbol: "chart.bar", subtitle: "Calls this week and the full statistics."),       // 0.9.0: from Home
         Pane(id: "help", title: "Help", symbol: "questionmark.circle", subtitle: "What Pacenote can do and what is new."),  // 0.9.0: from Home
         Pane(id: "about", title: "About", symbol: "info.circle", subtitle: "Version, updates and where your data lives."),
-    ].map { Pane(id: $0.id, title: L("settings.tab." + $0.id), symbol: $0.symbol, subtitle: L("settings.pane." + $0.id)) } }
+    ].map { Pane(id: $0.id, title: $0.id == StorageSettingsNav.paneID ? L("storage.pane.title") : L("settings.tab." + $0.id), symbol: $0.symbol, subtitle: L("settings.pane." + $0.id)) } }
 
     /// 0.14.0 (D2): the sidebar groups. A pane missing here would not show, so CoreChecks-free: keep every pane id listed.
     static let groups: [(key: String, ids: [String])] = [
-        ("settings.group.you", ["account", "general"]),
-        ("settings.group.calls", ["projects", "sheet", "recording", "transcription"]),
+        ("settings.group.you", ["account", "team", "general"]),
+        ("settings.group.calls", ["projects", "storage", "sheet", "recording", "transcription"]),
         ("settings.group.connect", ["integrations", "ai"]),
         ("settings.group.more", ["modules", "components", "usage", "help", "about"]),
     ]
@@ -940,7 +949,10 @@ struct SettingsView: View {
                 ForEach(Self.groups, id: \.key) { g in
                     Text(L(g.key)).pnLabel().foregroundStyle(PN.C.text3)
                         .padding(.horizontal, 8).padding(.top, g.key == Self.groups[0].key ? 2 : 12).padding(.bottom, 2)
-                    ForEach(Self.panes.filter { g.ids.contains($0.id) }) { p in
+                    // PB-15 A19: Team only for a team lead, admin, owner or C-level (the search still reaches it)
+                    // PB-122 app-T5a: Storage only with the flag sx3 on
+                    ForEach(Self.panes.filter { g.ids.contains($0.id) && ($0.id != "team" || CallAnalysisTeamSettings.showsPage(acct.me))
+                        && ($0.id != StorageSettingsNav.paneID || StorageSettingsNav.visible(flagOn: SX3Flag.on(model.config))) }) { p in
                         Button { model.tab = p.id; model.integration = nil; model.projectDetail = nil } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: p.symbol).font(PN.sys(13)).frame(width: 18)
@@ -1003,7 +1015,10 @@ struct SettingsView: View {
         case "projects":
             if let slug = model.projectDetail { ProjectSettingsPage(model: model, slug: slug) } else { projects }
         case "ai": ai
+        case "storage":      // PB-122 app-T5a: with the flag off this is not a pane
+            if StorageSettingsNav.visible(flagOn: SX3Flag.on(model.config)) { StorageSettingsPane(model: model) } else { general }
         case "account": AccountSettingsPane()      // B7 (server ADR 5.1)
+        case "team": TeamSettingsPane()            // PB-15 A19 (spec 10.3)
         case "recording": RecordingSettingsPane(model: model)
         case "transcription": TranscriptionSettingsPane(model: model)      // 0.10.0 (owner 12.11): the dictionary
         case "integrations": IntegrationsPane(model: model) { notion }
@@ -1022,6 +1037,7 @@ struct SettingsView: View {
         }.formStyle(.grouped).toggleStyle(.pnSwitch)
         case "usage": ScrollView { VStack(alignment: .leading, spacing: 16) { WeekSummaryView(); WeekStats(); AIUsageView() }.padding(20) }   // 0.9.3: AI through API keys
         case "help": ScrollView { VStack(alignment: .leading, spacing: 12) {
+            AskAboutSection(model: model)      // PB-178
             Button(L("settings.how.title")) { model.tab = "how" }.buttonStyle(.pnSecondary)
             FeaturesView()
             WhatsNewHistory()      // 0.16.0 (D3): every change, newest first
@@ -1123,9 +1139,14 @@ struct SettingsView: View {
                     GeminiModelPicker(selection: $model.config.ai.geminiAfter, job: "after")
                 } else if run("after") == AIRoute.local {
                     LocalModelRow()
-                } else if !run("after").isEmpty {      // nothing connected for the job: no models to pick
-                    ModelPicker(title: L("set.model"), selection: $model.config.models.analysis, choices: model.modelChoices, provider: .claude).help(L("set.summaryAndAnalysisNot"))
+                } else if !run("after").isEmpty {      // PB-126 (owner, 04.12): no model picker, the notes always run on Sonnet (CallEngine)
+                    Text(L("set.summaryAndAnalysisNot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 }
+                // PB-15 A9 (5.4, Decision 6 (a)): the person's own call analysis after each call; unset follows the default
+                Toggle(L("analysis.auto"), isOn: Binding(
+                    get: { CallAnalysisJob.autoOn(setting: model.config.analysisAuto, me: PacenoteAccount.shared.analysisMe) },
+                    set: { model.config.analysisAuto = $0 }))
+                    .help(L("analysis.auto.help"))
             } header: { Text(L("ai.job.after")).settingsAnchor("ai.after") } footer: {
                 Text(L("ai.after.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
@@ -1217,6 +1238,15 @@ struct SettingsView: View {
                     }
                 }
             } header: { Text(L("ai.salesWeb.header")).settingsAnchor("ai.salesWeb") }
+            // ask threads B3 (07.12): the search of a typed question may look on the web, on by default
+            Section {
+                Toggle(isOn: $model.config.threadWeb) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("ai.threadWeb"))
+                        Text(L("ai.threadWeb.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } header: { Text(L("ai.threadWeb.header")).settingsAnchor("ai.threadWeb") }
             CallAgentSection(model: model)
             PrepAgentSection(model: model)   // 0.9.6 Б3: the research preparation (beta)
             }
@@ -1377,11 +1407,10 @@ struct SettingsView: View {
     }
 
     @ViewBuilder func projectRow(_ slug: String) -> some View {
-        if let i = model.registry.projects.firstIndex(where: { $0.slug == slug }) {
-            let p = model.registry.projects[i]
+        if let p = model.registry.project(slug: slug) {      // PB-196: by slug; the context menu removes this row
             HStack(alignment: .center, spacing: 10) {
-                Toggle("", isOn: Binding(get: { model.registry.projects[i].status != "archived" },
-                                         set: { model.registry.projects[i].status = $0 ? "active" : "archived" }))
+                Toggle("", isOn: Binding(get: { model.registry.project(slug: slug)?.status != "archived" },
+                                         set: { v in _ = model.registry.update(slug: slug) { $0.status = v ? "active" : "archived" } }))
                     .toggleStyle(.pnCheckbox).labelsHidden()
                     .help(L("set.activeOfferedInStart"))
                 Button { model.projectDetail = p.slug } label: {
@@ -1489,7 +1518,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped).toggleStyle(.pnSwitch)
-        .onAppear { if connected && model.config.notionMeetingsDB.isEmpty && !dest.searched && !dest.busy { dest.find() } }
+        .onAppear { if connected { dest.reloadIfStale() } }      // PB-219: reload what the integration sees every time the pane opens
         .onChange(of: model.notionConnected) { _, on in
             // the database is picked right when Notion gets connected
             // (R5, item 3) "Write a meeting page" turns on when the database is picked (NotionDestination.choose), not on the token
@@ -1833,6 +1862,7 @@ struct AboutView: View {
     // Pacenote 0.8 (F0): the brand block, the version with build and macOS, updates, the former name.
     var body: some View {
         Form {
+            Section { AskAboutSection(model: model) }      // PB-178
             Section {
                 HStack(alignment: .center, spacing: 18) {
                     Image(nsImage: Brand.appIcon).resizable().interpolation(.high).frame(width: 88, height: 88).accessibilityHidden(true)
@@ -1863,6 +1893,14 @@ struct AboutView: View {
                 }
             }
             if UpdateService.shared.isOn { UpdatesSection() }     // 0.16.0 (D3): Sparkle 2
+            // PB-243: support text one click from About
+            Section {
+                HStack(alignment: .top) {
+                    Text(L("diag.aboutNote")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    CopyDiagnosticsButton()
+                }
+            } header: { Text(L("diag.aboutHeader")) }
             // 2026-10-27 (owner): privacy policy and terms of use, published on the website.
             Section {
                 Text(L("settings.about.dataBody"))
@@ -1924,7 +1962,8 @@ final class SettingsWindow {
         switch tab {
         case "how": return L("settings.how.title")
         case "about": return L("settings.about.windowTitle")
-        case "account", "general", "projects", "ai", "recording", "transcription", "integrations", "usage", "help", "modules", "sheet", "components": return L("settings.tab." + tab)
+        case "storage": return L("storage.pane.title")      // PB-122 app-T5a
+        case "account", "team", "general", "projects", "ai", "recording", "transcription", "integrations", "usage", "help", "modules", "sheet", "components": return L("settings.tab." + tab)
         default: return L("settings.windowTitle")
         }
     }
@@ -1972,16 +2011,19 @@ enum HowItWorksWindow {
 struct NotionSeesLine: View {
     @ObservedObject var m = NotionDestinationModel.shared
     var body: some View {
-        HStack {
-            if m.searched {
-                Text(L("set.notionSees", ["db": "\(m.items.filter { $0.kind == "data_source" }.count)", "pages": "\(m.items.filter { $0.kind == "page" }.count)"]))
-                    .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if m.searched {
+                    Text(L("set.notionSees", ["db": "\(m.items.filter { $0.kind == "data_source" }.count)", "pages": "\(m.items.filter { $0.kind == "page" }.count)"]))
+                        .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                }
+                Spacer()
+                if m.busy { PNSpinner(size: 16) }
+                Button(L("set.check")) { m.find() }.disabled(m.busy)
             }
-            Spacer()
-            if m.busy { PNSpinner(size: 16) }
-            Button(L("set.check")) { m.find() }.disabled(m.busy)
+            NotionNotSharedNote()       // PB-219: the default view says it too, not only the picker under Advanced
         }
-        .onAppear { if !m.searched && !m.busy { m.find() } }
+        .onAppear { m.reloadIfStale() }      // PB-219
     }
 }
 

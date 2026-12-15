@@ -19,10 +19,13 @@ import collections
 import os
 import re
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import call_language, call_layout, prompt_additions as PA
+from . import call_language, call_layout, prompt_additions as PA, thread_files
+from . import rehearsal_memory as RM
 from .transcript import hms_to_s, muted_spans
 from typing import Dict, List, Optional
 
@@ -46,7 +49,25 @@ def notes_lang(md: Path, text: str, lang: str = "auto", meta: dict = None) -> st
     c = call_language.normalize(lang)
     if c:
         return c
-    return call_language.output_language(md.parent / md.name.replace(".named.md", ".md"), text, meta)
+    tr = md.parent / md.name.replace(".named.md", ".md")
+    out = call_language.output_language(tr, text, meta)
+    return internal_language(md, tr, out)
+
+
+def internal_language(md: Path, tr: Path, resolved: str) -> str:
+    """PB-256 (owner rule): the notes of an internal call (notes_check.is_internal) are in INTERNAL_LANGUAGE unless the
+    PM chose a language for this call. When that differs from the PB-32 language, it is kept as the call's choice
+    (set_by "internal"), so the rest of the call follows and no artifact shows as out of date; the toggle changes it."""
+    from . import notes_check as NC
+    try:
+        if call_language.read_sidecar(tr)["output_language"] or not NC.is_internal(NC.sheet_of(md)):
+            return resolved
+        if resolved != NC.INTERNAL_LANGUAGE:
+            call_language.write_sidecar(tr, output_language=NC.INTERNAL_LANGUAGE, set_by="internal")
+        return NC.INTERNAL_LANGUAGE
+    except Exception as e:  # noqa: BLE001  the notes are written whatever happens
+        print("internal language: " + str(e)[:200], file=sys.stderr)
+        return resolved
 
 
 def _written_in(md: Path, artifact: str, lang: str) -> None:
@@ -85,9 +106,8 @@ with what it refers to."""
 
 MERGE_SYS = """You merge the notes of the parts of one work call into the call's full notes. Keep every detail of every
 part (numbers, dates, names, quotes, questions and their answers): merging means grouping by topic and removing
-exact repeats, never shortening. Write in {LANG}. No long dashes. Start with:
-# Call notes: {TITLE}
-Date and time, length, participants (with sides when known).
+exact repeats, never shortening. Write in {LANG}. No long dashes. Start with ## Summary: the title, date, time, length
+and participants above it are written by the app (PB-256), never by you.
 ## Summary
 5-8 lines: what the call was about and what came out of it.
 Then these sections: ## Topics, ## Questions, ## Decisions, ## Action items, ## Promises, ## Concerns and mood,
@@ -97,6 +117,63 @@ FIX_SYS = """These details of the call are missing from its notes. Add each one 
 right topic, question, action item or the Facts and numbers list), with what it refers to, using the transcript
 lines given. Change nothing else. Answer with the full notes. Write in {LANG}. No long dashes."""
 
+# PB-174: the coverage fix asks for the additions only (the full notes again took the longest of all requests, about
+# as long as writing them); the code puts each line under its heading, so nothing already in the notes can change or go.
+FIX_ADD_SYS = """These details of the call are missing from its notes. For each one write one line to add, with what
+it refers to, using the transcript lines given, and the heading of the notes it belongs under (the right topic,
+question, action item or the Facts and numbers list). Answer only with the additions, nothing else, in this form:
+@@ <the heading line copied exactly from the notes>
+- <line to add>
+Write in {LANG}. No long dashes."""
+
+_ADD_AT = re.compile(r"^@@\s*(.+?)\s*$")
+
+
+def _head_key(line: str) -> str:
+    return norm(line.strip().lstrip("#").strip().rstrip(":"))
+
+
+def add_lines(notes: str, answer: str) -> Optional[str]:
+    """PB-174: the notes with the fix answer's lines added under their headings (an unknown heading: under Facts and
+    numbers, or a new one at the end); None when the answer is not in that form (no "@@" heading, for example the full
+    notes again) or has no line to add, so the caller falls back to the full rewrite. Never removes or changes a line."""
+    adds: List[tuple] = []
+    head = None
+    for raw in answer.splitlines():
+        m = _ADD_AT.match(raw.strip())
+        if m:
+            head = m.group(1)
+        elif head is not None and raw.strip() and not raw.strip().startswith(("```", "#")):
+            line = raw.strip()
+            adds.append((head, line if line.startswith(("-", "*")) else "- " + line))
+    if not adds:
+        return None
+    lines = notes.rstrip("\n").split("\n")
+    heads = [(i, len(l) - len(l.lstrip("#")), _head_key(l)) for i, l in enumerate(lines) if l.startswith("#")]
+    facts = next((i for i, _, k in heads if k == "facts and numbers"), None)
+    by_at: Dict[int, List[str]] = {}
+    tail: List[str] = []
+    for h, line in adds:
+        at = next((i for i, _, k in heads if h and k == _head_key(h)), facts)
+        if at is None:
+            tail.append(line)
+        else:
+            by_at.setdefault(at, []).append(line)
+    for at in sorted(by_at, reverse=True):          # from the bottom, so the earlier indexes stay right
+        level = len(lines[at]) - len(lines[at].lstrip("#"))
+        end = next((i for i, lv, _ in heads if i > at and lv <= level), len(lines))
+        while end > at + 1 and not lines[end - 1].strip():
+            end -= 1
+        lines[end:end] = by_at[at]
+        heads = [(i + (len(by_at[at]) if i >= end else 0), lv, k) for i, lv, k in heads]
+    if tail:
+        lines += ["", "## Facts and numbers"] + tail
+    return "\n".join(lines) + "\n"
+
+
+def _found(c: dict) -> int:
+    return sum(c[k][0] for k in ("numbers", "keys", "addresses", "questions"))
+
 
 MEETING_SYS = """You write the meeting notes of one work call that people will read (Pacenote 0.9.5.2, owner:
 "readable meeting notes, grouped by best practice, no important detail lost, not overloaded"). You get the call's full
@@ -104,7 +181,7 @@ notes (they keep every detail) and its transcript with times. Write in {LANG}. N
 Rules:
 - Short, plain sentences. Group by topic, not by the order of speaking. Merge repeats.
 - Keep what a reader needs: who, numbers, dates, decisions, owners. Leave out small talk and filler.
-- Not overloaded: at most 8 action items (merge the small ones of one owner into one line), at most 5 open questions,
+- Not overloaded: every action item said (PB-256: they are the call's only task list, one task a line), at most 5 open questions,
   at most 5 risks, 2-4 points per topic, one line each. A detail that does not change what a reader does or knows stays in the full notes.
 - Never write "heard", "unclear", "(heard ...)" or "inaudible" inside the notes. Speech recognition garbles names: write
   the real name (use the names below and the full notes); what stays doubtful goes once into ### Unclear at the end.
@@ -126,7 +203,26 @@ without a number on where things stand overall (for example: no blockers, moving
 - [HH:MM:SS] **Who decided**: the decision (the person who made or confirmed it, several names joined with ", "; when
   nobody is clear, write the decision alone, without a name)
 ### Action items
-- [HH:MM:SS] **Owner**: what (due: when, only if said)
+- [HH:MM:SS] **Owner**: what (due: YYYY-MM-DD, only if a day was said)
+  One line per commitment: a task someone will do after the call; the same task said twice is one line. A status or a
+  fact ("the fix is live", "the payments work now") is no action item. Owner: the named person who will do it, else
+  "us" or "them" (in {LANG}); never "Speaker 2", never a company or anyone who was not on the call. A day said in
+  words ("tomorrow", "Friday", "next week") is written as its date, read with the calendar below.
+### Evidence
+- {"list": "decision", "n": 1, "t": "HH:MM:SS", "quote": ""}
+- {"list": "action", "n": 1, "t": "HH:MM:SS", "quote": "", "side": "", "person": true, "status": false}
+- {"list": "promise", "n": 1, "t": "HH:MM:SS", "quote": "", "side": "", "person": true, "status": false}
+  Right after ### Action items, never left out when there are decisions, action items or promises (the app does not
+  read it as notes; without it no decision, action item or promise is kept). One line per item of ### Decisions (list
+  "decision"), of ### Action items (list "action") and of the numbered # PROMISES of the input (list "promise", n its
+  number there; PB-259), each in its order (n starts again at 1 in each list), each one JSON object on one
+  line; an item without its line is not kept. quote: the exact words of the transcript the item rests on, copied in
+  the transcript's own language, never translated or retold (one line, max 200 characters); t: the time of that
+  transcript line; side (action items only): "us" when the PM's side does it, "them" when the other side does;
+  person: false when the owner you wrote is a company, a team or a product, not a person; status: true when the item
+  is a state or a fact, not a task. The app checks every quote against the transcript: an item that no words of the
+  transcript back is no decision or action item, leave it out. Inside text values use « » for quotes, never a
+  straight double quote.
 ### Open questions
 - [HH:MM:SS] a question or blocker left open (a question to the PM asked while the PM's microphone was muted in
   Pacenote, between a "--- microphone muted HH:MM:SS ---" line and the next "--- microphone on" or "--- microphone muted
@@ -149,6 +245,7 @@ Outcome: one line.
   in what situation it was decided; replaces: the number of the ACTIVE DECISION below that this decision really
   replaces (contradicts or reverses it; not a related topic or a refinement), else 0. Leave the heading out when
   there are no decisions. Inside text values use « » for quotes, never a straight double quote.
+{INTERNAL}{CAL}
 Example of one topic:
 #### Pilot readiness [10:06:12]
 Outcome: the pilot starts November 10 if the test accounts come by Friday.
@@ -276,9 +373,11 @@ def parse_meeting(notes: str) -> dict:
     """The section as data: tldr, decisions, actions, open, risks (schema 3), topics [{title, t, outcome, points}],
     unclear, changed (PB-55 G5: ### What changed). The same reading as the app's MeetingNotes.parse (LiveTipsCore)."""
     out = {"tldr": "", "recap": [], "recap_note": "", "decisions": [], "actions": [], "open": [], "risks": [], "topics": [], "unclear": [],
-           "changed": []}
-    keys = {"tl;dr": "tldr", "recap": "recap", "decisions": "decisions", "action items": "actions", "open questions": "open",
-            "risks": "risks", "ризики": "risks", "topics": "topics", "unclear": "unclear", "what changed": "changed"}
+           "changed": [], "threads": [], "client_recap": []}
+    keys = {"tl;dr": "tldr", "recap": "recap", "client recap": "client_recap",     # PB-256: internal calls, in English
+            "decisions": "decisions", "action items": "actions", "open questions": "open",
+            "risks": "risks", "ризики": "risks", "topics": "topics", "unclear": "unclear", "what changed": "changed",
+            "questions during the call": "threads", "питання під час дзвінка": "threads"}
     cur = None
     for raw in meeting_text(notes).split("\n")[1:]:
         l = raw.strip()
@@ -310,24 +409,91 @@ def parse_meeting(notes: str) -> dict:
                 tp["outcome"] = body[m.end():].strip()
             else:
                 tp["points"].append(_item(body))
-        elif cur in ("decisions", "actions", "open", "risks", "unclear", "changed"):
+        elif cur in ("decisions", "actions", "open", "risks", "unclear", "changed", "threads"):
             out[cur].append(_item(body))
+        elif cur == "client_recap":
+            out[cur].append(body)
     return out
 
 
+CLIENT_RECAP_SYS = """### Client recap
+  Internal call only: when the team agreed what to tell the client, 3-6 lines in English ready to send to the client
+  (no internal names, prices or opinions that were not agreed for the client). Leave the heading out otherwise.
+"""
+
+
 def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: str = "", store: dict = None,
-                 agreements: bool = False) -> str:
+                 agreements: bool = False, aliases: List[str] = (), box: dict = None) -> str:
     """One request: the readable ## Meeting notes from the full notes and the transcript with times. PB-153: with the
-    Agreement check on, the same request also gives ### Agreement terms (take_terms reads it)."""
+    Agreement check on, the same request also gives ### Agreement terms (take_terms reads it). PB-256: the same
+    request gives ### Evidence (a quote per decision and action item), and the code checks the lists against the
+    transcript (notes_check.verify); an internal call may add the English ### Client recap. PB-259: the full notes'
+    ## Promises, numbered by code, get evidence lines in the same request and the same check
+    (notes_check.check_promises); the checked lines go to box["promises"] for the caller (notes_check.put_promises),
+    the unconfirmed ones to ### Unclear."""
+    from . import notes_check as NC
     L = call_language.language_name(lang)
     active = active_decisions(md)
-    sys_ = MEETING_SYS.replace("{LANG}", L).replace("{NAMES}", names)
+    sheet = NC.sheet_of(md)
+    internal = NC.is_internal(sheet)
+    sys_ = (MEETING_SYS.replace("{LANG}", L).replace("{NAMES}", names).replace("{CAL}", calendar_of(md.name))
+            .replace("{INTERNAL}", CLIENT_RECAP_SYS if internal else ""))
     if agreements:
-        sys_ = sys_.replace(MEETING_TAIL, TERMS_SYS.replace("{CAL}", calendar_of(md.name)) + MEETING_TAIL)
-    sec = ask(PA.append(PA.append(sys_, "summary", store), "recap", store),   # PB-8
-              f"Call file: {md.name}.\n\n{register_input(active, area_options(md))}\n\n# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}", 5000)
+        sys_ = sys_.replace(MEETING_TAIL, TERMS_SYS.replace("{CAL}", "(the calendar is above)") + MEETING_TAIL)
+    sys_ = PA.append(PA.append(sys_, "summary", store), "recap", store)   # PB-8
+    promises = [p for p in NC.promise_items(notes) if not p["group"] and not p["nothing"]]
+    plist = ("# PROMISES (the full notes' ## Promises, numbered by the app)\n"
+             + "\n".join(f"{p['n']}. {p['raw']}" for p in promises) + "\n\n") if promises else ""
+    user = f"Call file: {md.name}.\n\n{register_input(active, area_options(md))}\n\n{plist}# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}"
+    sec = ask(sys_, user, 8000)   # PB-256: room for ### Evidence
+
+    def no_promise_lines(s: str) -> bool:
+        return bool(promises) and not any(k[0] == "promise" for k in NC.take_evidence(s or "")[1])
+    retried = 0
+    # fix round 5: items but no ### Evidence (skipped or cut): asked once more; the second answer is taken only when it
+    # has evidence lines, else verify keeps none of the first one's items (its TL;DR, Recap and Topics stay).
+    # PB-259: the same when the promises got no evidence line; the second answer then wins only with promise lines.
+    first_bare = NC.lacks_evidence(sec)
+    if first_bare or no_promise_lines(sec):
+        retried = 1
+        try:
+            again = ask(sys_, user + "\n\nThe previous answer had no ### Evidence"
+                        + (" lines for # PROMISES" if not first_bare else "") + ": give it right after ### Action items.", 8000)
+        except Exception as e:  # noqa: BLE001
+            print("meeting notes: the second ask failed: " + type(e).__name__, file=sys.stderr)
+            again = ""
+        if NC.take_evidence(again or "")[1] and (first_bare or not no_promise_lines(again)):
+            sec = again
     i = sec.find(MEETING_HEAD)
-    return with_muted(with_register(sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec, active), muted_items(transcript, lang))
+    sec = sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec
+    ev = NC.take_evidence(sec)[1]
+    sec, stats = checked_meeting(sec, transcript, md, lang, aliases, sheet, active, internal,
+                                 names + "\n" + NC.people_of(notes))     # PB-259 r1: the header's names too
+    stats["retried"] = retried
+    if NC.promise_block(notes) is not None:      # PB-259: the full notes' promises, checked like the lists
+        checked, unclear, pst = NC.check_promises(notes, transcript, md, lang, aliases, ev=ev, actions_sec=sec,
+                                                  gate=True, sheet=sheet, names=names)
+        sec = NC.with_unclear(sec, unclear, lang)
+        stats.update({"promise_" + k: v for k, v in pst.items()})
+        if box is not None:
+            box["promises"] = NC.promise_block(checked)
+    print("notes check: " + " ".join(f"{k}={v}" for k, v in stats.items()), file=sys.stderr)   # numbers only
+    sec = with_muted(sec, muted_items(transcript, lang))
+    return with_threads(sec, thread_items(md, lang))
+
+
+def checked_meeting(sec: str, transcript: str, md, lang: str, aliases, sheet, active: List[dict],
+                    internal: bool, names: str = ""):
+    """PB-256: the model's ## Meeting notes after the check, one sequence for make_meeting and the tests. Fix round 4:
+    the check runs first and renumbers the ### Decision register rows by the model's decision numbers (a dropped or
+    repeated decision's row goes); only then the rows take the decisions' final words (with_register), so a decision
+    whose text the check rewrote ("next week" -> its date) keeps its row."""
+    from . import notes_check as NC
+    sec, stats = NC.verify(sec, transcript, md, lang, aliases, sheet, names)
+    sec = with_register(sec, active)
+    if not internal:                     # fix round 2: a Client recap only on an internal call
+        sec = NC.drop_block(sec, NC.CLIENT_RECAP_HEAD)
+    return sec, stats
 
 
 # ---------------------------------------------------------------- PB-127: the Decisions register's fields
@@ -439,7 +605,7 @@ def take_register(md: Path, notes: str) -> str:
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ") or lines[i].startswith("Coverage: ")), len(lines))
     sec = lines[start:end]
     at = next((i for i, l in enumerate(sec) if l.strip().lower().rstrip(":") == REGISTER_HEAD.lower()), None)
-    rows = register_in("\n".join(sec)) if at is not None else []
+    rows = register_in("\n".join(sec)) if at is not None and not RM.is_rehearsal(md) else []   # PB-247: none from a rehearsal
     if at is not None:
         stop = next((i for i in range(at + 1, len(sec)) if sec[i].lstrip().startswith("#")), len(sec))
         sec = sec[:at] + sec[stop:]
@@ -493,7 +659,144 @@ def with_muted(section: str, items: List[str]) -> str:
     return "\n".join(lines[:end] + ["- " + x for x in items] + lines[end:])
 
 
+# ---------------------------------------------------------------- ask threads B4: the call's questions in its notes
+THREADS_HEAD = "### Questions during the call"
+THREAD_WORDS = {
+    "en": {"not_found": "not found in the sources", "clarify": "needs a detail", "open": "no answer before the call ended",
+           "failed": "search failed, no checked answer", "limit": "the spend limit stopped the search", "sources": "sources"},
+    "uk": {"not_found": "не знайдено в джерелах", "clarify": "треба уточнити", "open": "немає відповіді до кінця дзвінка",
+           "failed": "пошук не вдався, перевіреної відповіді немає", "limit": "пошук зупинив ліміт витрат",
+           "sources": "джерела"},
+}
+
+
+def _threads_scope(md):
+    """PB-179 r5: the call's client scope, as the search during the call had it (engine._client_scope): the
+    preparation's sheet (<base>.sheet.json), else decided from the project folder and the call's file name."""
+    from . import client_scope as CS
+    from .sheet import aftercheck
+    base = Path(str(md))
+    for tail in (".named.md", ".app.md"):
+        if base.name.endswith(tail):
+            base = base.with_name(base.name[:-len(tail)] + ".md")
+            break
+    try:
+        for cand in (base, Path(str(md))):
+            sheet = aftercheck.load(aftercheck.sheet_for(cand))
+            if sheet is not None:
+                return CS.from_sheet(sheet)
+        return CS.decide(str(call_layout.live_folder(md).parent), "", [], base.name)
+    except Exception:  # noqa: BLE001  no scope known: the name rules still hide secrets
+        return None
+
+
+def threads_file(md) -> Optional[Path]:
+    """<call>.app.threads.jsonl (engine._thread_event) next to the transcript: the app copy, the plain or the .named one."""
+    t = str(md)
+    for tail in (".named.md", ".app.md", ".md"):
+        if t.endswith(tail):
+            t = t[:-len(tail)]
+            break
+    for stem in (t + ".app", t):
+        p = call_layout.sidecar(stem, ".threads.jsonl")
+        if p.is_file():
+            return p
+    return None
+
+
+def thread_items(md, lang: str) -> List[str]:
+    """One line per question the PM asked (a follow-up is its own line): its time, the question, the final answer and
+    its sources, or why there is none. Code only, no model: the preliminary answer never goes in."""
+    p = threads_file(md)
+    if p is None:
+        return []
+    W = THREAD_WORDS["uk" if lang == "uk" else "en"]
+    steps: Dict[str, dict] = {}
+    try:
+        rows = p.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    for raw in rows:
+        try:
+            e = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or e.get("kind") != "thread" or not e.get("step"):
+            continue
+        st = steps.setdefault(e["step"], {"q": "", "at": "", "status": "", "final": None, "options": []})
+        ev = e.get("event")
+        if ev == "status":
+            if e.get("status") == "searching" and e.get("q") and not st["q"]:
+                st["q"], st["at"] = str(e["q"]).strip(), str(e.get("at") or "")
+            if e.get("status"):
+                st["status"] = e["status"]
+        elif ev == "final":
+            st["final"] = e
+        elif ev == "clarify":
+            st["options"] = [str(o) for o in e.get("options") or [] if o]
+            st["status"] = "clarify"
+    out = []
+    scope, root = None, None
+    for st in steps.values():
+        if not st["q"]:
+            continue
+        f = st["final"] or {}
+        head = (f"[{st['at']}] " if st["at"] else "") + st["q"]
+        if f.get("answered") and str(f.get("short") or "").strip():
+            if root is None:
+                scope, root = _threads_scope(md), str(call_layout.live_folder(md).parent)
+            # PB-179 r5: only sources the search itself may read (no secrets, keys, hidden or other-client files)
+            refs = [str(x.get("ref")) for x in f.get("sources") or [] if isinstance(x, dict) and x.get("ref")
+                    and thread_files.ref_shown(str(x.get("ref")), scope, root)]
+            line = f"{head} → {str(f['short']).strip()}"
+            if refs:
+                line += f" ({W['sources']}: {', '.join(dict.fromkeys(refs))})"
+        elif st["status"] == "clarify":
+            line = f"{head} → {W['clarify']}" + (f": {' / '.join(st['options'])}" if st["options"] else "")
+        elif st["status"] == "limit":
+            # r1: the spend limit stopped the search (before it or midway): the limit, not "not found"
+            line = f"{head} → {W['limit']}"
+        elif st["status"] == "failed" or f.get("error"):
+            # r3/r4: a search that broke (an error, the server's files not reachable) is not "nothing found"
+            line = f"{head} → {W['failed']}"
+        elif st["final"] is not None or st["status"] == "not_found":
+            line = f"{head} → {W['not_found']}"
+        else:
+            line = f"{head} → {W['open']}"
+        out.append(line)
+    return out
+
+
+def with_threads(section: str, items: List[str]) -> str:
+    """The ### Questions during the call section: after the open questions, before ### Unclear; a second pass
+    replaces it."""
+    lines = section.rstrip().split("\n")
+    at = next((i for i, l in enumerate(lines) if l.strip().lower().rstrip(":") == THREADS_HEAD.lower()), None)
+    if at is not None:
+        end = next((i for i in range(at + 1, len(lines)) if lines[i].startswith("#")), len(lines))
+        lines = lines[:at] + lines[end:]
+    if not items:
+        return "\n".join(lines) if at is not None else section
+    block = [THREADS_HEAD] + ["- " + x for x in items]
+    unclear = next((i for i, l in enumerate(lines) if l.strip().lower().rstrip(":") == "### unclear"), None)
+    if unclear is None:
+        return "\n".join(lines + block)
+    return "\n".join(lines[:unclear] + block + lines[unclear:])
+
+
 def parts(text: str, size: int = PART_CHARS) -> List[str]:
+    """Whole lines, at most `size` characters a part. PB-174: as many parts as before, but of even size (the parts are
+    asked side by side, so the longest decides; a full part and a small rest wait for the full one)."""
+    out = _fill(text, size)
+    if len(out) > 1:
+        longest = max(len(x) for x in text.splitlines(keepends=True))      # a part ends on a whole line
+        even = _fill(text, min(size, -(-len(text) // len(out)) + longest))
+        if len(even) == len(out):
+            return even
+    return out
+
+
+def _fill(text: str, size: int) -> List[str]:
     out, cur = [], []
     n = 0
     for line in text.splitlines(keepends=True):
@@ -595,14 +898,19 @@ def make_meeting_only(md: Path, model: str, lang: str, provider=None, aliases: L
     lang = notes_lang(md, text, lang, meta)
     notes = out.read_text(encoding="utf-8")
     store = PA.load()      # PB-8: the additions this run starts with go into the prompt and the stamp
-    notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names_block(aliases or [], config), store,
-                                                              agreements)))
+    from . import notes_check as NC
+    box: dict = {}
+    sec = make_meeting(md, notes, text, lang, ask, names_block(aliases or [], config), store, agreements, aliases or [],
+                       box=box)
+    notes = take_register(md, put_meeting(NC.put_promises(notes, box.get("promises")), sec))   # PB-259: checked promises
+    notes = NC.drop_full_lists(notes)              # PB-256: one Decisions and one Action items
     notes, terms = take_terms(notes, text) if agreements else (notes, None)     # PB-153: never into the notes file
     checked = _write_then_check(out, md, notes, text, lang, ask)
     _written_in(md, "meeting_notes", lang)
     PA.write_stamps(md, ("summary", "recap"), store)      # PB-8: which prompt wrote them
     _register_tasks(md, notes, aliases, terms=terms)
     _what_changed(out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
+    rehearsal_lessons(md, checked, text, ask)               # PB-247: a rehearsal only
     return {"ok": True, "path": str(out), "coverage": None, "cost_usd": round(usd[0], 4), "parts": 0, "error": None}
 
 
@@ -629,12 +937,47 @@ def _register_tasks(md: Path, notes: str, aliases: List[str], rewrite: bool = Fa
         print("register from notes: " + str(e)[:200], file=sys.stderr)
 
 
+LESSONS_SYS = """You read the notes and the end of the transcript of a REHEARSAL: the project manager practised a call with
+an AI playing the client, and a coach gave a debrief. Take only the coach's advice on how the PM should run the real
+call: what to change, which wording to stop using, what to say instead. Never take what the AI client said, decided or
+agreed: it was a role play. Keep each lesson to one short sentence in the language of the debrief. In "drop" put the
+PM's own phrases the coach asked to stop saying, copied word for word from the transcript (3 to 12 words each); in
+"say" the better wording the coach suggested. No debrief in the material: return empty lists. No long dashes.
+Return JSON only: {"lessons": ["..."], "drop": ["..."], "say": ["..."]}"""
+
+
+def rehearsal_lessons(md: Path, notes: str, transcript: str, ask) -> Optional[dict]:
+    """PB-247: the coach's debrief of a rehearsal goes to <project>/live/rehearsal-lessons.jsonl (rehearsal_memory),
+    for the next preparation of the call it rehearsed; it replaces an earlier debrief of the same call (Rewrite notes).
+    Nothing for a call that is not a rehearsal; a failure never touches the notes. Logs counts only, never text."""
+    if not RM.is_rehearsal(md):
+        return None
+    try:
+        from .engine import first_json
+        user = "## The notes\n" + (notes or "")[:30_000] + "\n\n## The end of the transcript\n" + (transcript or "")[-15_000:]
+        obj = first_json(ask(LESSONS_SYS, user, 1500))
+        if not isinstance(obj, dict):          # an answer that cannot be read never wipes an earlier debrief
+            print("rehearsal lessons: no JSON in the answer", file=sys.stderr)
+            return None
+        call = md.name.replace(".named.md", ".md")
+        title = re.sub(r"^\d{4}-\d\d-\d\d-\d{4}-", "", call.split(".")[0]).replace("-", " ")
+        e = RM.record(call_layout.live_folder(md), call=call, title=title, lessons=obj.get("lessons"),
+                      drop=obj.get("drop"), say=obj.get("say"))
+        print("rehearsal lessons: {} lessons, {} to drop, {} to say".format(len(e["lessons"]), len(e["drop"]), len(e["say"])),
+              file=sys.stderr)
+        return e
+    except Exception as e:  # noqa: BLE001
+        print("rehearsal lessons: " + type(e).__name__, file=sys.stderr)
+        return None
+
+
 def _what_changed(out: Path, md: Path, notes: str, lang: str, evidence: str) -> str:
     """PB-55 GraphRAG G5 (docs/specs/PB-55-g5-after-call.md): only when the app passed --evidence with the flag
     evidence_store on. This call's tasks against the previous state of the project memory (read-only, no model, no
     network): a task that repeats one earlier open task joins it in the register, and ### What changed goes into the
-    Meeting notes. Without --evidence nothing of the store is imported; any failure keeps the notes as they are."""
-    if not evidence:
+    Meeting notes. Without --evidence nothing of the store is imported; any failure keeps the notes as they are.
+    PB-247: a rehearsal is never compared and never carries its register into the project's."""
+    if not evidence or RM.is_rehearsal(md):
         return notes
     try:
         cfg = json.loads(evidence)
@@ -775,11 +1118,12 @@ def _sheet_client(md: Path) -> str:
         return ""
 
 
-def _write_then_check(out: Path, md: Path, notes: str, text: str, lang: str, ask) -> str:
+def _write_then_check(out: Path, md: Path, notes: str, text: str, lang: str, ask, started=None) -> str:
     """0.10.0 (Meeting Sheet, hardening): the notes are written first, so they are never late because of the sheet
-    check (one more model request); its section is added to the file when it comes."""
+    check (one more model request); its section is added to the file when it comes. PB-174: `started` is the check
+    already running beside the notes requests (a future of _sheet_run); the notes wait for it only here."""
     _write(out, notes)
-    checked = _sheet_check(md, notes, text, lang, ask)
+    checked = _sheet_check(md, notes, text, lang, ask) if started is None else _sheet_apply(notes, started, lang)
     if checked != notes:
         try:
             _write(out, checked)
@@ -799,6 +1143,57 @@ def _sheet_check(md: Path, notes: str, text: str, lang: str, ask) -> str:
         return notes
 
 
+def _sheet_run(md: Path, text: str, lang: str, ask) -> Optional[dict]:
+    """PB-174: the sheet check on its own (it needs only the transcript and the sheet); None when there is no sheet or
+    it failed, so the notes are kept whatever happens."""
+    try:
+        from .sheet import aftercheck
+        return aftercheck.run(md, text, lang, ask)
+    except Exception as e:  # noqa: BLE001
+        print("sheet check: " + str(e)[:200], file=sys.stderr)
+        return None
+
+
+def _sheet_apply(notes: str, started, lang: str) -> str:
+    try:
+        from .sheet import aftercheck
+        return aftercheck.apply(notes, started.result(), lang)
+    except Exception as e:  # noqa: BLE001
+        print("sheet check: " + str(e)[:200], file=sys.stderr)
+        return notes
+
+
+class _Steps:
+    """PB-174: how long each step of the notes run took (ms), for notes.log and the result's steps_ms."""
+
+    def __init__(self, t0: Optional[float] = None):
+        self.t0 = time.monotonic() if t0 is None else t0      # main() passes its own start, so the total is the run's
+        self.ms: Dict[str, int] = {}
+
+    def timed(self, name: str, fn, *a, **k):
+        t = time.monotonic()
+        try:
+            return fn(*a, **k)
+        finally:
+            self.ms[name] = self.ms.get(name, 0) + int((time.monotonic() - t) * 1000)
+
+    def line(self) -> str:
+        self.ms["total"] = int((time.monotonic() - self.t0) * 1000)
+        return "notes steps (ms): " + " ".join(f"{k}={v}" for k, v in self.ms.items())
+
+
+PARALLEL_PARTS = 4      # PB-174: part requests at once (a 2-hour call has about 6 parts)
+_RUN_STARTED: Optional[float] = None      # PB-174: set by main(), so the steps' total counts from the run's start
+
+
+def side_by_side(prov) -> bool:
+    """PB-174: whether the notes may ask several requests at once. Not for the model on this Mac (one local model
+    serving several long requests at once would only make each slower and risk the request timeout)."""
+    route = getattr(prov, "preferred", "") or ""
+    chain = getattr(prov, "chain", None) or []
+    return not (getattr(prov, "name", "") == "ollama" or route == "local" or (chain and chain[0] == "local"))
+
+
 def made_line(model: str, used: dict) -> str:
     """The end of the notes' last line: when and by which model, and PB-132 the AI route that answered ("via gemini"),
     read by the call page (LiveTipsCore MeetingNotes.madeVia)."""
@@ -811,19 +1206,26 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
                rewrite: bool = False, meta: dict = None, evidence: str = "", agreements: bool = False) -> dict:
     from .oneshot import provider_from_env
     from .cost import cost_usd
-    prov = provider or provider_from_env()
+    steps = _Steps(_RUN_STARTED)
+    prov = provider or steps.timed("provider", provider_from_env)
     usd = [0.0]
     used = {}       # PB-132: the last AI that answered (after a switch on no credit, the one that took over)
+    lock = threading.Lock()     # PB-174: the parts and the sheet check ask at the same time
 
-    def ask(system: str, user: str, max_tokens: int) -> str:
+    def ask(system: str, user: str, max_tokens: int, note_route: bool = True) -> str:
         c = prov.complete(model=model, system=[{"text": system}], user=user, max_tokens=max_tokens, cache_ttl=None)
         if c.error:
             raise RuntimeError("model request failed: " + str(c.error)[:200])
         u = cost_usd(c.model, c.input_tokens, c.cache_write_5m, c.cache_write_1h, c.cache_read, c.output_tokens)
-        usd[0] += u or 0
-        if getattr(c, "route", None):
-            used.update(route=c.route, model=c.model or model)
+        with lock:
+            usd[0] += u or 0
+            if note_route and getattr(c, "route", None):
+                used.update(route=c.route, model=c.model or model)
         return c.text.strip()
+
+    def ask_sheet(system: str, user: str, max_tokens: int) -> str:
+        # PB-174: the sheet check now answers before the made line is written; the line names the AI of the notes only
+        return ask(system, user, max_tokens, note_route=False)
 
     named = call_layout.place(md.name[:-3] + ".named.md", md.parent) if not md.name.endswith(".named.md") else md
     src = named if named.exists() else md
@@ -835,43 +1237,74 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
     names = names_block(aliases or [], config)
     store = PA.load()      # PB-8: one snapshot for the whole run, so the prompts and the stamp agree
     merge_sys = PA.append(PA.append(MERGE_SYS.format(LANG=L, TITLE=title), "notes", store), "summary", store)   # PB-8: its ## Summary too
-    part_notes = [ask(PA.append(PART_SYS.format(LANG=L, NAMES=names), "notes", store), f"Call file: {md.name}. Part {i + 1} of {len(ps)}.\n\n{p}", 6000)
-                  for i, p in enumerate(ps)]
-    notes = part_notes[0] if len(ps) == 1 else ask(
-        merge_sys,
-        f"Call file: {md.name}.\n\n" + "\n\n".join(f"## Part {i + 1}\n{n}" for i, n in enumerate(part_notes)), 12000)
-    if len(ps) == 1:
-        notes = ask(merge_sys, f"Call file: {md.name}.\n\n## Part 1\n{notes}", 10000)
-    d = details(text)
-    c = covered(notes, d)
-    miss = [raw for k in ("numbers", "keys", "addresses", "questions") for raw in (c[k][2] if k != "questions" else c[k][2])]
-    if miss:
-        uniq = list(dict.fromkeys(miss))[:120]
-        notes = ask(PA.append(FIX_SYS.format(LANG=L), "notes", store), "## Missing details (transcript lines)\n" + "\n".join(uniq) + "\n\n## The notes\n" + notes, 12000)
+    part_sys = PA.append(PART_SYS.format(LANG=L, NAMES=names), "notes", store)
+    # PB-174: every request whose input is final runs at once: the sheet check (transcript and sheet only) from the
+    # start, the parts side by side (each its own slice of the transcript); merge, fix and meeting notes stay in order,
+    # each needs the one before. Same prompts, same model, same answers in the same places as one after another.
+    # The model on this Mac keeps the old order (side_by_side).
+    wide = side_by_side(prov)
+    with ThreadPoolExecutor(max_workers=min(len(ps), PARALLEL_PARTS) if wide else 1, thread_name_prefix="notes") as pool, \
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="notes-sheet") as side:
+        sheet = side.submit(steps.timed, "sheet_check", _sheet_run, md, text, lang, ask_sheet) if wide else None
+        part_notes = steps.timed("parts", lambda: list(pool.map(
+            lambda ip: ask(part_sys, f"Call file: {md.name}. Part {ip[0] + 1} of {len(ps)}.\n\n{ip[1]}", 6000), enumerate(ps))))
+        notes = part_notes[0] if len(ps) == 1 else steps.timed("merge", ask,
+            merge_sys,
+            f"Call file: {md.name}.\n\n" + "\n\n".join(f"## Part {i + 1}\n{n}" for i, n in enumerate(part_notes)), 12000)
+        if len(ps) == 1:
+            notes = steps.timed("merge", ask, merge_sys, f"Call file: {md.name}.\n\n## Part 1\n{notes}", 10000)
+        d = details(text)
         c = covered(notes, d)
-    notes = notes.rstrip() + "\n\n" + coverage_line(c) + ". " + made_line(model, used) + "\n"
-    failed: list = []
-    terms = None
-    try:   # 0.9.5.2 (rules/notes.yaml schema 2): the readable meeting notes; the full notes are kept whatever happens
-        notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names, store, agreements)))   # PB-127: register to its file
-        if agreements:
-            notes, terms = take_terms(notes, text)          # PB-153: the terms go to the register, never into the notes
-    except Exception as e:  # noqa: BLE001
-        print("meeting notes: " + str(e)[:200], file=sys.stderr)
-        failed.append("meeting_notes")
-    out = call_layout.place(md.name[:-3].replace(".named", "") + ".notes.md", md.parent)
-    checked = _write_then_check(out, md, notes, text, lang, ask)
+        miss = [raw for k in ("numbers", "keys", "addresses", "questions") for raw in (c[k][2] if k != "questions" else c[k][2])]
+        if miss:
+            uniq = list(dict.fromkeys(miss))[:120]
+            fix_user = "## Missing details (transcript lines)\n" + "\n".join(uniq) + "\n\n## The notes\n" + notes
+            # PB-174: the additions only, placed by code; the old full rewrite when they cannot be placed or add nothing
+            added = add_lines(notes, steps.timed("fix", ask, PA.append(FIX_ADD_SYS.format(LANG=L), "notes", store), fix_user, 6000))
+            c_added = covered(added, d) if added else None
+            if added and _found(c_added) > _found(c):
+                notes, c = added, c_added
+            else:
+                notes = steps.timed("fix_full", ask, PA.append(FIX_SYS.format(LANG=L), "notes", store), fix_user, 12000)
+                c = covered(notes, d)
+        from . import notes_check as NC
+        notes = NC.with_header(notes, NC.header(md, text, title, lang, NC.sheet_of(md), aliases or []))     # PB-256: by code
+        notes = notes.rstrip() + "\n\n" + coverage_line(c) + ". " + made_line(model, used) + "\n"
+        failed: list = []
+        terms = None
+        try:   # 0.9.5.2 (rules/notes.yaml schema 2): the readable meeting notes; the full notes are kept whatever happens
+            box: dict = {}
+            sec = steps.timed("meeting", make_meeting, md, notes, text, lang, ask, names, store, agreements,
+                              aliases or [], box=box)
+            # PB-127: register to its file; PB-259: the full notes' promises as the check left them
+            notes = take_register(md, put_meeting(NC.put_promises(notes, box.get("promises")), sec))
+            notes = NC.drop_full_lists(notes)            # PB-256: one Decisions and one Action items
+            if agreements:
+                notes, terms = take_terms(notes, text)          # PB-153: the terms go to the register, never into the notes
+        except Exception as e:  # noqa: BLE001
+            print("meeting notes: " + str(e)[:200], file=sys.stderr)
+            failed.append("meeting_notes")
+            try:   # PB-259 (PB-256 review): the full lists still get the clean-up, without the quote check
+                notes = NC.clean_full(notes, text, md, lang, aliases or [], NC.sheet_of(md), names)
+                print("notes check: the Meeting notes failed, the full lists cleaned without the quote check", file=sys.stderr)
+            except Exception as e2:  # noqa: BLE001
+                print("notes check: skipped, the full lists stay unchecked: " + type(e2).__name__, file=sys.stderr)
+        out = call_layout.place(md.name[:-3].replace(".named", "") + ".notes.md", md.parent)
+        checked = steps.timed("write_and_sheet_wait", _write_then_check, out, md, notes, text, lang, ask_sheet, sheet)
     _written_in(md, "notes", lang)
     if "meeting_notes" not in failed:      # recorded only once written: a failed step stays "out of date" and can be retried
         _written_in(md, "meeting_notes", lang)
     PA.write_stamps(md, ("notes", "summary") + (() if "meeting_notes" in failed else ("recap",)), store)   # PB-8
-    _register_tasks(md, notes, aliases, rewrite, terms=terms)
-    _what_changed(out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
+    steps.timed("register", _register_tasks, md, notes, aliases, rewrite, terms=terms)
+    steps.timed("what_changed", _what_changed, out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
+    steps.timed("rehearsal_lessons", rehearsal_lessons, md, checked, text, ask)        # PB-247: a rehearsal only
+    print(steps.line() + f" parts_n={len(ps)} side_by_side={int(wide)}", file=sys.stderr)          # PB-174: notes.log
     return {"ok": True, "path": str(out), "coverage": coverage_line(c), "cost_usd": round(usd[0], 4), "parts": len(ps),
-            "error": None, "failed_steps": failed}
+            "error": None, "failed_steps": failed, "steps_ms": dict(steps.ms)}
 
 
 def main(argv=None) -> int:
+    t_main = time.monotonic()       # PB-174: the steps' total starts here (the imports before it are not counted)
     ap = argparse.ArgumentParser()
     ap.add_argument("--md", required=True)
     ap.add_argument("--model", default="claude-sonnet-5-5")
@@ -894,6 +1327,8 @@ def main(argv=None) -> int:
         kw["evidence"] = a.evidence
     if a.agreements:
         kw["agreements"] = True
+    global _RUN_STARTED
+    _RUN_STARTED = t_main
     try:
         res = fn(Path(a.md), a.model, a.lang, aliases=[x.strip() for x in a.aliases.split(",") if x.strip()],
                          config=a.project_config, **kw)

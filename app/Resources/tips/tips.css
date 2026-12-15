@@ -95,6 +95,13 @@ button{font:inherit;color:inherit;cursor:pointer}
 .agenda-list .st.raised{background:var(--accent-soft);border-color:var(--accent-fill)}
 .agenda-list .st.skip{background:transparent;border-style:dashed}
 .agenda-list .skip .tt{color:var(--text-3);text-decoration:line-through}
+.agenda-list .kn{flex:none;margin-left:auto;font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.agenda-list li.pts{padding:0 6px 2px 22px}
+.agenda-list li.pts ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
+.agenda-list li.pt{display:flex;gap:8px;align-items:flex-start;font-size:12px;color:var(--text)}
+.agenda-list li.pt .pm{flex:none;width:12px;height:12px;margin-top:2px;border:1px solid var(--text-3);border-radius:3px;font-size:10px;line-height:10px;text-align:center;color:var(--k-turn)}
+.agenda-list li.pt.covered .pm{border-color:var(--k-turn)}
+.agenda-list li.pt.covered .tt{color:var(--text-3)}
 .agenda-list .hint .lg{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .agenda-list .hint .st{margin-top:0}
 .agenda-list .hint{font-size:11px;color:var(--text-3);padding:2px 6px}
@@ -145,6 +152,11 @@ button{font:inherit;color:inherit;cursor:pointer}
 .hero.finish .items.fin li{margin:2px 0}
 .hero.finish .items.fin li.more{list-style:none;margin-left:-18px}
 .hero.finish .say{font-size:18px}
+/* PB-176: HELP NOW's holding line, muted and dashed so it never reads as the answer that replaces it */
+.k-hold{color:var(--text-3)}
+.hero.hold{outline:1px dashed var(--text-3);outline-offset:-1px}
+.hero.hold .say{color:var(--text-2,var(--text-3));font-style:italic}
+.hero.hold .hold-wait{margin-top:8px;font-size:13px;color:var(--text-3)}
 
 /* ---------- Earlier ---------- */
 /* 2026-11-02 (owner): the hero and Earlier scroll together; before, only Earlier scrolled and a short window cut the hero */
@@ -175,7 +187,10 @@ button{font:inherit;color:inherit;cursor:pointer}
 .help .k{font-size:12px;font-weight:500;opacity:.85}
 
 /* ---------- Side pane (wide) and sheet (narrow) ---------- */
-.tabs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;padding:2px;border-radius:8px;background:var(--surface-2);margin:12px 16px}
+.tabs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr);gap:2px;padding:2px;border-radius:8px;background:var(--surface-2);margin:12px 16px}
+/* 08.12 (owner): a narrow pane keeps the tabs in one row that scrolls sideways, with no scrollbar */
+.tabs,.thtabs{overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+.tabs::-webkit-scrollbar,.thtabs::-webkit-scrollbar{display:none}
 .tab{border:0;border-radius:6px;padding:5px 4px;font-size:13px;background:transparent;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 0.8.7.1: the tabs are one row however many there are (with Deal the 4th went to a second row) */
 .tab[aria-selected="true"]{background:var(--surface);color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
@@ -907,6 +922,12 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 .tc-of{font-size:13px;color:var(--pn-ink3,var(--text-3))}
 .tc-of b{color:var(--pn-ink,var(--text))}
 .tc-at{font:500 12px/1 var(--pn-font-mono,ui-monospace,monospace);color:var(--pn-ink3,var(--text-3))}
+/* ask threads (07.12): one line under the tip; nothing smaller than 12 px */
+.tc-askform{margin-top:10px;display:flex;gap:6px;align-items:center}
+.tc-askform input{flex:1;min-width:0;height:28px;padding:0 8px;font:inherit;font-size:13px;color:var(--pn-ink,var(--text));background:transparent;border:1px solid var(--pn-rule,var(--separator));border-radius:var(--pn-radius-button,6px)}
+.tc-askform input::placeholder{color:var(--pn-ink3,var(--text-3))}
+.tc-askform input:focus-visible{outline:2px solid var(--pn-link,var(--accent));outline-offset:1px}
+.tc-asked{margin-top:10px;display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;font-size:13px;color:var(--pn-ink2,var(--text-2))}
 .tc-empty{margin-top:8px;display:flex;flex-direction:column;align-items:flex-start;gap:6px;font-size:14px;color:var(--pn-ink2,var(--text-2))}
 .tc-empty b{font-size:18px;font-weight:800;color:var(--pn-ink,var(--text))}
 /* the tip mark from stage 3: a 4 px mark on the left (Roadbook), a 3 px rule on top (Broadsheet) */
@@ -945,17 +966,60 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 .vb-text code{font-size:.9em}
 .vb-text:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
+/* ask threads (07.12): the Questions tab, one sub-tab per typed question; nothing smaller than 12 px */
+.tab .newdot,.thtab .newdot{display:inline-block;width:7px;height:7px;margin-left:6px;border-radius:50%;background:var(--accent);vertical-align:middle}
+.thtabs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;border-bottom:1px solid var(--separator);margin-bottom:10px}
+.thtab{flex:none;min-width:32px;height:28px;display:inline-flex;align-items:center;justify-content:center;gap:2px;padding:0 10px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;border:1px solid var(--border);border-radius:var(--radius-s);background:var(--surface);color:var(--text);text-align:left;cursor:pointer}
+.thtab[aria-selected="true"]{border-color:var(--accent);background:var(--accent-fill)}
+.thtab .thq{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600}
+.thtab .thst{font-size:12px;color:var(--text-3)}
+.thtab.st-found .thst{color:var(--text-2)}
+.thtab.st-clarify .thst,.thtab.st-limit .thst,.thtab.st-failed .thst{color:var(--danger-text)}
+.thtab.st-clarify,.thtab.st-limit,.thtab.st-failed{color:var(--danger-text)}
+.thtab.plus{color:var(--text-2);font-size:16px;font-weight:500}
+[data-style="volya"] .thtabs{padding:2px 2px 10px}
+[data-style="volya"] .thtab{border:var(--v-ctl);border-radius:var(--pn-radius-chip);background:var(--pn-surface);color:var(--pn-ink2);box-shadow:var(--v-lift)}
+[data-style="volya"] .thtab[aria-selected="true"]{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent);box-shadow:var(--v-lift-acc)}
+.thread{display:flex;flex-direction:column;gap:12px}
+.th-step{display:flex;flex-direction:column;gap:6px;padding-bottom:10px;border-bottom:1px solid var(--separator)}
+.th-q{font-size:13px;color:var(--text-2)}
+.thread .short{font-size:15px;font-weight:600;color:var(--text)}
+.thread .say{font-size:14px;color:var(--text)}
+.thread .lbl{font-size:12px;font-weight:600;color:var(--text-3);margin-right:4px}
+.thread .details p{margin:4px 0;font-size:13px;line-height:1.45;color:var(--text)}
+.thread .facts ul{margin:4px 0;padding-left:18px;font-size:13px}
+.thread .sources{display:flex;flex-direction:column;gap:4px}
+.thread .src{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:6px 8px;border:1px solid var(--border);border-radius:var(--radius-s);background:var(--surface-2);color:var(--text);text-align:left;cursor:pointer}
+.thread .src .ref{font-size:12px;font-weight:600;color:var(--accent);word-break:break-all}
+.thread .src .quote{font-size:12px;color:var(--text-2)}
+.thread .prelim{font-size:13px;color:var(--text-2);padding:6px 8px;border:1px dashed var(--border);border-radius:var(--radius-s)}
+.thread .prelim .badge{font-size:12px;font-weight:600;padding:0 6px;border-radius:4px;background:var(--surface-2);color:var(--text-2)}
+.thread .changed{font-size:13px;color:var(--text);padding:6px 8px;border-radius:var(--radius-s);background:var(--accent-fill)}
+.thread .changed s{color:var(--text-3)}
+.th-wait{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-3)}
+.th-clarify{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.th-clarify .lbl{width:100%}
+.th-form{display:flex;gap:6px;position:sticky;bottom:0;padding-top:6px;background:var(--bg)}
+.th-form input{flex:1;min-width:0;font-size:13px;padding:6px 8px;border:1px solid var(--border);border-radius:var(--radius-s);background:var(--surface);color:var(--text)}
+.th-empty{padding:8px 0}
+.row.threadref{opacity:.85}
+.row.threadref .t{font-size:13px;color:var(--text-2)}
+.thread .modelfixed{font-size:12px}
+
 /* ================= PB-76 (Volya theme 3/4): tips window, compact card, after the call =================
    Boards TipsLive, TipsReady, TipsPaused, TipsPresent, TipsColleague, TipsLight, CompactCard, AfterCall. Every rule starts with
    [data-style="volya"], so Classic, Roadbook and Broadsheet do not change. Rounded shapes, 2 pt frames, white chips, the accent
    for "selected", no blur (the window stays cheap during a call), no big numbers (time and counts are chips), End call is never red. */
-[data-style="volya"]{--v-frame:var(--pn-border,2px) solid var(--pn-frame)}
+[data-style="volya"]{--v-frame:var(--pn-border,2px) solid var(--pn-frame);--v-ctl:var(--v-frame);--v-lift:none;--v-lift-acc:none}
+/* white and turquoise controls (owner, 2026-12-08): in Light no frame ring, one shadow under the control, the design's 0 12 5
+   drop lifted by two thirds to 0 4 5 (the same values as VM.shadow* in VolyaMetrics.swift); Dark has no shadow, so the frame stays */
+[data-style="volya"][data-theme="light"]{--v-ctl:var(--pn-border,2px) solid transparent;--v-lift:0 4px 5px rgba(24,45,70,.12);--v-lift-acc:0 4px 5px color-mix(in srgb,var(--pn-accent) 35%,transparent)}
 /* the heading face is declared at 500 and 600 only: 800 would be a faux bold */
 [data-style="volya"] .empty .t1,[data-style="volya"] .hero .say,[data-style="volya"] .tc-key,[data-style="volya"] .tc-empty b,[data-style="volya"] .present .step,[data-style="volya"] .pm .step,[data-style="volya"] .after.full h2{font-family:var(--pn-font-display);font-weight:600;letter-spacing:0;text-transform:none}
 [data-style="volya"] .empty .t1{font-size:28px;line-height:1.15}
 [data-style="volya"] .kind{font-family:var(--pn-font-text);font-weight:600;text-transform:none}
 [data-style="volya"] .meta,[data-style="volya"] .row .m{font-family:var(--pn-font-text)}
-[data-style="volya"] .timer{font-family:var(--pn-font-text);font-size:12px;font-weight:600;line-height:1;padding:5px 10px;border:var(--v-frame);border-radius:var(--pn-radius-chip);background:var(--pn-surface);box-shadow:var(--pn-chip-shadow,none)}
+[data-style="volya"] .timer{font-family:var(--pn-font-text);font-size:12px;font-weight:600;line-height:1;padding:5px 10px;border:var(--v-ctl);border-radius:var(--pn-radius-chip);background:var(--pn-surface);box-shadow:var(--v-lift)}
 [data-style="volya"] .timer.paused{border-color:var(--pn-notready)}
 /* the tip: a rounded card on the focus surface, the current item; no mark bar */
 [data-style="volya"] .hero{border:var(--v-frame);border-left:var(--v-frame);border-radius:var(--pn-radius-card);background:var(--pn-focus);padding:16px 20px 12px}
@@ -969,15 +1033,16 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="volya"][data-theme="dark"] .hero .meta,[data-style="volya"][data-theme="dark"] .hero .q,[data-style="volya"][data-theme="dark"] .hero .src{color:var(--pn-ink2)}
 /* buttons: radius 16, text face, no capitals; primary = accent, the rest white with a 2 pt frame */
 [data-style="volya"] .langbtn,[data-style="volya"] .dk-b,[data-style="volya"] .btn1,[data-style="volya"] .btn2,[data-style="volya"] .sbtn,[data-style="volya"] .help,[data-style="volya"] .endcall,[data-style="volya"] .tc-b{border-radius:var(--pn-radius-button);font-family:var(--pn-font-text);font-weight:600;text-transform:none;letter-spacing:0;font-size:13px}
-[data-style="volya"] .btn1{background:var(--pn-accent);color:var(--pn-on-accent)}
+[data-style="volya"] .btn1{background:var(--pn-accent);color:var(--pn-on-accent);box-shadow:var(--v-lift-acc)}
 [data-style="volya"] .btn1:hover{background:var(--pn-accent);filter:brightness(.92)}
-[data-style="volya"] .btn2,[data-style="volya"] .help,[data-style="volya"] .endcall,[data-style="volya"] .tc-b,[data-style="volya"] .dk-b:not(.pri){background:var(--pn-surface);border:var(--v-frame);color:var(--pn-ink);box-shadow:var(--pn-chip-shadow,none)}
+[data-style="volya"] .btn2,[data-style="volya"] .help,[data-style="volya"] .endcall,[data-style="volya"] .tc-b,[data-style="volya"] .dk-b:not(.pri){background:var(--pn-surface);border:var(--v-ctl);color:var(--pn-ink);box-shadow:var(--v-lift)}
 [data-style="volya"] .btn2:hover,[data-style="volya"] .help:hover,[data-style="volya"] .endcall:hover,[data-style="volya"] .tc-b:hover,[data-style="volya"] .dk-b:not(.pri):not([aria-pressed="true"]):hover{background:var(--pn-surface);border-color:var(--pn-link);color:var(--pn-ink)}
 /* End call is never red: a white button like Help now; red stays for the recording dot and the record button */
 [data-style="volya"] .tc-end:hover,[data-style="volya"] .tc-link.tc-danger{color:var(--pn-ink)}
 /* the confirmation under the header (End call and every other ask with the danger role): a button in the text colour, not red */
 [data-style="volya"] .sys.ask .sbtn.danger,[data-style="volya"] .sys.ask .sbtn.danger:hover{background:var(--pn-ink);color:var(--pn-surface);border-color:var(--pn-ink)}
-[data-style="volya"] .tc-b.on,[data-style="volya"] .dk-b[aria-pressed="true"],[data-style="volya"] .dk-b.pri{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent)}
+[data-style="volya"] .tc-askform input{background:var(--pn-surface);border:var(--v-frame);border-radius:var(--pn-radius-button);font-family:var(--pn-font-text);color:var(--pn-ink)}
+[data-style="volya"] .tc-b.on,[data-style="volya"] .dk-b[aria-pressed="true"],[data-style="volya"] .dk-b.pri{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent);box-shadow:var(--v-lift-acc)}
 /* header tools: states are a chip with a frame, never a filled plate */
 [data-style="volya"] .icon-btn{border-radius:var(--pn-radius-button)}
 [data-style="volya"] .icon-btn.pause.resume{background:transparent;border:2px solid var(--pn-notready);color:var(--pn-ink);font-family:var(--pn-font-text);font-weight:600;text-transform:none;letter-spacing:0}
@@ -989,23 +1054,23 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="volya"] .sheet{border-radius:var(--pn-radius-card)}
 [data-style="volya"] .menu button{border-radius:var(--pn-radius-field)}
 [data-style="volya"] .menu.langmenu .tipsin button{border-radius:var(--pn-radius-chip)}
-[data-style="volya"] .seg2{border:var(--v-frame);border-radius:var(--pn-radius-chip);background:var(--pn-surface);padding:2px}
+[data-style="volya"] .seg2{border:var(--v-ctl);border-radius:var(--pn-radius-chip);background:var(--pn-surface);padding:2px;box-shadow:var(--v-lift)}
 [data-style="volya"] .seg2 button,[data-style="volya"] .armcard .armseg button{border-radius:var(--pn-radius-segment);color:var(--pn-ink2)}
 [data-style="volya"] .seg2 button[aria-pressed="true"]{background:var(--pn-accent);color:var(--pn-on-accent)}
 [data-style="volya"] .seg{border-radius:99px}
 [data-style="volya"] .who-side button,[data-style="volya"] .who-chip,[data-style="volya"] .ratebox .chip,[data-style="volya"] .spk-chip,[data-style="volya"] .aist .aibtn{border-radius:var(--pn-radius-chip)}
-[data-style="volya"] .who-chip.on,[data-style="volya"] .ratebox .chip.on{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent);box-shadow:none}
+[data-style="volya"] .who-chip.on,[data-style="volya"] .ratebox .chip.on{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent);box-shadow:var(--v-lift-acc)}
 [data-style="volya"] .ratebox{border-radius:var(--pn-radius-card)}
 [data-style="volya"] .ratebox input{border-radius:var(--pn-radius-field)}
 /* the side pane: tabs are chips, the picked one is the accent */
-[data-style="volya"] .tabs{gap:6px;padding:8px 12px}
-[data-style="volya"] .tab{padding:5px 14px;border:var(--v-frame);border-radius:var(--pn-radius-chip);background:var(--pn-surface);color:var(--pn-ink2);font-family:var(--pn-font-text);font-size:13px;font-weight:600;text-transform:none}
-[data-style="volya"] .tab[aria-selected="true"]{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent);font-weight:600}
+[data-style="volya"] .tabs{gap:6px;padding:8px 12px 10px}
+[data-style="volya"] .tab{padding:5px 14px;box-shadow:var(--v-lift);border:var(--v-ctl);border-radius:var(--pn-radius-chip);background:var(--pn-surface);color:var(--pn-ink2);font-family:var(--pn-font-text);font-size:13px;font-weight:600;text-transform:none}
+[data-style="volya"] .tab[aria-selected="true"]{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent);font-weight:600;box-shadow:var(--v-lift-acc)}
 [data-style="volya"] .tc-tip.xlong .tc-key{font-weight:600}
 [data-style="volya"] .spkbar .spks-h b{font-family:var(--pn-font-display);font-weight:600;text-transform:none;letter-spacing:0}
 /* presentation: the slide timer and the time left are chips, not big numbers; colleague slides in ink3, mine in the accent */
 [data-style="volya"] .present,[data-style="volya"] .after.full{background:var(--pn-surface);border:var(--v-frame);border-radius:var(--pn-radius-card);box-shadow:none}
-[data-style="volya"] .present .clock,[data-style="volya"] .pm-clock .clock,[data-style="volya"] .dk-rem{display:inline-block;flex:none;font-family:var(--pn-font-text);font-size:13px;line-height:1;font-weight:600;padding:5px 10px;border:var(--v-frame);border-radius:var(--pn-radius-chip);background:var(--pn-surface);color:var(--pn-ink);box-shadow:var(--pn-chip-shadow,none)}
+[data-style="volya"] .present .clock,[data-style="volya"] .pm-clock .clock,[data-style="volya"] .dk-rem{display:inline-block;flex:none;font-family:var(--pn-font-text);font-size:13px;line-height:1;font-weight:600;padding:5px 10px;border:var(--v-ctl);border-radius:var(--pn-radius-chip);background:var(--pn-surface);color:var(--pn-ink);box-shadow:var(--v-lift)}
 [data-style="volya"] .present .over,[data-style="volya"] .pm-clock .clock.over,[data-style="volya"] .dk-rem.warn,[data-style="volya"] .dk-rem.neg{color:var(--pn-ink);border-color:var(--pn-notready)}
 [data-style="volya"] .dk-num{border-radius:var(--pn-radius-tile)}
 [data-style="volya"] .dk-card.cur .dk-head .dk-num{background:var(--pn-accent);color:var(--pn-on-accent)}

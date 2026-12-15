@@ -3,6 +3,8 @@
 
 The app writes one line per stall over 250 ms (StallMeter.line):
     2026-12-01 10:42:07 +0200 stall: main thread busy 812 ms (screen home)
+PB-264: the line also names the last action before the stall, so a report names the culprit:
+    2026-12-14 14:18:01 +0200 stall: main thread busy 612 ms (screen settings, last action update.live_check 598 ms)
 
 Since review round 10 the stall watch also writes a heartbeat once a minute, with the longest wait since the last one
 and the screen shown, so a quiet window is told apart from a window where the app did not run:
@@ -29,7 +31,7 @@ import re
 import sys
 from datetime import datetime
 
-LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [+-]\d{4} stall: main thread busy (\d+) ms \(screen ([^)]*)\)")
+LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [+-]\d{4} stall: main thread busy (\d+) ms \(screen ([^,)]*)(?:, last action ([^)]*))?\)")
 BEAT = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [+-]\d{4} watch: alive, longest wait (\d+) ms \(screen ([^)]*)\)")
 SWITCH = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [+-]\d{4} call page: switch (\d+) ms")
 REST_MS = 250
@@ -106,6 +108,24 @@ def parse(lines, since=None, until=None):
     return rows
 
 
+def culprits(lines, since=None, until=None):
+    """PB-264: stalls per (screen, last action). The action is the name before its time ("update.live_check 598 ms");
+    "?" for a line from a build that names none."""
+    out = {}
+    for line in lines:
+        m = LINE.match(line)
+        if not m:
+            continue
+        at = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")
+        if since and at < since or until and at > until:
+            continue
+        action = (m.group(4) or "?").split(" ")[0] or "?"
+        c = out.setdefault((m.group(3) or "?", action), {"stalls": 0, "max_ms": 0})
+        c["stalls"] += 1
+        c["max_ms"] = max(c["max_ms"], int(m.group(2)))
+    return out
+
+
 def summary(rows):
     out = {}
     for _, ms, screen in rows:
@@ -167,6 +187,12 @@ def main(argv=None):
     for key in sorted(k for k in s if k != "total") + ["total"]:
         r = s[key]
         print(f"{key:<20} {r['stalls']:>7} {r['over_250ms']:>8} {r['over_5s']:>6} {r['max_ms']:>8} {r['sum_ms'] / 1000:>8.1f}")
+    c = culprits(lines, when(a.since), when(a.until))
+    if any(act != "?" for _, act in c):
+        print()
+        print(f"{'screen':<20} {'last action':<32} {'stalls':>7} {'max ms':>8}")
+        for (screen, act), r in sorted(c.items(), key=lambda kv: -kv[1]["stalls"]):
+            print(f"{screen:<20} {act:<32} {r['stalls']:>7} {r['max_ms']:>8}")
     return 0
 
 

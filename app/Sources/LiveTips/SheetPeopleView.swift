@@ -80,7 +80,7 @@ struct SheetPeopleView: View {
         // Lit only when the person under the drag comes from the other side (dropping on your own side does nothing).
         let from = dragging.flatMap { id in draft.ours.contains { $0.id == id } ? true : (draft.theirs.contains { $0.id == id } ? false : nil) }
         let hot = target == ours && from == !ours
-        let shape = RoundedRectangle(cornerRadius: th.style == .classic ? PN.Radius.m : 0)
+        let shape = PNRoundRect(radius: th.corner(PN.Radius.m, .card))
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 PrepFieldLabel(text: L(ours ? "sheet.ui.s1.ours" : "sheet.ui.s1.theirs")).accessibilityAddTraits(.isHeader)
@@ -124,7 +124,7 @@ struct SheetPeopleView: View {
 
     private func chip(_ p: DraftPerson, ours: Bool) -> some View {
         let other = L(ours ? "sheet.ui.s1.theirs" : "sheet.ui.s1.ours")
-        let shape = RoundedRectangle(cornerRadius: th.style == .classic ? 6 : 0)
+        let shape = PNRoundRect(radius: th.corner(6, .chip))
         return HStack(spacing: 6) {
             Text(p.name).font(th.homeText(14, .semibold)).foregroundStyle(PN.C.text)
                 .lineLimit(1).truncationMode(.tail).frame(maxWidth: 190, alignment: .leading).fixedSize(horizontal: false, vertical: true)

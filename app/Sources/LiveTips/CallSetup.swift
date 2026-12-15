@@ -70,6 +70,7 @@ struct CallSetupView: View {
                     // and Prepare keep theirs in the footer).
                     if model.callType != "transcript" { block(4, title: L("sheet.ui.setup.prep")) { prepSection(buttons: mode == .plan) } } else { briefLine }
                     if let h = problemHint { Label(h, systemImage: "info.circle").font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
+                    if SystemProbe.isHelperError(model.note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
                     options
                 }
                 .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 20)
@@ -389,7 +390,7 @@ struct CallSetupView: View {
         .font(t.homeText(13))
         .foregroundStyle(on ? PN.C.text : PN.C.text3)
         .padding(.leading, 10).padding(.trailing, 4).frame(height: 28)
-        .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? PN.Radius.s : 0).strokeBorder(on ? PN.C.field : PN.C.rule, lineWidth: 1.5))
+        .overlay(PNRoundRect(radius: t.corner(PN.Radius.s, .chip)).strokeBorder(on ? PN.C.field : PN.C.rule, lineWidth: 1.5))
         .help(help)
     }
 
@@ -775,6 +776,7 @@ struct CallSetupView: View {
                         if let h = problemHint {
                             Text(h).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true).pageRow(10)
                         }
+                        if SystemProbe.isHelperError(model.note) { CopyDiagnosticsButton().pageRow(10) }     // PB-243: the helper error card
                     }
                 }
             }
@@ -794,7 +796,7 @@ struct CallSetupView: View {
                                 .foregroundStyle(r == nil ? PN.C.notreadyText : PN.C.text)
                                 .padding(.horizontal, 10).frame(height: 32)
                                 .background(PN.C.surface)
-                                .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+                                .overlay(PNRoundRect(radius: t.corner(6, .field)).strokeBorder(PN.C.field, lineWidth: 1.5))
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -843,7 +845,7 @@ struct CallSetupView: View {
                         Text(p).font(t.homeText(15, .medium)).foregroundStyle(PN.C.text).lineLimit(1)
                             .padding(.horizontal, 10).frame(height: 32)
                             .background(PN.C.surface)
-                            .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+                            .overlay(PNRoundRect(radius: t.corner(6, .field)).strokeBorder(PN.C.field, lineWidth: 1.5))
                     }
                 }
             }
@@ -874,7 +876,7 @@ struct CallSetupView: View {
             Text(value + " ▾").font(t.homeText(15, .medium)).foregroundStyle(PN.C.text)
                 .padding(.horizontal, 10).frame(height: 32)
                 .background(PN.C.surface)
-                .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+                .overlay(PNRoundRect(radius: t.corner(6, .field)).strokeBorder(PN.C.field, lineWidth: 1.5))
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }

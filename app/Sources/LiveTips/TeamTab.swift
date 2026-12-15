@@ -31,12 +31,32 @@ final class TeamStore: ObservableObject {
     @Published private(set) var overview: TeamCalls.Overview?
     @Published private(set) var hits: [TeamCalls.Hit]?
     @Published private(set) var truncated = false
+    /// PB-122 app-T11: the server says a member keeps a searched project in M1 (the footer never names them).
+    @Published private(set) var m1Note = false
+    /// PB-122 app-T11: the SX3 storage policy of `orgID` (from GET /v1/me); unknown is the conservative reading (M1 allowed).
+    @Published private(set) var storagePolicy = OrgStoragePolicy()
+    private var storagePolicyOrg = ""
     @Published private(set) var loading = false
     @Published private(set) var problem: String?
     /// Projects and call types seen in the loaded calls, for their filters (the server has no list of the team's projects).
     @Published private(set) var projects: [ProjectRef] = []
     struct ProjectRef: Identifiable, Hashable { let id: String; let name: String }
     @Published private(set) var types: [String] = []
+    /// PB-15 A17: the call analysis rules file (standard and criterion names), read off the main thread at the first start.
+    @Published private(set) var analysisRules: CallAnalysisPresets.File?
+    /// PB-15 A18: "Average score by person" from the overview's `analysis` block (nil: no card). Its order is not kept here.
+    @Published private(set) var averages: TeamCallAnalysis.Averages?
+
+    /// PB-15 A17: the level the Team tab shows call analysis at for this organization (nil: none, Decision 3 (a), off).
+    static func analysisLevel(_ orgID: String) -> CallAnalysisTeamType.Policy? {
+        TeamCallAnalysis.level(orgs.first { $0.id == orgID })
+    }
+
+    /// PB-15 A17: the Score chip of a row ("Support 78%", "No score"), nil when nothing shows.
+    func chip(_ i: TeamCalls.Item) -> TeamCallAnalysis.Chip? {
+        guard let r = analysisRules else { return nil }
+        return TeamCallAnalysis.chip(i, level: Self.analysisLevel(orgID), rules: r)
+    }
 
     private init() {
         NotificationCenter.default.addObserver(forName: PacenoteAccount.orgsChanged, object: nil, queue: .main) { _ in
@@ -59,20 +79,32 @@ final class TeamStore: ObservableObject {
 
     /// Signed out or the organizations changed: nothing of the team's stays in memory.
     func clear() {
-        people = nil; items = []; next = nil; overview = nil; hits = nil; problem = nil; projects = []; types = []
+        people = nil; items = []; next = nil; overview = nil; averages = nil; hits = nil; problem = nil; projects = []; types = []
+        storagePolicy = OrgStoragePolicy(); storagePolicyOrg = ""
         if !Self.orgs.contains(where: { $0.id == orgID }) { orgID = Self.orgs.first?.id ?? "" }
     }
 
     func start() async {
         if orgID.isEmpty || !Self.orgs.contains(where: { $0.id == orgID }) { orgID = Self.orgs.first?.id ?? "" }
         guard !orgID.isEmpty else { return }
+        if analysisRules == nil { analysisRules = await Task.detached { callAnalysisRules }.value }
         if people == nil { await loadPeople() }
+        await loadStoragePolicy()
         await reload()
+    }
+
+    /// PB-122 app-T11: the organization's `allow_local_only` for the list note. Quiet: a failed read never shows a
+    /// problem on the Team tab, it keeps the conservative reading. Only with the flag on.
+    private func loadStoragePolicy() async {
+        let org = orgID
+        guard sx3On, storagePolicyOrg != org else { return }
+        guard let r = try? await PacenoteAccount.shared.api("GET", "/v1/me"), r.1 == 200, org == orgID else { return }
+        storagePolicy = TeamCalls.storagePolicy(me: r.0, org: org); storagePolicyOrg = org
     }
 
     func switchOrg(_ id: String) async {
         orgID = id; person = ""; team = ""; project = ""; type = ""; series = ""; query = ""
-        people = nil; hits = nil
+        people = nil; hits = nil; averages = nil; storagePolicy = OrgStoragePolicy(); storagePolicyOrg = ""
         await start()
     }
 
@@ -122,7 +154,10 @@ final class TeamStore: ObservableObject {
         guard !loading, !orgID.isEmpty else { return }
         loading = true; defer { loading = false }
         guard let r = await get(TeamCalls.overviewPath(org: orgID, filter: filter)) else { return }
-        if r.1 == 200, let o = TeamCalls.overview(r.0) { overview = o } else { failed(r.0, r.1) }
+        if r.1 == 200, let o = TeamCalls.overview(r.0) {
+            overview = o
+            averages = analysisRules.flatMap { TeamCallAnalysis.averages(r.0, level: Self.analysisLevel(orgID), rules: $0) { self.person($0) } }
+        } else { failed(r.0, r.1) }
     }
 
     func runSearch() async {
@@ -130,10 +165,57 @@ final class TeamStore: ObservableObject {
         loading = true; defer { loading = false }
         AnalyticsTracker.shared.action("team_search", scr: "team_search", o: orgID)
         let t0 = Date()
+        // PB-122 app-T11: with the flag on the search runs on the project search (POST /v1/search), else as before
+        if sx3On, !(project.isEmpty && projects.isEmpty) { await runProjectSearch(t0); return }
+        m1Note = false
         guard let r = await get(TeamCalls.searchPath(org: orgID, q: query, filter: filter)) else { return }
-        AnalyticsTracker.shared.perf("team_search", ms: Int(Date().timeIntervalSince(t0) * 1000), ok: r.1 == 200, o: orgID)
+        AnalyticsTracker.shared.perf("team_search", ms: elapsedMs(t0), ok: r.1 == 200, o: orgID)
         guard r.1 == 200, let s = TeamCalls.search(r.0) else { failed(r.0, r.1); return }
         hits = s.hits; truncated = s.truncated
+    }
+
+    /// Milliseconds since `t0` for a search perf event (a request duration, never drawn): one real-clock read for both search paths.
+    private func elapsedMs(_ t0: Date) -> Int { Int(Date().timeIntervalSince(t0) * 1000) }
+
+    private var sx3On: Bool { SX3Flag.on(AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config)) }
+
+    /// PB-122 app-T11: one POST per project (the chosen one, else every project the list shows), merged. The server
+    /// decides access; the answer carries `m1_note` and no organization, period or person filter (the person is kept here).
+    private func runProjectSearch(_ t0: Date) async {
+        let scope = project.isEmpty ? projects : projects.filter { $0.id == project }
+        let targets = scope.isEmpty ? [ProjectRef(id: project, name: "")] : scope
+        var parts: [TeamCalls.ProjectSearch] = []
+        var refused: (Data, Int)?
+        for p in targets {
+            // the period is applied after the answer, so later pages are followed (a few) for the matches of a short period
+            var cursor: String?
+            for page in 0..<TeamCalls.projectSearchPages {
+                let body = TeamCalls.projectSearchBody(project: p.id, q: query, cursor: cursor)
+                let r: (Data, Int)
+                do { r = try await PacenoteAccount.shared.api("POST", TeamCalls.projectSearchPath, body: body) } catch {
+                    if page > 0 { break }                            // a later page is extra: keep what came
+                    problem = L("team.err.network"); return
+                }
+                if r.1 == 403 && page == 0 { refused = r; break }   // a project this person may not search: the others still answer
+                guard r.1 == 200, let s = TeamCalls.projectSearch(r.0, projectID: p.id, projectName: p.name) else {
+                    if page > 0 { break }
+                    failedSearch(r.0, r.1); return
+                }
+                parts.append(s)
+                guard let n = s.next, !n.isEmpty, n != cursor else { break }
+                cursor = n
+            }
+        }
+        AnalyticsTracker.shared.perf("team_search", ms: elapsedMs(t0), ok: !parts.isEmpty, o: orgID)
+        if parts.isEmpty, let r = refused { failedSearch(r.0, r.1); return }
+        let f = filter
+        let all = TeamCalls.mergeProjectSearch(parts, person: person, from: f.from, to: f.to)
+        hits = all.hits; m1Note = all.m1Note; truncated = false
+    }
+
+    /// A refused project search (the policy is off, 403) is not "your plan has no team view".
+    private func failedSearch(_ d: Data, _ c: Int) {
+        if c == 403 { problem = L("team.err.server", ["text": PacenoteServer.problem(d, status: c)]) } else { failed(d, c) }
     }
 
     func person(_ id: String) -> String {
@@ -290,7 +372,7 @@ struct TeamView: View {
                     let trend = TeamCalls.salesTrend(store.items)
                     if !trend.isEmpty { TeamSalesTrendView(trend: trend) }
                     ForEach(store.items) { i in
-                        TeamCallRow(item: i).contentShape(Rectangle())
+                        TeamCallRow(item: i, chip: store.chip(i)).contentShape(Rectangle())
                             .onTapGesture { open(i, section: "summary", from: "team_calls") }
                             .contextMenu {
                                 if !i.seriesKey.isEmpty {
@@ -304,8 +386,13 @@ struct TeamView: View {
                 }
                 .listStyle(.inset)
             }
+            // PB-122 app-T11: some calls may be kept on a member's Mac only (spec 1A.6)
+            SX3NoteLine(key: SX3TeamNotes.listNote(flagOn: sx3Config, person: store.person, allowLocalOnly: store.storagePolicy.allowLocalOnly))
         }
     }
+
+    /// PB-122 app-T11: the flag `sx3` for the note lines (the cached config, not a disk read on every render).
+    private var sx3Config: Bool { SX3Flag.on(AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config)) }
 
     private func searchResults(_ hits: [TeamCalls.Hit]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -318,7 +405,7 @@ struct TeamView: View {
             } else {
                 List(hits) { h in
                     VStack(alignment: .leading, spacing: 4) {
-                        TeamCallRow(item: h.call)
+                        TeamCallRow(item: h.call, chip: store.chip(h.call))
                         HStack(alignment: .top, spacing: 6) {
                             Text(L("team.field." + h.field)).pnLabel().foregroundStyle(PN.C.text3)
                             Text(h.snippet).font(PN.Font.caption).foregroundStyle(PN.C.text2).lineLimit(2)
@@ -329,17 +416,35 @@ struct TeamView: View {
                 }
                 .listStyle(.inset)
             }
+            // PB-122 app-T11: a member keeps a searched project in M1; the footer never names them
+            SX3NoteLine(key: SX3TeamNotes.searchNote(m1Note: store.m1Note, flagOn: sx3Config))
         }
     }
 
     func open(_ i: TeamCalls.Item, section: String, from: String) {
         AnalyticsTracker.shared.action("open_team_call", scr: from, o: store.orgID)
+        RemoteOpen.remember(call: i.id, project: i.projectID)      // PB-122 app-T16: the page lists the call's files by project
         nav.open(.teamCall(store.orgID, i.id, section))
+    }
+}
+
+extension RemoteOpen {
+    /// PB-122 app-T16: the app's side of an open (the workspace, the core's Python, the API). nil while the flag sx3 is off.
+    @MainActor static func appEnv() -> Env? {
+        let c = AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config)
+        guard SX3Flag.on(c) else { return nil }
+        return Env(root: WorkspaceService.root(support: AppPaths.support.path),
+                   runner: Runner(python: c.engine.sidecarPython, coreDir: c.engine.sidecarDir),
+                   api: PacenoteAccount.shared.base.absoluteString,
+                   get: { path in try? await PacenoteAccount.shared.api("GET", path) },
+                   token: { try? await PacenoteAccount.shared.accessToken() })
     }
 }
 
 struct TeamCallRow: View {
     let item: TeamCalls.Item
+    /// PB-15 A17: the Score chip ("Support 78%", "No score"), nil when the Team tab shows no analysis for this call.
+    var chip: TeamCallAnalysis.Chip? = nil
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -352,7 +457,7 @@ struct TeamCallRow: View {
                 }
                 HStack(spacing: 8) {
                     if let s = item.start { Text(s.formatted(date: .abbreviated, time: .shortened)) }
-                    Text(TeamCalls.length(item.durationS))
+                    if item.durationS > 0 { Text(TeamCalls.length(item.durationS)) }     // PB-122 app-T11: a search hit has no length
                     if !item.projectName.isEmpty { Text(item.projectName).lineLimit(1) }
                     if !item.callType.isEmpty { Text(item.callType) }
                 }
@@ -360,6 +465,7 @@ struct TeamCallRow: View {
             }
             Spacer()
             HStack(spacing: 6) {
+                if let c = chip { TeamAnalysisChipText(chip: c).foregroundStyle(PN.C.text2) }
                 if let s = item.salesShare {      // PB-113 (SX6)
                     Text(L("team.sales.share", ["share": SalesScore.percent(s)])).help(L("team.sales.share.help"))
                 }
@@ -392,6 +498,81 @@ struct TeamSalesTrendView: View {
             Text(L("team.sales.trend.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, 6)
+    }
+}
+
+/// PB-15 A18 (7.2, Decision 5 (b)): "Average score by person", one column per standard, never mixed. People in name order;
+/// a click on a standard's header sorts by its average (high to low, low to high, back to name). The order is this view's
+/// own state: it lasts while the Overview is open and is never saved. Plain text only: no rank, no colour by value, no
+/// mark of the highest or lowest person.
+struct TeamAnalysisAveragesView: View {
+    let averages: TeamCallAnalysis.Averages
+    @State private var sort: TeamCallAnalysis.AverageSort = .name
+
+    private func columnName(_ c: TeamCallAnalysis.AverageColumn) -> String { c.presetNameKey.map { L($0) } ?? c.preset }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L("teamtab.overview.average")).pnSection().foregroundStyle(PN.C.text)
+            // a long list (C-level across teams) scrolls inside the card so the usage table below keeps its room
+            ViewThatFits(in: .vertical) {
+                grid
+                ScrollView { grid }.frame(height: 220)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var grid: some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+            GridRow {
+                Button { sort = .name } label: { header(L("team.col.person"), on: sort == .name, arrow: nil) }
+                    .buttonStyle(.plain)
+                if averages.columns.isEmpty {
+                    // nobody has a run yet: one Score column of "No score"
+                    header(L("teamtab.analysis.score"), on: false, arrow: nil)
+                }
+                ForEach(averages.columns) { c in
+                    Button { sort = TeamCallAnalysis.nextSort(sort, preset: c.preset) } label: { header(columnName(c), on: isSorted(c), arrow: arrow(c)) }
+                        .buttonStyle(.plain)
+                        .help(L("teamtab.analysis.score"))
+                        .accessibilityLabel(L("teamtab.analysis.score") + ": " + columnName(c))
+                }
+            }
+            ForEach(TeamCallAnalysis.sorted(averages, by: sort)) { r in
+                GridRow {
+                    Text(r.name.isEmpty ? L("team.someone") : r.name).font(PN.Font.body).foregroundStyle(PN.C.text).lineLimit(1)
+                    if averages.columns.isEmpty { cell(r, "") }
+                    ForEach(averages.columns) { c in cell(r, c.preset) }
+                }
+            }
+        }
+    }
+
+    private func cell(_ r: TeamCallAnalysis.AverageRow, _ preset: String) -> some View {
+        HStack(spacing: 6) {
+            Text(L(r.value(preset))).foregroundStyle(PN.C.text2)
+            if let u = r.unscoredText(preset) { Text(L(u)).foregroundStyle(PN.C.text3) }
+        }
+        .font(PN.Font.caption)
+    }
+
+    private func isSorted(_ c: TeamCallAnalysis.AverageColumn) -> Bool {
+        if case let .score(p, _) = sort { return p == c.preset }
+        return false
+    }
+
+    private func arrow(_ c: TeamCallAnalysis.AverageColumn) -> String? {
+        if case let .score(p, d) = sort, p == c.preset { return d ? "chevron.down" : "chevron.up" }
+        return nil
+    }
+
+    private func header(_ text: String, on: Bool, arrow: String?) -> some View {
+        HStack(spacing: 3) {
+            Text(text).pnLabel().foregroundStyle(on ? PN.C.text : PN.C.text3)
+            if let arrow { Image(systemName: arrow).font(.system(size: 9)).foregroundStyle(PN.C.text3) }
+        }
+        .contentShape(Rectangle())
     }
 }
 
@@ -430,6 +611,10 @@ struct TeamOverviewView: View {
             if let o = store.overview {
                 summary(o.team).padding(.horizontal, 20).padding(.top, 12)
                 weeks(o.weeks).padding(.horizontal, 20)
+                // PB-15 A18: gated at draw time too, like the row chip, so a policy turned off hides it at once
+                if let a = store.averages, !a.rows.isEmpty, TeamStore.analysisLevel(store.orgID) != nil {
+                    TeamAnalysisAveragesView(averages: a).padding(.horizontal, 20)
+                }
                 Table(rows, sortOrder: $order) {
                     TableColumn(L("team.col.person"), value: \TeamOverviewRow.name)
                     TableColumn(L("team.col.calls"), value: \TeamOverviewRow.calls) { Text("\($0.calls)") + Text($0.n.privateCalls > 0 ? " (\($0.n.privateCalls))" : "").foregroundColor(PN.C.text3) }
@@ -482,10 +667,34 @@ struct TeamCallPage: View {
     @State var section: String
     @State private var detail: TeamCalls.Detail?
     @State private var problem: String?
+    /// PB-15 A17: the analysis answer, read once when the Analysis tab is opened (a served read is a "Who viewed" line).
+    @State private var analysisData: Data?
+    @State private var analysisRules: CallAnalysisPresets.File?
+    @State private var analysisAsked = false
+    @State private var analysisDone = false
+    @State private var analysisProblem: String?
+    @ObservedObject private var sm = SalesMethods.shared
+    // PB-122 app-T16: the call's files on the server, downloaded only when opened and wiped when the page closes
+    @State private var remoteSession = RemoteOpen.newSession()
+    @State private var remotePicks: [RemoteOpen.Pick] = []
+    @State private var remoteFiles: [String: String] = [:]
+    @State private var remoteNote: String?
+    @State private var remoteDown = false
 
-    /// PB-113 (SX6): a sales call also has its scorecard
+    /// PB-15 A17: the level the Team tab shows call analysis at here (nil: none).
+    private var level: CallAnalysisTeamType.Policy? { TeamStore.analysisLevel(orgID) }
+
+    /// PB-113 (SX6): a sales call also has its scorecard; PB-15 A17: an Analysis tab at `scores` and `evidence`
     private func sections(_ d: TeamCalls.Detail) -> [String] {
         ["summary", "decisions", "tasks", "risks", "sheet", "people"] + (d.sales == nil ? [] : ["sales"])
+            + (TeamCallAnalysis.tab(level: level, isPrivate: d.isPrivate) ? ["analysis"] : [])
+    }
+
+    /// The Sales method's criterion names by their run key ("method.<method>.<key>"), as on the person's own page.
+    private var methodNames: [String: String] {
+        var m: [String: String] = [:]
+        for meth in sm.methods { for c in meth.criteria where !c.name.isEmpty { m["method.\(meth.key).\(c.key)"] = c.name } }
+        return m
     }
 
     var body: some View {
@@ -511,8 +720,49 @@ struct TeamCallPage: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(PN.C.bg)
-        .task { await load() }
+        .task { await load(); await remoteList() }
+        .onDisappear { remoteClose() }
+        .onChange(of: section) { _, s in if s == "analysis" { Task { await loadAnalysis() } } }
         .trackScreen("team_call_page", sub: section, o: orgID)
+    }
+
+    /// PB-122 app-T16: list the call's files (metadata only, no "who viewed" row); with the server down say so.
+    private func remoteList() async {
+        guard let env = RemoteOpen.appEnv(), let project = RemoteOpen.project(ofCall: callID) else { return }
+        let target = RemoteOpen.Target.colleague(projectID: project, callID: callID)
+        remoteSession = RemoteOpen.newSession()          // a page shown again starts a new session (the old one was closed)
+        remoteDown = false; remoteNote = nil
+        RemoteOpen.activate(remoteSession)
+        switch await RemoteOpen.list(target, env: env) {
+        case .items(let items): remotePicks = RemoteOpen.picks(items, target: target)
+        case .offline: remoteDown = true; remoteNote = L("storage.serverDown"); RemoteOpen.serverDown(session: remoteSession, env: env)
+        case .refused: remotePicks = []
+        }
+    }
+
+    /// Opening one file downloads it into the workspace (purpose open: the owner sees it in "Who viewed my calls").
+    private func remoteOpen(_ pick: RemoteOpen.Pick) {
+        if let f = remoteFiles[pick.id] { NSWorkspace.shared.open(URL(fileURLWithPath: f)); return }
+        guard let env = RemoteOpen.appEnv(), let project = RemoteOpen.project(ofCall: callID) else { return }
+        let session = remoteSession
+        Task {
+            let out = await RemoteOpen.open(session: session, target: .colleague(projectID: project, callID: callID), picks: [pick], env: env)
+            switch out {
+            case .opened(let o):
+                remoteFiles.merge(o.files) { _, b in b }
+                remoteNote = o.failed.isEmpty ? nil : L("team.err.server", ["text": o.failed.values.sorted().joined(separator: ", ")])
+                if let f = o.files[pick.id] { NSWorkspace.shared.open(URL(fileURLWithPath: f)) }
+            case .serverDown: remoteFiles = [:]; remoteDown = true; remoteNote = L("storage.serverDown")
+            case .refused(let r), .failed(let r): remoteNote = L("team.err.server", ["text": r])
+            case .nothing: break
+            }
+        }
+    }
+
+    private func remoteClose() {
+        guard let env = RemoteOpen.appEnv() else { return }
+        RemoteOpen.close(session: remoteSession, env: env)
+        remoteFiles = [:]
     }
 
     private func load() async {
@@ -520,6 +770,36 @@ struct TeamCallPage: View {
             let (d, c) = try await PacenoteAccount.shared.api("GET", "/v1/calls/" + callID + "?" + TeamCalls.query([("org_id", orgID)]))
             if c == 200, let x = TeamCalls.detail(d) { detail = x } else { problem = L("team.err.server", ["text": PacenoteServer.problem(d, status: c)]) }
         } catch { problem = L("team.err.network") }
+        if section == "analysis" { await loadAnalysis() }
+    }
+
+    /// PB-15 A17: `GET /v1/calls/{id}/analysis`, once, only when the level allows it and the call is not private. Not
+    /// served (404), the plan (403), an older server (405) or a gone call (410): "Nothing here", no error.
+    private func loadAnalysis() async {
+        guard !analysisAsked, let d = detail, TeamCallAnalysis.fetches(level: level, isPrivate: d.isPrivate) else { return }
+        analysisAsked = true
+        defer { analysisDone = true }
+        if analysisRules == nil { analysisRules = await Task.detached { callAnalysisRules }.value }
+        sm.load()
+        do {
+            let (data, c) = try await PacenoteAccount.shared.api("GET", TeamCallAnalysis.path(org: orgID, call: callID))
+            if c == 200 { analysisData = data } else if !TeamCallAnalysis.quietMiss(c) {
+                analysisProblem = L("team.err.server", ["text": PacenoteServer.problem(data, status: c)])
+            }
+        } catch { analysisProblem = L("team.err.network") }
+    }
+
+    @ViewBuilder private func analysis(_ d: TeamCalls.Detail) -> some View {
+        if let p = analysisProblem {
+            Text(p).font(PN.Font.body).foregroundStyle(PN.C.danger)
+        } else if let data = analysisData, let rules = analysisRules,
+                  let v = TeamCallAnalysis.shown(data, level: level, isPrivate: d.isPrivate, rules: rules, lang: L10n.lang, methodNames: methodNames) {
+            TeamAnalysisCard(v: v)
+        } else if analysisDone || !TeamCallAnalysis.fetches(level: level, isPrivate: d.isPrivate) {
+            muted(L("team.none"))
+        } else {
+            PNSpinner(size: 16)
+        }
     }
 
     private func head(_ d: TeamCalls.Detail) -> some View {
@@ -551,6 +831,12 @@ struct TeamCallPage: View {
             if d.recording != nil || d.transcript != nil {
                 Text(L("team.drive.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
+            if !remotePicks.isEmpty && !remoteDown {      // PB-122 app-T16: server down shows no file at all
+                HStack(spacing: 8) {
+                    ForEach(remotePicks) { pick in Button(pick.item.name) { remoteOpen(pick) }.buttonStyle(.pnSecondary) }
+                }
+            }
+            if let n = remoteNote { Text(n).font(PN.Font.caption).foregroundStyle(PN.C.danger) }
         }
     }
 
@@ -563,6 +849,7 @@ struct TeamCallPage: View {
         case "people": people(d)
         case "sales":
             if let c = d.sales { TeamSalesCard(card: c) } else { muted(L("team.none")) }
+        case "analysis": analysis(d)
         default:
             if d.summary.isEmpty { muted(L("team.none")) } else {
                 Text((try? AttributedString(markdown: d.summary, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
@@ -625,8 +912,8 @@ struct TeamCallPage: View {
 }
 
 /// PB-113 (SX6): the scorecard of a colleague's sales call, read only: each criterion's score 0/1/2 (N/A when
-/// skipped) with its short quote (at most 20 words, D49) and time, plan vs fact, the next step's state and the kinds
-/// of the deal risks.
+/// skipped) with its time, plan vs fact, the next step's state and the kinds of the deal risks. No quotes (PB-15 A12,
+/// Decision 15 (a)): the person's own Sales card on the Mac keeps them.
 struct TeamSalesCard: View {
     let card: SalesScore.Card
     @ObservedObject private var sm = SalesMethods.shared
@@ -638,8 +925,8 @@ struct TeamSalesCard: View {
             ForEach(Array(card.rows.enumerated()), id: \.offset) { _, r in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(head(r, method)).font(PN.Font.body)
-                    if !r.quote.isEmpty {
-                        Text(quote(r)).font(PN.Font.caption).foregroundStyle(PN.C.text2).textSelection(.enabled)
+                    if !r.t.isEmpty {
+                        Text(String(r.t.prefix(8))).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                     }
                 }
             }
@@ -664,9 +951,81 @@ struct TeamSalesCard: View {
         let score: String = r.score.map { L("sales.score", ["score": "\($0)"]) } ?? L("sales.score.na")
         return name + ": " + score
     }
+}
 
-    private func quote(_ r: SalesScore.Row) -> String {
-        "\u{201C}" + r.quote + "\u{201D}" + (r.t.isEmpty ? "" : " " + String(r.t.prefix(8)))
+/// PB-15 A17 (spec 7.2, 10.4): the Score chip of a team call row, "Support 78%" or "No score"; the standard's name on hover.
+struct TeamAnalysisChipText: View {
+    let chip: TeamCallAnalysis.Chip
+    var body: some View {
+        let name = chip.presetNameKey.map { L($0) } ?? chip.preset
+        Text(L(chip.text(name: name))).monospacedDigit()
+            .help(L("analysis.preset", ["preset": name]))
+            .accessibilityLabel(L("teamtab.analysis.score") + ": " + L(chip.text(name: name)))
+    }
+}
+
+/// PB-15 A17 (spec 7.2, 10.4): the analysis of a colleague's call, read only. The standard and its percent (or the state),
+/// the criteria with their level marks and names. At `evidence`, for a call that carries it, a click on a criterion shows
+/// its explanation, the quotes with their times as plain text (the lead has no transcript) and the better phrase; a call
+/// read at `scores` under `evidence` says "Scores only for this call". What is shown comes from TeamCallAnalysis
+/// (CoreChecks callAnalysisVisibilityPB15); this view only draws it.
+struct TeamAnalysisCard: View {
+    let v: TeamCallAnalysis.Shown
+    @State private var open = Set<String>()
+
+    var body: some View {
+        let name = v.presetNameKey.map { L($0) } ?? v.preset
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(L("analysis.preset", ["preset": name])).pnSection()
+                Spacer()
+                if v.score != nil, let h = v.headline { Text(L(h)).font(PN.Font.body).monospacedDigit() }
+            }
+            if v.score == nil, let h = v.headline { Text(L(h)).font(PN.Font.body).foregroundStyle(PN.C.text2) }
+            if let n = v.note { Text(L(n)).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+            ForEach(v.rows, id: \.key) { r in row(r) }
+        }
+    }
+
+    @ViewBuilder private func row(_ r: CallAnalysisSection.Row) -> some View {
+        let more = v.withEvidence && (!r.explanation.isEmpty || !r.evidence.isEmpty || !r.better.isEmpty)
+        let isOpen = open.contains(r.key)
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                if isOpen { open.remove(r.key) } else { open.insert(r.key) }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    AnalysisLevelMark(glyph: r.glyph)
+                    Text(r.name).font(PN.Font.body).foregroundStyle(PN.C.text)
+                    Spacer(minLength: 8)
+                    if more {
+                        Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(PN.C.text3)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!more)
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(L(r.glyph.labelKey))
+            if isOpen && more {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !r.explanation.isEmpty { Text(r.explanation).font(PN.Font.caption).foregroundStyle(PN.C.text2) }
+                    ForEach(Array(r.evidence.enumerated()), id: \.offset) { _, q in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\u{201C}" + q.quote + "\u{201D}").font(PN.Font.body).textSelection(.enabled)
+                            if !q.t.isEmpty { Text(L(q.label)).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+                        }
+                    }
+                    if !r.better.isEmpty {
+                        Text(L("analysis.better")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                        Text(r.better).font(PN.Font.body).textSelection(.enabled)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 20)
+            }
+        }
     }
 }
 
@@ -677,20 +1036,25 @@ struct AccountCallViewsSection: View {
     @State private var views: [TeamCalls.View]?
     @State private var failed = false
     @State private var open = false
+    /// The shot harness only (`callViewsScenes`): a fixed list shown open, nothing is loaded.
+    nonisolated(unsafe) static var shotViews: [TeamCalls.View]?
 
     var body: some View {
         if acct.me?.orgs.contains(where: { !$0.visibleTo.isEmpty }) == true {
             Section {
                 Text(L("views.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                if open {
-                    if let v = views {
+                if open || Self.shotViews != nil {
+                    if let v = views ?? Self.shotViews {
                         if v.isEmpty { Text(L("views.none")).foregroundStyle(PN.C.text2) }
                         ForEach(v) { x in
-                            HStack {
-                                Text(x.viewer).lineLimit(1)
-                                Text(x.title.isEmpty ? L("team.untitled") : x.title).foregroundStyle(PN.C.text2).lineLimit(1)
-                                Spacer()
-                                if let at = x.at { Text(at.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(PN.C.text3) }
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(x.viewer).lineLimit(1)
+                                    Text(x.title.isEmpty ? L("team.untitled") : x.title).foregroundStyle(PN.C.text2).lineLimit(1)
+                                    Spacer()
+                                    if let at = x.at { Text(at.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(PN.C.text3) }
+                                }
+                                if let k = x.reasonKey { Text(L(k)).foregroundStyle(PN.C.text3).lineLimit(1) }
                             }
                             .font(PN.Font.caption)
                         }
@@ -713,5 +1077,28 @@ struct AccountCallViewsSection: View {
         AnalyticsTracker.shared.screen("call_views")
         guard let r = try? await acct.api("GET", "/v1/me/call-views?days=90"), r.1 == 200, let v = TeamCalls.views(r.0) else { failed = true; return }
         views = v; failed = false
+    }
+}
+
+// PB-122 app-T15: the shot of Settings > Account > Who viewed my calls with purposes (`--render-sheet-shots`, prefix
+// `settings-account-views`): a prep, a manager, an open row and a row from an older server without a purpose.
+// Demo data only (Mike Carter, Emily Parker); nothing is loaded.
+extension SheetShots {
+    func callViewsScenes() -> [Scene] {
+        [Scene(name: "settings-account-views", size: NSSize(width: 720, height: 1500), make: {
+            let ses = PacenoteServer.Session(refreshToken: "demo", refreshExpires: ShotDemo.now.addingTimeInterval(50 * 86400),
+                                             email: "mike@example.com", name: "Mike Carter")
+            let me = PacenoteServer.me(["user": ["email": "mike@example.com", "name": "Mike Carter"], "organizations": [
+                ["id": "o2", "name": "Northwind Studio", "kind": "team", "org_role": "member", "plan": "team", "visible_to": ["team_lead"]]]])
+            PacenoteAccount.shared.shotState(session: ses, me: me)
+            let iso = ISO8601DateFormatter()
+            func at(_ h: Double) -> String { iso.string(from: ShotDemo.now.addingTimeInterval(-h * 3600)) }
+            AccountCallViewsSection.shotViews = TeamCalls.views(try! JSONSerialization.data(withJSONObject: ["days": 90, "items": [
+                ["call_id": "c1", "title": "Weekly sync", "viewer_name": "Emily Parker", "viewer_email": "emily@example.com", "at": at(3), "reason": "prep"],
+                ["call_id": "c2", "title": "Pricing review", "viewer_name": "Emily Parker", "viewer_email": "emily@example.com", "at": at(26), "reason": "manager"],
+                ["call_id": "c2", "title": "Pricing review", "viewer_name": "Emily Parker", "viewer_email": "emily@example.com", "at": at(26), "reason": "open"],
+                ["call_id": "c3", "title": "Intro with Northwind", "viewer_name": "", "viewer_email": "emily@example.com", "at": at(50)]]]))
+            return AnyView(AccountSettingsPane())
+        })]
     }
 }

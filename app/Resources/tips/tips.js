@@ -18,7 +18,7 @@
       rec: { start: 'Record the call', sound: 'Record the sound', screen: 'Record the sound and the screen', rec: 'Rec', paused: 'Paused',
         pause: 'Pause the recording', resume: 'Resume the recording', stop: 'Stop and save the recording', source: 'Record another window or screen',
         settings: 'Recording settings', choosing: 'Choose what to record…', starting: 'Starting the recording…', menu: 'Recording',
-        hint: 'Saved on this Mac in the project\'s video folder',
+        hint: 'Kept with the call, never sent to an AI',
         armTitle: 'Record this call', armOff: 'Off', armSound: 'Sound', armScreen: 'Sound and screen', armChange: 'Change', armChoose: 'Choose what to record',
         armStarts: 'Starts with Start listening. Pacenote\'s own windows are never recorded.', armSoundNote: 'The call\'s sound and your microphone, starts with Start listening.' },
       micStalled: 'The microphone stopped', cantHear: "Can't hear the other side", asrBehind: (o) => `Transcription is ${o.n} s behind`,
@@ -28,7 +28,8 @@
       questionsCap: (a, b) => `Questions: ${a} of ${b} asked`, questionsHead: 'Questions for the call', qState: { todo: 'not asked yet', asked: 'asked' },
       agendaOpen: 'Show the whole agenda', agendaClose: 'Hide the agenda', agendaHint: 'A click moves an item on:', agendaLegend: ['not raised', 'now', 'done', 'skipped, not relevant'],
       agState: { todo: 'not raised', now: 'now', raised: 'raised, not decided', done: 'done', skip: 'skipped' },
-      kinds: { answer: 'Answer', turn: 'Your turn', onme: 'On me', docs: 'From docs', finish: 'min left', neutral: 'Note', answered: 'Answered', risk: 'Risk', decision_conflict: 'Decided earlier', agreement_mismatch: 'Agreed earlier',
+      agPoints: (k, n) => `${k} of ${n}`, agPointState: (c) => c ? 'covered' : 'not covered yet',
+      kinds: { answer: 'Answer', turn: 'Your turn', onme: 'On me', docs: 'From docs', finish: 'min left', neutral: 'Note', answered: 'Answered', risk: 'Risk', decision_conflict: 'Decided earlier', agreement_mismatch: 'Agreed earlier', hold: 'Say while waiting', threadref: 'Question',
         objection: 'Objection', qualify: 'Qualify', pain: 'Pain', next_step: 'Next step', competitor: 'Competitor', signal: 'Buying signal', price_limit: 'Price limit', stakeholder: 'Stakeholder' },
       firstHint: (k) => `Press ${k.h} when you need help · ${k.l} proactive tips`,
       deal: { tab: 'Deal', unknown: 'Unknown', partial: 'Partly', known: 'Known', objections: 'Objections', next: 'Next step', signals: 'Signals', noNext: 'No next step with a date yet', cycle: 'Click to change the state',
@@ -42,10 +43,22 @@
       from: 'from', endCall: 'End call', endingBtn: 'Ending…', endCallTip: 'End the call: Pacenote stops listening and writes the notes', saidIt: 'Said it', collapse: 'Collapse', expand: 'Expand', notByVoice: 'On this meeting, not matched by voice', del: 'Delete', delConfirm: 'Click again to delete', delTip: 'Delete this line from the transcript', restore: 'Restore', lineDeleted: 'Line deleted: it leaves the transcript after the call', backAuto: 'Back to latest', shorter: 'Shorter', hide: 'Hide', pin: 'Pin', unpin: 'Unpin', edit: 'Edit', save: 'Save', cancel: 'Cancel', rateUsed: 'Useful', ratePartly: 'Fine, but off the point', rateNot: 'Not useful', rateWhy: 'What was off?', rateComment: 'A comment, if you like (what to keep, what to change)', rateSave: 'Save', rateSkip: 'Skip', rateThanks: 'Rated: Pacenote learns from it after the call', reasons: { wrong_fact: 'Wrong fact', late: 'Too late', too_long: 'Too long', off_topic: 'Not relevant', not_for_client: 'Not for this client' },
       unverified: 'Not verified against documents',
       cardUpdated: 'updated', cardUpdatedTip: 'The answer card was replaced by a fuller answer',
+      holdWait: 'Not the answer yet: the answer is coming',
       next: (t, m) => `${t} in ${m} min`, notPrepared: 'not prepared', ready: 'brief ready', preparing: 'preparing', prepare: 'Prepare', open: 'Open',
       ask: 'Ask about this project', help: 'Help',
-      card: { rec: 'Recording', help: 'Help now', expand: 'Expand to the tips window', prev: '‹ Previous tip', latest: 'Latest tip ›', of: (p) => `Tip ${p.i} of ${p.n}`, fresh: 'new', problem: 'Recording problem', open: 'Open the window' },
-      tabs: { transcript: 'Transcript', onme: (n) => `On me · ${n}`, brief: 'Brief' },
+      card: { rec: 'Recording', help: 'Help now', expand: 'Expand to the tips window', prev: '‹ Previous tip', latest: 'Latest tip ›', of: (p) => `Tip ${p.i} of ${p.n}`, fresh: 'new', problem: 'Recording problem', open: 'Open the window',
+        askPh: 'Ask about the project', askBtn: 'Ask', asked: 'Asked, answer in the Questions tab', askedOpen: 'Open Questions', askedAgain: 'Ask another' },
+      tabs: { transcript: 'Transcript', onme: (n) => `On me · ${n}`, brief: 'Brief', questions: (n) => n ? `Questions · ${n}` : 'Questions' },
+      th: { status: { searching: 'Searching', found: 'Found', not_found: 'Not found', clarify: 'Needs a detail', limit: 'Spend limit', failed: 'Search failed' },
+        prelim: 'Preliminary', prelimTip: 'A quick answer from the tips model; the search checks it', searching: 'Searching the project…',
+        say: 'Say', details: 'Details', facts: 'Facts', sources: 'Sources', changed: 'Updated',
+        changedTip: 'The search changed the quick answer', was: 'was', now: 'now',
+        clarify: 'Which one do you mean?', followUp: 'Ask more in this thread', send: 'Ask', limit: 'The spend limit for AI is reached: the search did not run.',
+        failed: 'The search did not finish, so this is not a "not found" and the preliminary answer is unchecked. Ask again in a moment.', serverNA: 'The project files on the server are not available yet, so the search did not run and the preliminary answer is unchecked.',
+        modelFixed: 'The ChatGPT account searches on its own model: the model chosen for the preparation does not apply.',
+        empty: 'Type a question below. The answer comes here, with its sources, and the transcript keeps going.',
+        newQ: 'Ask about this project', newChat: 'New question', newHint: 'Ask about this project. The answer comes here, with its sources, and the transcript keeps going.',
+        ref: 'Answer in the Questions tab', newMark: 'new answer' },
       vb: { show: 'Show text', hide: 'Hide text', failed: (w) => `Not copied: ${w}`, aria: (t) => `${t}, verbatim text`,   // PB-102
             empty: (w) => `Nothing found: ${w}`, ariaCustom: (t) => `${t}, custom block` },   // PB-101
       newVoice: 'New voice:', name: 'Name', client: 'Client', team: 'Team', speakersH: 'Speakers', spkCount: (o) => o.u ? `${o.n}, ${o.u} to name` : `${o.n}`, spkShow: 'Show the speakers', spkHide: 'Hide the speakers', namedOf: (o) => `${o.n} of ${o.m} named`, notNamed: 'not named yet',
@@ -101,8 +114,8 @@
         expand: 'Expand', collapse: 'One window', expandTt: 'Slides next to the tips: the window gets twice as wide', collapseTt: 'Back to one window: the slide on top, the tips below' },
       doneQ: 'Done?', markDone: 'Mark done', onThemKind: 'On them', closed: 'Closed',
       noItems: 'Nothing on you yet', notMine: 'Not mine', trShow: 'Show transcript', trHide: 'Hide transcript', trAria: 'Transcript', trEmptyReady: 'The transcript appears when the call starts listening.', trEmptyLive: 'Nothing said yet.', langMarker: (n) => `Language: ${n}`, cl: { head: 'Call language', mixed: 'mixed', tipsIn: 'Tips in', more: 'More languages…', foot: 'Applies from the next phrase. This call only.', tip: (n) => `Call language: ${n}. Click to change`, tipMixed: (n) => `Call language: ${n}`, aria: (n) => `Call language: ${n}. Change`, resume: 'Applies when you resume.', off: 'Recorder is not running.', ok: (n, tips) => `${tips ? 'Call and tips language' : 'Call language'}: ${n}. Applies from the next phrase.`, fail: 'Could not change the language. Try again.', tipsFail: 'Call language changed, but the tips language did not. Try again.' }, close: 'Close', noBriefYet: 'No brief for this call yet.',
-      readyStatus: 'Ready', readyTitle: 'Ready when you are', startListening: 'Start listening', openBrief: 'Open brief',
-      listeningTitle: 'Listening', tipsOffTitle: 'Transcript only', tipsOffSub: 'Tips are off. The summary and the follow-up come after the call. Turn tips on in Call settings.', listeningSub: (k) => `Tips show up here when they matter. Stuck? Press ${k}.`, onDevice: 'Audio stays on this Mac',
+      readyStatus: 'Waiting', readyTitle: 'Waiting for the call', readySub: 'Recording starts when someone speaks', meAsk: 'You are speaking, start recording?', startListening: 'Start listening', openBrief: 'Open brief',
+      listeningTitle: 'Listening', tipsOffTitle: 'Transcript only', tipsOffSub: 'Tips are off. The summary and the follow-up come after the call. Turn tips on in Call settings.', listeningSub: (k) => `Tips show up here when they matter. Stuck? Press ${k}.`, onDevice: 'Transcribed on this Mac',
       searched: (o) => `You searched: ${o.q}`, heardMeta: (o) => `Heard${o.who ? ' from ' + o.who : ''}, searching the project`, heardAnswer: (o) => `${o.who ? o.who + ' asked' : 'Asked'}: ${o.q}`, shorterMeta: 'Shorter', applied: 'Settings applied', prepReady: 'The brief is ready',
       translatedFrom: (o) => o.lang ? `translated from ${o.lang}` : 'translated', translatedTip: 'Spoken in another language and written in the call language', speakerN: (o) => `Speaker ${o.n}`, yourTurn: 'Your turn: give your update', me: 'Me', them: 'Unknown voice', lineWhoTip: 'The voice was not recognised. Click to say who said this line.', lineWhoSaved: 'Saved: the transcript shows it after the call',
       briefReady: (o) => o.at ? `Brief ready · ${o.at}` : 'Brief ready', briefPreparing: 'Preparing the brief…', briefFailed: 'The brief could not be prepared', noBrief: 'No brief yet',
@@ -115,7 +128,7 @@
       rec: { start: 'Записати дзвінок', sound: 'Записати звук', screen: 'Записати звук і екран', rec: 'Запис', paused: 'Пауза',
         pause: 'Призупинити запис', resume: 'Продовжити запис', stop: 'Зупинити і зберегти запис', source: 'Записувати інше вікно чи екран',
         settings: 'Налаштування запису', choosing: 'Оберіть, що записувати…', starting: 'Запускаю запис…', menu: 'Запис',
-        hint: 'Зберігається на цьому Mac у папці video проєкту' ,
+        hint: 'Зберігається з дзвінком, ніколи не йде в AI' ,
         armTitle: 'Записати цей дзвінок', armOff: 'Ні', armSound: 'Звук', armScreen: 'Звук і екран', armChange: 'Змінити', armChoose: 'Обрати, що записувати',
         armStarts: 'Почнеться разом із «Почати слухати». Вікна Pacenote ніколи не записуються.', armSoundNote: 'Звук дзвінка і ваш мікрофон, почнеться разом із «Почати слухати».' },
       micStalled: 'Мікрофон зупинився', cantHear: 'Не чую іншу сторону', asrBehind: (o) => `Транскрипція відстає на ${o.n} с`,
@@ -125,7 +138,8 @@
       questionsCap: (a, b) => `Питання: поставлено ${a} з ${b}`, questionsHead: 'Питання на дзвінок', qState: { todo: 'ще не спитав', asked: 'спитав' },
       agendaOpen: 'Показати всю агенду', agendaClose: 'Сховати агенду', agendaHint: 'Клік по пункту змінює його стан:', agendaLegend: ['не піднято', 'зараз', 'зроблено', 'пропущено, неактуально'],
       agState: { todo: 'не піднято', now: 'зараз', raised: 'піднято, не вирішено', done: 'зроблено', skip: 'пропущено' },
-      kinds: { answer: 'Відповідь', turn: 'Твоя черга', onme: 'На мені', docs: 'З документів', finish: 'хв лишилось', neutral: 'Нотатка', answered: 'Відповіли', risk: 'Ризик', decision_conflict: 'Вже вирішено', agreement_mismatch: 'Домовлялись раніше',
+      agPoints: (k, n) => `${k} з ${n}`, agPointState: (c) => c ? 'розглянуто' : 'ще не розглянуто',
+      kinds: { answer: 'Відповідь', turn: 'Твоя черга', onme: 'На мені', docs: 'З документів', finish: 'хв лишилось', neutral: 'Нотатка', answered: 'Відповіли', risk: 'Ризик', decision_conflict: 'Вже вирішено', agreement_mismatch: 'Домовлялись раніше', hold: 'Скажи, поки чекаєш', threadref: 'Питання',
         objection: 'Заперечення', qualify: 'Кваліфікація', pain: 'Біль', next_step: 'Наступний крок', competitor: 'Конкурент', signal: 'Сигнал купівлі', price_limit: 'Межа ціни', stakeholder: 'Стейкхолдер' },
       firstHint: (k) => `Натисніть ${k.h}, коли потрібна допомога · ${k.l} проактивні підказки`,
       deal: { tab: 'Угода', unknown: 'Невідомо', partial: 'Частково', known: 'Відомо', objections: 'Заперечення', next: 'Наступний крок', signals: 'Сигнали', noNext: 'Ще немає наступного кроку з датою', cycle: 'Клік змінює стан',
@@ -138,10 +152,22 @@
       from: 'джерело:', endCall: 'Завершити', endingBtn: 'Завершую…', endCallTip: 'Завершити дзвінок: Pacenote перестане слухати і напише нотатки', saidIt: 'Сказав', collapse: 'Згорнути', expand: 'Розгорнути', notByVoice: 'Є на цій зустрічі, не за голосом', del: 'Видалити', delConfirm: 'Клацніть ще раз, щоб видалити', delTip: 'Видалити репліку з транскрипту', restore: 'Повернути', lineDeleted: 'Репліку видалено: її не буде в транскрипті після дзвінка', backAuto: 'До останньої', shorter: 'Коротше', hide: 'Сховати', pin: 'Закріпити', unpin: 'Відкріпити', edit: 'Виправити', save: 'Зберегти', cancel: 'Скасувати', rateUsed: 'Корисно', ratePartly: 'Ніби ок, але не в тему', rateNot: 'Не корисно', rateWhy: 'Що не так?', rateComment: 'Коментар, якщо хочете (що лишити, що змінити)', rateSave: 'Зберегти', rateSkip: 'Пропустити', rateThanks: 'Оцінено: Pacenote врахує це після дзвінка', reasons: { wrong_fact: 'Хибний факт', late: 'Запізно', too_long: 'Задовго', off_topic: 'Не стосується', not_for_client: 'Не для цього клієнта' },
       unverified: 'Не звірено з документами',
       cardUpdated: 'оновлено', cardUpdatedTip: 'Картку відповіді замінила повніша відповідь',
+      holdWait: 'Це ще не відповідь: відповідь готується',
       next: (t, m) => `${t} за ${m} хв`, notPrepared: 'не підготовлено', ready: 'бриф готовий', preparing: 'готується', prepare: 'Підготувати', open: 'Відкрити',
       ask: 'Запитай про проєкт', help: 'Допоможи',
-      card: { rec: 'Запис', help: 'Допоможи', expand: 'Розгорнути у вікно підказок', prev: '‹ Попередня', latest: 'Остання ›', of: (p) => `Підказка ${p.i} з ${p.n}`, fresh: 'нова', problem: 'Проблема із записом', open: 'Відкрити вікно' },
-      tabs: { transcript: 'Транскрипт', onme: (n) => `На мені · ${n}`, brief: 'Бриф' },
+      card: { rec: 'Запис', help: 'Допоможи', expand: 'Розгорнути у вікно підказок', prev: '‹ Попередня', latest: 'Остання ›', of: (p) => `Підказка ${p.i} з ${p.n}`, fresh: 'нова', problem: 'Проблема із записом', open: 'Відкрити вікно',
+        askPh: 'Запитай про проєкт', askBtn: 'Спитати', asked: 'Запитано, відповідь у вкладці «Питання»', askedOpen: 'Відкрити питання', askedAgain: 'Ще одне' },
+      tabs: { transcript: 'Транскрипт', onme: (n) => `На мені · ${n}`, brief: 'Бриф', questions: (n) => n ? `Питання · ${n}` : 'Питання' },
+      th: { status: { searching: 'Шукаю', found: 'Знайшов', not_found: 'Не знайшов', clarify: 'Треба уточнити', limit: 'Ліміт витрат', failed: 'Пошук не вдався' },
+        prelim: 'Попередньо', prelimTip: 'Швидка відповідь моделі підказок; пошук її перевіряє', searching: 'Шукаю в проєкті…',
+        say: 'Що сказати', details: 'Деталі', facts: 'Факти', sources: 'Джерела', changed: 'Уточнено',
+        changedTip: 'Пошук змінив швидку відповідь', was: 'було', now: 'стало',
+        clarify: 'Що саме маєш на увазі?', followUp: 'Уточни в цьому треді', send: 'Спитати', limit: 'Ліміт витрат на AI вичерпано: пошук не запускався.',
+        failed: 'Пошук не завершився, тож це не «не знайшов», а попередня відповідь не перевірена. Спитай ще раз за хвилину.', serverNA: 'Файли проєкту на сервері поки недоступні, тому пошук не запускався, а попередня відповідь не перевірена.',
+        modelFixed: 'Акаунт ChatGPT шукає на власній моделі: модель, обрана для підготовки, тут не діє.',
+        empty: 'Напиши питання внизу. Відповідь з джерелами прийде сюди, а транскрипт іде далі.',
+        newQ: 'Спитай про цей проєкт', newChat: 'Нове питання', newHint: 'Спитай про цей проєкт. Відповідь з джерелами прийде сюди, а транскрипт іде далі.',
+        ref: 'Відповідь у вкладці Питання', newMark: 'нова відповідь' },
       vb: { show: 'Показати текст', hide: 'Сховати текст', failed: (w) => `Не скопійовано: ${w}`, aria: (t) => `${t}, дослівний текст`,   // PB-102
             empty: (w) => `Нічого не знайдено: ${w}`, ariaCustom: (t) => `${t}, власний блок` },   // PB-101
       newVoice: 'Новий голос:', name: 'Назвати', client: 'Клієнт', team: 'Команда', speakersH: 'Спікери', spkCount: (o) => o.u ? `${o.n}, ${o.u} без імені` : `${o.n}`, spkShow: 'Показати спікерів', spkHide: 'Сховати спікерів', namedOf: (o) => `названо ${o.n} з ${o.m}`, notNamed: 'ще без імені',
@@ -195,8 +221,8 @@
         autoTt: 'Слайди гортаються самі за розкладом, з сигналом', compTt: 'Сховати абзаци «можна пропустити»', swap: 'Поміняти місцями слайди і підказки',
         expand: 'Розгорнути', collapse: 'Одне вікно', expandTt: 'Слайди поруч із підказками: вікно стає вдвічі ширшим', collapseTt: 'Назад в одне вікно: слайд зверху, підказки внизу' },
       noItems: 'Поки нічого на тобі', notMine: 'Не моє', trShow: 'Показати транскрипт', trHide: 'Сховати транскрипт', trAria: 'Транскрипт', trEmptyReady: 'Транскрипт з’явиться, коли дзвінок почне слухати.', trEmptyLive: 'Поки ніхто нічого не сказав.', langMarker: (n) => `Мова: ${n}`, cl: { head: 'Мова дзвінка', mixed: 'змішана', tipsIn: 'Підказки', more: 'Інші мови…', foot: 'Діє з наступної фрази. Лише для цього дзвінка.', tip: (n) => `Мова дзвінка: ${n}. Клацніть, щоб змінити`, tipMixed: (n) => `Мова дзвінка: ${n}`, aria: (n) => `Мова дзвінка: ${n}. Змінити`, resume: 'Діє, коли ви продовжите.', off: 'Запис не йде.', ok: (n, tips) => `${tips ? 'Мова дзвінка і підказок' : 'Мова дзвінка'}: ${n}. Діє з наступної фрази.`, fail: 'Не вдалося змінити мову. Спробуйте ще раз.', tipsFail: 'Мову дзвінка змінено, а мову підказок ні. Спробуйте ще раз.' }, close: 'Закрити', noBriefYet: 'Брифу для цього дзвінка ще немає.',
-      readyStatus: 'Готово', readyTitle: 'Можна починати', startListening: 'Почати слухати', openBrief: 'Відкрити бриф',
-      listeningTitle: 'Слухаю', tipsOffTitle: 'Лише транскрипт', tipsOffSub: 'Підказки вимкнено. Підсумок і фоллоу-ап будуть після дзвінка. Увімкнути підказки можна в налаштуваннях дзвінка.', listeningSub: (k) => `Підказки зʼявляться тут, коли будуть потрібні. Застряг? Натисни ${k}.`, onDevice: 'Аудіо лишається на цьому Mac',
+      readyStatus: 'Чекаю', readyTitle: 'Чекаю на дзвінок', readySub: 'Запис почнеться, коли хтось заговорить', meAsk: 'Ви говорите, почати запис?', startListening: 'Почати слухати', openBrief: 'Відкрити бриф',
+      listeningTitle: 'Слухаю', tipsOffTitle: 'Лише транскрипт', tipsOffSub: 'Підказки вимкнено. Підсумок і фоллоу-ап будуть після дзвінка. Увімкнути підказки можна в налаштуваннях дзвінка.', listeningSub: (k) => `Підказки зʼявляться тут, коли будуть потрібні. Застряг? Натисни ${k}.`, onDevice: 'Розпізнається на цьому Mac',
       searched: (o) => `Ви шукали: ${o.q}`, heardMeta: (o) => `Почув${o.who ? ' від ' + o.who : ''}, шукаю в проєкті`, heardAnswer: (o) => `${o.who ? o.who + ' питав' : 'Питання'}: ${o.q}`, shorterMeta: 'Коротше', applied: 'Налаштування застосовано', prepReady: 'Бриф готовий',
       translatedFrom: (o) => o.lang ? `перекладено з ${o.lang}` : 'перекладено', translatedTip: 'Сказано іншою мовою і записано мовою дзвінка', speakerN: (o) => `Спікер ${o.n}`, yourTurn: 'Твоя черга: розкажи свій апдейт', me: 'Я', them: 'Невідомий голос', lineWhoTip: 'Голос не розпізнано. Клацніть, щоб вказати, хто сказав цей рядок.', lineWhoSaved: 'Збережено: у транскрипті буде після дзвінка',
       briefReady: (o) => o.at ? `Бриф готовий · ${o.at}` : 'Бриф готовий', briefPreparing: 'Готую бриф…', briefFailed: 'Бриф не вдалося підготувати', noBrief: 'Брифу ще немає',
@@ -261,6 +287,13 @@
     return S.ui.presentForced != null ? S.ui.presentForced : !!(S.call.presenting || S.call.presType);
   }
   function withSlides() { return presenting() && S.steps.length > 0; }
+  // The opened agenda: an item row (a click moves it on) and, for a list item (PB-253-D), "k of n" with its points under it.
+  // A point has no button: the call marks it covered, a click does not.
+  function agendaRowHtml(a, t) {
+    const row = `<li class="${esc(a.state)}"><button type="button" data-act="agenda" data-id="${esc(a.id)}" aria-label="${esc((a.full || a.title) + ', ' + (t.agState[a.state] || a.state))}"><span class="st ${esc(a.state)}"></span><span class="tt">${esc(a.full || a.title)}</span>${a.n ? `<span class="kn">${esc(t.agPoints(a.k || 0, a.n))}</span>` : ''}</button></li>`;
+    if (!a.n) return row;
+    return row + `<li class="pts"><ul>${a.points.map((p) => `<li class="pt ${p.covered ? 'covered' : 'open'}" aria-label="${esc(p.text + ', ' + t.agPointState(p.covered))}"><span class="pm" aria-hidden="true">${p.covered ? '✓' : ''}</span><span class="tt">${esc(p.text)}</span></li>`).join('')}</ul></li>`;
+  }
   function finishCard() {
     const left = S.call.minutesLeft;
     if (left == null || left > 5 || left < 0) return null;
@@ -298,7 +331,8 @@
     if (heroHidden()) return null;   // a click on a row still opens that card big (heroOverride)
     list = list.filter((c) => !c.quiet || c.pinned);   // quiet cards (a commitment said to be done) stay in Earlier
     const pinned = list.find((c) => c.pinned && c.state === 'active'); if (pinned) return pinned;
-    const fresh = list.find((c) => c.state === 'active' && (c.kind === 'answer' || c.kind === 'turn') && Date.now() - c.at < 90000); if (fresh) return fresh;
+    // PB-176: HELP NOW's holding line takes the big place at once, as the answer that replaces it will
+    const fresh = list.find((c) => c.state === 'active' && (c.kind === 'answer' || c.kind === 'turn' || c.kind === 'hold') && Date.now() - c.at < 90000); if (fresh) return fresh;
     const fin = list.find((c) => c.kind === 'finish'); if (fin) return fin;
     // 2026-11-02 (owner): an answer from 14 minutes ago stayed big over newer tips. Your speech stays until "Said it";
     // an answer stays 3 min; then the newest card for 5 min; older ones all go to the list below.
@@ -568,7 +602,7 @@
       const now = S.agenda.find((a) => a.state === 'now');
       const doneN = S.agenda.filter((a) => a.state !== 'todo').length;
       const pos = now ? S.agenda.indexOf(now) + 1 : Math.min(S.agenda.length, Math.max(doneN, 1));
-      $('agendaNow').innerHTML = `${esc(t.agenda(pos, S.agenda.length))}${now ? ` · <b>${esc(now.title)}</b>` : ''}`;
+      $('agendaNow').innerHTML = `${esc(t.agenda(pos, S.agenda.length))}${now ? ` · <b>${esc(now.title)}</b>${now.n ? ` (${esc(t.agPoints(now.k || 0, now.n))})` : ''}` : ''}`;
       const missing = S.agenda.filter((a) => a.state === 'todo').map((a) => a.title);
       $('agendaMissing').textContent = missing.length ? `${t.notRaised} ${missing[0]}${missing.length > 1 ? ` +${missing.length - 1}` : ''}` : '';
       // 0.8.6 (owner): the line opens the whole agenda, each item with its state; a click moves it on
@@ -578,7 +612,7 @@
       list.hidden = !open;
       if (open) {
         // 2026-11-02 (owner): the opened agenda shows each item in full (13 interview questions were cut to "…")
-        const html = S.agenda.map((a) => `<li class="${esc(a.state)}"><button type="button" data-act="agenda" data-id="${esc(a.id)}" aria-label="${esc((a.full || a.title) + ', ' + (t.agState[a.state] || a.state))}"><span class="st ${esc(a.state)}"></span><span class="tt">${esc(a.full || a.title)}</span></button></li>`).join('')
+        const html = S.agenda.map((a) => agendaRowHtml(a, t)).join('')
           + `<li class="hint">${esc(t.agendaHint)} ${['todo', 'now', 'done', 'skip'].map((s, i) => `<span class="lg"><span class="st ${s}"></span>${esc(t.agendaLegend[i])}</span>`).join(' → ')}</li>` + (S.agendaCanUndo ? `<li><button type="button" data-act="agenda-undo">${S.lang === 'uk' ? 'Повернути попередню агенду' : 'Restore previous agenda'}</button></li>` : '') + qHtml;
         // 2026-11-03 (owner): the list was rebuilt every second and jumped back to the top while scrolling
         if (list.dataset.html !== html) { const top = list.scrollTop; list.innerHTML = html; list.dataset.html = html; list.scrollTop = top; }
@@ -669,7 +703,8 @@
     if (!isReady && !nothing) { el.hidden = true; return false; }
     el.hidden = false;
     if (isReady) {
-      el.innerHTML = `${MARK}<div class="t1">${esc(t.readyTitle)}</div>${S.call.briefLine ? `<div class="t2">${esc(S.call.briefLine)}</div>` : ''}
+      // PB-268: what the window waits for; after 30 s of the PM's own speech in standby, the question to start
+      el.innerHTML = `${MARK}<div class="t1">${esc(S.call.meSpeaking ? t.meAsk : t.readyTitle)}</div><div class="t2">${esc(t.readySub)}</div>${S.call.briefLine ? `<div class="t2">${esc(S.call.briefLine)}</div>` : ''}
         <div class="ctl"><button class="btn1" type="button" data-act="start">${esc(t.startListening)}</button>${S.brief ? `<button class="btn2" type="button" data-act="open-brief">${esc(t.openBrief)}</button>` : ''}</div>
         ${armCard(t)}
         <div class="foot">${esc(t.onDevice)}</div>`;
@@ -732,7 +767,7 @@
     if (c) {
       const kl = c.key != null && !c.commit;
       const keyText = kl ? c.key : c.say, qText = c.commit ? t.doneQ : kl ? c.qline : c.question;
-      const detail = c.why && !c.commit ? c.why : kl ? c.line : '';
+      const detail = c.kind === 'hold' ? t.holdWait : c.why && !c.commit ? c.why : kl ? c.line : '';   // PB-176: never reads as the answer
       const qLine = qText || c.meta || (c.who ? t.asked(c.who) : '');
       const len = String(keyText || '').length;
       body = `<div class="tc-tip${len > 150 ? ' xlong' : len > 90 ? ' long' : ''}" aria-live="polite">
@@ -747,13 +782,29 @@
         <span class="tc-of">${esc(c2.of({ i: pg.index, n: pg.total }))}${pg.fresh ? ` · <b>${esc(c2.fresh)}</b>` : ''}</span>
         <span class="spacer"></span><span class="tc-at">${esc(hhmm(c.at))}</span></div>`;
     } else if (isReady) {
-      body = `<div class="tc-empty"><b>${esc(t.readyTitle)}</b><button class="tc-b tc-help" type="button" data-act="start">${esc(t.startListening)}</button></div>`;
+      body = `<div class="tc-empty"><b>${esc(S.call.meSpeaking ? t.meAsk : t.readyTitle)}</b><span>${esc(t.readySub)}</span><button class="tc-b tc-help" type="button" data-act="start">${esc(t.startListening)}</button></div>`;
     } else {
       const off = S.call.tipsOff && !ended;
       body = `<div class="tc-empty"><b>${esc(ended ? t.ended : off ? t.tipsOffTitle : t.listeningTitle)}</b>${ended ? '' : `<span>${esc(off ? t.tipsOffSub : t.listeningSub(S.keys.help))}</span>`}</div>`;
     }
+    // ask threads (07.12): a one-line field under the tip makes a thread; the answer is read in the Questions tab
+    let askRow = '';
+    if (!ended) {
+      const asked = S.ui.cardAsked;
+      askRow = asked
+        ? `<div class="tc-asked" role="status"><span>${esc(c2.asked)}</span><button class="tc-link" type="button" data-act="card-open-thread" data-thread="${esc(asked.id)}">${esc(c2.askedOpen)}</button><button class="tc-link tc-cancel" type="button" data-act="card-ask-again">${esc(c2.askedAgain)}</button></div>`
+        : `<form id="cardAsk" class="tc-askform"><input id="cardAskInput" type="text" autocomplete="off" placeholder="${esc(c2.askPh)}" aria-label="${esc(c2.askPh)}"><button class="tc-b" type="submit">${esc(c2.askBtn)}</button></form>`;
+    }
     const was = el.dataset.id || '', shown = el.dataset.shown === '1';
-    el.innerHTML = '<div class="tc-grip" aria-hidden="true"></div>' + bar + note + body;
+    // a redraw must not eat a half-typed question: keep its text, focus and caret
+    const oldIn = el.querySelector('#cardAskInput');
+    const keep = oldIn ? { v: oldIn.value, focus: document.activeElement === oldIn, s: oldIn.selectionStart, e: oldIn.selectionEnd } : null;
+    el.innerHTML = '<div class="tc-grip" aria-hidden="true"></div>' + bar + note + body + askRow;
+    const newIn = el.querySelector('#cardAskInput');
+    if (keep && newIn) {
+      newIn.value = keep.v;
+      if (keep.focus) { newIn.focus(); try { newIn.setSelectionRange(keep.s, keep.e); } catch (x) {} }
+    }
     el.dataset.id = c ? c.id : ''; el.dataset.shown = '1';
     // the slide-in only for a tip that just arrived (not on the first draw, not when paging back)
     if (c && shown && was !== c.id && c.id === pg.latestId) { const tip = el.querySelector('.tc-tip'); if (tip) tip.classList.add('in'); }
@@ -810,6 +861,7 @@
     if (el.dataset.id !== c.id) { el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; }
     el.hidden = false; el.dataset.id = c.id;
     el.classList.toggle('finish', c.kind === 'finish');
+    el.classList.toggle('hold', c.kind === 'hold');      // PB-176: a muted card that never reads as the answer
     // 2026-11-05 (owner): a long phrase gets a smaller font so the card does not fill the window.
     // Theme pass stage 3 (2026-11-19): key / detail / phrase / source. Cards built here (finish, Done?) keep say.
     const kl = c.key != null && !c.commit && c.kind !== 'finish';
@@ -831,7 +883,8 @@
       ${(c.items || []).length && c.kind !== 'finish' && !S.ui.heroMin[c.id] ? itemsHtml(c) : ''}
       ${c.source ? `<div class="src">${ICON.doc}<span>${esc(t.from)} <b>${esc(c.source)}</b></span></div>` : ''}
       ${c.commit ? `<div class="acts">${c.state === 'done' ? `<span class="meta">${esc(t.closed)}</span>` : `<button class="btn1" type="button" data-act="commit-done" data-id="${esc(c.id)}">${esc(t.markDone)}</button>`}
-        <button class="ghost" type="button" data-act="hide" data-id="${esc(c.id)}">${esc(t.hide)}</button></div>` : c.kind === 'finish' ? '' : editing ? `<div class="acts">
+        <button class="ghost" type="button" data-act="hide" data-id="${esc(c.id)}">${esc(t.hide)}</button></div>` : c.kind === 'finish' ? ''
+        : c.kind === 'hold' ? `<div class="hold-wait" role="status">${esc(t.holdWait)}</div>` : editing ? `<div class="acts">
         <button class="btn1" type="button" data-act="edit-save" data-id="${esc(c.id)}">${esc(t.save)}</button>
         <button class="ghost" type="button" data-act="edit-cancel">${esc(t.cancel)}</button></div>` : `<div class="acts">
         <button class="ghost" type="button" data-act="said" data-id="${esc(c.id)}">${esc(t.saidIt)}</button>
@@ -851,6 +904,7 @@
     if (!list.length) { el.innerHTML = ''; return; }
     const off = heroHidden();
     el.innerHTML = `<div class="h"><b>${esc(off ? t.allTips : t.earlier)}</b>${off ? `<button class="ghost showhero" type="button" data-act="hero-show">${esc(t.showHero)}</button>` : ''}<span>${list.length}</span></div>` + list.map((c) => {
+      if (c.kind === 'threadref') return `<div class="row threadref" role="button" tabindex="0" data-act="open-thread" data-thread="${esc(c.thread)}"><span class="kind k-threadref">${esc(kindLabel(c))}</span><span class="t"><span class="rq">${esc(c.question)}</span> · ${esc(t.th.ref)}</span><span class="m">${esc(rel(c.at))}</span></div>`;
       const text = c.commit ? `${t.doneQ} ${c.say}` : c.kind === 'decision_conflict' && (c.items || []).length ? `${c.say} · ${c.items[0]}` : c.kind === 'agreement_mismatch' ? [c.question].concat((c.items || []).slice(0, 2)).join(' · ') : c.state === 'done' && c.question ? `${c.question}${c.say ? ' · ' + c.say : ''}` : (c.say || c.question || '');
       return `<div class="row ${c.state === 'done' ? 'done' : ''}" role="button" tabindex="0" data-act="promote" data-id="${esc(c.id)}">
         <span class="kind k-${c.kind === 'finish' ? 'onme' : c.kind}">${esc(kindLabel(c))}</span>${c.updated ? `<span class="upd" title="${esc(t.cardUpdatedTip)}">${esc(t.cardUpdated)}</span>` : ''}
@@ -1346,7 +1400,7 @@
   }
   function answerAsk(b) {
     if (!S.ask) return;
-    post('ask', { id: S.ask.id, b });
+    post('ask-answer', { id: S.ask.id, b });   // PB-194: not 'ask' (the typed question), the Swift switch ran that case first
     S.ask = null; render();
   }
 
@@ -1446,12 +1500,15 @@
   function renderPane(root, tab, isSheet) {
     const t = T();
     const openN = openOnMeCount();
-    const tabs = S.deal ? ['transcript', 'onme', 'deal', 'brief'] : ['transcript', 'onme', 'brief'];   // 0.8.7 (H4): Deal only in Sales mode
+    // ask threads (07.12): Questions next to Transcript, On me and Brief
+    const tabs = S.deal ? ['transcript', 'questions', 'onme', 'deal', 'brief'] : ['transcript', 'questions', 'onme', 'brief'];   // 0.8.7 (H4): Deal only in Sales mode
     if (tab === 'deal' && !S.deal) tab = 'transcript';
     if (tab === 'brief' && S.ui.briefEdit && root.querySelector('#briefEdit')) return;   // the PM is typing
     if (tab === 'onme' && S.ui.onmeEdit && root.querySelector('#onmeEditInput')) return;   // 0.8.5: an On me line being reworded
     const typing = document.activeElement && (document.activeElement.id === 'spkCardName' || document.activeElement.id === 'onmeAdd') && root.contains(document.activeElement);
     if (typing) return;                                                                         // 0.8.6: the PM is typing a name or a task
+    if (tab === 'questions' && document.activeElement && document.activeElement.id === 'thInput' && root.contains(document.activeElement)
+        && document.activeElement.value) return;                                                // a follow-up being typed
     const old = root.querySelector('.panebody');
     S.ui.paneScroll = S.ui.paneScroll || {};
     if (old && root.dataset.tab) S.ui.paneScroll[root.dataset.tab] = old.scrollTop;
@@ -1513,6 +1570,8 @@
       }
       if (!body) body = `<p class="meta">${esc(t.noItems)}</p>`;
       body += `<div class="onme-add"><input id="onmeAdd" type="text" placeholder="${esc(t.addOnMe)}" aria-label="${esc(t.addOnMe)}"></div>`;
+    } else if (tab === 'questions') {
+      body = renderThreads();
     } else if (tab === 'deal') {
       body = renderDeal();
     } else if (tab === 'brief') {
@@ -1521,17 +1580,114 @@
     const paneHTML = `
       <button class="icon-btn close" type="button" data-act="${isSheet ? 'close-sheet' : 'pane-close'}" aria-label="${esc(t.close)}" title="${esc(t.close)}">${ICON.x}</button>
       ${speakersBlock()}
-      <div class="tabs" role="tablist" style="margin-right:48px">${tabs.map((k) => `<button class="tab" role="tab" type="button" aria-selected="${k === tab}" data-act="${isSheet ? 'sheet-tab' : 'pane-tab'}" data-tab="${k}">${esc(k === 'onme' ? t.tabs.onme(openN) : k === 'deal' ? t.deal.tab : t.tabs[k])}</button>`).join('')}</div>
+      <div class="tabs" role="tablist" style="margin-right:48px">${tabs.map((k) => `<button class="tab" role="tab" type="button" aria-selected="${k === tab}" data-act="${isSheet ? 'sheet-tab' : 'pane-tab'}" data-tab="${k}">${esc(k === 'onme' ? t.tabs.onme(openN) : k === 'questions' ? t.tabs.questions(S.threadsOpen || 0) : k === 'deal' ? t.deal.tab : t.tabs[k])}${k === 'questions' && threadsUnseen() && !(tab === 'questions') ? `<span class="newdot" title="${esc(t.th.newMark)}" aria-label="${esc(t.th.newMark)}"></span>` : ''}</button>`).join('')}</div>
       <div class="panebody">${body}</div>
       ${tab === 'transcript' ? `<div class="panefoot"><span>${esc(t.legend)}</span>${S.ui.follow ? `<span>${esc(t.following)}</span>` : `<button class="link" type="button" data-act="follow">${esc(t.jump)}</button>`}</div>` : ''}`;
     if (root.dataset.html !== paneHTML) {
       // PB-102: an open Verbatim text keeps where the PM was reading when the pane is drawn again
       root.querySelectorAll('.vb-text[data-vb]').forEach((el) => { S.ui.vbScroll[el.dataset.vb] = el.scrollTop; });
+      const keepX = keepScrollX(root);
       root.innerHTML = paneHTML; root.dataset.html = paneHTML;
+      keepX();
       root.querySelectorAll('.vb-text[data-vb]').forEach((el) => { el.scrollTop = S.ui.vbScroll[el.dataset.vb] || 0; });
     }
     const pb = root.querySelector('.panebody');
     if (tab === 'transcript' && S.ui.follow) pb.scrollTop = pb.scrollHeight; else pb.scrollTop = top;
+    showPicked(root.querySelector('.tabs'), 'tab:' + tab);
+    showPicked(root.querySelector('.thtabs'), 'th:' + (tab === 'questions' ? S.ui.threadSel : ''));
+    if (tab === 'questions' && paneVisible(root)) markThreadsSeen();
+  }
+
+  // 08.12 (owner): the tab rows scroll sideways (wheel or trackpad, no scrollbar); a redraw keeps where they were, and a
+  // newly picked tab or question is brought into view
+  function keepScrollX(root) {
+    const x = {};
+    root.querySelectorAll('.tabs, .thtabs').forEach((el) => { x[el.classList.contains('tabs') ? 'tabs' : 'thtabs'] = el.scrollLeft; });
+    return () => root.querySelectorAll('.tabs, .thtabs').forEach((el) => { el.scrollLeft = x[el.classList.contains('tabs') ? 'tabs' : 'thtabs'] || 0; });
+  }
+  function showPicked(row, key) {
+    if (!row) return;
+    S.ui.pickedShown = S.ui.pickedShown || {};
+    const kind = row.classList.contains('tabs') ? 'tabs' : 'thtabs';
+    if (S.ui.pickedShown[kind] === key) return;
+    S.ui.pickedShown[kind] = key;
+    const t = row.querySelector('[aria-selected="true"]'); if (!t) return;
+    const a = row.getBoundingClientRect(), r = t.getBoundingClientRect();
+    if (r.left < a.left) row.scrollLeft -= a.left - r.left + 8;
+    else if (r.right > a.right) row.scrollLeft += r.right - a.right + 8;
+  }
+
+  // ---------- ask threads (spec 07.12): the Questions tab, one sub-tab per typed question ----------
+  function threadsUnseen() {
+    const seen = S.ui.threadSeen || {};
+    return (S.threads || []).some((th) => th.finalAt && th.finalAt > (seen[th.id] || 0));
+  }
+  function markThreadsSeen() {
+    S.ui.threadSeen = S.ui.threadSeen || {};
+    let changed = false;
+    for (const th of S.threads || []) if (th.finalAt && th.finalAt > (S.ui.threadSeen[th.id] || 0)) { S.ui.threadSeen[th.id] = th.finalAt; changed = true; }
+    if (changed) setTimeout(render, 0);           // the tab's mark goes with the next draw
+  }
+  function paneVisible(root) { return !!root && !root.hidden && !$('app').classList.contains('pane-off') && root.offsetParent !== null; }
+  function newThreadId() { return 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function askThread(text, parent) {
+    const v = String(text || '').trim(); if (!v) return;
+    const id = newThreadId();
+    post('thread', parent ? { id, text: v, parent } : { id, text: v });
+    if (parent) S.ui.threadSel = parent;
+    return id;
+  }
+  // the small card: ask, then say where the answer will be; the state clears itself after 10 s
+  function cardAsk(text) {
+    const id = askThread(text); if (!id) return;
+    S.ui.cardAsked = { id, at: Date.now() };
+    clearTimeout(S.ui.cardAskedTimer);
+    S.ui.cardAskedTimer = setTimeout(() => { S.ui.cardAsked = null; render(); }, 10000);
+    render();
+  }
+  function cardOpenThread(id) {
+    S.ui.threadSel = id; S.ui.paneTab = 'questions'; S.ui.paneOff = false; S.ui.pendingQ = true; post('expand');
+  }
+  function paras(x) { return String(x || '').split(/\n\s*\n|\n/).map((p) => p.trim()).filter(Boolean).map((p) => `<p>${esc(p)}</p>`).join(''); }
+  function renderThreads() {
+    const th = T().th, list = S.threads || [];
+    const asc = list.slice().reverse();          // the feed lists the newest first; the chips count from the first question
+    const has = (id) => list.some((x) => x.id === id);
+    // asked here or on the card, the engine's first event is not here yet
+    const pendingSel = !!S.ui.threadSel && !has(S.ui.threadSel)
+      && ((S.ui.cardAsked && S.ui.cardAsked.id === S.ui.threadSel) || S.ui.tabAsked === S.ui.threadSel);
+    if (!pendingSel && S.ui.threadSel !== 'new' && !has(S.ui.threadSel)) S.ui.threadSel = list.length ? list[0].id : 'new';
+    const isNew = S.ui.threadSel === 'new';
+    const cur = isNew || pendingSel ? null : list.find((x) => x.id === S.ui.threadSel);
+    const seen = S.ui.threadSeen || {};
+    // 08.12 (owner): one chip per question, numbered, and "+" for a new one; the question and its state are in the tooltip
+    const chip = (x, i) => `<button class="thtab st-${esc(x.status)}" role="tab" type="button" aria-selected="${!!cur && x.id === cur.id}" data-act="thread-open" data-thread="${esc(x.id)}" data-status="${esc(x.status)}" title="${esc(x.q)}" aria-label="${esc((i + 1) + '. ' + x.q + ' · ' + (th.status[x.status] || x.status))}">${i + 1}${x.finalAt && x.finalAt > (seen[x.id] || 0) && !(cur && x.id === cur.id) ? '<span class="newdot"></span>' : ''}</button>`;
+    const draft = isNew || pendingSel ? `<button class="thtab draft" role="tab" type="button" aria-selected="true" data-act="thread-draft" aria-label="${esc((list.length + 1) + '. ' + th.newChat)}">${list.length + 1}</button>` : '';
+    const subs = `<div class="thtabs" role="tablist">${asc.map(chip).join('')}${draft}<button class="thtab plus" type="button" data-act="thread-new" title="${esc(th.newChat)}" aria-label="${esc(th.newChat)}">+</button></div>`;
+    if (pendingSel) return subs + `<div class="th-wait" role="status">${SPIN}<span>${esc(th.searching)}</span></div>`;
+    if (isNew) return subs + `<div class="thread" data-thread=""><p class="meta th-empty">${esc(th.newHint)}</p><form id="thForm" class="th-form" data-thread=""><input id="thInput" type="text" autocomplete="off" placeholder="${esc(th.newQ)}" aria-label="${esc(th.newQ)}"><button class="btn2" type="submit">${esc(th.send)}</button></form></div>`;
+    const steps = cur.steps.map((st, i) => {
+      const a = st.answer, p = st.preliminary;
+      let h = `<div class="th-q">${esc(st.q || cur.q)}</div>`;
+      if (p && !(a && a.answered)) h += `<div class="prelim" title="${esc(th.prelimTip)}"><span class="badge">${esc(th.prelim)}</span> ${esc(p.gist)}${p.phrase ? `<div class="say">${esc(p.phrase)}</div>` : ''}</div>`;
+      if (!a && !st.clarify && (cur.status === 'searching' || i < cur.steps.length - 1)) h += `<div class="th-wait" role="status">${SPIN}<span>${esc(th.searching)}</span></div>`;
+      if (cur.status === 'limit' && i === cur.steps.length - 1 && !a) h += `<p class="meta">${esc(th.limit)}</p>`;
+      if (st.clarify && st.clarify.length) h += `<div class="th-clarify"><div class="lbl">${esc(th.clarify)}</div>${st.clarify.map((o) => `<button class="btn2" type="button" data-act="thread-clarify" data-thread="${esc(cur.id)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+      if (a) {
+        if (st.changed) h += `<div class="changed" title="${esc(th.changedTip)}"><b>${esc(th.changed)}:</b> ${esc(th.was)} <s>${esc(st.changed.was)}</s>, ${esc(th.now)} ${esc(st.changed.now)}</div>`;
+        if (a.short) h += `<div class="short">${esc(a.short)}</div>`;
+        if (a.say) h += `<div class="say"><span class="lbl">${esc(th.say)}</span> ${esc(a.say)}</div>`;
+        if (a.details) h += `<div class="details"><div class="lbl">${esc(th.details)}</div>${paras(a.details)}</div>`;
+        if (a.facts.length) h += `<div class="facts"><div class="lbl">${esc(th.facts)}</div><ul>${a.facts.map((f) => `<li>${esc(f.text)}${f.date || f.owner ? ` <span class="meta">${esc([f.date, f.owner].filter(Boolean).join(' · '))}</span>` : ''}</li>`).join('')}</ul></div>`;
+        if (a.sources.length) h += `<div class="sources"><div class="lbl">${esc(th.sources)}</div>${a.sources.map((x) => `<button class="src" type="button" data-act="open-source" data-ref="${esc(x.ref)}"><span class="ref">${esc(x.ref)}</span>${x.quote ? `<span class="quote">${esc(x.quote)}</span>` : ''}</button>`).join('')}</div>`;
+        // review PB-179 r3 (B1): a broken search says so, never reads as "not found" (the error itself goes in the tooltip)
+        if (!a.answered && a.error) h += `<p class="meta th-error" role="status" title="${esc(a.error)}">${esc(a.error === 'server_sources_unavailable' ? th.serverNA : th.failed)}</p>`;
+        if (a.modelFixed) h += `<p class="meta modelfixed">${esc(th.modelFixed)}</p>`;
+      }
+      return `<div class="th-step">${h}</div>`;
+    }).join('');
+    const form = `<form id="thForm" class="th-form" data-thread="${esc(cur.id)}"><input id="thInput" type="text" autocomplete="off" placeholder="${esc(th.followUp)}" aria-label="${esc(th.followUp)}"><button class="btn2" type="submit">${esc(th.send)}</button></form>`;
+    return subs + `<div class="thread" data-thread="${esc(cur.id)}">${steps}${form}</div>`;
   }
 
   // 0.8.7 (H4): the Deal tab, a row per criterion like the agenda; a click cycles the state (the PM's fix goes to
@@ -1889,6 +2045,8 @@
       case 'card-pause': togglePause(); return;
       case 'card-help': post('help'); return;
       case 'card-expand': post('expand'); return;
+      case 'card-open-thread': cardOpenThread(b.dataset.thread); return;
+      case 'card-ask-again': clearTimeout(S.ui.cardAskedTimer); S.ui.cardAsked = null; render(); return;
       case 'card-prev': case 'card-latest': {   // PB-120: feed.js cardNav; "Latest tip" goes past a hold
         const nav = window.PacenoteCardNav;
         if (nav) { const u = nav(act === 'card-prev' ? 'prev' : 'latest', S.ui.cardPage, { pin: S.ui.cardPin, seen: S.ui.cardSeen, shown: S.ui.cardShown }); S.ui.cardPin = u.pin; S.ui.cardSeen = u.seen; S.ui.cardShown = u.shown; }
@@ -1904,6 +2062,16 @@
         break;
       }
       case 'pane-tab': S.ui.paneTab = b.dataset.tab; S.ui.briefEdit = false; break;
+      case 'thread-open': S.ui.threadSel = b.dataset.thread; break;
+      case 'thread-draft': return;
+      case 'thread-new': {           // 08.12 (owner): "+" is a new chat for another question
+        S.ui.threadSel = 'new'; render();
+        const inp = $('thInput'); if (inp) { inp.value = ''; inp.focus(); }
+        return;
+      }
+      case 'open-thread': S.ui.threadSel = b.dataset.thread; openTab('questions'); return;
+      case 'thread-clarify': askThread(b.dataset.text, b.dataset.thread); break;
+      case 'open-source': post('open-source', { ref: b.dataset.ref }); return;
       case 'pane-close': closePane(); return;
       case 'crit-map': openTab('deal'); return;     // PB-114: the criteria map opens the Deal tab
       case 'deal-cycle': {
@@ -2133,10 +2301,29 @@
       if (text) { post('correct-context', { text }); $('askInput').value = ''; }
       return;
     }
-    // Prepared facts answer at once; Claude's answer follows as its own card.
-    if (feed) feed.searchFacts(v).forEach((f, i) => feed.addItems([{ kind: 'fact', q: v, gist: f.text, note: f.source, uid: 'local-' + Date.now() + '-' + i, t: new Date().toTimeString().slice(0, 8) }]));
-    post('ask', { text: v }); $('askInput').value = '';
+    // ask threads (07.12): the question becomes a thread in the Questions tab; the field is free again at once
+    askThread(v); $('askInput').value = '';
   });
+  document.addEventListener('submit', (e) => {
+    if (e.target && e.target.id === 'cardAsk') {
+      e.preventDefault();
+      const inp = $('cardAskInput'), v = inp ? inp.value.trim() : '';
+      if (v) cardAsk(v);
+      return;
+    }
+    if (!e.target || e.target.id !== 'thForm') return;
+    e.preventDefault();
+    const inp = $('thInput'), v = inp ? inp.value.trim() : '';
+    if (!v) return;
+    if (e.target.dataset.thread) askThread(v, e.target.dataset.thread);
+    else { const id = askThread(v); S.ui.threadSel = id; S.ui.tabAsked = id; }   // a new question from the tab's own field
+    inp.value = ''; render();
+  });
+  document.addEventListener('wheel', (e) => {
+    const row = e.target && e.target.closest && e.target.closest('.tabs, .thtabs');
+    if (!row || row.scrollWidth <= row.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    row.scrollLeft += e.deltaY; e.preventDefault();
+  }, { passive: false });
   document.addEventListener('scroll', (e) => {
     const pb = e.target;
     if (!pb || !pb.classList || !pb.classList.contains('panebody')) return;
@@ -2150,7 +2337,12 @@
   setInterval(() => { if (!S.ui.editing && !S.ui.briefEdit) render(); }, 30000);   // relative times, the 90 s hero rule
 
   /** Theme pass stage 4: 'card' | 'window'. The app sends 'window' after Expand moved this page into the tips window. */
-  function setView(v) { S.view = v === 'card' ? 'card' : 'window'; if (S.view === 'window' && S.ui.pendingTr) { S.ui.pendingTr = false; openTab('transcript'); return; } render(); }
+  function setView(v) {
+    S.view = v === 'card' ? 'card' : 'window';
+    if (S.view === 'window' && S.ui.pendingTr) { S.ui.pendingTr = false; openTab('transcript'); return; }
+    if (S.view === 'window' && S.ui.pendingQ) { S.ui.pendingQ = false; openTab('questions'); return; }   // the card's "Open Questions"
+    render();
+  }
   // The card's height follows its content: the app keeps the top edge under the camera and sets the panel's height.
   let cardH = 0;
   // PB-120: when the pointer leaves a card that held a newer tip back, the newer tip comes at once
@@ -2234,6 +2426,7 @@
   // The calls the app has always made (the item format is shared with the skill's window).
   if (feed) {
     window.addItems = (items) => feed.addItems(items);
+    window.addThreadEvents = (events) => feed.addThreadEvents(events);     // ask threads (07.12): <call>.app.threads.jsonl
     window.setStatus = (s) => feed.setStatus(s);
     window.addTranscript = (lines) => feed.addTranscript(lines);
     window.setTranscript = (lines) => feed.setTranscript(lines);      // PB-30: the transcript file was replaced

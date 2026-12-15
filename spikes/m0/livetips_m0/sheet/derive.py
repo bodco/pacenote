@@ -68,10 +68,12 @@ def _when(sheet: dict) -> str:
 
 WORDS = {"en": {"conflict": "sources disagree", "stale": "old", "needs_check": "check", "not_found": "Not found",
                 "goal": "Goal", "sources": "Sources", "owner": "owner", "lead": "lead", "none": "Not found yet.", "was": "was",
-                "questions": "Questions to ask", "verbatimFailed": "Not copied", "ask_on_call": "Unknown, ask on the call"},
+                "questions": "Questions to ask", "options": "Options", "exists": "What exists", "decide": "To decide",
+                "verbatimFailed": "Not copied", "ask_on_call": "Unknown, ask on the call"},
          "uk": {"conflict": "джерела розходяться", "stale": "застаріло", "needs_check": "перевірити", "not_found": "Не знайдено",
                 "goal": "Мета", "sources": "Джерела", "owner": "відповідальний", "lead": "веде", "none": "Поки нічого не знайдено.", "was": "було",
-                "questions": "Питання", "verbatimFailed": "Не скопійовано", "ask_on_call": "Невідомо, спитайте на дзвінку"}}
+                "questions": "Питання", "options": "Варіанти", "exists": "Що є", "decide": "Що вирішити",
+                "verbatimFailed": "Не скопійовано", "ask_on_call": "Невідомо, спитайте на дзвінку"}}
 _LANG = ["en"]
 
 
@@ -208,6 +210,16 @@ def agenda_type(sheet: dict) -> str:
     return "agenda" if has else "questions"
 
 
+def agenda_points(f: dict) -> List[dict]:
+    """PB-253 A: the points of an agenda item that is a list, [{"id": "<item id>.<k>", "text"}]; none for a plain item.
+    One place for the ids (.agenda.json now, the brief checklist once its readers know sub-items)."""
+    pts = (f.get("value") or {}).get("points")
+    if not isinstance(pts, list):
+        return []
+    aid = agenda_id(f)
+    return [{"id": f"{aid}.{k}", "text": str(t)} for k, t in enumerate((x for x in pts if str(x).strip()), 1)]
+
+
 def checklist(sheet: dict) -> List[str]:
     out = []
     want = agenda_type(sheet)
@@ -220,6 +232,8 @@ def checklist(sheet: dict) -> List[str]:
             topic = f.get("label") or "Item"
             own = (f.get("value") or {}).get("owner")
             out.append(f"- [ ] **{topic}:** {f['text']}" + (f" ({_w('lead')}: {own})" if own else "") + f" <!-- agenda:{agenda_id(f)} -->")
+            # PB-253 A: the points of a list item stay in .agenda.json; a sub-line here would be a top-level item for
+            # the brief readers (agenda.full_items, feed.js, PrepDoc) until PB-253-B/D teach them sub-items
     return out
 
 
@@ -230,8 +244,33 @@ def _keywords(f: dict) -> List[str]:
     return kw[:6]
 
 
-def cards(sheet: dict) -> List[dict]:
+def agenda_items(f: dict) -> List[str]:
+    """PB-258 T3: the lines of an agenda point's fact card: options, what exists, what to decide (those the sheet has)."""
+    v = f.get("value") or {}
+    return [f"{_w(k)}: {v[k]}" for k in ("options", "exists", "decide") if str(v.get(k) or "").strip()]
+
+
+def agenda_cards(sheet: dict) -> List[dict]:
+    """PB-258 T3: one fact card per agenda point, not for the questions that stand in for a missing agenda block and not
+    for a point without the three fields or without anything to match on (the checklist strip already says it).
+    `sheet_fact` is the point's id: with a sheet the recorder drops this copy and makes its own (transcriber.sheet_cards)."""
     out = []
+    _LANG[0] = "uk" if str(sheet.get("language") or "en").startswith("uk") else "en"
+    for b in sheet.get("blocks") or []:
+        if b.get("type") != "agenda" or agenda_type(sheet) != "agenda" or not b.get("visible", True):
+            continue
+        for f in b.get("facts") or []:
+            trig, items = _keywords(f), agenda_items(f)
+            if not _live(f) or not trig or not items:
+                continue
+            out.append({"id": "sh-ag-" + agenda_id(f), "triggers": trig, "on": "any", "level": "yellow",
+                        "gist": f.get("label") or f["text"][:80], "items": items,
+                        "note": _src_label(sheet, f.get("source_ids") or []), "cooldown_s": 3600, "sheet_fact": f["id"]})
+    return out
+
+
+def cards(sheet: dict) -> List[dict]:
+    out = agenda_cards(sheet)
     for b in sheet.get("blocks") or []:
         lvl = CARD_BLOCKS.get(b["type"])
         if not lvl:
@@ -256,7 +295,7 @@ def facts(sheet: dict) -> List[dict]:
         if b["type"] not in LIVE_FACTS:
             continue
         for f in b.get("facts") or []:
-            if not _live(f):
+            if not _live(f) or f.get("id") == "f-header-updated":     # PB-249: "Updated at" is for the person, not a tip
                 continue
             g = {"id": "sh-" + f["id"][2:], "title": f.get("label") or b.get("title", b["type"]), "text": f["text"],
                  "keywords": _keywords(f), "source": _src_label(sheet, f.get("source_ids") or []) or "Meeting Sheet",
@@ -311,9 +350,17 @@ def slides(sheet: dict) -> Optional[dict]:
     return res
 
 
+def _agenda_item(f: dict, kind: str) -> dict:
+    out = {"id": agenda_id(f), "text": f["text"], "label": f.get("label", ""), "owner": (f.get("value") or {}).get("owner", ""),
+           "kind": kind}
+    pts = agenda_points(f)
+    if pts:
+        out["points"] = pts                      # PB-253 A: items without points stay as they were
+    return out
+
+
 def _agenda(sheet: dict) -> List[dict]:
-    return [{"id": agenda_id(f), "text": f["text"], "label": f.get("label", ""), "owner": (f.get("value") or {}).get("owner", ""),
-             "kind": b["type"]} for b in sheet.get("blocks") or [] if b["type"] == agenda_type(sheet) and b.get("visible", True)
+    return [_agenda_item(f, b["type"]) for b in sheet.get("blocks") or [] if b["type"] == agenda_type(sheet) and b.get("visible", True)
             for f in b.get("facts") or [] if _live(f)]
 
 

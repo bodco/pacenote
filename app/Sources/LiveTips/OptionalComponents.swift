@@ -235,7 +235,11 @@ struct ComponentAction: View {
         case .installing:
             Button(L(oc.isStopping(id) ? "download.stopping" : "common.cancel")) { oc.cancel(id) }
                 .buttonStyle(.pnTertiary).disabled(oc.isStopping(id))
-        case .failed: Button(L("comp.retry")) { oc.install(id) }.buttonStyle(.pnSecondary).disabled(oc.duringCall)
+        case .failed:
+            HStack(alignment: .top, spacing: 8) {     // PB-243: Copy diagnostics next to the fix
+                Button(L("comp.retry")) { oc.install(id) }.buttonStyle(.pnSecondary).disabled(oc.duringCall)
+                CopyDiagnosticsButton()
+            }
         default:
             Button(oc.duringCall ? L("comp.afterCall") : (id == "local_model" && !llm.installed ? L("comp.getOllama") : L("comp.install"))) { oc.install(id) }
                 .buttonStyle(.pnSecondary).disabled(oc.duringCall)

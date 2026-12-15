@@ -52,7 +52,7 @@ def test_fixture_call_numbers(call):
     # to the typed question on "pilot users" is not a repeat (the PM asked for it)
     assert (loc["topics"], loc["repeats"], loc["repeats_per_topic"], loc["max_per_topic"]) == (3, 2, 0.67, 2)
     # adoption: the last rating per card wins (a cross then a check is used); a pin taken back does not count;
-    # typed is only the PM's question (call_ended.asks): not the app's "refresh context", Shorter, "off topic" or an
+    # typed is only the PM's question (ask_typed): not the app's "refresh context", Shorter, "off topic" or an
     # empty find (review round 6)
     assert {k: loc[k] for k in ("rated", "used", "partly", "not_useful", "pinned", "hidden", "typed", "help_now",
                                 "shorter")} == \
@@ -202,7 +202,7 @@ def test_help_now_answer_is_not_an_engine_tip(tmp_path):
 
 def test_typed_counts_only_the_pms_questions(call):
     """Review round 6: the fixture inbox has one typed question, HELP NOW, a Shorter press, the app's "refresh
-    context", the old "off topic" and an empty find; typed is 1 (call_ended.asks), Shorter is counted apart."""
+    context", the old "off topic" and an empty find; typed is 1 (ask_typed), Shorter is counted apart."""
     fx = json.loads(FIX.read_text(encoding="utf-8"))
     loc = quality.adoption(fx["inbox"], [])
     assert (loc["typed"], loc["shorter"], loc["help_now"]) == (1, 1, 1)

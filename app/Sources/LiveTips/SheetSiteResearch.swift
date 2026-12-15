@@ -212,7 +212,7 @@ struct SheetSiteResearchPanel: View {
             }
         }
         .padding(12)
-        .overlay(RoundedRectangle(cornerRadius: th.style == .classic ? PN.Radius.s : 0).strokeBorder(PN.C.ruleStrong, lineWidth: 1))
+        .overlay(PNRoundRect(radius: th.corner(PN.Radius.s, .card)).strokeBorder(PN.C.ruleStrong, lineWidth: 1))
     }
 
     @ViewBuilder private func content(_ plan: SitePlan) -> some View {

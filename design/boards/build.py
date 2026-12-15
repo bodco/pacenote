@@ -3,8 +3,8 @@
 Ported from the redesign workspace's build.py; only the paths changed. The board sources (NAME.src.html and the
 _x.part.html pieces they include) stay with the boards; the themes come from this repo, the same files
 scripts/gen-theme.py builds the app and the web console from: _themes.js is embedded in every board, and an
-%%INCLUDE(name)%% of a file that exists in design/themes/ (the web boards include _web.js) is read from there, not
-from --src.
+%%INCLUDE(name)%% of a file that exists in design/themes/ (the web boards include _web.js, and _classic.js comes in
+right before it) is read from there, not from --src.
 
 Usage:  python3 design/boards/build.py --src BOARD_SOURCES_DIR [--out OUT_DIR] NAME [NAME ...]
   --src  the folder with NAME.src.html (or $PACENOTE_BOARD_SRC)
@@ -190,6 +190,15 @@ def include_path(name):
         return THEMES_DIR / name
     return SRC / name
 
+def include_text(name):
+    """The text of an include. _web.js takes Classic's published values from _classic.js (PB-160 task 4), so the repo's
+    _classic.js comes in right before it."""
+    p = include_path(name)
+    text = p.read_text()
+    if p == THEMES_DIR / '_web.js':
+        text = (THEMES_DIR / '_classic.js').read_text() + text
+    return text
+
 def build(name):
     s = (SRC / (name + '.src.html')).read_text()
     m = re.match(r'<!--meta (.*?) (\d+) (\d+)-->\n', s)
@@ -197,7 +206,7 @@ def build(name):
     s = s[m.end():]
     # %%INCLUDE(_x.part.html)%%: a shared piece (one body or script for several boards)
     for _ in range(3):   # 2026-11-17 (s7): an included piece may include another
-        s = re.sub(r'%%INCLUDE\(([^)]+)\)%%\n?', lambda mm: include_path(mm.group(1)).read_text(), s)
+        s = re.sub(r'%%INCLUDE\(([^)]+)\)%%\n?', lambda mm: include_text(mm.group(1)), s)
     body, script = s.split('<!--script-->\n')
     rep = {'%%LBL%%': LBL, '%%MONO%%': MONO, '%%H2%%': H2, '%%BTNS%%': BTNS, '%%BTNP%%': BTNP, '%%BIGP%%': BIGP, '%%BIGS%%': BIGS,
            '%%LINK%%': LINK, '%%FIELD%%': FIELD, '%%SECROW%%': SECROW, '%%ROW%%': ROW, '%%MARK%%': MARK,

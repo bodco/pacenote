@@ -191,8 +191,10 @@ def test_the_notes_step_writes_the_register_fields_in_the_same_request(tmp_path)
         return ("## Meeting notes\n### TL;DR\nWe moved the pilot.\n### Decisions\n- [10:00:02] **Emily Clark**: Pilot goes to Northwind first\n"
                 "### Unclear\n- one name\n### Decision register\n"
                 '- {"n": 1, "area": "Scope", "door": "two-way", "context": "Northwind has the accounts.", "replaces": 1}\n'
-                '- {"n": 7, "area": "x", "door": "", "context": "", "replaces": 0}\n- not json\n')
-    sec = callnotes.make_meeting(md, "notes", "[10:00:01] Me (en): hi", "en", ask)
+                '- {"n": 7, "area": "x", "door": "", "context": "", "replaces": 0}\n- not json\n### Evidence\n'
+                '- {"list": "decision", "n": 1, "t": "10:00:02", "quote": "the pilot goes to Northwind first"}\n')
+    sec = callnotes.make_meeting(md, "notes", "[10:00:01] Me (en): hi\n[10:00:02] Emily Clark (en): So the pilot goes to Northwind first.",
+                                 "en", ask)
     assert len(seen) == 1 and "### Decision register" in seen[0][0]
     assert "# AREAS\n- Scope\n- Budget, Q4\n" in seen[0][1] and "1. Pilot goes to Acme first (2026-10-01)" in seen[0][1]
     rows = callnotes.register_in(sec)

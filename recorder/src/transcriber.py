@@ -12,7 +12,8 @@ The md file is written to <project-dir>/live/<YYYY-MM-DD-HHMM>-<title>.md, one l
 Control (all under the tool root):
   control/start.json   request to start (written by the Cowork skill or by hand)
   control/stop         request to stop (any content)
-  control/go           standby only: start recording now (start.json "standby": true opens the window first)
+  control/go           standby only: start recording now (start.json "standby": true opens the window first;
+                       "meeting_event": true = a calendar event or meeting link, the PM's own speech starts it too)
   state/status.json    live status for the skill; `seq` grows by 1 on every write, `req_id` is
                        copied from start.json so `lt start` knows the status belongs to its request
 """
@@ -41,7 +42,9 @@ import numpy as np
 
 # Optional semantic layer (Ollama embeddings). Without it everything works on keywords as before.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import asr_choice as ASR
 import call_layout
+import rehearsal_memory
 import translate as TR
 try:
     import semantic as SEM
@@ -59,7 +62,7 @@ SR = 16000
 FRAME = 480  # 30 ms at 16 kHz
 
 DEFAULTS = {
-    "model": "mlx-community/whisper-large-v3-turbo",
+    "model": ASR.default_repo(),   # PB-263: the call's model is resolved in load_request (rules/asr.yaml)
     "me_label": "Я",
     "them_label": "Співрозмовник",
     "me_lang": "uk",            # language of the PM's own mic; "auto" = pick from langs
@@ -70,6 +73,13 @@ DEFAULTS = {
     "lang_foreign_min": 0.5,    # PB-30: a language outside the set is recognised from this detector probability
     "silence_max_s": 2.5,       # PB-30 (rules/asr_filters.yaml > silence_stop_phrases): only lines this short ...
     "silence_rms": 0.0035,      # ... whose speech frames are this quiet (well under the VAD floor) are dropped
+    # PB-246: the segmenter already drops anything under min_rms (0.003), so the band above is almost empty. A closing
+    # phrase (a family, see SILENCE_STOP_FAMILIES) on a line quieter than silence_family_rms is also dropped when
+    # Whisper says no speech (>= silence_nsp), or decoded it unsure while the speech is under silence_share of the line.
+    "silence_family_rms": 0.012,
+    "silence_nsp": 0.6,         # = the no_speech_threshold the decode already uses
+    "silence_share": 0.4,
+    "silence_repeat_s": 60.0,   # PB-275: a subtitle credit (SUBTITLE_CREDITS) repeated this soon on a channel is dropped
     "translate": True,          # PB-30: a line Whisper wrote in another language is translated in the background
     "translate_timeout_s": 15.0,  # ... each request (local model, then the PM's AI route) has this deadline
     "translate_queue": 16,      # ... lines waiting for a translation; when behind the oldest stays marked
@@ -190,10 +200,11 @@ DICT_RULES: list = []         # 0.10.0: the PM's dictionary, "heard as" variants
 def clean_text(text: str, prompt_words: set[str]) -> str:
     """Remove Whisper artefacts. Returns "" when nothing real is left."""
     text = (text or "").strip()
-    if norm(text) not in SILENCE_STOP_PHRASES:     # PB-30: a listed stop-phrase is judged by loudness in asr_segment()
+    stop = stop_kind(text) is not None             # PB-30/PB-246: a stop-phrase is judged by loudness in asr_segment()
+    if not stop:
         parts = re.split(r"(?<=[.!?…])\s+", text)
         text = " ".join(p for p in parts if p and not any(rx.search(p) for rx in HALLUCINATION_PATTERNS)).strip()
-    if not text or norm(text) in HALLUCINATIONS:
+    if not text or (norm(text) in HALLUCINATIONS and not stop):
         return ""
     # Repetition loop ("Маша, Льоша, Маша, Льоша, ..." or "сьому сьому сьому"): collapse repeats;
     # if the repeats were most of the line, the whole line is noise.
@@ -348,27 +359,158 @@ class LangShare:
 
 
 # rules/asr_filters.yaml > silence_stop_phrases (mirrored here, a test keeps the two in step)
-SILENCE_STOP_PHRASES = {
-    "дякую за перегляд", "дякуємо за перегляд", "продовження буде", "субтитри зроблені спільнотою", "subtitles by",
-    "thank you for watching", "thanks for watching", "thank you", "thanks", "bye", "дякую",
-}
+SILENCE_STOP_PHRASES = {"thank you", "thanks", "bye", "дякую"}
+
+# PB-275: subtitle credits (rules/asr_filters.yaml > subtitle_credits, mirrored here, a test keeps the two in step).
+# Room noise at speech RMS 0.004-0.02 came out as a confident "Дякую за перегляд!" that no loudness rule caught, so a
+# line made only of these is judged by length, decode confidence and repeats, not by loudness (see silence_stop).
+SUBTITLE_CREDITS = (
+    r"(?:всім |всем )?(?:дякую|дякуємо|спасибо|thank you|thanks)(?: вам| всім| всем| you all| so much| very much)? "
+    r"(?:за|for) (?:перегляд|просмотр|watching|viewing)"
+    r"(?: (?:цього |этого |this |the |our )?(?:відео|видео|video|ролика|каналу|канала|channel))?",
+    r"(?:субтитри|субтитры) (?:зроблені|створені|зробила|зробив|сделаны|создавал|делал)(?: \w+){0,4}",
+    r"(?:subtitles|captions) by(?: \w+){0,4}",
+    r"(?:продовження буде|продолжение следует|to be continued)",
+)
+_CREDIT_RX = [re.compile(p) for p in SUBTITLE_CREDITS]
+CREDIT_DROPPED = {"me": 0, "them": 0}   # PB-275: of STOP_DROPPED, the subtitle credits
+CREDIT_SEEN: dict = {}                  # PB-275: channel -> call time of the last credit-only line (kept or dropped)
 
 
-def silence_stop(text: str, speech_s: float, rms: float, cfg: dict) -> bool:
+# PB-246: the closing and credit phrases Whisper writes on silence or noise, as families (matched on the whole line
+# after norm()), in uk, en, ru, de, es, it. Mirrored in rules/asr_filters.yaml > silence_stop_families (a test keeps
+# the two in step). A word list is never enough: Whisper varies the object ("за увагу", "за перегляд", "fürs Zuschauen").
+_THANKS = (r"(?:дякую|дякуємо|спасибо|благодарю|thank you|thanks|danke|vielen dank|gracias|muchas gracias|grazie|"
+           r"molte grazie|merci)")
+SILENCE_STOP_FAMILIES = (
+    # thanks for the attention / viewing / listening
+    r"(?:всім |всем |to everyone )?" + _THANKS + r"(?: \w+){0,2} (?:за|for|fürs|für|por|per|pour)(?: \w+){0,3} "
+    r"(?:увагу|уважність|перегляд\w*|слухання|просмотр\w*|внимание|watching|listening|attention|viewing|"
+    r"zuschauen|zuhören|aufmerksamkeit|atención|atencion|ver|visione|ascolto|l?attenzione|guardare|ascoltare)"
+    r"(?: \w+){0,3}",
+    # goodbyes and good wishes
+    r"(?:до зустрічі|до побачення|до наступного (?:разу|відео)|до скорої зустрічі|до нових зустрічей|"
+    r"всього найкращого|усього найкращого|всього доброго|усього доброго|гарного дня|на все добре|бувайте|"
+    r"до свидания|до встречи|до скорой встречи|всего доброго|всего хорошего|всего наилучшего|"
+    r"see you(?: (?:next time|soon|later|in the next (?:video|one)))?|goodbye|bye bye|"
+    r"have a (?:nice|good|great) day|all the best|auf wiedersehen|bis (?:bald|später|zum nächsten mal)|tschüss|"
+    r"alles gute|hasta (?:luego|pronto|la próxima)|adiós|adios|nos vemos(?: pronto)?|a la próxima|arrivederci|"
+    r"a presto|alla prossima|ciao a tutti|buona giornata)(?: a todos| allen| a tutti| всім| всем)?",
+    # "that is all for today"
+    r"(?:на цьому все|це все(?: на сьогодні)?|на этом вс[её]|это вс[её](?: на сегодня)?|thats all(?: for today)?|"
+    r"thats it for today|that is all(?: for today)?|das wars für heute|eso es todo|è tutto per oggi|questo è tutto)",
+)
+_STOP_FAMILY_RX = [re.compile(p) for p in SILENCE_STOP_FAMILIES]
+_SENTENCES = re.compile(r"(?<=[.!?…])\s+")
+STOP_DROPPED = {"me": 0, "them": 0}   # PB-246: stop-phrases dropped in this call, per channel (status.json, diagnostics)
+
+
+def stop_kind(text: str) -> str | None:
+    """"family" (a closing phrase of SILENCE_STOP_FAMILIES), "plain" (an exact SILENCE_STOP_PHRASES reply such as
+    "Thank you.") or None. A line counts only when every sentence of it is a stop-phrase."""
+    parts = [p for p in (norm(s) for s in _SENTENCES.split((text or "").strip())) if p]
+    if not parts:
+        return None
+    kinds = set()
+    for p in parts:
+        if any(rx.fullmatch(p) for rx in _STOP_FAMILY_RX):
+            kinds.add("family")
+        elif p in SILENCE_STOP_PHRASES:
+            kinds.add("plain")
+        else:
+            return None
+    return "family" if "family" in kinds else "plain"
+
+
+def is_credit(text: str) -> bool:
+    """PB-275: the line is a subtitle credit of SUBTITLE_CREDITS ("Дякую за перегляд!"): at least one sentence is a
+    credit and every other one a stop-phrase ("Дякую за перегляд! До зустрічі!")."""
+    parts = [p for p in (norm(s) for s in _SENTENCES.split((text or "").strip())) if p]
+    credits = [any(rx.fullmatch(p) for rx in _CREDIT_RX) for p in parts]
+    return any(credits) and all(c or p in SILENCE_STOP_PHRASES or any(rx.fullmatch(p) for rx in _STOP_FAMILY_RX)
+                                for c, p in zip(credits, parts))
+
+
+def silence_stop(text: str, speech_s: float, rms: float, cfg: dict, no_speech: float | None = None,
+                 low_conf: bool = False, share: float | None = None) -> bool:
     """PB-30 (D56 point 5): a Whisper stop-phrase ("Дякую за перегляд!") on a short line in near-silence is not speech.
-    `rms` is the loudness of the speech frames only. The same words in a normal voice are kept."""
-    return (norm(text) in SILENCE_STOP_PHRASES and speech_s <= float(cfg.get("silence_max_s", 2.5))
-            and rms < float(cfg.get("silence_rms", 0.0035)))
+    `rms` is the loudness of the speech frames only. The same words in a normal voice are kept.
+    PB-246: a closing phrase of a family is also dropped on a short line quieter than `silence_family_rms` when Whisper
+    says no speech (`no_speech` >= silence_nsp), or decoded it unsure (`low_conf`) while the speech is a small `share`
+    of the line. A missing signal (None) counts for nothing. Plain replies ("Thank you.") stay judged by loudness alone.
+    PB-275: a subtitle credit is dropped on any line up to silence_max_s whatever its loudness, and on a longer line when
+    the decode is unsure (`low_conf`) or Whisper says no speech."""
+    if is_credit(text):
+        if speech_s <= float(cfg.get("silence_max_s", 2.5)):
+            return True
+        return bool(low_conf) or (no_speech is not None and no_speech >= float(cfg.get("silence_nsp", 0.6)))
+    kind = stop_kind(text)
+    if kind is None or speech_s > float(cfg.get("silence_max_s", 2.5)):
+        return False
+    if rms < float(cfg.get("silence_rms", 0.0035)):
+        return True
+    if kind != "family" or rms >= float(cfg.get("silence_family_rms", 0.012)):
+        return False
+    if no_speech is not None and no_speech >= float(cfg.get("silence_nsp", 0.6)):
+        return True
+    # a small share of speech or an unsure decode is not enough alone: a quick real "Goodbye." has a small share too
+    # (the segmenter pads every line by about 1 s), so the two must come together
+    return bool(low_conf) and share is not None and share < float(cfg.get("silence_share", 0.4))
 
 
-def drop_silence_stop(seg: "Segment", text: str, cfg: dict) -> bool:
-    """True when `text` decoded from `seg` is a stop-phrase hallucination on near-silence (logged at debug level)."""
+def drop_silence_stop(seg: "Segment", text: str, cfg: dict, no_speech: float | None = None,
+                      low_conf: bool = False, logprob: float | None = None) -> bool:
+    """True when `text` decoded from `seg` is a stop-phrase hallucination on near-silence or noise (logged at debug
+    level without the text, counted per channel for the call). PB-275: a subtitle credit is also dropped when the
+    channel had one less than silence_repeat_s before (`seg.t_start`, kept or dropped)."""
     rms = seg.voiced_rms if seg.voiced_rms >= 0 else (
         float(np.sqrt(np.mean(np.square(seg.audio)))) if len(seg.audio) else 0.0)
-    if silence_stop(text, seg.speech_s, rms, cfg):
-        log(f"debug: dropped stop-phrase {text!r} ({seg.speech_s:.1f} s, rms {rms:.4f})")
-        return True
-    return False
+    share = seg.speech_s / seg.duration if seg.duration > 0 else None
+    unsure = bool(low_conf) or (logprob is not None and logprob < LOW_CONF_LOGPROB)
+    credit = is_credit(text)
+    why = None
+    if silence_stop(text, seg.speech_s, rms, cfg, no_speech, unsure, share):
+        why = "subtitle credit" if credit else "stop-phrase"
+    elif credit:
+        last = CREDIT_SEEN.get(seg.channel)
+        if last is not None and abs(seg.t_start - last) <= float(cfg.get("silence_repeat_s", 60.0)):
+            why = "repeated subtitle credit"
+    if credit:
+        CREDIT_SEEN[seg.channel] = seg.t_start
+    if why is None:
+        return False
+    count_stop_drop(seg, why, credit, rms, no_speech, logprob)
+    return True
+
+
+def count_stop_drop(seg: "Segment", why: str, credit: bool, rms: float | None = None, no_speech: float | None = None,
+                    logprob: float | None = None) -> None:
+    """PB-246, PB-275: count one dropped stop-phrase for the call and log it at debug level (signals only, no text)."""
+    if rms is None:
+        rms = seg.voiced_rms if seg.voiced_rms >= 0 else (
+            float(np.sqrt(np.mean(np.square(seg.audio)))) if len(seg.audio) else 0.0)
+    STOP_DROPPED[seg.channel] = STOP_DROPPED.get(seg.channel, 0) + 1
+    if credit:
+        CREDIT_DROPPED[seg.channel] = CREDIT_DROPPED.get(seg.channel, 0) + 1
+    n = sum(STOP_DROPPED.values())
+    lp = "unknown" if logprob is None else f"{logprob:.2f}"
+    nsp = "unknown" if no_speech is None else f"{no_speech:.2f}"
+    log(f"debug: dropped {why} on {seg.channel} ({seg.speech_s:.1f} s, rms {rms:.4f}, logprob {lp}, no_speech {nsp})")
+    if n in (5, 20) or n % 50 == 0:
+        log(f"{n} stop-phrases dropped in this call so far ({STOP_DROPPED['me']} mic, {STOP_DROPPED['them']} system)")
+
+
+def reset_stop_counts() -> None:
+    """PB-246, PB-275: the stop-phrase counts and the last credit per channel are per call."""
+    STOP_DROPPED.update(me=0, them=0)
+    CREDIT_DROPPED.update(me=0, them=0)
+    CREDIT_SEEN.clear()
+
+
+def stop_summary() -> str:
+    """PB-275: the call summary line of the stop-phrase filter (counts only, never the text)."""
+    return (f"stop-phrases dropped in this call: {sum(STOP_DROPPED.values())} ({STOP_DROPPED['me']} mic, "
+            f"{STOP_DROPPED['them']} system), of them subtitle credits {sum(CREDIT_DROPPED.values())}")
 
 
 class Decoded(tuple):
@@ -376,10 +518,14 @@ class Decoded(tuple):
     (`low_conf`). It compares equal to the plain tuple."""
     low_conf = False
     credit = (None, 0.0)      # PB-72: (language, seconds) the line adds to the call's language totals once written
+    no_speech = None          # PB-246: Whisper's lowest no_speech_prob over the segments (None = unknown)
+    logprob = None            # PB-275: the lowest avg_logprob of the kept segments (None = unknown), for the drop log
 
-    def __new__(cls, items, low_conf: bool = False):
+    def __new__(cls, items, low_conf: bool = False, no_speech: float | None = None, logprob: float | None = None):
         self = super().__new__(cls, items)
         self.low_conf = low_conf
+        self.no_speech = no_speech
+        self.logprob = logprob
         return self
 
 
@@ -408,13 +554,18 @@ def asr_segment(whisper, seg: "Segment", cfg: dict, lang_share: LangShare, last_
     dec = whisper.decode(seg.audio, lang, prompt, main, foreign)
     text, lang, translated_from = dec
     low_conf = bool(getattr(dec, "low_conf", False))
+    raw = text
     text = clean_text(text, prompt_words)
     if not text or not norm(text):
+        if is_credit(raw):                          # PB-275: "Субтитри ...", "Subtitles by ..." go by the patterns
+            count_stop_drop(seg, "subtitle credit (pattern)", True, None, getattr(dec, "no_speech", None),
+                            getattr(dec, "logprob", None))
         return None
-    if drop_silence_stop(seg, text, cfg):
-        return None                                 # "Дякую за перегляд!", "Bye." on near-silence
+    if drop_silence_stop(seg, text, cfg, getattr(dec, "no_speech", None), low_conf, getattr(dec, "logprob", None)):
+        return None                                 # "Дякую за увагу!", "Bye." on near-silence or noise
     credit_lang = None if translated_from else (heard or (lang if auto else None))
-    res = Decoded((text, lang, translated_from), low_conf)
+    res = Decoded((text, lang, translated_from), low_conf, getattr(dec, "no_speech", None),
+                  getattr(dec, "logprob", None))
     res.credit = (credit_lang, lang_share.add(credit_lang, seg.speech_s))    # PB-72: counted when the line is written
     return res
 
@@ -519,6 +670,29 @@ def log(msg: str) -> None:
             f.write(line + "\n")
     except OSError:
         pass
+
+
+def exit_process(rc, _exit=os._exit, join_s: float = 5.0) -> None:
+    """PB-265: leave without the interpreter shutdown. sys.exit() runs the C++ static destructors of sherpa-onnx,
+    onnxruntime and mlx while daemon threads may still be inside that native code, and the process died with libc++abi
+    'mutex lock failed: Invalid argument' after `done:`. Every file of the call is closed by now (the transcript, the
+    tail record, the log opens and closes per line); this waits for non-daemon threads, flushes logging and stdio, then
+    os._exit with the same RC sys.exit would give."""
+    end = time.monotonic() + join_s
+    for t in threading.enumerate():
+        if t is not threading.main_thread() and not t.daemon:
+            t.join(timeout=max(0.0, end - time.monotonic()))
+    if "logging" in sys.modules:
+        try:
+            sys.modules["logging"].shutdown()
+        except Exception:  # noqa: BLE001
+            pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.flush()
+        except Exception:  # noqa: BLE001
+            pass
+    _exit(0 if rc is None or rc is False else rc if isinstance(rc, int) and not isinstance(rc, bool) else 1)
 
 
 def launch_prompter(title: str, tips: Path, inbox: Path) -> None:
@@ -626,6 +800,7 @@ class Segmenter:
         self.last_speech_at: float | None = None   # wall time of the last speech frame (mic_hold)
         self.last_nonzero: float | None = None     # wall time of the last chunk with a non-zero sample
         self.unmuted_at = 0.0         # wall time of the last unmute (digital silence counts from here)
+        self.firsts: dict[str, float] = {}         # PB-245: wall time of the first chunk / non-zero sample / speech frame
 
     def wall(self, sample_idx: int) -> float:
         return (self.t0 or now()) + sample_idx / SR
@@ -652,11 +827,20 @@ class Segmenter:
             self.pre = []
         self.paused = on
 
+    def first(self, what: str, t: float) -> None:
+        """PB-245: the first chunk, the first non-zero sample and the first speech frame of this channel are logged once
+        (no text), so a call that shows lines late can be told apart: audio never came, came as zeros, or came late."""
+        if what not in self.firsts:
+            self.firsts[what] = t
+            log(f"audio {self.channel}: first {what} at {hhmmss(t)}")
+
     def feed(self, chunk: np.ndarray) -> None:
         t = now()
         self.last_feed = t
+        self.first("chunk", t)
         if len(chunk) and np.any(chunk):
             self.last_nonzero = t
+            self.first("non-zero sample", t)
         if self.t0 is None:
             self.t0 = t - len(chunk) / SR
         else:
@@ -689,6 +873,7 @@ class Segmenter:
         fd = FRAME / SR
         if speech:
             self.last_speech_at = self.wall(self.samples)
+            self.first("speech frame", now())
         if not self.in_speech:
             self.pre.append(frame)
             max_pre = int(self.cfg["pre_roll"] / fd)
@@ -849,7 +1034,9 @@ class Whisper:
             return self.decode(audio, main, prompt, main, foreign or lang)
         parts = []
         low_conf = False
+        lp_min = None               # PB-275: the lowest avg_logprob of the kept segments
         segs = res.get("segments", [])
+        nsp_min = min((x.get("no_speech_prob", 0) for x in segs), default=None)   # PB-246: carried to the stop-phrase gate
         if segs and min(x.get("no_speech_prob", 0) for x in segs) > self.max_no_speech:
             return "", lang, None   # Whisper itself is sure there is no speech
         for s in segs:
@@ -860,6 +1047,7 @@ class Whisper:
                 continue   # low confidence or a repetition loop
             parts.append(s.get("text", "").strip())
             low_conf = low_conf or lp < LOW_CONF_LOGPROB
+            lp_min = lp if lp_min is None else min(lp_min, lp)
         text = " ".join(p for p in parts if p).strip()
         lang = fix_lang_by_script(text, lang, self.langs)
         russian = "ru" not in self.langs and is_russian(text)
@@ -874,7 +1062,7 @@ class Whisper:
         if russian:
             foreign = foreign or "ru"
         elif not (foreign or script_mismatch(text, lang)):
-            return text, lang, None
+            return Decoded((text, lang, None), low_conf, nsp_min, lp_min)
         if russian or foreign not in ("ru", None):
             # the line is meant to be in the language it was decoded in (the main one), whatever script Whisper wrote:
             # French or Belarusian heard with English dominant can come out in Ukrainian letters; it is tagged and
@@ -883,7 +1071,7 @@ class Whisper:
             lang = language if language in self.langs else main
         # a line still in a foreign script after the redo stays as Whisper wrote it and is marked (translated_from,
         # "und" when the language is unknown); the background translation then writes it in the tagged language
-        return Decoded((text, lang, foreign or "und"), low_conf)
+        return Decoded((text, lang, foreign or "und"), low_conf, nsp_min, lp_min)
 
 
 class FakeWhisper:
@@ -954,6 +1142,7 @@ class Writer:
         self.held_me: list[Line] = []
         self.lines = 0
         self.last_line_at = None
+        self.first_line: dict[str, float] = {}      # PB-245: channel -> wall time of its first written line (logged once)
         self.replaced: list[tuple[str, int, str]] = []   # PB-30: (row as written, its occurrence among identical rows, row after translation), applied in close()
         self.written_rows: dict[str, int] = {}           # row text -> how many were appended
         self.closed = False
@@ -1071,6 +1260,10 @@ class Writer:
                 log(f"call languages: count failed ({e!r})")
         self.lines += 1
         self.last_line_at = now()
+        if line.channel not in self.first_line:
+            self.first_line[line.channel] = self.last_line_at
+            log(f"transcript {line.channel}: first line written at {hhmmss(self.last_line_at)} "
+                f"({self.last_line_at - line.t:.1f} s after it started)")
 
     def close(self, footer: str) -> None:
         with self.lock:
@@ -1082,6 +1275,488 @@ class Writer:
             self.closed = True
             with open(self.path, "a", encoding="utf-8") as f:
                 f.write(footer)
+
+
+# --------------------------------------------------------------------------- PB-262: the tail after End call
+# End call ends the call at once: what is still to transcribe (the tail) goes to a spool under the app's state/tails/
+# (voice audio: never next to the transcript, the call folder can be synced), the call slot is freed (status stopped +
+# finishing), and the same process transcribes the tail afterwards. A live call of another recorder comes first: the
+# tail releases its speech model and waits, so one Whisper model is in memory at a time. A quit or a crash leaves the
+# spool; the next launch finishes it (--finish-tails). The record <key>.json says how far it is: counts, the transcript
+# path and the call settings the finisher needs (model, languages, labels, the Whisper prompt); no transcript text, no
+# audio. Done records older than a week are pruned at the next saved moment.
+# "stopping" (review r1): the next call's recorder still transcribes with its model until its own saved moment
+TAIL_LIVE_STATES = ("loading_model", "recording", "standby", "stopping")
+
+
+class TailModelError(RuntimeError):
+    """The speech model of a tail could not load: the segment stays in the spool for the next launch."""
+TAIL_CFG_KEYS = ("model", "langs", "me_lang", "me_langs", "me_label", "them_label", "ui_lang", "prompt", "echo_window",
+                 "echo_similarity", "mic_hold", "mic_hold_window", "lang_warmup_s", "lang_bias", "lang_foreign_min",
+                 "max_no_speech", "slug")
+
+
+def _pid_alive(pid) -> bool:
+    """Does process `pid` exist? Never signals it (on Windows os.kill(pid, 0) terminates the process)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        h = k32.OpenProcess(0x1000, False, pid)
+        if not h:
+            return ctypes.get_last_error() == 5
+        try:
+            code = wintypes.DWORD()
+            return not k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value == 259
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)                     # POSIX only (Windows took the branch above): a check, no signal sent
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def tail_key(out: Path) -> str:
+    import hashlib
+    return hashlib.sha1(str(out).encode("utf-8")).hexdigest()[:16]
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+class TailSpool:
+    """The tail of one call: one .npz per segment in state/tails/<key>/ (deleted once its line is written) and the
+    record state/tails/<key>.json (state finishing | paused | done, pending, lines, model, pid, file)."""
+
+    def __init__(self, root: Path, out: Path, key: str | None = None):
+        self.key = key or tail_key(out)
+        self.out = out
+        self.dir = root / self.key
+        self.record = root / f"{self.key}.json"
+        self._n = 0
+        self._lock = threading.Lock()
+
+    def put(self, seg: "Segment") -> Path:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            self._n += 1
+            p = self.dir / f"{self._n:05d}.npz"
+        meta = json.dumps({"channel": seg.channel, "t_start": seg.t_start, "t_end": seg.t_end,
+                           "voiced_s": seg.voiced_s, "voiced_rms": seg.voiced_rms})
+        tmp = p.with_suffix(".tmp.npz")
+        np.savez(tmp, audio=np.asarray(seg.audio, dtype=np.float32), meta=np.array(meta))
+        os.replace(tmp, p)
+        return p
+
+    def done(self, p: Path) -> None:
+        try:
+            p.unlink()
+        except FileNotFoundError:
+            pass
+
+    def pending(self) -> list:
+        return sorted(x for x in self.dir.glob("*.npz") if not x.name.endswith(".tmp.npz")) if self.dir.exists() else []
+
+    @staticmethod
+    def load(p: Path) -> "Segment":
+        with np.load(p, allow_pickle=False) as z:
+            m = json.loads(str(z["meta"]))
+            return Segment(m["channel"], float(m["t_start"]), float(m["t_end"]), z["audio"].astype(np.float32),
+                           float(m.get("voiced_s", -1.0)), float(m.get("voiced_rms", -1.0)))
+
+    def write(self, **fields) -> None:
+        with self._lock:
+            d = _read_json(self.record)
+            d.update(fields, file=str(self.out), updated=dt.datetime.now().astimezone().isoformat(timespec="seconds"))
+            write_json_atomic(self.record, d)
+
+    def finish(self, lines: int | None = None) -> None:
+        import shutil
+        for p in self.pending():
+            log(f"tail: {p.name} left unprocessed")
+        shutil.rmtree(self.dir, ignore_errors=True)
+        self.write(state="done", pending=0, model=False, **({"lines": lines} if lines is not None else {}))
+
+
+class TailInflight:
+    """The segment the transcription worker holds at End call: spooled too, and its spool entry goes once it is done."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.seg = None
+        self.path: Path | None = None
+        self.spool: TailSpool | None = None
+
+    def take(self, seg) -> None:
+        with self.lock:
+            self.seg, self.path = seg, None
+
+    def spool_it(self, spool: TailSpool) -> bool:
+        with self.lock:
+            if self.seg is None:
+                return False
+            self.spool, self.path = spool, spool.put(self.seg)
+            return True
+
+    def finish(self, spool: TailSpool | None = None) -> None:
+        with self.lock:
+            sp, p = spool or self.spool, self.path
+            self.seg, self.path = None, None
+        if sp is not None and p is not None:
+            sp.done(p)
+
+
+def _silence(a: float, b: float, spans) -> float:
+    """Seconds of [a, b] that no span (t_start, t_end) covers."""
+    if b <= a:
+        return 0.0
+    covered, edge = 0.0, a
+    for s, e in sorted((max(a, s), min(b, e)) for s, e in spans if e > a and s < b):
+        if e > edge:
+            covered += e - max(s, edge)
+            edge = e
+    return (b - a) - covered
+
+
+def merge_waiting(seg: "Segment", q, max_s: float, gap_s: float, heard=(), cut_at: float | None = None
+                  ) -> "tuple[Segment, int]":
+    """PB-263: the waiting phrases of `seg`'s side become one longer chunk (one Whisper call instead of several: each
+    call costs about one 30 s window whatever its length). Fix round 2: taken from anywhere in the queue, so phrases of
+    both sides in turn (or the call heard on the mic too) still merge; the other side's segments stay where they are,
+    in order. The gap between two phrases counts only the silence of the whole call: the other side's speech in it
+    (waiting, or in `heard`: decoded lately) is a turn, not a pause. Up to max_s of audio; a phrase starting at or after
+    `cut_at` is not taken (the other side's last merged run ended there). -> (segment, how many more were taken from
+    the queue: the caller marks them done)."""
+    parts = [seg]
+    total = seg.duration
+    with q.mutex:
+        dq = q.queue
+        other = [(s.t_start, s.t_end) for s in dq if s.channel != seg.channel]
+        other += [(s, e) for ch, s, e in heard if ch != seg.channel]
+        taken = set()
+        for nxt in dq:
+            if nxt.channel != seg.channel:
+                continue
+            if ((cut_at is not None and nxt.t_start >= cut_at) or total + nxt.duration > max_s
+                    or _silence(parts[-1].t_end, nxt.t_start, other) > gap_s):
+                break                     # this side's order is kept: a phrase is never skipped for a later one
+            parts.append(nxt)
+            taken.add(id(nxt))
+            total += nxt.duration
+        if taken:
+            rest = [s for s in dq if id(s) not in taken]
+            dq.clear()
+            dq.extend(rest)
+    if len(parts) == 1:
+        return seg, 0
+    chunks = []
+    for i, p in enumerate(parts):
+        if i:
+            gap = max(0.0, min(0.5, p.t_start - parts[i - 1].t_end))     # a short real pause between the phrases
+            chunks.append(np.zeros(int(gap * SR), dtype=np.float32))
+        chunks.append(p.audio)
+    known = all(p.voiced_s >= 0 for p in parts)
+    rms = -1.0
+    if known and all(p.voiced_rms >= 0 for p in parts):
+        w = sum(p.voiced_s for p in parts) or 1.0
+        rms = float(np.sqrt(sum(p.voiced_rms ** 2 * p.voiced_s for p in parts) / w))
+    merged = Segment(seg.channel, parts[0].t_start, parts[-1].t_end, np.concatenate(chunks),
+                     voiced_s=sum(p.voiced_s for p in parts) if known else -1.0, voiced_rms=rms)
+    merged.phrases_s = total          # the phrases' own audio, without the pauses glued between them (the call meter)
+    return merged, len(parts) - 1
+
+
+def next_segment(seg: "Segment", q, backlog: "ASR.Backlog | None") -> "tuple[Segment, int]":
+    """PB-263: what the worker decodes next: `seg` itself, or with longer chunks on, the merged waiting run. The
+    switch follows the queue here (rules/asr.yaml > backlog), never the model (owner rule W3)."""
+    if backlog is None:
+        return seg, 0
+    waiting = q.qsize()
+    ev = backlog.observe(waiting)
+    if ev == "on":
+        log(f"transcription behind ({waiting} segments waiting): longer chunks on")
+    elif ev == "off":
+        log("transcription caught up: longer chunks off")
+    extra = 0
+    if backlog.on:
+        end = backlog.run_end.get("me" if seg.channel == "them" else "them")
+        seg, extra = merge_waiting(seg, q, float(backlog.r["merge_max_s"]), float(backlog.r["merge_gap_s"]),
+                                   backlog.heard, end if end is not None and end > seg.t_start else None)
+    backlog.note(seg.channel, seg.t_start, seg.t_end, extra > 0)
+    return seg, extra
+
+
+def meter_add(meter: dict, audio_s: float, decode_s: float, parts: int) -> None:
+    """PB-263 fix round 2: this call's speed counts every decode. A merged chunk of n phrases costs about what one
+    phrase costs (one 30 s window), so its time counts n times: the speed stays that of the live shape, the model
+    never looks faster than it is, and a Mac that is behind still gathers call_min_audio_s."""
+    meter["audio_s"] = float(meter.get("audio_s") or 0) + audio_s
+    meter["decode_s"] = float(meter.get("decode_s") or 0) + decode_s * max(1, int(parts))
+
+
+def tail_other_live(state_dir: Path, me: int) -> bool:
+    """A call of another recorder is live (it owns status.json now), or the tail of a later call holds its speech
+    model: the tail yields to it, so one model is in memory at a time."""
+    st = _read_json(state_dir / "status.json")
+    pid = st.get("pid")
+    if st.get("state") in TAIL_LIVE_STATES and pid not in (None, me) and _pid_alive(pid):
+        return True
+    return asr_busy(state_dir, me)
+
+
+def asr_busy(state_dir: Path, me: int) -> bool:
+    """A tail of another recorder still holds a speech model (its record says model and its process lives)."""
+    root = state_dir / "tails"
+    for r in root.glob("*.json") if root.exists() else []:
+        d = _read_json(r)
+        if d.get("model") and d.get("state") != "done" and d.get("pid") not in (None, me) and _pid_alive(d.get("pid")):
+            return True
+    return False
+
+
+def wait_asr_free(state_dir: Path, me: int, timeout: float = 30.0, sleep=time.sleep) -> bool:
+    """Before a live call loads its model: a running tail releases its own first (it sees this call's status)."""
+    end = time.monotonic() + timeout
+    while asr_busy(state_dir, me):
+        if time.monotonic() > end:
+            log(f"tail: an earlier call still holds its speech model after {timeout:.0f} s, loading anyway")
+            return False
+        sleep(0.25)
+    return True
+
+
+def tail_begin(state_dir: Path, control_dir: Path, out: Path, segq, inflight, status: dict, put_status, cfg: dict,
+               pid: int):
+    """The saved moment of End call: the segments still queued (and the one in hand) go to the spool, the record says
+    finishing, the status says stopped + finishing, and the call slot files go, so the app ends the call now and the
+    next call can start. -> (spool, [(spool path, segment)] to transcribe in order)."""
+    spool = TailSpool(state_dir / "tails", out)
+    for r in (state_dir / "tails").glob("*.json") if (state_dir / "tails").exists() else []:
+        try:
+            if _read_json(r).get("state") == "done" and time.time() - r.stat().st_mtime > 7 * 86400:
+                r.unlink()
+        except OSError:
+            pass
+    items = []
+    if inflight is not None:
+        inflight.spool_it(spool)
+    while True:
+        try:
+            seg = segq.get_nowait()
+        except queue.Empty:
+            break
+        items.append((spool.put(seg), seg))
+        segq.task_done()
+    n = len(spool.pending())
+    spool.write(state="finishing", pending=n, model=True, pid=pid, lines=int(status.get("lines") or 0),
+                slug=cfg.get("slug"), cfg={k: cfg[k] for k in TAIL_CFG_KEYS if k in cfg})
+    status.update(state="stopped", finishing=True, tail=spool.key, tail_pending=n,
+                  saved_at=dt.datetime.now().astimezone().isoformat(timespec="seconds"))
+    put_status()
+    for f in (control_dir / "active.json", control_dir / "stop", control_dir / "prompter", control_dir / "mic_muted",
+              state_dir / "pid", state_dir / "launching"):
+        try:
+            f.unlink()
+        except FileNotFoundError:
+            pass
+    log(f"tail: call saved, {n} segment(s) left to transcribe in the background")
+    return spool, items
+
+
+class TailRun:
+    """Transcribes the spooled tail in order with `handle`. Before each segment it yields to a live call: `live()` ->
+    `release()` the model, record paused, wait until the call is over, `reload()`. `abort` (quit) stops it with the
+    rest kept in the spool. -> True when all was done."""
+
+    def __init__(self, spool: TailSpool, handle, live, release, reload, abort: threading.Event, poll_s: float = 1.0,
+                 sleep=time.sleep):
+        self.spool, self.handle, self.live, self.release, self.reload = spool, handle, live, release, reload
+        self.abort, self.poll_s, self.sleep = abort, poll_s, sleep
+        self.paused_s = 0.0
+
+    def _yield(self) -> None:
+        log("tail: a new call is live, the background transcription pauses and frees its speech model")
+        self.release()
+        self.spool.write(state="paused", model=False)
+        t0 = time.monotonic()
+        while self.live() and not self.abort.is_set():
+            self.sleep(self.poll_s)
+        self.paused_s += time.monotonic() - t0
+        if self.abort.is_set():
+            return
+        self.reload()
+        self.spool.write(state="finishing", model=True)
+        log(f"tail: resumed after {self.paused_s:.0f} s")
+
+    def run(self, items) -> bool:
+        left = len(items)
+        for p, seg in items:
+            if self.abort.is_set():
+                return False
+            if self.live():
+                self._yield()
+                if self.abort.is_set():
+                    return False
+            try:
+                self.handle(seg)
+            except TailModelError as e:
+                log(f"tail: speech model not loaded ({e!r}), {left} segment(s) kept for the next launch")
+                return False
+            except Exception as e:  # noqa: BLE001
+                log(f"tail: transcribe error: {e!r}")
+            self.spool.done(p)
+            left -= 1
+            self.spool.write(pending=left)
+        return True
+
+
+def _last_seq(out: Path) -> int:
+    best = 0
+    try:
+        with open(call_layout.sidecar_of(out, ".timing.jsonl"), encoding="utf-8") as f:
+            for raw in f:
+                try:
+                    best = max(best, int(json.loads(raw).get("seq") or 0))
+                except (ValueError, TypeError, AttributeError):
+                    continue
+    except OSError:
+        pass
+    return best
+
+
+def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: threading.Event | None = None) -> int:
+    """At launch: the spool a quit or a crash left (its recorder is gone) is transcribed into its transcript, then the
+    footer goes in. One model at a time, yielding to a live call like the in-call tail. -> how many calls finished."""
+    root = state_dir / "tails"
+    done = 0
+    abort = abort or threading.Event()
+    me = os.getpid()
+    live = live or (lambda: tail_other_live(state_dir, me))
+    for r in sorted(root.glob("*.json")) if root.exists() else []:
+        d = _read_json(r)
+        if d.get("state") == "done" or _pid_alive(d.get("pid")) or not d.get("file"):
+            continue
+        out = Path(d["file"])
+        spool = TailSpool(root, out, key=r.stem)
+        paths = spool.pending()
+        if not out.exists():
+            log("tail: the transcript of a left tail is gone, its spool is dropped")
+            spool.finish()
+            continue
+        cfg = dict(DEFAULTS)
+        cfg.update(d.get("cfg") or {})
+        UI["lang"] = "en" if str(cfg.get("ui_lang") or "").lower().startswith("en") else "uk"
+        spool.write(state="finishing", pid=me, model=True, pending=len(paths))
+        log(f"tail: finishing {len(paths)} segment(s) a quit left")
+        holder = {"w": None}
+
+        def get_w():
+            if holder["w"] is None:
+                wait_asr_free(state_dir, me)
+                try:
+                    holder["w"] = (whisper_factory or (lambda c: Whisper(c)))(cfg)
+                except Exception as e:  # noqa: BLE001
+                    raise TailModelError(repr(e)) from e
+            return holder["w"]
+
+        writer = Writer(out, cfg, "")
+        seq = itertools.count(_last_seq(out) + 1)
+        lang_share = LangShare(cfg["langs"], float(cfg.get("lang_warmup_s", 60.0)))
+        last_lang = {"me": cfg["me_lang"] if cfg.get("me_lang") not in (None, "auto") else cfg["langs"][0],
+                     "them": cfg["langs"][0]}
+        prompt = cfg.get("prompt")
+        words = set(re.findall(r"\w+", (prompt or "").lower()))
+
+        def handle(seg):
+            res = asr_segment(get_w(), seg, cfg, lang_share, last_lang, prompt, words)
+            if res is None:
+                return
+            text, lang, tr_from = res
+            last_lang[seg.channel] = lang
+            writer.add(Line(seg.channel, seg.t_start, lang, apply_dictionary(text, DICT_RULES), translated_from=tr_from,
+                            seq=next(seq)))
+
+        def release():
+            holder["w"] = None
+            release_whisper()
+
+        items = [(p, TailSpool.load(p)) for p in paths]
+        ok = TailRun(spool, handle, live, release, lambda: None, abort).run(items)
+        body = out.read_text(encoding="utf-8", errors="replace")
+        footer = "" if re.search(r"^--- (?:кінець запису|end of recording) ", body, re.M) else \
+            f"\n--- {L('кінець запису', 'end of recording')} {hhmmss(now())} ---\n"
+        writer.close(footer if ok else "")
+        if not ok:
+            spool.write(state="finishing", model=False, pid=0)
+            break
+        release()
+        spool.finish(lines=int(d.get("lines") or 0) + writer.lines)
+        done += 1
+    return done
+
+
+def run_finish_tails(fake: bool = False) -> int:
+    """`--finish-tails`: one finisher at a time (state/tails/finisher.pid); a quit stops it with the spool kept."""
+    root = STATE / "tails"
+    if not root.exists():
+        return 0
+    pid_file = root / "finisher.pid"
+    try:
+        if _pid_alive(int(pid_file.read_text().strip())):
+            return 0
+    except (OSError, ValueError):
+        pass
+    pid_file.write_text(str(os.getpid()))
+    abort = threading.Event()
+    for name in ("SIGTERM", "SIGINT"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: abort.set())
+    try:
+        n = finish_tails(STATE, (lambda c: FakeWhisper(c)) if fake else None, abort=abort)
+        log(f"tail: {n} call(s) finished at launch")
+    finally:
+        try:
+            pid_file.unlink()
+        except OSError:
+            pass
+    return 0
+
+
+def release_whisper() -> None:
+    """Free the speech model's memory (mlx_whisper keeps it in ModelHolder); the next decode loads it again."""
+    try:
+        from mlx_whisper.transcribe import ModelHolder  # type: ignore
+        ModelHolder.model = None
+        ModelHolder.model_path = None
+    except Exception:  # noqa: BLE001
+        pass
+    import gc
+    gc.collect()
+    try:
+        import mlx.core as mx  # type: ignore
+        (getattr(mx, "clear_cache", None) or mx.metal.clear_cache)()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # --------------------------------------------------------------------------- PB-130: Continue call (resume_file)
@@ -2394,6 +3069,8 @@ def sheet_facts(sheet: dict) -> list[dict]:
                     continue
                 if f.get("diff") == "gone" or f.get("superseded_by"):
                     continue          # 0.10.0 (Meeting Sheet, round 2): an older value replaced by a newer one
+                if f.get("id") == "f-header-updated":
+                    continue          # PB-249: "Updated at hh:mm from <call>" is for the person, never a fact card
                 cite = sheet_cite(sheet, f.get("source_ids"))
                 text = _s(f.get("text"))
                 if f.get("status") == "conflict" and f.get("conflict_with"):
@@ -2450,6 +3127,18 @@ def sheet_cards(sheet: dict) -> list[dict]:
                     "on": "me", "level": "red", "promise": True, "sheet": True, "sheet_fact": _s(f.get("id")),
                     "gist": ("Червона лінія: " if uk else "Red line: ") + short_gist(_s(f.get("text")), 80),
                     "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 600.0})
+    # PB-258 T3: a fact card per agenda point (options, what exists, what to decide); derive.py makes the same card for
+    # the cards.json fallback, and drop_derived removes that copy when the sheet is there, so this one is the only one
+    for f in sheet_block_facts(sheet, "agenda"):
+        v = f.get("value") if isinstance(f.get("value"), dict) else {}
+        items = [f"{k}: {_s(v.get(x))}" for k, x in (("Варіанти", "options"), ("Що є", "exists"), ("Що вирішити", "decide"))
+                 if uk and _s(v.get(x))] or [f"{k}: {_s(v.get(x))}" for k, x in (("Options", "options"), ("What exists", "exists"),
+                                                                                  ("To decide", "decide")) if _s(v.get(x))]
+        trig = [_s(k).lower() for k in f.get("keywords") or [] if len(_s(k)) >= 4][:6] or ([_s(f.get("label")).lower()] if len(_s(f.get("label"))) >= 4 else [])
+        if items and trig:
+            out.append({"id": "ms-ag-" + _s(f.get("id")), "triggers": trig, "on": "any", "level": "yellow", "sheet": True,
+                        "sheet_fact": _s(f.get("id")), "gist": _s(f.get("label")) or short_gist(_s(f.get("text")), 80),
+                        "items": items, "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 3600.0})
     best = [_s(f.get("text")) for f in sheet_block_facts(sheet, "best_outcome")]
     if best:
         out.append({"id": "ms-best", "triggers": list(WRAP_CUE), "on": "any", "level": "orange", "sheet": True,
@@ -2537,6 +3226,8 @@ def tracker_on_me(sheet: dict, live_dir: Path | None = None, limit: int = 5) -> 
                     continue
                 op, cid = e.get("op"), e.get("id")
                 if op == "add" and cid not in items:
+                    if rehearsal_memory.is_rehearsal(_s(e.get("call"))):    # PB-247: not a real promise
+                        continue
                     items[cid] = {"text": _s(e.get("text")), "owner": _s(e.get("owner")) or "me", "open": True}
                 elif cid in items and op in ("done", "drop"):
                     items[cid]["open"] = False
@@ -2880,13 +3571,70 @@ def presenting_quiet() -> bool:
     return MEETING.get("call_type") == "presentation"
 
 
+# PB-248 (owner 11.12, call review: 204 "❓" on greetings, exclamations and half sentences): the marker is for a
+# question only. Greetings and checks of the line are never one; the same list as spikes/m0/livetips_m0/tip_filter.py
+# > SMALL_TALK (tests/test_tip_filter_pb248.py keeps the two in step).
+QCARD_SMALL_TALK = re.compile(
+    r"\b(?:how are you|how(?:'s| is) it going|how are things|how was your (?:day|weekend|holiday)|what's up|"
+    r"can you (?:hear|see) me|do you hear me|are you there|is it (?:ok|okay) if i|good (?:morning|afternoon|evening)|"
+    r"hello|hi there|nice to (?:meet|see) you|how's the weather|did you have (?:lunch|a good)|"
+    r"як справи|як ти(?= *[?,.!]| *$| там)|як ви(?= *[?,.!]| *$| там)|як життя|як вихідні|ви мене чуєте|мене чути|"
+    r"чуєте мене|мене видно|ви тут|привіт|добрий день|доброго ранку|добрий вечір)\b", re.I)
+QCARD_QWORDS = set("""what why how when where which who whom whose is are was were do does did can could will would
+should have has any що чому як коли де куди який яка яке які хто чи скільки навіщо""".split())
+QCARD_FILLERS = set("""so and but okay ok well then also now right а і й ну так то ок гаразд добре""".split())
+# fix round 3: words that only fill a greeting ("How are you doing today, guys?"); the same list as tip_filter.SMALL_REST
+QCARD_SMALL_REST = set("""doing today there guys everyone everybody folks again both team still сьогодні там всі усі
+вам тобі нормально друзі колеги взагалі хлопці""".split())
+
+
+def only_small_talk(text: str) -> bool:
+    """fix round 3 (review: "Як справи з релізом?", "Hello, what's the status?" lost the marker): a greeting or a
+    check of the line with nothing else in the line. Left after the greeting: no word of 4+ letters other than a
+    question word, a filler, a greeting filler (QCARD_SMALL_REST) or a capitalised name. Same as
+    tip_filter.only_small_talk."""
+    t = str(text or "")
+    if not QCARD_SMALL_TALK.search(t):
+        return False
+    rest = re.findall(r"[\w'ʼ’]+", QCARD_SMALL_TALK.sub(" ", t))
+    skip = QCARD_QWORDS | QCARD_FILLERS | QCARD_SMALL_REST
+    return not [w for w in rest if len(w) >= 4 and w.lower() not in skip and not w[0].isupper()]
+
+
+def asked_question(text: str) -> bool:
+    """A line that asks: a "?", or a question word first (after filler words or a leading name with a comma: "So
+    Mike, what..."). Not an exclamation ("!" with no "?") and not a cut sentence ("...", fewer than 3 words), not
+    a greeting or small talk (QCARD_SMALL_TALK)."""
+    t = " ".join(str(text or "").split())
+    words = re.findall(r"[\w'ʼ’]+", t.lower())
+    if len(words) < (2 if "?" in t else 3):
+        return False
+    if only_small_talk(t):
+        return False
+    if QCARD_SMALL_TALK.search(t):      # a greeting with a real question after it still asks ("Hello Mike, what...?")
+        t = QCARD_SMALL_TALK.sub(" ", t).strip(" ,.")
+        words = re.findall(r"[\w'ʼ’]+", t.lower())
+    if "?" not in t and ("!" in t or t.endswith(("...", "…"))):
+        return False
+    if "?" in t:
+        return True
+    lead = re.match(r"^\s*[\w'ʼ’]+\s*,", t)
+    for i, w in enumerate(words[:4]):
+        if w in QCARD_QWORDS:
+            return True
+        if not (w in QCARD_FILLERS or (i == 0 and lead)):
+            return False
+    return False
+
+
 def question_item(text: str, t_hms: str, at_hms: str, names: list | None = None) -> dict | None:
     """The instant "❓" item for a `them` line that asks something work-related (the model tip replaces it).
-    Shown when: the line names the PM and asks (cue or "?"); or it has a work word (estimate, deadline,
-    status, price, release...); or it is a question ("?") about time or amount (when, how long, how much).
+    PB-248: the line must ask (asked_question: a "?" or a question word first; never a greeting, small talk, an
+    exclamation or a cut sentence). Then it is shown when: the line names the PM; or it has a work word (estimate,
+    deadline, status, price, release...); or it is a question ("?") about time or amount (when, how long, how much).
     A bare "?" (small talk, song lyrics) or a lone "when" without "?" gets no card."""
     text = text or ""
-    if len(re.findall(r"\w+", text)) < 2 or QCARD_MUSIC.search(text):
+    if len(re.findall(r"\w+", text)) < 2 or QCARD_MUSIC.search(text) or not asked_question(text):
         return None
     low = text.lower()
     named = any(n and re.search(r"(?<!\w)" + re.escape(n.lower()), low) for n in (names or []))
@@ -3000,6 +3748,12 @@ def card_sem_texts(c: dict) -> list[str]:
     of its gist): a card whose triggers are all regexes fires only by them, unless it says `"semantic": true`."""
     gist = re.sub(r"^\W+", "", _s(c.get("gist")))
     trig = [t for t in _strs(c.get("triggers")) if not t.startswith("re:")] + _strs(c.get("words"))
+    kw = _strs(c.get("kw"))
+    if not trig and not _strs(c.get("triggers")) and kw:
+        # PB-258-T2: a prepared card of the Meeting Sheet (ask now, red line) has content words, no trigger phrases:
+        # it fires by meaning too. Its text is the question (phrase) or the gist, plus the content words.
+        about = re.sub(r"^\W+", "", _s(c.get("phrase"))) or gist
+        return [". ".join(x for x in (about, ", ".join(kw[:6])) if x)]
     if not trig and c.get("semantic") is not True:
         return []
     out = []
@@ -3052,6 +3806,7 @@ class SemanticLive(threading.Thread):
         self.last_topic_fact = -1e9         # 0.9.2: when a fact last showed by the topic (not a question)
         self.n_lines = self.dropped = self.hits = self.skipped = 0
         self.fail_streak = 0
+        self.last_timeout = -1e9             # PB-258: when a live line last timed out (the index backs off while recent)
         self.line_ms: "collections.deque[float]" = collections.deque(maxlen=100)
         self.next_probe = 0.0
         self.sync_lock = threading.Lock()
@@ -3181,6 +3936,8 @@ class SemanticLive(threading.Thread):
                         except SEM.SemanticError as e:
                             self._down(e.reason)
                     else:
+                        if "timeout" in str(reason).lower():
+                            self.last_timeout = time.time()   # PB-258: the index waits, so the next probe is answered
                         self._down(reason, quiet=self.reason == reason)
                 self.ev.wait(1.0)
                 self.ev.clear()
@@ -3190,8 +3947,11 @@ class SemanticLive(threading.Thread):
             try:
                 self._sync()
             except SEM.SemanticError as e:
-                self._down(e.reason)
-                continue
+                if e.timeout:
+                    self._note_timeout()         # PB-258: a slow server is not a dead one; try again on the next pass
+                else:
+                    self._down(e.reason)
+                    continue
             except Exception as e:  # noqa: BLE001
                 log(f"semantic: sync failed ({e!r})")
             while self.q and self.state == "on" and not self.stop_ev.is_set():
@@ -3203,16 +3963,28 @@ class SemanticLive(threading.Thread):
                     self._process(line, is_q)
                     self.fail_streak = 0
                 except SEM.SemanticError as e:
+                    if e.timeout:
+                        # PB-258: the line is skipped; a slow answer never counts toward the breaker (call 12-02 had
+                        # 83 timeouts and matching went off for good). Down only on a refused connection, a missing
+                        # model or repeated hard errors; the 30 s probe brings it back by itself.
+                        self._note_timeout()
+                        self._log({"kind": "error", "t": hhmmss(line.t), "why": e.reason})
+                        continue
                     self.fail_streak += 1
-                    if "timeout" in e.reason:
-                        self.count("timeouts")
-                    else:
-                        self.count("errors")
+                    self.count("errors")
                     self._log({"kind": "error", "t": hhmmss(line.t), "why": e.reason})
-                    if self.fail_streak >= 3:
+                    if e.refused or self.fail_streak >= 3:
                         self._down(e.reason)
                 except Exception as e:  # noqa: BLE001
                     log(f"semantic: {e!r}")
+
+    def _note_timeout(self) -> None:
+        self.count("timeouts")
+        self.last_timeout = time.time()
+
+    def under_pressure(self, window: float = 30.0) -> bool:
+        """PB-258: a live line timed out in the last `window` s; the project index waits (it shares the server)."""
+        return time.time() - self.last_timeout < window
 
     def _down(self, reason: str, quiet: bool = False) -> None:
         was = self.state
@@ -3256,7 +4028,7 @@ class SemanticLive(threading.Thread):
                 self.me_scores.clear()
                 self.win_prev = set()
             snap = self.cards.snapshot()
-            ver = (self.cards.mtime, len(snap))
+            ver = (self.cards.mtime, self.cards.sheet_key, len(snap))   # PB-258-T2: a new sheet with as many cards re-embeds
             if ver != self.card_ver:
                 ids, ons, texts, owner = [], [], [], []
                 for c in snap:
@@ -3632,6 +4404,17 @@ def tap_recovery(*, now_t: float, live: bool, zero_since: float, output_playing,
     if not live or done or now_t - zero_since < zero_s:
         return False
     return bool(output_playing() if callable(output_playing) else output_playing)
+
+
+def call_audio_state(*, now_t: float, zero_since: float, output_playing, zero_s: float = 45.0) -> str:
+    """PB-245 (rules/recording.yaml > tap_recovery > report): "zeros" when the call channel has given only exact zeros
+    for zero_s while the default output device is running, in standby too (a tap that is broken from the start never
+    showed: standby waited for a call side that could not be heard). "ok" otherwise. A running output is not proof of
+    sound (a call app holds it open in a silent wait), so this is a report, not a verdict. output_playing may be a
+    callable, asked only when the zeros are long enough."""
+    if now_t - zero_since < zero_s:
+        return "ok"
+    return "zeros" if (output_playing() if callable(output_playing) else output_playing) else "ok"
 
 
 def output_playing(timeout: float = 3.0) -> bool:
@@ -5296,6 +6079,41 @@ def _local_url(u: str) -> bool:
         return False
 
 
+def record_call_speed(cfg: dict, meter: dict, root: Path | None = None) -> float | None:
+    """PB-263: a call with enough decoded speech (rules first_run > call_min_audio_s) stores its model's speed for this
+    power state in <app folder>/asr_model.json, so the next call picks from a measure of the live shape. -> speed_x."""
+    audio, dec = float(meter.get("audio_s") or 0), float(meter.get("decode_s") or 0)
+    if audio < float(ASR.RULES["first_run"]["call_min_audio_s"]) or dec <= 0 or cfg.get("asr_model_source") == "pinned":
+        return None
+    speed = audio / dec
+    try:
+        p = (root or ROOT) / ASR.STATE_NAME
+        ASR.save_state(p, ASR.record_measure(ASR.load_state(p), cfg["model"], speed, bool(cfg.get("on_battery")), "call"))
+        log(f"speech model speed this call: {speed:.1f}x real time over {audio:.0f} s of speech")
+    except Exception as e:  # noqa: BLE001
+        log(f"speech model speed not saved ({e!r})")
+    return speed
+
+
+def resolve_model(cfg: dict, requested: str | None = None, live: bool = True) -> dict:
+    """PB-263 (rules/asr.yaml): the speech model of this call. A start request's model, or a config.json model other
+    than the default (the shipped config.json names the default), is used as it is; else the person's choice in
+    Settings > Components, else the measured pick for this power state, among the models on this Mac only (a call never
+    downloads one). live=False (a file, fix round 2): never the measured pick, there is no real time to keep up with.
+    Sets cfg model, asr_model_source, asr_model_wanted and on_battery."""
+    pinned = requested or (cfg.get("model") if cfg.get("model") != ASR.default_repo() else None)
+    batt = ASR.on_battery() if live else False
+    try:
+        state = ASR.load_state(ROOT / ASR.STATE_NAME)
+        r = (ASR.resolve(pinned, state, batt, ASR.installed) if live
+             else ASR.resolve_file(pinned, state, ASR.installed))
+    except Exception as e:  # noqa: BLE001
+        log(f"speech model choice failed ({e!r}): the default")
+        r = {"model": pinned or ASR.default_repo(), "source": "pinned" if pinned else "default", "wanted": None}
+    cfg.update(model=r["model"], asr_model_source=r["source"], asr_model_wanted=r["wanted"], on_battery=batt)
+    return r
+
+
 def load_request(args) -> dict:
     cfg = dict(DEFAULTS)
     user_cfg = ROOT / "config.json"
@@ -5322,6 +6140,7 @@ def load_request(args) -> dict:
     if blocked:
         print(f"start request: ignored {sorted(blocked)} (set them in config.json)", file=sys.stderr)
     cfg.update({k: v for k, v in req.items() if v not in (None, "") and k not in blocked})
+    resolve_model(cfg, req.get("model"))
     if not _local_url(str(cfg.get("ollama_url") or "")):
         print("ollama_url is not on this Mac: the semantic layer stays off", file=sys.stderr)
         cfg["ollama_url"] = DEFAULTS["ollama_url"]
@@ -5494,7 +6313,46 @@ def standby_begin(cfg: dict, control: Path, since: float | None = None) -> dict:
             go.unlink()
     except OSError:
         pass
-    return {"on": bool(cfg.get("standby")), "heard": [], "buf": []}
+    return {"on": bool(cfg.get("standby")), "heard": [], "buf": [], "me": [], "pm_starts": standby_pm_signal(cfg)}
+
+
+STANDBY_WINDOW_S = 30.0     # PB-245: speech inside this span counts toward the start
+STANDBY_KEEP_S = 120.0      # PB-268: both channels of this span are kept and transcribed when the call goes live
+STANDBY_ME_ASK_S = 30.0     # PB-268: the PM spoke this long in standby: the window asks "start recording?"
+
+
+def standby_pm_signal(cfg: dict) -> bool:
+    """PB-268: the start request says this is an online meeting, so the PM's own speech may start it:
+    `meeting_event` (the calendar event has a meeting link) or `meeting_app` (another app held the microphone when
+    the call was started; the app checks it before the recorder opens the mic, which it cannot tell apart later).
+    Without either (an in-person meeting) only the other side or Start does."""
+    return cfg.get("meeting_event") is True or cfg.get("meeting_app") is True
+
+
+def standby_observe(standby: dict, seg: "Segment", t: float, auto_s: float = 5.0,
+                    window_s: float = STANDBY_WINDOW_S, keep_s: float = STANDBY_KEEP_S) -> bool:
+    """Standby (the app's default start): one closed segment arrived at time `t`. Every segment of the last `keep_s`
+    is kept (the owner's too), so the call starts with all of it transcribed. The start is True when the other side's
+    speech in the last `window_s` reaches `auto_s`, or (PB-268) the PM's own speech does on a meeting
+    (`standby["pm_starts"]`, standby_pm_signal). In the room the owner's voice never
+    starts it. PB-245: the buffer was 20 s while the speech that counted was 30 s; PB-268: 30 s, now 120 s."""
+    cut = t - window_s
+    standby["buf"] = [x for x in standby["buf"] if x.t_end >= t - keep_s] + [seg]
+    if seg.channel != "them":
+        standby["me"] = [(a, d) for a, d in standby.get("me", []) if a >= t - keep_s] + [(seg.t_end, seg.speech_s)]
+        return bool(standby.get("pm_starts")) and standby_me_s(standby, t, window_s) >= auto_s
+    standby["heard"] = [(a, d) for a, d in standby["heard"] if a >= cut] + [(seg.t_end, seg.speech_s)]
+    return sum(d for _, d in standby["heard"]) >= auto_s
+
+
+def standby_heard_s(standby: dict, t: float, window_s: float = STANDBY_WINDOW_S) -> float:
+    """Seconds of the other side's speech counted toward the standby start at time `t`."""
+    return sum(d for a, d in standby["heard"] if a >= t - window_s)
+
+
+def standby_me_s(standby: dict, t: float, window_s: float = STANDBY_KEEP_S) -> float:
+    """PB-268: seconds of the PM's own speech in standby within `window_s` before `t`."""
+    return sum(d for a, d in standby.get("me", []) if a >= t - window_s)
 
 
 def main() -> int:
@@ -5510,6 +6368,8 @@ def main() -> int:
     ap.add_argument("--mic-device", dest="mic_device", help="default | builtin (the Mac's own microphone)")
     ap.add_argument("--model")
     ap.add_argument("--fake-whisper", action="store_true", help="test mode without MLX")
+    ap.add_argument("--finish-tails", dest="finish_tails", action="store_true",
+                    help="PB-262: transcribe what a quit left of earlier calls (the app runs it at launch)")
     ap.add_argument("--voices-check", action="store_true",
                     help="load the speaker model, run a self-test, print one line and exit (install-voices.sh)")
     # 0.8.6 (rules/transcribe.yaml): transcribe a recording instead of a live call
@@ -5530,6 +6390,8 @@ def main() -> int:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import fromfile
         return fromfile.run(args, sys.modules[__name__])
+    if args.finish_tails:
+        return run_finish_tails(fake=args.fake_whisper)
     if args.voices_check:
         vcfg = dict(DEFAULTS)
         try:
@@ -5616,9 +6478,13 @@ def main() -> int:
     status["index_reason"] = None if idx_on else ("disabled in config.json (index_enabled)" if sem_on and SEM else
                                                   status["semantic_reason"])
 
+    slot = {"free": False}      # PB-262: after the saved moment status.json may belong to the next call
+
     def put_status() -> None:
         """Write status.json; `seq` grows on every write so readers can tell a live recorder
         from a stale file without trusting file mtimes across machines."""
+        if slot["free"]:
+            return
         status["seq"] = int(status.get("seq") or 0) + 1
         write_json_atomic(STATE / "status.json", status)
 
@@ -5637,8 +6503,16 @@ def main() -> int:
     if cfg.get("prompter", True) not in (False, "false", "0", 0):
         launch_prompter(title, tips_file, inbox_file)
     log(f"languages: me={cfg['me_lang']} allowed={'+'.join(cfg['langs'])} model={cfg['model']}")
+    # PB-263: why this model (pinned, person, measured, default), the power source, and a lighter one not on this Mac
+    log(f"speech model: {cfg['model']} ({cfg.get('asr_model_source')}, {'battery' if cfg.get('on_battery') else 'power'})"
+        + (f", wanted {cfg['asr_model_wanted']} (not used: not on this Mac or only recommended)"
+           if cfg.get("asr_model_wanted") else ""))
+    status.update(asr_model=cfg["model"], asr_model_source=cfg.get("asr_model_source"),
+                  asr_model_wanted=cfg.get("asr_model_wanted"), on_battery=bool(cfg.get("on_battery")))
     log("microphone: " + ("the Mac's built-in microphone" if cfg["mic_device"] == "builtin" else "system default input"))
 
+    # PB-262: an earlier call's tail that still holds its speech model frees it first (it sees this status)
+    wait_asr_free(STATE, os.getpid())
     try:
         whisper = FakeWhisper(cfg) if args.fake_whisper else Whisper(cfg)
     except Exception as e:  # noqa: BLE001
@@ -5700,6 +6574,7 @@ def main() -> int:
     segq: "queue.Queue[Segment]" = queue.Queue()
     stop_ev = threading.Event()
     flushed = threading.Event()
+    reset_stop_counts()                     # PB-246, PB-275: the counts and the last credit seen are per call
     segs = {"me": Segmenter("me", cfg, segq), "them": Segmenter("them", cfg, segq)}
     writer = Writer(out, cfg, "" if resume is not None else header, them_speech=lambda: segs["them"].last_speech_at)
     caps = [Capture("mic", segs["me"], stop_ev, cfg["mic_device"]), Capture("system", segs["them"], stop_ev)]
@@ -5712,11 +6587,16 @@ def main() -> int:
     caps[1].start()
     threading.Thread(target=mic_inputs_poller, args=(stop_ev,), daemon=True).start()
 
+    tail_abort = threading.Event()
+
     def on_signal(*_):
+        if slot["free"]:
+            tail_abort.set()        # PB-262: a quit during the tail: the rest stays in the spool for the next launch
         stop_ev.set()
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
-    signal.signal(signal.SIGHUP, on_signal)   # Terminal window closed: stop cleanly, keep the transcript
+    hup = getattr(signal, "SIGHUP", None) or getattr(signal, "SIGBREAK", None)   # SIGBREAK: console closed on Windows
+    signal.signal(hup, on_signal)   # Terminal window closed: stop cleanly, keep the transcript
 
     last_lang = {"me": cfg["me_lang"] if cfg["me_lang"] != "auto" else cfg["langs"][0],
                  "them": cfg["langs"][0]}
@@ -5826,6 +6706,10 @@ def main() -> int:
                                        maxlen=int(cfg.get("translate_queue", 16)), log=log)
         tr_worker.start()
 
+    asr_empty = collections.Counter()
+
+    asr_meter = {"audio_s": 0.0, "decode_s": 0.0, "parts": 1}    # parts: phrases in the chunk being decoded
+
     def process(seg: Segment) -> None:
         job = None
         if (seg.channel == "them" and spk["worker"] is not None
@@ -5835,7 +6719,15 @@ def main() -> int:
         t_asr0 = time.time()
         res = asr_segment(whisper, seg, cfg, lang_share, last_lang, pcell[0], pwords[0])
         t_asr1 = time.time()
+        # PB-263: this call's measured speed (seconds only, no text); a merged chunk counts per phrase it holds
+        meter_add(asr_meter, getattr(seg, "phrases_s", seg.duration), t_asr1 - t_asr0, asr_meter["parts"])
         if res is None:
+            # PB-245: a segment that left no line is counted per channel (no text), so "the other side was heard but
+            # nothing was written" shows in the log; the first one and every 10th are logged
+            asr_empty[seg.channel] += 1
+            if asr_empty[seg.channel] % 10 == 1:
+                log(f"asr {seg.channel}: {asr_empty[seg.channel]} segment(s) so far left no line "
+                    f"(last {seg.speech_s:.1f} s of speech, {t_asr1 - t_asr0:.1f} s to decode)")
             return
         text, lang, translated_from = res
         low_conf = bool(getattr(res, "low_conf", False))
@@ -5912,7 +6804,8 @@ def main() -> int:
         elif seg.channel == "me":
             talk["mono"] = seg.duration
         talk["last_ch"], talk["mono_end"] = seg.channel, seg.t_end
-        talk["lags"] = (talk["lags"] + [t_asr1 - seg.t_end])[-5:]
+        if seg.t_end > standby.get("flushed_to", 0.0):     # PB-268: standby speech is old by design, not a lag
+            talk["lags"] = (talk["lags"] + [t_asr1 - seg.t_end])[-5:]
         # Timing sidecar (latency analysis): where time goes between speech and the line.
         try:
             with open(call_layout.sidecar_of(out, ".timing.jsonl"), "a", encoding="utf-8") as tf:
@@ -5931,54 +6824,80 @@ def main() -> int:
 
     # Standby (2026-10-22): the window opens before the call; nothing is transcribed or written until
     # the PM presses Start (window button, control/go) or the other side speaks for standby_auto_s.
+    # PB-268: on a meeting (calendar event or link, or a meeting app running) the PM's own speech starts it too.
     # (standby_begin ran before the model loaded: control/go written since then is this call's Start.)
 
     def go_live(why: str) -> None:
         if not standby["on"]:
             return
         standby["on"] = False
+        status.pop("standby_heard_s", None)
+        status.pop("standby_me_s", None)
         status.update(state="recording", standby=False)
         writer.marker(L("дзвінок почався", "call started"))
-        log(f"standby -> recording: {why}")
-        # The speech that started the call (last 20 s) is transcribed, not lost.
+        nb = collections.Counter(sg.channel for sg in standby["buf"])
+        log(f"standby -> recording: {why}; transcribing {nb.get('them', 0)} call and {nb.get('me', 0)} mic segments "
+            f"heard before the start, {standby_heard_s(standby, now()):.1f} s of the call's speech counted")
+        # The speech that started the call (last 120 s of both channels, PB-268) is transcribed, not lost.
+        standby["flushed_to"] = max((sg.t_end for sg in standby["buf"]), default=0.0)
         for sg in standby["buf"]:
             segq.put(sg)
         standby["buf"] = []
         put_status()
 
     def standby_seg(seg: Segment) -> None:
-        cut = now() - 20
-        standby["buf"] = [x for x in standby["buf"] if x.t_end >= cut] + [seg]
-        if seg.channel != "them":
-            return                      # the PM's own voice (talking in the room) never starts the call
+        auto_s = float(cfg.get("standby_auto_s", 5))
         t = now()
-        standby["heard"] = [(a, d) for a, d in standby["heard"] if t - a < 30] + [(t, seg.speech_s)]
-        if sum(d for _, d in standby["heard"]) >= float(cfg.get("standby_auto_s", 5)):
-            go_live("the other side is speaking")
+        start = standby_observe(standby, seg, t, auto_s)     # the PM's voice starts it only on a meeting (PB-268)
+        if seg.channel == "them":
+            heard = standby_heard_s(standby, t)
+            status["standby_heard_s"] = round(heard, 1)
+            log(f"standby: the call side spoke {seg.speech_s:.1f} s, {heard:.1f} of {auto_s:g} s heard so far")
+            if start:
+                go_live("the other side is speaking")
+            return
+        mine = standby_me_s(standby, t)
+        status["standby_me_s"] = round(mine, 1)      # the window asks "start recording?" at STANDBY_ME_ASK_S
+        log(f"standby: the mic spoke {seg.speech_s:.1f} s, {mine:.1f} s in the last {STANDBY_KEEP_S:g} s"
+            f"{'' if standby.get('pm_starts') else ' (not a meeting: the PM alone does not start it)'}")
+        if start:
+            go_live("you are speaking on a meeting")
+
+    def handle(seg: Segment) -> None:
+        if standby["on"]:
+            standby_seg(seg)
+        else:
+            process(seg)
+
+    inflight = TailInflight()       # PB-262: the segment in hand at End call is spooled too
+    backlog = ASR.Backlog(cfg)      # PB-263: longer chunks while segments wait
 
     def worker() -> None:
-        while True:
+        while not flushed.is_set():
             try:
                 seg = segq.get(timeout=0.5)
             except queue.Empty:
-                if flushed.is_set():
-                    return
                 continue
+            extra = 0
+            if not standby["on"]:
+                seg, extra = next_segment(seg, segq, backlog)
+            asr_meter["parts"] = extra + 1
+            inflight.take(seg)
             try:
-                if standby["on"]:
-                    standby_seg(seg)
-                else:
-                    process(seg)
+                handle(seg)
             except Exception as e:  # noqa: BLE001
                 log(f"transcribe error: {e!r}")
             finally:
-                segq.task_done()
+                inflight.finish()
+                for _ in range(extra + 1):
+                    segq.task_done()
 
     wt = threading.Thread(target=worker, daemon=True)
     wt.start()
     status["state"] = "standby" if standby["on"] else "recording"
     status["standby"] = standby["on"]
-    log(("standby: waiting for the call (Start in the window, control/go, or the other side speaking). "
+    log(("standby: waiting for the call (Start in the window, control/go, the other side speaking"
+         f"{', or you speaking on this meeting' if standby.get('pm_starts') else ''}). "
          if standby["on"] else "recording. ") + "Stop: Ctrl+C here, or the skill writes control/stop")
 
     # Settings chosen in the tips window after a fast start (⚙︎): the window appends them to
@@ -6200,7 +7119,7 @@ def main() -> int:
                 status.update(index_state="indexing", index_reason=None)
                 try:
                     res = idx.update(batch=int(cfg.get("index_batch", 4) or 4), max_chunks=min(200, budget),
-                                     should_yield=lambda: segq.qsize() > 0 or (sem_live is not None and len(sem_live.q) > 0),
+                                     should_yield=lambda: segq.qsize() > 0 or (sem_live is not None and (len(sem_live.q) > 0 or sem_live.under_pressure())),
                                      yield_sleep=0.5, pause_s=0.2, stop=_StopOrOff, lock_wait=0, exclude=exclude, timeout=30)
                     budget -= res["chunks_added"]
                     if sem_live is not None and res["chunks_added"]:
@@ -6266,7 +7185,7 @@ def main() -> int:
 
     last_status = 0.0
     heard_at = {"me": now(), "them": now()}     # 0.8.5 (rules/recording.yaml): when each side last had sound
-    tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0}    # 0.8.7: tap_recovery, once per call
+    tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0, "reported_at": 0.0}    # 0.8.7: tap_recovery, once per call
     while not stop_ev.is_set():
         time.sleep(0.5)
         writer.tick()
@@ -6299,6 +7218,8 @@ def main() -> int:
             except OSError:
                 pass
             go_live("control/go")
+        if standby["on"] and "standby_me_s" in status:     # PB-268: the ask goes away once the PM's speech is old
+            status["standby_me_s"] = round(standby_me_s(standby, now()), 1)
         # Mic watchdog (2026-10-21: the mic stream froze 3 min after an unmute, audiocap logged
         # nothing, status kept saying "ok" from a stale peak, the PM's update was lost).
         # audiocap always sends audio for the mic, silence included, so no chunks = stalled;
@@ -6330,6 +7251,12 @@ def main() -> int:
         # 0.8.7 (rules/recording.yaml > tap_recovery): the call side gets only zeros while the speakers play
         # (Zoom in Chrome after a break): rebuild the tap once; the output device is never touched.
         sys_cap = caps[1]
+        out_q: dict = {}        # PB-245: one --output-running query per pass, shared by the rebuild and the report
+
+        def out_running() -> bool:
+            if "v" not in out_q:
+                out_q["v"] = output_playing()
+            return out_q["v"]
         if not tap_fix["done"] and now() - tap_fix["checked"] >= 10:
             live = not standby["on"] and sys_cap.proc is not None and sys_cap.proc.poll() is None
             zero_since = max(segs["them"].last_nonzero or 0.0, sys_cap.started_at or now(), tap_fix["live_since"] or now())
@@ -6337,11 +7264,27 @@ def main() -> int:
                 tap_fix["live_since"] = 0.0
             elif not tap_fix["live_since"]:
                 tap_fix["live_since"] = now()
-            elif tap_recovery(now_t=now(), live=live, zero_since=zero_since, output_playing=output_playing,
+            elif tap_recovery(now_t=now(), live=live, zero_since=zero_since, output_playing=out_running,
                               done=tap_fix["done"], zero_s=float(cfg.get("tap_zero_s", 45))):
                 tap_fix["done"] = True
                 sys_cap.restart_stalled(now() - zero_since, "call audio all zeros while the output device plays: rebuilding the tap once")
             tap_fix["checked"] = now()
+        # PB-245: the same zeros are reported in standby too (report only, the rebuild stays live-only): status.json
+        # call_audio = "zeros" and call_zero_s, logged once per episode. "Output running" is not "sound playing" (a
+        # call app holds the output open in a silent wait), so the window shows it only under the recording rules.
+        if now() - tap_fix["reported_at"] >= 10:
+            tap_fix["reported_at"] = now()
+            alive = sys_cap.proc is not None and sys_cap.proc.poll() is None
+            z_since = max(segs["them"].last_nonzero or 0.0, sys_cap.started_at or now())
+            ca = call_audio_state(now_t=now(), zero_since=z_since, output_playing=out_running,
+                                  zero_s=float(cfg.get("tap_zero_s", 45))) if alive else "ok"
+            if ca != status.get("call_audio", "ok"):
+                log(f"call audio: only exact zeros for {now() - z_since:.0f} s while the output device is running "
+                    f"({'standby' if standby['on'] else 'recording'}): either nobody on the call has spoken yet or "
+                    "the system audio tap does not get the call (audio route)" if ca == "zeros"
+                    else "call audio: non-zero samples again")
+            status["call_audio"] = ca
+            status["call_zero_s"] = round(now() - z_since) if ca == "zeros" else 0
         muted = mute_file.exists()
         if muted != segs["me"].muted:
             # PB-104: the other side's talk counts from the mute; the warning cadence is per call
@@ -6382,12 +7325,14 @@ def main() -> int:
                           **audio_levels(segs, heard_at, now()),
                           listener_age_s=listener_age(),
                           noise_dropped={k: v.noise_dropped for k, v in segs.items()},
+                          stop_phrases_dropped=dict(STOP_DROPPED),
                           talk_me_pct=(round(100 * talk["me"] / (talk["me"] + talk["them"]))
                                        if talk["me"] + talk["them"] > 30 else None),
                           monologue_s=(round(talk["mono"]) if talk["last_ch"] == "me"
                                        and now() - talk["mono_end"] < 8 else 0),
                           asr_lag_s=(round(sorted(talk["lags"])[len(talk["lags"]) // 2], 1)
-                                     if talk["lags"] else None))
+                                     if talk["lags"] else None),
+                          asr_longer_chunks=backlog.on)                       # PB-263
             if spk["worker"] is not None:
                 w = spk["worker"]
                 status["speaker_embed"] = {"done": w.done_n, "dropped": w.dropped,
@@ -6396,28 +7341,58 @@ def main() -> int:
                 status.update(sem_live.status_fields())
             speaker_status()
             put_status()
-            if segq.qsize() > 6:
+            if segq.qsize() >= int(ASR.RULES["backlog"]["warn_at"]):      # PB-263: rules/asr.yaml > backlog
                 log(f"warning: {segq.qsize()} segments waiting, transcription is behind")
 
+    record_call_speed(cfg, asr_meter)            # PB-263: the next call's pick uses this call's measured speed
     log("stopping...")
     status["state"] = "stopping"
     put_status()
     for c in caps:
         c.terminate()
+    cap_end = now() + 3                      # PB-262: one 3 s wait for both helpers, the saved signal comes after it
     for c in caps:
-        c.join(timeout=3)
+        c.join(timeout=max(0.1, cap_end - now()))
     for s in segs.values():
         s.flush()
-    flushed.set()
-    deadline = now() + 60
-    while segq.unfinished_tasks and now() < deadline:
-        time.sleep(0.3)
+    flushed.set()                            # the worker ends after the segment in hand
+    # PB-262: the saved moment. The tail goes to the spool, the slot is freed, the app ends the call now; the rest of
+    # this function runs in the background, never writes status.json again and yields to a live call.
+    status["lines"] = writer.lines
+    spool, tail_items = tail_begin(STATE, CONTROL, out, segq, inflight, status, put_status, cfg, os.getpid())
+    slot["free"] = True
+    wt.join()                                # the segment in hand first, so the rows stay in order
+
+    def tail_release() -> None:
+        nonlocal whisper
+        whisper = None
+        release_whisper()
+
+    def tail_reload() -> None:
+        nonlocal whisper
+        try:
+            whisper = FakeWhisper(cfg) if args.fake_whisper else Whisper(cfg)
+        except Exception as e:  # noqa: BLE001
+            log(f"tail: speech model reload failed ({e!r}), the rest waits for the next launch")
+            tail_abort.set()
+
+    tail_ok = TailRun(spool, handle, lambda: tail_other_live(STATE, os.getpid()), tail_release, tail_reload,
+                      tail_abort).run(tail_items)
+    if not tail_ok:
+        writer.close("")
+        spool.write(state="finishing", model=False, pid=0)
+        log(f"tail: stopped, {len(spool.pending())} segment(s) kept for the next launch")
+        return 0
+    # the wrap-up below needs no speech model: a next call may load its own now
+    tail_release()
+    spool.write(model=False, pending=0)
     if tr_worker is not None:
         tr_worker.stop(float(cfg.get("translate_drain_s", 20.0)))    # the footer stays the last row
     if segs["me"].muted:
         # PB-104: a call that ends muted closes its muted span, so the transcript and the notes show where it ends
         writer.marker(L("мікрофон вимкнено до кінця дзвінка", "microphone muted until the end of the call"))
     writer.close(f"\n--- {L('кінець запису', 'end of recording')} {hhmmss(now())} ---\n")
+    log(stop_summary())                      # PB-275: the call summary of the stop-phrase filter (counts only)
     call_end = now()                         # PB-72: one end time for both saves, the summary below can take a while
     save_call_languages(out, lang_share, call_end, prior_langs)  # PB-72: the measured languages, for the output language
     sheet_live.save_state(out)               # 0.10.0 (Meeting Sheet, phase 7): for the after-call check
@@ -6449,16 +7424,17 @@ def main() -> int:
             status["speaker_now"] = None
         except Exception as e:  # noqa: BLE001
             log(f"speakers: finalize failed ({e!r})")
-    status.update(state="stopped", lines=writer.lines, stopped_at=hhmmss(now()))
-    put_status()
-    for f in (CONTROL / "active.json", stop_file, CONTROL / "prompter", mute_file, STATE / "pid", STATE / "launching"):
-        try:
-            f.unlink()
-        except FileNotFoundError:
-            pass
+    # PB-262: the slot files went at the saved moment (tail_begin); now they may be the next call's, so they stay.
+    # The record says done: the app runs the notes after the call, the tips engine its wrap-up.
+    spool.finish(lines=writer.lines)
     log(f"done: {writer.lines} lines -> {out}")
     return 0
 
 
+def cli() -> None:
+    """The entry point. A sys.exit("...") or an uncaught error inside main() still exits the usual way (message, RC 1)."""
+    exit_process(main())
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    cli()

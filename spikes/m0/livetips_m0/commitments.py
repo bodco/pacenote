@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from . import identity as ID
+from . import rehearsal_memory as RM
 
 FILE = "commitments.jsonl"
 WORD = re.compile(r"[\w']+", re.U)
@@ -296,9 +297,25 @@ def append(folder, events: List[dict]) -> None:
             f.write(json.dumps(dict({"v": 1}, **e), ensure_ascii=False) + "\n")
 
 
+def drop_rehearsal_events(events: List[dict]) -> List[dict]:
+    """PB-247: the events without every event of an item a rehearsal added (its add, edits, ticks, a join to it) and
+    without any other event a rehearsal wrote (a tick of a real item). A register written before the fix keeps them until the
+    owner's cleanup (rehearsal_cleanup); read-side only, the file is not changed."""
+    def own(e: dict) -> bool:
+        return bool(e.get("call")) and RM.is_rehearsal(str(e["call"]))
+    ids = {str(e.get("id")) for e in events if e.get("op") == "add" and own(e)}
+    return [e for e in events if not own(e) and str(e.get("id")) not in ids and str(e.get("to") or "") not in ids]
+
+
+def load_real(folder) -> List[dict]:
+    """PB-247: the folded register as the readers of a real call see it (no rehearsal's items or ticks). Writers and
+    the cleanup keep using load()."""
+    return fold(drop_rehearsal_events(read_events(folder)))
+
+
 def open_items(folder, series: str = "", limit: int = 15) -> List[dict]:
-    """Open items of the project, this series first, newest first inside each group."""
-    items = [i for i in load(folder) if i["status"] == "open"]
+    """Open items of the project, this series first, newest first inside each group (PB-247: never a rehearsal's)."""
+    items = [i for i in load_real(folder) if i["status"] == "open"]
     items.sort(key=lambda i: (0 if series and i.get("series") == series else 1, _neg(i.get("created", ""))))
     return items[:limit]
 
@@ -355,6 +372,8 @@ def record_call(folder, *, call: str, project: str, title: str, actions: List[di
     """End of a call (rules/commitments.yaml > write_when): the PM's actions (owner me) and promises to the PM's
     side (owner = name). `ticked` = the window's On me ticks, by action id. PB-51: `client` scopes explicit
     references, `people` = the voice library's aliases (identity.voice_aliases). Returns the events written."""
+    if RM.is_rehearsal(call):   # PB-247: what the AI client of a rehearsal agreed never reaches the register
+        return []
     ticked = ticked or {}       # by action id or by norm_text(what)
     people = ID.voice_aliases() if people is None else people
     ensure_migrated(folder, people)
@@ -396,6 +415,10 @@ def notes_task(text: str) -> dict:
     return {"owner": owner, "what": s.replace("**", "").strip(), "due": due}
 
 
+US = {"us", "ми", "we"}     # PB-256: the notes' owner for the PM's side when no name is clear: on the PM, as "me"
+# a label, no person: "Speaker 2", "Speaker Two", "Speaker A", "SPEAKER_01", "Unknown speaker", "S1" (fix round 2, PB-256)
+SPEAKER_OWNER = re.compile(r"^(?:(?:unknown\s+|невідомий\s+)?(?:speaker|спікер|мовець|співрозмовник)(?:[\s_-]*(?:\d+|[a-z]|one|two|"
+                           r"three|four|five|six|seven|eight|nine|ten))?|(?:other|інший|s)\s*\d*|unknown|невідомий)$", re.I)
 NOTHING = re.compile(r"^(немає|нема|нічого|відсутні|none|nothing|no|n/a|na|-|жодних .*|no action items.*|no tasks.*)$", re.I)
 
 
@@ -416,11 +439,13 @@ def record_notes(folder, *, call: str, notes: str, aliases: Optional[List[str]] 
     joins it (link_events). PB-153: `terms` = {action number from 1: kind, condition, due_date, quote} from the same
     notes request (callnotes.take_terms, Agreement check on); each goes onto its item as op terms, only when it
     changed. Returns the events written."""
+    if RM.is_rehearsal(call):   # PB-247
+        return []
     from .callnotes import parse_meeting
     acts = parse_meeting(notes or "").get("actions") or []
     if not acts:
         return []
-    names = {x.strip().lower() for x in (aliases or []) if x.strip()} | {"me", "я", "pm"}
+    names = {x.strip().lower() for x in (aliases or []) if x.strip()} | {"me", "я", "pm"} | US
     first = {n.split()[0] for n in names if n.split()}
     people = ID.voice_aliases() if people is None else people
     ensure_migrated(folder, people)
@@ -443,8 +468,17 @@ def record_notes(folder, *, call: str, notes: str, aliases: Optional[List[str]] 
             continue
         o = tk["owner"].strip()
         owner = "me" if not o or o.lower() in names or o.lower().split()[0] in first else o[:40]
-        twin = next((i for i in rec.have if ID.same_person(i.get("owner") or "me", owner, people)
-                     and (similar(i.get("text", ""), what) or any(similar(added.get(x, ""), what) for x in i.get("ids") or [i.get("id")]))), None)
+        def like(i: dict) -> bool:
+            return similar(i.get("text", ""), what) or any(similar(added.get(x, ""), what) for x in i.get("ids") or [i.get("id")])
+        twin = next((i for i in rec.have if ID.same_person(i.get("owner") or "me", owner, people) and like(i)), None)
+        if not twin:
+            # PB-256: the call window's item of a "Speaker 2" is the same task as the notes' named one: it takes the name.
+            # Items of earlier notes are left alone: renaming those is Rewrite notes' job (migrate_owners, 0.26.2).
+            twin = next((i for i in rec.have if SPEAKER_OWNER.match(str(i.get("owner") or "").strip()) and like(i)
+                         and i.get("status", "open") in LIVE and i.get("source") not in ("notes", "rewrite")), None)
+            if twin:
+                out.append({"op": "edit", "id": twin["id"], "at": rec.created, "owner": owner, "source": "notes"})
+                twin["owner"] = owner
         if twin:
             if tk["due"] and not twin.get("due") and twin.get("status", "open") in LIVE:
                 out.append({"op": "edit", "id": twin["id"], "at": rec.created, "due": tk["due"][:40], "source": "notes"})
@@ -477,11 +511,13 @@ def migrate_owners(folder, *, call: str, notes: str, aliases: Optional[List[str]
     similar action under another name, so record_notes then sees it as the same commitment (no "Speaker 2" twin next to
     "Mike"). The PM's own ticks from the call window (owner me, not from the notes) stay as they are. Returns the
     events written."""
+    if RM.is_rehearsal(call):   # PB-247
+        return []
     from .callnotes import parse_meeting
     acts = parse_meeting(notes or "").get("actions") or []
     if not acts:
         return []
-    names = {x.strip().lower() for x in (aliases or []) if x.strip()} | {"me", "я", "pm"}
+    names = {x.strip().lower() for x in (aliases or []) if x.strip()} | {"me", "я", "pm"} | US
     first = {n.split()[0] for n in names if n.split()}
     events = read_events(folder)
     mine = [e for e in events if call_key(e.get("call")) == call_key(call) or e.get("op") != "add"]
@@ -549,6 +585,12 @@ def _ref(item: dict) -> str:
 
 def _calls(item: dict) -> set:
     return {call_key(h.get("call")) for h in history_of(item)}
+
+
+def from_rehearsal(item: dict) -> bool:
+    """PB-247: an item only rehearsals mentioned (an older register still has them until the owner's cleanup)."""
+    calls = {c for c in _calls(item) if c}
+    return bool(calls) and all(RM.is_rehearsal(c) for c in calls)
 
 
 def _clients(item: dict) -> set:
@@ -753,8 +795,8 @@ def _migration_lock(folder):
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p.parent / ".commitments.lock", "a") as f:
         try:
-            import fcntl
-            fcntl.flock(f, fcntl.LOCK_EX)
+            from . import filelock
+            filelock.lock(f)
         except (ImportError, OSError) as err:
             print("commitments: migration lock not taken ({}), running unlocked".format(err), file=sys.stderr)
         yield

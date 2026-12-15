@@ -28,6 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
+import rehearsal_memory
+
 try:
     import fcntl
 except ImportError:  # pragma: no cover (not on macOS / Linux)
@@ -229,12 +231,14 @@ def wake_builtin(url: str, root: "str | None" = None, wait_s: float = 12.0, spaw
 class SemanticError(Exception):
     """An embedding call failed. `reason` is a short human-readable cause for status.json."""
 
-    def __init__(self, reason: str, status: int | None = None, body: str = "", refused: bool = False):
+    def __init__(self, reason: str, status: int | None = None, body: str = "", refused: bool = False,
+                 timeout: bool = False):
         super().__init__(reason)
         self.reason = reason
         self.status = status
         self.body = body
         self.refused = refused          # nothing listens on the port (0.26.3: the built-in server may be asleep)
+        self.timeout = timeout or "timeout" in reason.lower()   # PB-258: the server is there but slow (busy), not gone
 
 
 # --------------------------------------------------------------------------- math helpers
@@ -360,12 +364,12 @@ class OllamaClient:
         except (TimeoutError, OSError, urllib.error.URLError) as e:
             r = getattr(e, "reason", e)
             if isinstance(r, (TimeoutError,)) or "timed out" in str(r):
-                raise SemanticError(f"Ollama timeout after {timeout:g} s ({path})") from None
+                raise SemanticError(f"Ollama timeout after {timeout:g} s ({path})", timeout=True) from None
             if isinstance(r, ConnectionRefusedError) or "refused" in str(r).lower():
                 if self._builtin():
                     # 0.24.1 (F1): the port of Pacenote's own bge-m3 server, not Ollama; say what is really wrong.
                     raise SemanticError(builtin_reason(), refused=True) from None
-                raise SemanticError(f"Ollama is not running at {self.url} (ollama serve, or open the Ollama app)",
+                raise SemanticError(f"Ollama is not running at {self.url} (open the Ollama app, or see Settings > Components)",
                                     refused=True) from None
             raise SemanticError(f"Ollama not reachable at {self.url} ({r})") from None
         try:
@@ -404,7 +408,7 @@ class OllamaClient:
         names = [str(m.get("name") or m.get("model") or "") for m in (tags.get("models") or []) if isinstance(m, dict)]
         want = self.model if ":" in self.model else self.model + ":latest"
         if not any(n == self.model or n == want for n in names):
-            return False, f"model {self.model} is not pulled (run: ollama pull {self.model})"
+            return False, f"model {self.model} is not installed at {self.url} (Settings > Components)"
         return True, "ok"
 
     def version(self) -> str | None:
@@ -657,9 +661,13 @@ def skip_file(path: Path, rel_parts: tuple[str, ...]) -> bool:
         return True
     if ".timing" in name or name.endswith(".semantic.jsonl"):
         return True
+    if name == rehearsal_memory.LESSONS or any(rehearsal_memory.is_rehearsal(x) for x in rel_parts[:-1]):
+        return True                                 # PB-247: a rehearsal's folder at any depth, the coach's lessons
     if "live" in rel_parts[:-1]:
         # Call artefacts: keep only the transcripts themselves (not tips, state, prep or named copies).
         if path.suffix.lower() != ".md" or name.endswith(".named.md") or name.endswith(".clean.md"):
+            return True
+        if rehearsal_memory.is_rehearsal(path):     # PB-247: a rehearsal's role play never answers a live question
             return True
     return False
 

@@ -146,10 +146,37 @@ public enum CommitmentRegister {
     }
 
     public static func iso(_ s: String) -> Date? {
-        let f = ISO8601DateFormatter()
-        if let d = f.date(from: s) { return d }
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: s)
+        if let d = isoPlain.date(from: s) { return d }
+        return isoFraction.date(from: s)
+    }
+
+    // PB-183: the parse made a formatter (and a regex) per call, twice per comparison of a sort. They are made once per
+    // thread now and never changed after that: the register is read on its own queue and on the main thread at once.
+    public static func perThread<T: AnyObject>(_ key: String, _ make: () -> T) -> T {
+        let d = Thread.current.threadDictionary
+        if let v = d[key] as? T { return v }
+        let v = make()
+        d[key] = v
+        return v
+    }
+    static var isoPlain: ISO8601DateFormatter { perThread("pn.commitments.iso") { ISO8601DateFormatter() } }
+    static var isoFraction: ISO8601DateFormatter {
+        perThread("pn.commitments.isoFraction") {
+            let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+        }
+    }
+    static var isoDay: DateFormatter {
+        perThread("pn.commitments.isoDay") {
+            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = .autoupdatingCurrent       // follows a time zone change, as a new formatter per call did
+            return f
+        }
+    }
+    /// Compiled once; NSRegularExpression is immutable and safe to share between threads.
+    static let isoDayPattern = try! NSRegularExpression(pattern: "\\d{4}-\\d{2}-\\d{2}")
+    static let dayMonthPattern = try! NSRegularExpression(pattern: "\\b\\d{1,2}[./]\\d{1,2}([./]\\d{2,4})?\\b")
+    static func firstMatch(_ rx: NSRegularExpression, in t: String) -> Range<String.Index>? {
+        rx.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)).flatMap { Range($0.range, in: t) }
     }
 
     public static func mark(folder: String, id: String, op: String = "done", source: String = "manual", call: String = "",
@@ -231,11 +258,10 @@ public enum CommitmentRegister {
         let t = text.lowercased().trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return nil }
         let start = cal.startOfDay(for: from)
-        if let r = t.range(of: "\\d{4}-\\d{2}-\\d{2}", options: .regularExpression) {
-            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
-            return f.date(from: String(t[r]))
+        if let r = firstMatch(isoDayPattern, in: t) {
+            return isoDay.date(from: String(t[r]))
         }
-        if let r = t.range(of: "\\b\\d{1,2}[./]\\d{1,2}([./]\\d{2,4})?\\b", options: .regularExpression) {
+        if let r = firstMatch(dayMonthPattern, in: t) {
             let parts = t[r].split(whereSeparator: { $0 == "." || $0 == "/" }).compactMap { Int($0) }
             let slash = t[r].contains("/")
             var c = cal.dateComponents([.year], from: from)
@@ -256,14 +282,48 @@ public enum CommitmentRegister {
     }
 
     /// rules/commitments.yaml > order: overdue first, then with a due date (soonest first), then the rest (newest first).
+    /// PB-183: the key is worked out once per item (it parses two dates), never inside the comparison.
     public static func sorted(_ items: [Commitment], now: Date = ShotDemo.now) -> [Commitment] {
-        let today = Calendar.current.startOfDay(for: now)
-        func key(_ c: Commitment) -> (Int, Double) {
-            let base = c.createdDate ?? now
-            if let d = dueDate(c.due, from: base) { return (d < today ? 0 : 1, d.timeIntervalSince1970) }
-            return (2, -(c.createdDate?.timeIntervalSince1970 ?? 0))
-        }
-        return items.sorted { let a = key($0), b = key($1); return a.0 != b.0 ? a.0 < b.0 : a.1 < b.1 }
+        let cal = Calendar.current, today = cal.startOfDay(for: now)
+        return ordered(items.map { ($0, sortKey($0, now: now, today: today, calendar: cal)) })
+    }
+
+    /// Where an item stands in the order: 0 overdue, 1 with a due date, 2 the rest; then the due time (soonest first)
+    /// or minus the creation time (newest first). Depends on the day of `now` only.
+    public struct SortKey: Equatable {
+        public let rank: Int
+        public let value: Double
+        public init(rank: Int, value: Double) { self.rank = rank; self.value = value }
+        public var overdue: Bool { rank == 0 }
+    }
+
+    public static func sortKey(_ c: Commitment, now: Date = ShotDemo.now) -> SortKey {
+        let cal = Calendar.current
+        return sortKey(c, now: now, today: cal.startOfDay(for: now), calendar: cal)
+    }
+
+    static func sortKey(_ c: Commitment, now: Date, today: Date, calendar cal: Calendar) -> SortKey {
+        let created = c.createdDate
+        if let d = dueDate(c.due, from: created ?? now, calendar: cal) { return SortKey(rank: d < today ? 0 : 1, value: d.timeIntervalSince1970) }
+        return SortKey(rank: 2, value: -(created?.timeIntervalSince1970 ?? 0))
+    }
+
+    /// The keys of a register by item id (made off the main thread by the app, with the register's load).
+    public static func sortKeys(_ items: [Commitment], now: Date = ShotDemo.now) -> [String: SortKey] {
+        let cal = Calendar.current, today = cal.startOfDay(for: now)
+        var out: [String: SortKey] = [:]
+        for c in items where out[c.id] == nil { out[c.id] = sortKey(c, now: now, today: today, calendar: cal) }
+        return out
+    }
+
+    /// Items by their keys; equal keys keep the order they came in (as the 0.29.0 sort did).
+    public static func ordered(_ rows: [(Commitment, SortKey)]) -> [Commitment] {
+        rows.enumerated().sorted { a, b in
+            let x = a.element.1, y = b.element.1
+            if x.rank != y.rank { return x.rank < y.rank }
+            if x.value != y.value { return x.value < y.value }
+            return a.offset < b.offset
+        }.map { $0.element.0 }
     }
 
     public static func isOverdue(_ c: Commitment, now: Date = ShotDemo.now) -> Bool {

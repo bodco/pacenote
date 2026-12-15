@@ -388,9 +388,16 @@ final class SheetShots: NSObject, NSApplicationDelegate {
             return AnyView(SheetExportView(doc: doc, done: {}).background(Color(nsColor: .windowBackgroundColor)))
         }))
         s += researchScenes()      // PB-37 (G6): the Research this website panel (SheetShotsResearch.swift)
+        s += callViewsScenes()     // PB-122 app-T15: who viewed my calls with purposes (TeamTab.swift); before b7b, whose scenes reset the account
         s += b7bScenes()
         s += memoryScenes()        // PB-158: Settings > AI > Project memory (SheetShotsMemory.swift)
+        s += deleteCallScenes()    // PB-6 T10a: the Delete call window (SheetShotsDelete.swift)
+        s += storageScenes()       // PB-122 app-T4: storage first-start screen, wizard step, banner (SheetShotsStorage.swift)
+        s += storageSettingsScenes()    // PB-122 app-T5a: Settings > Storage (SheetShotsStorageSettings.swift)
+        s += projectStorageScenes()     // PB-122 app-T5b: the project's Storage page (SheetShotsProjectStorage.swift)
+        s += storageMigrationScenes()   // PB-122 app-T7: the migration screen (StorageMigrationView.swift)
         s += d3Scenes()
+        s += sx3OwnFilesScenes()   // PB-237 (SX3 app-T8): own files list and notices (OwnFilesView.swift)
         return s
     }
 
@@ -429,6 +436,9 @@ final class SheetShots: NSObject, NSApplicationDelegate {
 
     // MARK: run
 
+    /// Scene prefixes drawn in Ukrainian dark too (Settings > Project memory, "Delete call…").
+    static let ukDark = ["settings-memory", "delete-call"]
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         ShotDemoState.apply()       // PB-2: fixed component and permission state
@@ -444,8 +454,8 @@ final class SheetShots: NSObject, NSApplicationDelegate {
             for t in themes {
                 queue.append { [unowned self] in theme = t; NSApp.appearance = NSAppearance(named: t == "dark" ? .darkAqua : .aqua); next(0.3) }
                 for sc in scenes() where only.isEmpty || only.split(separator: ",").contains(where: { sc.name.hasPrefix(String($0)) }) {
-                    // PB-158: Ukrainian dark only for Settings > Project memory (the other sets stay as they were)
-                    if lang == "uk" && t == "dark" && !sc.name.hasPrefix("settings-memory") { continue }
+                    // PB-158, PB-6: Ukrainian dark only for these sets (the others stay as they were)
+                    if lang == "uk" && t == "dark" && !Self.ukDark.contains(where: { sc.name.hasPrefix($0) }) { continue }
                     queue.append { [unowned self] in shoot(sc, suffix: "-" + t + (lang == "uk" ? "-uk" : "")) }
                 }
             }

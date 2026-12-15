@@ -320,6 +320,8 @@ struct SheetQuickView: View {
                 Label(L("sheet.ui.quick.remember", ["title": m.effectiveTitle]), systemImage: "arrow.triangle.2.circlepath").font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
             if !draft.note.isEmpty { Text(draft.note).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
+            if SystemProbe.isHelperError(draft.note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
+            SheetNoProjectOffer(draft: draft)
             HStack(spacing: 12) {
                 HomeLink(L("common.cancel")) { SheetPrepWindow.close(m) }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -641,7 +643,7 @@ struct SheetStepBar: View {
         HStack(spacing: 2) {
             ForEach(1...5, id: \.self) { n in
                 let on = draft.step == n, done = n < draft.step
-                let shape = RoundedRectangle(cornerRadius: th.style == .classic ? 4 : 0)
+                let shape = PNRoundRect(radius: th.corner(4, .tile))
                 Button {
                     draft.step = n
                     if n == 4 { draft.checkSize() }
@@ -691,6 +693,8 @@ struct SheetExpertView: View {
                     default: SheetMeetingStep(draft: draft)
                     }
                     if !draft.note.isEmpty { Text(draft.note).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
+                    if SystemProbe.isHelperError(draft.note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
+                    SheetNoProjectOffer(draft: draft)
                 }
                 .padding(24).frame(maxWidth: 860, alignment: .leading).frame(maxWidth: .infinity)
             }
@@ -1247,7 +1251,7 @@ struct SheetBlocksStep: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: th.style == .classic ? PN.Radius.s : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+        .overlay(PNRoundRect(radius: th.corner(PN.Radius.s, .card)).strokeBorder(PN.C.field, lineWidth: 1.5))
     }
 
     private func savePreset() {
@@ -1551,7 +1555,7 @@ struct SheetSourcesStep: View {
         }
         .padding(14)
         .background(dropping ? PNSelect.fill.opacity(0.35) : Color.clear)
-        .overlay(RoundedRectangle(cornerRadius: th.style == .classic ? PN.Radius.s : 0)
+        .overlay(PNRoundRect(radius: th.corner(PN.Radius.s, .card))
             .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])).foregroundStyle(dropping ? PN.C.text : PN.C.field))
         .onDrop(of: [UTType.fileURL], isTargeted: $dropping) { items in
             for it in items {
@@ -1577,7 +1581,7 @@ struct SheetSourcesStep: View {
                 .popover(isPresented: $canAdd, arrowEdge: .bottom) { whatYouCanAdd }
         }
         .padding(14)
-        .overlay(RoundedRectangle(cornerRadius: th.style == .classic ? PN.Radius.s : 0).strokeBorder(PN.C.ruleStrong, lineWidth: 1.5))
+        .overlay(PNRoundRect(radius: th.corner(PN.Radius.s, .card)).strokeBorder(PN.C.ruleStrong, lineWidth: 1.5))
     }
 
     private var inSheet: some View {
@@ -1828,7 +1832,7 @@ struct SheetLinkedInCard: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: th.style == .classic ? PN.Radius.s : 0)
+        let shape = PNRoundRect(radius: th.corner(PN.Radius.s, .card))
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(L("sheet.ui.li.title", ["name": source.title])).font(th.homeText(16, .semibold)).foregroundStyle(PN.C.text)
@@ -2334,6 +2338,32 @@ struct WhatMattersField: View {
             .textFieldStyle(.plain).font(th.homeText(15)).lineLimit(3...6)
             .padding(.vertical, 8).prepField(height: 36)
             .accessibilityLabel(L("call.whatMatters"))
+        }
+    }
+}
+
+/// PB-208: Prepare brief with no project is not a quiet stop. Under the note, in Quick and in Expert, a button makes
+/// the project in place (the New project wizard) and the brief starts with it.
+struct SheetNoProjectOffer: View {
+    @ObservedObject var draft: SheetDraft
+    @State private var show = false
+
+    var body: some View {
+        if draft.needsProject {
+            Button(L("sheet.noProject.create")) {
+                ProjectWizardModel.ensureDefaultFolder(SettingsWindow.model)
+                show = true
+            }
+            .buttonStyle(.pnSecondary)
+            .sheet(isPresented: $show) {
+                ProjectWizardView(settings: SettingsWindow.model) { slug in
+                    show = false
+                    guard let s = slug else { return }
+                    draft.model.target = "project:" + s
+                    draft.needsProject = false; draft.note = ""
+                    Task { if let e = await draft.build() { draft.note = e } }
+                }
+            }
         }
     }
 }

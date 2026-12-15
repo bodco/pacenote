@@ -220,7 +220,7 @@ struct PageAddField: View {
             .textFieldStyle(.plain)
             .font(t.homeText(14))
             .padding(.horizontal, 10).frame(height: height)
-            .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0)
+            .overlay(PNRoundRect(radius: t.corner(6, .field))
                 .strokeBorder(PN.C.field, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
             .onSubmit(onSubmit)
     }
@@ -234,7 +234,7 @@ struct PageFieldFrame: ViewModifier {
         content.textFieldStyle(.plain).font(t.homeText(15))
             .padding(.horizontal, 10).frame(height: height)
             .background(PN.C.surface)
-            .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+            .overlay(PNRoundRect(radius: t.corner(6, .field)).strokeBorder(PN.C.field, lineWidth: 1.5))
     }
 }
 extension View { func pageField(_ h: CGFloat = 36) -> some View { modifier(PageFieldFrame(height: h)) } }

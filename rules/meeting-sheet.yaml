@@ -102,7 +102,7 @@ blocks:
     live: facts
   agenda:
     title: Agenda
-    fields: Items to decide, who leads each
+    fields: Items to decide, who leads each; per item the options, what exists and what to decide; for a list item its points
     only_if_data: false
     live: agenda               # the live checklist
   action_items:

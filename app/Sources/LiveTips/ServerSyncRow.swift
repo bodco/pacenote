@@ -9,16 +9,22 @@ struct ServerSyncRow: View {
     @ObservedObject private var sync = CallSyncService.shared
 
     var body: some View {
+        // PB-122 app-T6 (spec 1A.6): where the call is, once the flag sx3 is on (M1, M2 or M3)
+        if let key = sync.whereKey(file) {
+            PageStatusLine(key: L("sync.line.key"), kind: .neutral, value: L(key)) { EmptyView() }
+        }
         if let s = sync.status(file) {
             // 0.25 (R2, board SL): a status line; "Pacenote server: " is the key now, the value says the rest
             PageStatusLine(key: L("sync.line.key"), kind: warn(s) ? .notReady : ok(s) ? .ready : .neutral, value: text(s)) {
                 switch s {
                 case .failed, .waiting:
-                    Button(L("sync.page.retry")) { sync.sync(file) }.buttonStyle(.pnRow)
+                    // PB-6 T4b: a call deleted from the server asks "Send it again?" first; only Yes lifts it
+                    Button(L("sync.page.retry")) { CallWriteGate.manual(file: file, place: .server, origin: .window) { sync.sync(file) } }.buttonStyle(.pnRow)
                 case .skipped:
-                    PageLineLink(L("sync.call.allow")) { sync.setSkip(false, transcript: file) }
+                    PageLineLink(L("sync.call.allow")) { CallWriteGate.manual(file: file, place: .server, origin: .window) { sync.setSkip(false, transcript: file) } }
                 case .synced:
-                    PageLineLink(L("sync.call.skip")) { sync.setSkip(true, transcript: file) }
+                    // PB-122 app-T6: "Don't sync this call" is M1 only
+                    if sync.offersSkip(file) { PageLineLink(L("sync.call.skip")) { sync.setSkip(true, transcript: file) } }
                 default:
                     EmptyView()
                 }

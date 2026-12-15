@@ -295,7 +295,7 @@ def _fact(v, f, p, source_ids):
     val = f.get("value")
     if val is not None and v.obj(val, f"{p}.value"):
         v.enum(val, "level", LEVELS, f"{p}.value")
-        for k in ("key", "owner", "due"):
+        for k in ("key", "owner", "due", "options", "exists", "decide"):
             v.typ(val, k, str, f"{p}.value")
 
 

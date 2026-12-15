@@ -16,11 +16,12 @@ public struct BuildVariant: Equatable {
     public var source: String       // the public source repository (About: GitHub, License, the manual update check)
     public var entitlementKeys: [String: String]   // kid -> public Ed25519 key (base64url) the entitlements are checked with
     public var bundleID: String = ""  // the source tree file's bundle id (unbundled runs); a bundle has Bundle.main's
+    public var support: String = ""   // PB-178: the support mail address (Help > Ask about Pacenote > Write to support); empty: no button
 
     public static let infoKey = "PNVariant"
     public static let urlFields = ["api", "console", "site", "website", "privacy", "terms", "telemetry", "source"]
     public static let empty = BuildVariant(id: "", api: "", console: "", site: "", website: "", privacy: "", terms: "",
-                                           telemetry: "", source: "", entitlementKeys: [:], bundleID: "")
+                                           telemetry: "", source: "", entitlementKeys: [:], bundleID: "", support: "")
 
     /// The Info.plist dictionary (flat: id, the URL fields, entitlementKeys). Nil without an id.
     public static func from(plist: Any?) -> BuildVariant? {
@@ -28,14 +29,14 @@ public struct BuildVariant: Equatable {
         func s(_ k: String) -> String { ((d[k] as? String) ?? "").trimmingCharacters(in: .whitespaces) }
         return BuildVariant(id: id, api: s("api"), console: s("console"), site: s("site"), website: s("website"),
                             privacy: s("privacy"), terms: s("terms"), telemetry: s("telemetry"), source: s("source"),
-                            entitlementKeys: (d["entitlementKeys"] as? [String: String]) ?? [:], bundleID: s("bundleID"))
+                            entitlementKeys: (d["entitlementKeys"] as? [String: String]) ?? [:], bundleID: s("bundleID"), support: s("support"))
     }
 
     /// An app/variants/<id>.json file (the URL fields sit under "urls").
     public static func from(json: Data) -> BuildVariant? {
         guard let o = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else { return nil }
         var flat: [String: Any] = (o["urls"] as? [String: Any]) ?? [:]
-        flat["id"] = o["id"]; flat["entitlementKeys"] = o["entitlementKeys"]; flat["bundleID"] = o["bundleID"]
+        flat["id"] = o["id"]; flat["entitlementKeys"] = o["entitlementKeys"]; flat["bundleID"] = o["bundleID"]; flat["support"] = o["support"]
         return from(plist: flat)
     }
 

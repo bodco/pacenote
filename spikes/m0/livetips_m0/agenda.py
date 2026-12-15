@@ -15,22 +15,138 @@ OBTAIN = re.compile(r"(decisions? (and results )?to obtain|results? to get|рі�
                     re.I | re.U)
 
 
-def full_items(text: str, max_items: int = 20) -> List[Tuple[str, bool]]:
-    """(full item text, already ticked) for each checklist line of the brief, in order; markdown and links
-    removed; a line that only points to another part of the brief ("walk the open items below") is skipped."""
-    out = []
+POINT_ID = re.compile(r"<!--\s*agenda:[a-zA-Z0-9_-]{1,80}\.\d{1,3}\s*-->")
+
+
+def _indent(ln: str) -> int:
+    return len(ln.expandtabs(4)) - len(ln.expandtabs(4).lstrip())
+
+
+def _clean(raw: str) -> str:
+    t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", POINT_ID.sub("", IDENTITY.sub("", raw)))
+    return re.sub(r"[*_`]+", "", t).strip()
+
+
+def _parse(text: str, max_items: int) -> list:
+    """PB-253-B: (item, ticked, points, marker id); a check line indented deeper than the item above it is a point of
+    that item ("  - [ ] point <!-- agenda:ID.k -->"), not an item; an evenly indented checklist keeps every line an
+    item; a heading ends the item above."""
+    out, base = [], None
     for ln in (text or "").splitlines():
+        if ln.lstrip().startswith("#"):
+            base = None
+            continue
         m = CHECK.match(ln)
         if not m:
             continue
-        t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", IDENTITY.sub("", m.group(2)))
-        t = re.sub(r"[*_`]+", "", t).strip()
-        if not t or (POINTER.search(t) and len(t.split()) <= 8):
+        t, ticked = _clean(m.group(2)), m.group(1) != " "
+        if base is not None and _indent(ln) > base:
+            if out and out[-1] and t:
+                out[-1][2].append((t, ticked))
             continue
-        out.append((t, m.group(1) != " "))
-        if len(out) >= max_items:
+        base = _indent(ln)
+        if not t or (POINTER.search(t) and len(t.split()) <= 8):
+            out.append(None)              # a skipped line still owns its sub-lines (dropped below)
+            continue
+        if len([x for x in out if x]) >= max_items:
             break
-    return out
+        marker = IDENTITY.search(ln)
+        out.append((t, ticked, [], marker.group(1) if marker else ""))
+    return [x for x in out if x]
+
+
+def full_items(text: str, max_items: int = 20) -> List[Tuple[str, bool]]:
+    """(full item text, already ticked) for each checklist line of the brief, in order; markdown and links
+    removed; a line that only points to another part of the brief ("walk the open items below") is skipped;
+    PB-253-B: an indented sub-line is a point of the item above (points()), never an item."""
+    return [(t, d) for t, d, _, _ in _parse(text, max_items)]
+
+
+def points(text: str, max_items: int = 20) -> List[List[Tuple[str, bool]]]:
+    """PB-253-B: per item of full_items, its points (text, ticked) from the indented sub-lines; [] for a plain item."""
+    return [p for _, _, p, _ in _parse(text, max_items)]
+
+
+def _norm(t: str) -> List[str]:
+    return re.sub(r"[^\w]+", " ", str(t or "").casefold(), flags=re.U).split()
+
+
+def call_words(lines: List[str]) -> List[str]:
+    """The call's words normalised once, for many quote_found lookups."""
+    return [w for ln in lines for w in _norm(ln)]
+
+
+# review PB-253-B r1: a word that flips the outcome; a close match may never drop, add or change one
+NEGATION = {"not", "no", "never", "t", "nt", "cannot", "don", "doesn", "didn", "won", "isn", "aren", "wasn", "weren",
+            "shouldn", "wouldn", "couldn", "cant", "wont", "dont", "isnt", "didnt", "doesnt",
+            "без", "не", "ні", "ніколи", "нема", "немає",
+            "one", "two", "six", "ten", "all", "any", "few", "half", "none"}   # short amounts change the outcome too
+# review PB-253-B r2: negations only (no amounts), checked in the 2 words before a quote found in the call
+PURE_NEG = NEGATION - {"one", "two", "six", "ten", "all", "any", "few", "half"}
+
+
+def _key_word(w: str) -> bool:
+    return w in NEGATION or w in scope_words(w) or any(c.isdigit() for c in w)
+
+
+def _close(q: List[str], cand: List[str], slack: int) -> bool:
+    """Word level: extra short filler words in the call (3 letters or fewer, at most slack in all) and spelling
+    variants (same first 3 letters); a word of the quote is never missing, a negation, a number or a time word never
+    differs."""
+    import difflib
+    extra = 0
+    for op, a1, a2, b1, b2 in difflib.SequenceMatcher(None, q, cand, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        qa, cb = q[a1:a2], cand[b1:b2]
+        if any(_key_word(w) for w in qa + cb):
+            return False
+        if op == "replace":               # only a spelling variant (plan / plans), never another word (able / unable)
+            if len(qa) == len(cb) and all(x[:3] == y[:3] and difflib.SequenceMatcher(None, x, y).ratio() >= 0.8
+                                          for x, y in zip(qa, cb)):
+                continue
+            return False
+        if qa or any(len(w) > 3 for w in cb):
+            return False                  # a word of the quote is missing ("monday", "in"), or an extra word carries meaning
+        extra += len(cb)
+        if extra > slack:
+            return False
+    return True
+
+
+def quote_found(quote: str, lines: List[str], min_words: int = 3, words: Optional[List[str]] = None) -> bool:
+    """PB-253-B: the model's quote of an item's outcome is in the call: a normalised substring of the call's words,
+    or a close match at word level (_close); a quote shorter than min_words is no evidence. words: call_words(lines)."""
+    q = _norm(quote)
+    if len(q) < min_words:
+        return False
+    words = call_words(lines) if words is None else words
+    if not words:
+        return False
+    n = len(q)
+    if q[0] not in PURE_NEG:      # review PB-253-B r2: "approved the budget" in "we have not approved the budget"
+        def negated(s):
+            return any(w in PURE_NEG for w in words[max(0, s - 2):s])
+    else:
+        def negated(s):
+            return False
+    if any(words[s] == q[0] and words[s:s + n] == q and not negated(s) for s in range(len(words) - n + 1)):
+        return True
+    slack = max(1, round(0.15 * n))
+    qset, tried = set(q), 0
+    for s in range(len(words)):
+        if words[s] not in qset or negated(s):
+            continue
+        for w in range(max(1, n - slack), n + slack + 1):
+            cand = words[s:s + w]
+            if len(cand) < w or len(qset.intersection(cand)) < len(qset) - slack:
+                continue
+            if _close(q, cand, slack):
+                return True
+        tried += 1
+        if tried > 20000:
+            break
+    return False
 
 
 def shorten(t: str, max_chars: int = 60) -> str:
@@ -128,12 +244,7 @@ def reconcile(previous: list, texts: list) -> dict:
 
 def marked_ids(brief: str, texts: list) -> list:
     """IDs accompany checklist lines, never visible text. Duplicate IDs are not trusted."""
-    pairs = []
-    for line in brief.splitlines():
-        parsed = full_items(line)
-        marker = IDENTITY.search(line)
-        if parsed:
-            pairs.append((parsed[0][0], marker.group(1) if marker else ""))
+    pairs = [(t, identity) for t, _, _, identity in _parse(brief, 10 ** 6)]   # PB-253-B: points have no item ID
     ids = [identity for _, identity in pairs]
     return [identity if identity and ids.count(identity) == 1 else "" for _, identity in pairs][:len(texts)]
 

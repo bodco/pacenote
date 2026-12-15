@@ -135,6 +135,7 @@ struct ComponentsChecklistList: View {
     @ObservedObject var oc = OptionalComponents.shared
     @ObservedObject var llm = LocalLLM.shared
     @ObservedObject var setup = SetupWindow.model
+    @State private var techOpen = false      // PB-207: the technical names under Details
 
     var offered: [OptionalComponents.Comp] { oc.all }
     var picked: Set<String> { choice.picked }
@@ -157,13 +158,16 @@ struct ComponentsChecklistList: View {
         .onAppear { oc.refresh(); Task { await oc.measureAll() } }
     }
 
-    /// PB-9 fix round 7 (owner 04.12): "already installing" only while a required part is still on its way.
+    /// PB-9 fix round 7 (owner 04.12) with PB-207: the size and minutes while a required part is still ahead, the plain
+    /// Required heading once all is installed.
     var requiredHead: String {
         let states = RequiredGroup.all.map { $0.status(setup) }
         switch ServiceLayoutRules.requiredHeadKey(busy: setup.busy, anyFailed: states.contains(.failed),
                                                   anyPending: states.contains { [.installing, .waiting, .checking].contains($0) }) {
-        case "cl.req.head": return L("cl.req.head")
-        default: return L("cmp.required").uppercased()      // the label case of cl.req.head and cl.opt.head
+        case "cl.req.head2":
+            return L("cl.req.head2", ["size": ComponentCatalog.format(RequiredGroup.all.reduce(Int64(0)) { $0 + ($1.bytes(oc) ?? $1.measured.reduce(0) { $0 + ComponentCatalog.estimate($1) }) }),
+                                      "min": ComponentCatalog.installMinutes])
+        default: return L("cmp.required").uppercased()      // the label case of cl.req.head2 and cl.opt.head
         }
     }
 
@@ -197,11 +201,20 @@ struct ComponentsChecklistList: View {
                 Image(systemName: "lock").font(PN.sys(11)).foregroundStyle(PN.C.text3).accessibilityHidden(true)
                 Text(L("cl.req.locked")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                 Spacer()
-                let py = setup.steps.first { $0.id == "python" }?.state
-                Text(py == .ok ? L("cl.python.ok") : L("cl.python.need")).font(PN.Font.caption)
-                    .foregroundStyle(py == .ok ? PN.C.turn : PN.C.text3)
             }
             .padding(.vertical, 8)
+            // PB-207: the technical names (Python, MLX Whisper, bge-m3) live here, not in the rows above
+            DisclosureGroup(L("onboarding.install.details"), isExpanded: $techOpen) {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(RequiredGroup.all) { g in
+                        Text(g.title + ": " + L("cl.tech.\(g.id)")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(L("cl.time.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+            }
+            .font(PN.Font.caption).padding(.bottom, 8)
         }
     }
 
@@ -251,7 +264,7 @@ struct ComponentsChecklistList: View {
         switch id {
         case "local_model": return llm.installed ? L("cl.note.model.ollama") : L("cl.note.model")
         case "agent": return allowed ? L("cl.note.agent") : L("cl.note.agentClaudeOnly")
-        default: return "yt-dlp"
+        default: return L("cl.note.link")
         }
     }
 }

@@ -101,8 +101,10 @@ final class GooglePicker: NSObject, ObservableObject, NSWindowDelegate {
             SettingsWindow.show(tab: "google")
             done(.note(L("sheet.google.connect")))
         case .consent(let a):
-            // incremental consent: the same sign-in as Settings asks Google again (include_granted_scopes), drive.file included
-            g.addAccount(hint: a)
+            // incremental consent: the account's own scopes plus drive.file (include_granted_scopes); a calendar-only
+            // account is not also asked for Docs and Meet (PB-210)
+            g.addAccount(hint: a, scopes: GoogleAccount.renewScopes(g.accounts.first { $0.email.lowercased() == a.lowercased() },
+                                                                     adding: GoogleScopes.export))
             done(.note(L("sheet.google.consent")))
         case .picker(let a):
             guard let id = GooglePickerPlan.fileID(url), let k = keys else { done(.cancelled); return }

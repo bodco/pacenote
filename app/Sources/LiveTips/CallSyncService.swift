@@ -115,6 +115,19 @@ final class CallSyncService: ObservableObject {
         NotificationCenter.default.addObserver(forName: PacenoteAccount.orgsChanged, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { CallSyncService.shared.sweep() }
         }
+        // PB-15 A15 (6.5): the lead-view policy or its epoch changed: the calls send, lower or remove their analysis part
+        NotificationCenter.default.addObserver(forName: PacenoteAccount.analysisPolicyChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { CallSyncService.shared.sweep() }
+        }
+        // PB-15 A16 (6.1): the evidence notice confirmed (on disk): qualifying calls now send their evidence
+        NotificationCenter.default.addObserver(forName: CallAnalysisNoticeStore.confirmed, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { CallSyncService.shared.sweep() }
+        }
+        // PB-15 A15 (7.3): a new run or the analysis deleted on this Mac: the call's part follows (a DELETE after a delete)
+        NotificationCenter.default.addObserver(forName: CallAnalysisService.finished, object: nil, queue: .main) { n in
+            guard let file = n.object as? String, !file.isEmpty else { return }
+            MainActor.assumeIsolated { CallSyncService.shared.sync(file) }
+        }
         // 0.17.0 (contract 9, block 2): colleagues' changes in the project registers come back every 10 minutes
         pullTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in
             MainActor.assumeIsolated { CallSyncService.shared.pull() }
@@ -325,7 +338,7 @@ final class CallSyncService: ObservableObject {
         return (st.isPrivate, PacenoteServer.privateAllowed(org, alreadyPrivate: st.serverPrivate), org)
     }
 
-    func isSkipped(_ t: String) -> Bool { cachedState(for: t)?.skip ?? false }
+    func isSkipped(_ t: String) -> Bool { cachedState(for: t).map { CallSync.effective($0, mode: mode(for: t)).skip } ?? false }
 
     func setPrivate(_ on: Bool, transcript t: String) {
         let change: (inout CallSync.State) -> Void = { st in
@@ -382,13 +395,32 @@ final class CallSyncService: ObservableObject {
     }
 
     func project(for t: String) -> Project? {
-        guard PacenoteAccount.shared.signedIn, let p = PyTool.project(of: t).project, p.serverSync,
+        guard PacenoteAccount.shared.signedIn, let p = PyTool.project(of: t).project, CallSync.syncs(p, flagOn: sx3On),
               !SampleProject.blocksSync(p) else { return nil }          // 0.17.0 (5.1): an untouched sample stays local
         return p
     }
 
-    /// Don't sync this call (or allow it again).
+    /// PB-122 app-T6: the flag `sx3` (config.json features); off = every project acts as M1.
+    private var sx3On: Bool { SX3Flag.on(AppConfig.load(from: AppPaths.config)) }
+
+    /// PB-122 app-T6: the mode a project acts in (M1 while the flag is off).
+    func mode(of p: Project) -> StorageMode { CallSync.mode(of: p, flagOn: sx3On) }
+
+    /// The mode of the call's project; M1 for a call with no project.
+    private func mode(for t: String) -> StorageMode { PyTool.project(of: t).project.map { mode(of: $0) } ?? .local }
+
+    /// PB-122 app-T6: "Don't sync this call" is offered in M1 only (the call page menu).
+    func offersSkip(_ t: String) -> Bool { CallSync.offersSyncChoices(mode(for: t)) }
+
+    /// PB-122 app-T6: the call page's "where the call is" key; nil while the flag is off or for a call with no project.
+    func whereKey(_ t: String) -> String? {
+        guard sx3On, let p = PyTool.project(of: t).project else { return nil }
+        return CallSync.whereKey(mode(of: p))
+    }
+
+    /// Don't sync this call (or allow it again). PB-122 app-T6: in M2 and M3 sync is always on, so skipping is refused.
     func setSkip(_ skip: Bool, transcript t: String) {
+        guard CallSync.skipAllowed(mode(for: t), skip: skip) else { return }
         updateState(t, { $0.skip = skip }) { if !skip { self.sync(t) } }
     }
 
@@ -399,6 +431,9 @@ final class CallSyncService: ObservableObject {
         Task {
             let exists = await Task.detached(priority: .utility) { FileManager.default.fileExists(atPath: t) }.value
             guard exists else { running.remove(t); syncAgain.remove(t); return }
+            // PB-6 T4b: a call deleted from the server, or whose files were deleted, is never sent again by itself
+            // (its state file may be in the Trash and never got `removed`); Retry asks "Send it again?" first
+            guard await CallWriteGate.auto(file: t, place: .server, what: "sync") else { running.remove(t); syncAgain.remove(t); return }
             let path = CallSync.statePath(transcript: t)
             let before = await Task.detached(priority: .utility) { CallSync.State.load(path) }.value
             let t0 = Date()
@@ -416,50 +451,86 @@ final class CallSyncService: ObservableObject {
     /// 0.12.1 (B8): the call page's sync line; nil when the call's project does not sync (or signed out). A call
     /// deleted from the server keeps its line while signed in, even after its project stops syncing.
     func status(_ t: String) -> CallSync.Status? {
-        let st = cachedState(for: t)
+        let st = cachedState(for: t).map { CallSync.effective($0, mode: mode(for: t)) }     // PB-122 app-T6: no "not synced" in M2, M3
         guard project(for: t) != nil || (PacenoteAccount.shared.signedIn && st?.removed == true) else { return nil }
         return CallSync.status(st, syncing: running.contains(t))
     }
 
     /// 0.12.1 (B8): "Delete from server" is offered while signed in and the server has a copy (also when the project
-    /// stopped syncing since).
+    /// stopped syncing since). PB-122 app-T10: in M1 only (M1 while the flag is off); in M2 and M3 the server copy goes
+    /// through "Delete call…", which asks Export first or Delete everywhere.
     func canDelete(_ t: String) -> Bool {
-        PacenoteAccount.shared.signedIn && CallSync.canDelete(cachedState(for: t))
+        PacenoteAccount.shared.signedIn && CallSync.canQuickDelete(cachedState(for: t), mode: mode(for: t))
     }
 
     /// 0.12.1 (B8): removes the server's copy of one call (DELETE /v1/calls/{id}); the files on this Mac stay. The call
     /// is never sent again by itself. Returns the error to show, nil when done.
+    /// PB-6 T7c: a thin wrapper over `deleteServerCopy`: the ids come from the state file and the signed-in user is
+    /// trusted (the state does not record who sent the call). A running sync is said, never a quiet "done".
     func deleteFromServer(_ t: String) async -> String? {
         let path = CallSync.statePath(transcript: t)
-        guard !running.contains(t) else { return nil }
         // PB-164 (fix round 5): read off the main thread; an unreadable state is an error to show, never a quiet "done"
         let st: CallSync.State
         switch await onStateQueue({ CallSync.State.read(path) }) {
         case .failed, .missing: return L("sync.readFailed")
         case .state(let s): st = s
         }
-        guard CallSync.canDelete(st), !running.contains(t) else { return nil }
-        running.insert(t)
-        defer { running.remove(t); if syncAgain.remove(t) != nil { sync(t) } }
-        do {
-            let me = await PacenoteAccount.shared.meNow()
-            let home = me?.org(st.orgID)?.isPersonal ?? true
-            let (d, c) = try await PacenoteAccount.shared.api("DELETE", "/v1/calls/" + st.callID + CallSync.orgQuery(home ? "" : st.orgID))
-            let (next, err) = CallSync.afterDelete(st, status: c, problem: Self.problemText(d, c))
-            // PB-164 (fix round 3): written with the PM's latest Private and Don't sync, on the state queue
-            let r = await onStateQueue { CallSync.commit(next, path: path, started: st) }
-            guard let saved = r.saved else { return L("sync.saveFailed") }
-            cacheState(saved, for: t)
-            return err
-        } catch {
-            return error.localizedDescription
+        guard CallSync.canDelete(st) else { return nil }     // already removed: nothing on the server to delete
+        let out = await deleteServerCopy(callID: st.callID, orgID: st.orgID, statePath: path, userID: nil, transcript: t)
+        switch out.result {
+        case .busy: return L("call.delete.serverBusy")
+        case .failed(let why):
+            if why == CallDeleteServer.otherAccount { return L("call.delete.serverOtherAccount") }
+            if why == CallDeleteServer.signedOut { return L("call.delete.serverSignIn") }
+            return why
+        case .deleted, .alreadyGone:
+            // the server copy is gone; a state not written means the call page would still offer the delete
+            if out.state == .failed { return L("sync.saveFailed") }
+            return nil
         }
+    }
+
+    /// PB-6 T7c: the one server delete (spec PB-6 4.4 Server) for the sheet's step (ids from the journal, `userID` the
+    /// user snapshotted when the PM confirmed) and for "Delete from server…" (`userID` nil). The logic is
+    /// `CallDeleteServer.run` (LiveTipsCore, CoreChecks 5); this hands it the account, the server and the sync's
+    /// `running` set: a call that is syncing is `busy` at once (no wait: the sync may wait for the delete queue), and a
+    /// sync asked for meanwhile runs after it, where the ledger gate stops it. `transcript`: the call's transcript when
+    /// the caller knows it (the key of `running`); else it is found by the state path among the records.
+    func deleteServerCopy(callID: String, orgID: String, statePath: String, userID: String?, transcript: String? = nil,
+                          abandoned: @escaping () -> Bool = { false }) async -> ServerDeleteOutcome {
+        let t = transcript ?? CallHistory.shared.records.first { CallSync.statePath(transcript: $0.file) == statePath }?.file ?? statePath
+        let io = CallDeleteServer.IO(
+            claimCall: { await self.claimDelete(t) },
+            release: { await self.releaseDelete(t) },
+            me: { await PacenoteAccount.shared.meNow() },
+            send: { path in
+                let (d, c) = try await PacenoteAccount.shared.api("DELETE", path)
+                return (c, await CallSyncService.problemText(d, c))
+            },
+            abandoned: abandoned)
+        let out = await CallDeleteServer.run(callID: callID, orgID: orgID, userID: userID, statePath: statePath, io: io)
+        if case .written(let saved)? = out.state { cacheState(saved, for: t) }
+        if out.state == .failed { AppLog.app("sync: call state not saved after the server delete") }
+        return out
+    }
+
+    private func claimDelete(_ t: String) -> Bool {
+        guard !running.contains(t) else { return false }
+        running.insert(t)
+        return true
+    }
+
+    private func releaseDelete(_ t: String) {
+        running.remove(t)
+        if syncAgain.remove(t) != nil { sync(t) }
     }
 
     /// PB-164 (fix round 3): the end of a sync is written on the state queue with the PM's latest Private and Don't
     /// sync (CallSync.commit), so a toggle made during the network waits is kept. Returns true when such a toggle
     /// came, so the call is sent again with it.
     private func run(_ t: String, project p: Project) async -> Bool {
+        // PB-6 T4b: asked again here, right before the push (a deletion may have started while `sync` waited)
+        guard await CallWriteGate.auto(file: t, place: .server, what: "sync") else { return false }
         let path = CallSync.statePath(transcript: t)
         // PB-164 (fix round 4): a state there but not readable now is never replaced by a blank one: nothing is sent
         var st: CallSync.State
@@ -468,7 +539,13 @@ final class CallSyncService: ObservableObject {
         case .missing: st = CallSync.State()
         case .state(let s): st = s
         }
-        guard !st.skip, !st.deletedElsewhere, !st.removed else { return false }
+        // PB-122 app-T6: a Don't sync left from M1 does not apply in M2 and M3; cleared on disk too, so push's own check agrees
+        if mode(of: p).onServer, st.skip {
+            st.skip = false
+            let cleared = await onStateQueue({ CallSync.update(path) { $0.skip = false } })
+            if let saved = cleared.saved { cacheState(saved, for: t) }
+        }
+        guard CallSync.sends(st) else { return false }
         if st.clientCallID.isEmpty { st.clientCallID = CallSync.clientCallID(device: Self.deviceKey, transcript: t) }
         let started = st
         await push(t, project: p, state: &st)
@@ -525,6 +602,9 @@ final class CallSyncService: ObservableObject {
                     st.version = o["version"] as? String ?? st.version
                     st.hashes["call"] = CallSync.hash(call)
                     st.serverPrivate = st.isPrivate
+                    // PB-15 A15 (6.5): the server removes a private call's analysis part itself, so the part is sent
+                    // anew once the call is not private, also when this sync never reaches the analysis step
+                    if st.isPrivate { st.analysisPrivate = true }
                 case .deletedElsewhere:
                     st.deletedElsewhere = true; st.error = ""; return
                 case .stop(let e), .retryLater(let e):
@@ -533,7 +613,7 @@ final class CallSyncService: ObservableObject {
                     }
                     // 0.17.0: the call is in another organization on the server (left one, it went home): try home
                     if c == 409, e.contains("another organization"), let home = me?.personal?.id, st.orgID != home {
-                        st.orgID = home; st.hashes = [:]; st.items = [:]; st.error = ""; return
+                        st.orgID = home; st.hashes = [:]; st.items = [:]; st.forgetAnalysisServer(); st.error = ""; return
                     }
                     // the server no longer knows the project (server data deleted, another account): register again
                     if c == 422 { forgetProject(p, orgID: bodyOrg) }
@@ -543,7 +623,17 @@ final class CallSyncService: ObservableObject {
             guard !st.callID.isEmpty else { return }
             // PB-164 (fix round 7): the parts' files, read off the main thread after the call is on the server, as before
             let myName = AppConfigStore.shared.config.nameAliases.first ?? ""
-            let pf = await Task.detached(priority: .utility) { Self.readPartFiles(t) }.value
+            let noticePath = ((PacenoteAccount.analysisCachePath as NSString).deletingLastPathComponent as NSString)
+                .appendingPathComponent(CallAnalysisNotice.file)
+            // PB-15 A14, A15 (6.1, 6.5): what the call analysis part needs, built off the main thread with the files
+            let analysisInput = AnalysisCall(me: me != nil, personal: org?.isPersonal == true,
+                                             block: (org?.isPersonal ?? true) ? nil : org?.analysis, isPrivate: st.isPrivate,
+                                             apiAllowed: p.apiAllowed, start: rec?.start ?? CallHistory.startFromName(t),
+                                             orgID: st.orgID, userID: PacenoteAccount.shared.session?.userID ?? "")
+            let (pf, analysisCall) = await Task.detached(priority: .utility) { () -> (PartFiles, CallAnalysisRevoke.Call) in
+                let f = Self.readPartFiles(t, noticePath: noticePath)
+                return (f, Self.analysisCall(f, analysisInput))
+            }.value
             let notes = pf.notes
             var parts: [(String, Data)] = []
             // 0.17.0 (server 0.7.0, D40): decisions, tasks and risks go with stable ids and the last rev
@@ -596,12 +686,42 @@ final class CallSyncService: ObservableObject {
                 case .deletedElsewhere: st.deletedElsewhere = true; stopped = true; return false
                 case .stop(let e), .retryLater(let e):
                     // 404: the server copy is gone (server data deleted, signed in with another account): send it anew
-                    if c == 404 { st.callID = ""; st.version = ""; st.hashes = [:]; st.items = [:] }
+                    if c == 404 { st.callID = ""; st.version = ""; st.hashes = [:]; st.items = [:]; st.forgetAnalysisServer() }
                     st.error = e; stopped = true; return false
                 }
             }
-            // a part held back by a changed choice: the sync ends here, CallSync.commit sends the call again with it
-            if stopped || sent.count < names.count { return }
+            // a part held back by a changed choice: the sync ends here, CallSync.commit sends the call again with it.
+            // PB-15 A15: a part the server refused does not hold back the removal of the analysis (after "Delete analysis"
+            // nothing on the server removes it by itself); the first error stays the one shown.
+            let removeOnly = stopped && !st.deletedElsewhere && !st.callID.isEmpty
+                && CallAnalysisRevoke.intent(analysisCall, scoresOnly: st.analysisScoresOnly) == .remove
+            if (stopped || sent.count < names.count) && !removeOnly { return }
+            let earlierError = st.error
+            // PB-15 A14, A15 (6.1, 6.5): the call analysis part, last, after sales (a server before S3 answers 404 or 405
+            // and the rest is synced). The organization's lead-view level decides the body (text only for a qualifying
+            // call); off, a private call, a personal space, a deleted analysis or only "For me only" runs remove the copy
+            // sent before (DELETE with the server's rev); 409s are handled once, never in a loop (CallAnalysisRevoke).
+            let analysisOrg = bodyOrg, analysisCallID = st.callID, analysisOrgID = st.orgID
+            let analysisSend: @MainActor (String, String, Data?) async throws -> (Data, Int, [String: String]) = { m, path, b in
+                try await PacenoteAccount.shared.apiWithHeaders(m, path, body: b, allowed: allowed)
+            }
+            // 409 analysis_text_off: /v1/me read again (not the cached one), the call's part rebuilt at scores
+            let analysisRefresh: @MainActor () async -> CallAnalysisRevoke.Call? = {
+                await PacenoteAccount.shared.refreshInfo()
+                guard let m = PacenoteAccount.shared.me else { return nil }
+                let o = m.org(analysisOrgID)
+                var again = analysisCall
+                again.meKnown = true; again.personal = o?.isPersonal == true
+                again.block = (o?.isPersonal ?? true) ? nil : o?.analysis
+                return again
+            }
+            let analysisResult = try await CallAnalysisRevoke.run(analysisCall, state: &st, callID: analysisCallID, orgID: analysisOrg,
+                                                                   send: analysisSend, refresh: analysisRefresh)
+            switch analysisResult {
+            case .done: if removeOnly { st.error = earlierError; return }
+            case .deletedElsewhere: st.deletedElsewhere = true; return
+            case .failed(let e): st.error = removeOnly ? earlierError : e; return
+            }
             st.error = ""
             st.syncedAt = Date()
         } catch PacenoteAccountError.notSignedIn {
@@ -678,8 +798,22 @@ final class CallSyncService: ObservableObject {
     struct PartFiles {
         let notes: String?, lists: CallLists.Lists, register: [Commitment], sheet: Data?, sales: Data?
         let recording: RecordingMeta?, driveTranscript: DriveTranscriptMeta?
+        /// PB-15 A14: the call's analysis runs, the person's evidence notice confirmations and the presets file.
+        let analysisRuns: CallAnalysisRuns.Load, notice: Data?, analysisRules: CallAnalysisPresets.File
     }
-    nonisolated static func readPartFiles(_ t: String) -> PartFiles {
+    /// PB-15 A14, A15: what the call analysis part depends on besides the files, taken on the main thread. `me`: `/v1/me`
+    /// is known; `personal`: the call's organization is the personal space.
+    struct AnalysisCall: @unchecked Sendable {
+        let me: Bool, personal: Bool
+        let block: CallAnalysisTeamType.Block?, isPrivate: Bool, apiAllowed: Bool, start: Date?, orgID: String, userID: String
+    }
+    /// PB-15 A14, A15: the input of the call analysis part's step (CallAnalysisRevoke); off the main thread.
+    nonisolated static func analysisCall(_ f: PartFiles, _ c: AnalysisCall) -> CallAnalysisRevoke.Call {
+        let notice = CallAnalysisNotice.confirmed(f.notice, userID: c.userID, orgID: c.orgID, since: c.block?.evidenceSince)
+        return CallAnalysisRevoke.Call(runs: f.analysisRuns, block: c.block, meKnown: c.me, personal: c.personal, isPrivate: c.isPrivate,
+                                       apiAllowed: c.apiAllowed, start: c.start, noticeConfirmed: notice, rules: f.analysisRules)
+    }
+    nonisolated static func readPartFiles(_ t: String, noticePath: String) -> PartFiles {
         PartFiles(notes: try? String(contentsOfFile: CallNotes.path(t), encoding: .utf8),
                   lists: CallLists.read(transcript: t),
                   register: CommitmentRegister.load(folder: (t as NSString).deletingLastPathComponent)
@@ -687,7 +821,10 @@ final class CallSyncService: ObservableObject {
                   sheet: FileManager.default.contents(atPath: CallSync.sheetPath(transcript: t)),
                   sales: FileManager.default.contents(atPath: CallSync.salesPath(transcript: t)),
                   recording: RecordingMeta.load(RecordingFiles.metaPath(transcript: t)),
-                  driveTranscript: DriveTranscriptMeta.load(DriveTranscript.metaPath(transcript: t)))
+                  driveTranscript: DriveTranscriptMeta.load(DriveTranscript.metaPath(transcript: t)),
+                  analysisRuns: CallAnalysisRuns.load(path: CallAnalysisRuns.path(transcript: t)),
+                  notice: FileManager.default.contents(atPath: noticePath),
+                  analysisRules: CallAnalysisPresets.parse(CallAnalysisService.rulesText()))
     }
 
     /// PB-164 (fix round 7): the project ids are written in order on the state queue, never on the main thread.

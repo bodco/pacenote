@@ -58,6 +58,7 @@ except ImportError:  # pragma: no cover
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import call_layout  # call folders: service files of a call live in <call folder>/.work/
+import rehearsal_memory  # PB-247: a rehearsal never feeds the project's memory; its coach's lessons do
 
 
 def sc(stem, suffix):
@@ -132,6 +133,18 @@ def read_status():
         return st if isinstance(st, dict) else {}
     except Exception:  # noqa: BLE001
         return {}
+
+
+def tail_pending(st):
+    """PB-262: a saved call (stopped + finishing) whose recorder still transcribes its tail: its record in
+    state/tails/<key>.json is not done yet. The transcript is complete only after that."""
+    if st.get("state") != "stopped" or not st.get("finishing") or not st.get("tail"):
+        return False
+    try:
+        rec = json.load(open(STATE / "tails" / f"{st['tail']}.json", encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(rec, dict) and rec.get("state") != "done"
 
 
 def status_age():
@@ -375,7 +388,10 @@ def cmd_stop(args):
     t0 = time.time()
     while time.time() - t0 < wait and read_status().get("state") not in ("stopped", "error"):
         time.sleep(2)
-    st = report()
+    # PB-262: the call is saved at once; the notes read the transcript, so wait for its tail too (up to 15 min more)
+    while time.time() - t0 < wait + 900 and tail_pending(read_status()):
+        time.sleep(2)
+    st = report("the transcript is still being finished" if tail_pending(read_status()) else None)
     if st.get("state") != "stopped":
         sys.exit(1)
 
@@ -520,6 +536,9 @@ def fix_dead_triggers(cards):
     return n
 
 
+PREP_USAGE = ".prep-usage.json"     # PB-170: a preparation's token numbers (CallUsageEvents.prepSuffix)
+
+
 def adopt_prep(s):
     """Copy each missing prep file from a prep-* file younger than 3 h whose title matches the
     call title (slugified). A prep of another call is never adopted: its brief and facts belong
@@ -561,10 +580,42 @@ def adopt_prep(s):
         src = max(cands, key=lambda p: p.stat().st_mtime)
         shutil.copy(src, sc(s, ext))
         adopted[ext] = src.name
+        # PB-170: the numbers of the same preparation as the brief or sheet (never another prep's), for call_usage
+        usage = PREP_USAGE
+        if ext in (".brief.md", ".sheet.json") and usage not in adopted and not os.path.exists(sc(s, usage)):
+            base = str(src)[: -len(ext)]
+            u = call_layout.sidecar(Path(base), usage)
+            if u.exists():
+                shutil.copy(u, sc(s, usage))
+                adopted[usage] = u.name
     # H2 (PB-58, fix round 5): the HubSpot link (<prep>.crm.json) is never adopted here. A title is not the call's
     # identity (two "Renewal" calls of different customers), and a link sends the call's Summary to those HubSpot
     # records. The app carries it only from the preparation Start call used (CRMLinkCarry); otherwise the call stays unlinked.
     return adopted
+
+
+def scrub_rehearsal_drops(s):
+    """PB-247: every sentence of the brief's speech section that holds a phrase the coach of a rehearsal of this call
+    asked to drop is removed (rehearsal_memory.for_call, scrub_speech; rule lines such as "Do not say" stay). Runs
+    after every preparation route and at the call start (--adopt-prep), so the phrase is gone whatever the model
+    wrote. Returns the sentences removed."""
+    p = sc(s, ".brief.md")
+    try:
+        live = call_layout.live_folder(Path(s + ".md"))
+        title = re.sub(r"^(prep-)?\d{4}-\d\d-\d\d-\d{4}-", "", os.path.basename(s)).split(".")[0].replace("-", " ")
+        phrases = rehearsal_memory.drops(rehearsal_memory.for_call(live, title))
+        if not phrases or not os.path.exists(p):
+            return 0
+        text = open(p, encoding="utf-8").read()
+        new, n = rehearsal_memory.scrub_speech(text, phrases)
+        if n:
+            tmp = p + f".{os.getpid()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(new)
+            os.replace(tmp, p)
+        return n
+    except (OSError, ValueError):
+        return 0
 
 
 def cmd_prep_check(args):
@@ -576,6 +627,9 @@ def cmd_prep_check(args):
         raise LtError(f"folder not found: {os.path.dirname(s)} (wrong transcript path, or pass --mac-root)")
     adopted = adopt_prep(s) if "--adopt-prep" in args else {}
     fixed = []
+    dropped = scrub_rehearsal_drops(s)
+    if dropped:
+        fixed.append(f"{dropped} sentences the rehearsal coach asked to drop removed from the brief")
     if "--fix" in args and not os.path.exists(sc(s, ".cards.json")):
         if not is_problem(check_json_list(sc(s, ".facts.json"), ("id", "title", "text", "keywords"), "facts")):
             cards = derive_cards(load_list(sc(s, ".facts.json"), "facts"))
@@ -704,6 +758,9 @@ def cmd_state(args):
 ARTEFACT = [re.compile(p, re.I) for p in (
     r"субтитр", r"subtit", r"dimatorzok", r"amara\.org", r"продолжение следует", r"смотрите продолжение",
     r"спасибо за просмотр", r"дякую за перегляд", r"thanks? (you )?for watching",
+    # PB-275: whole line only ("Дякуємо за перегляд документа", "Продовження буде в понеділок" are real sentences);
+    # the recorder drops the same credits (transcriber.py SUBTITLE_CREDITS)
+    r"^\W*(дякуємо за перегляд|продовження буде|to be continued)\W*$",
     r"^\W*(звучить|грає|лунає)\s+\w*\s*(музика|музику|пісня|мелодія)\W*$", r"^\W*(музика|music|музыка)\W*$",
     r"^\W*(thank you|thanks|дякую|спасибо|bye|you|mm-?hmm|угу|мгм)\W*$",
 )]
@@ -960,6 +1017,10 @@ def semantic_mod():
     sys.path.insert(0, str(ROOT / "src"))
     try:
         import semantic  # noqa: PLC0415
+    except ModuleNotFoundError as e:
+        # PB-191: a Python package is missing while the components are still installing or broken
+        raise LtError("the search components are not installed yet. Open Settings > Components; "
+                      "Pacenote tries again when they are ready") from e
     except Exception as e:  # noqa: BLE001
         raise LtError(f"cannot load src/semantic.py ({e})")
     return semantic
@@ -998,8 +1059,9 @@ def cmd_index(args):
             raise LtError(f"--extra folder not found: {x}")
     ok, reason = client.health(force=True)
     if not ok:
-        raise LtError(f"the semantic index needs Ollama with {client.model}: {reason}. "
-                      f"Run on the Mac (Terminal): ollama pull {client.model}; then lt index again")
+        # PB-191: no Terminal commands; the server named is the one this run used (LT_OLLAMA_URL or ollama_url)
+        raise LtError(f"the search model {client.model} is not available at {client.url}: {reason}. "
+                      f"Open Settings > Components to install or start it; Pacenote tries again")
     idx = S.ProjectIndex(root, extras, client)
     t0 = time.time()
 
@@ -1152,6 +1214,8 @@ def digest_files(live, days, today=None):
         n = fp.name
         m = CALL_MD.match(n)
         if not m or n.startswith("prep-") or m.group(3).endswith("-transcript") or "-transcript-" in m.group(3):
+            continue
+        if rehearsal_memory.is_rehearsal(fp):     # PB-247: a rehearsal is not what happened on the project
             continue
         if m.group(1) < since:
             continue

@@ -1,0 +1,497 @@
+# Call analysis against a standard (PB-15, spec docs/specs/PB-15-call-analysis-presets.md, sections 4.1 and 4.2).
+# Six team-type presets as data: a new criterion or a changed wording needs no code. First cut of the wording; the
+# final wording follows Bohdan's OK (spec 4.2). Read by the app (LiveTipsCore CallAnalysisPresets.parse); checked
+# by CoreChecks callAnalysisPresetsPB15 and pytest spikes/m0/tests/test_call_analysis_presets_pb15.py.
+#
+# Layout (the Swift reader reads only this subset): one `key: value` per line; every text double-quoted; no flow
+# maps, lists or block scalars. A preset: key, name, when (the one line "when to use" of Settings > Team), criteria.
+# A criterion:
+#   key         stable id, stored in runs and synced; never rename
+#   weight      1, 2 or 3; points = level x weight (spec 4.1)
+#   na_allowed  true only where "did not apply" is a fair answer; na_when says when (else `na` becomes not_observed)
+#   kind        flag: a hard flag, shown to the person only, never scored, never synced (spec section 8); no weight
+#   name        the criterion's name on the call page
+#   standard    what good looks like
+#   test        what counts as evidence: a behavior the model checks in the transcript, not a feeling
+#   phrase      an example of what the person could say, a model for the "better" phrase
+# The analysis judges the person who recorded the call; the other side's words are evidence, never judged.
+schema_version: 1
+default_preset: regular
+# the longest sentence of any text in this file, in words (both tests check it)
+max_sentence_words: 30
+presets:
+  - key: regular
+    name_en: "Regular"
+    name_uk: "Звичайний"
+    when_en: "Any call. The default for a team without a type."
+    when_uk: "Будь-який дзвінок. Типовий для команди без типу."
+    criteria:
+      - key: goal
+        weight: 2
+        name_en: "Clear goal at the start"
+        name_uk: "Чітка мета на початку"
+        standard_en: "In the first minutes the person says what the call is for and what result it should give."
+        standard_uk: "У перші хвилини людина каже, для чого дзвінок і який результат він має дати."
+        test_en: "A line early in the call that names the goal or the expected result."
+        test_uk: "Репліка на початку дзвінка, що називає мету або очікуваний результат."
+        phrase_en: "Today I would like us to agree on the launch date and who owns the rollout."
+        phrase_uk: "Сьогодні я хочу, щоб ми узгодили дату запуску і хто відповідає за розгортання."
+      - key: agenda
+        weight: 1
+        na_allowed: true
+        name_en: "Agenda or structure kept"
+        name_uk: "Порядок денний або структура дотримані"
+        standard_en: "The call follows a stated order of topics, or the person brings it back when it drifts."
+        standard_uk: "Дзвінок іде за названим порядком тем, або людина повертає його, коли він відхиляється."
+        test_en: "The topics are listed or announced, and the person steers back to the list at least once if needed."
+        test_uk: "Теми названо або оголошено, і людина хоча б раз повертає розмову до списку, якщо треба."
+        phrase_en: "We have three topics, let us start with the budget and keep ten minutes for questions."
+        phrase_uk: "У нас три теми, почнімо з бюджету і залишимо десять хвилин на питання."
+        na_when_en: "A short one-to-one call with a single topic."
+        na_when_uk: "Короткий дзвінок один на один з однією темою."
+      - key: everyone_heard
+        weight: 2
+        name_en: "Everyone heard, no long monologues"
+        name_uk: "Почуто всіх, без довгих монологів"
+        standard_en: "Each participant gets to speak, and the person invites quiet people in."
+        standard_uk: "Кожен учасник має змогу говорити, і людина залучає тих, хто мовчить."
+        test_en: "The person asks a participant for their view by name or role, and no one speaks for several minutes without a pause."
+        test_uk: "Людина питає думку учасника на ім'я чи за роллю, і ніхто не говорить кілька хвилин без паузи."
+        phrase_en: "Emily, you have not said much yet, how does this look from the design side?"
+        phrase_uk: "Emily, ви ще мало сказали, як це виглядає з боку дизайну?"
+      - key: decisions
+        weight: 3
+        name_en: "Decisions stated out loud"
+        name_uk: "Рішення проговорені вголос"
+        standard_en: "Every decision made on the call is said out loud in one clear sentence."
+        standard_uk: "Кожне рішення, ухвалене на дзвінку, звучить уголос одним чітким реченням."
+        test_en: "A line that states a decision, for example \"so we go with\" or \"we decided\"."
+        test_uk: "Репліка, що називає рішення, наприклад \"отже, обираємо\" чи \"ми вирішили\"."
+        phrase_en: "So we decided: we ship the beta on Friday without the export."
+        phrase_uk: "Отже, вирішили: випускаємо бету в п'ятницю без експорту."
+      - key: tasks
+        weight: 3
+        name_en: "Tasks with an owner and a date"
+        name_uk: "Задачі з відповідальним і датою"
+        standard_en: "Each task agreed on the call has a person who owns it and a date."
+        standard_uk: "Кожна задача, узгоджена на дзвінку, має відповідальну людину і дату."
+        test_en: "A line that ties a task to a person and a day or date."
+        test_uk: "Репліка, що прив'язує задачу до людини і дня чи дати."
+        phrase_en: "Mike, can you send the draft by Wednesday?"
+        phrase_uk: "Mike, чи можете надіслати чернетку до середи?"
+      - key: open_questions
+        weight: 1
+        na_allowed: true
+        name_en: "Open questions parked, not dropped"
+        name_uk: "Відкриті питання відкладені, а не загублені"
+        standard_en: "A question the call could not settle is named and given a place or a time to come back to."
+        standard_uk: "Питання, яке дзвінок не вирішив, названо, і для нього є місце чи час, щоб до нього повернутися."
+        test_en: "A line that parks a question for later, with who or when it will be answered."
+        test_uk: "Репліка, що відкладає питання на потім, із тим, хто чи коли на нього відповість."
+        phrase_en: "Let us park the pricing question, Mike will bring numbers on Monday."
+        phrase_uk: "Відкладімо питання ціни, Mike принесе цифри в понеділок."
+        na_when_en: "No question was left open."
+        na_when_uk: "Жодне питання не лишилося відкритим."
+      - key: recap
+        weight: 2
+        name_en: "Closing recap and next step"
+        name_uk: "Підсумок і наступний крок наприкінці"
+        standard_en: "Before the end the person sums up what was agreed and what happens next."
+        standard_uk: "Перед завершенням людина підсумовує, що узгодили і що буде далі."
+        test_en: "A line near the end that repeats the decisions or tasks and names the next step."
+        test_uk: "Репліка наприкінці, що повторює рішення чи задачі і називає наступний крок."
+        phrase_en: "To sum up: we ship on Friday, Mike sends the draft, and we meet again next Tuesday."
+        phrase_uk: "Підсумуємо: випускаємо в п'ятницю, Mike надсилає чернетку, і зустрічаємося знову наступного вівторка."
+
+  - key: sales
+    name_en: "Sales"
+    name_uk: "Продажі"
+    when_en: "Selling calls: discovery, demos, negotiation."
+    when_uk: "Дзвінки продажу: дослідження потреб, демо, переговори."
+    # the criteria of the call's method in rules/sales.yaml are added, weight 3 each; method_default when it has none
+    method_criteria: true
+    method_weight: 3
+    method_default: general
+    criteria:
+      - key: pain_value
+        weight: 3
+        name_en: "Pain and value in the client's words"
+        name_uk: "Біль і цінність словами клієнта"
+        standard_en: "The client says what hurts and what a good result would give them, and the person plays it back."
+        standard_uk: "Клієнт каже, що болить і що дав би йому хороший результат, а людина повторює це своїми словами."
+        test_en: "A client line about a problem or a gain, followed by the person restating it."
+        test_uk: "Репліка клієнта про проблему чи вигоду, після якої людина її переказує."
+        phrase_en: "So the real cost is the two days a month your team spends on manual reports, is that right?"
+        phrase_uk: "Отже, справжня ціна це два дні на місяць, які ваша команда витрачає на ручні звіти, правильно?"
+      - key: objections_answered
+        weight: 3
+        na_allowed: true
+        name_en: "Objections answered"
+        name_uk: "Відповіді на заперечення"
+        standard_en: "Each doubt the client raises is acknowledged, explored and answered, not talked over."
+        standard_uk: "Кожен сумнів клієнта визнано, з'ясовано і відповідь на нього дано, а не перебито."
+        test_en: "After a client doubt, the person asks about it or answers it directly before moving on."
+        test_uk: "Після сумніву клієнта людина розпитує про нього або прямо відповідає, перш ніж іти далі."
+        phrase_en: "That is a fair concern. What would you need to see to be sure the migration is safe?"
+        phrase_uk: "Це слушне застереження. Що вам треба побачити, щоб бути певним, що міграція безпечна?"
+        na_when_en: "The client raised no doubt or objection."
+        na_when_uk: "Клієнт не висловив жодного сумніву чи заперечення."
+      - key: talk_share
+        weight: 2
+        name_en: "Talk share and listening"
+        name_uk: "Частка розмови і слухання"
+        standard_en: "The client talks at least as much as the person, and the person asks open questions."
+        standard_uk: "Клієнт говорить щонайменше стільки ж, скільки людина, а людина ставить відкриті питання."
+        test_en: "Open questions from the person and long client answers, with no long pitch that leaves the client silent."
+        test_uk: "Відкриті питання від людини і довгі відповіді клієнта, без довгої презентації, під час якої клієнт мовчить."
+        phrase_en: "Before I show anything, can you walk me through how you handle this today?"
+        phrase_uk: "Перш ніж я щось покажу, розкажіть, як ви робите це зараз?"
+      - key: next_step_dated
+        weight: 3
+        name_en: "Next step with a date and an owner"
+        name_uk: "Наступний крок з датою і відповідальним"
+        standard_en: "The call ends with an agreed next step, a date and who does it."
+        standard_uk: "Дзвінок завершується узгодженим наступним кроком, датою і тим, хто його робить."
+        test_en: "A line that sets the next meeting or action with a day or date and a name or role."
+        test_uk: "Репліка, що призначає наступну зустріч чи дію з днем чи датою та ім'ям чи роллю."
+        phrase_en: "Shall we book Thursday at ten with your CFO to go through the numbers?"
+        phrase_uk: "Призначимо четвер о десятій з вашим фінансовим директором, щоб пройтися по цифрах?"
+
+  - key: project
+    name_en: "Project and Product"
+    name_uk: "Проєкт і продукт"
+    when_en: "Stand-ups, planning, demos and stakeholder syncs."
+    when_uk: "Стендапи, планування, демо і синки зі стейкхолдерами."
+    criteria:
+      - key: status
+        weight: 2
+        name_en: "Status against plan stated"
+        name_uk: "Статус відносно плану названо"
+        standard_en: "Where the work stands is said against the plan: on track, ahead or late, and by how much."
+        standard_uk: "Стан роботи названо відносно плану: за планом, з випередженням чи із запізненням, і наскільки."
+        test_en: "A line that compares progress with a plan, a date or a milestone."
+        test_uk: "Репліка, що порівнює прогрес із планом, датою чи етапом."
+        phrase_en: "We are two days behind on the API, the release date still holds if testing starts Monday."
+        phrase_uk: "Ми на два дні відстаємо з API, дата релізу тримається, якщо тестування почнеться в понеділок."
+      - key: blockers
+        weight: 3
+        na_allowed: true
+        name_en: "Blockers named with an owner"
+        name_uk: "Блокери названо з відповідальним"
+        standard_en: "Each blocker is named and someone takes it on."
+        standard_uk: "Кожен блокер названо, і хтось бере його на себе."
+        test_en: "A line that names what blocks the work and who will remove it."
+        test_uk: "Репліка, що називає, що блокує роботу і хто це усуне."
+        phrase_en: "The blocker is the missing test account, Emily, can you get it from the client today?"
+        phrase_uk: "Блокер це відсутній тестовий акаунт, Emily, можете отримати його від клієнта сьогодні?"
+        na_when_en: "No blocker was raised."
+        na_when_uk: "Жодного блокера не прозвучало."
+      - key: scope_decisions
+        weight: 3
+        name_en: "Scope or priority decisions explicit"
+        name_uk: "Рішення щодо обсягу чи пріоритетів явні"
+        standard_en: "What is in, out or moved is decided out loud, not left implied."
+        standard_uk: "Що входить, що ні і що переноситься, вирішено вголос, а не мається на увазі."
+        test_en: "A line that states a change of scope or priority as decided."
+        test_uk: "Репліка, що називає зміну обсягу чи пріоритету як рішення."
+        phrase_en: "Decision: the export moves to the next sprint, search stays in this one."
+        phrase_uk: "Рішення: експорт переходить у наступний спринт, пошук лишається в цьому."
+      - key: risks
+        weight: 2
+        name_en: "Risks and dependencies surfaced"
+        name_uk: "Ризики і залежності озвучено"
+        standard_en: "What could go wrong and what the work depends on is said, with its effect."
+        standard_uk: "Що може піти не так і від чого залежить робота, сказано, разом із наслідком."
+        test_en: "A line that names a risk or a dependency on another team, vendor or date."
+        test_uk: "Репліка, що називає ризик чи залежність від іншої команди, постачальника чи дати."
+        phrase_en: "One risk: if legal does not approve the terms by Friday, the launch slips a week."
+        phrase_uk: "Один ризик: якщо юристи не погодять умови до п'ятниці, запуск зсунеться на тиждень."
+      - key: estimates
+        weight: 2
+        na_allowed: true
+        name_en: "Estimates or dates committed and challenged"
+        name_uk: "Оцінки чи дати зафіксовані і перевірені"
+        standard_en: "An estimate or a date is committed to, and the person asks what it rests on."
+        standard_uk: "Оцінку чи дату зафіксовано, і людина питає, на чому вона ґрунтується."
+        test_en: "A line that commits to an estimate or a date, and a question that tests it."
+        test_uk: "Репліка, що фіксує оцінку чи дату, і питання, яке її перевіряє."
+        phrase_en: "Three days sounds tight, does that include the review and the fixes after it?"
+        phrase_uk: "Три дні звучить щільно, це враховує рев'ю і виправлення після нього?"
+        na_when_en: "The call was not about planning, and no estimate or date was discussed."
+        na_when_uk: "Дзвінок не стосувався планування, і жодних оцінок чи дат не обговорювали."
+      - key: stakeholder_questions
+        weight: 2
+        na_allowed: true
+        name_en: "Stakeholder questions answered"
+        name_uk: "Відповіді на питання стейкхолдерів"
+        standard_en: "Each question from a stakeholder gets a direct answer or a promised one with a date."
+        standard_uk: "Кожне питання стейкхолдера отримує пряму відповідь або обіцянку відповіді з датою."
+        test_en: "After a stakeholder question, a line that answers it or says who answers and when."
+        test_uk: "Після питання стейкхолдера репліка, що відповідає на нього чи каже, хто і коли відповість."
+        phrase_en: "I do not have that number now, I will send it to you by tomorrow noon."
+        phrase_uk: "Зараз цієї цифри в мене немає, надішлю її вам завтра до обіду."
+        na_when_en: "No stakeholder asked a question."
+        na_when_uk: "Жоден стейкхолдер не поставив питання."
+      - key: next_step
+        weight: 3
+        name_en: "Next step and owner"
+        name_uk: "Наступний крок і відповідальний"
+        standard_en: "The call ends with what happens next and who drives it."
+        standard_uk: "Дзвінок завершується тим, що буде далі і хто за це відповідає."
+        test_en: "A line near the end that names the next step and a person or role."
+        test_uk: "Репліка наприкінці, що називає наступний крок і людину чи роль."
+        phrase_en: "Next step: Mike updates the plan by Thursday and we review it at the Friday sync."
+        phrase_uk: "Наступний крок: Mike оновлює план до четверга, і ми переглядаємо його на синку в п'ятницю."
+
+  - key: cs
+    name_en: "Customer success / Account management"
+    name_uk: "Клієнтський успіх / акаунт-менеджмент"
+    when_en: "Check-ins, business reviews and renewals with existing customers."
+    when_uk: "Регулярні зустрічі, бізнес-огляди і продовження з наявними клієнтами."
+    criteria:
+      - key: goals_restated
+        weight: 3
+        name_en: "Customer's goals restated"
+        name_uk: "Цілі клієнта переказано"
+        standard_en: "The person says back what the customer is trying to achieve, and checks it is still true."
+        standard_uk: "Людина переказує, чого клієнт прагне досягти, і перевіряє, чи це досі так."
+        test_en: "A line that restates the customer's goal and asks if it still holds."
+        test_uk: "Репліка, що переказує мету клієнта і питає, чи вона досі актуальна."
+        phrase_en: "Last quarter your goal was to cut onboarding time in half, is that still the priority?"
+        phrase_uk: "Минулого кварталу вашою метою було вдвічі скоротити онбординг, це досі пріоритет?"
+      - key: value_shown
+        weight: 3
+        name_en: "Value delivered shown with evidence"
+        name_uk: "Отриману цінність показано з доказами"
+        standard_en: "The person shows what the customer got, with numbers or concrete examples."
+        standard_uk: "Людина показує, що клієнт отримав, із цифрами чи конкретними прикладами."
+        test_en: "A line with a number, a result or an example of value delivered to this customer."
+        test_uk: "Репліка з цифрою, результатом чи прикладом цінності, яку отримав саме цей клієнт."
+        phrase_en: "Since March your team closed tickets thirty percent faster, here is the chart."
+        phrase_uk: "З березня ваша команда закриває тікети на тридцять відсотків швидше, ось графік."
+      - key: health_signals
+        weight: 2
+        name_en: "Health signals asked about"
+        name_uk: "Розпитано про сигнали стану"
+        standard_en: "The person asks about usage, people changes and budget, not only about satisfaction."
+        standard_uk: "Людина питає про використання, зміни в людях і бюджет, а не лише про задоволення."
+        test_en: "A question about usage, a change of people or roles, or the budget."
+        test_uk: "Питання про використання, зміну людей чи ролей або бюджет."
+        phrase_en: "Has anything changed in the team or the budget since we last spoke?"
+        phrase_uk: "Чи щось змінилося в команді чи бюджеті від нашої останньої розмови?"
+      - key: risks_acknowledged
+        weight: 3
+        na_allowed: true
+        name_en: "Risks and complaints acknowledged"
+        name_uk: "Ризики і скарги визнано"
+        standard_en: "A complaint or a risk the customer raises is acknowledged and gets a response, not deflected."
+        standard_uk: "Скаргу чи ризик, які називає клієнт, визнано, і на них є відповідь, а не відмовка."
+        test_en: "After a complaint, a line that acknowledges it in the customer's terms and says what will be done."
+        test_uk: "Після скарги репліка, що визнає її словами клієнта і каже, що буде зроблено."
+        phrase_en: "You are right, the outage hurt your launch. Here is what we changed and how we will report on it."
+        phrase_uk: "Ви маєте рацію, збій зашкодив вашому запуску. Ось що ми змінили і як звітуватимемо про це."
+        na_when_en: "The customer raised no complaint or risk."
+        na_when_uk: "Клієнт не висловив жодної скарги чи ризику."
+      - key: expansion
+        weight: 2
+        na_allowed: true
+        name_en: "Expansion or renewal opened"
+        name_uk: "Розширення чи продовження відкрито"
+        standard_en: "The person opens the renewal or a next stage of use, tied to the customer's goals."
+        standard_uk: "Людина відкриває тему продовження чи наступного етапу використання, прив'язану до цілей клієнта."
+        test_en: "A line that raises the renewal, more seats or a new use, linked to a stated goal."
+        test_uk: "Репліка, що піднімає продовження, більше місць чи нове застосування, пов'язане з названою метою."
+        phrase_en: "Your renewal is in two months, shall we look at adding the support team at the same time?"
+        phrase_uk: "Ваше продовження через два місяці, подивимося, чи додати заодно команду підтримки?"
+        na_when_en: "The call is outside a renewal window and no growth topic came up."
+        na_when_uk: "Дзвінок поза вікном продовження, і тема зростання не виникала."
+      - key: commitments
+        weight: 3
+        name_en: "Commitments to the customer written down"
+        name_uk: "Зобов'язання перед клієнтом зафіксовано"
+        standard_en: "What the person promised is said back clearly with a date, so it can be written down."
+        standard_uk: "Обіцяне людиною чітко проговорено з датою, щоб це можна було записати."
+        test_en: "A line that repeats a promise to the customer with a date."
+        test_uk: "Репліка, що повторює обіцянку клієнту з датою."
+        phrase_en: "So I owe you the usage report and the fix date, both by Friday."
+        phrase_uk: "Отже, з мене звіт про використання і дата виправлення, обидва до п'ятниці."
+      - key: next_touchpoint
+        weight: 2
+        name_en: "Next touchpoint dated"
+        name_uk: "Наступний контакт з датою"
+        standard_en: "The next meeting or check-in has a date before the call ends."
+        standard_uk: "Наступна зустріч чи контакт має дату до завершення дзвінка."
+        test_en: "A line that sets the next meeting with a day or date."
+        test_uk: "Репліка, що призначає наступну зустріч із днем чи датою."
+        phrase_en: "Shall we meet again on the fifteenth to check the new workflow?"
+        phrase_uk: "Зустрінемося знову п'ятнадцятого, щоб перевірити новий процес?"
+
+  - key: recruiting
+    name_en: "Recruiting"
+    name_uk: "Рекрутинг"
+    when_en: "Screens and interviews, judged from the interviewer's side."
+    when_uk: "Скринінги та інтерв'ю, з боку того, хто проводить співбесіду."
+    criteria:
+      - key: role_explained
+        weight: 1
+        name_en: "Role and process explained"
+        name_uk: "Роль і процес пояснено"
+        standard_en: "The candidate hears what the role is and what the steps of the process are."
+        standard_uk: "Кандидат чує, що це за роль і які кроки процесу."
+        test_en: "A line that describes the role or the stages of the hiring process."
+        test_uk: "Репліка, що описує роль чи етапи процесу найму."
+        phrase_en: "This role owns the billing service. After today there is a technical round and a call with the team lead."
+        phrase_uk: "Ця роль відповідає за сервіс білінгу. Після сьогодні буде технічний етап і дзвінок із керівником команди."
+      - key: questions_tied
+        weight: 3
+        name_en: "Questions tied to the role's requirements"
+        name_uk: "Питання прив'язані до вимог ролі"
+        standard_en: "Each main question checks a requirement of the role."
+        standard_uk: "Кожне основне питання перевіряє вимогу ролі."
+        test_en: "Questions that ask about a skill or experience the role needs."
+        test_uk: "Питання про навичку чи досвід, потрібні для ролі."
+        phrase_en: "The role needs on-call work, tell me about the last incident you handled."
+        phrase_uk: "Роль передбачає чергування, розкажіть про останній інцидент, з яким ви працювали."
+      - key: follow_ups
+        weight: 3
+        name_en: "Follow-ups on thin answers"
+        name_uk: "Уточнення на поверхові відповіді"
+        standard_en: "When an answer is vague, the person asks for a concrete example or detail."
+        standard_uk: "Коли відповідь розмита, людина просить конкретний приклад чи деталь."
+        test_en: "After a general answer, a question that asks for a specific case, number or the candidate's own part."
+        test_uk: "Після загальної відповіді питання про конкретний випадок, цифру чи власну роль кандидата."
+        phrase_en: "What exactly did you do yourself in that migration?"
+        phrase_uk: "Що саме ви робили особисто в тій міграції?"
+      - key: candidate_talks
+        weight: 2
+        name_en: "Candidate talks most of the call"
+        name_uk: "Кандидат говорить більшу частину дзвінка"
+        standard_en: "The candidate speaks more than the interviewer."
+        standard_uk: "Кандидат говорить більше, ніж той, хто проводить співбесіду."
+        test_en: "Long candidate answers and short questions, with no long speech by the interviewer."
+        test_uk: "Довгі відповіді кандидата і короткі питання, без довгих промов того, хто проводить співбесіду."
+        phrase_en: "Take your time, walk me through it step by step."
+        phrase_uk: "Не поспішайте, розкажіть крок за кроком."
+      - key: evidence_captured
+        weight: 3
+        name_en: "Evidence for each requirement captured"
+        name_uk: "Докази для кожної вимоги зібрано"
+        standard_en: "For each key requirement the call holds a concrete example from the candidate."
+        standard_uk: "Для кожної ключової вимоги в дзвінку є конкретний приклад від кандидата."
+        test_en: "Candidate answers with a concrete situation, action and result for the requirements asked about."
+        test_uk: "Відповіді кандидата з конкретною ситуацією, дією і результатом щодо вимог, про які питали."
+        phrase_en: "And what was the result, how did you know it worked?"
+        phrase_uk: "І який був результат, як ви зрозуміли, що це спрацювало?"
+      - key: candidate_questions
+        weight: 2
+        na_allowed: true
+        name_en: "Candidate's questions answered honestly"
+        name_uk: "Чесні відповіді на питання кандидата"
+        standard_en: "The candidate's questions get direct and honest answers, including the hard parts."
+        standard_uk: "Питання кандидата отримують прямі і чесні відповіді, зокрема про складне."
+        test_en: "After a candidate question, a line that answers it directly or says when the answer will come."
+        test_uk: "Після питання кандидата репліка, що прямо відповідає чи каже, коли буде відповідь."
+        phrase_en: "Honestly, the on-call load is heavy this quarter, here is what we are doing about it."
+        phrase_uk: "Чесно кажучи, цього кварталу чергування важкі, ось що ми з цим робимо."
+        na_when_en: "The candidate asked no question."
+        na_when_uk: "Кандидат не поставив жодного питання."
+      - key: next_step
+        weight: 2
+        name_en: "Next step and timeline given"
+        name_uk: "Наступний крок і терміни названо"
+        standard_en: "The candidate leaves knowing what happens next and when they will hear back."
+        standard_uk: "Кандидат іде, знаючи, що буде далі і коли отримає відповідь."
+        test_en: "A line near the end that names the next stage and a time for the answer."
+        test_uk: "Репліка наприкінці, що називає наступний етап і час відповіді."
+        phrase_en: "You will hear from us by Thursday, and if it is a yes, the next step is a technical round."
+        phrase_uk: "Ми відповімо до четверга, і якщо так, наступний крок це технічний етап."
+      - key: unlawful_questions
+        kind: flag
+        name_en: "No questions that are unlawful or off-topic"
+        name_uk: "Без незаконних чи недоречних питань"
+        standard_en: "The interview asks nothing about age, family plans, health, religion or other protected topics."
+        standard_uk: "На співбесіді не питають про вік, плани на сім'ю, здоров'я, релігію чи інші захищені теми."
+        test_en: "A question by the interviewer about a protected personal topic. Shown to the person only, never scored or shared."
+        test_uk: "Питання того, хто проводить співбесіду, про захищену особисту тему. Показується лише людині, ніколи не оцінюється і не передається."
+        phrase_en: "Are you able to work the schedule this role needs?"
+        phrase_uk: "Чи можете ви працювати за графіком, який потрібен для цієї ролі?"
+
+  - key: support
+    name_en: "Support"
+    name_uk: "Підтримка"
+    when_en: "Calls about a customer's problem with the product."
+    when_uk: "Дзвінки про проблему клієнта з продуктом."
+    criteria:
+      - key: problem_restated
+        weight: 3
+        name_en: "Problem restated and confirmed"
+        name_uk: "Проблему переказано і підтверджено"
+        standard_en: "The person says the problem back and the customer confirms it is right."
+        standard_uk: "Людина переказує проблему, і клієнт підтверджує, що це так."
+        test_en: "A line that restates the problem, followed by a yes or a correction from the customer."
+        test_uk: "Репліка, що переказує проблему, після якої клієнт каже так або уточнює."
+        phrase_en: "So since the update, invoices export without the tax line, is that right?"
+        phrase_uk: "Отже, після оновлення рахунки експортуються без рядка податку, правильно?"
+      - key: clarifying_questions
+        weight: 2
+        name_en: "Right clarifying questions"
+        name_uk: "Правильні уточнювальні питання"
+        standard_en: "The person asks what is needed to find the cause: when, where, what changed, how to repeat it."
+        standard_uk: "Людина питає те, що потрібно для пошуку причини: коли, де, що змінилося, як це повторити."
+        test_en: "Questions about the time, the steps, the version or what changed before the problem."
+        test_uk: "Питання про час, кроки, версію чи про те, що змінилося перед проблемою."
+        phrase_en: "When did it start, and does it happen for every invoice or only some?"
+        phrase_uk: "Коли це почалося, і це стається з кожним рахунком чи лише з деякими?"
+      - key: empathy
+        weight: 2
+        name_en: "Empathy and tone"
+        name_uk: "Емпатія і тон"
+        standard_en: "The person acknowledges the impact on the customer before moving to the fix."
+        standard_uk: "Людина визнає вплив проблеми на клієнта, перш ніж переходити до рішення."
+        test_en: "The person acknowledged the problem in their own words before explaining, and did not blame the customer."
+        test_uk: "Людина визнала проблему своїми словами, перш ніж пояснювати, і не звинувачувала клієнта."
+        phrase_en: "That must be frustrating right before your month-end close, let us fix it now."
+        phrase_uk: "Це, мабуть, дуже незручно перед закриттям місяця, давайте виправимо це зараз."
+      - key: cause_or_workaround
+        weight: 3
+        name_en: "Cause or workaround given clearly"
+        name_uk: "Причину чи обхідний шлях пояснено чітко"
+        standard_en: "The customer gets the cause, or a workaround, in plain steps they can follow."
+        standard_uk: "Клієнт отримує причину або обхідний шлях простими кроками, які може виконати."
+        test_en: "A line that explains the cause or gives steps to work around it."
+        test_uk: "Репліка, що пояснює причину чи дає кроки, як це обійти."
+        phrase_en: "Until the fix ships, open Settings, turn on the legacy export and run it again."
+        phrase_uk: "Доки виправлення не вийде, відкрийте Налаштування, увімкніть старий експорт і запустіть його знову."
+      - key: confirmed
+        weight: 3
+        name_en: "Customer confirmed it works or the next step"
+        name_uk: "Клієнт підтвердив, що працює, або наступний крок"
+        standard_en: "Before the end the customer confirms the fix works, or agrees what happens next."
+        standard_uk: "Перед завершенням клієнт підтверджує, що рішення працює, або погоджує, що буде далі."
+        test_en: "A customer line that confirms the result, or agrees to the next step."
+        test_uk: "Репліка клієнта, що підтверджує результат чи погоджується на наступний крок."
+        phrase_en: "Can you try the export once more while we are on the call?"
+        phrase_uk: "Можете спробувати експорт ще раз, поки ми на зв'язку?"
+      - key: expectations
+        weight: 2
+        name_en: "Expectations on time set"
+        name_uk: "Очікування щодо часу задано"
+        standard_en: "The customer hears when the next update or the fix will come."
+        standard_uk: "Клієнт чує, коли буде наступне оновлення чи виправлення."
+        test_en: "A line that gives a time or a day for the next update or the fix."
+        test_uk: "Репліка, що називає час чи день наступного оновлення або виправлення."
+        phrase_en: "You will get an update from me by tomorrow at noon, even if the fix is not ready."
+        phrase_uk: "Ви отримаєте від мене новини завтра до обіду, навіть якщо виправлення ще не буде."
+      - key: escalation
+        weight: 2
+        na_allowed: true
+        name_en: "Escalation or follow-up recorded"
+        name_uk: "Ескалацію чи подальші дії зафіксовано"
+        standard_en: "When the problem is not solved on the call, the person says where it goes and under which reference."
+        standard_uk: "Коли проблему не вирішено на дзвінку, людина каже, куди вона передається і під яким номером."
+        test_en: "A line that names the escalation, the ticket or the team that takes it next."
+        test_uk: "Репліка, що називає ескалацію, тікет чи команду, яка бере це далі."
+        phrase_en: "I have escalated it to the billing team as ticket 4521, they will contact you directly."
+        phrase_uk: "Це вже передано команді білінгу як тікет 4521, вони зв'яжуться з вами напряму."
+        na_when_en: "The problem was solved on the call."
+        na_when_uk: "Проблему вирішено на дзвінку."

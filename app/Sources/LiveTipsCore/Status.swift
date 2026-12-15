@@ -86,6 +86,14 @@ public struct EngineStatus {
     /// accepted (nil on a normal start and on a refused resume).
     public var resumedAt: String?
     public var resumedN: Int?
+    /// PB-262: the call is saved (state stopped) and the recorder transcribes its tail in the background; the call
+    /// slot is free, the notes after the call wait for the recorder to exit.
+    public var finishing = false
+    /// PB-269: seconds the system channel (the other side, a webinar) has been silent (status call_silent_s); nil = unknown.
+    public var callSilentS: Int?
+    /// PB-268: seconds the PM spoke while the call waits in standby (status `standby_me_s`); at 30 s the strip asks.
+    public var standbyMeS = 0.0
+    public var pmSpeakingInStandby: Bool { state == "standby" && standbyMeS >= 30 }
     /// PB-130: the live timers count from here: the current part's start, so the gap between the parts never counts.
     public var liveSince: Date? { (resumedAt ?? startedAt).flatMap { ISO8601DateFormatter().date(from: $0) } }
 
@@ -110,6 +118,11 @@ public struct EngineStatus {
         s.micMutedWarn = (o["mic_muted_warn"] as? Int) ?? 0
         s.resumedAt = o["resumed_at"] as? String
         s.resumedN = o["resumed_n"] as? Int
+        s.finishing = (o["finishing"] as? Bool) ?? false
+        // PB-269: a status.json the recorder has not written for 10 s says nothing about the sound: unknown, never quiet
+        let mtime = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        s.callSilentS = (mtime.map { Date().timeIntervalSince($0) <= 10 } ?? false) ? (o["call_silent_s"] as? NSNumber)?.intValue : nil
+        s.standbyMeS = (o["standby_me_s"] as? NSNumber)?.doubleValue ?? 0
         // model-tips engine numbers (state/llm.json next to status.json)
         let llm = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent("llm.json")
         if let d2 = FileManager.default.contents(atPath: llm), let o2 = try? JSONSerialization.jsonObject(with: d2) as? [String: Any] {

@@ -239,3 +239,58 @@ def test_window_on_another_topic_blocks_a_two_line_match(tmp_path):
     log = [json.loads(x) for x in paths["semantic"].read_text(encoding="utf-8").splitlines() if x.strip()]
     assert [(r["t"], r["why"]) for r in log if r.get("id") == "PAY-2" and r.get("why") != "below threshold"] == \
         [("10:00:24", "not a question, topic not held"), ("10:00:30", "window on another topic")]
+
+
+# PB-258-T2: a prepared card of the Meeting Sheet (no trigger phrases, only content words) fires by meaning
+
+SHEET = {"language": "en", "blocks": [{"type": "questions", "facts": [
+    {"id": "q1", "label": "Invoices", "text": "Which invoice export formats launch for enterprise customers?"}]}]}
+SHEET_MD = """- Start: 2026-11-04 10:00:00
+- Channels: Me = microphone, Other side = system audio
+
+[10:00:00] Other side [S1] (en): Can you tell me what invoice export files exist today?
+[10:00:30] Other side [S1] (en): Lunch was good today, the weather is nice.
+[10:01:00] Other side [S1] (en): Which invoice export formats launch for enterprise customers, exactly?
+"""
+
+
+def _sheet_run(tmp_path, md_text):
+    md = tmp_path / "s.md"
+    md.write_text(md_text, encoding="utf-8")
+    cards = R.T.sheet_cards(SHEET)
+    assert len(cards) == 1 and cards[0]["kw_min"] == 3 and cards[0]["triggers"] == []
+    cfg = _cfg(semantic_card_min=0.2, semantic_card_margin=0.02)
+    paths = R.run(R.load_lines(md, None), None, None, cfg, R.ReplayClient(fake_embed), tmp_path / "o", "s", extra_cards=cards)
+    return [(c["key"], c["src"], c["path"]) for c in R.shows(paths["tips"], {}) if c["kind"] == "card"], paths
+
+
+def test_sheet_card_without_triggers_fires_by_meaning_once(tmp_path):
+    shown, _ = _sheet_run(tmp_path, SHEET_MD)
+    # two content words of six at 10:00:00: the exact-words path (kw_min 3) stays silent, the meaning path shows the card;
+    # at 10:01:00 the exact words hit, but the card was shown already: once, no duplicate
+    assert shown == [("ms-q-q1", "10:00:00", "semantic")]
+
+
+def test_sheet_card_exact_words_first_then_meaning_does_not_repeat(tmp_path):
+    # the exact words come first in time (10:00:00), the paraphrase a minute later (10:01:00): the replay orders lines by
+    # time (load_lines sorts by time), so the timestamps decide which comes first, not the line order in the file.
+    # The paraphrase alone fires the card (test above); here the meaning path matches it but holds it back.
+    md = "".join(SHEET_MD.splitlines(keepends=True)[:3]) + (
+        "[10:00:00] Other side [S1] (en): Which invoice export formats launch for enterprise customers, exactly?\n"
+        "[10:00:30] Other side [S1] (en): Lunch was good today, the weather is nice.\n"
+        "[10:01:00] Other side [S1] (en): Can you tell me what invoice export files exist today?\n")
+    shown, paths = _sheet_run(tmp_path, md)
+    assert shown == [("ms-q-q1", "10:00:00", "keyword")]
+    log = [json.loads(x) for x in paths["semantic"].read_text(encoding="utf-8").splitlines() if x.strip()]
+    later = [r for r in log if r.get("kind") == "card" and r.get("id") == "ms-q-q1" and r.get("t") == "10:01:00"]
+    assert later and all(not r["shown"] and r["why"] in ("cooldown", "shown before") for r in later)
+
+
+def test_card_texts_for_prepared_cards_without_trigger_phrases():
+    red = {"id": "ms-red-1", "triggers": [], "kw": ["discount", "pricing"], "gist": "Red line: no discount above ten percent",
+           "on": "me", "promise": True}
+    assert R.T.card_sem_texts(red) == ["Red line: no discount above ten percent. discount, pricing"]
+    ask = {"id": "q", "triggers": [], "kw": ["invoice", "export"], "gist": "Ask now", "phrase": "When is the export ready"}
+    assert R.T.card_sem_texts(ask) == ["When is the export ready. invoice, export"]
+    assert R.T.card_sem_texts({"id": "x", "triggers": ["re:abc"], "kw": ["abc"], "gist": "g"}) == []   # regex-only stays regex-only
+    assert R.T.card_sem_texts({"id": "y", "triggers": [], "gist": "g"}) == []                           # nothing to match on

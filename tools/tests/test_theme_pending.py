@@ -4,15 +4,22 @@ import colorsys
 import re
 from pathlib import Path
 
-# 2026-11-18 (redesign block 1): the Classic values live in PNTheme.classic (PNTheme.swift): `pending: p(0xE8590C, 0xFFA940)`.
-# PB-144: PNTheme.swift is in the PacenoteDesign package.
-THEME = Path(__file__).absolute().parents[2] / "Packages" / "PacenoteDesign" / "Sources" / "PacenoteDesign" / "PNTheme.swift"
+# 2026-11-18 (redesign block 1): the Classic values lived in PNTheme.classic (PNTheme.swift).
+# PB-160 T3: Classic has one definition, design/themes/_classic.js (CLASSIC_L, CLASSIC_D), generated into
+# PNTheme+Tokens.swift (`pending: 0xE8590C`), so the guard reads the source.
+THEME = Path(__file__).absolute().parents[2] / "design" / "themes" / "_classic.js"
 
 
 def colors(name):
-    m = re.search(name + r":\s*p\(0x([0-9A-Fa-f]{6}),\s*0x([0-9A-Fa-f]{6})", THEME.read_text())
-    assert m, name + " not found in PNTheme.swift (PNTheme.classic)"
-    return m.group(1), m.group(2)
+    src = THEME.read_text()
+    out = []
+    for const in ("CLASSIC_L", "CLASSIC_D"):
+        block = re.search(r"const " + const + r" = \{([^{}]*)\};", src)
+        assert block, const + " not found in design/themes/_classic.js"
+        m = re.search(r"\b" + name + r":\s*'#([0-9A-Fa-f]{6})'", block.group(1))
+        assert m, name + " not found in " + const + " (design/themes/_classic.js)"
+        out.append(m.group(1))
+    return tuple(out)
 
 
 def hsv(hexs):

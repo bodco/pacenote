@@ -213,17 +213,9 @@ extension CommitmentRegister {
     @discardableResult
     public static func moveCall(_ call: String, from: String, to: String, project: String, title: String = "") -> Int {
         guard path(folder: from) != path(folder: to) else { return 0 }
-        let key = callKey(call)
         let events = readEvents(folder: from)
         func op(_ e: [String: Any]) -> String { (e["op"] as? String) ?? "" }
-        var lastAdd: [String: Int] = [:], lastMove: [String: Int] = [:]
-        for (i, e) in events.enumerated() {
-            guard let id = e["id"] as? String else { continue }
-            if op(e) == "add", callKey((e["call"] as? String) ?? "") == key { lastAdd[id] = i }
-            if op(e) == "move" { lastMove[id] = i }
-        }
-        // the items of this call that are here now (an item moved out earlier and not back is skipped)
-        let ids = Set(lastAdd.keys.filter { (lastMove[$0] ?? -1) < lastAdd[$0]! })
+        let (ids, lastMove) = callItems(events, key: callKey(call))
         guard !ids.isEmpty else { return 0 }
         let live = (to as NSString).lastPathComponent == fileName ? (to as NSString).deletingLastPathComponent : to
         var out: [[String: Any]] = []
@@ -239,6 +231,31 @@ extension CommitmentRegister {
         }
         append(folder: to, out)
         append(folder: from, ids.sorted().map { ["op": "move", "id": $0, "to": project, "at": nowISO()] })
+        return ids.count
+    }
+
+    /// The ids of a call's items that are in this register now (an item moved out earlier and not back is skipped),
+    /// and the index of each id's last op move.
+    static func callItems(_ events: [[String: Any]], key: String) -> (ids: Set<String>, lastMove: [String: Int]) {
+        func op(_ e: [String: Any]) -> String { (e["op"] as? String) ?? "" }
+        var lastAdd: [String: Int] = [:], lastMove: [String: Int] = [:]
+        for (i, e) in events.enumerated() {
+            guard let id = e["id"] as? String else { continue }
+            if op(e) == "add", callKey((e["call"] as? String) ?? "") == key { lastAdd[id] = i }
+            if op(e) == "move" { lastMove[id] = i }
+        }
+        return (Set(lastAdd.keys.filter { (lastMove[$0] ?? -1) < lastAdd[$0]! }), lastMove)
+    }
+
+    /// PB-6 T6: the items of a deleted call leave its register: an op "move" per item with an empty `to` and reason
+    /// "deleted", which both folds (this one and commitments.py) read as "no longer here". Append-only, like every
+    /// register write; the project memory drops the call's events on its own (evidence forget). Returns the number
+    /// of items removed. Call off the main thread.
+    @discardableResult
+    public static func removeCall(_ call: String, folder: String) -> Int {
+        let ids = callItems(readEvents(folder: folder), key: callKey(call)).ids
+        guard !ids.isEmpty else { return 0 }
+        append(folder: folder, ids.sorted().map { ["op": "move", "id": $0, "to": "", "reason": "deleted", "at": nowISO()] })
         return ids.count
     }
 }

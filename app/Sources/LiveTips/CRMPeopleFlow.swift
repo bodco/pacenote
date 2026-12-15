@@ -45,7 +45,8 @@ enum CRMPeopleFlow {
     }
 
     /// Undo of a created company, contact or lead: it leaves the link too, so the next Apply proposes it again.
-    static func forget(type: String, id: String, in l: CRMLink) -> CRMLink {
+    /// PB-6 T9: nonisolated (a value change only), so the delete step of a call's extras uses it off the main actor.
+    nonisolated static func forget(type: String, id: String, in l: CRMLink) -> CRMLink {
         var n = l
         if type == "companies" && n.companyId == id { n.companyId = ""; n.companyName = "" }
         if type == "companies" { n.companyIds.removeAll { $0 == id } }
@@ -84,19 +85,20 @@ enum CRMPeopleFlow {
     /// After the call, without a click, for the objects whose own Auto switch is on. Needs a linked call. Returns the
     /// new link, what was created (H6: one sync log line each), the create HubSpot refused (`failure`) and a lookup
     /// that failed (`problem`, nothing written).
-    static func auto(file: String, link l: CRMLink, connector c: CRMConnector, name: String, callWritten: Bool) async
-        -> (link: CRMLink, made: [CRMUndoItem], failure: CRMError?, problem: CRMError?) {
-        guard let pc = c as? CRMPeopleConnector, let res = await match(file: file, link: l, connector: pc, name: name) else { return (l, [], nil, nil) }
+    /// PB-6 T9: `contacts` false (the call's HubSpot extras were deleted) makes no contact; companies and leads are not extras.
+    static func auto(file: String, link l: CRMLink, connector c: CRMConnector, name: String, callWritten: Bool, contacts: Bool = true) async
+        -> (link: CRMLink, made: [CRMUndoItem], labels: [String: String], failure: CRMError?, problem: CRMError?) {
+        guard let pc = c as? CRMPeopleConnector, let res = await match(file: file, link: l, connector: pc, name: name) else { return (l, [], [:], nil, nil) }
         let m: CRMPeopleMatch
-        switch res { case .success(let v): m = v; case .failure(let e): return (l, [], nil, e) }
+        switch res { case .success(let v): m = v; case .failure(let e): return (l, [], [:], nil, e) }
         // H6: the switches are read after the lookup, right before the writes, so one turned off meanwhile writes nothing;
         // each kind only with its own switch; Lead Auto never creates a contact (the lead waits for it)
         let cfg = SettingsWindow.model.config.crm
-        let chosen = CRMPeople.autoChosen(m.proposals, contacts: cfg.autoCreateContacts, companies: cfg.autoCreateCompanies,
+        let chosen = CRMPeople.autoChosen(m.proposals, contacts: cfg.autoCreateContacts && contacts, companies: cfg.autoCreateCompanies,
                                           leads: cfg.autoCreateLeads && cfg.proposeLeads)
         let base = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
         let (n, r) = await commit(chosen, match: (m.company, m.companies, m.contacts), link: l, base: base, callWritten: callWritten, connector: pc)
-        return (n, r.created.map { CRMUndoItem($0.type, $0.id) }, r.failure, cfg.autoCreateLeads ? m.problem : nil)
+        return (n, r.created.map { CRMUndoItem($0.type, $0.id) }, r.labels, r.failure, cfg.autoCreateLeads ? m.problem : nil)
     }
 
     /// The click path only: a ticked lead's new contact is created with it, the PM's tick covers both (a company only
@@ -144,13 +146,14 @@ final class CRMPeopleModel: ObservableObject {
     /// Creates the ticked rows (a lead with its contact) before the Call; a Call logged earlier that is not written in
     /// this Apply gets the new and the found people. Returns the link, what to undo and the error (a relinked call's
     /// has CRMPortal.mismatchCode).
-    func apply(link l: CRMLink, connector c: CRMConnector, base: String, callWritten: Bool) async -> (CRMLink, [CRMUndoItem], CRMError?) {
-        guard let pc = c as? CRMPeopleConnector, checked else { return (l, [], nil) }
+    /// PB-6 T8: also the names of the contacts it created, for their sync log lines.
+    func apply(link l: CRMLink, connector c: CRMConnector, base: String, callWritten: Bool) async -> (CRMLink, [CRMUndoItem], [String: String], CRMError?) {
+        guard let pc = c as? CRMPeopleConnector, checked else { return (l, [], [:], nil) }
         let ticked = CRMPeopleFlow.withCompanions(rows.filter { $0.on }.map(\.p), from: rows.map(\.p))
         let (n, r) = await CRMPeopleFlow.commit(ticked, match: (company, companies, found), link: l, base: base, callWritten: callWritten, connector: pc)
         let done = ticked.map(\.id)
         rows.removeAll { done.contains($0.id) && r.failure == nil }
-        return (n, r.created.map { CRMUndoItem($0.type, $0.id) }, r.failure)
+        return (n, r.created.map { CRMUndoItem($0.type, $0.id) }, r.labels, r.failure)
     }
 }
 

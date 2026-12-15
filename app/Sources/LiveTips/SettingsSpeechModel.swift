@@ -1,0 +1,72 @@
+import IOKit.ps
+import LiveTipsCore
+import SwiftUI
+
+/// PB-263 (rules/asr.yaml): Settings > Components > Speech model. Which model calls use on this Mac, how fast it was
+/// measured, and the person's own choice (Automatic or a model). The recorder measures and picks; this pane reads and
+/// writes <app folder>/asr_model.json. A model that is not on this Mac is downloaded only by the Download button.
+struct SpeechModelSection: View {
+    @ObservedObject var setup: SetupModel
+    var duringCall: Bool
+    @State private var state = SpeechModel.State()
+
+    var path: String { (setup.appRoot as NSString).appendingPathComponent(SpeechModel.fileName) }
+
+    static var onBattery: Bool {
+        guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let type = IOPSGetProvidingPowerSourceType(blob)?.takeUnretainedValue() else { return false }
+        return (type as String) == kIOPSBatteryPowerValue
+    }
+
+    static func installed(_ repo: String) -> Bool {
+        SpeechModel.installed(repo, home: NSHomeDirectory()) { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }
+    }
+
+    var body: some View {
+        let batt = Self.onBattery
+        let use = SpeechModel.inUse(state, onBattery: batt, installed: Self.installed)
+        Section {
+            Picker(L("cmp.speech.choice"), selection: Binding(get: { state.choice }, set: { save($0) })) {
+                Text(L("cmp.speech.auto")).tag("auto")
+                ForEach(SpeechModel.models, id: \.repo) { m in Text(m.label).tag(m.repo) }
+            }
+            .disabled(duringCall)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("cmp.speech.inUse", ["name": SpeechModel.label(use.repo)]))
+                if let x = SpeechModel.speed(state, repo: use.repo, onBattery: batt) {
+                    Text(L(batt ? "cmp.speech.measured.battery" : "cmp.speech.measured.power", ["speed": String(format: "%.1f", x)]))
+                        .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                } else {
+                    Text(L("cmp.speech.notMeasured")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if let want = use.missing {
+                HStack {
+                    Text(L("cmp.speech.missing", ["name": SpeechModel.label(want), "default": SpeechModel.label(SpeechModel.defaultRepo)]))
+                        .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    let size = SpeechModel.models.first { $0.repo == want }?.sizeBytes ?? 0
+                    Button(duringCall ? L("comp.afterCall") : L("cmp.speech.download", ["size": ComponentCatalog.format(size)])) {
+                        Task { await setup.installOne("whisper"); reload() }
+                    }
+                    .buttonStyle(.pnSecondary).disabled(duringCall || setup.busy)
+                }
+            }
+        } header: { Text(L("cmp.speech.title")).settingsAnchor("comp.speech") } footer: {
+            Text(L("cmp.speech.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+        }
+        .onAppear { reload() }
+    }
+
+    func reload() {
+        state = SpeechModel.parse(FileManager.default.contents(atPath: path))
+    }
+
+    func save(_ choice: String) {
+        let data = SpeechModel.writing(choice: choice, into: FileManager.default.contents(atPath: path))
+        try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+        AppLog.app("speech model choice: \(choice == "auto" ? "automatic" : SpeechModel.label(choice))")
+        reload()
+    }
+}

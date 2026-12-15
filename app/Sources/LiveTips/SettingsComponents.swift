@@ -59,6 +59,8 @@ struct SettingsComponentsPane: View {
                 if oc.duringCall { Text(L("cmp.duringCall")).font(PN.Font.caption).foregroundStyle(PN.C.onMe) }
             }
 
+            SpeechModelSection(setup: setup, duringCall: oc.duringCall)     // PB-263
+
             Section {
                 ForEach(RequiredGroup.all) { g in
                     HStack(spacing: 10) {
@@ -79,9 +81,10 @@ struct SettingsComponentsPane: View {
                 }
                 // 0.24.1 (F1, decision 10): Claude Code is no row here; it comes with a Claude account (Settings > AI).
                 SetupLoader(model: setup)
-                HStack {
+                HStack(alignment: .top) {     // PB-243: the confirmation under Copy diagnostics does not move the others
                     Button(L("about.components.check")) { Task { await setup.checkAll(); await oc.measureAll() } }.buttonStyle(.pnTertiary).disabled(setup.busy)
                     Button(L("cmp.repair")) { SetupWindow.show() }.buttonStyle(.pnTertiary)
+                    CopyDiagnosticsButton()     // PB-243: always here; a failed part also shows its own, next to Retry
                 }
             } header: { Text(L("cmp.required")).settingsAnchor("comp.required") } footer: {
                 Text(L("cmp.required.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)

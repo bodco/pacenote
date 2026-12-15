@@ -222,7 +222,7 @@ struct StatsScreen: View {
 
     /// The period as one row of boxed buttons; the chosen one on the action fill.
     private var periodButtons: some View {
-        let shape = RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0)
+        let shape = PNRoundRect(radius: t.corner(6, .segment))
         return HStack(spacing: 0) {
             ForEach(Array(WeekStats.periods.enumerated()), id: \.element.0) { i, p in
                 let on = period == p.0

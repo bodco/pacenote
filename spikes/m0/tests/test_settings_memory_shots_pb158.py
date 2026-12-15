@@ -34,4 +34,5 @@ def test_memory_scenes_are_registered_and_prefixed():
 def test_ukrainian_dark_kept_for_memory_scenes():
     shots = (SRC / "SheetShots.swift").read_text(encoding="utf-8")
     assert '("en", ["light", "dark"]), ("uk", ["light", "dark"])' in shots
-    assert 'if lang == "uk" && t == "dark" && !sc.name.hasPrefix("settings-memory") { continue }' in shots
+    assert 'static let ukDark = ["settings-memory", "delete-call"]' in shots
+    assert 'if lang == "uk" && t == "dark" && !Self.ukDark.contains(where: { sc.name.hasPrefix($0) }) { continue }' in shots

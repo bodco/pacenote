@@ -5,8 +5,12 @@
 Pacenote prepares a Meeting Sheet before the call, gives quiet, precise tips during it, and writes
 the notes after. You keep the wheel. It listens to your call on your Mac and speaks up only when a fact or a phrase is needed:
 a question to you, your turn, a new request, a date you are about to promise. Audio is transcribed
-on the Mac and never leaves it; only text goes to your chosen AI provider. After the call the summary, decisions and
-action items are written to your project folder next to the transcript, and to Notion when you connect it.
+on the Mac and never sent to an AI; only text goes to your chosen AI provider. A recording you turn on is kept with
+the call on the Pacenote server, encrypted (for a project you keep on this Mac only, it stays on the Mac). After the
+call the summary, decisions and action items are written to your project folder next to the transcript, or, for a
+project kept on the Pacenote server, stored there with the call, and to Notion when you connect it. You choose per
+project where it is kept: on this Mac only, on the Pacenote server, or on the server with a read-only copy in the
+project folder.
 
 Beta, built by one project manager for his own calls. The new name changes what you see; the repository,
 the `live-tips` skill, the `LiveTips.app` file, folders and settings keep their names, so calls, folders and
@@ -27,7 +31,8 @@ Both share the same rules (`rules/`) and the same recorder, so tips behave the s
 
 - **First open.** This beta is signed by its developer but not notarized by Apple yet. macOS blocks the first launch:
   double-click Pacenote, close the warning, then System Settings > Privacy & Security > **Open Anyway**. A new version
-  you download may ask again. The DMG has the same steps in "Read me first".
+  you download may ask again. The DMG window shows what to do (drag Pacenote to Applications), and "Read me first"
+  has the same steps.
 - **Claude.** Recording, the transcript and the voices work on the Mac without Claude. Preparing calls (the Meeting
   Sheet) can use a **ChatGPT account through Codex CLI** (see below), or **Claude Code**, which the app installs for you (onboarding, or Settings >
   Components), and one way to pay: a Claude Pro, Max, Team or Enterprise plan, or an API key in Settings > AI. The
@@ -41,7 +46,7 @@ Both share the same rules (`rules/`) and the same recorder, so tips behave the s
 - **During the call:** a small window with tips from your own facts, your update when it is your turn, a ready sentence on HELP NOW, a live transcript, a picture of the call (topic, what is on you).
 - **Home and your calendars:** the calls ahead from several Google and Microsoft calendars (through macOS, nothing to install), overlaps marked so you pick the one you join; regular meetings start from their last setup; recent calls with Notion, transcript and folder.
 - **Back-to-back calls (Up next):** plan and prepare the next calls while one is live, then switch with one question: the current call ends properly and the next starts with its preparation.
-- **Call recording (optional):** the sound, or the sound and the screen (a whole screen or the call's window), saved on your Mac for watching a call again, for example to read the other side's reactions; start, pause and stop it in the call window, or record every call. Upload to your own Google Drive by a click or after every call, to share it.
+- **Call recording (optional):** the sound, or the sound and the screen (a whole screen or the call's window), for watching a call again, for example to read the other side's reactions; start, pause and stop it in the call window, or record every call. It is written on your Mac while the call runs, then kept with the call on the Pacenote server, encrypted, 90 days by default (your organization can set another period), and opened from there; for a project you keep on this Mac only, it stays on the Mac. Upload to your own Google Drive stays optional (off by default), by a click or after every call, to share it.
 - **Any language in, one language out:** set the call to one language and every speaker is written in it (Ukrainian on an English call comes out in English).
 - **After the call:** full call notes in the project folder after every call, with or without Notion; with Notion connected (**Connect with Notion** in Settings > Integrations: you pick the pages in Notion's own consent, Pacenote makes its own Meetings database, and no key to paste), also a Notion page in the call's language (summary, decisions, our commitments, new requests, open questions, risks, action items) with the whole transcript as a sub-page. A follow-up email is only a draft: nothing is sent to clients by itself.
 
@@ -108,4 +113,4 @@ Pacenote works on its own. With [PM Control Tower](https://github.com/bodco/pm-c
 
 History: Pacenote grew inside PM Control Tower; releases up to 0.5.8 are [there](https://github.com/bodco/pm-control-tower/releases). This repository keeps that history.
 
-MIT License. [Privacy policy](PRIVACY.md) and [terms of use](TERMS.md): your audio stays on your Mac (a call recording, if you turn it on, too, unless you upload it to your own Google Drive); nothing is sent to the author unless you turn on Help improve Pacenote (event names and numbers only).
+MIT License. [Privacy policy](PRIVACY.md) and [terms of use](TERMS.md): your audio is never sent to an AI (a call recording, if you turn it on, goes to the Pacenote server encrypted for a project kept there, and to your own Google Drive if you upload it); nothing is sent to the author unless you turn on Help improve Pacenote (event names and numbers only).

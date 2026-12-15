@@ -26,6 +26,7 @@ from pathlib import Path
 from .. import call_layout as CL
 from .. import client_scope as CS
 from .. import commitments as CM
+from .. import rehearsal_memory as RM
 from typing import Iterable, List, Optional
 
 TEXT_EXT = {".md", ".txt", ".csv", ".json", ".yaml", ".yml", ".eml", ".html", ".htm", ".tsv", ".log", ".rst", ".org"}
@@ -262,10 +263,12 @@ def walk_files(root: Path, max_files: int = 4000, exclude_prefix: str = "") -> I
     n = 0
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS
-                             and not d.startswith("_to_delete"))
+                             and not d.startswith("_to_delete") and not RM.is_rehearsal(d))
         for fn in sorted(filenames):
             if fn.startswith(".") or fn.endswith(SKIP_SUFFIX) or fn.endswith(GEN_SUFFIX) or GEN_RX.search(fn):
                 continue
+            if fn == RM.LESSONS or RM.is_rehearsal(os.path.join(dirpath, fn)):
+                continue                       # PB-247: a rehearsal and the coach's lessons are never a fact
             if exclude_prefix and fn.startswith(exclude_prefix):
                 continue
             p = Path(dirpath) / fn
@@ -335,14 +338,51 @@ def deep_files(root: str) -> List[Path]:
     hidden, prep-runs, generated call files, binaries, logs, older -vN versions), not only the recent ones; newest first."""
     try:
         from .sources import folder_files
-        return [Path(c["path"]) for c in folder_files(root)[0]]
+        files = [Path(c["path"]) for c in folder_files(root)[0]]
     except Exception:  # noqa: BLE001
-        return list(walk_files(Path(root)))
+        files = list(walk_files(Path(root)))
+    return [p for p in files if not rehearsal_file(p, root)]
+
+
+def rehearsal_file(pp: Path, root=None) -> bool:
+    """PB-247: a file of a rehearsal (its call folder at any depth under `root`) or the coach's lessons file."""
+    if pp.name == RM.LESSONS:
+        return True
+    try:
+        parts = pp.relative_to(root).parts if root else pp.parts[-3:]
+    except ValueError:
+        parts = pp.parts[-3:]
+    return any(RM.is_rehearsal(x) for x in parts)
+
+
+def drop_rehearsal_items(raw: str) -> str:
+    """PB-247: commitments.jsonl without every event of an item a rehearsal added (its add, edits, ticks) and without
+    any other event a rehearsal wrote (a tick of a real item); a register written before the fix keeps them until the
+    owner's cleanup. Lines that are not JSON stay."""
+    ids, rows, hit = set(), [], False
+    for ln in raw.splitlines():
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            e = None
+        e = e if isinstance(e, dict) else None
+        own = bool(e and e.get("call") and RM.is_rehearsal(str(e["call"])))
+        rows.append((ln, e, own))
+        hit = hit or own
+        if own and e.get("op") == "add":
+            ids.add(str(e.get("id")))
+    if not hit:
+        return raw
+    return "\n".join(ln for ln, e, own in rows if e is None or not (own or str(e.get("id")) in ids))
 
 
 def _register_scoped(pp: Path, text: str, scope: Optional[dict]) -> str:
-    """PB-70: the commitments register without another client's items (the call's scope)."""
-    return CS.filter_register(scope, text) if scope and pp.name == CM.FILE else text
+    """PB-70: the commitments register without another client's items (the call's scope); PB-247: and without the
+    items a rehearsal added, with or without a scope."""
+    if pp.name != CM.FILE:
+        return text
+    text = drop_rehearsal_items(text)
+    return CS.filter_register(scope, text) if scope else text
 
 
 def scope_docs(scope: Optional[dict], docs: List[dict], sheet=None) -> List[dict]:

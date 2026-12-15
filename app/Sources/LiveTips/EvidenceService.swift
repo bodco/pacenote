@@ -41,6 +41,8 @@ final class EvidenceService: ObservableObject {
         if EvidenceFlag.applyDefault(&c) { SettingsWindow.model.config = c }
         NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
+                // PB-262: a tail can finish during the next call: its call-active.json stays until that call ends
+                if CallEngine.shared.isRunning { return }
                 Self.callEnded()
                 EvidenceService.shared.drain()             // a pass queued during the call starts now (notes may never come)
             }
@@ -50,9 +52,12 @@ final class EvidenceService: ObservableObject {
 
     /// With the flag on, at launch (and when Settings turns the flag on): uids, requests not yet applied, the idle check. Every
     /// project with a store also gets one fresh `exclude` with its current hidden and revoked lists: a pass the app
-    /// left running when it quit may have applied older lists, and nothing else would send them again.
+    /// left running when it quit may have applied older lists, and nothing else would send them again. PB-6 T6: and the
+    /// forget of every deleted call a project does not list yet, also when the flag comes back on in the same session.
     func startWorker() {
-        guard on, timer == nil else { return }
+        guard on else { return }
+        Self.resendForgotten()
+        guard timer == nil else { return }
         ensureUIDs()
         for p in projects() {
             refreshNotionRevoked(p)                       // Notion pages lost while the app was closed
@@ -220,6 +225,53 @@ final class EvidenceService: ObservableObject {
     func hiddenChanged(file: String) {
         guard on, let p = PyTool.project(of: file).project.map(current), target(p) != nil else { return }
         stateRequest(p, .exclude(hidden: true, revoked: false))
+    }
+
+    /// PB-6 T6: a call deleted with its files: after the hide above (same per-project queue, so the order holds), the
+    /// forget with the ledger's full list (`DeletedCallLedger.forgottenKeys`, read off the main thread by the caller),
+    /// then a vacuum. Project memory off: nothing sent. A project with no store yet gets one that holds only the list,
+    /// so a first pass after a Put Back never reads the call's files.
+    func forget(file: String, calls: [String]) {
+        guard on, let p = PyTool.project(of: file).project.map(current) else { return }
+        sendForget(p, calls: calls)
+    }
+
+    /// PB-6 T6: the ledger's forgotten calls go again to every project whose store does not list them all
+    /// (`EvidenceLists.forgetMissing`): at launch, when the flag is turned on, and after a record step that found no
+    /// history row. Covers a delete while project memory was off (nothing was sent then), a forget lost to a quit
+    /// before it ran, and a project with no store yet (it gets one holding only the list, so a first pass after a Put
+    /// Back never reads the call's files). The ledger is read on `DeleteStore.queue`, never on the main thread.
+    nonisolated static func resendForgotten() {
+        DeleteStore.queue.async {
+            let keys = DeleteStore.readLedger(dir: AppPaths.support)?.forgottenKeys ?? []
+            guard !keys.isEmpty else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { EvidenceService.shared.forgetWhereMissing(keys) } }
+        }
+    }
+
+    private func forgetWhereMissing(_ keys: [String]) {
+        guard on else { return }
+        ensureUIDs()
+        for p in projects() where target(p) != nil {
+            refreshStatus(p) { [weak self] in
+                guard let self = self, self.on, let uid = p.evidenceUid,
+                      !EvidenceLists.forgetMissing(ledger: keys, status: self.status[uid] ?? [:]).isEmpty else { return }
+                self.sendForget(p, calls: keys)
+            }
+        }
+    }
+
+    /// The forget with the full list (replacing any unapplied older one; kept at once, so a quit before it runs still
+    /// re-sends it), then a vacuum, through the project's state queue.
+    private func sendForget(_ p: Project, calls: [String]) {
+        guard let uid = p.evidenceUid, let t = target(p),
+              let args = EvidenceCommand.forget(t, calls: calls, requestID: UUID().uuidString.lowercased()) else { return }
+        var reqs = loadRequests(uid)
+        reqs.dropForgets()
+        saveRequests(uid, reqs)
+        record(uid: uid, args)
+        stateRequest(p, .args(args))
+        stateRequest(p, .args(EvidenceCommand.vacuum(t)))
     }
 
     /// A Meeting Sheet reported the access of its sources: a Google or Notion document that turned denied or not found
@@ -510,6 +562,42 @@ final class EvidenceService: ObservableObject {
                     }
                 }
             }
+        }
+    }
+
+    /// PB-122 graph-T13 (SX3 spec 5.5, answer 5): the backfill of the person's OWN calls, newest first, last 90 days, under
+    /// the fixed daily allowance. `sx3` is the switch (the `sx3` flag and a project in M2 or M3, owned by app-T1): off, this
+    /// does nothing, so an M1 project never pays for a background read. `owners` maps a call's exact source uri (the path
+    /// relative to the project root, forward slashes; a file name alone never matches) to the id of the person who
+    /// recorded it; only calls of `uploaderId` are read, and the engine refuses any call without a known owner.
+    /// `older: true` is the request of the person: without `confirm` the engine only answers with the estimate.
+    /// Never during a call; one engine run at a time (the same busy flag as a pass).
+    nonisolated static func backfillArgs(uid: String, root: String, ownersPath: String, older: Bool = false, confirm: Bool = false) -> [String] {
+        var a = ["-m", "livetips_m0.evidence.backfill", "--project-uid", uid, "--root", root, "--owners-json", "@" + ownersPath]
+        if older { a.append("--older") }
+        if older && confirm { a.append("--confirm") }
+        return a
+    }
+
+    func backfillOwn(_ p: Project, sx3: Bool, uploaderId: String, owners: [String: String], older: Bool = false, confirm: Bool = false,
+                     done: @escaping @MainActor ([String: Any]) -> Void = { _ in }) {
+        guard on, sx3, !uploaderId.isEmpty, !busy, !Self.callActiveNow, !SheetShots.active, let uid = p.evidenceUid,
+              FileManager.default.fileExists(atPath: storePath(uid)), let t = target(p),
+              let data = try? JSONSerialization.data(withJSONObject: ["uploader_id": uploaderId, "calls": owners] as [String: Any]) else { done([:]); return }
+        let path = (SheetCLI.stateDir as NSString).appendingPathComponent("evidence-backfill-\(UUID().uuidString.prefix(8)).owners.json")
+        guard (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil else { done([:]); return }
+        var env = AIRoute.env(job: AIChain.evidenceJob, config: config)
+        if let d = try? JSONSerialization.data(withJSONObject: (config.evidencePrefs ?? EvidencePrefs()).limits),
+           let s = String(data: d, encoding: .utf8) { env["LT_EVIDENCE_LIMITS"] = s }
+        busy = true
+        running.insert(uid)
+        run(Self.backfillArgs(uid: uid, root: t.root, ownersPath: path, older: older, confirm: confirm), env: env, uid: uid, nice: true) { [weak self] o in
+            try? FileManager.default.removeItem(atPath: path)
+            self?.running.remove(uid)
+            self?.busy = false
+            self?.refreshStatus(p)
+            self?.drain()
+            done(o)
         }
     }
 

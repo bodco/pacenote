@@ -45,10 +45,13 @@ RULE = (
     "Stand-up blocks (standup_*): every fact is one short line of the PM's own update, in the first person and concrete "
     "(what, which project or task, a number or a date), as the PM would say it on the call, for example "
     "\"Finished the date filter for Orbit\" or \"Sending Mike Carter the test accounts today\". "
-    "standup_since: what the PM did since the previous stand-up, from the earlier stand-up notes and transcripts (what the "
-    "PM said they would do and what got done) and from the recent files and commits of the folders. "
-    "standup_today: first the Tracker items On me that are OVERDUE or due TODAY, then the PM's plan from the previous "
-    "stand-up and the recent work. standup_blockers: what blocks the PM (from the earlier stand-ups, and Tracker items "
+    "standup_since: what the PM did since the previous stand-up, first from yesterday's calls (the notes of the calls "
+    "of the previous working day, any meeting of the project), then the earlier stand-up notes and transcripts (what the "
+    "PM said they would do and what got done) and the recent files and commits of the folders. "
+    "standup_today: first what yesterday's calls left on the PM for today and the PM's plan from the previous "
+    "stand-up, then the Tracker items On me due TODAY; the Tracker items On me that are OVERDUE go on ONE line "
+    "(\"3 overdue in the Tracker: A; B; C\"), never one line per item. standup_blockers: what blocks the PM (from "
+    "yesterday's calls and the earlier stand-ups, and Tracker items "
     "Waiting on others that are overdue), with value.owner = who can unblock. standup_waiting: from the Tracker "
     "Waiting on others, one fact per person and item, value.owner = the person. Never write about the sources "
     "themselves: no \"the context mentions\", \"maybe it needs handling\", \"not specified\", \"the sources do not say\". "
@@ -98,6 +101,45 @@ def _overdue_note(x: dict, lang: str) -> str:
     return ""
 
 
+def overdue_line(items: List[dict], lang: str) -> str:
+    """PB-249 (call review 11.12): the overdue Tracker items of a stand-up as one line, oldest due date named."""
+    oldest = min((x.get("due_date") or "" for x in items if x.get("due_date")), default="")
+    texts = "; ".join(str(x.get("text") or "").strip() for x in items)
+    if lang == "uk":
+        return f"{len(items)} прострочено в Трекері" + (f" (найстаріше з {oldest})" if oldest else "") + f": {texts}"
+    return f"{len(items)} overdue in the Tracker" + (f" (oldest since {oldest})" if oldest else "") + f": {texts}"
+
+
+def overdue_fact(items: List[dict], src_id: str, lang: str, checked: str) -> dict:
+    return {"label": "Tracker", "text": overdue_line(items, lang), "source_ids": [src_id], "locator": {},
+            "checked_at": checked, "status": "found", "origin": "model", "tracker_overdue": True}
+
+
+def _same_item(fact_text: str, item_text: str) -> bool:
+    a = re.sub(r"\W+", " ", (fact_text or "").lower()).strip()
+    b = re.sub(r"\W+", " ", (item_text or "").lower()).strip()
+    return bool(b) and (b[:40] in a or (len(a) >= 12 and a[:40] in b))
+
+
+def collapse_overdue(facts: Dict[str, List[dict]], tr: Optional[dict], lang: str, checked: str,
+                     wanted: Optional[set] = None, src_id: str = "s-tracker") -> int:
+    """PB-249: when On me today lists two or more overdue Tracker items one per line (the model did), they become one
+    line in their place. Facts the person wrote stay. Returns how many lines were merged."""
+    if not tr or (wanted is not None and "standup_today" not in wanted):
+        return 0
+    overdue = [x for x in tr.get("on_me") or [] if x.get("state") == "overdue"]
+    cur = facts.get("standup_today") or []
+    hits = [i for i, f in enumerate(cur) if f.get("origin") != "user" and f.get("status") != "edited"
+            and any(_same_item(f.get("text", ""), x.get("text", "")) for x in overdue)]
+    if len(hits) < 2:
+        return 0
+    items = [x for x in overdue if any(_same_item(cur[i].get("text", ""), x.get("text", "")) for i in hits)]
+    sid = next((s for i in hits for s in cur[i].get("source_ids") or []), src_id)
+    one = overdue_fact(items, sid, lang if lang in NOT_FOUND else "en", checked)
+    facts["standup_today"] = [one if i == hits[0] else f for i, f in enumerate(cur) if i == hits[0] or i not in hits]
+    return len(hits)
+
+
 def fill_from_tracker(facts: Dict[str, List[dict]], tr: Optional[dict], src_id: Optional[str], lang: str, checked: str,
                       wanted: Optional[set] = None) -> int:
     """When the model left On me today or Waiting on others without a real line and the Tracker has items: the Tracker's
@@ -108,10 +150,14 @@ def fill_from_tracker(facts: Dict[str, List[dict]], tr: Optional[dict], src_id: 
     if (wanted is None or "standup_today" in wanted) and not real(facts.get("standup_today") or []) and tr.get("on_me"):
         urgent = [x for x in tr["on_me"] if x.get("state") in ("overdue", "today")]
         pick = (urgent or tr["on_me"])[:5 if urgent else 3]
-        facts["standup_today"] = [{"label": "Tracker", "text": x["text"] + _overdue_note(x, lang), "source_ids": [src_id],
-                                   "locator": {"quote": x["text"][:120]}, "checked_at": checked, "status": "found",
-                                   "origin": "model"} for x in pick]
-        added += len(pick)
+        overdue = [x for x in tr["on_me"] if x.get("state") == "overdue"]
+        if len(overdue) >= 2:                      # PB-249: the overdue items are one line, not a list
+            pick = [x for x in pick if x.get("state") != "overdue"]
+        facts["standup_today"] = ([overdue_fact(overdue, src_id, lang, checked)] if len(overdue) >= 2 else []) + [
+            {"label": "Tracker", "text": x["text"] + _overdue_note(x, lang), "source_ids": [src_id],
+             "locator": {"quote": x["text"][:120]}, "checked_at": checked, "status": "found", "origin": "model"}
+            for x in pick]
+        added += len(facts["standup_today"])
     if (wanted is None or "standup_waiting" in wanted) and not real(facts.get("standup_waiting") or []) and tr.get("waiting"):
         pick = tr["waiting"][:4]
         facts["standup_waiting"] = [{"label": x["owner"], "text": f"{x['owner']}: {x['text']}", "source_ids": [src_id],

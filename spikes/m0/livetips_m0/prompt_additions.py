@@ -8,13 +8,13 @@ which prompt, default or the additions of a date. Mirrors LiveTipsCore/PromptAdd
   python -m livetips_m0.prompt_additions --defaults     # {"ok": true, "defaults": {"<id>": "<full default text>"}}
 """
 import argparse
-import fcntl
 import json
 import os
 from pathlib import Path
 from typing import Dict, Optional
 
 from . import call_layout
+from . import filelock
 
 IDS = ("brief", "sheet", "tips", "help_now", "notes", "summary", "recap", "followup")
 GROUPS = (("before", ("brief", "sheet")), ("during", ("tips", "help_now")),
@@ -104,7 +104,7 @@ def write_stamps(transcript, ids, store: Optional[dict] = None) -> dict:
         p = stamp_path(transcript)
         p.parent.mkdir(parents=True, exist_ok=True)
         with open(p.with_name(p.name + ".lock"), "a") as lk:
-            fcntl.flock(lk, fcntl.LOCK_EX)
+            filelock.lock(lk)
             cur = read_stamps(transcript)
             for i in ids:
                 cur[i] = stamp(i, store)

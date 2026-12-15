@@ -36,7 +36,7 @@ sidecar:
   file: <stem>.outlang.json            # next to the transcript, in the call folder's .work/ (CallLayout rules)
   fields:
     output_language: ISO 639-1 code, absent = not chosen
-    set_by: user
+    set_by: user, or internal when the notes of an internal call chose it (PB-256, rules/notes.yaml > internal)
     artifacts: {notes: xx, meeting_notes: xx, followup: xx, notion: xx, sheet: xx}   # the language each was written in
   stale: an artifact is out of date when its language differs from the output language; an unknown artifact is not stale
   tolerance: absent, empty, half-written or unreadable file = nothing chosen, nothing written; never an error
