@@ -340,7 +340,7 @@ final class NotionMirrorService: @unchecked Sendable {
     /// Pauses a running mirror while busy and starts a waiting run when free.
     private func startWatch() {
         guard watch == nil else { return }
-        watch = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.watchTick() }
+        watch = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in let s = ActionTrail.span(UITimerPolicy.tickName("notion_mirror_watch")); self?.watchTick(); s.end() }
         watchTick()
     }
 

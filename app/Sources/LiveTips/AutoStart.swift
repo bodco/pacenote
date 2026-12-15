@@ -26,7 +26,7 @@ final class AutoStart: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         UNUserNotificationCenter.current().delegate = self
         asked = Set(UserDefaults.standard.stringArray(forKey: "autostartAsked") ?? [])
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in MainActor.assumeIsolated { AutoStart.shared.check() } }
+        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in let s = ActionTrail.span(UITimerPolicy.tickName("auto_start")); MainActor.assumeIsolated { AutoStart.shared.check() }; s.end() }
     }
 
     /// Calls that begin now: started up to 5 minutes ago or starting in the next 5 minutes.

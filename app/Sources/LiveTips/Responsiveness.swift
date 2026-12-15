@@ -17,6 +17,7 @@ final class CallStartState: ObservableObject {
     func begin(_ id: UUID) -> Bool {
         guard gate.begin(Self.key) else { return false }
         starting = id
+        (NSApp.delegate as? AppDelegate)?.armMenuTimer()      // PB-274: the 2 s poll at once for a start on battery
         return true
     }
 

@@ -364,6 +364,16 @@ public enum Analytics {
         return q
     }
 
+    /// PB-274: whether the call ran on battery (most of its status polls) and the bucket of its average power (app and
+    /// recorder, CallEnergy); no energy_mw when the Mac has no counter or the call was too short.
+    public static func callEndedPower(_ p: [String: Any], _ r: CallEnergy.Result?) -> [String: Any] {
+        guard let r else { return p }
+        var q = p
+        q["on_battery"] = r.onBattery
+        if let mw = r.milliwatts { q["energy_mw"] = CallEnergy.bucket(milliwatts: mw) }
+        return q
+    }
+
     /// The uid by which a line of the tips file counts as a shown card for tip_shown and first_tip, or nil: a finished
     /// row with a uid. PB-119 review r8: HELP NOW rows (answer card and its update, uid "sos...") are left out, as on
     /// main, where HELP NOW rows had no uid.

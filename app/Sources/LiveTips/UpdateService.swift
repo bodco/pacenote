@@ -314,7 +314,7 @@ struct UpdatesSection: View {
                 }
             }
         } header: { Text(L("upd.title")) }
-        .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in live = UpdateService.callIsLive }
+        .periodicTick("update_live", every: 3) { live = UpdateService.callIsLive }
     }
 
     var isReady: Bool { if case .ready = up.phase { return true }; return false }
@@ -344,7 +344,7 @@ struct UpdateHomeLine: View {
                        later: (L("upd.later"), { up.later() }),
                        go: up.installing ? L(isReady ? "upd.installing" : "upd.downloading") : live ? L("upd.installAfter") : L("upd.home.install"),
                        goDisabled: up.installAfterCall || up.installing, busy: up.installing) { up.install() }
-                .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in live = UpdateService.callIsLive }
+                .periodicTick("update_live", every: 3) { live = UpdateService.callIsLive }
         }
     }
     var isReady: Bool { if case .ready = up.phase { return true }; return false }
@@ -401,7 +401,7 @@ struct UpdatePromptView: View {
         .padding(24)
         .frame(width: 480)
         .background(PN.C.bg)
-        .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in live = UpdateService.callIsLive }
+        .periodicTick("update_live", every: 3) { live = UpdateService.callIsLive }
     }
 }
 

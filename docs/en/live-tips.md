@@ -4557,6 +4557,18 @@ Since PB-99 app.log also notes a moment the app could not answer a click for mor
 Since PB-145 stage 2 the notes after a call add one line saying which AI wrote them, as
 `AI route: after_notes: answered by api (API key); tried before: code (switched)` (route names only).
 
+**Battery mode (PB-274).** Home, Settings, the Meeting Sheet, Get ready and the upcoming call page stop their
+periodic refresh while their window is hidden, minimized, covered or on another Space, and catch up once when you see
+them again; on battery they refresh 5 times less often. The menu bar's 2 second check runs every 10 seconds on battery
+while its panel is closed and no call is live, starting or ending (a call started from elsewhere may take up to 10
+seconds to show in the menu bar). On battery a call asks the local model for a translation once: when the model is not
+installed it is not asked again during that call ("translate: local: model not found, not asked again this call
+(battery)" in the recorder log), the configured AI route still translates. A stall line names the periodic refresh
+that ran ("last action tick.meeting_sheet 480 ms"), and each of them is an os_signpost interval (subsystem
+`pacenote`, category `ticks`) in Instruments. `call_ended` adds `on_battery` (most of the call on battery) and
+`energy_mw`, the average power of the app and the recorder during the call as a range (0-100 to 3000+ mW), from the
+energy counter macOS keeps per process.
+
 **Start call answers at once.** Start call (on Home, in its "Start tips for this call" banner, on a call's page and in
 Get ready) shows Starting… (with a small spinner on most of these buttons) the moment it is clicked and takes no second
 click until the call has started or said why it cannot; the checks before a call (the audio helper, Local AI) no longer

@@ -241,12 +241,12 @@ struct HomeView: View {
             }
             return true
         }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in     // PB-274: not a UI timer (Up next adopts prepared events), runs hidden too
             upnext.adoptPreparedEvents()
             PlatformHealthModel.shared.poll(); IntegrationHealthModel.shared.refresh()     // PB-13: staff badge (15 min), fading rows
         }
         .task(id: callFilter) { if callFilter.showsTeam { await homeTeam.load(force: true) } }      // PB-115
-        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in tick() }
+        .periodicTick("home", every: 2) { tick() }
     }
 
     func tick() {
