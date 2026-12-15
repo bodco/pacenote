@@ -1322,6 +1322,20 @@ What it does:
   its own folder `~/Library/Application Support/LiveTips-<last part of the id>` (for example
   `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
   are kept as is; nothing is moved or deleted on disk.
+- **Prod and Dev are two separate apps (PB-278).** The Dev build (the owner's and a few testers') has its own bundle id
+  `io.github.bodco.pacenote.dev`, its own folder `LiveTips-dev`, its own Keychain items and its own update feed, and Home
+  shows a small **Dev** label next to the Pacenote mark; Prod (bundle id unchanged) shows no label. First install of Dev:
+  one manual install of the Dev disk image (drag it to Applications), then give the microphone and screen recording
+  permissions again (macOS keeps them per app), and sign in once; API keys and other passwords are kept per app, so enter them
+  again too. After that Dev updates itself through Sparkle. On the first launch, if the old Volya app of this Mac
+  left settings in the `LiveTips` folder and that install talked to the Dev server (Dev checks the signing key of the plan
+  data the old install saved, and the server of the old app if it is still installed; if neither tells, nothing is copied,
+  so launch Dev once before you delete the old app), Dev **copies** (never moves) the
+  settings, projects and call data into `LiveTips-dev` and says so once; the speech engine and models are downloaded again in
+  Settings > Components. A `LiveTips` folder of a Prod install is never copied. After the copy works, remove the old Volya
+  app; the old folder stays where it is until you delete it yourself. With a work folder set, Dev keeps its data (state,
+  calls, logs) in `<work folder>/Tools/LiveTips-dev` and Prod keeps it in `<work folder>/Tools/LiveTips` as before, so the
+  two apps never write into the same data; the carry-over copies that data too.
 - Expect rough edges, and report them with log lines, never with transcripts.
 
 ### 14.1 App or skill

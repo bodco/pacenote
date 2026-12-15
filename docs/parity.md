@@ -176,6 +176,8 @@ These are small, but slice 1 hits the first three.
 | E6 | Features registry, What's new | `LiveTips/Features.swift`, `WhatsNewWindow.swift`, `rules/whatsnew.yaml` | Swift UI + Swift logic | web UI | 6 |
 | E7 | Team tab for a lead (calls of the people they see) | `LiveTips/TeamTab.swift`, `LiveTipsCore/TeamCalls.swift` | Swift UI + Swift logic | web UI | 5 |
 
+| E8 | Variant label on Home ("Dev" from the variant file `badge`) and the one-time copy of the old Volya settings into the Dev folder (PB-278) | `LiveTips/VariantBadge.swift`, `CarryOverRunner.swift`, `LiveTipsCore/CarryOver.swift`, `app/variants/*.json` | Swift UI + Swift logic | web UI label from the same variant field; the copy rule moves to the core | 6 |
+
 ### F. Integrations
 
 | # | Feature | File in code | Layer | Windows equivalent | Slice |

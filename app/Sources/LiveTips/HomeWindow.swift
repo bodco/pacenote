@@ -260,6 +260,7 @@ struct HomeView: View {
     var header: some View {
         HStack(alignment: .center, spacing: 12) {
             PacenoteSymbol(height: 26).accessibilityLabel(L("app.name"))
+            if !VariantBadgeText.text.isEmpty { VariantBadge(text: VariantBadgeText.text) }     // PB-278: "Dev" next to the mark; Prod draws nothing
             HStack(spacing: 22) {
                 navTab(L("home.nav.home"), selected: true) { nav.path = [] }
                 if trackerOn { navTab(L("home.nav.tracker"), selected: false) { nav.open(.tracker) } }

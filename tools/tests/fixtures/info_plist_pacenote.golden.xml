@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>io.github.example.livetips</string>
+<key>CFBundleName</key><string>Pacenote</string>
+<key>CFBundleDisplayName</key><string>Pacenote</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>uk</string></array>
+<key>LSHasLocalizedDisplayName</key><true/>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundleExecutable</key><string>LiveTips</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.2.3</string>
+<key>CFBundleVersion</key><string>45</string>
+<key>LSMinimumSystemVersion</key><string>14.4</string>
+<key>PNDefaultStyle</key><string>broadsheet</string>
+<key>PNVariant</key><dict><key>id</key><string>pacenote</string><key>api</key><string>https://pacenote-api.bodco.pm</string><key>console</key><string>https://pacenote-admin.bodco.pm</string><key>site</key><string>https://pacenote.bodco.pm</string><key>website</key><string>https://pacenote.bodco.pm/</string><key>privacy</key><string>https://pacenote.bodco.pm/privacy/</string><key>terms</key><string>https://pacenote.bodco.pm/terms/</string><key>telemetry</key><string>https://pacenote-telemetry.neymet-bogdan.workers.dev/v1/batch</string><key>source</key><string>https://github.com/bodco/live-tips</string><key>support</key><string>desk@bodco.pm</string><key>entitlementKeys</key><dict><key>pn-ent-1</key><string>1VxOKsFcBMYehhiPLSEPQLCUbBqO83CNDaCaBTO8LoA</string></dict></dict>
+<key>SUFeedURL</key><string>https://pacenote.bodco.pm/appcast.xml</string>
+<key>SUPublicEDKey</key><string>AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=</string>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUScheduledCheckInterval</key><integer>43200</integer>
+<key>SUAllowsAutomaticUpdates</key><true/>
+<key>SUAutomaticallyUpdate</key><true/>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Pacenote reads your calendars to suggest and prepare the right call. It never changes them.</string>
+<key>NSCalendarsUsageDescription</key><string>Pacenote reads your calendars to suggest and prepare the right call. It never changes them.</string>
+<key>NSMicrophoneUsageDescription</key><string>Pacenote transcribes your voice on this Mac. Audio never leaves it.</string>
+<key>NSAppleEventsUsageDescription</key><string>Pacenote reads the current slide number from Keynote or PowerPoint during a presentation. It never changes your slides.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Pacenote transcribes the other side of the call on this Mac.</string>
+<key>CFBundleDocumentTypes</key><array><dict>
+<key>CFBundleTypeName</key><string>Audio or video recording</string>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>LSHandlerRank</key><string>Alternate</string>
+<key>LSItemContentTypes</key><array><string>public.audio</string><string>public.movie</string><string>org.webmproject.webm</string><string>org.matroska.mkv</string></array>
+</dict></array>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>io.github.example.livetips.call-link</string>
+<key>CFBundleURLSchemes</key><array><string>pacenote</string></array>
+</dict></array>
+</dict></plist>
