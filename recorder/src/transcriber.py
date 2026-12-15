@@ -2030,6 +2030,11 @@ class Cards:
         self.sheet_key = None
         self.file_cards: list[dict] = []
         self.last_ask = 0.0
+        self.t0: float | None = None        # PB-252: the time of the call's first line (the best outcome card waits)
+
+    def too_early(self, line: "Line") -> bool:
+        """PB-252 (08.12: the best outcome card fired 4 minutes in and was gone at T-5): not in the first 10 minutes."""
+        return self.t0 is not None and line.t - self.t0 < BEST_HOLD_S
 
     def _load(self) -> None:
         try:
@@ -2096,6 +2101,8 @@ class Cards:
                 return
             low = line.text.lower()
             plain = " " + norm(line.text) + " "
+            if self.t0 is None:
+                self.t0 = line.t
             for c in self.cards:
                 if c.get("off"):
                     continue
@@ -2105,11 +2112,19 @@ class Cards:
                 if on == "them" and self.our_side(line):
                     continue                   # 0.9.7: a colleague on the call audio is not "them"
                 cid = self.cid(c)
+                if c.get("once") and cid in self.last:
+                    continue                   # PB-252: a red line or a limit is one card per point a call
                 if now() - self.last.get(cid, 0) < float(c.get("cooldown_s", 300)):
                     continue
+                if c.get("best") and self.too_early(line):
+                    continue                   # PB-252: the best outcome card waits for the end of the call
                 hit = any(self._hit(t, low, plain) for t in c.get("triggers", []))
                 if not hit and c.get("kw"):     # 0.10.0 (Meeting Sheet, phase 7): content words of a sheet card
                     hit = kw_hits(c["kw"], line.text) >= int(c.get("kw_min", 2))
+                if not hit and c.get("kw_any"):     # PB-252: a keyword of the Sheet, in its own language
+                    hit = any((" " + norm(k) + " ") in plain or kw_hits([k], line.text) >= 1 for k in c["kw_any"])
+                if not hit and c.get("pm_rule"):    # PB-252: the value or the act the PM must not promise
+                    hit = pm_rule_hit(c["pm_rule"], line.text)
                 if not hit or not self.sheet_ok(c, cid, line):
                     continue
                 self.last[cid] = now()
@@ -2163,6 +2178,11 @@ class Cards:
 
     def _emit(self, c: dict, cid: str, line: "Line", sem: float | None = None) -> None:
         tip = {k: c[k] for k in ("level", "gist", "phrase", "items", "note") if c.get(k)}
+        if isinstance(c.get("phrases"), dict) and not tip.get("phrase"):
+            # PB-252: a limit's ready phrase in the language the PM spoke the line in
+            lg = "uk" if str(line.lang or "").lower().startswith("uk") else "en"
+            if c["phrases"].get(lg) or c["phrases"].get("en"):
+                tip["phrase"] = c["phrases"].get(lg) or c["phrases"]["en"]
         tip.update(t=hhmmss(line.t), src=hhmmss(line.t), at=hhmmss(now()), kind="card", card=cid)
         fired = {"id": cid, "t": hhmmss(line.t), "ch": line.channel, "line": line.text[:160]}
         if sem is not None:
@@ -2196,6 +2216,8 @@ class Cards:
                 return "our side"
             if c.get("on") == "me" and line.channel != "me":
                 return "not the PM"             # 0.10.0: a red line is about the PM's own promise
+            if c.get("best") and (self.t0 is None or self.too_early(line)):
+                return "too early"              # PB-252: never spent by meaning in the first 10 minutes
             if cid not in self.last and not self.sheet_ok(c, cid, line):
                 return "sheet"
             # 2026-11-02 (a client monthly review): the same card came back 5 and 15 min later. 0.9.2 (audit 04.11: the
@@ -2977,6 +2999,160 @@ WRAP_CUE = ["anything else", "wrap up", "wrap this up", "to sum up", "let's sum 
             "що далі", "підсумуємо", "наступні кроки", "до наступного", "на цьому все", "перед тим як закінчити",
             "ще щось", "останнє питання", "час закінчувати"]
 
+# PB-252 (owner 15.12, the client sync of 08.12): the PM's own words against the general limits and the Sheet's red
+# lines, one card per point, once a call. The red line's words were Ukrainian and the call English, so it never matched;
+# its kinds (numbers, hours, dates) are points of their own now, matched by the value the PM names in any language.
+# Text matching only, no model call; the card shows the Sheet's words or a fixed text, never the PM's.
+BEST_HOLD_S = 600.0               # the best outcome card is not spent in the first 10 minutes of the call
+PM_NEG = re.compile(r"\b(?:can't|cannot|can not|won't|will not|don't|do not|not|never|no way)\b|"
+                    r"(?:^|\s)не\s+(?:можу|можемо|буду|будемо|обіця\w*|назив\w*|дам|дамо)", re.I | re.U)
+PM_ASKED = re.compile(r"\?\s*$")
+_NUMW = r"(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|a couple of|a few|" \
+        r"один|одна|дві|два|три|чотири|п['’ʼ]?ять|десять|кілька|пару)"
+PM_DATE = re.compile(
+    r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|tonight|"
+    r"january|february|march|april|june|july|august|september|october|november|december|"
+    r"next (?:week|month)|this (?:week|month)|end of (?:the )?(?:day|week|month|year|sprint)|"
+    r"(?:within|in) " + _NUMW + r" (?:days?|weeks?|months?)|by the \d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th) of|"
+    r"понеділ\w*|вівтор\w*|серед[ауиі]|четвер\w*|п['’ʼ]?ятниц\w*|субот\w*|неділ\w*|завтра|"
+    r"наступного (?:тижня|місяця)|цього (?:тижня|місяця)|до кінця (?:дня|тижня|місяця|року|спринту)|"
+    r"(?:за|через) " + _NUMW + r" (?:дн\w*|тиж\w*|місяц\w*)|(?:січ|берез|квіт|трав|черв|лип|серп|верес|жовт|груд)\w*|лют\w*|листопад\w*)\b|"
+    r"(?<![\d.])\d{1,2}[./]\d{1,2}(?![\d./])", re.I | re.U)
+# an amount needs its currency ("ten thousand users" is no price)
+_CUR = r"(?:usd|dollars?|bucks|euros?|eur|pounds?|грн|гривень|гривні|гривня|долар\w*|євро)"
+PM_MONEY = re.compile(r"[$€£]\s?\d|\b\d[\d,.]*\s?(?:k\s+)?" + _CUR + r"(?!\w)|\b(?:" + _NUMW + r"|\d+)\s+(?:thousand|hundred|"
+                      r"тисяч\w*|сот\w*)\s+" + _CUR + r"(?!\w)", re.I | re.U)
+# a date of our own follow-up or of the next meeting is no delivery date ("I'll send the recap tomorrow")
+PM_DATE_SOFT = re.compile(r"\b(?:send|share|email|mail|forward|drop)\b[^.?!]*\b(?:recap|notes|summary|e-?mail|deck|slides|"
+                          r"agenda|invite|invitation|link|minutes|follow-?up)\b|\b(?:call|calls|meet|meeting|sync|talk|speak|"
+                          r"catch up|chat|reconnect)\b|(?:надішлю|надішлемо|скину|скинемо)[^.?!]*(?:підсум|нотатк|лист|"
+                          r"посилан|запрошен|агенд)|(?:зідзвон|зустрін|зустріч|поговор|созвон|синк)\w*", re.I | re.U)
+PM_HOURS = re.compile(r"\b" + _NUMW + r"\s*(?:-\s*\d+\s*)?(?:hours?|hrs?|годин\w*)\b", re.I | re.U)
+# more than about 2 hours of work: 3+ hours, two or more days, a week, a full day (never "once a day", "one day")
+PM_LONG = re.compile(r"\b(?:\d*[2-9]|1\d|two|three|four|five|six|seven|eight|nine|ten|a couple of|a few|several)\s+"
+                     r"(?:days?|weeks?|sprints?)\b|(?<!once )(?<!twice )(?<!per )(?<!times )\ba (?:full |whole )?week\b|"
+                     r"\b(?:a|one) (?:full|whole) day\b|\b(?:[3-9]|[1-9]\d+)\s*(?:hours?|hrs?)\b|"
+                     r"(?:^|\s)(?:два дні|три дні|кілька днів|пару днів|цілий день|тиждень|тижні|[2-9]\s*дн\w*)(?!\w)|"
+                     r"\b(?:[3-9]|[1-9]\d+)\s*годин\w*", re.I | re.U)
+PM_PAID = re.compile(r"\b(?:price|pricing|cost|costs|paid|pay|invoice|bill|billed|charge|charged|rate|quote|estimate\w*|"
+                     r"change request|\bcr\b|budget)\b|ціна|ціну|вартіст\w*|оплат\w*|рахун\w*|інвойс\w*|оцін\w*|бюджет\w*",
+                     re.I | re.U)
+PM_ADD = re.compile(r"\b(?:we|i)(?:'ll| will| can| could| would)?\s+(?:also\s+|just\s+)?(?:add|include|throw in|squeeze in|"
+                    r"build|cover)\b[^.?!]*\b(?:too|as well|also|for you|extra)\b|"
+                    r"\b(?:sure|yes|of course|no problem)[, ]+(?:we|i)(?:'ll| will| can)\s+(?:also\s+)?(?:add|include|do that too)\b|"
+                    r"\blet'?s (?:also )?(?:add|include) (?:it|that|this)\b|(?:^|\s)(?:додамо|додам|включимо|теж зробимо|"
+                    r"зробимо і це|зробимо й це|зробимо також)(?!\w)", re.I | re.U)
+PM_HEDGE = re.compile(r"\bestimat\w*|\bseparate\w*|\bchange request\b|\bcr\b|\bquote\b|\bextra cost\b|\bpaid\b|"
+                      r"оцін\w*|окремо|окрем\w*|запит на зміну", re.I | re.U)
+PM_PROD = re.compile(r"\b(?:prod|production|live (?:db|database|server|system|environment|data))\b|"
+                     r"(?:^|\s)(?:прод|продакшн\w*|продакшен\w*|бойов\w*)(?!\w)", re.I | re.U)
+PM_ACT = re.compile(r"\b(?:change|delete|remove|drop|run|deploy|migrate|restart|update|patch|fix|truncate|wipe|reset|"
+                    r"clean|edit|modify|push|rerun|re-run)\w*|(?:змін\w*|видал\w*|запуст\w*|задепло\w*|"
+                    r"перезапуст\w*|онов\w*|почист\w*|прожен\w*|прогон\w*|виправ\w*)", re.I | re.U)
+PM_AGREED = re.compile(r"\bas (?:agreed|planned)\b|\b(?:per|by|in) the (?:agreed )?plan\b|за планом|як домовил\w*", re.I | re.U)
+PM_BLAME = re.compile(r"\b(?:my|our) (?:fault|mistake|bad|bug|screw-?up)\b|\bthat'?s on (?:us|me)\b|"
+                      r"\bwe (?:messed|screwed) (?:it )?up\b|\bwe (?:broke|caused) (?:it|that|this)\b|"
+                      r"\b(?:i|we) (?:take|accept) (?:the |full )?(?:blame|responsibility)\b|\bwe(?:'re| are) to blame\b|"
+                      r"(?:моя|наша) (?:вина|помилка)|ми (?:винні|зламали|накосячили)|я (?:винен|винна)|це на нас", re.I | re.U)
+PM_IFRCA = re.compile(r"\b(?:if|whether|rca|root cause)\b|(?:^|\s)(?:якщо|чи)(?!\w)", re.I | re.U)
+# the kinds of a red line, from its label, text and keywords (both languages)
+RED_KINDS = (("money", re.compile(r"\b(?:prices?|pricing|costs?|budgets?|money|figures|numbers|rates?|amounts?|discounts?)\b|"
+                                  r"цін\w*|цифр\w*|бюджет\w*|грош\w*|вартіст\w*|ставк\w*|сум[аиу]\b|знижк\w*", re.I | re.U)),
+             ("hours", re.compile(r"\bhours?\b|годин\w*", re.I | re.U)),
+             ("date", re.compile(r"\b(?:dates?|deadlines?|timelines?|eta)\b|(?<!\w)дат[аиуі]?(?!\w)|термін\w*|строк\w*|"
+                                 r"дедлайн\w*", re.I | re.U)))
+
+
+def _promise_value(rx: re.Pattern, text: str) -> bool:
+    """The PM names a value (a date, an amount, hours) as a commitment: a promise cue, no negation, not a question."""
+    return bool(rx.search(text) and PROMISE_CUE.search(text) and not PM_NEG.search(text) and not PM_ASKED.search(text))
+
+
+def pm_rule_hit(rule: str, text: str) -> bool:
+    """PB-252: does the PM's line cross this point? Owner 15.12: scope given away = agreeing to something new without
+    "we will estimate" or "separately"; free work = more than about 2 hours with no price, CR or estimate; the client's
+    production = changing, deleting or running something there outside the agreed plan; self-blame = taking the
+    blame before an RCA."""
+    t = text or ""
+    if rule == "date":
+        return _promise_value(PM_DATE, t) and not PM_DATE_SOFT.search(t)
+    if rule == "money":
+        return _promise_value(PM_MONEY, t)
+    if rule == "hours":
+        return _promise_value(PM_HOURS, t)
+    if PM_ASKED.search(t):
+        return False
+    if rule == "scope":
+        return bool(PM_ADD.search(t) and not PM_HEDGE.search(t) and not PM_NEG.search(t))
+    if rule == "free":
+        return bool(PM_LONG.search(t) and PROMISE_CUE.search(t) and not PM_PAID.search(t) and not PM_NEG.search(t))
+    if rule == "prod":
+        return bool(PM_PROD.search(t) and PM_ACT.search(t) and PROMISE_CUE.search(t) and not PM_AGREED.search(t)
+                    and not PM_NEG.search(t))
+    if rule == "blame":
+        return bool(PM_BLAME.search(t) and not PM_IFRCA.search(t))
+    return False
+
+
+LIMIT_PRESETS = ("sales_intro", "upsell", "repeat_call", "client_sync")   # the client calls of rules/meeting-sheet.yaml
+PM_LIMITS = {   # id: (gist en, gist uk, phrase en, phrase uk)
+    "date": ("Limit: no dates before the estimate", "Ліміт: без дат до оцінки",
+             "Let me check with the team, and I will come back with a date.",
+             "Дозвольте звірити з командою, і я повернуся з датою."),
+    "scope": ("Limit: new scope only with an estimate", "Ліміт: новий скоуп лише з оцінкою",
+              "We can look at it; we will estimate it separately.", "Можемо подивитися; оцінимо це окремо."),
+    "free": ("Limit: long work needs a price, a CR or an estimate", "Ліміт: довга робота лише з ціною, CR або оцінкою",
+             "That is a bigger piece of work; we will send an estimate first.",
+             "Це більший обсяг роботи; спершу надішлемо оцінку."),
+    "prod": ("Limit: their production only by the agreed plan", "Ліміт: їхній прод лише за погодженим планом",
+             "Let's agree the plan and the window first, then we do it on production.",
+             "Давайте спершу погодимо план і вікно, тоді зробимо це на проді."),
+    "blame": ("Limit: no blame before the RCA", "Ліміт: без визнання вини до RCA",
+              "Let's confirm the cause in the RCA first, and we will come back with the findings.",
+              "Давайте спершу підтвердимо причину в RCA, і ми повернемося з висновками."),
+}
+LIMIT_PHRASES = {k: {"en": v[2], "uk": v[3]} for k, v in PM_LIMITS.items()}
+LIMIT_PHRASES.update(money={"en": "Let me come back with the numbers after the estimate.",
+                            "uk": "Дозвольте повернутися з цифрами після оцінки."},
+                     hours={"en": "Let me come back with the hours after the estimate.",
+                            "uk": "Дозвольте повернутися з годинами після оцінки."})
+
+
+def red_kinds(f: dict) -> list[str]:
+    """The kinds of value a red line forbids to name (money, hours, date), from its label, text and keywords."""
+    about = " ".join([_s(f.get("label")), _s(f.get("text"))] + [_s(k) for k in f.get("keywords") or []])
+    return [k for k, rx in RED_KINDS if rx.search(about)]
+
+
+def limit_cards(sheet: dict, taken: set) -> list[dict]:
+    """PB-252: the general limits, on the client calls of the Sheet; a kind the Sheet's red lines already watch (taken)
+    is that point, one card, not two."""
+    if _s(sheet.get("preset")) not in LIMIT_PRESETS and _s(sheet.get("audience")) != "client":
+        return []
+    uk = sheet_lang(sheet) == "uk"
+    return [{"id": "pm-" + k, "triggers": [], "pm_rule": k, "on": "me", "level": "red", "once": True, "sheet": True,
+             "sheet_fact": "",
+             "gist": v[1] if uk else v[0], "phrases": LIMIT_PHRASES[k], "note": "Pacenote", "cooldown_s": 1e9}
+            for k, v in PM_LIMITS.items() if k not in taken]
+
+
+def focus_cards(sheet: dict) -> list[dict]:
+    """PB-252: derive.py's My focus cards. With a Sheet the derived copies are dropped (drop_derived) and the recorder
+    made none of its own, so "Phase 2" said by the client three times showed nothing on 08.12. Same triggers, side and
+    cooldown as derive.py. (Overview, Objections and Competitors are dropped the same way; not restored here.)"""
+    out = []
+    for btype in ("my_focus",):
+        for f in sheet_block_facts(sheet, btype):
+            trig = [_s(k).lower() for k in f.get("keywords") or [] if len(_s(k)) >= 4][:6] \
+                or ([_s(f.get("label")).lower()] if len(_s(f.get("label"))) >= 4 else [])
+            if not trig:
+                continue
+            out.append({"id": "ms-" + _s(f.get("id")), "triggers": trig, "on": "them", "level": "yellow", "sheet": True,
+                        "sheet_fact": _s(f.get("id")),
+                        "gist": (_s(f.get("label")) + ": " if _s(f.get("label")) else "") + _s(f.get("text"))[:140],
+                        "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 300.0})
+    return out
+
 
 def _iso_ts(v) -> float | None:
     try:
@@ -3119,14 +3295,32 @@ def sheet_cards(sheet: dict) -> list[dict]:
                     "gist": "Спитай зараз" if uk else "Ask now",
                     "phrase": q["text"], "cooldown_s": 3600.0})
     names = sheet_names(sheet)
+    taken: set = set()
     for f in sheet_block_facts(sheet, "red_lines"):
+        rid = "ms-red-" + _s(f.get("id"))
+        base = {"triggers": [], "on": "me", "level": "red", "sheet": True, "sheet_fact": _s(f.get("id")), "once": True,
+                "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 1e9,
+                "gist": ("Червона лінія: " if uk else "Red line: ")
+                + short_gist((_s(f.get("label")) + ": " if _s(f.get("label")) else "") + _s(f.get("text")), 80)}
+        # PB-252: each kind of value the red line forbids (money, hours, date) is a point of its own, matched by the
+        # value the PM names (any language), so a price said first never spends the dates point; one card per kind
+        # The topic words (a promise that names them, as before) ride on the first point; a red line of no kind
+        # ("nothing new in Phase 2") is one topic point. Its keywords count in whatever language the Sheet wrote them,
+        # one is enough ("phase 2" said in an English call of a Ukrainian Sheet).
         kw = content_stems(_s(f.get("label")) + " " + _s(f.get("text")), RED_STOP | names, 6)
-        if not kw:
-            continue
-        out.append({"id": "ms-red-" + _s(f.get("id")), "triggers": [], "kw": kw, "kw_min": 1 if len(kw) <= 2 else 2,
-                    "on": "me", "level": "red", "promise": True, "sheet": True, "sheet_fact": _s(f.get("id")),
-                    "gist": ("Червона лінія: " if uk else "Red line: ") + short_gist(_s(f.get("text")), 80),
-                    "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 600.0})
+        phr = [_s(k).lower() for k in f.get("keywords") or [] if len(_s(k)) >= 4
+               and not set(tokens(_s(k))) & names][:6]
+        topic = {"kw": kw, "kw_min": 1 if len(kw) <= 2 else 2, "kw_any": phr, "promise": True} if kw or phr else {}
+        all_kinds = red_kinds(f)
+        kinds = [k for k in all_kinds if k not in taken]
+        for i, k in enumerate(kinds):
+            taken.add(k)
+            out.append(dict(base, id=f"{rid}.{k}", pm_rule=k, phrases=LIMIT_PHRASES.get(k), **(topic if i == 0 else {})))
+        if not kinds and topic:
+            # no kind, or every kind already a point of an earlier red line: this red line keeps its own topic card
+            out.append(dict(base, id=rid, **topic))
+    out += limit_cards(sheet, taken)
+    out += focus_cards(sheet)
     # PB-258 T3: a fact card per agenda point (options, what exists, what to decide); derive.py makes the same card for
     # the cards.json fallback, and drop_derived removes that copy when the sheet is there, so this one is the only one
     for f in sheet_block_facts(sheet, "agenda"):

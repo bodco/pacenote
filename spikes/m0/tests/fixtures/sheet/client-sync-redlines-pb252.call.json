@@ -1,0 +1,51 @@
+{
+ "about": "PB-252: an invented client sync with the shape of the call that missed its red lines (names, topics and text are made up): a Ukrainian Meeting Sheet, an English call, red lines with English keywords, a My focus point on Phase 2, the client saying Phase 2 three times early, a wrap cue 4 minutes in, the PM's price promise 37 minutes in and the PM's date promise 72 minutes in (the call ran past its planned end).",
+ "sheet": {
+  "schema": "pacenote.sheet/1",
+  "id": "2026-12-03-1000-orbit-roadmap-review",
+  "title": "Meeting Sheet: Orbit roadmap review",
+  "meeting_ref": {"start": "2026-12-03T10:00:00+02:00", "end": "2026-12-03T10:30:00+02:00"},
+  "mode": "quick",
+  "preset": "client_sync",
+  "language": "uk",
+  "participants": {"ours": [{"name": "Emily Stone", "company": "Bodco Labs"}], "theirs": [{"name": "Mike Carter", "company": "Orbit"}]},
+  "sources": [{"id": "s1", "n": 1, "title": "Roadmap notes"}],
+  "blocks": [
+   {"id": "b-my_focus", "type": "my_focus", "title": "Мій фокус", "visible": true, "order": 1, "facts": [
+    {"id": "f-my_focus-p2", "label": "Phase 2 закрита", "text": "Підтвердити, що Phase 2 закрита, перед новою роботою", "keywords": ["phase 2", "sign-off"], "status": "found", "source_ids": ["s1"]}]},
+   {"id": "b-agenda", "type": "agenda", "title": "Порядок", "visible": true, "order": 2, "facts": [
+    {"id": "f-agenda-1", "label": "Дорожня карта", "text": "Roadmap for the next quarter", "status": "found", "source_ids": ["s1"]},
+    {"id": "f-agenda-2", "label": "Збій", "text": "Login outage follow-up", "status": "found", "source_ids": ["s1"]}]},
+   {"id": "b-best", "type": "best_outcome", "title": "Найкращий результат", "visible": true, "order": 3, "facts": [
+    {"id": "f-best-1", "label": "Рішення", "text": "Mike signs off the roadmap", "keywords": ["sign off"], "status": "found", "source_ids": ["s1"]}]},
+   {"id": "b-red", "type": "red_lines", "title": "Червоні лінії", "visible": true, "order": 4, "facts": [
+    {"id": "f-red-numbers", "label": "Без цифр і дат", "text": "Не називати цифри: ціни, години, бюджет і дати до оцінки", "keywords": ["no figures", "no timeline"], "status": "found", "source_ids": ["s1"]},
+    {"id": "f-red-p2", "label": "Phase 2", "text": "Не обіцяти нічого нового в межах Phase 2", "keywords": ["phase 2"], "status": "found", "source_ids": ["s1"]}]}
+  ]
+ },
+ "lines": [
+  [5, "them", "en", "Hi Emily, can you hear me well?"],
+  [150, "them", "en", "So for Phase 2 we still have the invoice export open."],
+  [200, "me", "en", "Yes, let's start with Phase 2 and then move to the roadmap."],
+  [240, "them", "en", "Phase 2 is still not closed on our side, honestly."],
+  [276, "them", "en", "Let's agree the next steps for that first."],
+  [320, "them", "en", "And Phase 2 billing is a separate question."],
+  [900, "me", "en", "What is your budget for this part?"],
+  [1000, "them", "en", "We would need it by Friday, January 15."],
+  [1100, "me", "en", "Sure, I'll send the recap tomorrow."],
+  [1150, "me", "en", "Sure, we can handle ten thousand users."],
+  [2220, "me", "en", "I think we could do the reporting module for about 5,000 dollars."],
+  [2300, "me", "en", "Sure, the price would be around 6,000 dollars then."],
+  [2500, "them", "en", "Can you also add the audit log export?"],
+  [2510, "me", "en", "Sure, we'll add the audit log export too."],
+  [2600, "me", "en", "We can spend two days on the report filters, no problem."],
+  [2700, "me", "en", "I'll run the cleanup script on your production database."],
+  [2800, "me", "en", "That login outage was our fault, sorry about that."],
+  [3000, "me", "en", "I can't give you a date before the estimate is done."],
+  [3300, "me", "en", "Sure, we can still squeeze that into Phase 2."],
+  [3400, "me", "en", "Sure, and we can also fit the report into Phase 2."],
+  [4335, "me", "en", "We will have the roadmap ready by Friday, January 15."],
+  [4400, "me", "en", "And we'll ship the export by Monday as well."],
+  [4460, "them", "en", "Great, anything else? Thanks, bye."]
+ ]
+}
