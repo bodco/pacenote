@@ -23,15 +23,28 @@ final class SheetDoc: ObservableObject {
         self.sheet = SheetCache.shared.load(path)
         self.versions = SheetCache.shared.cachedVersions(of: path)
         reload()
+        // PB-270 (review 1): the stamp already proved the file moved, so the read is forced (a read still running or an
+        // equal cached mtime must not swallow the signal); an equal result still publishes nothing
+        watcher = SheetFileWatcher(path: path) { [weak self] in self?.reload() }
     }
 
-    func reload() {
+    /// PB-270: watches the sheet file's stamp off the main thread; the main thread hears only when it moved.
+    private var watcher: SheetFileWatcher?
+
+    /// A forced reload: after an edit, a failed save or a readiness run (the file is known to have moved).
+    func reload() { pull(force: true) }
+
+    /// PB-270: the page follows the file; an unchanged mtime costs one stat and publishes nothing.
+    func syncIfChanged() { pull(force: false) }
+
+    private func pull(force: Bool) {
         let currentPath = path
         let generation = editGeneration
-        SheetCache.shared.loadAsync(currentPath, force: true) { [weak self] loaded, vers in
+        SheetCache.shared.loadAsync(currentPath, force: force) { [weak self] loaded, vers in
             guard let self, self.path == currentPath, generation == self.editGeneration else { return }
-            self.sheet = loaded
-            self.versions = vers
+            // PB-270: every assignment redraws the whole page, so only a real difference is published
+            if SheetSync.changed(self.sheet, loaded) { self.sheet = loaded }
+            if SheetSync.versionsChanged(self.versions, vers) { self.versions = vers }
         }
     }
 
@@ -112,6 +125,39 @@ final class SheetDoc: ObservableObject {
     var base: String { SheetFiles.base(of: path) }
 }
 
+/// PB-270: watches one sheet file by its stamp (mtime, size, inode) on the background sheet queue. The sheet is saved
+/// atomically (a new inode each time), so a vnode source would die on the first write; the stamp poll also sees a file
+/// that appears later. The main thread is told only when the stamp moved.
+final class SheetFileWatcher: @unchecked Sendable {
+    private let path: String
+    private let interval: TimeInterval
+    private let onChange: @MainActor () -> Void
+    private var watch = SheetStampWatch()      // touched only on the sheet queue
+
+    init(path: String, interval: TimeInterval = 2, onChange: @escaping @MainActor () -> Void) {
+        self.path = path
+        self.interval = interval
+        self.onChange = onChange
+        // PB-270 (review 1): the baseline at once (not after the first interval), so a write in the first seconds reports
+        BackgroundIO.sheetQueue.async { [weak self] in
+            guard let self else { return }
+            _ = self.watch.changed(FileStamp.probe(path: self.path))
+            self.look()
+        }
+    }
+
+    /// One look at the stamp on the sheet queue, then the next one; the chain ends when the watcher is released.
+    private func look() {
+        BackgroundIO.sheetQueue.asyncAfter(deadline: .now() + interval) { [weak self] in
+            guard let self else { return }
+            if self.watch.changed(FileStamp.probe(path: self.path)) {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.onChange() } }
+            }
+            self.look()
+        }
+    }
+}
+
 /// The Meeting Sheet tab (S6).
 struct MeetingSheetTab: View {
     @ObservedObject var doc: SheetDoc
@@ -140,7 +186,9 @@ struct MeetingSheetTab: View {
                         }
                         myFocus(s).id("sheet-block-" + (s.block(.myFocus)?.id ?? "my_focus"))
                         ForEach(s.shownBlocks.filter { $0.type != .myFocus }) { b in
-                            SheetBlockCard(doc: doc, block: b, onRefresh: onRefresh, onMethod: onMethod, call: call).id("sheet-block-" + b.id)
+                            // PB-270: a card takes its block, its Undo and its facts' context as values and is skipped when they are equal
+                            SheetBlockCard(doc: doc, block: b, sheet: s, undo: doc.undo, onRefresh: onRefresh, onMethod: onMethod, call: call)
+                                .equatable().id("sheet-block-" + b.id)
                         }
                         hiddenLine(s)
                     }
@@ -209,7 +257,7 @@ struct MeetingSheetTab: View {
                 let extra = facts.filter { f in !prefs.focus.contains { $0.caseInsensitiveCompare(f.label ?? "") == .orderedSame } }
                 ForEach(prefs.focus, id: \.self) { field in
                     if let f = facts.first(where: { ($0.label ?? "").caseInsensitiveCompare(field) == .orderedSame }) {
-                        SheetFactRow(doc: doc, fact: f)
+                        SheetFactRow(doc: doc, fact: f, ctx: .of(s, f)).equatable()
                     } else {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(field + ":").font(PN.Font.body.weight(.semibold)).foregroundStyle(PN.C.text)
@@ -218,7 +266,7 @@ struct MeetingSheetTab: View {
                         .padding(.vertical, 3)
                     }
                 }
-                ForEach(extra) { f in SheetFactRow(doc: doc, fact: f) }
+                ForEach(extra) { f in SheetFactRow(doc: doc, fact: f, ctx: .of(s, f)).equatable() }
                 if let u = doc.undo, u.blockID == b.id { SheetUndoRow(doc: doc, undo: u) }   // PB-100
             }
         }
@@ -325,14 +373,41 @@ struct SheetOnThisSheet: View {
 }
 
 /// One block: title, the method in the qualification header, the block menu, its facts.
-struct SheetBlockCard: View {
-    @ObservedObject var doc: SheetDoc
+/// PB-270: Equatable on values only. `doc` is not observed (it carries the actions), so a sheet change redraws a card
+/// only when its block, its Undo, its facts' context or the call's method state changed.
+struct SheetBlockCard: View, Equatable {
+    let doc: SheetDoc
     let block: SheetBlock
+    let undo: SheetEdit.DeletedFact?             // PB-100: the Undo of a fact of this block, else nil
+    let ctx: [String: SheetFactContext]
     var onRefresh: () -> Void
     var onMethod: ((String) -> Void)? = nil      // PB-111: the call's method follows a pick in the header
     var call: StartCallModel? = nil              // PB-111: to show (and refresh) a block built with another method
+    private let callMethod: String?              // PB-111: the call's method (nil with Sales off or no call known)
+    private let pickable: Bool                   // PB-111: no pick in the header while the call runs with Sales on
+    private let callLive: Bool?
     @ObservedObject var lib = SheetLibrary.shared
+    @ObservedObject var methods = SalesMethods.shared     // PB-270: the method names arrive later; the card is not redrawn by doc
     @State private var confirmDelete = false
+
+    init(doc: SheetDoc, block: SheetBlock, sheet: MeetingSheet?, undo: SheetEdit.DeletedFact?, onRefresh: @escaping () -> Void,
+         onMethod: ((String) -> Void)? = nil, call: StartCallModel? = nil) {
+        self.doc = doc
+        self.block = block
+        self.undo = undo?.blockID == block.id ? undo : nil
+        self.ctx = SheetFactContext.of(sheet, block: block)
+        self.onRefresh = onRefresh
+        self.onMethod = onMethod
+        self.call = call
+        self.callMethod = call.flatMap { SalesMethod.forCall(enabled: $0.salesActive, chosen: $0.salesMethod) }
+        self.pickable = call.map { SalesMethod.headerPickable(salesOn: $0.salesActive, live: $0.isLiveCall) } ?? true
+        self.callLive = call?.isLiveCall
+    }
+
+    nonisolated static func == (a: SheetBlockCard, b: SheetBlockCard) -> Bool {
+        a.doc === b.doc && a.block == b.block && a.undo == b.undo && a.ctx == b.ctx && a.call === b.call
+            && a.callMethod == b.callMethod && a.pickable == b.pickable && a.callLive == b.callLive
+    }
     @State private var adding = false
     @State private var newText = ""
 
@@ -370,7 +445,7 @@ struct SheetBlockCard: View {
                     Label(L("sheet.ui.method.stale", ["a": SalesMethods.shared.label(block.method ?? SalesMethod.defaultKey),
                                                       "b": SalesMethods.shared.label(c)]), systemImage: "exclamationmark.triangle")
                         .font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true)
-                    if call?.isLiveCall == false {     // during the call: Prepare again in the call window
+                    if callLive == false {     // during the call: Prepare again in the call window
                         Button(L("sheet.ui.refresh")) { SheetActions.refresh(doc: doc, blocks: [block.id], call: call); onRefresh() }
                             .buttonStyle(.pnSecondary)
                     }
@@ -383,8 +458,8 @@ struct SheetBlockCard: View {
                 Label(L("sheet.ui.block.empty"), systemImage: "questionmark.circle").font(PN.Font.caption).foregroundStyle(PN.C.pending)
             }
             // 0.10.0 (Meeting Sheet, round 2): a value replaced by a newer one shows as "was X" under the newer fact
-            ForEach(shownFacts) { f in SheetFactRow(doc: doc, fact: f) }
-            if let u = doc.undo, u.blockID == block.id { SheetUndoRow(doc: doc, undo: u) }   // PB-100
+            ForEach(shownFacts) { f in SheetFactRow(doc: doc, fact: f, ctx: ctx[f.id] ?? .empty).equatable() }
+            if let u = undo { SheetUndoRow(doc: doc, undo: u) }   // PB-100
             if adding {
                 HStack(spacing: 8) {
                     TextField(L("sheet.ui.fact.addPh"), text: $newText).textFieldStyle(.roundedBorder).onSubmit(add)
@@ -399,11 +474,6 @@ struct SheetBlockCard: View {
             Button(L("common.cancel"), role: .cancel) {}
         }
     }
-
-    /// PB-111: the call's method (nil with Sales off or no call known).
-    private var callMethod: String? { call.flatMap { SalesMethod.forCall(enabled: $0.salesActive, chosen: $0.salesMethod) } }
-    /// PB-111: no pick in the header while the call runs with Sales on (the live tips keep their method).
-    private var pickable: Bool { call.map { SalesMethod.headerPickable(salesOn: $0.salesActive, live: $0.isLiveCall) } ?? true }
 
     /// 0.10.0 (Meeting Sheet, smoke): one row per conflict (the mockup S6: both values and Use A / Use B in one box);
     /// the other side of the pair is not shown a second time with the same box. Replaced facts show as "was X".
@@ -505,7 +575,7 @@ enum SheetVerbatimText {
 
 /// PB-100: the line left where a fact was deleted: its text and Undo (gone after 10 seconds or the next change).
 struct SheetUndoRow: View {
-    @ObservedObject var doc: SheetDoc
+    let doc: SheetDoc                  // PB-270: actions only, not observed
     let undo: SheetEdit.DeletedFact
 
     var body: some View {
@@ -521,18 +591,22 @@ struct SheetUndoRow: View {
 }
 
 /// One fact: label, text, source numbers, status chip, diff mark, inline edit, delete with Undo, the conflict choice.
-struct SheetFactRow: View {
-    @ObservedObject var doc: SheetDoc
+/// PB-270: Equatable on the fact and its context; `doc` carries the actions and is not observed.
+struct SheetFactRow: View, Equatable {
+    let doc: SheetDoc
     let fact: SheetFact
+    let ctx: SheetFactContext
     @State private var editing = false
     @State private var text = ""
+
+    nonisolated static func == (a: SheetFactRow, b: SheetFactRow) -> Bool { a.doc === b.doc && a.fact == b.fact && a.ctx == b.ctx }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if editing { editor } else { line }
             if fact.status == .conflict, !(fact.conflictWith ?? []).isEmpty { conflict }
-            if let old = doc.sheet?.replaced(by: fact.id).first {
-                Text(L("sheet.ui.fact.was", ["v": old.text]) + (old.sourceIds.first.flatMap { doc.sheet?.source(id: $0)?.title }.map { " · " + $0 } ?? ""))
+            if let old = ctx.was {
+                Text(L("sheet.ui.fact.was", ["v": old.text]) + (ctx.wasSourceTitle.map { " · " + $0 } ?? ""))
                     .font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -562,9 +636,7 @@ struct SheetFactRow: View {
                 .strikethrough(fact.diff == .gone)
                 .fixedSize(horizontal: false, vertical: true)
                 .onTapGesture(count: 2) { start() }
-            ForEach(fact.sourceIds, id: \.self) { sid in
-                if let src = doc.sheet?.source(id: sid) { SheetSourceNumber(source: src, fact: fact) }
-            }
+            ForEach(ctx.sources) { src in SheetSourceNumber(source: src, fact: fact) }
             if let st = SheetLabels.status(fact) {
                 Label(st.text, systemImage: st.icon).font(PN.Font.caption.weight(.semibold)).foregroundStyle(st.color).fixedSize()
             }
@@ -598,13 +670,13 @@ struct SheetFactRow: View {
 
     /// Both values side by side with the source of each: Use A / Use B / Keep both, ask on the call.
     @ViewBuilder private var conflict: some View {
-        if let s = doc.sheet {
-            let others = (fact.conflictWith ?? []).compactMap { s.fact(id: $0) }
+        if ctx.hasSheet {
+            let others = ctx.partners
             VStack(alignment: .leading, spacing: 6) {
                 ForEach([fact] + others) { f in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(f.text).font(PN.Font.body.weight(.semibold))
-                        Text(f.sourceIds.compactMap { s.source(id: $0)?.title }.joined(separator: ", ") + (f.checkedAt.map { " · " + SheetLabels.date($0) } ?? ""))
+                        Text(f.sourceIds.compactMap { ctx.titles[$0] }.joined(separator: ", ") + (f.checkedAt.map { " · " + SheetLabels.date($0) } ?? ""))
                             .font(PN.Font.caption).foregroundStyle(PN.C.text3)
                     }
                 }
@@ -735,7 +807,7 @@ struct SheetReadinessTab: View {
                 if g.severity == .blocker { Text(L("sheet.ui.gap.blocker")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.pending) }
             }
             if g.rule == "no_open_conflicts", let fid = g.fact, let f = s.fact(id: fid) {
-                SheetFactRow(doc: doc, fact: f).padding(.leading, 24)
+                SheetFactRow(doc: doc, fact: f, ctx: .of(s, f)).equatable().padding(.leading, 24)
             }
             HStack(spacing: 8) {
                 actionButton(g, g.action, primary: true)

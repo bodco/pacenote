@@ -239,10 +239,11 @@ final class SheetCache: ObservableObject {
                 MainActor.assumeIsolated {
                     self.sheetLoading.remove(path)
                     guard self.sheetEdits[path] == edit else { return }
-                    let hadEntry = self.map[path] != nil
+                    let stored = self.map[path]
                     self.map[path] = (m ?? .distantPast, Date(), loaded)
                     self.versionsCache[path] = (Date(), versions)
-                    if !hadEntry || prevMtime != m { self.version += 1 }
+                    // PB-270: a forced reload of an unchanged file must not bump `version` (the page observes it)
+                    if stored == nil || stored?.mtime != (m ?? .distantPast) || stored?.sheet != loaded { self.version += 1 }
                     done?(loaded, versions)
                 }
             }
