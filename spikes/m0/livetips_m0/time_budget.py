@@ -30,6 +30,8 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Iterable, List, Optional
 
+from .call_lists import is_nothing
+
 DEFAULT_MIN = 30.0
 EXTEND_MIN = 15.0               # "I have some time": the call may run this much past the moment it was said
 WRAP_FRACTION = 0.85            # the "may be ending" wrap check not before this share of a known budget
@@ -245,12 +247,12 @@ def closing_texts(sit: Optional[dict], agenda: Iterable[tuple], sheet: Optional[
     sit = sit or {}
     nd = "без дати" if uk else "no date"
     ours = ["{}{} ({})".format("Наше: " if uk else "Ours: ", str(a.get("what") or "")[:90], str(a.get("due") or "") or nd)
-            for a in sit.get("actions") or [] if isinstance(a, dict) and str(a.get("what") or "").strip()]
+            for a in sit.get("actions") or [] if isinstance(a, dict) and not is_nothing(str(a.get("what") or ""))]
     theirs = ["{}{}{} ({})".format("Їхнє: " if uk else "Theirs: ", str(a.get("who") or "") + ": " if a.get("who") else "",
                                    str(a.get("what") or "")[:90], str(a.get("due") or "") or nd)
-              for a in sit.get("theirs") or [] if isinstance(a, dict) and str(a.get("what") or "").strip()]
+              for a in sit.get("theirs") or [] if isinstance(a, dict) and not is_nothing(str(a.get("what") or ""))]
     open_ = [re.sub(r"^\d+\.\s+", "", str(t).strip()) for t, st in agenda if str(t).strip() and st == "todo"]
-    decided = [str(d) for d in sit.get("decisions") or []]
+    decided = [str(d) for d in sit.get("decisions") or [] if not is_nothing(str(d))]
     open_ += [p for p in best_points(sheet) if not any(_matches(p, d) for d in decided) and p not in open_]
     left = ["{}{}".format("Не покрито: " if uk else "Not covered: ", x[:90]) for x in open_]
     items = (ours + theirs + left)[:CLOSING_ITEMS]

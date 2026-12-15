@@ -1082,7 +1082,8 @@ def cmd_index(args):
     try:
         res = idx.update(rebuild=rebuild, batch=int(g["batch"]), progress=progress, lock_wait=120, timeout=120,
                          stop=stop, checkpoint_s=300, pause_s=float(g["pause_s"]),
-                         should_yield=S.load_yield(g, on_wait=S.keepalive(client.url)),
+                         # PB-272: every 20 s, inside the 40 s a released server (a call just ended) waits
+                         should_yield=S.load_yield(g, on_wait=S.keepalive(client.url, every_s=20.0)),
                          yield_sleep=float(g["check_s"]))
     except S.IndexBusy:
         raise LtError("the index is being updated by the recorder right now; try again in a minute")

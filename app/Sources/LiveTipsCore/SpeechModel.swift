@@ -8,13 +8,56 @@ public enum SpeechModel {
         public let repo: String
         public let label: String
         public let sizeBytes: Int64
+        /// PB-271: a Mac downloaded and measured this repo (rules/asr.yaml verified); only these are listed in Settings
+        public var verified = true
     }
 
-    /// Heaviest first; the first is the default (mirror of rules/asr.yaml > models, a test keeps them in step).
+    /// Most accurate first; the first is the default (mirror of rules/asr.yaml > models, a test keeps them in step).
     public static let models = [
-        Model(repo: "mlx-community/whisper-large-v3-turbo", label: "Large v3 Turbo", sizeBytes: 1_620_000_000),
-        Model(repo: "mlx-community/whisper-small-mlx", label: "Small", sizeBytes: 490_000_000),
+        Model(repo: "mlx-community/whisper-large-v3-turbo", label: "Large v3 Turbo", sizeBytes: 1_620_000_000, verified: true),
+        Model(repo: "mlx-community/whisper-large-v3-turbo-q8", label: "Large v3 Turbo q8", sizeBytes: 870_000_000, verified: false),
+        Model(repo: "mlx-community/whisper-large-v3-turbo-q4", label: "Large v3 Turbo q4", sizeBytes: 470_000_000, verified: false),
+        Model(repo: "mlx-community/whisper-small-mlx", label: "Small", sizeBytes: 490_000_000, verified: true),
     ]
+    /// The models Settings > Components lists (PB-271: an unverified repo is never offered nor listed).
+    public static var listed: [Model] { models.filter(\.verified) }
+
+    /// PB-271 (rules/usage.yaml call_ended): the call's real-time factor as a bucket, edges at the rules bars.
+    public static func rtfBucket(_ rtf: Double?) -> String? {
+        guard let r = rtf, r >= 0, r.isFinite else { return nil }
+        return r < 0.4 ? "0-0.4" : r < 0.6 ? "0.4-0.6" : r < 1.0 ? "0.6-1" : "1+"
+    }
+
+    /// PB-271: the longest queue of waiting segments as a bucket (the bucket_n values of rules/analytics.yaml).
+    public static func queueBucket(_ n: Int?) -> String? {
+        guard let n, n >= 0 else { return nil }
+        return n == 0 ? "0" : n == 1 ? "1" : n <= 5 ? "2-5" : n <= 20 ? "6-20" : n <= 100 ? "21-100" : "100+"
+    }
+
+    /// PB-271: why the recorder picked what it picked for one power state (asr_model.json > why).
+    public struct Why: Equatable {
+        /// not_measured, keeps_up, faster, no_offer (asr_choice.why)
+        public var reason: String
+        public var rtf: Double?
+        public var maxRtf: Double
+        public var model: String
+        public init(reason: String, rtf: Double?, maxRtf: Double, model: String) {
+            self.reason = reason; self.rtf = rtf; self.maxRtf = maxRtf; self.model = model
+        }
+    }
+
+    /// The sentence Settings > Components shows under the model in use, as an i18n key and its values; nil when
+    /// nothing was measured.
+    public static func whyText(_ w: Why?) -> (key: String, values: [String: String])? {
+        guard let w, let rtf = w.rtf, w.reason != "not_measured" else { return nil }
+        let v = ["default": label(defaultRepo), "rtf": String(format: "%.2f", rtf), "max": String(format: "%.1f", w.maxRtf),
+                 "name": label(w.model)]
+        switch w.reason {
+        case "faster": return ("cmp.speech.why.faster", v)
+        case "no_offer": return ("cmp.speech.why.noOffer", v)
+        default: return ("cmp.speech.why.keepsUp", v)
+        }
+    }
     public static var defaultRepo: String { models[0].repo }
     public static let fileName = "asr_model.json"
     /// setup.sh check:whisper ends its OK line with this when the benchmark is due (asr_choice.MEASURE_MARK): the
@@ -41,6 +84,9 @@ public enum SpeechModel {
         /// the recorder's pick for calls on power and on battery (nil before anything is measured)
         public var pickPower: String?
         public var pickBattery: String?
+        /// PB-271: the reason of each pick (asr_model.json > why)
+        public var whyPower: Why?
+        public var whyBattery: Why?
         public init() {}
     }
 
@@ -56,6 +102,16 @@ public enum SpeechModel {
         if let p = o["pick"] as? [String: Any] {
             s.pickPower = p["power"] as? String
             s.pickBattery = p["battery"] as? String
+        }
+        if let w = o["why"] as? [String: Any] {
+            func one(_ x: Any?) -> Why? {
+                guard let d = x as? [String: Any], let r = d["reason"] as? String,
+                      let mx = (d["max_rtf"] as? NSNumber)?.doubleValue else { return nil }
+                return Why(reason: r, rtf: (d["rtf"] as? NSNumber)?.doubleValue, maxRtf: mx,
+                           model: (d["model"] as? String) ?? defaultRepo)
+            }
+            s.whyPower = one(w["power"])
+            s.whyBattery = one(w["battery"])
         }
         return s
     }

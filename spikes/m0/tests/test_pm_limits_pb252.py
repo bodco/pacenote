@@ -1,6 +1,6 @@
 """PB-252: the PM's own words against the general limits and the Meeting Sheet's red lines, one card per point; the
 Sheet's my_focus cards are kept when the Sheet replaces the derived cards; the best outcome card is not spent in the first
-10 minutes; a closing card 5 minutes before the planned end (or on the first goodbye) lists our promises, theirs and the
+10 minutes; a closing card 5 minutes before the planned end (or when both sides say goodbye) lists our promises, theirs and the
 Sheet points not covered.
 
 The call is invented (fixtures/sheet/client-sync-redlines-pb252.call.json), with the shape of the 08.12 call: a
@@ -200,12 +200,14 @@ def test_closing_card_five_minutes_before_the_end_once(tmp_path):
     assert chr(0x2014) not in json.dumps(c, ensure_ascii=False)
 
 
-def test_closing_card_on_the_first_goodbye_but_not_in_the_first_10_minutes(tmp_path):
+def test_closing_card_on_the_goodbyes_but_not_in_the_first_10_minutes(tmp_path):
     eng, clock = _closing_engine(tmp_path)
     _feed(eng, clock, "[10:00:00] Me (en): Let's start.", 1, 36001)
     _feed(eng, clock, "[10:04:00] Other (en): Sorry, bye, wrong room.", 2, 36000 + 4 * 60)
     assert _closing(tmp_path) == []
     _feed(eng, clock, "[10:12:00] Other (en): Okay, thanks, see you.", 3, 36000 + 12 * 60)
+    assert _closing(tmp_path) == []                                       # a known budget: one side is no end
+    _feed(eng, clock, "[10:12:10] Me (en): Thanks, bye.", 4, 36000 + 12 * 60 + 10)
     assert len(_closing(tmp_path)) == 1
     clock["t"] = 36000 + 26 * 60
     eng.tick()
@@ -243,6 +245,96 @@ def test_follow_ups_meetings_and_plain_numbers_never_spend_a_point(T):
                        ("date", "Of course, Mike will send it by Friday?")):
         assert not T.pm_rule_hit(rule, text), text
     assert T.pm_rule_hit("money", "Sure, we can do it for twenty thousand dollars.")
+
+
+def test_a_refusal_never_spends_a_point_and_the_real_promise_still_fires(T, tmp_path):
+    """Review r1: a point is once a call, so the PM's own refusal ("I can't promise a timeline") must not take it; the
+    real price or the real Phase 2 promise right after it must still warn. EN and UK."""
+    for refusal in ("Sorry, I can't promise a timeline yet, no figures until the estimate.",
+                    "Не можу обіцяти ціни і дати до оцінки."):
+        sl, c, tips = _wire(T, tmp_path, _case()["sheet"])
+        c.check(T.Line(channel="me", t=1.0, lang="en", text=refusal))
+        assert not [r for r in _cards(tips) if r["card"].startswith("ms-red-")], refusal
+        c.check(T.Line(channel="me", t=2.0, lang="en", text="We can do it for 5,000 dollars."))
+        assert len(_by_card(tips).get("ms-red-f-red-numbers.money", [])) == 1, refusal
+        tips.write_text("")
+
+
+def test_a_plain_mention_of_the_topic_never_spends_the_point(T, tmp_path):
+    sl, c, tips = _wire(T, tmp_path, _case()["sheet"])
+    for text in ("Sure, let's start with Phase 2.", "We can't promise anything new in Phase 2.",
+                 "Can we also squeeze that into Phase 2?"):
+        c.check(T.Line(channel="me", t=1.0, lang="en", text=text))
+    assert "ms-red-f-red-p2" not in _by_card(tips)
+    c.check(T.Line(channel="me", t=2.0, lang="en", text="Sure, we can still squeeze that into Phase 2."))
+    assert len(_by_card(tips).get("ms-red-f-red-p2", [])) == 1
+
+
+def test_a_refusal_found_by_meaning_never_spends_the_point(T, tmp_path):
+    sl, c, tips = _wire(T, tmp_path, _case()["sheet"])
+    c._load()                                   # as check() does before a line; the semantic matcher calls in after it
+    line = T.Line(channel="me", t=1.0, lang="en", text="We can't promise anything new in Phase 2, sorry.")
+    assert c.fire_semantic("ms-red-f-red-p2", line, 0.9) == "sheet" and "ms-red-f-red-p2" not in c.last
+    sneaky = T.Line(channel="me", t=1.5, lang="en", text="Of course, we won't add anything new in Phase 2.")
+    assert c.fire_semantic("ms-red-f-red-p2", sneaky, 0.9) == "sheet" and "ms-red-f-red-p2" not in c.last
+    ok = T.Line(channel="me", t=2.0, lang="en", text="Sure, we'll fit the new report in there too.")
+    assert c.fire_semantic("ms-red-f-red-p2", ok, 0.9) is None
+
+
+def test_negation_is_scoped_to_its_clause(T):
+    assert T.pm_rule_hit("date", "Don't worry, we'll have it by Friday, January 15.")
+    assert T.pm_rule_hit("date", "Don't worry we'll have it by Friday.")
+    assert T.pm_rule_hit("date", "We'll deliver it by Friday, as discussed in the sync.")
+    assert T.pm_rule_hit("hours", "Sure, it will take around 5.5 hours.")
+    assert not T.pm_rule_hit("blame", "It was not our fault, the vendor changed the API.")
+    assert not T.pm_rule_hit("date", "We won't have a date before the estimate, sorry.")
+    assert not T.pm_rule_hit("date", "Sure, but I can't promise Friday, January 15.")     # the negation carries on
+    assert not T.pm_rule_hit("date", "Sure, I'll send the release notes tomorrow.")
+    assert not T.pm_rule_hit("date", "Sure, let's have a call on Monday about the launch.")
+    assert T.pm_rule_hit("blame", "It's our fault that we didn't test it.")
+    assert not T.pm_rule_hit("blame", "It isn't our fault, sorry.")
+    assert T.pm_rule_hit("hours", "It shouldn't take more than 5 hours, I'd say.")     # a bound is a promise
+    assert T.pm_rule_hit("date", "Зробимо не пізніше п'ятниці.")
+
+
+def test_the_production_act_must_be_on_their_production(T):
+    for text in ("I'll update you on the production incident tomorrow.",
+                 "Sure, we'll keep you posted, production looks stable now.",
+                 "We'll update the docs and check the production logs together.",
+                 "Sure, the fix is already in production."):
+        assert not T.pm_rule_hit("prod", text), text
+    for text in ("I'll run the cleanup script on your production database.",
+                 "Sure, we can delete those records in production today.",
+                 "I'll clean up the production database.", "We can delete those production records.",
+                 "Можу сьогодні видалити ці записи на проді."):
+        assert T.pm_rule_hit("prod", text), text
+
+
+def test_one_see_you_mid_call_does_not_take_the_closing_card(tmp_path):
+    """Review r1: "see you at the demo" 15 minutes into a 30-minute call is no end; the card still comes at T-5."""
+    eng, clock = _closing_engine(tmp_path)
+    _feed(eng, clock, "[10:00:00] Me (en): Let's start.", 1, 36001)
+    _feed(eng, clock, "[10:15:00] Other (en): Great, see you at the demo then.", 2, 36000 + 15 * 60)
+    assert _closing(tmp_path) == []
+    clock["t"] = 36000 + 25 * 60 + 5
+    eng.tick()
+    assert len(_closing(tmp_path)) == 1
+
+
+def test_an_empty_closing_card_is_not_spent(tmp_path):
+    """Review r1: with nothing to list yet the card waits (and the timing log says so once), it is not used up."""
+    eng, clock = _closing_engine(tmp_path)
+    eng.situation, eng.agenda_done, eng._sheet = {}, {0, 1}, (lambda: {})
+    _feed(eng, clock, "[10:00:00] Me (en): Let's start.", 1, 36001)
+    clock["t"] = 36000 + 25 * 60 + 5
+    eng.tick()
+    eng.tick()
+    assert _closing(tmp_path) == []
+    eng.situation = {"actions": [{"what": "send the roadmap estimate", "due": "Friday"}, {"what": "none"}]}
+    clock["t"] = 36000 + 26 * 60
+    eng.tick()
+    cards = _closing(tmp_path)
+    assert len(cards) == 1 and cards[0]["items"] == ["Ours: send the roadmap estimate (Friday)"]
 
 
 def test_an_early_goodbye_never_fires_the_closing_card_later(tmp_path):

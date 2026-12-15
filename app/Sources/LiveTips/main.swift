@@ -357,6 +357,7 @@ if args.contains("--probe") {
     probe(request: args.contains("--request"))
     exit(0)
 }
+CarryOverRunner.runAtLaunch()       // PB-278: before AppDelegate reads the support folder (Dev line: copy the old Volya settings once)
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

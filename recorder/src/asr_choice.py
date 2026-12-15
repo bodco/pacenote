@@ -4,7 +4,10 @@ The state lives in <app folder>/asr_model.json, written by the first-run benchma
 setup.sh install:whisper), by every call (its measured speed) and by Settings > Components (the person's choice):
   {"choice": "auto" | <repo>, "measured": {<repo>: {"power": x, "battery": x, "at": iso, "how": "bench"|"call"}}}
 The pick and the resolve are pure, so the tests run without MLX; `bench` imports MLX only when it runs.
-Never logs or stores transcript text: the benchmark speaks fixed sentences, a call stores only seconds."""
+Never logs or stores transcript text: the benchmark speaks fixed sentences, a call stores only seconds.
+PB-271: the bars are real-time factors (RTF = seconds of decoding per second of speech; speed_x = 1 / RTF), a lighter
+model is picked only when its WER on our reference calls passed (rules offer), and `Behind` is the flag that pauses
+secondary work while the queue is long."""
 from __future__ import annotations
 
 import datetime as dt
@@ -12,19 +15,28 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 # Mirror of rules/asr.yaml (a test keeps the two in step).
+_NO_WER = {"uk": None, "en": None, "mixed": None}
 RULES: dict = {
     "models": [
-        {"repo": "mlx-community/whisper-large-v3-turbo", "label": "Large v3 Turbo", "size_bytes": 1620000000},
-        {"repo": "mlx-community/whisper-small-mlx", "label": "Small", "size_bytes": 490000000},
+        {"repo": "mlx-community/whisper-large-v3-turbo", "label": "Large v3 Turbo", "size_bytes": 1620000000,
+         "family": "large-v3-turbo", "verified": True, "wer": dict(_NO_WER)},
+        {"repo": "mlx-community/whisper-large-v3-turbo-q8", "label": "Large v3 Turbo q8", "size_bytes": 870000000,
+         "family": "large-v3-turbo", "verified": False, "wer": dict(_NO_WER)},
+        {"repo": "mlx-community/whisper-large-v3-turbo-q4", "label": "Large v3 Turbo q4", "size_bytes": 470000000,
+         "family": "large-v3-turbo", "verified": False, "wer": dict(_NO_WER)},
+        {"repo": "mlx-community/whisper-small-mlx", "label": "Small", "size_bytes": 490000000,
+         "family": "small", "verified": True, "wer": dict(_NO_WER)},
     ],
-    "first_run": {"mode": "pick", "clip_s": 6, "runs": 3, "min_speed_x": 2.0, "battery_min_speed_x": 2.5,
+    "first_run": {"mode": "pick", "clip_s": 6, "runs": 3, "bench_audio_s": 30, "max_rtf": 0.6, "battery_max_rtf": 0.4,
                   "call_min_audio_s": 60},
+    "offer": {"max_wer_loss": 1.0, "langs": ["uk", "en", "mixed"]},
     "backlog": {"degrade_at": 2, "recover_at": 0, "recover_after": 5, "merge_max_s": 24.0, "merge_gap_s": 1.5, "max_segment": 20.0,
-                "soft_segment": 14.0, "warn_at": 5},
+                "soft_segment": 14.0, "warn_at": 5, "pause_secondary_over": 20, "resume_secondary_at": 2},
 }
 
 STATE_NAME = "asr_model.json"
@@ -40,6 +52,41 @@ def default_repo(rules: dict | None = None) -> str:
 
 def label_of(repo: str, rules: dict | None = None) -> str:
     return next((m["label"] for m in (rules or RULES)["models"] if m["repo"] == repo), repo)
+
+
+def _model(repo: str, rules: dict | None = None) -> dict:
+    return next((m for m in (rules or RULES)["models"] if m["repo"] == repo), {})
+
+
+def need_speed(on_battery: bool, rules: dict | None = None) -> float:
+    """PB-271: the speed_x a model needs, from the RTF bar of this power state (rules first_run max_rtf)."""
+    fr = (rules or RULES)["first_run"]
+    return 1.0 / float(fr["battery_max_rtf" if on_battery else "max_rtf"])
+
+
+def offerable(repo: str, rules: dict | None = None) -> bool:
+    """PB-271 (AC 3): the default always; a lighter model only once a Mac downloaded it (verified) and measured its WER
+    on every reference set (rules offer langs) no more than max_wer_loss points worse than the default's. A model
+    without numbers is never picked by itself; a person can still choose it in Settings > Components (owner W3)."""
+    r = rules or RULES
+    if repo == default_repo(r):
+        return True
+    m = _model(repo, r)
+    if not m.get("verified"):
+        return False
+    base, own = _model(default_repo(r), r).get("wer") or {}, m.get("wer") or {}
+    loss = float(r["offer"]["max_wer_loss"])
+    for lang in r["offer"]["langs"]:
+        b, w = base.get(lang), own.get(lang)
+        if not isinstance(b, (int, float)) or not isinstance(w, (int, float)) or w - b > loss + 1e-9:
+            return False
+    return True
+
+
+def bench_models(rules: dict | None = None) -> list[str]:
+    """What the benchmark measures (and may download): the models a call may pick by itself."""
+    r = rules or RULES
+    return [x for x in repos(r) if offerable(x, r)]
 
 
 # ---------------------------------------------------------------- this Mac
@@ -109,7 +156,8 @@ def call_measured(state: dict, repo: str, on_battery: bool) -> bool:
     return m.get("how_" + key) == "call" and isinstance(m.get(key), (int, float))
 
 
-def record_measure(state: dict, repo: str, speed_x: float, on_battery: bool, how: str) -> dict:
+def record_measure(state: dict, repo: str, speed_x: float, on_battery: bool, how: str,
+                   rules: dict | None = None) -> dict:
     st = dict(state)
     measured = dict(st.get("measured") or {})
     m = dict(measured.get(repo) or {})
@@ -117,10 +165,12 @@ def record_measure(state: dict, repo: str, speed_x: float, on_battery: bool, how
     m["at"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     m["how"] = how
     m["how_" + ("battery" if on_battery else "power")] = how     # which measure each power state holds
+    m["rtf_" + ("battery" if on_battery else "power")] = round(1.0 / max(float(speed_x), 1e-6), 3)   # PB-271
     measured[repo] = m
     st["measured"] = measured
-    # what Settings > Components shows (the app never repeats the pick): the model for each power state
-    st["pick"] = {"power": pick(measured, False), "battery": pick(measured, True)}
+    # what Settings > Components shows (the app never repeats the pick): the model for each power state, and why
+    st["pick"] = {"power": pick(measured, False, rules), "battery": pick(measured, True, rules)}
+    st["why"] = {"power": why(measured, False, rules), "battery": why(measured, True, rules)}
     return st
 
 
@@ -148,8 +198,8 @@ def pick(measured: dict, on_battery: bool, rules: dict | None = None) -> str:
 
 
 def _pick(measured: dict, on_battery: bool, r: dict) -> str:
-    need = float(r["first_run"]["battery_min_speed_x" if on_battery else "min_speed_x"])
-    order = repos(r)
+    need = need_speed(on_battery, r)
+    order = bench_models(r)           # PB-271: only models that passed the accuracy check
     failed = False
     for repo in order:
         s = _speed(measured or {}, repo, on_battery)
@@ -163,6 +213,27 @@ def _pick(measured: dict, on_battery: bool, r: dict) -> str:
             return repo
         failed = True
     return order[-1]
+
+
+def why(measured: dict, on_battery: bool, rules: dict | None = None) -> dict:
+    """PB-271 (AC 2): what Settings > Components says about this power state. reason: not_measured, keeps_up (the
+    default is within max_rtf), faster (a lighter model passed the accuracy check and is the pick), no_offer (the
+    default is over the bar and nothing lighter passed: it stays, the transcript may lag, owner W3)."""
+    r = rules or RULES
+    d = default_repo(r)
+    s = _speed(measured or {}, d, on_battery)
+    mx = float(r["first_run"]["battery_max_rtf" if on_battery else "max_rtf"])
+    p = pick(measured or {}, on_battery, r)
+    rtf = round(1.0 / s, 2) if s else None
+    if p != d:
+        reason = "faster"
+    elif rtf is None:
+        reason = "not_measured"
+    elif s >= need_speed(on_battery, r):
+        reason = "keeps_up"
+    else:
+        reason = "no_offer"
+    return {"reason": reason, "rtf": rtf, "max_rtf": mx, "model": p}
 
 
 def resolve(pinned: str | None, state: dict, on_battery: bool, is_installed=None, rules: dict | None = None) -> dict:
@@ -219,6 +290,10 @@ def bench_due(state: dict, is_installed=None, rules: dict | None = None) -> str 
         return f"the {label_of(t, r)} speech model for this Mac is not downloaded"
     if not st.get("bench") and not ((st.get("measured") or {}).get(default_repo(r))):
         return "the speech model speed was never measured"
+    b = st.get("bench")
+    if isinstance(b, dict) and b.get("models") != bench_models(r):
+        # PB-271: an update changed which models may be picked (new ones, new WER numbers): measure them once
+        return "the speech models changed since the last measure"
     return None
 
 
@@ -232,6 +307,44 @@ def target(state: dict, rules: dict | None = None) -> str:
     if r["first_run"].get("mode") != "pick":
         return default_repo(r)
     return pick((state or {}).get("measured") or {}, True, r)
+
+
+# ---------------------------------------------------------------- behind: secondary work waits (PB-271)
+
+# Set while transcription is far behind (rules backlog pause_secondary_over): secondary work (live translation, the
+# line embedding of PB-272) reads it and waits until the queue is back at resume_secondary_at. One recorder per call.
+BEHIND = threading.Event()
+
+
+class Behind:
+    """The worker calls observe(waiting) before each decode; the caller logs on and off. peak is the call's longest
+    queue (telemetry queue_peak)."""
+
+    def __init__(self, rules: dict | None = None, flag: "threading.Event | None" = None):
+        r = (rules or RULES)["backlog"]
+        self.over, self.until = int(r["pause_secondary_over"]), int(r["resume_secondary_at"])
+        self.flag = BEHIND if flag is None else flag
+        self.flag.clear()
+        self.peak = 0
+        self.times = 0
+
+    def observe(self, waiting: int) -> str | None:
+        self.peak = max(self.peak, int(waiting))
+        if not self.flag.is_set() and waiting > self.over:
+            self.flag.set()
+            self.times += 1
+            return "on"
+        if self.flag.is_set() and waiting <= self.until:
+            self.flag.clear()
+            return "off"
+        return None
+
+
+def call_numbers(meter: dict, behind: Behind) -> dict:
+    """status.json fields for the app (call_ended asr_rtf, queue_peak): numbers only, never text."""
+    audio, dec = float(meter.get("audio_s") or 0), float(meter.get("decode_s") or 0)
+    return {"asr_rtf": round(dec / audio, 2) if audio > 0 else None, "queue_peak": behind.peak,
+            "asr_behind": behind.flag.is_set()}
 
 
 # ---------------------------------------------------------------- the backlog
@@ -302,6 +415,19 @@ def _say_clip(text: str, path: Path) -> "object | None":
         return None
 
 
+def fill_clips(clips: list, seconds: float) -> list:
+    """PB-271 (AC 1): the clips repeated until they hold `seconds` of speech (the benchmark times about 30 s)."""
+    if not clips:
+        return []
+    out, total, i = [], 0.0, 0
+    while total < seconds:
+        c = clips[i % len(clips)]
+        out.append(c)
+        total += len(c) / 16000
+        i += 1
+    return out
+
+
 def measure(transcribe, clips: list, runs: int) -> float | None:
     """speed_x of `transcribe(audio)` over the clips: a warm-up decode, then the median of `runs` timed passes."""
     import statistics
@@ -318,10 +444,16 @@ def measure(transcribe, clips: list, runs: int) -> float | None:
     return total_audio / max(statistics.median(times), 1e-6)
 
 
-def mark_bench(state: dict, result: str) -> dict:
+def mark_bench(state: dict, result: str, rules: dict | None = None) -> dict:
     """The benchmark ran on this Mac (bench_due() stops asking for it); no text, a time and a word."""
     st = dict(state or {})
-    st["bench"] = {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "result": result}
+    st["bench"] = {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "result": result,
+                   "models": bench_models(rules)}      # PB-271: bench_due() asks again when this list changes
+    # PB-271: the pick and its reason follow these rules also when no measure was written now (a call's measure won,
+    # or a file from PB-263 still says Small), so Settings and the logs show what a call will use
+    measured = st.get("measured") or {}
+    st["pick"] = {"power": pick(measured, False, rules), "battery": pick(measured, True, rules)}
+    st["why"] = {"power": why(measured, False, rules), "battery": why(measured, True, rules)}
     return st
 
 
@@ -339,10 +471,13 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
         out("Speech model speed: not measured (no speech synthesis on this Mac)")
         save_state(path, mark_bench(load_state(path), "no speech synthesis"))   # tried: not again at every update
         return 0
+    clips = fill_clips(clips, float(r["first_run"]["bench_audio_s"]))   # PB-271: about 30 s of speech per pass
     import mlx_whisper  # type: ignore
-    need = float(r["first_run"]["battery_min_speed_x" if batt else "min_speed_x"])
+    need = need_speed(batt, r)
     for m in r["models"]:
         repo = m["repo"]
+        if not offerable(repo, r):    # PB-271: a model that never passed the accuracy check is not measured nor downloaded
+            continue
         if not installed(repo, hub):
             if r["first_run"].get("mode") != "pick":
                 break
@@ -356,10 +491,10 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
         s = measure(tr, clips, int(r["first_run"]["runs"]))
         if s is None:
             break
-        out(f"Speech model {m['label']}: {s:.1f}x real time ({'battery' if batt else 'power'})")
+        out(f"Speech model {m['label']}: real-time factor {1 / s:.2f} ({'battery' if batt else 'power'})")
         state = load_state(path)          # the person may have chosen a model in Settings meanwhile
         if not call_measured(state, repo, batt):
-            state = record_measure(state, repo, s, batt, "bench")
+            state = record_measure(state, repo, s, batt, "bench", r)
             save_state(path, state)
         else:
             s = _speed(state.get("measured") or {}, repo, batt) or s   # a real call's measure wins over three clips
@@ -371,7 +506,7 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
         out(f"Downloading the {label_of(t, r)} speech model...")
         from huggingface_hub import snapshot_download  # type: ignore
         snapshot_download(t, cache_dir=str(hub))
-    state = mark_bench(load_state(path), "measured")
+    state = mark_bench(load_state(path), "measured", r)
     save_state(path, state)
     p = resolve(None, state, batt, lambda x: installed(x, hub), r)
     out(f"Speech model for calls: {p['model']} ({p['source']})")

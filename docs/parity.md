@@ -83,7 +83,7 @@ These are small, but slice 1 hits the first three.
 | A4 | Audio source as an abstraction (mic, loopback, file) for tests and CI | not in code yet; `recorder/src/fromfile.py` transcribes a finished WAV only | core (new) | `--source file` that feeds a WAV into the same pipe | 1 |
 | A5 | Stalled-capture watchdog: kill and restart the helper, backoff up to 60 s | `recorder/src/transcriber.py:5150-5210` | core | as is | 1 |
 | A6 | Voice activity detection and segmenter | `recorder/src/transcriber.py:560` (`Vad`, webrtcvad), `604` (`Segmenter`) | core | as is (wheel to verify) | 1 |
-| A7 | Speech to text with Whisper | `recorder/src/transcriber.py:760` (`Whisper`, `mlx_whisper`), `FakeWhisper:889`; `app/Resources/setup.sh:18` | core on macOS API (MLX) | faster-whisper (CPU int8, CUDA) or whisper.cpp with OpenVINO, picked by the W3 benchmark; PB-263: the pick, the per-call measure and the backlog's longer chunks are portable core (`recorder/src/asr_choice.py`, rules/asr.yaml), only `bench` and the model list are MLX | 1 |
+| A7 | Speech to text with Whisper | `recorder/src/transcriber.py:760` (`Whisper`, `mlx_whisper`), `FakeWhisper:889`; `app/Resources/setup.sh:18` | core on macOS API (MLX) | faster-whisper (CPU int8, CUDA) or whisper.cpp with OpenVINO, picked by the W3 benchmark; PB-263: the pick, the per-call measure and the backlog's longer chunks are portable core (`recorder/src/asr_choice.py`, rules/asr.yaml), only `bench` and the model list are MLX; PB-271: the RTF bars, the WER gate (`offerable`) and the 'behind' flag are portable core too, the WER numbers come per platform from `tools/asr_model_wer.py` (MLX) | 1 |
 | A8 | Language handling: share, script fixes, restricted detection, dictionary | `recorder/src/transcriber.py:235` (`fix_lang_by_script`), `296` (`LangShare`), `777` (detection); `rules/asr_filters.yaml` | core (detection uses MLX internals) | as is, detection through the new backend | 1 |
 | A9 | Translation of lines in another language | `recorder/src/translate.py`, `transcriber.py:422-480` | core | as is | 1 |
 | A10 | Transcript writer: one line per utterance, `<stem>.md` | `recorder/src/transcriber.py:947` (`Writer`) | core | as is | 1 |
@@ -175,6 +175,8 @@ These are small, but slice 1 hits the first three.
 | E5 | Pacenote browser (own web view for sources and research) | `LiveTips/PacenoteBrowser.swift`, `GooglePicker.swift` (`WKWebView`) | macOS API (WebKit) | Tauri webview windows | 2 |
 | E6 | Features registry, What's new | `LiveTips/Features.swift`, `WhatsNewWindow.swift`, `rules/whatsnew.yaml` | Swift UI + Swift logic | web UI | 6 |
 | E7 | Team tab for a lead (calls of the people they see) | `LiveTips/TeamTab.swift`, `LiveTipsCore/TeamCalls.swift` | Swift UI + Swift logic | web UI | 5 |
+
+| E8 | Variant label on Home ("Dev" from the variant file `badge`) and the one-time copy of the old Volya settings into the Dev folder (PB-278) | `LiveTips/VariantBadge.swift`, `CarryOverRunner.swift`, `LiveTipsCore/CarryOver.swift`, `app/variants/*.json` | Swift UI + Swift logic | web UI label from the same variant field; the copy rule moves to the core | 6 |
 
 ### F. Integrations
 

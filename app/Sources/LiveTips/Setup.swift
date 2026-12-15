@@ -513,11 +513,11 @@ struct SetupView: View {
     @State private var showLog = false
 
     // 2026-10-26 (owner): the welcome tour's look: header, one soft card, one big button.
+    // PB-9 (R6): the head of the service windows, the parts as a flat block (a white card in Volya), the button in the style.
     var body: some View {
-        VStack(spacing: 14) {
-            WindowHeader(symbol: "arrow.down.circle", title: L("setup.title"),
-                         subtitle: L("setup.subtitle"))
-            VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 14) {
+            ServiceHead(title: L("setup.title"), sub: L("setup.subtitle"))
+            ServiceCard(padding: 6) {
                 ForEach(model.steps) { s in
                     HStack(alignment: .top, spacing: 10) {
                         icon(s.state).frame(width: 18)
@@ -531,8 +531,7 @@ struct SetupView: View {
                     .padding(.vertical, 6)
                 }
             }
-            .ltCard()
-            SetupLoader(model: model, showButton: false)
+            SetupLoader(model: model, showButton: false, problemBlock: true)
             DisclosureGroup(L("home.week.details"), isExpanded: $showLog) {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -552,16 +551,24 @@ struct SetupView: View {
                 Text(last).font(PN.Font.caption.monospaced()).foregroundStyle(PN.C.text3).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
-            VStack(spacing: 8) {
-                LTPrimaryButton(title: model.allRequiredOK ? L("setup.allInstalled") : (model.busy ? L("setup.installing") : L("setup.installAll")),
-                                symbol: model.allRequiredOK ? "checkmark" : (model.busy ? nil : "arrow.down")) {
-                    Task { await model.installMissing() }
+            ServiceFooter {
+                HStack(spacing: 10) {
+                    Button(L("about.components.check")) { Task { await model.checkAll() } }.buttonStyle(.pnTertiary).foregroundStyle(PN.C.text3)
+                        .disabled(model.busy)
+                    if !model.failureShown { CopyDiagnosticsButton() }     // PB-243: a failed part shows its own, next to Retry
+                    Spacer()
+                    let symbol: String? = model.allRequiredOK ? "checkmark" : (model.busy ? nil : "arrow.down")
+                    Button { Task { await model.installMissing() } } label: {
+                        HStack(spacing: 6) {
+                            if let symbol { Image(systemName: symbol).accessibilityHidden(true) }
+                            Text(model.allRequiredOK ? L("setup.allInstalled") : (model.busy ? L("setup.installing") : L("setup.installAll")))
+                        }
+                        .frame(minWidth: 200)
+                    }
+                    .buttonStyle(.pnPrimary)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.busy || model.allRequiredOK)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.busy || model.allRequiredOK)
-                Button(L("about.components.check")) { Task { await model.checkAll() } }.buttonStyle(.pnTertiary).foregroundStyle(PN.C.text3)
-                    .disabled(model.busy)
-                if !model.failureShown { CopyDiagnosticsButton() }     // PB-243: a failed part shows its own, next to Retry
             }
         }
         .padding(.horizontal, 28).padding(.vertical, 22)
@@ -587,6 +594,7 @@ struct SetupLoader: View {
     @ObservedObject var model: SetupModel
     var showButton = true
     var compact = false
+    var problemBlock = false
 
     var failed: [SetupModel.Step] { model.steps.filter { $0.state == .failed } }
 
@@ -612,26 +620,32 @@ struct SetupLoader: View {
                     if !failed.isEmpty { CopyDiagnosticsButton() }
                 }
             } else if !model.busy && !failed.isEmpty {
-                ForEach(failed.filter { f in    // PB-207: one row per plain-named group (the first failed step is the cause)
-                    guard let g = RequiredGroup.all.first(where: { $0.steps.contains(f.id) }) else { return true }
-                    return failed.first { g.steps.contains($0.id) }?.id == f.id
-                }) { s in
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(PN.C.danger).accessibilityHidden(true)
-                        Text((RequiredGroup.all.first { $0.steps.contains(s.id) }?.title ?? s.title) + (s.detail.isEmpty ? "" : ": " + s.detail)).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                            .lineLimit(compact ? 1 : 3).fixedSize(horizontal: false, vertical: !compact)
-                    }
-                }
-                HStack(alignment: .top, spacing: 8) {     // PB-243: Copy diagnostics next to Retry
-                    Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
-                    CopyDiagnosticsButton()
-                }
+                // PB-9 (R6): in the service windows what failed sits on their error block, Retry with it;
+                // Settings, the call banner and the AI account connection keep the plain rows until their own step
+                if problemBlock { ServiceProblem { failedRows } } else { failedRows }
             } else if showButton && !model.busy && model.checked && !model.allRequiredOK {
                 Button(L("setup.installAll")) { Task { await model.installMissing() } }.buttonStyle(.pnPrimary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in if model.busy { model.objectWillChange.send() } }
+    }
+
+    @ViewBuilder var failedRows: some View {
+        ForEach(failed.filter { f in    // PB-207: one row per plain-named group (the first failed step is the cause)
+            guard let g = RequiredGroup.all.first(where: { $0.steps.contains(f.id) }) else { return true }
+            return failed.first { g.steps.contains($0.id) }?.id == f.id
+        }) { s in
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(PN.C.danger).accessibilityHidden(true)
+                Text((RequiredGroup.all.first { $0.steps.contains(s.id) }?.title ?? s.title) + (s.detail.isEmpty ? "" : ": " + s.detail)).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                    .lineLimit(compact ? 1 : 3).fixedSize(horizontal: false, vertical: !compact)
+            }
+        }
+        HStack(alignment: .top, spacing: 8) {     // PB-243: Copy diagnostics next to Retry
+            Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
+            CopyDiagnosticsButton()
+        }
     }
 
     var nowLine: String {

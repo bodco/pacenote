@@ -49,3 +49,32 @@ func speechModelPB263() {
     expect(SpeechModel.summary(back) == "whisper-large-v3-turbo (chosen)" && SpeechModel.summary(SpeechModel.State()) == "auto power=whisper-large-v3-turbo battery=whisper-large-v3-turbo",
            "PB-263 r2: a chosen model and an unmeasured Mac in the logs")
 }
+
+/// PB-271: the quantized turbo models are known but listed only once verified, Settings says why the model was picked
+/// (from asr_model.json > why), and call_ended carries the call's RTF and queue peak as buckets.
+func speechModelPB271() {
+    let turbo = "mlx-community/whisper-large-v3-turbo", q8 = "mlx-community/whisper-large-v3-turbo-q8"
+    expect(SpeechModel.models.map(\.repo).prefix(3) == [turbo, q8, "mlx-community/whisper-large-v3-turbo-q4"],
+           "PB-271: the quantized turbo models follow the default")
+    expect(!SpeechModel.listed.contains { $0.repo == q8 } && SpeechModel.listed.first?.repo == turbo,
+           "PB-271: an unverified model is not listed in Settings")
+    let file = """
+    {"measured": {"\(turbo)": {"power": 1.39}}, "why": {"power": {"reason": "faster", "rtf": 0.72, "max_rtf": 0.6, "model": "\(q8)"},
+     "battery": {"reason": "no_offer", "rtf": 0.72, "max_rtf": 0.4, "model": "\(turbo)"}}}
+    """.data(using: .utf8)
+    let s = SpeechModel.parse(file)
+    expect(s.whyPower == SpeechModel.Why(reason: "faster", rtf: 0.72, maxRtf: 0.6, model: q8), "PB-271: the reason is read")
+    let t = SpeechModel.whyText(s.whyPower)
+    expect(t?.key == "cmp.speech.why.faster" && t?.values["rtf"] == "0.72" && t?.values["max"] == "0.6"
+           && t?.values["name"] == "Large v3 Turbo q8", "PB-271: Settings says the RTF, the limit and the faster model")
+    expect(SpeechModel.whyText(s.whyBattery)?.key == "cmp.speech.why.noOffer", "PB-271: nothing as accurate: it says so")
+    expect(SpeechModel.whyText(SpeechModel.Why(reason: "not_measured", rtf: nil, maxRtf: 0.6, model: turbo)) == nil,
+           "PB-271: nothing measured, no reason line")
+    expect(SpeechModel.parse(nil).whyPower == nil, "PB-271: an old file has no reason")
+    expect(SpeechModel.rtfBucket(0.2) == "0-0.4" && SpeechModel.rtfBucket(0.4) == "0.4-0.6" && SpeechModel.rtfBucket(0.6) == "0.6-1"
+           && SpeechModel.rtfBucket(1.3) == "1+" && SpeechModel.rtfBucket(nil) == nil, "PB-271: asr_rtf buckets")
+    expect(SpeechModel.queueBucket(0) == "0" && SpeechModel.queueBucket(5) == "2-5" && SpeechModel.queueBucket(21) == "21-100"
+           && SpeechModel.queueBucket(400) == "100+" && SpeechModel.queueBucket(nil) == nil, "PB-271: queue_peak buckets")
+    expect(UsageLog.line("call_ended", ["minutes": 30, "asr_rtf": "0.6-1", "queue_peak": "21-100"]) != nil,
+           "PB-271: the usage log takes asr_rtf and queue_peak")
+}

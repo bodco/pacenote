@@ -42,7 +42,7 @@ public struct LocalFileSink: UsageSink {
 public enum UsageLog {
     /// Events and their parameters (rules/usage.yaml > events). An unknown event or parameter is not written.
     public static let events: [String: [String]] = [
-        "call_started": ["type", "sales", "has_brief"], "call_ended": ["minutes"], "call_resumed": ["n"],      // PB-130
+        "call_started": ["type", "sales", "has_brief"], "call_ended": ["minutes", "asr_rtf", "queue_peak"], "call_resumed": ["n"],      // PB-130, PB-271
         "prepare_run": ["type", "source", "seconds"],
         "prepare_again": [], "presentation_mode_on": [], "slide_sync": ["variant"], "rehearsal_started": [],
         "rehearsal_finished": ["score"], "transcribe_run": ["source", "minutes"], "search_calls": [], "followup_written": [],

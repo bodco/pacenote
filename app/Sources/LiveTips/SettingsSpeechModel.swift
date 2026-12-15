@@ -28,7 +28,7 @@ struct SpeechModelSection: View {
         Section {
             Picker(L("cmp.speech.choice"), selection: Binding(get: { state.choice }, set: { save($0) })) {
                 Text(L("cmp.speech.auto")).tag("auto")
-                ForEach(SpeechModel.models, id: \.repo) { m in Text(m.label).tag(m.repo) }
+                ForEach(SpeechModel.listed, id: \.repo) { m in Text(m.label).tag(m.repo) }     // PB-271: verified only
             }
             .disabled(duringCall)
             VStack(alignment: .leading, spacing: 2) {
@@ -38,6 +38,11 @@ struct SpeechModelSection: View {
                         .font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 } else {
                     Text(L("cmp.speech.notMeasured")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                }
+                // PB-271: why this model, from the measured real-time factor (only while Automatic decides)
+                if state.choice == "auto", let w = SpeechModel.whyText(batt ? state.whyBattery : state.whyPower) {
+                    Text(L(w.key, w.values)).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .accessibilityElement(children: .combine)

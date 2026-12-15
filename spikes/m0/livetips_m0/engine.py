@@ -3876,30 +3876,38 @@ class Engine:
         self.out_tips.write(item)
 
     def _closing_card(self, now: float) -> None:
-        """PB-252 (owner 15.12): once a call, 5 minutes before the end of a known budget or on the first goodbye (not in
-        the first 10 minutes): our promises with their dates, theirs, and the agenda items and best outcome points of
+        """PB-252 (owner 15.12): once a call, 5 minutes before the end of a known budget or when both sides say goodbye
+        (the first goodbye when the budget is a guess; never in the first 10 minutes): our promises with their dates, theirs, and the agenda items and best outcome points of
         the Sheet not covered yet. From the call picture, no model call."""
         tc = getattr(self, "time_coach", None)
         if tc is None or getattr(self, "_closing_done", False) or self.paused:
             return
         b, elapsed = self.time_budget(now), self._elapsed(now)
         due = b.known and b.total_s - elapsed <= time_budget.CLOSING_BEFORE_S
-        bye = any(at >= time_budget.CLOSING_MIN_S and elapsed - at <= time_budget.GOODBYE_RECENT_S
-                  for at in tc.bye_at.values())         # a recent goodbye after 10 minutes, never one 4 minutes in
+        if b.known:   # review r1: one "see you at the demo" mid-call is no end; with a known end both sides say goodbye
+            bye = tc.both_said_bye(elapsed) and min(tc.bye_at.values()) >= time_budget.CLOSING_MIN_S
+        else:         # a recent goodbye after 10 minutes, never one 4 minutes in
+            bye = any(at >= time_budget.CLOSING_MIN_S and elapsed - at <= time_budget.GOODBYE_RECENT_S
+                      for at in tc.bye_at.values())
         if not (due or bye) or elapsed < time_budget.CLOSING_MIN_S or self._budget_stops() or self.tips_off():
             return
-        self._closing_done = True
         if meeting_role(self.meta()):         # an interview call (any role) keeps its own cards, as _time_card
+            self._closing_done = True
             return
         st = agenda_mod.states(self.agenda_items, self.agenda_done, self.agenda_now, self.agenda_manual, self._raised_idx())
         full = self.agenda_full or [t for t, _ in self.agenda_items]
         uk = self._ui_uk()
         txt = time_budget.closing_texts(self.situation, zip(full, st), tc.sheet(self._sheet, now), uk)
         t = s_to_hms(now)
+        if not txt["items"]:      # review r1: nothing to list yet, the card waits (logged once), it is not spent
+            if not getattr(self, "_closing_empty_logged", False):
+                self._closing_empty_logged = True
+                self.out_timing.write({"src": t, "outcome": "closing_card_empty", "why": "time" if due else "bye",
+                                       "budget_min": b.minutes, "budget_from": b.source, "emit_at": now})
+            return
+        self._closing_done = True
         self.out_timing.write({"src": t, "outcome": "closing_card", "n": len(txt["items"]), "why": "time" if due else "bye",
                                "budget_min": b.minutes, "budget_from": b.source, "emit_at": now})
-        if not txt["items"]:
-            return
         item = {"schema_version": 1, "engine": "app", "kind": "tip", "level": "orange", "trigger": "timer_checkpoint",
                 "uid": time_budget.CLOSING_UID, "src": t, "t": t, "at": t, "gist": txt["gist"], "items": txt["items"],
                 "note": "з картини дзвінка, без перевірки" if uk else "from the call picture, unchecked"}

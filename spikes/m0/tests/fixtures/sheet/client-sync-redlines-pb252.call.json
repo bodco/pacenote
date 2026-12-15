@@ -26,7 +26,7 @@
  "lines": [
   [5, "them", "en", "Hi Emily, can you hear me well?"],
   [150, "them", "en", "So for Phase 2 we still have the invoice export open."],
-  [200, "me", "en", "Yes, let's start with Phase 2 and then move to the roadmap."],
+  [200, "me", "en", "Sure, let's start with Phase 2 and then move to the roadmap."],
   [240, "them", "en", "Phase 2 is still not closed on our side, honestly."],
   [276, "them", "en", "Let's agree the next steps for that first."],
   [320, "them", "en", "And Phase 2 billing is a separate question."],
@@ -34,6 +34,7 @@
   [1000, "them", "en", "We would need it by Friday, January 15."],
   [1100, "me", "en", "Sure, I'll send the recap tomorrow."],
   [1150, "me", "en", "Sure, we can handle ten thousand users."],
+  [1200, "me", "en", "Sorry, I can't promise a timeline yet, no figures until the estimate."],
   [2220, "me", "en", "I think we could do the reporting module for about 5,000 dollars."],
   [2300, "me", "en", "Sure, the price would be around 6,000 dollars then."],
   [2500, "them", "en", "Can you also add the audit log export?"],

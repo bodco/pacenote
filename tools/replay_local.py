@@ -7,7 +7,7 @@ no audio, no Whisper, no Claude. The model engine has its own replay (livetips_m
       [--timing <stem>.md.timing.jsonl] [--facts <stem>.facts.json] [--cards <stem>.cards.json]
       [--config <work>/Tools/LiveTips/config.json] [--set semantic_fact_min=0.55 ...]
       [--embed-url http://127.0.0.1:11435 | --model-dir <app root>/models/bge-m3-int8]
-      [--call-type auto] [--compare]
+      [--call-type auto] [--compare] [--batch-s 6]
 
 Lines come from the transcript (<stem>.md as written live; <stem>.named.md works too) and are fed in the
 order and at the moment the recorder saw them (`written` in the timing sidecar). The replay clock replaces
@@ -18,7 +18,8 @@ Writes into --out (keep it outside the repository: it holds call text):
   <stem>.local.semantic.jsonl  every semantic decision with its reason (shown or why not)
   <stem>.local-report.md       shows, rejections by reason and, with --compare, live vs replay
   <stem>.local-summary.json    the same numbers for scripts and checks
-  <stem>.replay-line-vectors.npz  line vectors (one line per request, as live), so a rerun embeds nothing new
+  <stem>.replay-line-vectors.npz  line vectors (one line per request, as live before PB-272), so a rerun embeds
+                                  nothing new; with --batch-s <stem>.replay-batch-vectors.npz (lines in batches, as live)
 
 --compare reads the live <stem>.tips.jsonl and <stem>.semantic.jsonl next to --md.
 --embed-url talks to the running engine (the app's built-in one or Ollama); --model-dir runs the same
@@ -214,9 +215,12 @@ def build_cfg(config: Path | None, sets: list[str]) -> dict:
 
 
 def run(lines: list[RLine], facts_path: Path | None, cards_path: Path | None, cfg: dict, client,
-        out_dir: Path, stem: str, call_type: str = "auto", semantic: bool = True, extra_cards: list | None = None) -> dict:
+        out_dir: Path, stem: str, call_type: str = "auto", semantic: bool = True, extra_cards: list | None = None,
+        batch_s: float = 0.0) -> dict:
     """Feed the lines through the local layer exactly as the recorder's process() does. Returns paths.
-    `extra_cards`: cards of the Meeting Sheet shape (T.sheet_cards), added as the live sheet would add them."""
+    `extra_cards`: cards of the Meeting Sheet shape (T.sheet_cards), added as the live sheet would add them.
+    batch_s > 0 (PB-272): semantic lines go in batches as live (SemanticLive.batch_due: the interval since the first
+    waiting line, a full batch, a question of theirs while there are facts), on the replay clock; 0 = one by one."""
     out_dir.mkdir(parents=True, exist_ok=True)
     tips = out_dir / f"{stem}.local-tips.jsonl"
     base = out_dir / f"{stem}.local.md"           # SemanticLive derives <stem>.local.semantic.jsonl / .npz from it
@@ -247,7 +251,19 @@ def run(lines: list[RLine], facts_path: Path | None, cards_path: Path | None, cf
             sem.state = "on"
         names = cfg.get("name_aliases") or []
         min_words = int(cfg.get("semantic_min_words", T.DEFAULTS["semantic_min_words"]))
+        bmax = int(cfg.get("semantic_batch_max", T.DEFAULTS["semantic_batch_max"]))
+        pending: list = []
+        first_w = [0.0]
+
+        def flush(at: float) -> None:
+            if pending:
+                clock.t = at
+                if sem.has_targets():
+                    sem.process_batch(list(pending))
+                pending.clear()
         for ln in lines:
+            if batch_s and pending and ln.written - first_w[0] >= batch_s:
+                flush(first_w[0] + batch_s)
             clock.t = ln.written
             line = T.Line(ln.ch, ln.t, ln.lang, ln.text)
             q = None
@@ -258,8 +274,17 @@ def run(lines: list[RLine], facts_path: Path | None, cards_path: Path | None, cf
             cards.check(line)                     # the keyword path runs right after submit, before the embedding
             facts.check(line)
             if sem is not None and T.word_count(ln.text) >= min_words:
+                if batch_s:
+                    if not pending:
+                        first_w[0] = ln.written
+                    pending.append((line, q is not None))
+                    if len(pending) >= bmax or (q is not None and ln.ch == "them" and sem.F is not None):
+                        flush(ln.written + 0.06)
+                    continue
                 clock.t = ln.written + 0.06       # live median embedding latency
                 sem._process(line, q is not None)
+        if batch_s and sem is not None:
+            flush(first_w[0] + batch_s)
     finally:
         T.now = old_now
         T.MEETING.clear()
@@ -392,6 +417,8 @@ def main(argv=None) -> int:
     ap.add_argument("--call-type", default="auto")
     ap.add_argument("--no-semantic", action="store_true")
     ap.add_argument("--compare", action="store_true")
+    ap.add_argument("--batch-s", type=float, default=0.0,
+                    help="PB-272: embed lines in batches as live (6 = the recorder's semantic_batch_s); 0 = one by one")
     a = ap.parse_args(argv)
     md = a.md.expanduser()
     stem = md.name[:-len(".named.md")] if md.name.endswith(".named.md") else md.stem
@@ -402,19 +429,23 @@ def main(argv=None) -> int:
     cfg = build_cfg(a.config.expanduser() if a.config else None, a.set)
     out = a.out.expanduser()
     out.mkdir(parents=True, exist_ok=True)
-    client = None if a.no_semantic else make_client(a, cfg, out / f"{stem}.replay-line-vectors.npz")
+    # PB-272: batched lines get their own vector cache (a batch request gives slightly different int8 vectors)
+    vec_name = f"{stem}.replay-batch-vectors.npz" if a.batch_s else f"{stem}.replay-line-vectors.npz"
+    client = None if a.no_semantic else make_client(a, cfg, out / vec_name)
     seeded = 0
     seed = a.seed_vectors or sib(".semantic.npz")
     if client is not None and not a.no_seed and seed.exists():
         seeded = client.seed(seed.expanduser())
     lines = load_lines(md, timing)
-    if client is not None:
-        # One line per request, as live: the int8 model quantizes each request as a whole, so a line embedded in a
-        # batch with others gets a slightly different vector (scores moved by up to 0.03 and changed what showed).
+    if client is not None and not a.batch_s:
+        # One line per request, as live before PB-272: the int8 model quantizes each request as a whole, so a line
+        # embedded in a batch with others gets a slightly different vector (scores moved by up to 0.03 and changed
+        # what showed). With --batch-s the lines are embedded in the batches the replay makes, as live now.
         for x in lines:
             if T.word_count(x.text) >= int(cfg.get("semantic_min_words", 3)):
                 client.embed([x.text])
-    paths = run(lines, facts, cards, cfg, client, out, stem, a.call_type, semantic=client is not None)
+    paths = run(lines, facts, cards, cfg, client, out, stem, a.call_type, semantic=client is not None,
+                batch_s=float(a.batch_s or 0.0))
     tid = _title_ids(facts)
     rep = shows(paths["tips"], tid)
     rej = rejections(paths["semantic"])
