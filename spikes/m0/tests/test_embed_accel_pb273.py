@@ -262,10 +262,124 @@ def test_lt_index_rebuilds_once_even_when_it_waits_for_a_file(tmp_path):
     assert "except S.IndexBusy:" in run and "if not again:" in run   # the rerun never turns a done run into an error
 
 
-def test_coreml_upgrade_waits_while_the_server_is_interactive():
-    src = (REPO / "spikes" / "m0" / "livetips_m0" / "embed_server.py").read_text(encoding="utf-8")
-    body = src[src.index("def upgrade():"):src.index("threading.Thread(target=upgrade")]
-    assert body.index('while prio.mode == "interactive"') < body.index("sw.upgrade(")
+class _Stop(Exception):
+    pass
+
+
+class UpgradeSim:
+    """A fake clock for upgrade_when_quiet: events {time: mode} change the Priority band, the run ends at `until`."""
+
+    def __init__(self, prio, events, until):
+        self.t, self.prio, self.events, self.until = 0.0, prio, dict(events), until
+
+    def clock(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+        for at in sorted(self.events):
+            if at <= self.t:
+                self.prio.set(self.events.pop(at))
+        if self.t > self.until:
+            raise _Stop()
+
+
+class SpySwitch:
+    def __init__(self, inner=None):
+        self.inner, self.calls, self.check = inner, [], None
+
+    def upgrade(self, name, make, busy=None):
+        self.calls.append(name)
+        if self.inner is None:
+            self.check = {"ok": True}
+            return True
+        r = self.inner.upgrade(name, make, busy=busy)
+        self.check = self.inner.check
+        return r
+
+
+def _prio():
+    return E.Priority({"embed_server": {"background": True}}, apply=lambda bg: None)
+
+
+def test_coreml_upgrade_never_starts_when_a_call_lifts_the_band_soon_after_the_start():
+    """Fix r2: the server starts in the background band, IndexService lifts it to interactive 1-2 s later (a call):
+    the compile and the CPU check pass must not start."""
+    prio = _prio()
+    sim = UpgradeSim(prio, {1.5: "interactive"}, until=600)
+    sw = SpySwitch()
+    with pytest.raises(_Stop):
+        E.upgrade_when_quiet(sw, "coreml", lambda: None, prio, E.Activity(60), poll_s=0.5,
+                             clock=sim.clock, sleep=sim.sleep)
+    assert sw.calls == []
+
+
+def test_coreml_upgrade_starts_after_30_s_in_the_background_band():
+    prio = _prio()
+    sim = UpgradeSim(prio, {2: "interactive", 100: "background"}, until=600)
+    sw = SpySwitch()
+    assert E.upgrade_when_quiet(sw, "coreml", lambda: None, prio, E.Activity(60), poll_s=1.0,
+                                clock=sim.clock, sleep=sim.sleep) is True
+    assert sw.calls == ["coreml"] and 130 <= sim.t <= 132        # 30 s of calm after the call, not before
+
+
+def test_coreml_upgrade_never_starts_after_a_release():
+    prio = _prio()
+    act = E.Activity(60)
+    act.release(40)                                             # PB-272: the server is about to quit
+    sim = UpgradeSim(prio, {}, until=600)
+    sw = SpySwitch()
+    with pytest.raises(_Stop):
+        E.upgrade_when_quiet(sw, "coreml", lambda: None, prio, act, poll_s=5.0, clock=sim.clock, sleep=sim.sleep)
+    assert sw.calls == []
+
+
+def test_a_request_racing_the_move_to_coreml_never_loads_the_cpu_model_again():
+    """Fix r2 (finding 4): the move (accel set, cpu freed) lands between the request's look at accel and its use of
+    the CPU model. Before the fix the request saw accel None, then cpu None, and loaded 600 MB again beside CoreML."""
+    made = []
+    sw = E.SwitchEngine(lambda: made.append(1) or Eng(_vec()), min_cos=0.98, max_pair_diff=0.03)
+    acc = Eng(_vec())
+    real = sw.lock
+
+    class SwapOnFirstLock:
+        fired = False
+
+        def __enter__(self):
+            real.acquire()
+            if not SwapOnFirstLock.fired:
+                SwapOnFirstLock.fired = True
+                sw.accel, sw.backend, sw.cpu = acc, "coreml", None    # what upgrade() does under the lock
+            return self
+
+        def __exit__(self, *exc):
+            real.release()
+            return False
+    sw.accel = None
+    sw.lock = SwapOnFirstLock()
+    assert sw.embed(["a"]).shape == (1, 32)
+    assert made == [1]                                  # only the first load, at the start
+
+
+def test_a_call_during_the_compile_defers_the_upgrade_and_keeps_the_cpu_model():
+    prio = _prio()
+    cpu = Eng(_vec())
+    acc = Eng(_vec())
+
+    def compile_then_call():
+        prio.set("interactive")                                 # the call starts while CoreML compiles
+        return acc
+    sw = E.SwitchEngine(lambda: cpu, min_cos=0.98, max_pair_diff=0.03)
+    assert sw.upgrade("coreml", compile_then_call, busy=lambda: prio.mode != "background") is False
+    assert sw.check["deferred"] is True and sw.backend == "cpu" and sw.cpu is cpu
+    assert cpu.calls == 0 and acc.calls == 0                    # no check pass on either model during the call
+    sim = UpgradeSim(prio, {50: "background", 90: "background"}, until=600)   # calls end at 50, the next at 90
+    spy = SpySwitch(sw)
+    makes = iter([compile_then_call, lambda: acc])
+    assert E.upgrade_when_quiet(spy, "coreml", lambda: next(makes)(), prio, E.Activity(60), poll_s=1.0,
+                                clock=sim.clock, sleep=sim.sleep) is True
+    assert len(spy.calls) == 2 and sw.backend == "coreml"      # deferred at 80, done after 30 s calm from 90
+    assert 120 <= sim.t <= 122
 
 
 def test_evidence_pacer_without_a_meter_keeps_the_old_rules():

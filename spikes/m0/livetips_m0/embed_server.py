@@ -335,7 +335,10 @@ class SwitchEngine:
             return self.cpu
 
     def embed(self, texts):
-        a = self.accel
+        with self.lock:                 # fix r2: one snapshot, so a request racing the move finishes on the old
+            a, cpu = self.accel, self.cpu   # CPU model instead of loading it again beside CoreML
+        if a is None and cpu is not None:
+            return cpu.embed(texts)
         if a is not None:
             try:
                 return a.embed(texts)
@@ -368,17 +371,25 @@ class SwitchEngine:
             ok = ok and bok
         return dict(stats, ok=bool(ok and not miss), buckets=per, missing_buckets=miss)
 
-    def upgrade(self, name: str, make) -> bool:
+    def upgrade(self, name: str, make, busy=None) -> bool:
+        """busy() True (a call or a preparation started, fix r2) between the compile and each check pass stops the
+        upgrade: check = {"deferred": True}, the CPU model stays, the caller tries again later."""
         c0 = time.process_time()
         try:
             try:
                 eng = make()
+                if busy is not None and busy():
+                    self.check = {"ok": False, "backend": name, "deferred": True}
+                    return False
                 cpu = self._cpu()
                 count = getattr(eng, "token_counts", None) or getattr(cpu, "token_counts", None)
                 if count is None:
                     raise RuntimeError("no tokenizer to check the probe buckets")
                 counts = [int(n) for n in count(self.probe)]
                 ref = embed_by_bucket(cpu, self.probe, counts)
+                if busy is not None and busy():
+                    self.check = {"ok": False, "backend": name, "deferred": True}
+                    return False
                 got = embed_by_bucket(eng, self.probe, counts)
             except Exception as e:  # noqa: BLE001
                 self.check = {"ok": False, "backend": name, "error": "%s: %s" % (type(e).__name__, str(e)[:200])}
@@ -503,6 +514,30 @@ class Priority:
         self.apply(mode == "background" and self.background_default)
         self.mode = mode
         return True
+
+
+def upgrade_when_quiet(sw, name: str, make, prio: Priority, activity: Activity, quiet_s: float = 30.0,
+                       poll_s: float = 5.0, clock=time.monotonic, sleep=time.sleep) -> bool:
+    """Fix r2: the CoreML upgrade (a compile, a second model, the CPU check pass) never competes with Whisper. It
+    starts only after the server has been in the background band for quiet_s without a break (longer than the 15 s
+    retry of IndexService, so a call that lifts the band a moment later is seen first) and not after the server was
+    released (PB-272: it is about to quit). A call that starts during the upgrade defers it (SwitchEngine.upgrade
+    busy) and the wait starts again."""
+    def busy() -> bool:
+        return prio.mode != "background" or activity.released_s is not None
+    calm_since = None
+    while True:
+        now = clock()
+        if busy():
+            calm_since = None
+        elif calm_since is None:
+            calm_since = now
+        if calm_since is not None and now - calm_since >= quiet_s:
+            ok = sw.upgrade(name, make, busy=busy)
+            if not (sw.check or {}).get("deferred"):
+                return ok
+            calm_since = None
+        sleep(poll_s)
 
 
 def make_handler(engine, activity: "Activity | None" = None, priority: "Priority | None" = None):
@@ -648,12 +683,14 @@ def main(argv=None) -> int:
     if want == "coreml":
         def upgrade():
             # never during a call, a preparation or a Meeting Sheet build: the compile and the second model would
-            # compete with Whisper; it starts once the band is back to background
-            while prio.mode == "interactive":
-                time.sleep(5)
-            t1 = time.monotonic()
-            sw.upgrade("coreml", lambda: CoreMLEngine(a.model_dir, units=a.coreml_units,
-                                                      cache_dir=a.model_dir / "coreml-cache"))
+            # compete with Whisper; it starts after 30 s in the background band (fix r2: upgrade_when_quiet)
+            t = {"t1": time.monotonic()}
+
+            def make():
+                t["t1"] = time.monotonic()      # upgrade_s counts the last try, not the wait for a quiet band
+                return CoreMLEngine(a.model_dir, units=a.coreml_units, cache_dir=a.model_dir / "coreml-cache")
+            upgrade_when_quiet(sw, "coreml", make, prio, activity)
+            t1 = t["t1"]
             # numbers only (cosines, error class), never text
             print(json.dumps({"backend": sw.backend, "check": sw.check, "units": a.coreml_units,
                               "upgrade_s": round(time.monotonic() - t1, 1)}), flush=True)

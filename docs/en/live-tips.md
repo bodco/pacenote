@@ -1326,7 +1326,7 @@ What it does:
   `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
   are kept as is; nothing is moved or deleted on disk.
 - **Prod and Dev are two separate apps (PB-278).** The Dev build (the owner's and a few testers') has its own bundle id
-  `io.github.bodco.pacenote.dev`, its own folder `LiveTips-dev`, its own Keychain items and its own update feed, and Home
+  (from its variant file), its own folder `LiveTips-dev`, its own Keychain items and its own update feed, and Home
   shows a small **Dev** label next to the Pacenote mark; Prod (bundle id unchanged) shows no label. First install of Dev:
   one manual install of the Dev disk image (drag it to Applications), then give the microphone and screen recording
   permissions again (macOS keeps them per app), and sign in once; API keys and other passwords are kept per app, so enter them
@@ -1639,7 +1639,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   model `model_fp16.onnx` sits next to the int8 one in `models/bge-m3-int8/` (Components does not install it yet;
   `python -m livetips_m0.embed_accel_bench --download` does) (`rules/index.yaml > gentle >
   embed_server > backend`: `auto`, or `cpu` to never use it). The server always starts on the CPU model, prepares
-  CoreML in the background and moves to it only when the probe texts give the same vectors as the CPU model (each
+  CoreML in the background (only after 30 s without a call or a preparation; one that starts meanwhile puts it off)
+  and moves to it only when the probe texts give the same vectors as the CPU model (each
   cosine at least 0.98, pair scores within 0.03, for every input length on its own: short lines and long texts the size
   of an index chunk, in English and Ukrainian), so the vectors already in your indexes stay valid and nothing is
   rebuilt; if CoreML fails later, it goes back to the CPU model and writes one line about it (the error class only).
