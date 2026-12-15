@@ -188,6 +188,9 @@ final class EvidenceService: ObservableObject {
         guard let p = projects().first(where: { $0.evidenceUid == next.uid }), let t = target(p) else { drain(); return }
         busy = true
         running.insert(next.uid)
+        // PB-272: the engine quits about 40 s after a call now, and this pass waits for the call's notes: wake it (off
+        // the main thread, no-op when Local AI does not use the built-in engine) so the pass gets its vectors
+        LocalAIService.shared.ensureInBackground()
         writeTrackerSnapshot(p)
         refreshNotionRevoked(p)                           // the pass carries the current revoked list
         let c = config

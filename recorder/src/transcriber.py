@@ -142,8 +142,14 @@ DEFAULTS = {
     "semantic_sos_min": 0.45,   # SOS: semantic picks need at least this cosine to the live topic
     "semantic_index_min": 0.40, # SOS: project index snippets need at least this cosine
     "semantic_min_words": 3,    # shorter lines ("так", "ok") are not embedded
-    "semantic_queue": 6,        # lines waiting for an embedding; when behind, the oldest is dropped
+    "semantic_queue": 6,        # lines waiting for an embedding; when behind, the oldest is dropped (at least 2 batches)
     "semantic_topic_s": 60,     # s of lines in the rolling "live topic" vector
+    # PB-272: lines are embedded in one request every semantic_batch_s (a full batch or a question of theirs goes at
+    # once), and not at all while the call has no fact and no card to match (HELP NOW embeds the recent ones then).
+    "semantic_batch_s": 6.0,
+    "semantic_batch_max": 12,
+    "semantic_batch_timeout_max_s": 12.0,   # a batch gets semantic_timeout_s per 2 texts, at most this
+    "embed_release_s": 40,      # PB-272: after the call the built-in server quits after this many s without use
     # 0.9.2 (audit 04.11, rules/semantic.yaml > fact_window): the other side's argument runs 30-90 s over ~9 s ASR lines,
     # so a fact is also matched against the last semantic_topic_s of their lines joined; two windows in a row above
     # these values hold the topic (like 2 lines do).
@@ -3767,13 +3773,31 @@ def word_count(text: str) -> int:
     return len(re.findall(r"\w+", text or ""))
 
 
+def release_embed_server(cfg: dict, client=None) -> bool:
+    """PB-272: at the end of a call the built-in embedding server is told it may quit after embed_release_s s without
+    use (it idled 600 s, ~730 MB, before). Whatever uses it after the call keeps it up while it works; the next call
+    holds it again. Ollama gets nothing; a server that already sleeps is not woken."""
+    if SEM is None:
+        return False
+    c = client or SEM.client_from_cfg(cfg)
+    if not str(getattr(c, "url", "")).rstrip("/").endswith(":%d" % SEM.BUILTIN_PORT):
+        return False
+    after = float(cfg.get("embed_release_s", DEFAULTS["embed_release_s"]))
+    ok = bool(c.release(after))
+    log(f"semantic: embedding server released (quits after {after:g} s without use)" if ok
+        else "semantic: embedding server not released (not running or an older version)")
+    return ok
+
+
 class SemanticLive(threading.Thread):
     """Live semantic matching, in its own thread (never blocks ASR, the writer or the speaker worker).
 
     - Fact book entries (title + text + keywords) and card gists / triggers are embedded when the
       files load or change; vectors are cached in <stem>.semantic.npz by text hash.
-    - Every new transcript line of 3+ words is queued (bounded, the oldest is dropped) and embedded
-      with a 2 s timeout; a decayed mean of the last ~60 s of line vectors is the "live topic".
+    - Every new transcript line of 3+ words is queued (bounded, the oldest is dropped). PB-272: the waiting lines
+      are embedded together every semantic_batch_s (a full batch or a question of theirs at once), and not at all
+      while there is no fact and no card to match (HELP NOW embeds the recent ones then); a decayed mean of the
+      last ~60 s of line vectors is the "live topic".
     - A `them` line close to a fact (cosine >= semantic_fact_min and above the fact's small-talk noise
       floor by semantic_margin) shows a 📌 fact when the line is a question or the topic held for
       2+ lines. Cards fire by meaning with semantic_card_min. Cooldowns are shared with the keyword
@@ -3790,7 +3814,12 @@ class SemanticLive(threading.Thread):
         self.cfg, self.tips, self.facts, self.cards, self.flags, self.client = cfg, tips, facts, cards, flags, client
         self.log_path = call_layout.sidecar_of(out, ".semantic.jsonl")
         self.npz = call_layout.sidecar_of(out, ".semantic.npz")
-        self.q: "collections.deque[tuple]" = collections.deque(maxlen=max(1, int(cfg.get("semantic_queue", 6))))
+        # PB-272: (line, is_question, queued at) waiting for the next batch; room for two full batches
+        self.q: "collections.deque[tuple]" = collections.deque(
+            maxlen=max(1, int(cfg.get("semantic_queue", 6)), 2 * int(self.f("semantic_batch_max"))))
+        self.behind = lambda: False          # PB-271 hook: True while transcription is behind (batches wait longer)
+        self.inflight = False                # a batch request is running
+        self.next_hold = 0.0
         self.ev = threading.Event()
         self.stop_ev = threading.Event()
         self.state, self.reason = "loading", None
@@ -3808,6 +3837,7 @@ class SemanticLive(threading.Thread):
         self.fail_streak = 0
         self.last_timeout = -1e9             # PB-258: when a live line last timed out (the index backs off while recent)
         self.line_ms: "collections.deque[float]" = collections.deque(maxlen=100)
+        self.batch_ms: list[float] = []      # PB-272 fix r1: one figure per batch request (latency_ms stays per line)
         self.next_probe = 0.0
         self.sync_lock = threading.Lock()
         self.enabled = True                  # the window switch
@@ -3864,7 +3894,7 @@ class SemanticLive(threading.Thread):
             self.lat_win = []
             self.calls_win0 = self.client.calls
             self.win_t0 = time.time()
-        log(f"semantic 5m: {self.state}, embed calls {calls}, latency median {self._pct(lat, 0.5)} ms p90 {self._pct(lat, 0.9)} ms, "
+        log(f"semantic 5m: {self.state}, embed calls {calls}, batches {w.get('batches', 0)}, latency median {self._pct(lat, 0.5)} ms p90 {self._pct(lat, 0.9)} ms, "
             f"hits facts {w.get('hits_fact', 0)} cards {w.get('hits_card', 0)} sos {w.get('hits_sos', 0)}, "
             f"near misses {w.get('near', 0)}, timeouts {w.get('timeouts', 0)}, queue drops {w.get('dropped', 0)}, "
             f"index +{w.get('index_chunks', 0)} chunks")
@@ -3903,12 +3933,150 @@ class SemanticLive(threading.Thread):
             return
         if word_count(line.text) < int(self.f("semantic_min_words")):
             self.skipped += 1
+            self.count("skipped_short")
             return
         if len(self.q) == self.q.maxlen:
-            self.dropped += 1
-            self.count("dropped")
-        self.q.append((line, bool(is_question)))
+            if self.has_targets():
+                self.dropped += 1
+                self.count("dropped")
+            else:
+                self.count("unmatched")      # PB-272: never embedded, there was nothing to match it with
+        self.q.append((line, bool(is_question), time.monotonic()))
         self.ev.set()
+
+    # ---- PB-272: batches
+    def has_targets(self) -> bool:
+        """Something to match a line with: fact or card vectors (a card with regex triggers only has none)."""
+        return self.F is not None or self.C is not None
+
+    def batch_due(self, lead: float = 0.0) -> bool:
+        """The waiting lines go now: the interval passed since the oldest one, the batch is full, or a question of
+        theirs waits for a fact. While transcription is behind (PB-271 hook) only a full batch or twice the interval."""
+        if not self.q or not self.has_targets():
+            return False
+        try:
+            behind = bool(self.behind())
+        except Exception:  # noqa: BLE001
+            behind = False
+        items = list(self.q)
+        if len(items) >= int(self.f("semantic_batch_max")):
+            return True
+        if not behind and self.F is not None and any(q and ln.channel == "them" for ln, q, _ in items):
+            return True
+        interval = self.f("semantic_batch_s") * (2.0 if behind else 1.0)
+        return time.monotonic() - items[0][2] >= interval - lead
+
+    def wants_server(self) -> bool:
+        """The project index waits while a batch runs or is about to (it shares the server)."""
+        return self.inflight or (self.state == "on" and self.batch_due(lead=1.5))
+
+    def batch_timeout(self, n: int) -> float:
+        base = self.f("semantic_timeout_s")
+        return min(max(base, self.f("semantic_batch_timeout_max_s")), base * max(1.0, n / 2.0))
+
+    def _trim_unmatched(self) -> None:
+        """Nothing to match: lines older than the topic window leave the queue without an embedding."""
+        win = self.f("semantic_topic_s")
+        t = time.monotonic()
+        while self.q and t - self.q[0][2] > win:
+            try:
+                self.q.popleft()
+            except IndexError:
+                break
+            self.count("unmatched")
+
+    def _wait_s(self) -> float:
+        if not self.q or not self.has_targets():
+            return 1.0
+        try:
+            behind = bool(self.behind())
+        except Exception:  # noqa: BLE001
+            behind = False
+        left = self.f("semantic_batch_s") * (2.0 if behind else 1.0) - (time.monotonic() - self.q[0][2])
+        return max(0.02 if not behind else 0.5, min(1.0, left))
+
+    def _hold_tick(self) -> None:
+        """Every 30 s of the call: the built-in server keeps its normal idle limit (a release of a call that ended
+        just before this one does not apply). Nothing is sent to Ollama, a sleeping server is not woken."""
+        t = time.monotonic()
+        if t < self.next_hold:
+            return
+        self.next_hold = t + 30.0
+        hold = getattr(self.client, "hold", None)
+        if hold is not None:
+            try:
+                hold()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _window_texts(self, lines: list) -> list[str]:
+        """The joined windows _window_facts will ask for while these lines are matched in order, so they are embedded
+        with the batch. A wrong guess only costs one more request in _window_facts, never a different match."""
+        if self.F is None or not len(self.fact_list):
+            return []
+        win = self.f("semantic_topic_s")
+        tw = collections.deque(self.them_win)
+        out: list[str] = []
+        for ln, _q in lines:
+            while tw and ln.t - tw[0][0] > win:
+                tw.popleft()
+            if ln.channel != "them":
+                continue
+            tw.append((ln.t, ln.text))
+            if len(tw) >= 2:
+                w = " ".join(t for _, t in tw)[-2000:]
+                if w not in out:
+                    out.append(w)
+        return out
+
+    def process_batch(self, lines: list) -> None:
+        """[(line, is_question)] in one embedding request and their joined windows in a second one (the engine pads a
+        request to its longest text, so short lines never ride with 2000-character windows), then matched one by one
+        in order exactly as before. Raises SemanticError like _process."""
+        if not lines or not self.enabled:
+            return
+        texts = [ln.text for ln, _ in lines]
+        wins = self._window_texts(lines)
+        self.inflight = True
+        win_failed = False
+        try:
+            t0 = time.time()
+            V = self.client.embed(texts, timeout=self.batch_timeout(len(texts)))
+            W = []
+            if wins:
+                try:
+                    W = self.client.embed(wins, timeout=self.batch_timeout(len(wins)))
+                except SEM.SemanticError as e:
+                    # fix r1: the lines' vectors came back; they are still matched, without the joined window this
+                    # time (asking for each window again on a slow server would only add timeouts)
+                    if not e.timeout:
+                        raise
+                    win_failed = True
+                    self._note_timeout()
+                    self._log({"kind": "error", "t": hhmmss(lines[0][0].t), "windows": len(wins), "why": e.reason})
+            ms = 1000 * (time.time() - t0)
+        finally:
+            self.inflight = False
+        self.count("batches")
+        self.count("batch_lines", len(lines))
+        # fix r1: latency stays per line as before PB-272 (the request time shared by its lines), the batch has its own
+        per_line = ms / len(lines)
+        with self.acct_lock:
+            self.batch_ms.append(ms)
+            for _ in lines:
+                self.line_ms.append(per_line)
+                self.lat_all.append(per_line)
+                self.lat_win.append(per_line)
+        winv = None if win_failed else {w: W[i] for i, w in enumerate(wins)}
+        for i, (ln, is_q) in enumerate(lines):
+            try:
+                self._process(ln, is_q, v=V[i], winv=winv, no_window=win_failed)
+            except SEM.SemanticError as e:
+                if not e.timeout:
+                    raise
+                # fix r1: a window this batch did not guess timed out on its own: only this line misses it
+                self._note_timeout()
+                self._log({"kind": "error", "t": hhmmss(ln.t), "why": e.reason})
 
     def stop(self) -> None:
         self.stop_ev.set()
@@ -3942,8 +4110,9 @@ class SemanticLive(threading.Thread):
                 self.ev.wait(1.0)
                 self.ev.clear()
                 continue
-            self.ev.wait(1.0)
+            self.ev.wait(self._wait_s())
             self.ev.clear()
+            self._hold_tick()
             try:
                 self._sync()
             except SEM.SemanticError as e:
@@ -3954,29 +4123,39 @@ class SemanticLive(threading.Thread):
                     continue
             except Exception as e:  # noqa: BLE001
                 log(f"semantic: sync failed ({e!r})")
-            while self.q and self.state == "on" and not self.stop_ev.is_set():
+            if not self.has_targets():
+                self._trim_unmatched()           # PB-272: nothing to match, nothing embedded (HELP NOW does it)
+                continue
+            if self.state != "on" or self.stop_ev.is_set() or not self.batch_due():
+                continue
+            batch = []
+            while self.q and len(batch) < int(self.f("semantic_batch_max")):
                 try:
-                    line, is_q = self.q.popleft()
+                    line, is_q, _at = self.q.popleft()
                 except IndexError:
                     break
-                try:
-                    self._process(line, is_q)
-                    self.fail_streak = 0
-                except SEM.SemanticError as e:
-                    if e.timeout:
-                        # PB-258: the line is skipped; a slow answer never counts toward the breaker (call 12-02 had
-                        # 83 timeouts and matching went off for good). Down only on a refused connection, a missing
-                        # model or repeated hard errors; the 30 s probe brings it back by itself.
-                        self._note_timeout()
-                        self._log({"kind": "error", "t": hhmmss(line.t), "why": e.reason})
-                        continue
-                    self.fail_streak += 1
-                    self.count("errors")
-                    self._log({"kind": "error", "t": hhmmss(line.t), "why": e.reason})
-                    if e.refused or self.fail_streak >= 3:
-                        self._down(e.reason)
-                except Exception as e:  # noqa: BLE001
-                    log(f"semantic: {e!r}")
+                batch.append((line, is_q))
+            if not batch:
+                continue
+            try:
+                self.process_batch(batch)
+                self.fail_streak = 0
+            except SEM.SemanticError as e:
+                rec = {"kind": "error", "t": hhmmss(batch[0][0].t), "lines": len(batch), "why": e.reason}
+                if e.timeout:
+                    # PB-258: the batch is skipped; a slow answer never counts toward the breaker (call 12-02 had
+                    # 83 timeouts and matching went off for good). Down only on a refused connection, a missing
+                    # model or repeated hard errors; the 30 s probe brings it back by itself.
+                    self._note_timeout()
+                    self._log(rec)
+                    continue
+                self.fail_streak += 1
+                self.count("errors")
+                self._log(rec)
+                if e.refused or self.fail_streak >= 3:
+                    self._down(e.reason)
+            except Exception as e:  # noqa: BLE001
+                log(f"semantic: {e!r}")
 
     def _note_timeout(self) -> None:
         self.count("timeouts")
@@ -4011,14 +4190,17 @@ class SemanticLive(threading.Thread):
             SEM.save_vec_cache(self.npz, model, self.vcache)
         return np.stack([self.vcache[k] for k in keys]).astype(np.float32) if keys else None
 
+    def _anchors(self) -> None:
+        if self.A is None:
+            self.A = self._vecs(SEM.NEUTRAL_ANCHORS)
+
     def _sync(self) -> None:
         """Embed the fact book and the cards when they change (cheap when nothing changed)."""
         with self.sync_lock:
-            if self.A is None:
-                self.A = self._vecs(SEM.NEUTRAL_ANCHORS)
             lst = self.facts.facts
             if lst is not self.fact_ref:
                 if lst:
+                    self._anchors()              # PB-272: the anchors only once there is something to match
                     F = self._vecs([fact_sem_text(x) for x in lst])
                     self.F, self.Ffloor = F, (F @ self.A.T).max(1)
                 else:
@@ -4043,6 +4225,7 @@ class SemanticLive(threading.Thread):
                     texts += tx
                     owner += [k] * len(tx)
                 if texts:
+                    self._anchors()
                     C = self._vecs(texts)
                     owner_a = np.array(owner)
                     floor = (C @ self.A.T).max(1)
@@ -4056,25 +4239,31 @@ class SemanticLive(threading.Thread):
     def _log(self, obj: dict) -> None:
         _append_json(self.log_path, obj | {"at": hhmmss(now())})
 
-    def _process(self, line: "Line", is_q: bool) -> None:
+    def _process(self, line: "Line", is_q: bool, v=None, winv: "dict | None" = None, no_window: bool = False) -> None:
+        """One line. `v` and `winv` (joined window text -> vector) come from a batch request (PB-272); without them
+        the line is embedded on its own as before (tools/replay_local.py). `no_window`: the batch's window request
+        failed, the line is matched without the joined window."""
         if not self.enabled:
             return
         t0 = time.time()
-        v = self.client.embed([line.text], timeout=self.f("semantic_timeout_s"))[0]
+        own = v is None
+        if own:
+            v = self.client.embed([line.text], timeout=self.f("semantic_timeout_s"))[0]
         self.topic.add(line.t, v)
         self.n_lines += 1
         self.count("lines")
         if self.F is not None and len(self.fact_list):
-            self._match_facts(line, is_q, v)
+            self._match_facts(line, is_q, v, winv, no_window)
         if self.C is not None and len(self.card_ids):
             self._match_cards(line, v)
-        ms = 1000 * (time.time() - t0)
-        self.line_ms.append(ms)
-        with self.acct_lock:
-            self.lat_all.append(ms)
-            self.lat_win.append(ms)
+        if own:
+            ms = 1000 * (time.time() - t0)
+            self.line_ms.append(ms)
+            with self.acct_lock:
+                self.lat_all.append(ms)
+                self.lat_win.append(ms)
 
-    def _match_facts(self, line: "Line", is_q: bool, v) -> None:
+    def _match_facts(self, line: "Line", is_q: bool, v, winv: "dict | None" = None, no_window: bool = False) -> None:
         s = self.F @ v
         over = s - self.Ffloor
         fmin, margin = self.f("semantic_fact_min"), self.f("semantic_margin")
@@ -4091,7 +4280,7 @@ class SemanticLive(threading.Thread):
             self.me_scores.append((line.t, s))
             return
         self.them_win.append((line.t, line.text))
-        ws, win_held = self._window_facts()
+        ws, win_held = self._window_facts(winv, no_window)
         order = [int(i) for i in np.argsort(-s)[:4]]
         cands = [i for i in order if s[i] >= fmin and over[i] >= margin][:2]
         for i in sorted(win_held, key=lambda j: -ws[j]):
@@ -4147,14 +4336,17 @@ class SemanticLive(threading.Thread):
                                  "items": items, "sem": round(shown[0][1], 3),
                                  "note": " · ".join(str(f.get("source", "")) for f, _ in shown if f.get("source"))})
 
-    def _window_facts(self):
+    def _window_facts(self, winv: "dict | None" = None, no_window: bool = False):
         """(fact scores of the joined window of their last lines or None, facts above the window bar now and on the
-        previous `them` line). One extra embedding per `them` line once the window has 2+ lines."""
-        if len(self.them_win) < 2:
+        previous `them` line). One extra embedding per `them` line once the window has 2+ lines (PB-272: it comes
+        with the batch request when `winv` has it)."""
+        if len(self.them_win) < 2 or no_window:
             self.win_prev = set()
             return None, set()
         text = " ".join(t for _, t in self.them_win)[-2000:]
-        wv = self.client.embed([text], timeout=self.f("semantic_timeout_s"))[0]
+        wv = (winv or {}).get(text)
+        if wv is None:
+            wv = self.client.embed([text], timeout=self.f("semantic_timeout_s"))[0]
         ws = self.F @ wv
         wo = ws - self.Ffloor
         now_pass = {int(i) for i in np.nonzero((ws >= self.f("semantic_window_min")) & (wo >= self.f("semantic_window_margin")))[0]}
@@ -4206,12 +4398,37 @@ class SemanticLive(threading.Thread):
         try:
             self._sync()
             qs = []
-            tv = self.topic.vector()
+            # PB-272: the joined window first, with the timeout it had (the answer never waits longer for it); then the
+            # lines still waiting for a batch (all recent ones when there is nothing to match) in one request of short
+            # texts, and the live topic is taken as if they were already embedded. That second request may fail: the
+            # answer then uses the window and the topic so far. Fix r1: both share the one semantic_timeout_s the
+            # button waited before (the lines get what the window left, none under 0.2 s), and only the latest lines
+            # that fit one request go, so a slow server never makes HELP NOW wait longer than it did.
+            budget = self.f("semantic_timeout_s")
+            t0 = time.monotonic()
+            joined = " ".join(texts)[-2000:]
+            jv = self.client.embed([joined], timeout=budget)[0] if joined.strip() else None
+            room = max(1, min(int(self.f("semantic_batch_max")), int(getattr(self.client, "batch", 16) or 16)))
+            waiting = [ln for ln, _q, _at in list(self.q)][-room:]
+            V = []
+            left = budget - (time.monotonic() - t0)
+            if waiting and left < 0.2:
+                self._log({"kind": "sos", "why": "recent lines: no time left", "lines": len(waiting)})
+            elif waiting:
+                try:
+                    V = self.client.embed([ln.text for ln in waiting], timeout=left)
+                except SEM.SemanticError as e:
+                    self._log({"kind": "sos", "why": "recent lines: " + e.reason})
+            topic = SEM.LiveTopic(window=self.topic.window, tau=self.topic.tau)
+            with self.topic.lock:
+                topic.items.extend(self.topic.items)
+            for ln, v in zip(waiting, V):
+                topic.add(ln.t, v)
+            tv = topic.vector()
             if tv is not None:
                 qs.append(tv)
-            joined = " ".join(texts)[-2000:]
-            if joined.strip():
-                qs.append(self.client.embed([joined], timeout=self.f("semantic_timeout_s"))[0])
+            if jv is not None:
+                qs.append(jv)
         except SEM.SemanticError as e:
             self._log({"kind": "sos", "why": e.reason})
             return None
@@ -4246,6 +4463,7 @@ class SemanticLive(threading.Thread):
         st = self.client.stats()
         return {"semantic": self.state, "semantic_reason": self.reason, "semantic_switch": "on" if self.enabled else "off",
                 "semantic_stats": {"lines": self.n_lines, "hits": self.hits, "dropped": self.dropped,
+                                   "batches": self.tot.get("batches", 0),
                                    "line_ms_p50": round(ms[len(ms) // 2]) if ms else None,
                                    "calls": st["calls"], "errors": st["errors"]}}
 
@@ -4253,8 +4471,13 @@ class SemanticLive(threading.Thread):
     def summary(self, out: Path, tips_file: Path, them_label: str = "") -> dict:
         """<stem>.semantic-summary.json + one log line: totals, latency, every hit with its PM rating
         and whether a model tip on the same topic followed (or the hit was the only answer)."""
+        if self.q:
+            # PB-272: the call ended with them never embedded (fix r1: also when a batch was still waiting)
+            self.count("unmatched" if not self.has_targets() else "left_at_end", len(self.q))
+            self.q.clear()
         with self.acct_lock:
             tot, lat, hits = dict(self.tot), list(self.lat_all), [dict(h) for h in self.hit_list]
+            blat = list(self.batch_ms)
         fb = dict(self.feedback)
         for r in _read_jsonl(call_layout.sidecar_of(out, ".feedback.jsonl")):
             v = str(r.get("value") or "")
@@ -4317,9 +4540,17 @@ class SemanticLive(threading.Thread):
             "totals": {"lines_embedded": tot.get("lines", 0), "embed_calls": st["calls"], "texts_embedded": st["texts"],
                        "errors": tot.get("errors", 0), "timeouts": tot.get("timeouts", 0), "queue_drops": tot.get("dropped", 0),
                        "near_misses": tot.get("near", 0), "index_chunks_added": tot.get("index_chunks", 0),
-                       "off_events": tot.get("off_events", 0)},
+                       "off_events": tot.get("off_events", 0),
+                       # PB-272: batch requests, the lines in them, lines too short and lines with nothing to match
+                       "batches": tot.get("batches", 0), "batch_lines": tot.get("batch_lines", 0),
+                       "lines_skipped_short": tot.get("skipped_short", 0),
+                       "lines_skipped_nothing_to_match": tot.get("unmatched", 0),
+                       "lines_not_embedded_at_end": tot.get("left_at_end", 0)},
             "latency_ms": {"n": len(lat), "median": self._pct(lat, 0.5), "p90": self._pct(lat, 0.9),
                            "max": round(max(lat)) if lat else None},
+            # PB-272 fix r1: latency_ms stays per line (a batch's time shared by its lines), comparable with earlier calls
+            "batch_latency_ms": {"n": len(blat), "median": self._pct(blat, 0.5), "p90": self._pct(blat, 0.9),
+                                 "max": round(max(blat)) if blat else None},
             "hits": {"facts": tot.get("hits_fact", 0), "cards": tot.get("hits_card", 0), "sos": tot.get("hits_sos", 0),
                      "total": len(hits), "list": hits},
             "rated": {"rated": sum(rated.values()), "used": rated.get("used", 0), "partly": rated.get("partly", 0),
@@ -4330,7 +4561,12 @@ class SemanticLive(threading.Thread):
         }
         write_json_atomic(call_layout.sidecar_of(out, ".semantic-summary.json"), res)
         ram = f", Ollama model RAM {mem['size_mb']} MB" if mem else ""
-        log(f"semantic summary: {res['minutes']} min, {res['totals']['lines_embedded']} lines, {st['calls']} embed calls, "
+        tt = res["totals"]
+        skipped = tt["lines_skipped_short"] + tt["lines_skipped_nothing_to_match"] + tt["lines_not_embedded_at_end"]
+        log(f"semantic summary: {res['minutes']} min, {tt['lines_embedded']} lines, {st['calls']} embed calls, "
+            f"{tt['batches']} batches ({tt['batch_lines']} lines), skipped {skipped} (short {tt['lines_skipped_short']}, "
+            f"nothing to match {tt['lines_skipped_nothing_to_match']}, at the end {tt['lines_not_embedded_at_end']}), "
+            f"batch latency median {res['batch_latency_ms']['median']} ms, "
             f"latency median {res['latency_ms']['median']} ms p90 {res['latency_ms']['p90']} ms, hits {len(hits)} "
             f"(facts {res['hits']['facts']}, cards {res['hits']['cards']}, sos {res['hits']['sos']}), rated used "
             f"{res['rated']['used']} partly {res['rated']['partly']} not useful {res['rated']['not_useful']}, "
@@ -7130,7 +7366,8 @@ def main() -> int:
                 status.update(index_state="indexing", index_reason=None)
                 try:
                     res = idx.update(batch=int(cfg.get("index_batch", 4) or 4), max_chunks=min(200, budget),
-                                     should_yield=lambda: segq.qsize() > 0 or (sem_live is not None and (len(sem_live.q) > 0 or sem_live.under_pressure())),
+                                     # PB-272: lines wait for their batch now, so only a batch running or due holds it
+                                     should_yield=lambda: segq.qsize() > 0 or (sem_live is not None and (sem_live.wants_server() or sem_live.under_pressure())),
                                      yield_sleep=0.5, pause_s=0.2, stop=_StopOrOff, lock_wait=0, exclude=exclude, timeout=30)
                     budget -= res["chunks_added"]
                     if sem_live is not None and res["chunks_added"]:
@@ -7417,6 +7654,10 @@ def main() -> int:
             sem_live.summary(out, tips_file)
         except Exception as e:  # noqa: BLE001
             log(f"semantic: summary failed ({e!r})")
+    try:
+        release_embed_server(cfg)            # PB-272: the call's last embedding is done, the server may go soon
+    except Exception as e:  # noqa: BLE001
+        log(f"semantic: release failed ({e!r})")
     try:
         dropped: list = []
         n_edits = apply_line_edits(out, dropped)
