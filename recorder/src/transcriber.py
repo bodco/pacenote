@@ -77,6 +77,7 @@ DEFAULTS = {
     "silence_family_rms": 0.012,
     "silence_nsp": 0.6,         # = the no_speech_threshold the decode already uses
     "silence_share": 0.4,
+    "silence_repeat_s": 60.0,   # PB-275: a subtitle credit (SUBTITLE_CREDITS) repeated this soon on a channel is dropped
     "translate": True,          # PB-30: a line Whisper wrote in another language is translated in the background
     "translate_timeout_s": 15.0,  # ... each request (local model, then the PM's AI route) has this deadline
     "translate_queue": 16,      # ... lines waiting for a translation; when behind the oldest stays marked
@@ -356,10 +357,22 @@ class LangShare:
 
 
 # rules/asr_filters.yaml > silence_stop_phrases (mirrored here, a test keeps the two in step)
-SILENCE_STOP_PHRASES = {
-    "дякую за перегляд", "дякуємо за перегляд", "продовження буде", "субтитри зроблені спільнотою", "subtitles by",
-    "thank you for watching", "thanks for watching", "thank you", "thanks", "bye", "дякую",
-}
+SILENCE_STOP_PHRASES = {"thank you", "thanks", "bye", "дякую"}
+
+# PB-275: subtitle credits (rules/asr_filters.yaml > subtitle_credits, mirrored here, a test keeps the two in step).
+# Room noise at speech RMS 0.004-0.02 came out as a confident "Дякую за перегляд!" that no loudness rule caught, so a
+# line made only of these is judged by length, decode confidence and repeats, not by loudness (see silence_stop).
+SUBTITLE_CREDITS = (
+    r"(?:всім |всем )?(?:дякую|дякуємо|спасибо|thank you|thanks)(?: вам| всім| всем| you all| so much| very much)? "
+    r"(?:за|for) (?:перегляд|просмотр|watching|viewing)"
+    r"(?: (?:цього |этого |this |the |our )?(?:відео|видео|video|ролика|каналу|канала|channel))?",
+    r"(?:субтитри|субтитры) (?:зроблені|створені|зробила|зробив|сделаны|создавал|делал)(?: \w+){0,4}",
+    r"(?:subtitles|captions) by(?: \w+){0,4}",
+    r"(?:продовження буде|продолжение следует|to be continued)",
+)
+_CREDIT_RX = [re.compile(p) for p in SUBTITLE_CREDITS]
+CREDIT_DROPPED = {"me": 0, "them": 0}   # PB-275: of STOP_DROPPED, the subtitle credits
+CREDIT_SEEN: dict = {}                  # PB-275: channel -> call time of the last credit-only line (kept or dropped)
 
 
 # PB-246: the closing and credit phrases Whisper writes on silence or noise, as families (matched on the whole line
@@ -407,13 +420,28 @@ def stop_kind(text: str) -> str | None:
     return "family" if "family" in kinds else "plain"
 
 
+def is_credit(text: str) -> bool:
+    """PB-275: the line is a subtitle credit of SUBTITLE_CREDITS ("Дякую за перегляд!"): at least one sentence is a
+    credit and every other one a stop-phrase ("Дякую за перегляд! До зустрічі!")."""
+    parts = [p for p in (norm(s) for s in _SENTENCES.split((text or "").strip())) if p]
+    credits = [any(rx.fullmatch(p) for rx in _CREDIT_RX) for p in parts]
+    return any(credits) and all(c or p in SILENCE_STOP_PHRASES or any(rx.fullmatch(p) for rx in _STOP_FAMILY_RX)
+                                for c, p in zip(credits, parts))
+
+
 def silence_stop(text: str, speech_s: float, rms: float, cfg: dict, no_speech: float | None = None,
                  low_conf: bool = False, share: float | None = None) -> bool:
     """PB-30 (D56 point 5): a Whisper stop-phrase ("Дякую за перегляд!") on a short line in near-silence is not speech.
     `rms` is the loudness of the speech frames only. The same words in a normal voice are kept.
     PB-246: a closing phrase of a family is also dropped on a short line quieter than `silence_family_rms` when Whisper
     says no speech (`no_speech` >= silence_nsp), or decoded it unsure (`low_conf`) while the speech is a small `share`
-    of the line. A missing signal (None) counts for nothing. Plain replies ("Thank you.") stay judged by loudness alone."""
+    of the line. A missing signal (None) counts for nothing. Plain replies ("Thank you.") stay judged by loudness alone.
+    PB-275: a subtitle credit is dropped on any line up to silence_max_s whatever its loudness, and on a longer line when
+    the decode is unsure (`low_conf`) or Whisper says no speech."""
+    if is_credit(text):
+        if speech_s <= float(cfg.get("silence_max_s", 2.5)):
+            return True
+        return bool(low_conf) or (no_speech is not None and no_speech >= float(cfg.get("silence_nsp", 0.6)))
     kind = stop_kind(text)
     if kind is None or speech_s > float(cfg.get("silence_max_s", 2.5)):
         return False
@@ -429,20 +457,58 @@ def silence_stop(text: str, speech_s: float, rms: float, cfg: dict, no_speech: f
 
 
 def drop_silence_stop(seg: "Segment", text: str, cfg: dict, no_speech: float | None = None,
-                      low_conf: bool = False) -> bool:
+                      low_conf: bool = False, logprob: float | None = None) -> bool:
     """True when `text` decoded from `seg` is a stop-phrase hallucination on near-silence or noise (logged at debug
-    level, counted per channel for the call)."""
+    level without the text, counted per channel for the call). PB-275: a subtitle credit is also dropped when the
+    channel had one less than silence_repeat_s before (`seg.t_start`, kept or dropped)."""
     rms = seg.voiced_rms if seg.voiced_rms >= 0 else (
         float(np.sqrt(np.mean(np.square(seg.audio)))) if len(seg.audio) else 0.0)
     share = seg.speech_s / seg.duration if seg.duration > 0 else None
-    if silence_stop(text, seg.speech_s, rms, cfg, no_speech, low_conf, share):
-        STOP_DROPPED[seg.channel] = STOP_DROPPED.get(seg.channel, 0) + 1
-        n = sum(STOP_DROPPED.values())
-        log(f"debug: dropped stop-phrase {text!r} ({seg.speech_s:.1f} s, rms {rms:.4f}, no_speech {no_speech})")
-        if n in (5, 20) or n % 50 == 0:
-            log(f"{n} stop-phrases dropped in this call so far ({STOP_DROPPED['me']} mic, {STOP_DROPPED['them']} system)")
-        return True
-    return False
+    unsure = bool(low_conf) or (logprob is not None and logprob < LOW_CONF_LOGPROB)
+    credit = is_credit(text)
+    why = None
+    if silence_stop(text, seg.speech_s, rms, cfg, no_speech, unsure, share):
+        why = "subtitle credit" if credit else "stop-phrase"
+    elif credit:
+        last = CREDIT_SEEN.get(seg.channel)
+        if last is not None and abs(seg.t_start - last) <= float(cfg.get("silence_repeat_s", 60.0)):
+            why = "repeated subtitle credit"
+    if credit:
+        CREDIT_SEEN[seg.channel] = seg.t_start
+    if why is None:
+        return False
+    count_stop_drop(seg, why, credit, rms, no_speech, logprob)
+    return True
+
+
+def count_stop_drop(seg: "Segment", why: str, credit: bool, rms: float | None = None, no_speech: float | None = None,
+                    logprob: float | None = None) -> None:
+    """PB-246, PB-275: count one dropped stop-phrase for the call and log it at debug level (signals only, no text)."""
+    if rms is None:
+        rms = seg.voiced_rms if seg.voiced_rms >= 0 else (
+            float(np.sqrt(np.mean(np.square(seg.audio)))) if len(seg.audio) else 0.0)
+    STOP_DROPPED[seg.channel] = STOP_DROPPED.get(seg.channel, 0) + 1
+    if credit:
+        CREDIT_DROPPED[seg.channel] = CREDIT_DROPPED.get(seg.channel, 0) + 1
+    n = sum(STOP_DROPPED.values())
+    lp = "unknown" if logprob is None else f"{logprob:.2f}"
+    nsp = "unknown" if no_speech is None else f"{no_speech:.2f}"
+    log(f"debug: dropped {why} on {seg.channel} ({seg.speech_s:.1f} s, rms {rms:.4f}, logprob {lp}, no_speech {nsp})")
+    if n in (5, 20) or n % 50 == 0:
+        log(f"{n} stop-phrases dropped in this call so far ({STOP_DROPPED['me']} mic, {STOP_DROPPED['them']} system)")
+
+
+def reset_stop_counts() -> None:
+    """PB-246, PB-275: the stop-phrase counts and the last credit per channel are per call."""
+    STOP_DROPPED.update(me=0, them=0)
+    CREDIT_DROPPED.update(me=0, them=0)
+    CREDIT_SEEN.clear()
+
+
+def stop_summary() -> str:
+    """PB-275: the call summary line of the stop-phrase filter (counts only, never the text)."""
+    return (f"stop-phrases dropped in this call: {sum(STOP_DROPPED.values())} ({STOP_DROPPED['me']} mic, "
+            f"{STOP_DROPPED['them']} system), of them subtitle credits {sum(CREDIT_DROPPED.values())}")
 
 
 class Decoded(tuple):
@@ -451,11 +517,13 @@ class Decoded(tuple):
     low_conf = False
     credit = (None, 0.0)      # PB-72: (language, seconds) the line adds to the call's language totals once written
     no_speech = None          # PB-246: Whisper's lowest no_speech_prob over the segments (None = unknown)
+    logprob = None            # PB-275: the lowest avg_logprob of the kept segments (None = unknown), for the drop log
 
-    def __new__(cls, items, low_conf: bool = False, no_speech: float | None = None):
+    def __new__(cls, items, low_conf: bool = False, no_speech: float | None = None, logprob: float | None = None):
         self = super().__new__(cls, items)
         self.low_conf = low_conf
         self.no_speech = no_speech
+        self.logprob = logprob
         return self
 
 
@@ -484,13 +552,18 @@ def asr_segment(whisper, seg: "Segment", cfg: dict, lang_share: LangShare, last_
     dec = whisper.decode(seg.audio, lang, prompt, main, foreign)
     text, lang, translated_from = dec
     low_conf = bool(getattr(dec, "low_conf", False))
+    raw = text
     text = clean_text(text, prompt_words)
     if not text or not norm(text):
+        if is_credit(raw):                          # PB-275: "Субтитри ...", "Subtitles by ..." go by the patterns
+            count_stop_drop(seg, "subtitle credit (pattern)", True, None, getattr(dec, "no_speech", None),
+                            getattr(dec, "logprob", None))
         return None
-    if drop_silence_stop(seg, text, cfg, getattr(dec, "no_speech", None), low_conf):
+    if drop_silence_stop(seg, text, cfg, getattr(dec, "no_speech", None), low_conf, getattr(dec, "logprob", None)):
         return None                                 # "Дякую за увагу!", "Bye." on near-silence or noise
     credit_lang = None if translated_from else (heard or (lang if auto else None))
-    res = Decoded((text, lang, translated_from), low_conf, getattr(dec, "no_speech", None))
+    res = Decoded((text, lang, translated_from), low_conf, getattr(dec, "no_speech", None),
+                  getattr(dec, "logprob", None))
     res.credit = (credit_lang, lang_share.add(credit_lang, seg.speech_s))    # PB-72: counted when the line is written
     return res
 
@@ -936,6 +1009,7 @@ class Whisper:
             return self.decode(audio, main, prompt, main, foreign or lang)
         parts = []
         low_conf = False
+        lp_min = None               # PB-275: the lowest avg_logprob of the kept segments
         segs = res.get("segments", [])
         nsp_min = min((x.get("no_speech_prob", 0) for x in segs), default=None)   # PB-246: carried to the stop-phrase gate
         if segs and min(x.get("no_speech_prob", 0) for x in segs) > self.max_no_speech:
@@ -948,6 +1022,7 @@ class Whisper:
                 continue   # low confidence or a repetition loop
             parts.append(s.get("text", "").strip())
             low_conf = low_conf or lp < LOW_CONF_LOGPROB
+            lp_min = lp if lp_min is None else min(lp_min, lp)
         text = " ".join(p for p in parts if p).strip()
         lang = fix_lang_by_script(text, lang, self.langs)
         russian = "ru" not in self.langs and is_russian(text)
@@ -962,7 +1037,7 @@ class Whisper:
         if russian:
             foreign = foreign or "ru"
         elif not (foreign or script_mismatch(text, lang)):
-            return Decoded((text, lang, None), low_conf, nsp_min)
+            return Decoded((text, lang, None), low_conf, nsp_min, lp_min)
         if russian or foreign not in ("ru", None):
             # the line is meant to be in the language it was decoded in (the main one), whatever script Whisper wrote:
             # French or Belarusian heard with English dominant can come out in Ukrainian letters; it is tagged and
@@ -971,7 +1046,7 @@ class Whisper:
             lang = language if language in self.langs else main
         # a line still in a foreign script after the redo stays as Whisper wrote it and is marked (translated_from,
         # "und" when the language is unknown); the background translation then writes it in the tagged language
-        return Decoded((text, lang, foreign or "und"), low_conf, nsp_min)
+        return Decoded((text, lang, foreign or "und"), low_conf, nsp_min, lp_min)
 
 
 class FakeWhisper:
@@ -6327,7 +6402,7 @@ def main() -> int:
     segq: "queue.Queue[Segment]" = queue.Queue()
     stop_ev = threading.Event()
     flushed = threading.Event()
-    STOP_DROPPED.update(me=0, them=0)       # PB-246: the count is per call
+    reset_stop_counts()                     # PB-246, PB-275: the counts and the last credit seen are per call
     segs = {"me": Segmenter("me", cfg, segq), "them": Segmenter("them", cfg, segq)}
     writer = Writer(out, cfg, "" if resume is not None else header, them_speech=lambda: segs["them"].last_speech_at)
     caps = [Capture("mic", segs["me"], stop_ev, cfg["mic_device"]), Capture("system", segs["them"], stop_ev)]
@@ -7118,6 +7193,7 @@ def main() -> int:
         # PB-104: a call that ends muted closes its muted span, so the transcript and the notes show where it ends
         writer.marker(L("мікрофон вимкнено до кінця дзвінка", "microphone muted until the end of the call"))
     writer.close(f"\n--- {L('кінець запису', 'end of recording')} {hhmmss(now())} ---\n")
+    log(stop_summary())                      # PB-275: the call summary of the stop-phrase filter (counts only)
     call_end = now()                         # PB-72: one end time for both saves, the summary below can take a while
     save_call_languages(out, lang_share, call_end, prior_langs)  # PB-72: the measured languages, for the output language
     sheet_live.save_state(out)               # 0.10.0 (Meeting Sheet, phase 7): for the after-call check

@@ -758,6 +758,9 @@ def cmd_state(args):
 ARTEFACT = [re.compile(p, re.I) for p in (
     r"субтитр", r"subtit", r"dimatorzok", r"amara\.org", r"продолжение следует", r"смотрите продолжение",
     r"спасибо за просмотр", r"дякую за перегляд", r"thanks? (you )?for watching",
+    # PB-275: whole line only ("Дякуємо за перегляд документа", "Продовження буде в понеділок" are real sentences);
+    # the recorder drops the same credits (transcriber.py SUBTITLE_CREDITS)
+    r"^\W*(дякуємо за перегляд|продовження буде|to be continued)\W*$",
     r"^\W*(звучить|грає|лунає)\s+\w*\s*(музика|музику|пісня|мелодія)\W*$", r"^\W*(музика|music|музыка)\W*$",
     r"^\W*(thank you|thanks|дякую|спасибо|bye|you|mm-?hmm|угу|мгм)\W*$",
 )]
