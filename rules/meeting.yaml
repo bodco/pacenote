@@ -46,6 +46,7 @@ call_modes:
   full: unchanged
   listener: a live card only within 60 s after a line that names the PM or asks the PM (or gives the PM the turn); never risk, decision, agreement, Done? or question cards; no tip request for other lines
   quiet: no live cards and no tip requests; the speech card, the agenda and HELP NOW (asked by the PM) stay
-  held: a card the mode does not show goes to <stem>.app.held.jsonl with its reason; the call picture, the register and the wrap-up keep running, so the notes lose nothing
+  held: an engine card the mode does not show goes to <stem>.app.held.jsonl with its reason; the call picture, the register and the wrap-up keep running, so the notes lose nothing
+  recorder: the recorder's own cards (prepared cards, Meeting Sheet, slide Q&A) stay in the tips file and the window does not show them in listener or quiet; HELP NOW stays, listener keeps the PM's turn in a presentation (handoff-N)
   window: menu > Call type lists the six types with their mode; a pick is kept for the meeting series (project and title), Reset to the type from the calendar forgets it
 

@@ -38,6 +38,28 @@ def _cards(tips):
     return [t for t in tips if t.get("kind") in ("tip", "answer", "risk", "fact", "card", "question") and not t.get("partial")]
 
 
+# fix round 2 (review B1): the recorder's own cards reach the tips file without the engine; the replay counts them as
+# the window does (feed.js recorderHeld)
+def test_recorder_cards_follow_the_mode_as_in_the_window():
+    rec = {"kind": "card", "card": "pricing", "level": "orange", "src": "10:00:30", "gist": "Ask about pricing"}
+    sos = dict(rec, card="sos-1", level="red", gist="🆘 Pricing", sos=True)
+    handoff = dict(rec, card="handoff-3", level="red", gist="🎤 Your turn: slide 3")
+    engine_card = dict(rec, card="brief-goal-1", engine="app")
+    asked = [call_mode._hms("10:00:00")]
+    assert call_mode.shows("full", rec, []) is None
+    assert call_mode.shows("quiet", rec, asked) == "mode_quiet"
+    assert call_mode.shows("listener", rec, asked) == "mode_listener_recorder"   # the window never knows the ask moments
+    for m in ("quiet", "listener"):
+        assert call_mode.shows(m, sos, []) is None                                # HELP NOW the PM asked for
+    assert call_mode.shows("listener", handoff, []) is None                       # the PM's turn
+    assert call_mode.shows("quiet", handoff, []) == "mode_quiet"
+    assert call_mode.shows("listener", engine_card, asked) is None                # the engine's card: its own check
+    # the replay's window numbers skip what the window never draws (a 📌 fact row of the recorder has no q)
+    assert not tip_replay.window_draws({"kind": "fact", "gist": "📌 x"})
+    assert tip_replay.window_draws({"kind": "fact", "q": "When?", "gist": "x"}) and tip_replay.window_draws(rec)
+    assert not tip_replay.window_draws({"kind": "question", "gist": "❓ x"})
+
+
 # criterion 1: the type from the calendar, the series' pick wins
 def test_call_type_from_the_calendar():
     inf = call_mode.infer

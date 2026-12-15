@@ -10,9 +10,12 @@ the calendar (the event title, the audience and the people), and can be changed 
   never a risk, decision, agreement, "Done?" or "?" question card. Everything else still runs for the notes.
 - quiet: 1:1. No live cards; the speech card, the agenda and HELP NOW (asked by the PM) stay.
 
-The engine (engine.py, the tips file writer) and the replay (tip_replay.py --mode) share `shows`. A card the mode
-does not show is written to <stem>.app.held.jsonl with its reason, never to the window's tips file: the situation,
-agenda, register and wrap-up passes keep running, so the notes lose nothing.
+The engine (engine.py, the tips file writer) and the replay (tip_replay.py --mode) share `shows`. A card of the engine
+the mode does not show is written to <stem>.app.held.jsonl with its reason, never to the window's tips file: the
+situation, agenda, register and wrap-up passes keep running, so the notes lose nothing. The recorder writes its own
+cards (prepared cards, Meeting Sheet, slide Q&A; no `engine` stamp) straight to the tips file: they stay there and the
+window holds them (feed.js recorderHeld, the same rule as `shows`); HELP NOW (sos) stays, and listener keeps the PM's
+turn in a presentation (handoff-N).
 """
 import re
 from typing import Iterable, Optional, Tuple
@@ -113,6 +116,13 @@ def shows(mode: str, obj: dict, asked_at: Iterable[int] = (), window_s: int = LI
     kind = obj.get("kind") or "tip"
     if kind in SERVICE or own_ask(obj):
         return None
+    if kind == "card" and not obj.get("engine"):
+        # the recorder's own card (prepared, Meeting Sheet, slide Q&A): the window holds it as feed.js recorderHeld
+        if obj.get("sos") or str(obj.get("gist") or "").lstrip().startswith("\U0001F198"):
+            return None
+        if mode == "listener" and str(obj.get("card") or "").startswith("handoff-"):
+            return None
+        return "mode_quiet" if mode == "quiet" else "mode_listener_recorder"
     if mode == "quiet":
         return "mode_quiet"
     if kind in LISTENER_NEVER:

@@ -443,7 +443,9 @@ its mode. The type comes from the calendar event (its title and the audience, fo
 
 A call of no listed type gets all tips. Pick another type in the menu and it is kept for every call of
 the series; "Reset to the type from the calendar" forgets the pick. Cards a mode does not show still
-go into the notes (the call picture, commitments and the wrap-up keep running).
+go into the notes (the call picture, commitments and the wrap-up keep running). Prepared cards and
+Meeting Sheet cards follow the mode too: in "Only when you are asked" and "Notes only" they are not
+shown; HELP NOW always answers, and "Only when you are asked" keeps "Your turn: slide N".
 
 **When you ask the questions.** Any call can switch between you asking and you being asked.
 The skill notices the stretches where you ask and the other side answers, tracks your

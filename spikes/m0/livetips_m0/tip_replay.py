@@ -75,6 +75,12 @@ def visible(rows: List[dict]) -> List[dict]:
     return out
 
 
+def window_draws(card: dict) -> bool:
+    """False for the rows the Mac window never draws (feed.js: case 'question', and case 'fact' without q)."""
+    kind = card.get("kind")
+    return kind != "question" and not (kind == "fact" and not card.get("q"))
+
+
 def repeats(cards: List[dict], pairs: Optional[list] = None) -> int:
     """Cards that repeat one shown in the REPEAT_WINDOW_S before them. pairs: (kind, at, kind, at) of each repeat."""
     n, prev = 0, []
@@ -224,8 +230,9 @@ def one_call(md: Path, keep: List[str], names: Optional[List[str]] = None, mode:
     if mode in ("listener", "quiet"):
         after_rows = mode_gate(after_rows, lines, mode, why, names)
     before, after = visible(recs), slots(after_rows)
-    # the Mac window does not show "❓" rows (app/Resources/tips/feed.js): the numbers without them too
-    no_q = _numbers([c for c in before if c.get("kind") != "question"], [c for c in after if c.get("kind") != "question"])
+    # the Mac window does not show "❓" rows, nor a fact row without the PM's question (q) (app/Resources/tips/feed.js):
+    # the numbers without them too
+    no_q = _numbers([c for c in before if window_draws(c)], [c for c in after if window_draws(c)])
     # a kept card that an update took the place of: still on screen, with the newer text
     upd_of = {u: str(c.get("at") or "")[:8] for c in visible(after_rows) for u in (c.get("_update_of") or [])}
     at_uid = {str(r.get("at") or "")[:8]: str(r.get("uid")) for r in recs if r.get("uid") and r.get("kind") in VISIBLE}

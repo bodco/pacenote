@@ -217,7 +217,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .menu button{display:flex;justify-content:space-between;gap:16px;border:0;background:transparent;padding:7px 10px;border-radius:6px;text-align:left;font-size:13px}
 .menu button:hover{background:var(--accent-fill);color:#fff}
 .menu .sep{height:1px;background:var(--separator);margin:4px 6px}
-.menu .sep-label{padding:4px 10px 2px;font-size:11px;color:var(--secondary-label,inherit);opacity:.8}
+.menu .sep-label{padding:4px 10px 2px;font-size:11px;color:var(--text-3)}
 .menu kbd{font:inherit;opacity:.6}
 .menu button.off>span{opacity:.55}
 .menu button.off small{display:block;font-size:12px;opacity:.9}
