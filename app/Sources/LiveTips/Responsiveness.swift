@@ -65,7 +65,10 @@ enum MainThreadWatch {
                 let ran = ProcessInfo.processInfo.systemUptime
                 if let ms = StallMeter.stall(posted: posted, ran: ran) {
                     let screen = MainActor.assumeIsolated { AnalyticsTracker.shared.lastScreen }
-                    AppLog.app(StallMeter.line(ms: ms, screen: screen))
+                    // PB-264 (acceptance 3): the last action before the stall (the longest timed step inside the wait, or the
+                    // newest click or tick before it), so the next report names the culprit and not only the screen
+                    let action = ActionTrail.shared.describe(posted: posted, ran: ran)
+                    AppLog.app(StallMeter.line(ms: ms, screen: screen, action: action))
                 }
                 // review round 10 (acceptance 6): one heartbeat a minute with the longest wait since the last one
                 longest = max(longest, Int(((ran - posted) * 1000).rounded()))

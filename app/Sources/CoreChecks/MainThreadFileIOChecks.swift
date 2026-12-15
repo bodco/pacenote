@@ -181,6 +181,30 @@ func mainThreadFileIOPB164() {
         expect(StallMeter.stall(posted: 1.0, ran: 1.42) == 420, "PB-164: StallMeter detects stalls > 250 ms")
         expect(StallMeter.stall(posted: 1.0, ran: 1.12) == nil, "PB-164: StallMeter ignores stalls < 250 ms")
         expect(StallMeter.line(ms: 420, screen: "home").contains("420 ms"), "PB-164: StallMeter formats stall line")
+
+        // PB-264 (acceptance 3): the stall line names the last action before the stall
+        let tr = ActionTrail()
+        tr.record("update.live_check", ended: 10.5, ms: 598)
+        tr.record("menu_bar.fill_panel", ended: 10.2, ms: 40)
+        tr.record("too.short", ended: 10.3, ms: 3)
+        expect(tr.all.count == 2, "PB-264: a section under \(ActionTrail.keepOverMs) ms is not kept")
+        expect(tr.describe(posted: 10.0, ran: 10.6) == "update.live_check 598 ms", "PB-264: the longest section inside the wait is the culprit")
+        expect(tr.describe(posted: 12.5, ran: 13.0) == "update.live_check 2 s ago", "PB-264: else the newest action before the wait, with its age")
+        expect(tr.describe(posted: 100, ran: 100.5) == nil, "PB-264: an action older than a minute is not named")
+        tr.note("action.show_tips", at: 30)
+        expect(tr.describe(posted: 29.9, ran: 30.4) == "action.show_tips", "PB-264: a click inside the wait is named")
+        tr.note("Mike's call")
+        expect(tr.all.last?.name == "Mike_s_call", "PB-264: only letters, digits and ._- reach app.log (no title or name)")
+        for i in 0..<40 { tr.note("n\(i)", at: Double(i)) }
+        expect(tr.all.count == ActionTrail.capacity, "PB-264: the trail keeps a fixed number of entries")
+        expect(StallMeter.line(ms: 412, screen: "settings", action: "update.live_check 410 ms")
+               == "stall: main thread busy 412 ms (screen settings, last action update.live_check 410 ms)", "PB-264: stall line with the last action")
+        expect(StallMeter.line(ms: 412, screen: "home", action: nil) == StallMeter.line(ms: 412, screen: "home"), "PB-264: no action, the old line")
+        // PB-264: "is a call live" from memory (the Settings timers), same answer as the file read gave
+        CallLiveState.setPolled(state: "recording")
+        expect(CallLiveState.isLive(engineRunning: false, statusState: CallLiveState.polledStatusState), "PB-264: polled recording is live")
+        CallLiveState.setPolled(state: "idle")
+        expect(!CallLiveState.isLive(engineRunning: false, statusState: CallLiveState.polledStatusState), "PB-264: polled idle is not live")
     }
 
     // 6. Static source-level guard on all listed views & timers (AC 1 & AC 5)
@@ -308,8 +332,47 @@ func mainThreadFileIOPB164() {
             ("TranscribeWindow.swift", "var duringCall: Bool", "TranscribeModel.duringCall"),
             ("TranscribeWindow.swift", "private var input: some View", "TranscribeView.input"),
             ("TranscribeWindow.swift", "private var speakersCard: some View", "TranscribeView.speakersCard"),
-            ("TranscribeWindow.swift", "private var saveCard: some View", "TranscribeView.saveCard")
+            ("TranscribeWindow.swift", "private var saveCard: some View", "TranscribeView.saveCard"),
+            // PB-264: the screens of the 0.32.0 stalls (Settings' 3 s "is a call live" timers, the floating strip, the tips
+            // window's tick, the menu bar's status item) reach no file through these
+            ("UpdateService.swift", "static var callIsLive: Bool", "UpdateService.callIsLive"),
+            ("FloatingCallControls.swift", "func refresh(_ status: EngineStatus, config: AppConfig)", "FloatingCallController.refresh"),
+            ("AIStatusView.swift", "func windowState() -> [String: Any]", "AIStatusModel.windowState"),
+            ("AIStatusView.swift", "func refresh(force: Bool = false)", "AIStatusModel.refresh")
         ]
+
+        // PB-264 (acceptance 4): the same screens and timers do not wait either (a process, a semaphore, a sync hop, a sleep).
+        // Under load each wait is seconds; this is the "process wait" half of the guard.
+        let forbiddenWaits: [String] = ["waitUntilExit", "DispatchSemaphore", ".sync {", ".sync(execute", "Thread.sleep", "usleep(", "sleep(",
+                                        "readDataToEndOfFile", "Process()"]
+        let waitChecks: [(file: String, marker: String, label: String)] = [
+            ("MenuBar.swift", "func refresh()", "AppDelegate.refresh"),
+            ("MenuBar.swift", "@MainActor func fillPanel(", "AppDelegate.fillPanel"),
+            ("UpdateService.swift", "static var callIsLive: Bool", "UpdateService.callIsLive"),
+            ("FloatingCallControls.swift", "func refresh(_ status: EngineStatus, config: AppConfig)", "FloatingCallController.refresh"),
+            ("FloatingCallControls.swift", "func syncMic()", "FloatingCallModel.syncMic"),
+            ("Prompter.swift", "@objc func tick()", "PrompterController.tick"),
+            ("Prompter.swift", "@objc func afterTick()", "PrompterController.afterTick"),
+            ("AIStatusView.swift", "func windowState() -> [String: Any]", "AIStatusModel.windowState"),
+            ("AIStatusView.swift", "func refresh(force: Bool = false)", "AIStatusModel.refresh"),
+            ("HomeWindow.swift", "func tick()", "HomeView.tick")
+        ]
+        for item in waitChecks {
+            let code = extractMainThreadCode(in: readSource(item.file), from: item.marker)
+            expect(!code.isEmpty, "PB-264 guard: extracted \(item.label)")
+            for bad in forbiddenWaits {
+                expect(!code.contains(bad), "PB-264 guard: \(item.label) must not wait ('\(bad)') on the main thread")
+            }
+        }
+        // PB-264: the stall watch names the last action, and the timers that matter put their steps on the trail
+        let watchSrc = readSource("Responsiveness.swift")
+        expect(watchSrc.contains("StallMeter.line(ms: ms, screen: screen, action: action)"), "PB-264 guard: the stall line carries the last action")
+        let menuTrail = readSource("MenuBar.swift")
+        for name in ["menu_bar.refresh", "menu_bar.fill_panel", "floating_controls.refresh", "menu_bar.spend_watch"] {
+            expect(menuTrail.contains("ActionTrail.span(\"\(name)\")"), "PB-264 guard: the menu bar poll times \(name)")
+        }
+        expect(readSource("Prompter.swift").contains("ActionTrail.span(\"tips_window.tick\")"), "PB-264 guard: the tips window tick is timed")
+        expect(readSource("UpdateService.swift").contains("CallLiveState.polledStatusState"), "PB-264 guard: callIsLive reads the polled state")
 
         for item in checks {
             let src = readSource(item.file)

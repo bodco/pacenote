@@ -83,6 +83,37 @@ def test_rest_is_no_data_without_evidence(tmp_path, capsys):
     assert stall_report.main([str(p), "--rest", "--screen", "home"]) == 2
 
 
+ACTION_LOG = """2026-12-14 14:18:01 +0200 stall: main thread busy 612 ms (screen settings, last action update.live_check 598 ms)
+2026-12-14 14:18:04 +0200 stall: main thread busy 450 ms (screen settings, last action update.live_check 430 ms)
+2026-12-14 14:18:09 +0200 stall: main thread busy 300 ms (screen menu_bar_panel, last action menu_bar.fill_panel 280 ms)
+2026-12-14 14:18:20 +0200 stall: main thread busy 900 ms (screen tips_window, last action action.show_tips 2 s ago)
+2026-12-14 14:18:30 +0200 stall: main thread busy 700 ms (screen home)
+""".splitlines()
+
+
+def test_pb264_line_with_last_action_keeps_the_screen_clean():
+    """PB-264 acceptance 3: the watch line adds the last action; the screen column stays the screen name."""
+    rows = stall_report.parse(ACTION_LOG)
+    assert [r[2] for r in rows] == ["settings", "settings", "menu_bar_panel", "tips_window", "home"]
+    assert [r[1] for r in rows] == [612, 450, 300, 900, 700]
+
+
+def test_pb264_culprits_name_the_action_per_screen():
+    c = stall_report.culprits(ACTION_LOG)
+    assert c[("settings", "update.live_check")] == {"stalls": 2, "max_ms": 612}
+    assert c[("menu_bar_panel", "menu_bar.fill_panel")]["stalls"] == 1
+    assert c[("tips_window", "action.show_tips")]["max_ms"] == 900
+    assert c[("home", "?")]["stalls"] == 1       # an older build names no action
+
+
+def test_pb264_table_lists_culprits(tmp_path, capsys):
+    p = tmp_path / "app.log"
+    p.write_text("\n".join(ACTION_LOG), encoding="utf-8")
+    assert stall_report.main([str(p)]) == 0
+    out = capsys.readouterr().out
+    assert "update.live_check" in out and "last action" in out
+
+
 def test_main_prints_table(tmp_path, capsys):
     p = tmp_path / "app.log"
     p.write_text("\n".join(LOG), encoding="utf-8")

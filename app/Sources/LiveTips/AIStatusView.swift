@@ -154,6 +154,8 @@ final class AIStatusModel: ObservableObject {
 
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    let span = ActionTrail.span("ai_status.apply")      // PB-264
+                    defer { span.end() }
                     self.refreshInFlight = false
                     SpendWatch.updateMonthSpend(spend)
                     if rej != self.rejected {

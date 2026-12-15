@@ -293,6 +293,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.tickInFlight = false
+                let span = ActionTrail.span("tips_window.tick")      // PB-264: the main-thread half of the 0.5 s tick
+                defer { span.end() }
 
                 self.pushTipLines(newTipLines, isDemo: isDemo)
                 self.pushThreadLines(newThreadLines)
@@ -478,6 +480,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
 
     func push(_ js: String) {
         if pageReady {
+            let span = ActionTrail.span("tips_window.push")      // PB-264: the script's size shows when one push is the stall
+            defer { span.end() }
             web.evaluateJavaScript(js, completionHandler: nil)
         } else {
             pending.append(js)
