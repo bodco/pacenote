@@ -10,6 +10,8 @@ Stable API (team tasks import it; keep the names and signatures):
     unlock(f)                  releases; closing the file releases too
     locked(path, timeout=None) context manager: opens path (mode "a+"), locks it, yields the file (None on timeout)
     pid_alive(pid) -> bool     True when the process exists (also when we may not signal it); never touches it
+    is_program(path) -> bool   a file this OS can start as a program (POSIX: executable bit; Windows: .exe/.cmd/...)
+    kill_tree(proc)            ends a Popen child; on Windows its whole tree (a .cmd shim leaves its program running)
 
 The lock is the whole file on POSIX (`flock`) and the first byte on Windows (`msvcrt.locking`); both are held per
 open file and dropped when the file is closed or the process ends. Use a dedicated lock file, not the data file.
@@ -91,7 +93,7 @@ def locked(path, timeout: float | None = None):
     out. Unlocks and closes on exit."""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    f = open(p, "a+")
+    f = open(p, "a+", encoding="utf-8")
     try:
         if not lock(f, timeout):
             yield None
@@ -137,3 +139,32 @@ def pid_alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def is_program(path) -> bool:
+    """Can this OS start `path` as a program? os.access(X_OK) is always true on Windows, where only PATHEXT
+    extensions (.exe, .cmd, .bat, .com) start; a script without one fails with "not a valid Win32 application"."""
+    if not path or not os.path.isfile(path):
+        return False
+    if sys.platform == "win32":
+        exts = [e.lower() for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
+        return os.path.splitext(str(path))[1].lower() in exts
+    return os.access(path, os.X_OK)
+
+
+def kill_tree(proc) -> None:
+    """Ends the Popen `proc`. On Windows also every process it started: codex.cmd and claude.cmd are cmd.exe shims, and
+    killing only the shim leaves the real CLI running with the pipes and the working folder held."""
+    if proc.poll() is not None:
+        return
+    if sys.platform == "win32":
+        import subprocess
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=False, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass

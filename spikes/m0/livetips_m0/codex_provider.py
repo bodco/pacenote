@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 
+from .filelock import is_program, kill_tree
 from .providers import Completion, Provider, take_piece, user_text
 
 AUTH = 'forced_login_method="chatgpt"'
@@ -33,12 +34,12 @@ def find_codex_cli(hint=None):
                   home + "/.local/bin/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
                   "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
                   "/Applications/Codex.app/Contents/Resources/codex"]
-    return next((p for p in candidates if p and os.path.isfile(p) and os.access(p, os.X_OK)), None)
+    return next((p for p in candidates if is_program(p)), None)
 
 
 def signed_in(cli, cwd, timeout):
     result = subprocess.run([cli, "-c", AUTH, "login", "status"], cwd=cwd, env=account_env(os.environ),
-                            capture_output=True, text=True, timeout=min(timeout, 15))
+                            capture_output=True, text=True, timeout=min(timeout, 15), encoding="utf-8")
     text = (result.stdout + result.stderr).lower()
     return result.returncode == 0 and "logged in using chatgpt" in text
 
@@ -252,12 +253,12 @@ class CodexProvider(Provider):
     def _run(self, completion, cwd, prompt, on_text):
         # Drain stdout as events arrive. A timer also covers a blocked stdin write or a stalled CLI.
         with subprocess.Popen(exec_args(self.cli, self.ephemeral), cwd=cwd, env=account_env(os.environ), text=True,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8") as process:
             timed_out = threading.Event()
 
             def expire():
                 timed_out.set()
-                process.kill()
+                kill_tree(process)
 
             timer = threading.Timer(self.timeout, expire)
             timer.start()
@@ -273,7 +274,7 @@ class CodexProvider(Provider):
             finally:
                 timer.cancel()
                 if process.poll() is None:
-                    process.kill()
+                    kill_tree(process)
                     process.wait()
             if timed_out.is_set():
                 raise subprocess.TimeoutExpired(self.cli, self.timeout)
