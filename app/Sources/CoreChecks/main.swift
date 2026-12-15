@@ -9596,5 +9596,6 @@ await sx3Checks()   // PB-122 (SX3): the runner of SX3Checks.swift and SX3Checks
 appsCryptoPB162()
 aiRoutesPB162()
 appsRoutesPB162()
+sheetSyncPB270()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

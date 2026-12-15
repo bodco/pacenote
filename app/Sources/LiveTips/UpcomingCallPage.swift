@@ -114,7 +114,7 @@ struct UpcomingCallPage: View {
             if let t = Self.openTab.removeValue(forKey: model.id.uuidString) { tab = t }
         }
         .onReceive(jobs.objectWillChange) { DispatchQueue.main.async { syncDoc() } }
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in syncDoc() }
+        .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { _ in syncDoc() }    // PB-270: path check only; the sheet file is watched by its stamp (SheetFileWatcher)
         .sheet(isPresented: $exporting) { if let d = doc { SheetExportView(doc: d, done: { exporting = false }) } }
         .onDisappear { askToSave() }
         .confirmationDialog(L("sheet.ui.refresh.title"), isPresented: $confirmAgain) {
@@ -285,8 +285,8 @@ struct UpcomingCallPage: View {
 
     /// The page follows the sheet file off the main thread: built, refreshed, or another version chosen.
     private func syncDoc() {
-        SheetCache.shared.refreshPath(for: model, force: true) { p in
-            if p != doc?.path { doc = p.map { SheetDoc(path: $0) } } else { doc?.reload() }
+        SheetCache.shared.refreshPath(for: model) { p in
+            if p != doc?.path { doc = p.map { SheetDoc(path: $0) } } else { doc?.syncIfChanged() }    // PB-270: no forced reload
         }
     }
 

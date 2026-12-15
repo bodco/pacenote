@@ -23,15 +23,26 @@ final class SheetDoc: ObservableObject {
         self.sheet = SheetCache.shared.load(path)
         self.versions = SheetCache.shared.cachedVersions(of: path)
         reload()
+        watcher = SheetFileWatcher(path: path) { [weak self] in self?.syncIfChanged() }
     }
 
-    func reload() {
+    /// PB-270: watches the sheet file's stamp off the main thread; the main thread hears only when it moved.
+    private var watcher: SheetFileWatcher?
+
+    /// A forced reload: after an edit, a failed save or a readiness run (the file is known to have moved).
+    func reload() { pull(force: true) }
+
+    /// PB-270: the page follows the file; an unchanged mtime costs one stat and publishes nothing.
+    func syncIfChanged() { pull(force: false) }
+
+    private func pull(force: Bool) {
         let currentPath = path
         let generation = editGeneration
-        SheetCache.shared.loadAsync(currentPath, force: true) { [weak self] loaded, vers in
+        SheetCache.shared.loadAsync(currentPath, force: force) { [weak self] loaded, vers in
             guard let self, self.path == currentPath, generation == self.editGeneration else { return }
-            self.sheet = loaded
-            self.versions = vers
+            // PB-270: every assignment redraws the whole page, so only a real difference is published
+            if SheetSync.changed(self.sheet, loaded) { self.sheet = loaded }
+            if SheetSync.versionsChanged(self.versions, vers) { self.versions = vers }
         }
     }
 
@@ -110,6 +121,34 @@ final class SheetDoc: ObservableObject {
     }
 
     var base: String { SheetFiles.base(of: path) }
+}
+
+/// PB-270: watches one sheet file by its stamp (mtime, size, inode) on the background sheet queue. The sheet is saved
+/// atomically (a new inode each time), so a vnode source would die on the first write; the stamp poll also sees a file
+/// that appears later. The main thread is told only when the stamp moved.
+final class SheetFileWatcher: @unchecked Sendable {
+    private let path: String
+    private let interval: TimeInterval
+    private let onChange: @MainActor () -> Void
+    private var watch = SheetStampWatch()      // touched only on the sheet queue
+
+    init(path: String, interval: TimeInterval = 2, onChange: @escaping @MainActor () -> Void) {
+        self.path = path
+        self.interval = interval
+        self.onChange = onChange
+        look()
+    }
+
+    /// One look at the stamp on the sheet queue, then the next one; the chain ends when the watcher is released.
+    private func look() {
+        BackgroundIO.sheetQueue.asyncAfter(deadline: .now() + interval) { [weak self] in
+            guard let self else { return }
+            if self.watch.changed(FileStamp.probe(path: self.path)) {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.onChange() } }
+            }
+            self.look()
+        }
+    }
 }
 
 /// The Meeting Sheet tab (S6).
