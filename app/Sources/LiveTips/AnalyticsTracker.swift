@@ -58,7 +58,7 @@ final class AnalyticsTracker {
         }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: Analytics.sendEvery, repeats: true) { _ in
-            Task { @MainActor in AnalyticsTracker.shared.sweepQuality(); await AnalyticsTracker.shared.flush(why: "hour") }
+            Task { @MainActor in let span = ActionTrail.span(UITimerPolicy.tickName("analytics_send")); AnalyticsTracker.shared.sweepQuality(); span.end(); await AnalyticsTracker.shared.flush(why: "hour") }
         }
         // what waited from the last run goes a minute after launch (sign-in and plan info are loaded by then)
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) {

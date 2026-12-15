@@ -42,7 +42,7 @@ final class NotionTasks: ObservableObject {
     func keepFresh() {
         refresh()
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("notion_tasks")); defer { span.end() }
             MainActor.assumeIsolated {
                 let homeOpen = HomeWindow.window?.isVisible == true
                 if homeOpen || CallEngine.shared.isRunning { NotionTasks.shared.refresh() }

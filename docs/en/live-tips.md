@@ -4563,8 +4563,9 @@ them again; on battery they refresh 5 times less often. The menu bar's 2 second 
 while its panel is closed and no call is live, starting or ending (a call started from elsewhere may take up to 10
 seconds to show in the menu bar). On battery a call asks the local model for a translation once: when the model is not
 installed it is not asked again during that call ("translate: local: model not found, not asked again this call
-(battery)" in the recorder log), the configured AI route still translates. A stall line names the periodic refresh
-that ran ("last action tick.meeting_sheet 480 ms"), and each of them is an os_signpost interval (subsystem
+(battery)" in the recorder log), the configured AI route still translates. A stall line names the periodic task
+that ran ("last action tick.meeting_sheet 480 ms"; every repeating timer of the app has a name, for example
+`tick.call_status` or `tick.tips_feed`), and each of them is an os_signpost interval (subsystem
 `pacenote`, category `ticks`) in Instruments. `call_ended` adds `on_battery` (most of the call on battery) and
 `energy_mw`, the average power of the app and the recorder during the call as a range (0-100 to 3000+ mW), from the
 energy counter macOS keeps per process.

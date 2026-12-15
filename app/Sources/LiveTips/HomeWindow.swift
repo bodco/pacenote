@@ -241,7 +241,7 @@ struct HomeView: View {
             }
             return true
         }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in     // PB-274: not a UI timer (Up next adopts prepared events), runs hidden too
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("home_upnext")); defer { span.end() };     // PB-274: not a UI timer (Up next adopts prepared events), runs hidden too
             upnext.adoptPreparedEvents()
             PlatformHealthModel.shared.poll(); IntegrationHealthModel.shared.refresh()     // PB-13: staff badge (15 min), fading rows
         }

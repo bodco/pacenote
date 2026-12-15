@@ -479,7 +479,7 @@ final class CallEngine {
         // main thread in the order read (one read at a time, a tick that comes while one runs is skipped)
         let state = CallPoll(resume: resume, apiAllowed: apiAllowed)
         let path = statusPath
-        poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
+        poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in let span = ActionTrail.span(UITimerPolicy.tickName("call_status")); defer { span.end() }
             guard self != nil else { t.invalidate(); return }
             guard !state.reading else { return }
             state.reading = true
@@ -1714,7 +1714,7 @@ final class CallEngine {
         var reading = false
         let path = statusPath
         let root = ((path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent  // <app>/state/status.json
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in let span = ActionTrail.span(UITimerPolicy.tickName("call_orphan_wait")); defer { span.end() }
             guard let self else { t.invalidate(); return }
             guard !reading else { return }
             reading = true

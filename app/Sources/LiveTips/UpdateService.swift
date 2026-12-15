@@ -85,7 +85,7 @@ final class UpdateService: NSObject, ObservableObject, SPUUpdaterDelegate, SPUSt
         // disk; nothing installs without "Install and restart" or a quit), and while Pacenote runs it looks every hour,
         // so a release published during the day opens the update window the same hour, not after Sparkle's 12 hours.
         updater?.automaticallyDownloadsUpdates = true
-        hourly = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.quietCheck() }
+        hourly = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in let span = ActionTrail.span(UITimerPolicy.tickName("update_check")); defer { span.end() }; self?.quietCheck() }
     }
 
     /// A background check when automatic checks are on, no call is live and nothing is downloaded and waiting already.

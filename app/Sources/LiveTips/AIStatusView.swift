@@ -47,7 +47,7 @@ final class AIStatusModel: ObservableObject {
     func start() {
         refresh(force: true)
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 180, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 180, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("ai_status_force")); defer { span.end() }
             MainActor.assumeIsolated { AIStatusModel.shared.refresh(force: true) }
         }
     }
