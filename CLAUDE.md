@@ -27,6 +27,9 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
   - `recorder/`: the Python core (audio, transcription, diarization, tips engine). New logic goes here or to the
     server, not into Swift or the Windows shell.
   - `win/` (from W2): the Windows client (Tauri 2 shell over the same Python core). `win/spike/` holds spike code.
+    `win/app/` is the shell (React + Vite + TS, Rust in `src-tauri/`), `win/lines/{prod,dev}.json` hold only the
+    Windows values of each line; name and server URLs come from `app/variants/`. In `win/app`: `npm test`,
+    `cargo test` in `src-tauri` (after `npm run line:dev`), `npm run build:prod` / `npm run build:dev` (NSIS, per user).
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.
   - `skill/`: the Cowork skill `live-tips`. `tools/`: build, appcast, screenshot and test tools.

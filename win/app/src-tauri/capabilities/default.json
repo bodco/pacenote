@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window: core events and the shell's own pn_* commands only (no file system, shell or http plugin).",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

@@ -1,0 +1,24 @@
+[package]
+name = "pacenote-win"
+version = "0.1.0"
+description = "Pacenote for Windows (W4): the Tauri 2 shell. OS work only; the call logic is the shared Python core."
+edition = "2021"
+rust-version = "1.80"
+publish = false
+
+[lib]
+name = "pacenote_win_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# `tauri build` turns this on (assets embedded from ../dist); plain `cargo test` runs without it.
+custom-protocol = ["tauri/custom-protocol"]
