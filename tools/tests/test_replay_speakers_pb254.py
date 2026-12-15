@@ -31,8 +31,8 @@ def test_two_live_speakers_of_one_person_replay_as_one(tmp_path):
     speakers.write_text(json.dumps({"clusters": {"S1": {"name": "Mike T."}, "S2": {"name": None}}}))
     before = lib.read_text()
     r = subprocess.run([sys.executable, str(ROOT / "tools/replay_speakers.py"), "--voices", str(voices),
-                        "--library", str(lib), "--speakers", str(speakers), "--participants", "Alex K.,Mike T.,Emily R.",
-                        "--aliases", "Alex"], capture_output=True, text=True, timeout=120)
+                        "--library", str(lib), "--speakers", str(speakers), "--participants", "Emily K.,Mike T.,Emily R.",
+                        "--aliases", "Emily K."], capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
     assert out["speakers"] == 1 and out["names"] == ["Mike T."]

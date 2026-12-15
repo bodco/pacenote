@@ -3,7 +3,7 @@
 
   python3 tools/replay_speakers.py --voices <call>/.work/<stem>.voices.json --library <tool root>/voices/voices.json
       [--speakers <call>/.work/<stem>.speakers.json] [--participants "Mike T.,Emily R."] [--team "Emily R."]
-      [--aliases "Alex"] [--project acme] [--workspace w] [--set speaker_same_top=0.75 ...]
+      [--aliases "Emily K."] [--project acme] [--workspace w] [--set speaker_same_top=0.75 ...]
 
 Lines are fed in time order (voices.json `lines`: tag, print, length). The output is JSON with counts and names only:
 how many speakers the replay finds, and for each live speaker (the --speakers file gives the live names) which replay
