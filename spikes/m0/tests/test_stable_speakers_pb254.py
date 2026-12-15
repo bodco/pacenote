@@ -229,6 +229,92 @@ def test_a_name_the_pm_confirmed_is_never_taken_back(T, tmp_path):
     assert sp.clusters[a]["name"] == "Emily S."
 
 
+# review r3 B1: a hint name is checked again as the speaker grows. Line 1 of a colleague is often under the bar
+# (0.48 to her saved voice), so the hint fires; her next lines make the voice clearly hers.
+FIRST_LINE = vec((1, 0.48), (7, 0.877))                # 0.48 to Emily R.: not "like a saved voice" yet
+HERS = vec((1, 1), (7, 0.5))                           # 0.89 to Emily R., joins the first line (0.82)
+
+
+def test_a_hint_name_goes_when_the_voice_turns_out_to_be_a_saved_colleague(T, tmp_path):
+    sp = tracker(T, tmp_path, ["Mike K.", "Emily R.", "Emily S."], people_team=["Emily R."])
+    events = []
+    sp.emit = events.append
+    md = tmp_path / "call.md"
+    a = say(sp, "10:00:01", 0, FIRST_LINE)
+    assert sp.clusters[a]["name"] == "Emily S."        # the hint fired on the first line
+    rows = ["[10:00:01] Other [%s] (en): words\n" % a]
+    for i in range(5):
+        t = f"10:00:{10 * (i + 1) + 1:02d}"
+        sid = say(sp, t, 10 * (i + 1), HERS)
+        assert sp.resolve(sid) == sp.resolve(a)        # one speaker throughout
+        rows.append(f"[{t}] Other [{sid}] (en): words\n")
+    a = sp.resolve(a)
+    assert float(np.dot(sp.clusters[a]["centroid"], np.array(vec((1, 1))))) >= 0.8
+    # the real client sounds like another saved (not invited) person, so the "second unknown voice" rule does not apply
+    j = say(sp, "10:01:10", 70, vec((2, 1), (8, 0.3)))
+    rows.append(f"[10:01:10] Other [{j}] (en): words\n")
+    assert sp.clusters[a]["name"] == "Emily R."        # the library decides once the hint name is gone
+    assert a not in sp.hinted and sp.hint_off
+    assert sp.clusters[sp.resolve(j)]["name"] is None  # "the client"
+    assert any(e.get("kind") == "speaker_auto" and e.get("sid") == a and e.get("name") == "" for e in events)
+    md.write_text("# Live transcript\n\n" + "".join(rows), encoding="utf-8")
+    named = sp.finalize(md, "Other")
+    assert "Emily S." not in named.read_text(encoding="utf-8")
+    saved = json.loads((tmp_path / "s.speakers.json").read_text(encoding="utf-8"))["clusters"]
+    assert "Emily S." not in [c["name"] for c in saved.values()]   # (still offered as a suggestion to pick)
+
+
+E_A = vec((1, 1), (3, 0.735), (4, 0.51))               # 0.75 to Emily R.: named by the library
+E_D = vec((1, 1), (3, -0.3), (7, 0.5))                  # 0.86 to Emily R., closer to FIRST_LINE than to E_A
+
+
+def test_a_hint_name_that_drifts_to_a_named_colleague_becomes_that_colleague(T, tmp_path):
+    sp = tracker(T, tmp_path, ["Mike K.", "Emily R.", "Emily S."], people_team=["Emily R."])
+    md = tmp_path / "call.md"
+    rows = []
+    for i in range(3):
+        t = f"10:00:{i * 6 + 1:02d}"
+        s1 = say(sp, t, i * 6, E_A)
+        rows.append(f"[{t}] Other [{s1}] (en): words\n")
+    s1 = sp.resolve(s1)
+    assert sp.clusters[s1]["name"] == "Emily R."
+    s2 = say(sp, "10:00:30", 30, FIRST_LINE)
+    rows.append(f"[10:00:30] Other [{s2}] (en): words\n")
+    assert s2 != s1 and sp.clusters[s2]["name"] == "Emily S."
+    for i in range(6):
+        t = f"10:00:{40 + i * 3:02d}"
+        sid = say(sp, t, 40 + i * 3, E_D)
+        rows.append(f"[{t}] Other [{sid}] (en): words\n")
+    md.write_text("# Live transcript\n\n" + "".join(rows), encoding="utf-8")
+    text = sp.finalize(md, "Other").read_text(encoding="utf-8")
+    assert sp.resolve(s2) == sp.resolve(s1)            # one person is one speaker
+    assert "Emily S." not in text and "Speaker" not in text
+
+
+def test_a_library_merge_is_not_blocked_by_an_auto_name(T, tmp_path):
+    # review r3: only a name the PM gave keeps two speakers apart; a roster or hint name the voice contradicts does not
+    sp = tracker(T, tmp_path)
+    a = say(sp, "10:00:01", 0, MIKE_A)
+    sp.clusters[a]["name"] = "Emily S."                # a series roster name, not the PM's
+    sp.auto.add(a)
+    b = say(sp, "10:00:10", 10, MIKE_B)
+    assert sp.resolve(b) == sp.resolve(a)
+    assert sp.clusters[sp.resolve(a)]["name"] != "Emily S."
+
+
+def test_a_hint_name_the_pm_confirmed_by_a_merge_stays(T, tmp_path):
+    # review r3 (60): the PM gives another speaker the hint name, the two merge: the name is the PM's now
+    sp = tracker(T, tmp_path, ["Mike K.", "Emily R.", "Emily S."], people_team=["Emily R."])
+    a = say(sp, "10:00:01", 0, vec((5, 1)))
+    assert sp.clusters[a]["name"] == "Emily S."
+    b = say(sp, "10:00:10", 10, vec((2, 1), (8, 0.3)), dur=1.6)
+    assert sp.resolve(b) != a
+    sp.apply_setting("speaker_name", f"{sp.resolve(b)}|Emily S.")
+    a = sp.resolve(a)
+    assert sp.clusters[a]["name"] == "Emily S."
+    assert a not in sp.auto and a not in sp.hinted     # confirmed: learned, never taken back
+
+
 # ---------------------------------------------------------------- 3. the text: "the client" or "a colleague"
 
 def test_an_unnamed_colleague_is_a_colleague_in_the_prompt(tmp_path):

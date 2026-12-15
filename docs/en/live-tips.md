@@ -4686,8 +4686,8 @@ itself only when it is also clearly closer to that person than to any other save
 speaker you named as someone else on this call sounds about as much like that person; such a voice is asked about.
 When the invitation has exactly one external participant (not you, not a colleague) whose voice is not saved yet, a new
 voice is named after them without asking, but only when it does not sound like any saved voice of another person and
-every other invitee has a saved voice. If a second unknown voice speaks before you confirm the name, the name is taken
-back. Otherwise the speaker stays unnamed and tips, answers and notes say "the client" (or "a colleague" for a voice
+every other invitee has a saved voice. If a second unknown voice speaks before you confirm the name, or if the voice later
+turns out to sound like a saved voice of another person, the name is taken back. Otherwise the speaker stays unnamed and tips, answers and notes say "the client" (or "a colleague" for a voice
 marked as your side), never another person's name.
 
 **The speaker model.** setup.sh downloads `wespeaker_en_voxceleb_resnet34_LM.onnx` from Pacenote's own release

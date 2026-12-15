@@ -5,7 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
-- **Speaker names stay stable for the whole call.** Two speakers whose closest saved voice is the same person become one speaker (also at the end of the call, so the notes show no extra "Speaker N"); with exactly one external participant in the invitation, a new voice that sounds like no saved person is named after them without asking (taken back if a second unknown voice speaks before you confirm); any other unnamed voice is "the client" or "a colleague" in tips, answers and notes, never another person's name (PB-254).
+- **Speaker names stay stable for the whole call.** Two speakers whose closest saved voice is the same person become one speaker (also at the end of the call, so the notes show no extra "Speaker N"); with exactly one external participant in the invitation, a new voice that sounds like no saved person is named after them without asking (taken back if a second unknown voice speaks before you confirm, or if the voice later turns out to sound like a saved voice of another person); any other unnamed voice is "the client" or "a colleague" in tips, answers and notes, never another person's name (PB-254).
 
 ## 0.33.0 (2026-12-16)
 

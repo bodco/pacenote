@@ -5624,10 +5624,12 @@ class SpeakerTracker:
             self.last_sid, self.last_end = sid, t_end
             self.now_info = {"sid": sid, "t": t_hms}
             if member:
+                self._hint_recheck()                   # PB-254 r4: a hint name holds only while the voice is no saved one
                 self._automerge(sid)
                 s = self.resolve(sid)
                 if s in self.clusters:
                     self._same_person(s)
+                self._hint_recheck()                   # merges move centroids
                 s = self.resolve(sid)
                 if s in self.clusters:
                     self._hint_doubt(s)
@@ -5724,7 +5726,8 @@ class SpeakerTracker:
 
     def _same_person(self, sid: str) -> bool:
         """Two speakers whose top saved voice is the same person with high confidence are one speaker (the older label
-        stays). A speaker the PM named another name is never merged by the library."""
+        stays). A speaker the PM named another name is never merged by the library; a roster or hint name the voice
+        contradicts is dropped first (the library decides), so the merged speaker never carries it."""
         x = self._top(sid)
         if not x:
             return False
@@ -5736,9 +5739,13 @@ class SpeakerTracker:
             # turn two remote speakers into one
             if float(np.dot(self.clusters[sid]["centroid"], self.clusters[other]["centroid"])) < self._f("speaker_same_floor"):
                 continue
-            names = [self.clusters[s]["name"] for s in (sid, other) if self.clusters[s]["name"]]
-            if any(self.lib.canonical(n).casefold() != k for n in names):
-                continue
+            pair = (sid, other)
+            wrong = [s for s in pair if self.clusters[s]["name"] and self.lib.canonical(self.clusters[s]["name"]).casefold() != k]
+            if any(s not in self.auto for s in wrong):
+                continue                           # only the PM's word keeps two speakers apart
+            for s in wrong:
+                self._drop_auto(s, f"both it and {[o for o in pair if o != s][0]} are clearly {x}'s voice",
+                                "invite_doubt" if s in self.hinted else "voice_doubt")
             keep, drop = sorted((sid, other), key=lambda s: int(s[1:]))
             log(f"speakers: {drop} merged into {keep} (both clearly {x}'s voice)")
             return self._merge(drop, keep)
@@ -5749,8 +5756,10 @@ class SpeakerTracker:
         the notes never show a merged "Speaker N". Returns the number of merges."""
         n = 0
         with self.lock:
+            self._hint_recheck()
             while any(self._same_person(s) for s in sorted(self.clusters, key=lambda s: int(s[1:]))):
                 n += 1
+                self._hint_recheck()
         return n
 
     def _like_saved(self, vec, exclude: str = "") -> bool:
@@ -5823,16 +5832,38 @@ class SpeakerTracker:
         for h in list(self.hinted):
             h2 = self.resolve(h)
             self.hinted.discard(h)
-            if h2 != sid and h2 in self.clusters and h2 in self.auto and self.clusters[h2]["name"]:
-                log(f"speakers: {h2} loses the invite name ({self.clusters[h2]['name']}): a second unknown voice spoke")
-                self.clusters[h2]["name"] = None
-                self.auto.discard(h2)
-                self._recompute(h2)
-                self.rev += 1
-                # the window (feed.js) takes the empty name from the same event it took the hint name from
-                self.emit({"kind": "speaker_auto", "sid": h2, "name": "", "score": None, "how": "invite_doubt",
-                           "at": hhmmss(now())})
+            if h2 != sid:
+                self._drop_auto(h2, "a second unknown voice spoke")
         self.hint_off = True
+
+    def _hint_recheck(self) -> None:
+        """PB-254 r4: a hint name is checked again every time its speaker grows (the first line of a colleague is often
+        under the bar): once the voice is similar to a saved voice of another person, the name goes, the hint is not
+        used again on this call, and the library decides (the voice is named by itself or stays "the client")."""
+        for h in list(self.hinted):
+            h2 = self.resolve(h)
+            c = self.clusters.get(h2 or "")
+            if not c or h2 not in self.auto or not c["name"]:
+                self.hinted.discard(h)
+                continue
+            if c["centroid"] is not None and self._like_saved(c["centroid"], c["name"]):
+                self.hinted.discard(h)
+                self._drop_auto(h2, "the voice is like a saved voice of another person")
+                self.hint_off = True
+
+    def _drop_auto(self, sid: str | None, why: str, how: str = "invite_doubt") -> None:
+        """A name the PM did not give (series roster, invite hint) goes: the speaker is unnamed again and may be asked."""
+        c = self.clusters.get(sid or "")
+        if not c or sid not in self.auto or not c["name"]:
+            return
+        log(f"speakers: {sid} loses the name {c['name']}: {why}")
+        c["name"] = None
+        self.auto.discard(sid)
+        self.hinted.discard(sid)
+        self._recompute(sid)
+        self.rev += 1
+        # the window (feed.js) takes the empty name from the same event it took the auto name from
+        self.emit({"kind": "speaker_auto", "sid": sid, "name": "", "score": None, "how": how, "at": hhmmss(now())})
 
     # ---- asks
     def _quote(self, c: dict) -> tuple[str | None, str]:
@@ -6085,6 +6116,8 @@ class SpeakerTracker:
                 if other:
                     changed = self._merge(sid, other)      # the name already belongs to a speaker of this call
                     sid = other
+                    self.auto.discard(other)               # PB-254 r4: the PM gave this name: learned, never taken back
+                    self.hinted.discard(other)
                 else:
                     self.clusters[sid]["name"] = name or None
                     self.auto.discard(sid)                 # the PM named it: the library may learn it now
