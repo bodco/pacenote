@@ -18,9 +18,18 @@ learning:
   mixed: when fewer than half of the lines are in the core, the speaker sounds like more than one voice and nothing is learned
 auto:
   rule: 0.24.1 (owner) a voice whose best library match is a participant of this call (Start call, the calendar event; a spelling with the same first letter and surname initial when only one participant fits) is named by itself; without participants, only a name used on the same meeting series (Rosters)
-  min: speaker_auto (0.72, cosine), at least 0.05 ahead of the next match, never the PM, never a name already given on this call
+  min: speaker_auto (0.72, cosine), at least 0.05 ahead of the next match and (PB-254) of every other saved voice, invited or not, of any project; never the PM, never a name already given on this call
   when: from speaker_auto_s (4 s of the speaker's speech), checked again as the speaker grows; the ask still waits for speaker_prompt_s
   learning: not learned until the PM confirms or renames it (as the series roster)
+same_person:
+  rule: PB-254 (owner 15.12) two speakers whose top saved voice (any project) is the same person are one speaker; checked on every line and once more at the end of the call, so the notes never show a merged "Speaker N"
+  min: speaker_same_top (0.72, cosine), at least 0.05 ahead of the next person, both with speaker_auto_s of speech, and the two speakers' own voices at least speaker_same_floor (0.35) alike (a saved print polluted by two people never joins two voices); a speaker the PM named another name is never merged this way; a roster or hint name stays unlearned after the merge
+invite_hint:
+  rule: PB-254 (owner 15.12) with exactly one external participant in the invite (not the PM, not team), an unknown voice is named after them without asking only when it is not similar (speaker_lib_min) to any saved voice of another person; also needed - that person has no saved voice (else auto decides), every other invitee except the PM has one, and no second unknown voice spoke
+  score: speaker_hint (0.9) against speaker_hint_min (0.85); the speaker_auto event carries how "invite"
+  doubt: a second unknown voice with speaker_auto_s of speech before the PM confirms takes the name back and the hint is not used again on this call
+  text: an unnamed voice is "the client" in tips, answers and notes, "a colleague" for a voice of the PM's side; never another person's name
+  learning: not learned until the PM confirms or renames it (as auto)
 thresholds:
   rule: one line's voice print is noisy (two lines of one person agree at about speaker_same_rho, 0.5, measured on the voice library), so the closeness needed grows with the number of lines behind each side; a fixed threshold let a similar second voice join the first speaker before it formed its own
   expected_same: rho / sqrt((rho + (1 - rho) / n) * (rho + (1 - rho) / m)) for n and m lines

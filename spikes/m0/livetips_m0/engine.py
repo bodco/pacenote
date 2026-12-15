@@ -5502,4 +5502,9 @@ class SpeakerNames:
         n = self.name(line.t, line.stag)
         if n:
             return n
+        if line.stag and self.side(line) == "team":
+            # PB-254: an unnamed voice of our side is "a colleague" (cards keep that, tip_filter.plain_names), never a
+            # name guessed from the invite; any other unnamed voice stays "Other [S3]", "the client" on a card
+            colleague = "Колега" if re.search(r"[А-Яа-яЇїІіЄєҐґ]", line.label or "") else "Colleague"
+            return "{} [{}]".format(colleague, line.stag)
         return "{} [{}]".format(line.label, line.stag) if line.stag else line.label
