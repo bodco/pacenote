@@ -95,7 +95,7 @@ def test_no_fixture_file_is_gitignored():
     """A clean checkout has every file the bench reads (review PB-85 r0: fixtures/v2/files/live/ and
     register-extra.jsonl were hidden by the live/ and *.jsonl rules)."""
     repo = G0.parents[3]
-    files = [str(p.relative_to(repo)) for p in sorted((G0 / "fixtures").rglob("*")) if p.is_file()]
+    files = [p.relative_to(repo).as_posix() for p in sorted((G0 / "fixtures").rglob("*")) if p.is_file()]
     files += ["spikes/m0/bench/g0/gold.yaml", "spikes/m0/bench/g0/gold_v2.yaml"]
     probe = "spikes/m0/bench/g0/fixtures/v9/files/live/x.md"        # the rule that hid v2: must still be ignored
     try:

@@ -17,6 +17,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from fake_cli import shell_cli
 import yaml
 
 HERE = Path(__file__).resolve().parent
@@ -497,11 +498,13 @@ def test_abort_closes_the_connection_of_a_real_child_request(env, monkeypatch):
 
 def test_abort_kills_the_cli_process_group(env, tmp_path, monkeypatch):
     pidfile = tmp_path / "codex.pid"
-    cli = tmp_path / "codex"
-    cli.write_text("#!/bin/sh\ncase \"$*\" in *\"login status\"*) echo 'Logged in using ChatGPT'; exit 0;; esac\n"
-                   "echo $$ > {}\nexec sleep 30\n".format(pidfile), encoding="utf-8")
-    cli.chmod(0o755)
-    monkeypatch.setenv("LT_CODEX_CLI", str(cli))
+    cli = shell_cli(tmp_path / "codex",
+                    "#!/bin/sh\ncase \"$*\" in *\"login status\"*) echo 'Logged in using ChatGPT'; exit 0;; esac\n"
+                    "echo $$ > {}\nexec sleep 30\n".format(pidfile),
+                    "import os, sys, time\nif 'login' in sys.argv and 'status' in sys.argv:\n"
+                    "    print('Logged in using ChatGPT')\n    sys.exit(0)\n"
+                    "open({!r}, 'w').write(str(os.getpid()))\ntime.sleep(30)\n".format(str(pidfile)))
+    monkeypatch.setenv("LT_CODEX_CLI", cli)
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
     root = env
     put(root, "docs/a.md", "# A\nAlpha line one is here.\n")

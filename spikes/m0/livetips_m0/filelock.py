@@ -11,6 +11,7 @@ Stable API (team tasks import it; keep the names and signatures):
     locked(path, timeout=None) context manager: opens path (mode "a+"), locks it, yields the file (None on timeout)
     pid_alive(pid) -> bool     True when the process exists (also when we may not signal it); never touches it
     is_program(path) -> bool   a file this OS can start as a program (POSIX: executable bit; Windows: .exe/.cmd/...)
+    run_output(args, timeout)  stdout of a short command, its whole tree ended at the timeout (TimeoutExpired)
     kill_tree(proc)            ends a Popen child; on Windows its whole tree (a .cmd shim leaves its program running)
 
 The lock is the whole file on POSIX (`flock`) and the first byte on Windows (`msvcrt.locking`); both are held per
@@ -168,3 +169,18 @@ def kill_tree(proc) -> None:
         proc.kill()
     except OSError:
         pass
+
+
+def run_output(args, timeout: float, **kw) -> str:
+    """subprocess.run(args, capture_output=True, text=True, timeout=...).stdout, except that at the timeout the whole
+    tree is ended: on Windows subprocess.run kills only a .cmd shim and then waits for the real CLI to close its pipes."""
+    import subprocess
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                          errors="replace", **kw) as p:
+        try:
+            out, _err = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_tree(p)
+            p.communicate()
+            raise
+    return out or ""

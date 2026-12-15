@@ -9,6 +9,7 @@ The inventory, archive builder and uploader are fakes with the shapes of engine-
 import hashlib
 import json
 import os
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -662,6 +663,7 @@ def test_a_work_file_without_a_call_folder_is_pending_with_a_reason(tmp_path):
     assert m.manifest.get(".work/stray.facts.json")["last_reason"] == "no_call_folder"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a file name with a colon: legal on macOS, refused by Windows")
 def test_a_refused_path_is_reported_and_the_run_is_never_done(tmp_path):
     root = project(tmp_path)
     (root / "a:b.md").write_text("colon is legal on macOS", encoding="utf-8")

@@ -91,7 +91,8 @@ def test_snapshot_holds_quotes_with_locators_and_every_uri_has_a_source(on):
         for q in it["quotes"]:
             assert q["quote"] and q["locator"] and q["uri"]
     assert doc["sha256"] == REL.seal(copy.deepcopy(doc))["sha256"]
-    assert oct(os.stat(REL.snap_dir(path) / (STEM + ".evidence.json")).st_mode & 0o777) == "0o600"
+    if os.name != "nt":                # POSIX file modes; Windows keeps the file private by its folder ACL
+        assert oct(os.stat(REL.snap_dir(path) / (STEM + ".evidence.json")).st_mode & 0o777) == "0o600"
     assert not list(REL.snap_dir(path).glob("*.part"))
     # the build's rows and the snapshot's items are the same items
     assert {c["id"] for c in out["children"]} == {i["sheet_source_id"] for i in doc["items"]}

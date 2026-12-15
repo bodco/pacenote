@@ -163,7 +163,7 @@ def set_dates(root: Path, file_dates: Dict[str, str]) -> None:
     for p in sorted(root.rglob("*")):
         if not p.is_file():
             continue
-        rel = str(p.relative_to(root))
+        rel = p.relative_to(root).as_posix()      # gold file_dates keys are POSIX
         day = file_dates.get(rel)
         if not day:
             m = DATE_RX.search(rel)
@@ -240,7 +240,7 @@ def fresh_copy(tmp: Path, gold: dict) -> Path:
 
 def rel(path: str, root: Path) -> str:
     try:
-        return str(Path(path).resolve().relative_to(root.resolve()))
+        return Path(path).resolve().relative_to(root.resolve()).as_posix()
     except (ValueError, OSError):
         return Path(path).name
 
@@ -623,7 +623,7 @@ def check_v2_invariants(gold2: dict, gold: dict) -> List[str]:
             if not has_phrase(corpus_text, f["any"]):
                 bad.append("{}: no fixture file holds {}".format(r["id"], f["any"]))
     for x in gold2.get("excluded_facts") or []:
-        holders = [str(p) for p, t in texts if has_phrase(t, x["any"])]
+        holders = [p.as_posix() for p, t in texts if has_phrase(t, x["any"])]
         if not holders or any(x["in"] not in h for h in holders):
             bad.append("excluded fact {} must be only in {} (found in {})".format(x["id"], x["in"], holders))
     reg = (PROJECT / "live" / CM.FILE).read_text(encoding="utf-8") + (OVERLAY / "register-extra.jsonl").read_text(encoding="utf-8")

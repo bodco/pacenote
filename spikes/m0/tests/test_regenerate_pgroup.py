@@ -4,6 +4,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+# POSIX process groups (os.setpgrp/getpgrp); on Windows the app ends a request's tree with taskkill /T instead
+pytestmark = pytest.mark.skipif(not hasattr(os, "getpgrp"), reason="POSIX process groups: Windows has none")
+
 ROOT = Path(__file__).resolve().parents[1]
 PROBE = "import os, livetips_m0; print(os.getpgrp() == os.getpid())"
 

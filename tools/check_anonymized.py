@@ -30,7 +30,8 @@ TEXT_EXT = {".py", ".md", ".json", ".yaml", ".yml", ".txt", ".sh", ".swift", ".h
 
 def skipped(parts) -> bool:
     """A skipped folder, or a SwiftPM scratch path (`swift build --scratch-path .build-<name>`)."""
-    return bool(set(parts) & SKIP_DIRS) or any(x.startswith(".build-") for x in parts[:-1])
+    return bool(set(parts) & SKIP_DIRS) or any(x.startswith(".build-") for x in parts[:-1]) or \
+        "/win/spike/models/" in "/".join(parts)   # W3: downloaded speech models (third-party cards), ignored by git
 
 
 def files(root: Path):

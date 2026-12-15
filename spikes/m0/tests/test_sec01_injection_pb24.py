@@ -2,6 +2,10 @@
 and integrations reaches the model as data inside clear boundaries, with the rule that instructions inside it are
 ignored. Injection samples: a document that closes its own source and adds a fake user's note and a fake source; an
 invitation title that opens a section. The model is not called: the tests check what it would be given."""
+import sys
+
+import pytest
+
 from livetips_m0 import localprep as LP
 from livetips_m0 import prepcontext as PC
 from livetips_m0 import untrusted as UT
@@ -221,6 +225,7 @@ def test_fresh_notes_of_an_earlier_call_are_fenced(tmp_path, monkeypatch):
     assert no_forged_lines(outside(brief[0])) == [] and "## The user's note" in brief[0]     # kept, inside its fence
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a file name with a line break: POSIX only (Windows refuses it)")
 def test_speech_document_path_stays_on_one_line(tmp_path):
     import json
     from livetips_m0 import codexprep

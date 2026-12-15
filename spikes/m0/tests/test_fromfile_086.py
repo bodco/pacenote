@@ -88,7 +88,16 @@ def run_file(T, F, tmp_path, wav, langs="en", ui_lang="en"):
                            title="Orbit review", prompt=None, ui_lang=ui_lang, fake_whisper=True, no_speakers=True,
                            speakers=0, source="link", source_ref="https://example.com/v", when="2026-10-30 10:00:00",
                            workspace="")
-    assert F.run(args, T) == 0
+    # the energy VAD on every machine: webrtcvad, where it happens to be installed, hears no speech in a pure tone
+    saved = sys.modules.get("webrtcvad", "absent")
+    sys.modules["webrtcvad"] = None
+    try:
+        assert F.run(args, T) == 0
+    finally:
+        if saved == "absent":
+            sys.modules.pop("webrtcvad", None)
+        else:
+            sys.modules["webrtcvad"] = saved
     return out
 
 

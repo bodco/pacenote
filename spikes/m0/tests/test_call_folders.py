@@ -31,10 +31,10 @@ def test_copies_identical_and_match_swift():
 
 def test_paths():
     call = "/p/live/2026-11-18-pacenote-sync/2026-11-18-1512-pacenote-sync.app.md"
-    assert str(L.sidecar_of(call, ".tips.jsonl")) == "/p/live/2026-11-18-pacenote-sync/.work/2026-11-18-1512-pacenote-sync.app.tips.jsonl"
-    assert str(L.sidecar_of(call, ".notes.md")) == "/p/live/2026-11-18-pacenote-sync/2026-11-18-1512-pacenote-sync.app.notes.md"
-    assert str(L.sidecar_of("/p/live/2026-11-18-1512-x.app.md", ".tips.jsonl")) == "/p/live/2026-11-18-1512-x.app.tips.jsonl"
-    assert str(L.live_folder(call)) == "/p/live"
+    assert L.sidecar_of(call, ".tips.jsonl").as_posix() == "/p/live/2026-11-18-pacenote-sync/.work/2026-11-18-1512-pacenote-sync.app.tips.jsonl"
+    assert L.sidecar_of(call, ".notes.md").as_posix() == "/p/live/2026-11-18-pacenote-sync/2026-11-18-1512-pacenote-sync.app.notes.md"
+    assert L.sidecar_of("/p/live/2026-11-18-1512-x.app.md", ".tips.jsonl").as_posix() == "/p/live/2026-11-18-1512-x.app.tips.jsonl"
+    assert L.live_folder(call).as_posix() == "/p/live"
 
 
 def test_migrate(tmp_path):

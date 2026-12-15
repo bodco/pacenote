@@ -1908,7 +1908,8 @@ def write_snapshot(ev: dict, sheet: dict, base: str, root: str, now: Optional[st
         if led.get("schema") != LEDGER_SCHEMA or not isinstance(led.get("items"), dict):
             led = {"schema": LEDGER_SCHEMA, "stem": doc["stem"], "items": {}}
         rp = os.path.realpath(os.path.expanduser(root)) if root else ""
-        rel = os.path.relpath(os.path.realpath(base), rp) if rp and os.path.realpath(base).startswith(rp + "/") else base
+        rel = posix(os.path.relpath(os.path.realpath(base), rp)) if rp and os.path.realpath(base).startswith(
+            rp.rstrip(os.sep) + os.sep) else base
         led["sheet_base"] = rel
         if doc.get("store_created_at") and led.get("store_created_at") not in (None, "", doc["store_created_at"]):
             for iid, e in list(led["items"].items()):       # refs of a store created again name other sources

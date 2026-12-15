@@ -38,7 +38,8 @@ except ImportError:                 # Windows
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer as _ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -102,13 +103,41 @@ class Engine:
         return np.stack(res) if res else np.zeros((0, 1024), dtype=np.float32)
 
 
+class ThreadingHTTPServer(_ThreadingHTTPServer):
+    # W3: on Windows SO_REUSEADDR lets a second copy bind a port that is in use; the port check below relies on the bind
+    # failing, as it does on macOS
+    allow_reuse_address = os.name != "nt"
+
+
+def _win_peak_working_set() -> int:
+    """The peak working set of this process on Windows (GetProcessMemoryInfo), 0 when it cannot be read."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+            (n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                                           "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                                           "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+    try:
+        c = Counters()
+        c.cb = ctypes.sizeof(c)
+        k32 = ctypes.WinDLL("kernel32")
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        fn = k32.K32GetProcessMemoryInfo
+        fn.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+        return int(c.PeakWorkingSetSize) if fn(k32.GetCurrentProcess(), ctypes.byref(c), c.cb) else 0
+    except (OSError, AttributeError):
+        return 0
+
+
 def rss_bytes() -> int:
     if resource is None:
         try:
             import psutil
             return int(psutil.Process().memory_info().peak_wset)
         except Exception:  # noqa: BLE001
-            return 0
+            return _win_peak_working_set() if sys.platform == "win32" else 0
     r = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return int(r if sys.platform == "darwin" else r * 1024)
 

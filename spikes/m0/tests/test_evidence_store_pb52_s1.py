@@ -6,7 +6,6 @@ data only (Mike, Sarah, David, Emily; Acme, Globex, Initech)."""
 import json
 import os
 import shutil
-import signal
 import socket
 import sqlite3
 import subprocess
@@ -533,7 +532,7 @@ def test_sigkill_leaves_lines_for_the_next_writer(env):
     assert st.project_lock(0) is None
     assert CLI.main(["exclude", "--hidden-calls", HIDDEN + ".md", "--request-id", "r-k", "--project-uid", "p-k"]) == 0
     assert st.pending_requests()
-    proc.send_signal(signal.SIGKILL)
+    proc.kill()          # SIGKILL on POSIX, TerminateProcess on Windows
     proc.wait()
     lk = st.project_lock(1)
     assert lk

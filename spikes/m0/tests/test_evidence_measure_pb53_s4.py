@@ -257,7 +257,8 @@ def test_review_writes_only_its_log_line_and_makes_no_request(g0, monkeypatch, c
         want[k][M.ANSWERS[a]] += 1
     assert rv["counts"] == want
     assert _hits(lines[-1], _needles(g0)) == []
-    assert stat_mode(g0["log"]) == 0o600 and stat_mode(g0["log"].parent) == 0o700
+    if os.name != "nt":                # POSIX file modes; Windows keeps the folder private by its ACL
+        assert stat_mode(g0["log"]) == 0o600 and stat_mode(g0["log"].parent) == 0o700
     rep = M.report(M.read_log(g0["log"]))
     assert rep["calls_reviewed"] >= 1 and rep["answers"]["useful"] == answers.count("u")
 

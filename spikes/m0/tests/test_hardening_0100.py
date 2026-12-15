@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fake_cli import shell_cli
 
 
 def _folder(tmp_path):
@@ -185,9 +186,7 @@ def test_pb37_quick_build_fetch_refuses_private_addresses(monkeypatch):
 
 def test_h6_silent_claude_is_stopped_with_a_clear_error(tmp_path):
     from livetips_m0.sheet import build as B
-    fake = tmp_path / "claude"
-    fake.write_text("#!/bin/sh\nsleep 30\n", encoding="utf-8")
-    fake.chmod(0o755)
+    fake = shell_cli(tmp_path / "claude", "#!/bin/sh\nsleep 30\n", "import time\ntime.sleep(30)\n")
     t = time.time()
     with pytest.raises(RuntimeError) as e:
         B.run_claude({"claude": str(fake), "route": "code", "inactivity_s": 1}, "prompt", {}, [], lambda **kw: None, [])

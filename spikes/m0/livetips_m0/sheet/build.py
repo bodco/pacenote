@@ -790,7 +790,8 @@ def claude_too_old(claude: str, minimum: str = MIN_CLAUDE) -> Optional[str]:
     out = _CLAUDE_SEEN.get(key)
     if out is None:
         try:
-            out = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=3, encoding="utf-8").stdout or ""
+            from ..filelock import run_output
+            out = run_output([claude, "--version"], timeout=3)
         except Exception:  # noqa: BLE001
             out = ""
         _CLAUDE_SEEN[key] = out
@@ -858,10 +859,8 @@ def run_claude(req: dict, prompt: str, files: Dict[str, str], hosts: List[str], 
                     import signal
                     os.killpg(p.pid, signal.SIGKILL)
                 except (OSError, AttributeError):          # AttributeError: no killpg on Windows
-                    try:
-                        p.kill()
-                    except OSError:
-                        pass
+                    from ..filelock import kill_tree
+                    kill_tree(p)                           # Windows: claude.cmd and the real CLI under it
                 return
             time.sleep(min(1.0, quiet_s / 4))
     threading.Thread(target=watchdog, name="pacenote-claude-watchdog", daemon=True).start()
