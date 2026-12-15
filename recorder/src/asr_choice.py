@@ -27,7 +27,39 @@ RULES: dict = {
                 "soft_segment": 14.0, "warn_at": 5},
 }
 
+# Mirror of rules/asr.yaml > windows (W3). first_run and backlog are the same objects as on the Mac: one set of
+# thresholds for both platforms (a test checks the identity, so a PB-271 change moves both).
+RULES_WIN: dict = {
+    "backend": "faster-whisper",
+    "compute": "int8",
+    "models": [
+        {"repo": "Systran/faster-whisper-small", "label": "Small", "size_bytes": 484000000,
+         "ref_wer": {"en": 0.7, "uk": 5.7}},
+    ],
+    "file_model": {"repo": "Systran/faster-whisper-medium", "label": "Medium", "size_bytes": 1530000000,
+                   "ref_wer": {"en": 0.9, "uk": 0.9}},
+    "max_wer": {"en": 3.0, "uk": 8.0},
+    "first_run": RULES["first_run"],
+    "backlog": RULES["backlog"],
+}
+
 STATE_NAME = "asr_model.json"
+
+
+def rules_for(platform: str | None = None) -> dict:
+    """The model list of this platform: MLX on the Mac, faster-whisper on Windows. The pick, resolve and backlog
+    functions take it as `rules`, so the decision logic is one."""
+    return RULES_WIN if (platform or sys.platform) == "win32" else RULES
+
+
+def keeps_up(measured: dict, repo: str, on_battery: bool, rules: dict | None = None) -> bool | None:
+    """Has `repo` the headroom of first_run on this computer? None when it was never measured. False on the picked
+    model means the transcript will lag (owner rule 05.12): the client says so instead of a lighter model."""
+    s = _speed(measured or {}, repo, on_battery)
+    if s is None:
+        return None
+    r = rules or RULES
+    return s >= float(r["first_run"]["battery_min_speed_x" if on_battery else "min_speed_x"])
 
 
 def repos(rules: dict | None = None) -> list[str]:
@@ -60,7 +92,9 @@ def installed(repo: str, hub: Path | None = None) -> bool:
     """A snapshot with weights (PB-190: a folder of a download that stopped is not a model)."""
     snaps = Path(hub or hub_dir()) / ("models--" + repo.replace("/", "--")) / "snapshots"
     try:
-        return any(f.suffix in (".safetensors", ".npz") for s in snaps.iterdir() if s.is_dir() for f in s.iterdir())
+        # .safetensors/.npz: MLX; model.bin: CTranslate2 (faster-whisper on Windows)
+        return any(f.suffix in (".safetensors", ".npz") or f.name == "model.bin"
+                   for s in snaps.iterdir() if s.is_dir() for f in s.iterdir())
     except OSError:
         return False
 
@@ -74,7 +108,30 @@ def parse_pmset(text: str) -> bool | None:
     return None
 
 
+def parse_power_status(ac_line_status: int) -> bool | None:
+    """Windows GetSystemPowerStatus ACLineStatus: 0 battery, 1 power, 255 (or anything else) unknown."""
+    return {0: True, 1: False}.get(int(ac_line_status))
+
+
+def _win_on_battery() -> bool:
+    import ctypes
+
+    class _PowerStatus(ctypes.Structure):
+        _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte),
+                    ("BatteryLifePercent", ctypes.c_ubyte), ("SystemStatusFlag", ctypes.c_ubyte),
+                    ("BatteryLifeTime", ctypes.c_ulong), ("BatteryFullLifeTime", ctypes.c_ulong)]
+    st = _PowerStatus()
+    try:
+        if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st)):
+            return False
+    except (OSError, AttributeError):
+        return False
+    return bool(parse_power_status(st.ACLineStatus))
+
+
 def on_battery() -> bool:
+    if sys.platform == "win32":
+        return _win_on_battery()
     if sys.platform != "darwin":
         return False
     try:
@@ -199,7 +256,10 @@ def resolve_file(pinned: str | None, state: dict, is_installed=None, rules: dict
     choice = (state or {}).get("choice")
     if choice and choice != "auto" and choice in repos(r) and have(choice):
         return {"model": choice, "source": "person", "wanted": None}
-    return {"model": dflt, "source": "default", "wanted": None}
+    fm = (r.get("file_model") or {}).get("repo")           # W3: Windows transcribes files with a heavier model
+    if fm and have(fm):
+        return {"model": fm, "source": "default", "wanted": None}
+    return {"model": dflt, "source": "default", "wanted": fm}
 
 
 # setup.sh check:whisper appends this to its OK line when bench_due() says why; the app's refresh after an update
@@ -378,6 +438,86 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
     return 0
 
 
+# The same fixed sentences on Windows, spoken by the built-in speech synthesis (System.Speech, offline, as `say` on
+# the Mac). The text goes in through a file and both paths through the environment, never through the command line.
+_SAPI_PS = (
+    "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+    "$f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, "
+    "[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono); "
+    "$s.SetOutputToWaveFile($env:PN_SAPI_OUT, $f); $s.Speak([IO.File]::ReadAllText($env:PN_SAPI_IN)); $s.Dispose()"
+)
+
+
+def _sapi_clip(text: str, path: Path) -> "object | None":
+    import numpy as np
+    import wave
+    src = path.with_suffix(".txt")
+    try:
+        src.write_text(text, encoding="utf-8")
+        env = dict(os.environ, PN_SAPI_IN=str(src), PN_SAPI_OUT=str(path))
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _SAPI_PS],
+                       check=True, capture_output=True, timeout=60, env=env)
+        with wave.open(str(path), "rb") as w:
+            a = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+        return a if len(a) else None
+    except (OSError, subprocess.SubprocessError, wave.Error, EOFError):
+        return None
+
+
+def bench_win(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
+    """W3: the first-run benchmark on Windows, the same rules as bench() on the Mac. Measures the live model(s) of
+    rules windows; the result is stored like on the Mac. A default without headroom is kept and the transcript lags
+    (owner rule 05.12), it is never swapped for a lighter model by itself."""
+    import tempfile
+    r = rules or RULES_WIN
+    batt = on_battery()
+    path = Path(root) / STATE_NAME
+    with tempfile.TemporaryDirectory() as td:
+        clips = [c for c in (_sapi_clip(t, Path(td) / f"c{i}.wav") for i, t in enumerate(BENCH_TEXT)) if c is not None]
+    if not clips:
+        out("Speech model speed: not measured (no speech synthesis on this computer)")
+        save_state(path, mark_bench(load_state(path), "no speech synthesis"))
+        return 0
+    from faster_whisper import WhisperModel  # type: ignore
+    need = float(r["first_run"]["battery_min_speed_x" if batt else "min_speed_x"])
+    for m in r["models"]:
+        repo = m["repo"]
+        if not installed(repo, hub):
+            if r["first_run"].get("mode") != "pick":
+                break
+            out(f"Downloading the {m['label']} speech model (about {m['size_bytes'] // 1_000_000} MB)...")
+        model = WhisperModel(repo, device="cpu", compute_type=r.get("compute", "int8"), download_root=str(hub))
+
+        def tr(a, model=model):
+            segs, _ = model.transcribe(a, language="en", condition_on_previous_text=False, beam_size=1,
+                                       temperature=[0.0, 0.2, 0.4], vad_filter=False, without_timestamps=True)
+            list(segs)                    # the generator decodes here
+        s = measure(tr, clips, int(r["first_run"]["runs"]))
+        if s is None:
+            break
+        out(f"Speech model {m['label']}: {s:.1f}x real time ({'battery' if batt else 'power'})")
+        state = load_state(path)
+        if not call_measured(state, repo, batt):
+            save_state(path, _record_win(state, repo, s, batt, r))
+        else:
+            s = _speed(state.get("measured") or {}, repo, batt) or s
+        if s >= need:
+            break
+    state = mark_bench(load_state(path), "measured")
+    save_state(path, state)
+    p = resolve(None, state, batt, lambda x: installed(x, hub), r)
+    lag = keeps_up(state.get("measured") or {}, p["model"], batt, r) is False
+    out(f"Speech model for calls: {p['model']} ({p['source']})" + (", the transcript will lag behind" if lag else ""))
+    return 0
+
+
+def _record_win(state: dict, repo: str, speed_x: float, on_batt: bool, rules: dict) -> dict:
+    st = record_measure(state, repo, speed_x, on_batt, "bench")
+    m = st.get("measured") or {}
+    st["pick"] = {"power": pick(m, False, rules), "battery": pick(m, True, rules)}   # record_measure uses Mac rules
+    return st
+
+
 def main(argv: list[str]) -> int:
     import argparse
     ap = argparse.ArgumentParser(description="PB-263: speech model benchmark and choice")
@@ -387,17 +527,20 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     hub = Path(a.hub) if a.hub else hub_dir()
     state = load_state(Path(a.root) / STATE_NAME)
+    r = rules_for()                       # W3: Windows has its own model list, the same thresholds
     if a.cmd == "target":
-        print(target(state))
+        print(target(state, r))
         return 0
     if a.cmd == "check":                  # setup.sh check:whisper: prints why the benchmark is due, nothing when not
-        why = bench_due(state, lambda x: installed(x, hub))
+        why = bench_due(state, lambda x: installed(x, hub), r)
         if why:
             print(why)
         return 0
     if a.cmd == "show":
-        print(json.dumps(resolve(None, state, on_battery(), lambda x: installed(x, hub))))
+        print(json.dumps(resolve(None, state, on_battery(), lambda x: installed(x, hub), r)))
         return 0
+    if sys.platform == "win32":
+        return bench_win(Path(a.root), hub, r)
     return bench(Path(a.root), hub)
 
 

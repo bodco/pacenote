@@ -37,3 +37,27 @@ backlog:
   max_segment: 20.0      # the segmenter's hard cut while behind (normal: 9)
   soft_segment: 14.0     # ... and its soft cut (normal: 6)
   warn_at: 5             # the log line "N segments waiting, transcription is behind" from this many
+# W3 (cross-platform plan): the same rules on Windows. Windows has no MLX: the backend is faster-whisper (CTranslate2,
+# CPU int8, W2 spike `work/Bodco/Pacenote/research/spike-windows-audio-2026-12-04.md`). first_run and backlog above are
+# shared on purpose, so a threshold change (PB-271) moves both platforms. Mirrored in recorder/src/asr_choice.py
+# (RULES_WIN); spikes/m0/tests/test_asr_windows_w3.py keeps them in step.
+windows:
+  backend: faster-whisper
+  compute: int8
+  # The live model, like models above: the first is the default. On a CPU only Small is realistic for a live call
+  # (W2: medium about 10 s per phrase on an i7-10700, small about 4 s). A lighter model is never taken by itself (owner
+  # rule 05.12, PB-271): base has uk WER 22%. When this computer is too slow even for the default, the transcript lags
+  # and says by how much; nothing is lost.
+  models:
+    - repo: Systran/faster-whisper-small
+      label: Small
+      size_bytes: 484000000
+      ref_wer: {en: 0.7, uk: 5.7}      # W2 spike, offline bench per phrase, CPU int8 greedy
+  # A recording transcribed from a file has no real time to keep up with: the heavier model (like model_large on the Mac).
+  file_model:
+    repo: Systran/faster-whisper-medium
+    label: Medium
+    size_bytes: 1530000000
+    ref_wer: {en: 0.9, uk: 0.9}
+  # The quality bar a live default must meet per language (percent WER on the spike's synthetic reference calls).
+  max_wer: {en: 3.0, uk: 8.0}
