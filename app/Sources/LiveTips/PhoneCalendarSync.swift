@@ -11,7 +11,9 @@ import SwiftUI
 /// Off until the person turns the switch on (Settings > Integrations > Calendars). With nothing ticked and nothing on the
 /// server no request is made at all. Same cadence as TeamCalendarSync: a minute after the calendar changes and every 5
 /// minutes; the same set goes again only after 6 hours. Switching off, unticking everything and signing out send an empty
-/// set once. Logs hold a status code only, never a title, a link or a sheet.
+/// set once. A sheet the person takes back (switch off, sign-out, calendar unticked, Not my call, project sync off or
+/// private by default, project moved to M2 or M3) is deleted on the server first. Logs hold a status code only, never a
+/// title, a link or a sheet.
 @MainActor
 final class PhoneCalendarSync {
     static let shared = PhoneCalendarSync()
@@ -24,6 +26,7 @@ final class PhoneCalendarSync {
     private var signingOutAt: Date?
     private var hold: TeamCalendar.Hold?
     private var sheetHold: TeamCalendar.Hold?
+    private var dropHold: TeamCalendar.Hold?
 
     static var me: String { PacenoteAccount.shared.session?.email ?? "" }
     /// The switch of the signed-in account (per account, off when never set). Setting it syncs a few seconds later.
@@ -64,14 +67,14 @@ final class PhoneCalendarSync {
         let d = UserDefaults.standard
         return PhoneCalendar.State(sent: PhoneCalendar.Sent.read(d.string(forKey: PhoneCalendar.sentKey(who))),
                                    sheets: (d.dictionary(forKey: PhoneCalendar.sheetsKey(who)) as? [String: String]) ?? [:],
-                                   hold: hold, sheetHold: sheetHold)
+                                   hold: hold, sheetHold: sheetHold, dropHold: dropHold)
     }
 
     private func save(_ s: PhoneCalendar.State, who: String) {
         let d = UserDefaults.standard
         if let t = s.sent { d.set(t.stored, forKey: PhoneCalendar.sentKey(who)) } else { d.removeObject(forKey: PhoneCalendar.sentKey(who)) }
         if s.sheets.isEmpty { d.removeObject(forKey: PhoneCalendar.sheetsKey(who)) } else { d.set(s.sheets, forKey: PhoneCalendar.sheetsKey(who)) }
-        hold = s.hold; sheetHold = s.sheetHold
+        hold = s.hold; sheetHold = s.sheetHold; dropHold = s.dropHold
     }
 
     /// Before signing out: the set the server holds from this account is emptied. Best effort; never in demo mode.
@@ -82,11 +85,14 @@ final class PhoneCalendarSync {
         let acct = PacenoteAccount.shared
         let who = acct.session?.email ?? ""
         let st = loadState(who)
-        guard acct.signedIn, st.sent != nil else { return }
+        guard acct.signedIn, st.sent != nil || !st.sheets.isEmpty else { return }
+        // the switch counts as off: every recorded sheet is revoked, then the empty set goes
         let input = PhoneCalendar.Input(account: who, userID: acct.session?.userID ?? "", on: false, ticked: [], rows: [], sheets: [:], now: Date())
-        if let step = PhoneCalendar.eventsStep(input, state: st), let r = try? await acct.api("PUT", step.path, body: step.body) {
-            save(PhoneCalendar.apply(step, status: r.1, body: r.0, to: st, account: who, now: Date().timeIntervalSince1970), who: who)
-        }
+        let out = await PhoneCalendar.run(input, from: st, send: { step in
+            guard let r = try? await acct.api(step.method, step.path, body: step.method == "DELETE" ? nil : step.body) else { return nil }
+            return (r.1, r.0)
+        }, log: { AppLog.app("phone calendar: server " + $0) })
+        save(out, who: who)
         signingOutAt = Date()
     }
 
@@ -108,19 +114,22 @@ final class PhoneCalendarSync {
         let now = Date()
         let on = Self.enabled, ticked = Self.ticked
         let before = loadState(who)
-        if !on && before.sent == nil { return }                       // off and nothing on the server: no request, nothing read
+        if !on && before.sent == nil && before.sheets.isEmpty { return }   // off and nothing on the server: no request, nothing read
         let cal = CalendarService.shared
-        let selected = PhoneCalendar.select(cal.events.map {
+        // all the calendar's rows go to the pass (it selects), so a sheet of an unticked or hidden event is revoked
+        let rows = cal.events.map {
             PhoneCalendar.Item(source: TeamCalendar.Source(title: $0.title, start: $0.start, end: $0.end, attendees: $0.attendees.count,
                                                            link: $0.link, calendars: $0.calKeys, hidden: cal.isHidden($0)),
                                sourceKey: $0.uid ?? $0.id)
-        }, on: on, ticked: ticked, now: now)
+        }
+        let selected = PhoneCalendar.select(rows, on: on, ticked: ticked, now: now)
         // the event rows by their key (an occurrence of a series has its own)
         var events: [String: CalendarService.CalEvent] = [:]
         for e in cal.events {
             let k = PhoneCalendar.eventKey(userID: userID, sourceKey: e.uid ?? e.id, start: e.start)
             events[k] = events[k] ?? e
         }
+        let selectedKeys = Set(selected.map { PhoneCalendar.key($0, userID: userID) })
         var located: [String: (project: Project, live: String, title: String)] = [:]
         for it in selected {
             let k = PhoneCalendar.key(it, userID: userID)
@@ -129,10 +138,11 @@ final class PhoneCalendarSync {
         running = true
         inflight = Task { @MainActor in
             defer { running = false; inflight = nil }
-            var items = selected
+            var items = rows
             var sheetFiles: [String: String] = [:]                    // event key -> the sheet file to read
             for i in items.indices {
                 let k = PhoneCalendar.key(items[i], userID: userID)
+                guard selectedKeys.contains(k) else { continue }
                 // a project that does not sync, or is private by default: the event goes without project_id and without a sheet, nothing is registered
                 guard let loc = located[k],
                       PhoneCalendar.projectGoes(syncs: CallSyncService.shared.syncsForPhone(loc.project), privateByDefault: loc.project.privateByDefault),
@@ -152,7 +162,7 @@ final class PhoneCalendarSync {
             }.value
             let input = PhoneCalendar.Input(account: who, userID: userID, on: on, ticked: ticked, rows: items, sheets: sheets, now: now)
             let st = await PhoneCalendar.run(input, from: loadState(who), send: { step in
-                guard let r = try? await acct.api("PUT", step.path, body: step.body) else { return nil }
+                guard let r = try? await acct.api(step.method, step.path, body: step.method == "DELETE" ? nil : step.body) else { return nil }
                 return (r.1, r.0)
             }, log: { AppLog.app("phone calendar: server " + $0) })
             save(st, who: who)

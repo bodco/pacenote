@@ -72,11 +72,14 @@ func phoneCalendarPB29() {
     // the whole flow against a fake server
     final class Fake {
         var log: [(String, Data)] = []
+        var methods: [String] = []
         var status = 200
-        var sheetStatus: Int?                       // another answer for the sheet paths
+        var sheetStatus: Int?                       // another answer for the sheet uploads
+        var dropStatus: Int?                        // another answer for the sheet revocations
         func put(_ s: P.Step) -> Int {
-            log.append((s.path, s.body))
+            log.append((s.path, s.body)); methods.append(s.method)
             if case .sheet = s.kind, let c = sheetStatus { return c }
+            if case .dropSheet = s.kind, let c = dropStatus { return c }
             return status
         }
     }
@@ -124,14 +127,16 @@ func phoneCalendarPB29() {
     expect(P.sheetSteps(input(ticked: [work], rows: [ended], sheets: [ek(ended): sheet]), state: P.State()).isEmpty,
            "PB-29: a call that ended gets no sheet upload (3a: an upcoming call only)")
 
-    // switching off or unticking sends the empty set once, then nothing
+    // switching off revokes the uploaded sheet, then sends the empty set once, then nothing
     let n = f.log.count
     st = run(input(on: false, ticked: [work], rows: all, sheets: sheets, at: t0.addingTimeInterval(7 * 3600)), st, f)
-    expect(f.log.count == n + 1 && f.log[n].0 == P.Contract.eventsPath, "PB-29: switching off sends the empty set")
-    expect((((try? JSONSerialization.jsonObject(with: f.log[n].1)) as? [String: Any])?["events"] as? [Any])?.isEmpty == true && st.sent == nil && st.sheets.isEmpty,
+    expect(f.log.count == n + 2 && f.methods[n] == "DELETE" && f.log[n].0 == P.Contract.sheetPath(eventKey: orbitKey) && f.log[n].1.isEmpty
+           && f.methods[n + 1] == "PUT" && f.log[n + 1].0 == P.Contract.eventsPath,
+           "PB-29 (fix 1): switching off deletes the uploaded sheet on the server first, then sends the empty set")
+    expect((((try? JSONSerialization.jsonObject(with: f.log[n + 1].1)) as? [String: Any])?["events"] as? [Any])?.isEmpty == true && st.sent == nil && st.sheets.isEmpty,
            "PB-29: the empty set is empty and the record of what the server holds is cleared")
     st = run(input(on: false, ticked: [work], rows: all, at: t0.addingTimeInterval(8 * 3600)), st, f)
-    expect(f.log.count == n + 1, "PB-29: and then no request again")
+    expect(f.log.count == n + 2, "PB-29: and then no request again")
 
     // a server without the endpoint: held 6 hours, no error; a refusal for good holds that body; a network error retries
     let g = Fake(); g.status = 404
@@ -177,15 +182,96 @@ func phoneCalendarPB29() {
            "PB-122: M2 and M3 never upload a sheet")
     var sw = m1; sw.mode = .server
     sm = run(input(ticked: [work], rows: [sw, m2, m3], sheets: sheetsM, at: t0.addingTimeInterval(60)), sm, fm)
-    expect(fm.log.count == 2 && sm.sheets.isEmpty, "PB-122: a project switched to M2 uploads no more sheets and its record is forgotten")
+    expect(fm.log.count == 3 && fm.methods[2] == "DELETE" && fm.log[2].0 == P.Contract.sheetPath(eventKey: P.key(m1, userID: uid)) && sm.sheets.isEmpty,
+           "PB-122 (fix 1): a project switched to M2 deletes the sheet it uploaded as M1, uploads no more, and its record goes")
     sm = run(input(ticked: [work], rows: [m1, m2, m3], sheets: sheetsM, at: t0.addingTimeInterval(120)), sm, fm)
-    expect(fm.log.count == 3 && fm.log[2].0 == P.Contract.sheetPath(eventKey: P.key(m1, userID: uid)), "PB-122: switched back to M1 its sheet goes again, alone")
-    expect(!(String(data: fm.log[2].1, encoding: .utf8) ?? "").contains("PASTED-SECRET-7731"), "PB-122: still no Verbatim text")
+    expect(fm.log.count == 4 && fm.methods[3] == "PUT" && fm.log[3].0 == P.Contract.sheetPath(eventKey: P.key(m1, userID: uid)),
+           "PB-122: switched back to M1 its sheet goes again, alone")
+    expect(!(String(data: fm.log[3].1, encoding: .utf8) ?? "").contains("PASTED-SECRET-7731"), "PB-122: still no Verbatim text")
+
+    // fix round 1 (review): a sheet the person took back is deleted on the server by the Mac, one case at a time
+    let base = item("Board call", in: [work], start: t0.addingTimeInterval(5 * 3600), project: "srv-b1")
+    let bk = P.key(base, userID: uid)
+    func uploaded(_ fk: Fake) -> P.State {
+        let s = run(input(ticked: [work], rows: [base], sheets: [bk: sheet]), P.State(), fk)
+        expect(s.sheets.keys.sorted() == [bk] && fk.log.count == 2, "PB-29 (fix 1): the starting point has the sheet on the server")
+        return s
+    }
+    func drops(_ fk: Fake) -> [String] { zip(fk.methods, fk.log).filter { $0.0 == "DELETE" }.map { $0.1.0 } }
+    let cases: [(String, (inout P.Item, inout Set<String>, inout Bool) -> Void)] = [
+        ("moved to M2", { r, _, _ in r.mode = .server }),
+        ("moved to M3", { r, _, _ in r.mode = .serverCopy }),
+        // the app gives a project id only when P.projectGoes, the same rule here
+        ("call sync turned off for the project", { r, _, _ in if !P.projectGoes(syncs: false, privateByDefault: false) { r.projectID = nil } }),
+        ("project made private by default", { r, _, _ in if !P.projectGoes(syncs: true, privateByDefault: true) { r.projectID = nil } }),
+        ("calendar unticked", { _, t, _ in t = [home] }),
+        ("hidden with Not my call", { r, _, _ in r.source.hidden = true }),
+        ("switch turned off", { _, _, o in o = false }),
+    ]
+    for (name, change) in cases {
+        let fk = Fake()
+        var s = uploaded(fk)
+        var r = base, tk: Set<String> = [work], o = true
+        change(&r, &tk, &o)
+        s = run(input(on: o, ticked: tk, rows: [r], sheets: [bk: sheet], at: t0.addingTimeInterval(60)), s, fk)
+        expect(drops(fk) == [P.Contract.sheetPath(eventKey: bk)] && s.sheets.isEmpty
+               && zip(fk.methods, fk.log).allSatisfy { $0.0 != "DELETE" || $0.1.1.isEmpty },
+               "PB-29 (fix 1): \(name): exactly one DELETE of that sheet, no body, the record goes")
+        let before = fk.log.count
+        s = run(input(on: o, ticked: tk, rows: [r], sheets: [bk: sheet], at: t0.addingTimeInterval(120)), s, fk)
+        expect(drops(fk).count == 1 && fk.log.count == before, "PB-29 (fix 1): \(name): and not again")
+    }
+    // the event left the calendar read (moved, deleted) or is over: its sheet is deleted too, the record never just goes
+    let gone = Fake()
+    var sg = uploaded(gone)
+    sg = run(input(ticked: [work], rows: [], sheets: [:], at: t0.addingTimeInterval(60)), sg, gone)
+    expect(drops(gone) == [P.Contract.sheetPath(eventKey: bk)] && sg.sheets.isEmpty, "PB-29 (fix 1): an event gone from the calendar gets one DELETE of its sheet")
+    let aged = Fake()
+    var sa = uploaded(aged)
+    sa = run(input(ticked: [work], rows: [base], sheets: [:], at: base.source.start.addingTimeInterval(P.pastWindow + 60)), sa, aged)
+    expect(drops(aged) == [P.Contract.sheetPath(eventKey: bk)] && sa.sheets.isEmpty, "PB-29 (fix 1): an event over for more than 3 hours gets one DELETE of its sheet")
+    let lost = Fake()
+    var sl = uploaded(lost)
+    lost.dropStatus = 503
+    sl = run(input(ticked: [work], rows: [], sheets: [:], at: t0.addingTimeInterval(60)), sl, lost)
+    sl = run(input(on: false, ticked: [], rows: [], at: t0.addingTimeInterval(120)), sl, lost)
+    expect(sl.sheets.keys.sorted() == [bk] && drops(lost).count == 2, "PB-29 (fix 1): a gone event whose DELETE failed stays recorded, so switching off still deletes it")
+    // a failed DELETE keeps the record and is tried again; 404 means already gone; 405 holds 6 hours
+    let flaky = Fake()
+    var sf = uploaded(flaky)
+    flaky.dropStatus = 503
+    var off = base; off.mode = .server
+    sf = run(input(ticked: [work], rows: [off], sheets: [bk: sheet], at: t0.addingTimeInterval(60)), sf, flaky)
+    expect(sf.sheets.keys.sorted() == [bk], "PB-29 (fix 1): a DELETE answered 503 keeps the record")
+    flaky.dropStatus = -1
+    sf = run(input(ticked: [work], rows: [off], sheets: [bk: sheet], at: t0.addingTimeInterval(120)), sf, flaky)
+    expect(sf.sheets.keys.sorted() == [bk] && drops(flaky).count == 2, "PB-29 (fix 1): no network keeps the record too")
+    flaky.dropStatus = 404
+    sf = run(input(ticked: [work], rows: [off], sheets: [bk: sheet], at: t0.addingTimeInterval(180)), sf, flaky)
+    expect(sf.sheets.isEmpty && drops(flaky).count == 3, "PB-29 (fix 1): 404 on a DELETE: the sheet is already gone, the record goes")
+    let closed = Fake()
+    var sc = uploaded(closed)
+    closed.dropStatus = 405
+    sc = run(input(ticked: [work], rows: [off], sheets: [bk: sheet], at: t0.addingTimeInterval(60)), sc, closed)
+    sc = run(input(ticked: [work], rows: [off], sheets: [bk: sheet], at: t0.addingTimeInterval(1800)), sc, closed)
+    expect(sc.sheets.keys.sorted() == [bk] && drops(closed).count == 1 && sc.dropHold != nil && sc.sheetHold == nil,
+           "PB-29 (fix 1): 405 on a DELETE holds the revocations 6 hours, keeps the record, never holds the uploads")
+    closed.dropStatus = nil
+    sc = run(input(ticked: [work], rows: [off], sheets: [bk: sheet], at: t0.addingTimeInterval(6 * 3600 + 120)), sc, closed)
+    expect(sc.sheets.isEmpty && drops(closed).count == 2, "PB-29 (fix 1): and after 6 hours it is tried again")
+    // signing out: the switch counts as off and no row is read, every recorded sheet is deleted, then the empty set
+    let out = Fake()
+    var so = uploaded(out)
+    so = run(input(on: false, ticked: [], rows: [], at: t0.addingTimeInterval(60)), so, out)
+    expect(out.methods.suffix(2) == ["DELETE", "PUT"] && out.log.last?.0 == P.Contract.eventsPath && so.sheets.isEmpty && so.sent == nil,
+           "PB-29 (fix 1): sign-out deletes the sheet, then empties the set")
+    // a sheet that was never uploaded is never deleted
+    let never = Fake()
+    _ = run(input(ticked: [work], rows: [off], sheets: [bk: sheet]), P.State(), never)
+    expect(drops(never).isEmpty, "PB-29 (fix 1): nothing is deleted for a sheet the server never took")
 
     // the stored record
     let rec = P.Sent(hash: "ab12", at: 1_800_000_000)
     expect(P.Sent.read(rec.stored) == rec && P.Sent.read("") == nil && P.Sent.read("x|y") == nil, "PB-29: the record reads back")
     expect(P.sentKey(me) == "phoneCalSent.mike@example.com" && P.sheetsKey(me) == "phoneCalSheets.mike@example.com", "PB-29: records are per account")
-    let kept = P.pruned(P.State(sheets: ["a": "1", "b": "2"]), keeping: ["b"])
-    expect(kept.sheets == ["b": "2"], "PB-29: the sheet record keeps only events of the current set")
 }
