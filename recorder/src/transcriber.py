@@ -3119,11 +3119,17 @@ def pm_refuses(text: str) -> bool:
 _CUR = r"(?:usd|dollars?|bucks|euros?|eur|pounds?|грн|гривень|гривні|гривня|долар\w*|євро)"
 _NUMW = r"(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|a couple of|a few|" \
         r"один|одна|дві|два|три|чотири|п['’ʼ]?ять|десять|кілька|пару)"
+# PB-252 review r4: a bare number ("by 11.12", "by the 15") is a date only when the clause ends after it or a time word
+# follows (an allow-list, never a list of excluded units: "by 1.5 seconds", "by 1.5 GB", "by the 3 of us" are no dates)
+_DATE_END = (r"(?=\s*(?:[,;:!?)]|\.(?!\d)|$)|\s+(?:at the latest|latest|eod|cob|end of (?:the )?day|in the (?:morning|"
+             r"afternoon|evening)|tonight|for sure|as (?:agreed|planned|promised)|this year|next year|"
+             r"at \d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)|о \d{1,2}[:.]\d{2}|максимум|найпізніше|включно|"
+             r"вранці|зранку|ввечері|до вечора|цього року|наступного року|як домовлял\w*)(?!\w))")
 PM_DATE = re.compile(
     r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|tonight|"
     r"january|february|march|april|june|july|august|september|october|november|december|"
     r"next (?:week|month)|this (?:week|month)|end of (?:the )?(?:day|week|month|year|sprint)|"
-    r"(?:within|in) " + _NUMW + r" (?:days?|weeks?|months?)|by the \d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th) of|"
+    r"(?:within|in) " + _NUMW + r" (?:days?|weeks?|months?)|by the \d{1,2}(?:st|nd|rd|th)|by the \d{1,2}(?!\d)" + _DATE_END + r"|\d{1,2}(?:st|nd|rd|th) of|"
     r"понеділ\w*|вівтор\w*|серед[ауиі]|четвер\w*|п['’ʼ]?ятниц\w*|субот\w*|неділ\w*|завтра|"
     r"наступного (?:тижня|місяця)|цього (?:тижня|місяця)|до кінця (?:дня|тижня|місяця|року|спринту)|"
     r"(?:за|через) " + _NUMW + r" (?:дн\w*|тиж\w*|місяц\w*)|"
@@ -3134,8 +3140,7 @@ PM_DATE = re.compile(
     r"(?<!\w)(?:by|on|until|till|before|due|до|на|по)\s+(?:the\s+)?(?!24/7)"
     r"(?:(?:0?[1-9]|[12]\d|3[01])[./](?:0?[1-9]|1[0-2])|(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01]))"
     r"(?:[./](?:\d{4}|\d{2})(?!\d))?"          # "by 15.01.2027", "by 12/25/2026"
-    r"(?![\d/]|\.\d|\w|\s*(?:%|hours?|hrs?|times|days?|weeks?|months?|percent|points?|k|thousand|million|of|"
-    + _CUR + r"|годин\w*|раз\w*|дн\w*|тиж\w*|місяц\w*|відсотк\w*|тисяч\w*|млн|мільйон\w*)(?!\w))", re.I | re.U)
+    r"(?![\d/]|\.\d|\w)" + _DATE_END, re.I | re.U)
 # an amount needs its currency ("ten thousand users" is no price)
 PM_MONEY = re.compile(r"[$€£]\s?\d|\b\d[\d,.]*\s?(?:k\s+)?" + _CUR + r"(?!\w)|\b(?:" + _NUMW + r"|\d+)\s+(?:thousand|hundred|"
                       r"тисяч\w*|сот\w*)\s+" + _CUR + r"(?!\w)", re.I | re.U)

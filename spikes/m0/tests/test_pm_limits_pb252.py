@@ -556,3 +556,46 @@ def test_the_review_r2_probe_table_through_the_card(T, tmp_path):
     sl, c, tips = _wire(T, tmp_path, _dates_sheet())
     c.check(T.Line(channel="me", t=1.0, lang="en", text="We should be able to deliver by the 15th."))
     assert {r["card"] for r in _cards(tips)} == {"ms-red-f-red-numbers.date"}
+
+
+# ---------------------------------------------------------------- review r4
+
+R4_FALSE_DATES = ("Sure, we'll cut the latency by 1.5 seconds.", "Зробимо до 2.5 секунд.",
+                  "We'll bring it down by 2.5 minutes.", "We'll reduce it by 1.5 GB.", "Sure, we'll do it by the 3 of us.")
+
+
+def test_r4_a_number_with_a_unit_never_spends_the_dates_point(T, tmp_path):
+    """Review r4 blockers: a dotted number or "by the N" followed by any unit took the dates point (the old fix was a
+    list of excluded units), so the real Friday promise later was silent. Now such a number is a date only at the end
+    of the clause or before a short allow-list of time words."""
+    for name, sheet in (("fixture", _case()["sheet"]), ("dates", _dates_sheet())):
+        for text in R4_FALSE_DATES:
+            sl, c, tips = _wire(T, tmp_path, sheet)
+            lang = "uk" if any("Ѐ" <= ch <= "ӿ" for ch in text) else "en"
+            c.check(T.Line(channel="me", t=1.0, lang=lang, text=text))
+            assert not [r for r in _cards(tips) if r["card"].endswith(".date")], (name, text)
+            c.check(T.Line(channel="me", t=2.0, lang="en", text="Sure, we'll deliver it by Friday."))
+            assert len([r for r in _cards(tips) if r["card"].endswith(".date")]) == 1, (name, text)
+
+
+def test_r4_any_follower_word_closes_the_number_date(T):
+    """The design is closed, not a longer list: a time preposition and a number form followed by words that are on no
+    list never read as a date."""
+    heads = ("Sure, we'll cut it by {}", "We can bring it down on {}", "Зробимо до {}", "Можемо на {}")
+    nums = ("1.5", "2.5", "11.12", "3/4", "the 3")
+    tails = ("seconds", "ms", "GB", "users", "requests", "people", "items", "of us", "or 2 seconds", "to 2 GB",
+             "and 3 hours", "for the team", "tickets", "points", "steps", "nodes", "кроків", "секунд", "гігабайт",
+             "людей", "запитів", "або 2 секунди", "і 3 години", "серверів", "мілісекунд", "units", "rows", "calls",
+             "frames", "pages")
+    for h in heads:
+        for n in nums:
+            for tl in tails:
+                text = h.format(n + " " + tl) + "."
+                assert not T.pm_rule_hit("date", text), text
+
+
+def test_r4_a_real_number_date_still_fires(T):
+    for text in ("Sure, we'll deliver it by 11.12.", "Sure, we'll deliver it by 11.12 at the latest.",
+                 "We'll deliver by the 15.", "We'll deliver by the 15th of January.", "Зробимо до 11.12 максимум.",
+                 "Зробимо до 11.12, домовились.", "We can ship it on 12/25 in the morning.", "We'll deliver by 11.12 EOD."):
+        assert T.pm_rule_hit("date", text), text
