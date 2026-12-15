@@ -18,7 +18,7 @@ learning:
   mixed: when fewer than half of the lines are in the core, the speaker sounds like more than one voice and nothing is learned
 auto:
   rule: 0.24.1 (owner) a voice whose best library match is a participant of this call (Start call, the calendar event; a spelling with the same first letter and surname initial when only one participant fits) is named by itself; without participants, only a name used on the same meeting series (Rosters)
-  min: speaker_auto (0.72, cosine), at least 0.05 ahead of the next match and (PB-254) of every other saved voice, invited or not, of any project; never the PM, never a name already given on this call
+  min: speaker_auto (0.72, cosine), at least 0.05 ahead of the next match and (PB-254) of every other saved voice, invited or not, of any project; not when a speaker of this call named another name is within 0.05 of the same score to that person's print (the PM's word beats the library); never the PM, never a name already given on this call
   when: from speaker_auto_s (4 s of the speaker's speech), checked again as the speaker grows; the ask still waits for speaker_prompt_s
   learning: not learned until the PM confirms or renames it (as the series roster)
 same_person:

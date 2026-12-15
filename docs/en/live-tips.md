@@ -834,11 +834,11 @@ admin history take?" finds the fact "Admin audit logs: 16 h".
   embedded together in one request every 6 seconds (`semantic_batch_s`; a question of the other side goes at once),
   and not at all while the call has no fact and no card to match (HELP NOW embeds the recent lines when you press it, within the same 2 seconds it waited before);
   the semantic summary line in the log gives the batches and the skipped lines. The built-in engine uses 2 processor threads and
-  indexing runs at background priority (`defaults write io.github.example.livetips embedThreads -int 4`
+  indexing runs at background priority (`defaults write <bundle id> embedThreads -int 4`
   gives the engine more threads). Since 0.26.3 the built-in engine is not kept running: it starts when a call, the
   index or a brief needs it (about a second) and quits after 10 minutes without work, so it frees its memory between
   calls; after a call it quits within a minute once nothing uses it (`embed_release_s`, 40 s), while the call's
-  quality check, project memory or `lt index` still work it stays up; during a call it stays up (`defaults write io.github.example.livetips embedIdleExit -int 0` keeps it running
+  quality check, project memory or `lt index` still work it stays up; during a call it stays up (`defaults write <bundle id> embedIdleExit -int 0` keeps it running
   all the time, another number sets the idle seconds). Pre-index before the call. Under memory
   pressure set `index_enabled: false` (no background indexing) or `semantic_enabled: false`
   in `config.json`.
@@ -1321,12 +1321,12 @@ What it does:
   the speech model, the local AI model; about 2.5 GB in total) with a tick next to each step.
   Nothing needs an administrator password.
 - Settings, projects and local app data live in `~/Library/Application Support/LiveTips` for the standard
-  build (`io.github.example.livetips`, any bundle id ending in `.livetips`, or an empty one). A side-by-side build with another bundle id keeps
+  build (the Prod bundle id, any bundle id ending in `.livetips`, or an empty one). A side-by-side build with another bundle id keeps
   its own folder `~/Library/Application Support/LiveTips-<last part of the id>` (for example
   `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
   are kept as is; nothing is moved or deleted on disk.
 - **Prod and Dev are two separate apps (PB-278).** The Dev build (the owner's and a few testers') has its own bundle id
-  `io.github.bodco.pacenote.dev`, its own folder `LiveTips-dev`, its own Keychain items and its own update feed, and Home
+  (from its variant file), its own folder `LiveTips-dev`, its own Keychain items and its own update feed, and Home
   shows a small **Dev** label next to the Pacenote mark; Prod (bundle id unchanged) shows no label. First install of Dev:
   one manual install of the Dev disk image (drag it to Applications), then give the microphone and screen recording
   permissions again (macOS keeps them per app), and sign in once; API keys and other passwords are kept per app, so enter them
@@ -4682,7 +4682,8 @@ asked. The library does not learn from a name given this way until you confirm o
 `speaker_same_top`, clearly ahead of the next person) become one speaker, during the call and once more at the end, so
 the notes never show a "Speaker N" next to that person; their own voices must still be somewhat alike (cosine 0.35,
 `speaker_same_floor`). A speaker you named as someone else is never merged this way. A participant's voice is named by
-itself only when it is also clearly closer to that person than to any other saved voice, invited or not.
+itself only when it is also clearly closer to that person than to any other saved voice, invited or not, and when no
+speaker you named as someone else on this call sounds about as much like that person; such a voice is asked about.
 When the invitation has exactly one external participant (not you, not a colleague) whose voice is not saved yet, a new
 voice is named after them without asking, but only when it does not sound like any saved voice of another person and
 every other invitee has a saved voice. If a second unknown voice speaks before you confirm the name, the name is taken
@@ -5273,7 +5274,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    (`quality_judge --leftover`), where those older than 24 h are skipped as `expired` and a run the quit cut off ends `partial` (with the
    scores so far) or `failed`, never sent.
    **Every call of the owner's Mac (PB-257).** With the hidden defaults key `qualityEveryCall` on (no switch in the app;
-   turn it on with `defaults write io.github.example.livetips qualityEveryCall -bool YES`, the bundle id of
+   turn it on with `defaults write <bundle id> qualityEveryCall -bool YES`, the bundle id of
    `app/variants/pacenote.json`),
    the app passes `--owner` and the rules of `rules/quality.yaml > owner` apply: every call of 5 minutes or more is
    judged, with or without a brief, from 40 transcript lines (few tips, few lines, one-sided and muted calls are still

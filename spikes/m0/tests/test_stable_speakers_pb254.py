@@ -82,11 +82,45 @@ def test_a_second_speaker_of_a_named_person_joins_that_person(T, tmp_path):
 
 
 def test_a_name_the_pm_gave_to_another_voice_is_not_merged_by_the_library(T, tmp_path):
+    # review r0: the voice sounds like Mike's saved print, yet the PM says it is Emily R.; a second Mike-like voice
+    # must neither merge into her nor be named Mike by itself (the PM just showed that print is not reliable here)
     sp = tracker(T, tmp_path, ["Alex K.", "Mike T.", "Emily R."])
-    a = say(sp, "10:00:01", 0, vec((5, 1)))
-    sp.apply_setting("speaker_name", f"{a}|Mike T.")
-    b = say(sp, "10:00:10", 10, MIKE_A)
-    assert sp.resolve(b) != a and sp.clusters[sp.resolve(b)]["name"] is None
+    a = say(sp, "10:00:01", 0, MIKE_A)
+    sp.apply_setting("speaker_name", f"{a}|Emily R.")
+    a = sp.resolve(a)
+    assert sp._top(a) == "Mike T."                    # the name check of _same_person is what keeps them apart
+    b = say(sp, "10:00:10", 10, MIKE_B)
+    b = sp.resolve(b)
+    assert b != a
+    assert sp.clusters[a]["name"] == "Emily R."
+    assert sp.clusters[b]["name"] is None             # "the client", never Mike
+    assert sp.merge_same_people() == 0
+
+
+def test_a_mike_like_voice_is_not_named_mike_after_the_pm_renamed_one(T, tmp_path):
+    # the same with a person who has no saved voice yet: the PM's name becomes her print, Mike's print stays
+    sp = tracker(T, tmp_path, ["Alex K.", "Mike T.", "Emily S."])
+    events = []
+    sp.emit = events.append
+    a = say(sp, "10:00:01", 0, MIKE_A)
+    sp.apply_setting("speaker_name", f"{a}|Emily S.")
+    a = sp.resolve(a)
+    b = say(sp, "10:00:10", 10, MIKE_B)
+    b = sp.resolve(b)
+    assert b != a
+    assert sp.clusters[a]["name"] == "Emily S."
+    assert sp.clusters[b]["name"] is None             # "the client", never Mike
+    assert sp.merge_same_people() == 0
+    say(sp, "10:00:20", 20, MIKE_B, dur=20.0)         # enough speech for "Who is speaking?"
+    assert any(e.get("kind") == "speaker_ask" and sp.resolve(e.get("sid")) == b for e in events)
+
+
+def test_the_real_mike_is_still_named_after_a_wrong_match_was_corrected(T, tmp_path):
+    sp = tracker(T, tmp_path, ["Alex K.", "Mike T.", "Emily S."])
+    a = say(sp, "10:00:01", 0, MIKE_A)                # 0.75 to Mike's print: named Mike, the PM corrects it
+    sp.apply_setting("speaker_name", f"{a}|Emily S.")
+    b = say(sp, "10:00:10", 10, vec((0, 1), (6, 0.2)))  # 0.98 to Mike's print, far from Emily S.
+    assert sp.clusters[sp.resolve(b)]["name"] == "Mike T."
 
 
 def test_two_unlike_voices_are_not_merged_by_one_saved_print(T, tmp_path):

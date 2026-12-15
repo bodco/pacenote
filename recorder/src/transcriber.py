@@ -5975,6 +5975,15 @@ class SpeakerTracker:
                          if len(v) == len(cent) and n.casefold() != own), default=-2.0)
             if float(top["score"]) - rival < 0.05:
                 return False
+            # review r0: another speaker of this call, named someone else, sounds about as much like this saved print:
+            # that print does not tell the two apart here, so it names nobody (the PM's word beats the library)
+            prints = [v for n, v in self.lib.cents.items() if len(v) == len(cent) and n.casefold() == own]
+            for s, o in self.clusters.items():
+                if s == sid or s in self.auto or not o["name"] or o["centroid"] is None \
+                        or self.lib.canonical(o["name"]).casefold() == own:
+                    continue
+                if any(float(np.dot(o["centroid"], v)) >= float(top["score"]) - 0.05 for v in prints):
+                    return False
         self.clusters[sid]["name"] = name
         self.auto.add(sid)
         self._recompute(sid)
