@@ -227,7 +227,9 @@ def run(args, T) -> int:
     # Whisper's prompt first, the "heard as" variants are replaced in every line.
     dict_entries = T.dictionary_entries(cfg.get("dictionary"))
     rules = T.dictionary_rules(dict_entries)
-    prompt = T.with_glossary(cfg.get("prompt"), T.dictionary_words(dict_entries))
+    # PB-255: then the call's own terms (waiting suggestions' correct words, the Meeting Sheet glossary, the brief)
+    prompt = T.with_glossary(cfg.get("prompt"), T.glossary_with_dictionary(T.dictionary_words(dict_entries),
+                                                                           T.recording_terms(Path(args.out))))
     vad = T.Vad(int(cfg.get("vad_mode") or 2))
     spans = segments(audio, vad.is_speech)
     lines: list[dict] = []

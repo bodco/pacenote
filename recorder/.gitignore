@@ -10,3 +10,4 @@ voices/
 models/
 .livetips-index/
 *.bak-*
+heard-suggestions.json

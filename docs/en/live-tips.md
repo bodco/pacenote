@@ -3680,6 +3680,14 @@ remove it with the minus button; the list is saved in the app's settings and cop
   its words, before the line is shown in the tips window, saved in the transcript or sent to the AI for tips. The
   longer variant wins ("Lumen field" before "Lumen"); a variant inside another word is left alone.
 - Recordings transcribed after the call (Transcribe a recording) use the same dictionary.
+- The call's own terms go to the transcription model too, after your dictionary: the product, client, vendor and
+  tool names of the Meeting Sheet (its glossary), also when the brief has no "Names and aliases" section, then the
+  terms of the brief (PB-255).
+- **Suggested from past calls.** After each call Pacenote compares the call's terms with the past transcripts of the
+  project and lists spellings that sound like a term and came up at least twice, for example "Moov" heard as "Move".
+  Until you click **Add**, only the correct word goes to the transcription model and the transcript text stays as
+  heard; **Add** puts the variant into the dictionary, **Dismiss** hides it for good. Only the terms, the variants and
+  a count are kept (`heard-suggestions.json` in the app folder), never a transcript line (PB-255).
 
 **Speakers block: one chevron.** The Speakers block above the tabs of the tips window has a large chevron on the
 right of its header and is collapsed by default: it shows only "Speakers · 12, 9 to name" (how many voices, and how
