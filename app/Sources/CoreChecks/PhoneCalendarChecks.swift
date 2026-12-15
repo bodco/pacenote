@@ -160,6 +160,28 @@ func phoneCalendarPB29() {
     expect(P.projectGoes(syncs: true, privateByDefault: false) && !P.projectGoes(syncs: true, privateByDefault: true)
            && !P.projectGoes(syncs: false, privateByDefault: false), "PB-29 (7a): no project id and no sheet for a project that does not sync or is private by default")
 
+    // PB-122 (SX3): M1, M2 and M3 projects side by side, and a project switched between modes
+    let m1 = item("M1 call", in: [work], start: t0.addingTimeInterval(3600), project: "srv-m1")
+    var m2 = item("M2 call", in: [work], start: t0.addingTimeInterval(7200), project: "srv-m2"); m2.mode = .server
+    var m3 = item("M3 call", in: [work], start: t0.addingTimeInterval(10800), project: "srv-m3"); m3.mode = .serverCopy
+    let sheetsM = Dictionary(uniqueKeysWithValues: [m1, m2, m3].map { (P.key($0, userID: uid), sheet) })
+    let fm = Fake()
+    var sm = run(input(ticked: [work], rows: [m1, m2, m3], sheets: sheetsM), P.State(), fm)
+    let evsM = (((try? JSONSerialization.jsonObject(with: fm.log[0].1)) as? [String: Any])?["events"] as? [[String: Any]]) ?? []
+    expect(fm.log.count == 2 && evsM.count == 3 && evsM.allSatisfy { $0["project_id"] != nil },
+           "PB-122: the calendar upload carries all three events with their project in every mode")
+    expect(fm.log[1].0 == P.Contract.sheetPath(eventKey: P.key(m1, userID: uid)) && sm.sheets.keys.sorted() == [P.key(m1, userID: uid)],
+           "PB-122: only the M1 project's upcoming sheet is uploaded, nothing extra for M2 and M3")
+    expect(P.sheetSteps(input(ticked: [work], rows: [m2, m3], sheets: sheetsM), state: P.State()).isEmpty
+           && P.uploadsSheet(mode: .local) && !P.uploadsSheet(mode: .server) && !P.uploadsSheet(mode: .serverCopy),
+           "PB-122: M2 and M3 never upload a sheet")
+    var sw = m1; sw.mode = .server
+    sm = run(input(ticked: [work], rows: [sw, m2, m3], sheets: sheetsM, at: t0.addingTimeInterval(60)), sm, fm)
+    expect(fm.log.count == 2 && sm.sheets.isEmpty, "PB-122: a project switched to M2 uploads no more sheets and its record is forgotten")
+    sm = run(input(ticked: [work], rows: [m1, m2, m3], sheets: sheetsM, at: t0.addingTimeInterval(120)), sm, fm)
+    expect(fm.log.count == 3 && fm.log[2].0 == P.Contract.sheetPath(eventKey: P.key(m1, userID: uid)), "PB-122: switched back to M1 its sheet goes again, alone")
+    expect(!(String(data: fm.log[2].1, encoding: .utf8) ?? "").contains("PASTED-SECRET-7731"), "PB-122: still no Verbatim text")
+
     // the stored record
     let rec = P.Sent(hash: "ab12", at: 1_800_000_000)
     expect(P.Sent.read(rec.stored) == rec && P.Sent.read("") == nil && P.Sent.read("x|y") == nil, "PB-29: the record reads back")

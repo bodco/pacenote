@@ -55,10 +55,16 @@ public enum PhoneCalendar {
         public var source: TeamCalendar.Source
         public var sourceKey: String          // the calendar's own id of the event (iCalendar UID, else the row id)
         public var projectID: String?         // the server id of the event's project, only when it syncs
-        public init(source: TeamCalendar.Source, sourceKey: String, projectID: String? = nil) {
-            self.source = source; self.sourceKey = sourceKey; self.projectID = projectID
+        public var mode: StorageMode          // the project's storage mode (M1 `.local` when it has none or the sx3 flag is off)
+        public init(source: TeamCalendar.Source, sourceKey: String, projectID: String? = nil, mode: StorageMode = .local) {
+            self.source = source; self.sourceKey = sourceKey; self.projectID = projectID; self.mode = mode
         }
     }
+
+    /// PB-122 (SX3, owner 15.12): the phone reads an M2 or M3 project from the SX3 objects on the server (same visibility
+    /// rules, no second copy), so the Mac uploads no sheet for it. Only an M1 project (this Mac only) has its upcoming
+    /// sheet uploaded here. The event itself (calendar upload, decision 2a) goes in every mode.
+    public static func uploadsSheet(mode: StorageMode) -> Bool { !mode.onServer }
 
     /// An event goes when the switch is on, a calendar it is in is ticked, it is not hidden with Not my call, and it
     /// starts inside the window.
@@ -169,7 +175,7 @@ public enum PhoneCalendar {
         var out: [Step] = []
         for r in rows {
             let k = key(r, userID: i.userID)
-            guard let raw = i.sheets[k], let b = sheetBody(raw, on: i.on, inSet: true, projectID: r.projectID) else { continue }
+            guard uploadsSheet(mode: r.mode), let raw = i.sheets[k], let b = sheetBody(raw, on: i.on, inSet: true, projectID: r.projectID) else { continue }
             let h = TeamCalendar.hash(b)
             if state.sheets[k] == h { continue }
             out.append(Step(kind: .sheet(eventKey: k), path: Contract.sheetPath(eventKey: k), body: b, hash: h))
@@ -223,7 +229,8 @@ public enum PhoneCalendar {
             if !(200..<300).contains(r.status) && !notThereYet(r.status) { log("sheet \(r.status)") }
             if held(e, state: s, account: i.account, now: t) { break }  // the server refuses sheets: not one request per event
         }
-        return pruned(s, keeping: Set(i.rows.map { key($0, userID: i.userID) }))
+        // a project that moved to M2 or M3 forgets its recorded sheets: if it moves back to M1 the sheet goes again
+        return pruned(s, keeping: Set(i.rows.filter { uploadsSheet(mode: $0.mode) }.map { key($0, userID: i.userID) }))
     }
 
     /// The record of sheets keeps only the events of the current set (it never grows).

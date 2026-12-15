@@ -138,7 +138,8 @@ final class PhoneCalendarSync {
                       PhoneCalendar.projectGoes(syncs: CallSyncService.shared.syncsForPhone(loc.project), privateByDefault: loc.project.privateByDefault),
                       let pid = await CallSyncService.shared.projectIDForPhone(loc.project) else { continue }
                 items[i].projectID = pid
-                if items[i].source.end > now, let ev = events[k] {
+                items[i].mode = CallSyncService.shared.mode(of: loc.project)
+                if PhoneCalendar.uploadsSheet(mode: items[i].mode), items[i].source.end > now, let ev = events[k] {
                     sheetFiles[k] = CallLayout.sidecar(SheetRunner.baseName(live: loc.live, date: ev.start, title: loc.title), ".sheet.json")
                 }
             }
