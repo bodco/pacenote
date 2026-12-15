@@ -1617,6 +1617,21 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   (`gentle:` lines, budget 15% of one core); a main thread stall over 250 ms goes to `logs/app.log` (`stall:`).
   Defaults key `embedThreads` (above 0) still sets the server's threads; core `config.json` key `index_gentle`
   overrides a number for `lt index`.
+- **Embeddings on the Neural Engine or the GPU, an indexer CPU budget and a settle rule (PB-273).** On Apple Silicon
+  the built-in model server can run the same bge-m3 through CoreML (Neural Engine or GPU) when the half precision
+  model `model_fp16.onnx` sits next to the int8 one in `models/bge-m3-int8/` (Components does not install it yet;
+  `python -m livetips_m0.embed_accel_bench --download` does) (`rules/index.yaml > gentle >
+  embed_server > backend`: `auto`, or `cpu` to never use it). The server always starts on the CPU model, prepares
+  CoreML in the background and moves to it only when a set of probe lines gives the same vectors as the CPU model
+  (each cosine at least 0.98, pair scores within 0.03), so the vectors already in your indexes stay valid and nothing
+  is rebuilt; if CoreML fails later, it goes back to the CPU model. Its replies say which one answered (`backend`). The
+  indexer now has its own CPU budget (`gentle > budget > indexer_cpu_pct`, 15% of one core for the model server
+  and the pass together): after every batch the pass sleeps until that stretch stayed within the budget, and
+  `lt index` writes `gentle: indexer cpu ...` to `logs/index.log` once a minute (the app's own `gentle: app cpu` line
+  stays). A project memory pass sleeps at most 30 s for it and then leaves the rest of that file for later. A file
+  changed less than 2 minutes ago (a brief or a transcript still being written) keeps its old search rows and is
+  indexed once it settles: `lt index` waits for it (at most 10 minutes), a project memory pass leaves a brief to the
+  next pass.
 - **Project memory (GraphRAG G2, PB-52; on by default since PB-158, turn it off in Settings > AI > Project memory).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
   the stored site pages of your Meeting Sheets mention, with quotes. Since PB-158 (owner decision 01.12) it is on by

@@ -57,6 +57,15 @@ from . import search as SE
 from . import store as S
 
 
+def _settle_s() -> float:
+    """PB-273: rules/index.yaml > gentle > pass > settle_s (a call file still being written waits for the next pass)."""
+    from .. import gentle as GT
+    try:
+        return float(GT.load()["pass"].get("settle_s") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _list(values) -> list:
     out = []
     for v in values or []:
@@ -191,7 +200,7 @@ def cmd_ingest(a) -> dict:
                             valid_from=S.utc(a.valid_from) if a.valid_from else None,
                             embedder=None if a.no_embed else IG.LoopbackEmbedder.gentle(), tracker_path=a.tracker,
                             quiet_s=float(a.quiet_seconds), slug=a.slug or "",
-                            progress=_progress if a.progress else None)
+                            progress=_progress if a.progress else None, settle_s=_settle_s())
             with st.conn:
                 st.conn.execute("UPDATE run SET status='done', ended_at=? WHERE id=?", (S.now_utc(), run))
             ext = None

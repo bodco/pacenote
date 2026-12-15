@@ -31,6 +31,9 @@ from . import store as S
 CALL_KINDS = ("transcript", "notes", "brief", "sheet", "link_sidecar")
 NO_EXTRACT = ("brief", "sheet", "link_sidecar", "register", "tracker")
 FILE_KINDS = ("file", "transcript", "notes", "brief", "sheet", "link_sidecar", "project_state", "web_page")
+# PB-273: a brief is written over minutes by a preparation (settle_s). Notes are not: the pass right after a call's
+# notes must read them, and a sheet's every revision is its own record.
+SETTLE_KINDS = ("brief",)
 START_RX = re.compile(r"^-\s*(?:Start|Початок):\s*(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d(?::\d\d)?)", re.M)
 STAMP_RX = re.compile(r"^\s*(?:-\s*)?\[(\d{1,2}):(\d\d)(?::(\d\d))?\]")
 SPEAKER_RX = re.compile(r"^\s*\[[\d:]+\]\s*([^:(]{1,60}?)\s*(?:\([a-z]{2}\))?:")
@@ -156,15 +159,19 @@ class LoopbackEmbedder:
         # PB-166: a pass (gentle()) sends small batches with a pause after each and stops while the app holds project
         # memory or the Mac is under load; a preparation's one-line query (related.py) keeps batch 0: one request
         self.batch, self.pacer = max(0, int(batch)), pacer
+        self.server_cpu_s = None            # PB-273: the server's CPU seconds from its last reply (None: not ours)
 
     @classmethod
     def gentle(cls, port: int = 11435, timeout: float = 20.0) -> "LoopbackEmbedder":
-        """The embedder of a pass: rules/index.yaml > gentle (batch, pause, load yield, the app's hold file)."""
+        """The embedder of a pass: rules/index.yaml > gentle (batch, pause, load yield, the app's hold file, the
+        indexer CPU budget: the server's CPU from its replies plus this process)."""
         from .. import gentle as GT
         from .. import routing as R
         cfg = GT.load()
         hold = Path(R.default_state_path()).with_name(str(cfg.get("hold_file") or "index-hold.json"))
-        return cls(port, timeout, batch=int(cfg["pass"].get("batch") or 8), pacer=GT.Pacer(cfg, hold_path=hold))
+        e = cls(port, timeout, batch=int(cfg["pass"].get("batch") or 8))
+        e.pacer = GT.Pacer(cfg, hold_path=hold, cpu_meter=lambda: (e.server_cpu_s or 0.0) + time.process_time())
+        return e
 
     def __call__(self, texts: List[str]):
         if not self.batch or (len(texts) <= self.batch and self.pacer is None):
@@ -201,9 +208,14 @@ class LoopbackEmbedder:
                                      headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                return json.loads(r.read().decode("utf-8")).get("embeddings")
+                d = json.loads(r.read().decode("utf-8"))
         except (OSError, ValueError):
             return None
+        if not isinstance(d, dict):
+            return None
+        if isinstance(d.get("cpu_s"), (int, float)):
+            self.server_cpu_s = float(d["cpu_s"])
+        return d.get("embeddings")
 
 
 # ---------------------------------------------------------------- the walk
@@ -352,10 +364,12 @@ def born_state(ctx: Ctx, kind: str, call_key: Optional[str], ext_id: Optional[st
 def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_dirs=(), valid_from=None,
            embedder=None, tracker_path: Optional[str] = None, voices: Optional[Dict[str, str]] = None, slug: str = "",
            quiet_s: float = 600.0, call_active: bool = False, between: Optional[Callable] = None,
-           progress: Optional[Callable[[int, int], None]] = None) -> dict:
+           progress: Optional[Callable[[int, int], None]] = None, settle_s: float = 0.0) -> dict:
     """One deterministic pass. The caller holds the project lock. Pending state requests are applied first, between
     sources (the stand-in for segments in S1) and before return. progress(done, total) (PB-158): before a file, at most
-    once per whole percent (a project of thousands of files does not redraw Settings thousands of times)."""
+    once per whole percent (a project of thousands of files does not redraw Settings thousands of times).
+    settle_s (PB-273, rules/index.yaml > gentle > pass > settle_s for a real pass): a call's brief changed less than
+    this long ago is still being written and waits for the next pass, like a transcript (quiet_s)."""
     root = os.path.realpath(os.path.expanduser(root))
     observed = S.now_utc()
     if slug:
@@ -380,7 +394,14 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
             busy = True
         if busy:
             found[uri]["busy"] = True
-    known = {r["uri"]: r for r in store.q("SELECT * FROM source WHERE kind IN ({})".format(",".join("?" * len(FILE_KINDS))),
+    if settle_s and settle_s > 0:                         # PB-273: a call file still being written
+        for uri in [u for u, i in found.items() if i["kind"] in SETTLE_KINDS]:
+            try:
+                if now - os.path.getmtime(found[uri]["path"]) < settle_s:
+                    found[uri]["busy"] = True
+            except OSError:
+                found[uri]["busy"] = True
+    known ={r["uri"]: r for r in store.q("SELECT * FROM source WHERE kind IN ({})".format(",".join("?" * len(FILE_KINDS))),
                                           FILE_KINDS)}
     # 1. the vanished paths and the hashes of the new ones; 2. match moves; 3. ingest; 4. mark the rest deleted
     # only active sources become deleted: a revoked or hidden source stays denied when its file goes away

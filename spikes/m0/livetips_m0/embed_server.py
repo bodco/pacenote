@@ -25,12 +25,22 @@ PB-166 (owner, 02.12): bge-m3 ran at 184% CPU for 2.5 h and the Mac froze. The s
 macOS background band and low-priority disk IO from rules/index.yaml > gentle > embed_server whoever starts it (the
 app, the core's launcher, the skill); idle ONNX threads no longer spin, and the model lock is taken per batch of 16.
 While a call, a preparation or a Meeting Sheet build needs it, the app lifts the band (/api/priority).
+
+PB-273 (owner, 15.12): on the tester's MacBook Air the CPU model embedded 0.1-0.2 chunks a second. On Apple Silicon the
+server can run the same bge-m3 through CoreML (Neural Engine or GPU, rules/index.yaml > gentle > embed_server >
+backend). It always starts on the CPU model (as before, so a live line never waits for a CoreML compile), then loads
+models/bge-m3-int8/model_fp16.onnx through ONNX Runtime's CoreML provider in the background and moves to it only when
+the probe texts give the same vectors as the CPU model (each cosine at least accel_min_cosine, every pair score within
+accel_max_pair_diff), so the vectors already in every index stay valid. A CoreML error at run time goes back to the CPU
+model for the rest of the server's life. Every /api/embed reply and /api/version carry "backend" and "cpu_s" (the
+server's CPU seconds so far): the passes use it for the indexer CPU budget (gentle > budget > indexer_cpu_pct).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import platform as _platform
 try:
     import resource
 except ImportError:                 # Windows
@@ -102,6 +112,172 @@ class Engine:
         return np.stack(res) if res else np.zeros((0, 1024), dtype=np.float32)
 
 
+# ---------------------------------------------------------------- PB-273: CoreML (Neural Engine or GPU)
+
+ACCEL_FILES = ("model_fp16.onnx",)          # the same bge-m3 (Xenova/bge-m3 onnx/), half precision, next to the int8
+BUCKETS = (64, 128, 256, 512)               # fixed sequence lengths: CoreML compiles a shape once, not every new length
+# The probe of the vector check: short synthetic lines in the call languages (never call text).
+PROBE = [
+    "When is the release of the payment module?", "Коли буде готовий реліз платіжного модуля?",
+    "¿Cuándo es el lanzamiento del módulo de pagos?", "The client asked for a demo of the dashboard on Friday",
+    "Хто відповідає за міграцію бази даних?", "We need to estimate the effort for the CRM integration",
+    "Бюджет на квартал вже погоджений", "Can you share the updated roadmap?", "Our velocity dropped in the last sprint",
+    "Ризик: ключовий розробник іде у відпустку", "The contract renewal is due next month", "OK, thanks, bye",
+    "Нам треба погодити скоуп другої фази", "Please send me the meeting notes",
+    "## Risks\nThe pilot may slip a week if the vendor answers late. Emily owns the follow-up with legal.",
+    "# Project Orbit\nMike leads the pilot with five seats; the review is on day ten and the budget is approved.",
+]
+
+
+def bucket(n: int) -> int:
+    for b in BUCKETS:
+        if n <= b:
+            return b
+    return BUCKETS[-1]
+
+
+def accel_file(model_dir) -> "Path | None":
+    for name in ACCEL_FILES:
+        p = Path(model_dir) / name
+        if p.is_file():
+            return p
+    return None
+
+
+def pick_backend(want: str, model_dir, platform: "str | None" = None, machine: "str | None" = None,
+                 accel_file=None) -> str:
+    """"coreml" on Apple Silicon with the half precision model next to the int8 one, unless the rules say cpu."""
+    find = accel_file or globals()["accel_file"]
+    platform = platform or sys.platform
+    machine = machine or _platform.machine()
+    if str(want or "auto") not in ("auto", "coreml"):
+        return "cpu"
+    if platform != "darwin" or machine != "arm64":
+        return "cpu"
+    return "coreml" if find(model_dir) is not None else "cpu"
+
+
+def same_space(ref, got, min_cos: float, max_pair_diff: float):
+    """(ok, numbers): the accelerated vectors are the CPU model's within tolerance, so the stored vectors stay valid."""
+    a, b = np.asarray(ref, dtype=np.float32), np.asarray(got, dtype=np.float32)
+    if a.shape != b.shape or a.ndim != 2 or not len(a):
+        return False, {"error": "shape %s vs %s" % (a.shape, b.shape)}
+    a = a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-12)
+    b = b / np.maximum(np.linalg.norm(b, axis=1, keepdims=True), 1e-12)
+    cos = (a * b).sum(1)
+    iu = np.triu_indices(len(a), 1)
+    pair = np.abs((a @ a.T)[iu] - (b @ b.T)[iu]) if len(a) > 1 else np.zeros(1, dtype=np.float32)
+    stats = {"cos_min": round(float(cos.min()), 4), "cos_mean": round(float(cos.mean()), 4),
+             "pair_diff_max": round(float(pair.max()), 4), "n": int(len(a))}
+    return bool(cos.min() >= min_cos and pair.max() <= max_pair_diff), stats
+
+
+class CoreMLEngine(Engine):
+    """bge-m3 half precision through ONNX Runtime's CoreML provider (MLProgram; compute units ALL by default, so CoreML
+    picks the Neural Engine or the GPU). Batches are padded to a fixed length (BUCKETS). Raises when CoreML is not
+    there or does not take the model; SwitchEngine then stays on the CPU model."""
+
+    def __init__(self, model_dir: Path, units: str = "ALL", cache_dir: "Path | None" = None, threads: int = 1):
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+        model = accel_file(model_dir)
+        if model is None:
+            raise RuntimeError("no half precision model in %s" % model_dir)
+        if "CoreMLExecutionProvider" not in ort.get_available_providers():
+            raise RuntimeError("this ONNX Runtime has no CoreML provider")
+        so = ort.SessionOptions()
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        so.intra_op_num_threads = max(1, int(threads or 1))
+        so.inter_op_num_threads = 1
+        so.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        opts = {"ModelFormat": "MLProgram", "MLComputeUnits": units, "RequireStaticInputShapes": "0"}
+        if cache_dir:
+            Path(cache_dir).mkdir(parents=True, exist_ok=True)
+            opts["ModelCacheDirectory"] = str(cache_dir)
+        self.sess = ort.InferenceSession(str(model), so, providers=[("CoreMLExecutionProvider", opts),
+                                                                     "CPUExecutionProvider"])
+        if self.sess.get_providers()[:1] != ["CoreMLExecutionProvider"]:
+            raise RuntimeError("CoreML did not take the model")
+        self.tok = Tokenizer.from_file(str(model_dir / "tokenizer.json"))
+        self.tok.enable_truncation(max_length=BUCKETS[-1])
+        self.tok.no_padding()
+        self.pad_id = self.tok.token_to_id("<pad>")
+        self.pad_id = 1 if self.pad_id is None else int(self.pad_id)
+        self.inputs = [i.name for i in self.sess.get_inputs()]
+        self.lock = threading.Lock()
+        self.units = units
+
+    def _run(self, texts: list[str]) -> np.ndarray:
+        enc = self.tok.encode_batch(texts)
+        n = bucket(max(len(e.ids) for e in enc))
+        ids = np.full((len(enc), n), self.pad_id, dtype=np.int64)
+        mask = np.zeros((len(enc), n), dtype=np.int64)
+        for k, e in enumerate(enc):
+            ids[k, :len(e.ids)] = e.ids
+            mask[k, :len(e.ids)] = 1
+        feed = {"input_ids": ids, "attention_mask": mask}
+        if "token_type_ids" in self.inputs:
+            feed["token_type_ids"] = np.zeros_like(ids)
+        out = self.sess.run(None, feed)[0]
+        v = (out[:, 0, :] if out.ndim == 3 else out).astype(np.float32)
+        return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
+
+
+class SwitchEngine:
+    """The engine the server answers with: the CPU model first; upgrade() moves to an accelerated engine only when the
+    probe vectors match; a failure of that engine at run time goes back to the CPU model and stays there. After the
+    move the CPU model is freed (about 600 MB); a fallback loads it again."""
+
+    def __init__(self, make_cpu, min_cos: float = 0.98, max_pair_diff: float = 0.03, probe=None):
+        self.make_cpu = make_cpu
+        self.min_cos, self.max_pair_diff = float(min_cos), float(max_pair_diff)
+        self.probe = list(probe or PROBE)
+        self.lock = threading.Lock()
+        self.cpu = make_cpu()
+        self.accel = None
+        self.backend = "cpu"
+        self.check: "dict | None" = None
+        self.fell_back: "str | None" = None
+
+    def _cpu(self):
+        with self.lock:
+            if self.cpu is None:
+                self.cpu = self.make_cpu()
+            return self.cpu
+
+    def embed(self, texts):
+        a = self.accel
+        if a is not None:
+            try:
+                return a.embed(texts)
+            except Exception as e:  # noqa: BLE001
+                with self.lock:
+                    if self.accel is a:
+                        self.accel, self.backend = None, "cpu"
+                        self.fell_back = "%s: %s" % (type(e).__name__, str(e)[:200])
+        return self._cpu().embed(texts)
+
+    def upgrade(self, name: str, make) -> bool:
+        try:
+            eng = make()
+            ref = self._cpu().embed(self.probe)
+            got = eng.embed(self.probe)
+        except Exception as e:  # noqa: BLE001
+            self.check = {"ok": False, "backend": name, "error": "%s: %s" % (type(e).__name__, str(e)[:200])}
+            return False
+        ok, stats = same_space(ref, got, self.min_cos, self.max_pair_diff)
+        self.check = dict(stats, ok=ok, backend=name)
+        if ok and self.fell_back is None:
+            with self.lock:
+                self.accel, self.backend, self.cpu = eng, name, None
+        return bool(ok and self.backend == name)
+
+
+def cpu_seconds() -> float:
+    """This process's CPU seconds so far, every thread (the indexer budget counts it)."""
+    return time.process_time()
+
+
 def rss_bytes() -> int:
     if resource is None:
         try:
@@ -149,7 +325,8 @@ def post_reply(engine, path: str, body):
         texts = [inp] if isinstance(inp, str) else [str(t) for t in (inp or [])]
         t0 = time.monotonic()
         v = engine.embed(texts)
-        return 200, {"model": MODEL_NAME, "embeddings": v.tolist(), "total_duration": int((time.monotonic() - t0) * 1e9)}
+        return 200, {"model": MODEL_NAME, "embeddings": v.tolist(), "total_duration": int((time.monotonic() - t0) * 1e9),
+                     "backend": getattr(engine, "backend", "cpu"), "cpu_s": round(cpu_seconds(), 3)}   # PB-273
     if path == "/api/embeddings":
         return 200, {"embedding": engine.embed([str(body.get("prompt") or "")])[0].tolist()}
     return 404, {"error": "not found"}
@@ -196,7 +373,8 @@ def make_handler(engine, activity: "Activity | None" = None, priority: "Priority
                 return self._send(200, {"ok": True})
             if self.path == "/api/version":
                 return self._send(200, {"version": VERSION, "pid": os.getpid(), "idle_exit_s": act.idle_exit_s,
-                                        "priority": prio.mode})
+                                        "priority": prio.mode, "backend": getattr(engine, "backend", "cpu"),
+                                        "cpu_s": round(cpu_seconds(), 3)})
             if self.path.startswith("/api/priority"):
                 mode = (parse_qs(urlparse(self.path).query).get("mode") or [""])[0]
                 if not prio.set(mode):
@@ -227,6 +405,10 @@ class _Later:
 
     def __init__(self):
         self.engine = None
+
+    @property
+    def backend(self) -> str:
+        return getattr(self.engine, "backend", "cpu")
 
     def embed(self, texts):
         return self.engine.embed(texts)
@@ -259,6 +441,10 @@ def main(argv=None) -> int:
     ap.add_argument("--threads", type=int, default=int(os.environ.get("LT_EMBED_THREADS", "0")))
     ap.add_argument("--idle-exit", type=float, default=float(os.environ.get("LT_EMBED_IDLE_EXIT", "0")),
                     help="quit after this many seconds without use; 0 = never")
+    # PB-273: auto, coreml or cpu (rules/index.yaml > gentle > embed_server > backend when not given)
+    ap.add_argument("--backend", default=os.environ.get("LT_EMBED_BACKEND", ""))
+    ap.add_argument("--coreml-units", default=os.environ.get("LT_EMBED_COREML_UNITS", "ALL"),
+                    help="ALL, CPUAndNeuralEngine or CPUAndGPU (the Mac bench compares them)")
     a = ap.parse_args(argv)
     t0 = time.monotonic()
     later, activity = _Later(), Activity(a.idle_exit)
@@ -275,14 +461,31 @@ def main(argv=None) -> int:
     prio = Priority(cfg)
     G.apply_priority(int(es.get("nice") or 0), prio.background_default, prio.io_throttle)
     srv.RequestHandlerClass = make_handler(later, activity, prio)
-    later.engine = Engine(a.model_dir, threads, int(es.get("inter_op_threads") or 1), bool(es.get("spinning", False)))
+    sw = SwitchEngine(lambda: Engine(a.model_dir, threads, int(es.get("inter_op_threads") or 1),
+                                     bool(es.get("spinning", False))),
+                      float(es.get("accel_min_cosine") or 0.98), float(es.get("accel_max_pair_diff") or 0.03))
+    later.engine = sw
     later.engine.embed(["warm up"])
     activity.touch()
     if activity.idle_exit_s > 0:
         watch_idle(srv, activity)
+    want = pick_backend(a.backend or str(es.get("backend") or "auto"), a.model_dir)
     print(json.dumps({"ready": True, "port": a.port, "load_s": round(time.monotonic() - t0, 2), "version": VERSION,
                       "pid": os.getpid(), "idle_exit_s": activity.idle_exit_s, "threads": threads,
-                      "priority": prio.mode}), flush=True)
+                      "priority": prio.mode, "backend": sw.backend, "accel": want}), flush=True)
+    if want == "coreml":
+        def upgrade():
+            # never during a call, a preparation or a Meeting Sheet build: the compile and the second model would
+            # compete with Whisper; it starts once the band is back to background
+            while prio.mode == "interactive":
+                time.sleep(5)
+            t1 = time.monotonic()
+            sw.upgrade("coreml", lambda: CoreMLEngine(a.model_dir, units=a.coreml_units,
+                                                      cache_dir=a.model_dir / "coreml-cache"))
+            # numbers only (cosines, error class), never text
+            print(json.dumps({"backend": sw.backend, "check": sw.check, "units": a.coreml_units,
+                              "upgrade_s": round(time.monotonic() - t1, 1)}), flush=True)
+        threading.Thread(target=upgrade, daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

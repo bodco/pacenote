@@ -1079,20 +1079,43 @@ def cmd_index(args):
     # PB-166 (owner, 02.12): background priority, small batches with a pause, a wait while the Mac is under load
     g = S.gentle_settings(tool_cfg())
     S.lower_priority(g)
+    # PB-273: the indexer CPU budget (server plus this process, a line a minute in logs/index.log) and the settle rule
+    # (a file still being written keeps its old rows; lt index waits for it and indexes it once)
+    # sleeps in check_s slices: SIGTERM ends them at once, and a keepalive keeps the server from quitting meanwhile
+    nap = S.sliced_sleep(stop, float(g["check_s"]), on_wait=S.keepalive(client.url))
+    budget = S.CpuBudget(float(g["cpu_pct"]), S.indexer_meter(client), sleep=nap, log=lambda m: print(m, flush=True),
+                         backend=lambda: client.server_backend, max_sleep_s=float(g["max_wait_s"]))
+    total = {"new": 0, "changed": 0, "removed": 0, "chunks_added": 0, "chunks_reused": 0}
+    first = [True]
+
+    def run():
+        again = not first[0]
+        first[0] = False
+        r = idx.update(rebuild=rebuild and not again, batch=int(g["batch"]), progress=progress, lock_wait=120,
+                       timeout=120,
+                       stop=stop, checkpoint_s=300, pause_s=float(g["pause_s"]),
+                       should_yield=S.load_yield(g, on_wait=S.keepalive(client.url)),
+                       yield_sleep=float(g["check_s"]), settle_s=float(g["settle_s"]), after_batch=budget.after_batch)
+        for k in total:
+            total[k] += int(r.get(k) or 0)
+        if r.get("unsettled") and not stop.is_set():
+            print(f"  settle: {r['unsettled']} file(s) still being written, the first settles in "
+                  f"{r['settle_in_s']:.0f} s", flush=True)
+        return r
     try:
-        res = idx.update(rebuild=rebuild, batch=int(g["batch"]), progress=progress, lock_wait=120, timeout=120,
-                         stop=stop, checkpoint_s=300, pause_s=float(g["pause_s"]),
-                         should_yield=S.load_yield(g, on_wait=S.keepalive(client.url)),
-                         yield_sleep=float(g["check_s"]))
+        res = S.update_settled(run, settle_max_wait_s=float(g["settle_max_wait_s"]),
+                               sleep=S.sliced_sleep(stop, float(g["check_s"])), stop=stop)
     except S.IndexBusy:
         raise LtError("the index is being updated by the recorder right now; try again in a minute")
     except S.SemanticError as e:
         raise LtError(f"embedding failed: {e.reason} (work done so far is saved; run lt index again)")
-    rate = res["chunks_added"] / res["seconds"] if res["seconds"] else 0
-    out(f"index {idx.dir}: files={res['files']} chunks={res['chunks']} new={res['new']} changed={res['changed']} "
-        f"removed={res['removed']} embedded_chunks={res['chunks_added']} reused_chunks={res.get('chunks_reused', 0)} "
-        f"seconds={res['seconds']} "
-        f"chunks_per_s={rate:.1f} model={client.model}"
+    secs = round(time.time() - t0, 2)
+    rate = total["chunks_added"] / secs if secs else 0
+    out(f"index {idx.dir}: files={res['files']} chunks={res['chunks']} new={total['new']} changed={total['changed']} "
+        f"removed={total['removed']} embedded_chunks={total['chunks_added']} reused_chunks={total['chunks_reused']} "
+        f"seconds={secs} "
+        f"chunks_per_s={rate:.2f} model={client.model} backend={client.server_backend or 'unknown'}"
+        + (f" unsettled={res['unsettled']}" if res.get("unsettled") else "")
         + (f" stopped=1 remaining_files={res.get('remaining_files', 0)}" if stop.is_set() else ""))
 
 
