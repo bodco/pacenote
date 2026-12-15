@@ -1,0 +1,47 @@
+FIRE   old=[1, 1] new=[0, 0] | We'll add SSO by Friday.
+FIRE   old=[1, 1] new=[0, 0] | We'll have the API by Friday.
+FIRE   old=[1, 1] new=[0, 0] | We'll update the dashboard by Monday.
+FIRE   old=[1, 1] new=[0, 0] | We'll change the colors by Monday.
+FIRE   old=[1, 1] new=[0, 0] | We'll make it work by Friday.
+FIRE   old=[1, 1] new=[0, 0] | We'll set it up by Friday.
+FIRE   old=[1, 1] new=[0, 0] | We'll integrate Stripe next week.
+FIRE   old=[1, 1] new=[0, 0] | We'll send it to you by Friday.
+FIRE   old=[1, 1] new=[0, 0] | We'll get it to you by Friday.
+FIRE   old=[0, 0] new=[0, 0] | It will be live by Friday.
+FIRE   old=[0, 0] new=[0, 0] | The fix will be on staging by Friday.
+FIRE   old=[1, 1] new=[0, 0] | We'll add the export next week.
+FIRE   old=[1, 1] new=[0, 0] | We'll send you the new version by Friday.
+FIRE   old=[1, 1] new=[0, 0] | We'll create the reports by Friday.
+FIRE   old=[1, 1] new=[0, 0] | We'll connect it to your CRM by Monday.
+FIRE   old=[0, 0] new=[0, 0] | You will get it by Friday.
+FIRE   old=[1, 1] new=[0, 0] | We'll provide the API by Friday.
+FIRE   old=[1, 1] new=[0, 0] | We'll write the integration by Friday.
+FIRE   old=[1, 1] new=[1, 1] | We'll finish by Friday.
+FIRE   old=[1, 1] new=[1, 1] | We'll deliver on January 15.
+FIRE   old=[0, 0] new=[0, 0] | Додамо це до п'ятниці.
+FIRE   old=[0, 0] new=[0, 0] | Оновимо до понеділка.
+FIRE   old=[0, 0] new=[0, 0] | Підключимо до понеділка.
+FIRE   old=[0, 0] new=[0, 0] | Надішлемо вам версію до п'ятниці.
+FIRE   old=[1, 1] new=[0, 0] | We'll have the new screens by next week.
+FIRE   old=[1, 1] new=[0, 0] | We'll make the changes by Friday.
+FIRE   old=[1, 1] new=[1, 1] | We can do the migration by Friday.
+FIRE   old=[0, 0] new=[0, 0] | Yes, by Friday.
+FIRE   old=[1, 1] new=[1, 1] | Sure, Friday works for the delivery.
+FIRE   old=[1, 1] new=[1, 1] | We'll have everything ready by Friday.
+FIRE   old=[1, 1] new=[1, 1] | We'll prepare the build by Friday.
+FIRE   old=[1, 1] new=[1, 1] | We'll review it and then deliver by Friday.
+FIRE   old=[0, 0] new=[0, 0] | Let's say we deliver it next week.
+SILENT old=[1, 1] new=[0, 0] | We'll come back to you next week.
+SILENT old=[1, 1] new=[0, 0] | We'll confirm by Monday.
+SILENT old=[1, 1] new=[0, 0] | We'll review the fix on Thursday.
+SILENT old=[0, 0] new=[0, 0] | We'll check and get back to you by Friday.
+SILENT old=[0, 0] new=[0, 0] | I'll send you the release notes tomorrow.
+SILENT old=[0, 0] new=[0, 0] | We'll send the recap by Friday.
+SILENT old=[1, 1] new=[1, 1] | We'll fix the agenda and send it tomorrow.
+SILENT old=[1, 1] new=[0, 0] | We'll look into the release by Friday.
+SILENT old=[1, 1] new=[0, 0] | We'll prepare an estimate by Friday.
+SILENT old=[1, 1] new=[0, 0] | We'll start the estimate on Monday.
+SILENT old=[1, 1] new=[0, 0] | We'll finish the estimate by Friday.
+SILENT old=[1, 1] new=[0, 0] | We'll complete the review by Friday.
+SILENT old=[1, 1] new=[0, 0] | We'll deliver the proposal by Friday.
+SILENT old=[1, 1] new=[0, 0] | We'll get the feedback done by Friday.
