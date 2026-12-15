@@ -13,6 +13,7 @@ final class SeriesMemory {
         var title: String; var target: String; var audience: String; var callType: String; var language: String
         var context: String; var folders: [String]; var useProjectFolder: Bool; var hiringRole: String
         var tipModel: String; var publicCall: Bool; var savedAt: Date
+        var languageKept: Bool?     // PB-266: saved with the new language rules; older entries have none
     }
 
     private var map: [String: Entry] = [:]
@@ -37,7 +38,7 @@ final class SeriesMemory {
     func remember(_ m: StartCallModel) {
         let e = Entry(title: m.effectiveTitle, target: m.target, audience: m.audience, callType: m.callType, language: m.language,
                       context: m.context, folders: m.folders, useProjectFolder: m.useProjectFolder, hiringRole: m.hiringRole,
-                      tipModel: m.tipModel, publicCall: m.publicCall, savedAt: Date())
+                      tipModel: m.tipModel, publicCall: m.publicCall, savedAt: Date(), languageKept: true)
         for k in keys(for: m) { map[k] = e }
         // The calendar remembers its project too: a new meeting in the same calendar starts with it (2026-10-28).
         if let ck = m.calendarKey, !m.target.isEmpty { map["calendar:" + ck] = e }
@@ -99,7 +100,15 @@ extension StartCallModel {
         if !e.target.isEmpty, registry.projects.contains(where: { "project:" + $0.slug == e.target }) || registry.workspaces.contains(where: { "workspace:" + $0.name == e.target }) {
             target = e.target
         }
-        audience = e.audience; callType = e.callType; language = e.language; languageTouched = true
+        // PB-266: a language switch in the tips window after the series' last call started wins over its start language;
+        // an older entry's "en" of a project with an English client was the old default, not a pick
+        let r = rememberedLanguage
+        let base = CallLanguageDefaults.seriesLanguage(e.language, marked: e.languageKept ?? false,
+                                                       settings: AppConfigStore.shared.config.callLanguage,
+                                                       englishClient: project?.clientLanguage.lowercased().hasPrefix("english") ?? false)
+        audience = e.audience; callType = e.callType; languageTouched = true
+        language = CallLanguageDefaults.newer(base, setAt: e.savedAt, remembered: r?.value, rememberedAt: r?.at)
+        languageAt = e.savedAt
         context = e.context; folders = e.folders
         let candidateFolders = e.folders
         if !candidateFolders.isEmpty {
