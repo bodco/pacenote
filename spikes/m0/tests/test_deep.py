@@ -16,7 +16,7 @@ def setup(tmp_path, monkeypatch, out=None, rc=0, boom=None):
     cli.write_text("", encoding="utf-8")
     seen = {}
 
-    def run(args, cwd, env, capture_output, text, timeout):
+    def run(args, cwd, env, capture_output, text, timeout, encoding=None):
         seen.update(args=args, cwd=cwd, env=env, timeout=timeout)
         if boom:
             raise boom

@@ -131,6 +131,25 @@ def test_store_only_under_support_and_nothing_under_the_project(tmp_path, monkey
         S.Store.open(path=root / "x.sqlite", root=str(root))
 
 
+def test_the_cli_closes_every_store_it_opened(tmp_path, monkeypatch):
+    """W3: a command run in process leaves no database open (Windows cannot move or delete an open file)."""
+    root = tmp_path / "proj"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "a.md").write_text("# A\nAlpha line one is here.\n", encoding="utf-8")
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(tmp_path / "support"))
+    monkeypatch.setenv("LT_EVIDENCE", "1")
+    opened = []
+    real = S.Store.open.__func__
+    monkeypatch.setattr(S.Store, "open", classmethod(lambda cls, *a, **k: opened.append(real(cls, *a, **k)) or opened[-1]))
+    assert CLI.main(["ingest", "--project-uid", "np-2", "--root", str(root), "--no-embed", "--quiet-seconds", "0"]) == 0
+    assert opened
+    for st in opened:
+        with pytest.raises(sqlite3.ProgrammingError):
+            st.conn.execute("SELECT 1")
+    db = tmp_path / "support" / "evidence" / "np-2.sqlite"
+    db.rename(db.with_suffix(".moved"))                  # an open file could not be renamed on Windows
+
+
 def test_flag_from_config(tmp_path, monkeypatch):
     from livetips_m0 import evidence as EV
     monkeypatch.delenv("LT_EVIDENCE", raising=False)

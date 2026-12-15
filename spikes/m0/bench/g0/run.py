@@ -2390,14 +2390,21 @@ def path_forms(root: Path, rel: str, forms) -> Dict[str, tuple]:
 
 @contextlib.contextmanager
 def home_as(home: Optional[str]):
-    old = os.environ.get("HOME")
+    # W3: on Windows `~` resolves against USERPROFILE, not HOME
+    keys = ("HOME", "USERPROFILE") if os.name == "nt" else ("HOME",)
+    old = {k: os.environ.get(k) for k in keys}
     if home:
-        os.environ["HOME"] = home
+        for k in keys:
+            os.environ[k] = home
     try:
         yield
     finally:
-        if home and old is not None:
-            os.environ["HOME"] = old
+        if home:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
 
 EV_FILTER_NOTE = re.compile(r"Project memory: an item lost (\d+) line\(s\) to the client filter")

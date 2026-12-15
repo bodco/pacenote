@@ -566,7 +566,7 @@ def test_rv_ledger_x_rests_on_the_one_call_it_hides(bench, gp, prep):
     row = next(r for r in gp["revoke"] if r["id"] == "rv-ledger")
     assert row.get("hide_call") and not row.get("hide_source") and row.get("ledger") == "tombstone"
     root = prep["ctx"]["root"]
-    holders = sorted(str(p.relative_to(root)) for p in root.rglob("*.md")
+    holders = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.md")
                      if bench.has_phrase(p.read_text(encoding="utf-8", errors="replace"), row["x"]))
     assert holders == [row["hide_call"]], holders
 

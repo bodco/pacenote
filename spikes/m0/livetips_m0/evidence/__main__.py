@@ -80,7 +80,14 @@ def _store(a, create: bool = True, readonly: bool = False) -> S.Store:
     path = a.store or S.store_path(a.project_uid)
     if not create and not Path(path).exists():
         raise S.Refused("no store yet")
-    return S.Store.open(path=path, uid=a.project_uid or "", root=a.root or "", slug=a.slug or "", readonly=readonly)
+    st = S.Store.open(path=path, uid=a.project_uid or "", root=a.root or "", slug=a.slug or "", readonly=readonly)
+    _OPENED.append(st)
+    return st
+
+
+# W3: the stores a command opened, closed when it returns (an in-process caller, such as the G0 bench or a test, then
+# leaves no database file open: Windows cannot move or delete an open file)
+_OPENED: list = []
 
 
 def _scope(a, root: str):
@@ -668,11 +675,18 @@ def main(argv=None) -> int:
     if not enabled(a.config or None):
         print(json.dumps({"ok": False, "error": "evidence_store is off"}))
         return 2
+    mark = len(_OPENED)
     try:
         out = COMMANDS[a.cmd](a)
     except S.Refused as e:
         print(json.dumps({"ok": False, "error": str(e)}))
         return 2
+    finally:
+        while len(_OPENED) > mark:
+            try:
+                _OPENED.pop().close()
+            except Exception:  # noqa: BLE001  already closed by the command
+                pass
     print(json.dumps(out, ensure_ascii=False, default=str))
     return 0 if out.get("ok", True) else 1
 
