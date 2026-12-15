@@ -6,6 +6,31 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **Project search indexing keeps to its CPU budget and can use the Neural Engine or the GPU.** On Apple Silicon the meaning model (bge-m3) moves from the CPU to CoreML when its half precision copy `model_fp16.onnx` is in the model folder (Components does not install it yet) and gives the same vectors for short lines and chunk-sized texts alike, so existing indexes stay valid; while CoreML answers, the indexer (the model server and the pass together) sleeps after each batch to stay within 15% of one core (on the CPU model it keeps the earlier pacing, so indexing does not get slower); it writes `gentle: indexer cpu` to `logs/index.log` once a minute; a brief or a transcript still being written is indexed once it has settled for 2 minutes, not on every change (PB-273).
+- **The Dev build is now a separate app from Prod.** Dev gets its own bundle id, folders (`LiveTips-dev` in Application Support and, with a work folder, `<work folder>/Tools/LiveTips-dev`), Keychain items and update feed, and a small "Dev" label next to the mark on Home (Prod is unchanged, no label); on its first launch Dev copies, never moves, the settings of an old Volya install of the same Mac and says so once, and asks for one new sign-in (PB-278).
+- **A faster speech model is used only when it is as accurate.** The speech speed is now measured as a real-time factor on about 30 s of reference speech (again after an update that changes the models); above 0.6 (0.4 on battery) Automatic takes a quantized Large v3 Turbo only when its word error rate on our Ukrainian, English and mixed test calls is within 1 point, otherwise Large v3 Turbo stays and the transcript may lag a little (Small is a manual choice only). Settings > Components > Speech model says why. When more than 20 phrases wait, live translation pauses until the transcript catches up, and the usage log's call_ended gets the call's real-time factor and longest queue as buckets (PB-271).
+- **Matching by meaning does less work during a call and frees its memory sooner after it.** Call lines are embedded together every 6 seconds instead of one by one (a question of the other side goes at once), and not at all while the call has no fact or card to match (HELP NOW embeds the recent lines when pressed); the built-in meaning search model now quits within a minute after the call once nothing uses it, instead of after 10 minutes. The semantic summary line in the log gives the batches and the skipped lines (PB-272).
+- **Onboarding and the service windows laid out like the rest of the app (PB-9, layouts R6).** The onboarding steps
+  (permissions included), the sign-in window, the What's new window after an update, the Components window and the
+  What to install list now use the current layouts in every style, Light and Dark. Roadbook, Classic and
+  Broadsheet: a left-aligned head in the style's display face with the step or version as its meta line, flat blocks
+  under a rule instead of rounded grey cards, square framed fields with mono labels when signing in, the buttons on a
+  rule at the bottom, and an error that belongs to no field (an install that failed, no Python, a refused sign-in, the
+  server out of reach) on a tinted block with a bar in the danger colour. Volya: white cards, the rounded progress bar,
+  rounded fields, a Volya title and the states in What to install as chips with their word. Same steps, texts, checks, buttons
+  and window sizes; dialogs drawn by macOS are unchanged, and Settings > Components and Settings > Help > What's new
+  keep the Settings layout. The `d3-onb-*` and `d3-whatsnew` sheet pictures and the onboarding pictures of the app gate
+  change once. For the design pass and the screenshot QA before the release,
+  `LT_SHEETSHOTS_ONLY=pb9 LiveTips --render-sheet-shots <out>` draws these windows in all four styles, Light and Dark,
+  English and Ukrainian. A plain `--render-sheet-shots` run (the gate) also draws each of these 20 screens once,
+  rotated over the four styles, Light and Dark, English and Ukrainian, so the design pass has pictures after every
+  gate (new `pb9-*` shots, no baselines yet). On every onboarding step the primary button sits in the same footer
+  slot with the status line under it: on What to install, "Install selected" or "Continue without extras" moved there from the list, and an
+  install error, the loader or the missing-Python hint is a banner above the footer, so the button never moves. The
+  required parts heading gives the size and the usual minutes while a part is still to install (also after a failure,
+  before Retry) and says "Required · can't be removed" once all is installed. The permission rows, the folder's
+  "why" line and error, and Copy diagnostics next to Retry and in the Components window come along in the new layouts. In the sign-in window "Quit Pacenote" and the policy links move to their own rows when one row does not
+  fit (Ukrainian), instead of clipping. The shot pictures show a neutral example folder on the folder step. Tests:
+  `tools/tests/test_service_layouts_pb9.py`, CoreChecks `shotRotationPB9` and `serviceLayoutRulesPB9`.
 - **The recorder no longer crashes after a call ends.** It used to end with "mutex lock failed" in the log (and a macOS crash report) after the transcript was saved; it now flushes its output and exits without running the speech libraries' shutdown code. The transcript and the speaker names were and stay complete (PB-265).
 - **A webinar no longer stops by itself while it still plays.** The call now stops when the meeting ends only if the meeting app let go of the microphone and the system sound has also been quiet for 60 seconds (a webinar holds no microphone); otherwise app.log says "microphone released but system audio is playing, not stopping". The macOS speech service no longer counts as a meeting app (PB-269).
 - **The upcoming call page no longer freezes the app.** It reloaded the Meeting Sheet and redrew the whole page every 5 seconds (about 4 s busy out of every 4.5 s); now the sheet file is watched by its stamp, the page changes only when the sheet really changed, and then only the changed blocks are redrawn (PB-270).

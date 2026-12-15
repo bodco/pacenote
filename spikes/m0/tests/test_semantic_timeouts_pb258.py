@@ -80,7 +80,9 @@ class FakeCards:
 
 def run_call(T, tmp_path, client, n_lines):
     cards = FakeCards()
-    sl = T.SemanticLive({}, tmp_path / "call.txt", tmp_path / "tips.jsonl", FakeFacts(), cards, {}, client)
+    # PB-272: semantic_batch_s 0, so each line is its own batch (one request per line, as these cases were written)
+    sl = T.SemanticLive({"semantic_batch_s": 0}, tmp_path / "call.txt", tmp_path / "tips.jsonl", FakeFacts(), cards, {},
+                        client)
     sl.start()
     deadline = time.time() + 10
     while sl.state != "on" and time.time() < deadline:

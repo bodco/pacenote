@@ -1099,6 +1099,7 @@ def cmd_index(args):
             r = idx.update(rebuild=rebuild and not again, batch=int(g["batch"]), progress=progress, lock_wait=120,
                            timeout=120,
                            stop=stop, checkpoint_s=300, pause_s=float(g["pause_s"]),
+                           # PB-272: every 20 s, inside the 40 s a released server (a call just ended) waits
                            should_yield=S.load_yield(g, on_wait=S.keepalive(client.url, every_s=20)),
                            yield_sleep=float(g["check_s"]), settle_s=float(g["settle_s"]),
                            after_batch=budget.after_batch)

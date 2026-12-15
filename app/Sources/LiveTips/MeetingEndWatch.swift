@@ -192,7 +192,7 @@ final class MeetingEndWatch {
         var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return false }
         let path = String(cString: buf)
-        return path.contains("/Pacenote.app/") || path.contains("/LiveTips.app/") || path.contains("/Tools/LiveTips/")
+        return path.contains("/Pacenote.app/") || path.contains("/LiveTips.app/") || path.contains("/Tools/LiveTips/") || path.contains("/Tools/LiveTips-")
             || path.contains("/live-transcriber/")
     }
 }

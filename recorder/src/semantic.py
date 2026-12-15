@@ -500,6 +500,23 @@ class OllamaClient:
     def _builtin(self) -> bool:
         return self.url.rstrip("/").endswith(":%d" % BUILTIN_PORT)
 
+    # ---- PB-272: the built-in server's lifetime (never wakes a server that sleeps; Ollama: nothing is sent)
+    def release(self, after_s: float = 40.0) -> bool:
+        """The call ended: the built-in server may quit after `after_s` s without use. True when it took it."""
+        return self._life("/api/release?after=%g" % max(0.0, float(after_s)))
+
+    def hold(self) -> bool:
+        """A call uses the built-in server: its normal idle limit again (undoes a release of an earlier call)."""
+        return self._life("/api/hold")
+
+    def _life(self, path: str) -> bool:
+        if not self._builtin():
+            return False
+        try:
+            return bool(self._req_once(path, None, 1.0).get("ok"))
+        except SemanticError:
+            return False
+
     @staticmethod
     def _model_missing(e: SemanticError) -> bool:
         b = (e.body or str(e)).lower()

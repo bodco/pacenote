@@ -14,7 +14,9 @@ setting:
   text_uk: "Лише назви подій і числа, ніколи слова дзвінка. Лишається на цьому Mac, доки ви самі не вирішите надіслати."
 events:
   call_started: [type, sales, has_brief]
-  call_ended: [minutes]
+  # PB-271: asr_rtf = how fast this Mac transcribed the call (0-0.4, 0.4-0.6, 0.6-1, 1+: seconds of decoding per second
+  # of speech), queue_peak = the longest queue of waiting segments (0, 1, 2-5, 6-20, 21-100, 100+). Buckets only.
+  call_ended: [minutes, asr_rtf, queue_peak]
   call_resumed: [n]               # PB-130: an ended call continued
   prepare_run: [type, source, seconds]
   prepare_again: []
