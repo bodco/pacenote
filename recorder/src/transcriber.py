@@ -597,6 +597,29 @@ def log(msg: str) -> None:
         pass
 
 
+def exit_process(rc, _exit=os._exit, join_s: float = 5.0) -> None:
+    """PB-265: leave without the interpreter shutdown. sys.exit() runs the C++ static destructors of sherpa-onnx,
+    onnxruntime and mlx while daemon threads may still be inside that native code, and the process died with libc++abi
+    'mutex lock failed: Invalid argument' after `done:`. Every file of the call is closed by now (the transcript, the
+    tail record, the log opens and closes per line); this waits for non-daemon threads, flushes logging and stdio, then
+    os._exit with the same RC sys.exit would give."""
+    end = time.monotonic() + join_s
+    for t in threading.enumerate():
+        if t is not threading.main_thread() and not t.daemon:
+            t.join(timeout=max(0.0, end - time.monotonic()))
+    if "logging" in sys.modules:
+        try:
+            sys.modules["logging"].shutdown()
+        except Exception:  # noqa: BLE001
+            pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.flush()
+        except Exception:  # noqa: BLE001
+            pass
+    _exit(0 if rc is None or rc is False else rc if isinstance(rc, int) and not isinstance(rc, bool) else 1)
+
+
 def launch_prompter(title: str, tips: Path, inbox: Path) -> None:
     """Open the tips window. Closes a window left from a previous call first. Never fatal."""
     exe = ROOT / "bin" / "prompter"
@@ -7156,5 +7179,10 @@ def main() -> int:
     return 0
 
 
+def cli() -> None:
+    """The entry point. A sys.exit("...") or an uncaught error inside main() still exits the usual way (message, RC 1)."""
+    exit_process(main())
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    cli()
