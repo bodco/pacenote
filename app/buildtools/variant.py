@@ -72,6 +72,17 @@ def validate(v, vid):
     keys = v.get("entitlementKeys")
     need(isinstance(keys, dict) and keys and all(isinstance(a, str) and isinstance(b, str) and a and b for a, b in keys.items()),
          "entitlementKeys needs at least one kid and key")
+    # PB-278: the small label on Home ("Dev"); empty for Prod. One short line, no control characters.
+    badge = v.get("badge", "")
+    need(isinstance(badge, str) and len(badge) <= 12 and badge == badge.strip() and badge.isprintable(),
+         "badge must be a short single-line string (up to 12 characters) or empty")
+    # PB-278: the bundle id of the old app whose settings a first launch of this variant may copy (the Dev line takes
+    # over from the old Volya install that shared Prod's bundle id). Optional; never this variant's own id.
+    if "carryFrom" in v:
+        cf = v["carryFrom"]
+        need(isinstance(cf, dict) and set(cf) == {"bundleID"}
+             and re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", str(cf.get("bundleID", ""))) and cf["bundleID"] != v["bundleID"],
+             "carryFrom must be a bundleID (reverse-DNS) other than this variant's own")
     shared = v.get("shared")
     need(isinstance(shared, list) and set(shared) <= SHAREABLE, f"shared may list only {sorted(SHAREABLE)}")
 
@@ -135,7 +146,12 @@ def identity_names(path, text):
 
 
 def leaks(vid, text, base=DIR, path=""):
-    out = sorted(f"{k} {val}" for k, val in foreign(vid, base) if _pattern(k, val).search(text))
+    # PB-278: the one place a variant may name another variant's bundle id is its own carryFromBundleID plist entry
+    # (the carry-over source); the same id anywhere else, CFBundleIdentifier included, is still a leak.
+    carry = load(vid, base).get("carryFrom", {}).get("bundleID")
+    if carry:
+        text = text.replace(f"<key>carryFromBundleID</key><string>{escape(carry)}</string>", "")
+    out =sorted(f"{k} {val}" for k, val in foreign(vid, base) if _pattern(k, val).search(text))
     bad = foreign_names(vid, base)
     return out + sorted(f"name {n}" for n in identity_names(path, text) if n.strip() in bad)
 
@@ -147,10 +163,15 @@ def folder(bundle_id):
 
 
 def validate_all(base=DIR):
-    """Every file loads; variants with their own bundle id never share an Application Support folder."""
+    """Every file loads; variants with their own bundle id never share an Application Support folder, and two variants
+    share a bundle id only when one of them lists it in shared (PB-278: Prod and Dev have separate ids)."""
     seen = {}
+    owners = {}
     for vid in ids(base):
         v = load(vid, base)
+        first = owners.setdefault(v["bundleID"], vid)
+        if first != vid and "bundleID" not in v["shared"] and "bundleID" not in load(first, base)["shared"]:
+            raise VariantError(f"{vid}: same bundle id {v['bundleID']} as {first}, and it is not listed in shared")
         f = folder(v["bundleID"])
         if f in seen and load(seen[f], base)["bundleID"] != v["bundleID"]:
             raise VariantError(f"{vid}: bundle id {v['bundleID']} lands in {seen[f]}'s folder {f}")
@@ -171,6 +192,10 @@ def plist(vid, base=DIR):
     rows = [f"<key>id</key><string>{escape(vid)}</string>"]
     rows += [f"<key>{k}</key><string>{escape(v['urls'][k])}</string>" for k in URL_FIELDS if k != "appcast"]
     keys = "".join(f"<key>{escape(a)}</key><string>{escape(b)}</string>" for a, b in sorted(v["entitlementKeys"].items()))
+    if v.get("badge"):          # PB-278: absent for Prod, so its Info.plist stays byte for byte as before
+        rows.append(f"<key>badge</key><string>{escape(v['badge'])}</string>")
+    if v.get("carryFrom"):
+        rows.append(f"<key>carryFromBundleID</key><string>{escape(v['carryFrom']['bundleID'])}</string>")
     rows.append(f"<key>support</key><string>{escape(v.get('support', ''))}</string>")   # PB-178: not a URL, not an identity token
     rows.append(f"<key>entitlementKeys</key><dict>{keys}</dict>")
     return "<key>PNVariant</key><dict>" + "".join(rows) + "</dict>\n"

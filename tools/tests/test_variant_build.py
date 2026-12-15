@@ -40,7 +40,9 @@ def test_volya_defaults_to_the_volya_style_and_its_own_server():
 
 
 def test_no_pacenote_value_in_the_volya_config():
-    text = (ROOT / "app/variants/volya.json").read_text()
+    cfg0 = json.loads((ROOT / "app/variants/volya.json").read_text())
+    cfg0.pop("carryFrom")    # PB-278: the one field that names Prod's bundle id on purpose (tested in test_variant_prod_dev.py)
+    text = json.dumps(cfg0, indent=1)
     assert v.leaks("volya", text) == []
     # and the guard does see one when it is there
     assert "host pacenote-api.bodco.pm" in v.leaks("volya", text.replace("pacenote-volya-api", "pacenote-api"))
@@ -58,12 +60,14 @@ def test_hosts_match_whole():
 def test_shared_fields_are_allowed_and_nothing_else(tmp_path):
     for vid in ("pacenote", "volya"):
         (tmp_path / f"{vid}.json").write_text((ROOT / f"app/variants/{vid}.json").read_text())
-    # Volya shares the name and bundle id on purpose: a Volya Info.plist with them is clean
-    assert v.leaks("volya", "<string>Pacenote</string><string>io.github.example.livetips</string>", tmp_path) == []
+    # PB-278: Dev shares the name on purpose, no longer the bundle id: Prod's id in a Dev Info.plist is a leak
+    assert "bundleID" not in v.load("volya")["shared"]
+    assert v.leaks("volya", "<string>Pacenote</string>", tmp_path, path="x.txt") == []
+    assert v.leaks("volya", "<string>io.github.example.livetips</string>", tmp_path) == ["bundleID io.github.example.livetips"]
     cfg = json.loads((tmp_path / "volya.json").read_text())
     cfg["shared"] = ["name"]
     (tmp_path / "volya.json").write_text(json.dumps(cfg))
-    assert v.leaks("volya", "io.github.example.livetips", tmp_path) == []   # its own value too
+    assert v.leaks("volya", "io.github.bodco.pacenote.dev", tmp_path) == []   # its own value too
     assert v.leaks("volya", '"CFBundleName" = "Pacenote";', tmp_path, path="InfoPlist.strings") == []   # shared name
     cfg["bundleID"] = "io.github.example.volya"
     (tmp_path / "volya.json").write_text(json.dumps(cfg))
@@ -85,6 +89,7 @@ def own_identity(tmp_path):
         (tmp_path / f"{vid}.json").write_text((ROOT / f"app/variants/{vid}.json").read_text())
     cfg = json.loads((tmp_path / "volya.json").read_text())
     cfg.update(name="Volya", bundleID="io.github.example.volya", shared=[])
+    cfg.pop("carryFrom", None)
     (tmp_path / "volya.json").write_text(json.dumps(cfg))
     return tmp_path
 
@@ -182,7 +187,7 @@ def test_env_is_shell_safe_and_complete():
     out = run("env", "volya")
     assert out.returncode == 0
     vals = dict(shlex.split(line)[0].split("=", 1) for line in out.stdout.splitlines())
-    assert vals == {"VARIANT_ID": "volya", "VARIANT_NAME": "Pacenote", "VARIANT_BUNDLE_ID": "io.github.example.livetips",
+    assert vals == {"VARIANT_ID": "volya", "VARIANT_NAME": "Pacenote", "VARIANT_BUNDLE_ID": "io.github.bodco.pacenote.dev",
                     "VARIANT_STYLE": "volya",
                     "VARIANT_APPCAST": "https://pacenote-volya-api.bodco.pm/updates/appcast.xml",
                     "VARIANT_MARK": "route-p #1C1D21 #0A6CFF #FFFFFF #E6E8ED"}

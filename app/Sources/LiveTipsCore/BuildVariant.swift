@@ -18,6 +18,11 @@ public struct BuildVariant: Equatable {
     public var bundleID: String = ""  // the source tree file's bundle id (unbundled runs); a bundle has Bundle.main's
     public var support: String = ""   // PB-178: the support mail address (Help > Ask about Pacenote > Write to support); empty: no button
 
+    /// PB-278: the small label next to the mark on Home ("Dev"); empty (Prod) shows nothing. From the variant file.
+    public var badge: String = ""
+    /// PB-278: the bundle id of the old app whose settings a first launch may copy (CarryOver); empty: none.
+    public var carryFromBundleID: String = ""
+
     public static let infoKey = "PNVariant"
     public static let urlFields = ["api", "console", "site", "website", "privacy", "terms", "telemetry", "source"]
     public static let empty = BuildVariant(id: "", api: "", console: "", site: "", website: "", privacy: "", terms: "",
@@ -29,7 +34,8 @@ public struct BuildVariant: Equatable {
         func s(_ k: String) -> String { ((d[k] as? String) ?? "").trimmingCharacters(in: .whitespaces) }
         return BuildVariant(id: id, api: s("api"), console: s("console"), site: s("site"), website: s("website"),
                             privacy: s("privacy"), terms: s("terms"), telemetry: s("telemetry"), source: s("source"),
-                            entitlementKeys: (d["entitlementKeys"] as? [String: String]) ?? [:], bundleID: s("bundleID"), support: s("support"))
+                            entitlementKeys: (d["entitlementKeys"] as? [String: String]) ?? [:], bundleID: s("bundleID"), support: s("support"),
+                            badge: s("badge"), carryFromBundleID: s("carryFromBundleID"))
     }
 
     /// An app/variants/<id>.json file (the URL fields sit under "urls").
@@ -37,6 +43,7 @@ public struct BuildVariant: Equatable {
         guard let o = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else { return nil }
         var flat: [String: Any] = (o["urls"] as? [String: Any]) ?? [:]
         flat["id"] = o["id"]; flat["entitlementKeys"] = o["entitlementKeys"]; flat["bundleID"] = o["bundleID"]; flat["support"] = o["support"]
+        flat["badge"] = o["badge"]; flat["carryFromBundleID"] = (o["carryFrom"] as? [String: Any])?["bundleID"]
         return from(plist: flat)
     }
 

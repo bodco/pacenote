@@ -150,6 +150,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if env["LT_SHOTS_ONLY"] == "st" { if lang == "en" || theme == "light" { st(theme, uk: lang == "uk") }; continue }   // 0.25 (R4): Statistics by the board ST
             if env["LT_SHOTS_ONLY"] == "r4" { if lang == "en" { r4(theme) }; continue }   // 0.25 (R4): Tracker and All past calls by the boards TR, TX, PC
             if env["LT_SHOTS_ONLY"] == "r2" { if lang == "en" || (env["LT_R2_UK"] == "1" && theme == "light") { r2(theme, uk: lang == "uk") }; continue }   // 0.25 (R2): the call pages by the boards CP, CT, UP, UT, SL
+            if env["LT_SHOTS_ONLY"] == "pb278" { if lang == "en" { pb278(theme) }; continue }   // PB-278: Home of Prod (no label) and Dev (label), both in one run
             if env["LT_SHOTS_ONLY"] == "pb163" { pb163(theme, uk: lang == "uk"); continue }   // PB-163: Missed calls and the prep failure reason
             if env["LT_SHOTS_ONLY"] == "redesign" { if lang == "en" || theme == "light" { redesignShots(theme, uk: lang == "uk") }; continue }   // redesign 0.23.0: every style   // 0.10.0: co-driver cards for the site
             if !tipsOnly {
@@ -874,6 +875,27 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     /// (All past calls with the Missed section head), pb163-menubar-short/long-<style>-<tt> (the menu bar panel: Up next
     /// with the prep failure reason, short and at the cap), for the default style, Broadsheet (its own hero line) and Volya (narrow at its 680 pt minimum).
     /// The next call has a title no demo record has, so no demo preparation is attached to it.
+    /// PB-278: Home with no label (Prod) and with the variant file's "Dev" label, wide and at the Volya style's minimum
+    /// 680 pt, for design review. Files: pb278-home-<prod|dev>-<theme>.png and pb278-home-dev-680-<theme>.png.
+    func pb278(_ theme: String) {
+        _ = PNFonts.once
+        let devText = "Dev"
+        // Prod opens in the default style (Broadsheet); Dev opens in Volya (variants/volya.json defaultStyle), so each is drawn in its own
+        for (name, text, width, style) in [("prod", "", CGFloat(1280), PNStyle.buildDefault), ("dev", devText, 1280, PNStyle.volya),
+                                           ("dev-680", devText, 680, PNStyle.volya), ("dev-broadsheet", devText, 1280, PNStyle.buildDefault)] {
+            steps.append { [unowned self] in
+                PNThemeModel.shared.style = style; VariantBadgeText.shotOverride = text
+                self.next(after: 0.6)
+            }
+            steps.append { [unowned self] in self.pb163Home("pb278-home-\(name)-\(theme)", width: width) }
+        }
+        steps.append { [unowned self] in
+            VariantBadgeText.shotOverride = nil; PNThemeModel.shared.style = PNStyle.buildDefault
+            HomeWindow.window?.close(); HomeWindow.window = nil; HomeNav.shared.path = []
+            self.next()
+        }
+    }
+
     func pb163(_ theme: String, uk: Bool) {
         _ = PNFonts.once
         let tt = theme + (uk ? "-uk" : "")

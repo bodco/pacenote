@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The Dev build is now a separate app from Prod.** Dev gets its own bundle id, folder (`LiveTips-dev`), Keychain items and update feed, and a small "Dev" label next to the mark on Home (Prod is unchanged, no label); on its first launch Dev copies, never moves, the settings of an old Volya install of the same Mac and says so once, and asks for one new sign-in (PB-278).
 - **The recorder no longer crashes after a call ends.** It used to end with "mutex lock failed" in the log (and a macOS crash report) after the transcript was saved; it now flushes its output and exits without running the speech libraries' shutdown code. The transcript and the speaker names were and stay complete (PB-265).
 - **A webinar no longer stops by itself while it still plays.** The call now stops when the meeting ends only if the meeting app let go of the microphone and the system sound has also been quiet for 60 seconds (a webinar holds no microphone); otherwise app.log says "microphone released but system audio is playing, not stopping". The macOS speech service no longer counts as a meeting app (PB-269).
 - **The upcoming call page no longer freezes the app.** It reloaded the Meeting Sheet and redrew the whole page every 5 seconds (about 4 s busy out of every 4.5 s); now the sheet file is watched by its stamp, the page changes only when the sheet really changed, and then only the changed blocks are redrawn (PB-270).
