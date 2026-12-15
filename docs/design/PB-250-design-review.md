@@ -20,8 +20,8 @@ against the owner UI rules. A missing screenshot is not a blocker.
 3. Long text / narrow window: rows like "Дзвінок з клієнтом · лише коли питають вас" are about 40 characters in a
    `min-width:240px` menu with `justify-content:space-between` and an empty `<kbd>`. The menu grows to the widest row
    (position fixed, right 10px), so in a narrow window it may exceed the window or wrap. Not blocking, check at release.
-4. Nit: `.sep-label` uses `var(--secondary-label,inherit)`, a token that does not exist in tips.css. It falls back to
-   `inherit` with `opacity:.8`, so it renders, but it is not a design-system token. Follow-up: use the existing muted text token.
+4. Resolved: `.sep-label` now uses the existing `var(--text-3)` muted token (as `.status` and `.timer.paused` do), so the
+   header row follows the theme.
 5. Nit: the tick is a text glyph in front of the label, so ticked and unticked rows do not align. Acceptable; a
    fixed-width tick column would be cleaner.
 6. UX risk (non-blocking): in listener and quiet modes the window shows fewer or no tips, and only the menu says why.
@@ -38,6 +38,6 @@ against the owner UI rules. A missing screenshot is not a blocker.
 - Keyboard: Tab and arrows reach the type rows, Enter picks, the menu closes after a pick.
 
 ## Verdict
-No blocking findings. Items 3-6 are follow-ups or release-pass checks. No reference screenshot change to approve.
+No blocking findings. Fix round 2 (recorder cards held in listener and quiet modes, HELP NOW and the presentation handoff kept) draws no new UI. Items 3, 5, 6 are follow-ups or release-pass checks. No reference screenshot change to approve.
 
 Verdict: PASS
