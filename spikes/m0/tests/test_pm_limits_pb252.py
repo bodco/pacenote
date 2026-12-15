@@ -444,3 +444,115 @@ def test_a_price_or_a_date_said_without_we_will(T):
     assert T.pm_rule_hit("money", "It will cost 5k dollars.")
     assert T.pm_rule_hit("date", "We should be able to deliver by the 15th.")
     assert not T.pm_rule_hit("money", "The last project cost 5k dollars.")
+
+
+# ---------------------------------------------------------------- review r3
+
+def _dates_sheet():
+    """A Sheet whose only red line is about dates: its date point is the first kind and carries the topic words."""
+    sheet = _english_sheet()
+    for b in sheet["blocks"]:
+        if b["type"] == "red_lines":
+            for f in b["facts"]:
+                if f["id"] == "f-red-numbers":
+                    f.update(label="No dates", text="No dates before the estimate", keywords=["dates", "timeline"])
+    return sheet
+
+
+def test_plain_numbers_never_spend_the_dates_point(T, tmp_path):
+    """Review r3 blocker 1: "24/7", "version 2.5", "50/50" took the once-a-call dates point, so the real promise later
+    was silent. A number with a dot or a slash is a date only after a time preposition and when it can be a day and a
+    month ("by 11.12", "до 11.12")."""
+    for name, sheet in (("fixture", _case()["sheet"]), ("dates", _dates_sheet())):
+        sl, c, tips = _wire(T, tmp_path, sheet)
+        for i, text in enumerate(("We will give you 24/7 support.", "We'll ship version 2.5 with the fixes.",
+                                  "We can do a 50/50 split of the work.", "Sure, we'll cut the load by 2.5x.",
+                                  "Sure, we can stretch it by 1.5 days.")):
+            c.check(T.Line(channel="me", t=1.0 + i, lang="en", text=text))
+        assert not [r for r in _cards(tips) if r["card"].endswith(".date")], (name, [r["card"] for r in _cards(tips)])
+        c.check(T.Line(channel="me", t=9.0, lang="en", text="Sure, we'll deliver it by Friday."))
+        assert len([r for r in _cards(tips) if r["card"].endswith(".date")]) == 1, name
+        tips.write_text("")
+    for text in ("Sure, we'll deliver it by 11.12.", "Звісно, зробимо до 11.12.", "We can ship it on 12/25.",
+                 "Sure, we'll deliver by 15.01.2027.", "We can ship it by 12/25/2026."):
+        assert T.pm_rule_hit("date", text), text
+    for text in ("We'll give you 24/7 support.", "We'll ship version 2.5.", "We can do it 50/50.",
+                 "Sure, we'll cut it by 2.5 hours.", "We can do it by 40/60.", "We can cut the load by 2.5 times.",
+                 "Sure, we can stretch it by 1.5 days.", "We'll do it on 1/2 of the scope.",
+                 "Зробимо, це на 1.5 рази швидше.", "Можемо підняти до 2.5 тисяч.", "Зробимо на 2.5 відсотка."):
+        assert not T.pm_rule_hit("date", text), text
+
+
+def test_a_value_said_without_we_will_fires_through_the_card(T, tmp_path):
+    """Review r3 blocker 2: the first kind of a red line carries the topic and so "promise", and sheet_ok asked for a
+    PROMISE_CUE even when the rule matched by "it will cost" or "should be able to"."""
+    sl, c, tips = _wire(T, tmp_path, _dates_sheet())
+    c.check(T.Line(channel="me", t=1.0, lang="en", text="We should be able to deliver by the 15th."))
+    assert len(_by_card(tips).get("ms-red-f-red-numbers.date", [])) == 1
+    sl, c, tips = _wire(T, tmp_path, _dates_sheet())
+    c.check(T.Line(channel="me", t=1.0, lang="en", text="It should be ready by Friday."))
+    assert len(_by_card(tips).get("ms-red-f-red-numbers.date", [])) == 1
+    sl, c, tips = _wire(T, tmp_path, _case()["sheet"])
+    c.check(T.Line(channel="me", t=1.0, lang="en", text="It will cost 5k dollars."))
+    c.check(T.Line(channel="me", t=2.0, lang="en", text="We should be able to deliver by the 15th."))
+    got = _by_card(tips)
+    assert len(got.get("ms-red-f-red-numbers.money", [])) == 1 and len(got.get("ms-red-f-red-numbers.date", [])) == 1
+    # by meaning the rule still decides: a refusal or a deferral never spends the point
+    sl, c, tips = _wire(T, tmp_path, _dates_sheet())
+    c._load()
+    for text in ("I can't promise a date yet.", "I will come back with a date."):
+        line = T.Line(channel="me", t=3.0, lang="en", text=text)
+        assert c.fire_semantic("ms-red-f-red-numbers.date", line, 0.9) == "sheet", text
+    # near misses of the value cue never fire
+    for text in ("We should have the estimate first.", "It would take a while.", "That will cost us some time."):
+        c.check(T.Line(channel="me", t=4.0, lang="en", text=text))
+    assert _cards(tips) == [], [r["card"] for r in _cards(tips)]
+
+
+def test_checking_with_the_team_and_promising_a_date(T, tmp_path):
+    """Review r3 (3): "I'll check with the team and we'll deliver it by Friday" promises Friday; the ready phrases that
+    put the date off stay silent."""
+    assert T.pm_rule_hit("date", "I'll check with the team and we'll deliver it by Friday.")
+    assert T.pm_rule_hit("date", "Let me check with the team and we will have it ready by Friday.")
+    assert T.pm_rule_hit("date", "I'll check with the team and then we'll deliver it by Friday.")
+    assert T.pm_rule_hit("date", "Звірю з командою і зробимо до п'ятниці.")
+    assert not T.pm_rule_hit("date", "Дозвольте звірити з командою, і я повернуся з датою.")
+    assert not T.pm_rule_hit("date", "Let me check with the team, and I will come back with a date.")
+    assert not T.pm_rule_hit("date", "I'll check with the team and get back to you by Friday.")
+    assert not T.pm_rule_hit("date", "I will come back with a date by Friday.")
+    sl, c, tips = _wire(T, tmp_path, _dates_sheet())
+    c.check(T.Line(channel="me", t=1.0, lang="en", text="I'll check with the team and we'll deliver it by Friday."))
+    assert len(_by_card(tips).get("ms-red-f-red-numbers.date", [])) == 1
+
+
+def test_ukrainian_month_words_are_real_months(T):
+    """Review r3 (60): the month stems caught "червона" and "жовтий"."""
+    for text in ("Звісно, зробимо червону кнопку.", "Можемо зробити жовтий банер.", "Зробимо, як у травичці."):
+        assert not T.pm_rule_hit("date", text), text
+    for text in ("Звісно, здамо до 15 червня.", "Можемо почати в листопаді.", "Зробимо до кінця травня."):
+        assert T.pm_rule_hit("date", text), text
+
+
+def test_the_review_r2_probe_table_through_the_card(T, tmp_path):
+    """The reviewer's r2 probes, each on a fresh fixture Sheet, through Cards.check (the date, money and limit points)."""
+    want = {"We'll ship version 2.5 with the fixes.": set(),
+            "We will give you 24/7 support.": set(),
+            "We can do a 50/50 split of the work.": set(),
+            "It will cost 5k dollars.": {"ms-red-f-red-numbers.money"},
+            "I'll check with the team and we'll deliver it by Friday.": {"ms-red-f-red-numbers.date"},
+            "We can talk about the price later, it will be around 5,000 dollars.": {"ms-red-f-red-numbers.money"},
+            "Ми зробимо це за 5000 гривень.": {"ms-red-f-red-numbers.money"},
+            "Можемо здати до п'ятниці.": {"ms-red-f-red-numbers.date"},
+            "We'll run the migration on your production tonight.": {"ms-red-f-red-numbers.date", "pm-prod"},
+            "That's our fault, we broke it.": {"pm-blame"}}
+    for ph in T.LIMIT_PHRASES.values():
+        want[ph["en"]] = set()
+    for text, cards in want.items():
+        sl, c, tips = _wire(T, tmp_path, _case()["sheet"])
+        lang = "uk" if any("Ѐ" <= ch <= "ӿ" for ch in text) else "en"
+        c.check(T.Line(channel="me", t=1.0, lang=lang, text=text))
+        got = {r["card"] for r in _cards(tips)}
+        assert got == cards, (text, got)
+    sl, c, tips = _wire(T, tmp_path, _dates_sheet())
+    c.check(T.Line(channel="me", t=1.0, lang="en", text="We should be able to deliver by the 15th."))
+    assert {r["card"] for r in _cards(tips)} == {"ms-red-f-red-numbers.date"}

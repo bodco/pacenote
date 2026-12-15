@@ -1326,7 +1326,7 @@ What it does:
   `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
   are kept as is; nothing is moved or deleted on disk.
 - **Prod and Dev are two separate apps (PB-278).** The Dev build (the owner's and a few testers') has its own bundle id
-  `io.github.bodco.pacenote.dev`, its own folder `LiveTips-dev`, its own Keychain items and its own update feed, and Home
+  (from its variant file), its own folder `LiveTips-dev`, its own Keychain items and its own update feed, and Home
   shows a small **Dev** label next to the Pacenote mark; Prod (bundle id unchanged) shows no label. First install of Dev:
   one manual install of the Dev disk image (drag it to Applications), then give the microphone and screen recording
   permissions again (macOS keeps them per app), and sign in once; API keys and other passwords are kept per app, so enter them
@@ -3574,7 +3574,7 @@ switched AI.
 when their topic comes up (never one you already asked; a preset without an Agenda block shows them as the agenda strip
 too, once); Red lines warn only when you sound like promising something
 on the list, once per point: a red line about prices, hours or dates warns when you name an amount, hours or a date as
-a promise (never when you refuse one, ask about it or put the answer off, such as "I will come back with a date"), in whatever language the call is, and on a client call (sales intro, upsell, repeat call, client sync) your
+a promise (never when you refuse one, ask about it or put the answer off, such as "I will come back with a date"; a plain number such as "24/7" or "version 2.5" is no date, "by 11.12" is), in whatever language the call is, and on a client call (sales intro, upsell, repeat call, client sync) your
 own words are also checked against four general limits (new scope without "we will estimate it" or "separately", more
 than about 2 hours of work with no price, CR or estimate, changing or running something on the client's production
 outside the agreed plan, taking the blame before an RCA; "no charge" or "without a CR" does not count as a price or a CR), and a date you promise warns once when the sheet has no date

@@ -2156,8 +2156,9 @@ class Cards:
         """0.10.0 (Meeting Sheet, phase 7): a red line warns only when the PM's line sounds like a promise (PB-252: in a
         clause that is not negated and not a question, also for a card found by meaning); an "ask now" never shows for
         a question already asked, and never two within ASK_GAP_S (one at a time, not all at once)."""
-        if c.get("promise") and not any(PROMISE_CUE.search(cl) for cl in pm_clauses(line.text)):
-            return False
+        if c.get("promise") and not any(PROMISE_CUE.search(cl) for cl in pm_clauses(line.text)) \
+                and not (c.get("pm_rule") and pm_rule_hit(c["pm_rule"], line.text)):
+            return False               # review r3: the rule's own cue counts too ("It will cost 5k dollars")
         if c.get("ask"):
             if self.sheet is not None and cid in self.sheet.asked:
                 return False
@@ -3030,7 +3031,6 @@ BEST_HOLD_S = 600.0               # the best outcome card is not spent in the fi
 PM_NEG = re.compile(r"\b\w+n['’]t\b|\b(?:cannot|can not|will not|do not|not|never|no way|unable)\b|"
                     r"(?<!\w)(?:не|ніколи|жодн\w*)(?!\w)", re.I | re.U)
 PM_ASKED = re.compile(r"\?\s*$")
-# a negation that refuses nothing ("Don't worry, we'll have it by Friday")
 # a negation that refuses nothing ("Don't worry, we'll have it by Friday"), or that bounds a promise ("no later than")
 PM_NEG_IDIOM = re.compile(r"\b(?:don['’]?t|do not) worry\b|\bno worries\b|\bnot a problem\b|\bnot only\b|\bwhy not\b|"
                           r"\bif not\b|\b\w+n['’]t take (?:more|longer) than\b|\b(?:no|not) (?:more|later|longer) than\b|"
@@ -3074,6 +3074,10 @@ def pm_defers(text: str) -> bool:
     return bool(PM_DEFER.search(text or "") or PM_DEFER_SOFT.search(text or ""))
 
 
+_PM_AND_SUBJ = re.compile(r"\s+(?:and|і|й|та)\s+(?:then\s+|тоді\s+|потім\s+)?(?=(?:we|i|ми|я)(?:['’]ll|['’]d)?(?!\w)|"
+                          r"(?:зробимо|зроблю|здамо|здам|доставимо|передамо|запустимо)(?!\w))", re.I | re.U)
+
+
 def _pm_put_off(cl: str) -> bool:
     if PM_MONEY.search(cl) or PM_HOURS.search(cl):
         return False                           # "I'll come back with an estimate of 5,000 dollars" names the price
@@ -3100,10 +3104,11 @@ def pm_clauses(text: str) -> list[str]:
             if neg and not PROMISE_CUE.search(cl):
                 continue
             neg = False
-            if _pm_put_off(cl):
-                continue                       # "I will come back with a date"
-            if cl.strip():
-                out.append(cl)
+            # review r3: "I'll check with the team and we'll deliver it by Friday" promises Friday; a hard deferral
+            # drops only its own part, up to an "and" with a new subject
+            for sub in (_PM_AND_SUBJ.split(cl) if PM_DEFER.search(cl) else [cl]):
+                if sub.strip() and not _pm_put_off(sub):     # "I will come back with a date"
+                    out.append(sub)
     return out
 
 
@@ -3111,6 +3116,7 @@ def pm_refuses(text: str) -> bool:
     """Any negated clause in the line: a card found by meaning cannot tell which clause it matched, so a red line by
     meaning never fires on a line that refuses something ("Of course, we won't add anything new in Phase 2")."""
     return any(_pm_negated(cl) for s in _pm_sentences(text) for cl in _PM_CLAUSE.split(s)[::2])
+_CUR = r"(?:usd|dollars?|bucks|euros?|eur|pounds?|грн|гривень|гривні|гривня|долар\w*|євро)"
 _NUMW = r"(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|a couple of|a few|" \
         r"один|одна|дві|два|три|чотири|п['’ʼ]?ять|десять|кілька|пару)"
 PM_DATE = re.compile(
@@ -3120,10 +3126,17 @@ PM_DATE = re.compile(
     r"(?:within|in) " + _NUMW + r" (?:days?|weeks?|months?)|by the \d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th) of|"
     r"понеділ\w*|вівтор\w*|серед[ауиі]|четвер\w*|п['’ʼ]?ятниц\w*|субот\w*|неділ\w*|завтра|"
     r"наступного (?:тижня|місяця)|цього (?:тижня|місяця)|до кінця (?:дня|тижня|місяця|року|спринту)|"
-    r"(?:за|через) " + _NUMW + r" (?:дн\w*|тиж\w*|місяц\w*)|(?:січ|берез|квіт|трав|черв|лип|серп|верес|жовт|груд)\w*|лют\w*|листопад\w*)\b|"
-    r"(?<![\d.])\d{1,2}[./]\d{1,2}(?![\d./])", re.I | re.U)
+    r"(?:за|через) " + _NUMW + r" (?:дн\w*|тиж\w*|місяц\w*)|"
+    # review r3: real month forms only ("червона", "жовтий" are colours)
+    r"(?:січ|берез|квіт|трав|черв|лип|серп|верес|жовт|груд)(?:ень|ня|ні|нем)|лют(?:ий|ого|ому|им)|листопад(?:а|і|ом)?)\b|"
+    # review r3: a number with a dot or a slash is a date only after a time word and when it can be a day and a month
+    # ("by 11.12", "до 11.12", "on 12/25"); "24/7 support", "version 2.5", "50/50", "by 2.5x" are no dates
+    r"(?<!\w)(?:by|on|until|till|before|due|до|на|по)\s+(?:the\s+)?(?!24/7)"
+    r"(?:(?:0?[1-9]|[12]\d|3[01])[./](?:0?[1-9]|1[0-2])|(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01]))"
+    r"(?:[./](?:\d{4}|\d{2})(?!\d))?"          # "by 15.01.2027", "by 12/25/2026"
+    r"(?![\d/]|\.\d|\w|\s*(?:%|hours?|hrs?|times|days?|weeks?|months?|percent|points?|k|thousand|million|of|"
+    + _CUR + r"|годин\w*|раз\w*|дн\w*|тиж\w*|місяц\w*|відсотк\w*|тисяч\w*|млн|мільйон\w*)(?!\w))", re.I | re.U)
 # an amount needs its currency ("ten thousand users" is no price)
-_CUR = r"(?:usd|dollars?|bucks|euros?|eur|pounds?|грн|гривень|гривні|гривня|долар\w*|євро)"
 PM_MONEY = re.compile(r"[$€£]\s?\d|\b\d[\d,.]*\s?(?:k\s+)?" + _CUR + r"(?!\w)|\b(?:" + _NUMW + r"|\d+)\s+(?:thousand|hundred|"
                       r"тисяч\w*|сот\w*)\s+" + _CUR + r"(?!\w)", re.I | re.U)
 # a date of our own follow-up or of the next meeting is no delivery date ("I'll send the recap tomorrow")
