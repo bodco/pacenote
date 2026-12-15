@@ -477,3 +477,27 @@ items:
     title_uk: "Питайте про Pacenote будь-якою мовою"
     body_en: "Help > Ask about Pacenote answers in the language you wrote in: steps for a task, options for a choice, likely causes for a problem. If the guide covers only part, it says what is missing."
     body_uk: "Довідка > Запитати про Pacenote відповідає мовою, якою ви написали: кроками для задачі, варіантами для вибору, ймовірними причинами для проблеми. Якщо посібник покриває лише частину, відповідь каже, чого бракує."
+  - id: dev_build_separate
+    version: 0.33.0
+    title_en: "Dev is its own app"
+    title_uk: "Dev тепер окремий застосунок"
+    body_en: "The Dev build has its own name, settings folder, passwords in Keychain and updates, and Home shows a small Dev label. Install it once from its disk image; your settings are copied over on the first start."
+    body_uk: "Збірка Dev має власну назву, папку налаштувань, паролі у Зв'язці ключів і оновлення, а Home показує маленьку позначку Dev. Встановіть її один раз з образу диска; налаштування скопіюються під час першого запуску."
+  - id: speech_model_by_speed
+    version: 0.33.0
+    title_en: "A faster speech model only when it is as accurate"
+    title_uk: "Швидша модель мовлення лише тоді, коли вона така ж точна"
+    body_en: "On the first start Pacenote measures how fast this Mac transcribes and suggests a faster model in Settings > Components only when it keeps the accuracy. When transcription falls behind, side work waits."
+    body_uk: "Під час першого запуску Pacenote вимірює, як швидко цей Мак транскрибує, і пропонує швидшу модель у Налаштування > Компоненти лише тоді, коли точність не падає. Коли транскрипція відстає, другорядна робота чекає."
+  - id: lighter_meaning_match
+    version: 0.33.0
+    title_en: "Lighter on the Mac during a call"
+    title_uk: "Менше навантаження на Мак під час дзвінка"
+    body_en: "Matching by meaning runs only when there is something to compare, in batches, and frees its memory a minute after the call."
+    body_uk: "Пошук за змістом працює лише тоді, коли є з чим порівнювати, пачками, і звільняє пам'ять за хвилину після дзвінка."
+  - id: onboarding_layouts
+    version: 0.33.0
+    title_en: "Setup windows in the app's own style"
+    title_uk: "Вікна налаштування у стилі застосунку"
+    body_en: "Onboarding, sign-in, What's new and Components now look like the rest of Pacenote in every style, Light and Dark. The main button always stays in the same place."
+    body_uk: "Налаштування, вхід, «Що нового» і «Компоненти» тепер виглядають як решта Pacenote у кожному стилі, світлому й темному. Головна кнопка завжди на тому самому місці."
