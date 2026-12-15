@@ -140,9 +140,13 @@ enum MainThreadIOBaseline {
     /// are memory reads now (`mainServesCache`). maxRoots went from 265 to 279 for the same reason (click and launch
     /// roots that reach these through a property). `FileStamp.probe` is used only by the config and projects load and
     /// save (2026-12-02 grep); on the main thread it is reached only through a save after a click.
+    /// PB-264 took `LocalLLM.appPath`, `.install`, `.onDisk` and `.sizeOnDisk` off this list, but they were not moved off
+    /// the main thread: they are still behind the Components Install click. The graph stopped reaching them because
+    /// `UpdateService.callIsLive` became a memory read, so `UpdateService.install` no longer touches a file, and a call
+    /// `x.install(` on an unknown receiver counts only when every `install` does.
     static let foundRound10: Set<String> = [
         "AppLog.runtimeExtra", "CallEngine.baseMissing", "EvidenceService.callActiveNow", "FileStamp.probe",
-        "LocalAIService.modelInstalled", "LocalLLM.appPath", "LocalLLM.install", "LocalLLM.onDisk", "LocalLLM.sizeOnDisk",
+        "LocalAIService.modelInstalled",
         "Queue.batches", "WhatsNewStore.items",
     ]
 
