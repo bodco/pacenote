@@ -394,6 +394,16 @@ struct CalendarsPane: View {
             } header: { Text(L("teamcal.section")) } footer: {
                 Text(L("teamcal.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
+            // PB-29 (P1, owner 15.12): the person's own upcoming events for the phone web app; off until turned on
+            let phoneShare = teamShareRev >= 0 && PhoneCalendarSync.enabled
+            Section {
+                Toggle(L("phonecal.share"), isOn: Binding(get: { phoneShare },
+                                                          set: { PhoneCalendarSync.enabled = $0; teamShareRev += 1 }))
+                    .disabled(signedOut)
+                PhoneCalendarList().disabled(!phoneShare || signedOut)
+            } header: { Text(L("phonecal.section")) } footer: {
+                Text(L("phonecal.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            }
             if cal.access == .granted {
                 Section {
                     if cal.calendars.isEmpty {

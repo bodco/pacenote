@@ -225,6 +225,7 @@ These are small, but slice 1 hits the first three.
 | H15 | Screenshot and shot modes, CoreChecks | `LiveTips/ShotMode.swift`, `SheetShots*.swift`, `ShotDemoState.swift`, `app/Sources/CoreChecks/` | dev tools (Swift) | `-` for the Swift ones; Windows gets its own checks (core tests, `win/` build) | - |
 | H16 | Move to Applications from a disk image, Downloads or a translocated path; Screen Recording "Quit & Reopen" safety net | `LiveTipsCore/AppLocation.swift`, `LiveTips/MoveToApplications.swift`, `ScreenGrantFlow.swift` | macOS (App Translocation, TCC restart) | Windows has neither translocation nor a permission restart; the installer puts the app in place | 6 |
 | H17 | Disk image install window (app left, Applications right, arrow background, `.DS_Store` written by `tools/make_dmg.py`; `tools/check_dmg.py`) | `tools/make_dmg.py`, `tools/check_dmg.py`, `tools/dmg/` | macOS (DMG, Finder) | Windows ships an installer, not a disk image; nothing to port | - |
+| H18 | Phone calendar upload (PB-29 P1): the person's ticked calendars' upcoming events and the prepared sheet of an upcoming call, to the server, owner only | `LiveTipsCore/PhoneCalendar.swift`, `LiveTips/PhoneCalendarSync.swift` | macOS (EventKit calendars, Swift UI) | Windows has no calendar source in the shell yet; the same upload rules and fixtures move to the core when it does | - |
 
 ## Not clear from code alone (to confirm before the slice that needs it)
 

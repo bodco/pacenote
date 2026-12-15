@@ -5478,5 +5478,10 @@
  "storage.toServerFromCopy.m": "Pacenote removes the copy of this project from this Mac. A file that was changed outside Pacenote is saved aside first. The server keeps everything. Your own files are not touched.",
  "storage.orgNoLocal.ask": "The time to decide has passed. Choose where {project} is kept to prepare for its calls: on the Pacenote server, or on the server with a copy on this Mac.",
  "storage.firstRun.suggested": "Suggested for you",
- "storage.fromServerSuffix": " (from server)"
+ "storage.fromServerSuffix": " (from server)",
+ "phonecal.section": "Phone",
+ "phonecal.share": "Show my calls on the phone",
+ "phonecal.show": "Show on my phone",
+ "phonecal.showOne": "Show {calendar} on my phone",
+ "phonecal.footer": "Ticked calendars send each event's title, time, number of other people, call link and project to your Pacenote account, for your phone only. When a call you prepared is coming up, its Meeting Sheet goes too (never the Verbatim text, researched pages or the brief), only for a project that syncs to the server. Nothing is sent for an unticked calendar. Off until you turn it on; turning it off or unticking removes your events from the server. Send to the server only what you and your organization may store there."
 }

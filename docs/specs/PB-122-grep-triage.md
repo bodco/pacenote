@@ -188,6 +188,7 @@ Mac". No text says or implies a DPA (breakdown 2.7, answer 7).
 | `sync.private.off` | stays true | the M1 sync path (a private call off in the organization) |
 | `sync.page.waiting` | stays true | a true status of the upload |
 | `sync.page.failed` | stays true | same |
+| `phonecal.footer` | stays true | PB-29 P1: says what the phone upload sends and that an unticked calendar sends nothing (the sheet goes only for a project that syncs and is not private by default; `PhoneCalendar.sheetBody` and `projectGoes` pin it) |
 | `sync.page.skipped` | stays true | same (M1) |
 | `sync.line.waiting` | stays true | same |
 | `sync.line.failed` | stays true | same |
