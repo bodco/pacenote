@@ -119,8 +119,9 @@ def rss_bytes() -> int:
 class Activity:
     """When the server was last used (an embedding request or a keepalive).
 
-    PB-272: after a call the recorder releases the server (GET /api/release?after=40): from then on `after` seconds
-    without use are enough to quit, so it does not hold ~730 MB for the full idle limit. Use after the release (the
+    PB-272: after a call the recorder releases the server (GET /api/release?after=40): it quits once `after` seconds
+    pass from the release (or from its last use after it) without use, so it does not hold ~730 MB for the full idle
+    limit, and the call's quality check that starts up to 30 s later still finds it. Use after the release (the
     call's quality check, project memory) keeps it up while it works, with the short limit; a call's hold
     (GET /api/hold) brings the normal limit back. A request still running never lets it quit."""
 
@@ -149,6 +150,7 @@ class Activity:
         if self.idle_exit_s <= 0:
             return False
         self.released_s = max(0.0, min(float(after_s), self.idle_exit_s))
+        self.touch()                    # fix r1: the short limit counts from the release, never from older use
         return True
 
     def hold(self) -> None:
@@ -232,7 +234,7 @@ def make_handler(engine, activity: "Activity | None" = None, priority: "Priority
             if self.path == "/api/version":
                 return self._send(200, {"version": VERSION, "pid": os.getpid(), "idle_exit_s": act.idle_exit_s,
                                         "priority": prio.mode, "released_s": act.released_s})
-            if self.path.startswith("/api/release"):         # PB-272: not use, so it does not restart the idle clock
+            if self.path.startswith("/api/release"):         # PB-272: the short limit counts from now
                 try:
                     after = float((parse_qs(urlparse(self.path).query).get("after") or ["40"])[0])
                 except ValueError:

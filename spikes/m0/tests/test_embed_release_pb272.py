@@ -49,7 +49,9 @@ def test_release_shortens_the_idle_limit():
     assert not a.expired()
     assert a.release(40) is True
     assert a.limit() == 40
-    assert a.expired()                              # 100 s idle > 40 s
+    assert not a.expired()                          # fix r1: the 40 s start at the release
+    a.last -= 41
+    assert a.expired()
 
 
 def test_use_after_the_release_keeps_the_short_limit():
@@ -104,13 +106,17 @@ def test_http_release_hold_and_version():
         srv.shutdown()
 
 
-def test_release_itself_is_not_use():
+def test_the_server_lives_the_release_time_even_when_it_was_idle():
+    # fix r1: a call with no fact and no card used it last 20-30 s before the end; the quality check comes up to
+    # 30 s after it. The 40 s count from the release, so the check still finds the server (45 s worst case).
     act = E.Activity(600)
     srv, get, _ = _serve(act)
     try:
         act.last -= 50
         get("/api/release?after=40")
-        assert act.idle_for() >= 50 and act.expired()
+        assert act.idle_for() < 5 and not act.expired()
+        act.last -= 41
+        assert act.expired()
     finally:
         srv.shutdown()
 

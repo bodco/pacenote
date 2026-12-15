@@ -832,7 +832,7 @@ admin history take?" finds the fact "Admin audit logs: 16 h".
   reason and the recorder retries every 30 s.
 - **16 GB Mac.** `bge-m3` takes about 1.2 GB next to Whisper (about 1.6 GB). Since PB-272 the call's lines are
   embedded together in one request every 6 seconds (`semantic_batch_s`; a question of the other side goes at once),
-  and not at all while the call has no fact and no card to match (HELP NOW embeds the recent lines when you press it);
+  and not at all while the call has no fact and no card to match (HELP NOW embeds the recent lines when you press it, within the same 2 seconds it waited before);
   the semantic summary line in the log gives the batches and the skipped lines. The built-in engine uses 2 processor threads and
   indexing runs at background priority (`defaults write io.github.example.livetips embedThreads -int 4`
   gives the engine more threads). Since 0.26.3 the built-in engine is not kept running: it starts when a call, the

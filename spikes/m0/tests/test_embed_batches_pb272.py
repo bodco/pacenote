@@ -38,7 +38,9 @@ class CountingClient:
 
     def __init__(self):
         self.requests: list = []
+        self.timeouts: list = []
         self.calls = 0
+        self.delay = None                         # fix r1: texts -> seconds a request takes
 
     def health(self, force=False):
         return True, "ok"
@@ -57,7 +59,10 @@ class CountingClient:
 
     def embed(self, texts, timeout=None, use_cache=True):
         self.requests.append(list(texts))
+        self.timeouts.append(timeout)
         self.calls += 1
+        if self.delay is not None:
+            time.sleep(self.delay(texts))
         return np.stack([vec(0) if "phase" in t.lower() else vec(1) for t in texts])
 
     def line_requests(self):
@@ -160,6 +165,38 @@ def test_help_now_still_answers_when_the_recent_lines_time_out(T, tmp_path):
     sl.stop()
     sl.join(5)
     assert sem is not None
+
+
+def test_help_now_waits_no_longer_than_before_on_a_slow_server(T, tmp_path):
+    # fix r1: today HELP NOW makes one request with semantic_timeout_s; the waiting lines get only what is left of it
+    client = CountingClient()
+    sl = live(T, tmp_path, client, NoCards(), semantic_batch_s=0.05, semantic_timeout_s=1.0)
+    for i in range(20):
+        sl.submit(line(T, i, f"LINE {i} we talk about the budget for next quarter"), False)
+    client.delay = lambda texts: 0.4 if len(texts) == 1 else 0.0
+    t0 = time.monotonic()
+    sem = sl.sos_context(["LINE 0 we talk about the budget"])
+    took = time.monotonic() - t0
+    sl.stop()
+    sl.join(5)
+    assert sem is not None
+    assert len(client.requests) == 2
+    assert client.timeouts[0] == pytest.approx(1.0)
+    assert client.timeouts[1] <= 1.0 - 0.4 + 0.05     # was batch_timeout(20) = 10 s
+    assert 0.4 + client.timeouts[1] <= 1.0 + 0.05 and took < 1.5     # the window's time + the lines' cap = 1 s
+    assert len(client.requests[1]) <= int(T.DEFAULTS["semantic_batch_max"])   # one request, the latest lines
+
+
+def test_help_now_skips_the_recent_lines_when_the_budget_is_spent(T, tmp_path):
+    client = CountingClient()
+    sl = live(T, tmp_path, client, NoCards(), semantic_batch_s=0.05, semantic_timeout_s=0.5)
+    for i in range(3):
+        sl.submit(line(T, i, f"LINE {i} we talk about the budget for next quarter"), False)
+    client.delay = lambda texts: 0.45 if len(texts) == 1 else 0.0
+    sem = sl.sos_context(["LINE 0 we talk about the budget"])
+    sl.stop()
+    sl.join(5)
+    assert sem is not None and len(client.requests) == 1
 
 
 # -- AC2: with something to match, lines go in batches ---------------------------------------------------------------
@@ -275,3 +312,62 @@ def test_the_release_runs_after_the_semantic_summary():
     i = src.index("sem_live.summary(out, tips_file)")
     j = src.index("release_embed_server(cfg)", i)
     assert i < j
+
+
+# -- fix r1: a failed window request keeps the batch; lines left at the end are counted ----------------------------
+
+class OneFact:
+    last: dict = {}
+
+    def __init__(self):
+        self.facts = [{"id": "f1", "title": "Travel budget", "text": "the travel budget", "keywords": []}]
+
+
+def test_a_failed_window_request_still_matches_the_lines(T, tmp_path):
+    client = CountingClient()
+    cards = PhaseCards()
+    real = client.embed
+
+    def no_windows(texts, timeout=None, use_cache=True):
+        if any(t.count("LINE") > 1 for t in texts):       # a joined window of 2+ lines
+            client.requests.append(list(texts))
+            raise SEM.SemanticError("Ollama timeout after 2 s (/api/embed)", timeout=True)
+        return real(texts, timeout, use_cache)
+    client.embed = no_windows
+    sl = T.SemanticLive({"semantic_batch_s": 0.8}, tmp_path / "call.txt", tmp_path / "tips.jsonl", OneFact(), cards,
+                        {}, client)
+    sl.start()
+    assert wait(lambda: sl.state == "on")
+    for i in range(3):
+        sl.submit(line(T, i), False)
+    assert wait(lambda: sl.n_lines == 3)
+    sl.stop()
+    sl.join(5)
+    assert cards.fired == ["phase2"] * 3                 # before the fix: the whole batch was lost
+    windows = [r for r in client.requests if any(t.count("LINE") > 1 for t in r)]
+    assert len(windows) == 1                             # no window retried one by one on a slow server
+
+
+def test_lines_still_waiting_at_the_end_are_counted(T, tmp_path):
+    sl = T.SemanticLive({"semantic_batch_s": 60}, tmp_path / "call.txt", tmp_path / "tips.jsonl", NoFacts(),
+                        PhaseCards(), {}, CountingClient())
+    sl._sync()
+    sl.state = "on"
+    for i in range(2):
+        sl.submit(line(T, i), False)
+    res = sl.summary(tmp_path / "call.txt", tmp_path / "tips.jsonl")
+    assert res["totals"]["lines_not_embedded_at_end"] == 2
+
+
+def test_latency_stays_per_line_and_the_batch_has_its_own(T, tmp_path):
+    client = CountingClient()
+    client.delay = lambda texts: 0.2
+    sl = live(T, tmp_path, client, PhaseCards(), semantic_batch_s=0.3)
+    for i in range(4):
+        sl.submit(line(T, i), False)
+    assert wait(lambda: sl.n_lines == 4)
+    sl.stop()
+    sl.join(5)
+    res = sl.summary(tmp_path / "call.txt", tmp_path / "tips.jsonl")
+    assert res["batch_latency_ms"]["n"] == 1 and res["batch_latency_ms"]["median"] >= 200
+    assert res["latency_ms"]["n"] == 4 and res["latency_ms"]["median"] < 150   # 200 ms over 4 lines

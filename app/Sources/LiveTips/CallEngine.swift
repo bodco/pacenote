@@ -1675,6 +1675,11 @@ final class CallEngine {
             var waited = 0
             while engine?.isRunning == true, waited < 60 { Thread.sleep(forTimeInterval: 0.5); waited += 1 }
             guard FileManager.default.fileExists(atPath: file) else { return }
+            // PB-272 (fix r1): the engine quits about 40 s after the call now; --said never wakes it (it reports the
+            // check as unavailable), so start it here if it is gone, as the project memory pass does (no-op when Local
+            // AI does not use the built-in engine; this queue is not startQueue, so the sync wait cannot deadlock)
+            LocalAIService.startQueue.sync { LocalAIService.shared.ensure() }
+            if LocalAIService.shared.embedded, LocalAIService.shared.modelInstalled { _ = LocalAIService.shared.waitReady(timeout: 8) }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: python)
             p.arguments = args
