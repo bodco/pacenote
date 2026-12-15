@@ -59,8 +59,8 @@ def run_normal_start(T, tmp_path: Path, monkeypatch, ui_lang: str) -> dict:
     out = Path(statuses[0]["file"])
     work = out.parent / ".work"
     statuses[0]["started_at"] = statuses[0]["started_at"][:19]     # the UTC offset is the machine's time zone
-    return {"file": str(out.relative_to(proj)), "text": out.read_text(encoding="utf-8"),
-            "status": {k: (str(Path(v).relative_to(proj)) if k in ("file", "tips_file", "inbox_file") else v)
+    return {"file": out.relative_to(proj).as_posix(), "text": out.read_text(encoding="utf-8"),
+            "status": {k: (Path(v).relative_to(proj).as_posix() if k in ("file", "tips_file", "inbox_file") else v)
                        for k, v in statuses[0].items() if k not in VOLATILE},
             "sidecars": sorted(p.name for p in work.iterdir()) if work.is_dir() else []}
 

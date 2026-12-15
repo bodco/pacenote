@@ -88,6 +88,11 @@ def nfc(s: str) -> str:
     return unicodedata.normalize("NFC", s or "")
 
 
+def posix(p: str) -> str:
+    """W3: a file path with forward slashes, the form of the store's root-relative uris (a no-op on macOS)."""
+    return p.replace(os.sep, "/") if os.sep != "/" else p
+
+
 def is_ev_row(s: dict) -> bool:
     sid = str(s.get("id") or "")
     return sid == PARENT_ID or sid.startswith(CHILD_PREFIX) or s.get("type") in ("evidence", "evidence_item")
@@ -115,7 +120,7 @@ def _under_root(s: dict) -> bool:
     name with a colon in it stays a file (the kind decides, the scheme list only guards links)."""
     uri = s["uri"] or ""
     return s["kind"] in IG.FILE_KINDS + ("register",) and bool(uri) and not uri.startswith(
-        ("/", "~", "http://", "https://", "notion:", "crm:", "google:"))
+        ("/", "~", "http://", "https://", "notion:", "crm:", "google:")) and not os.path.isabs(uri)   # W3: a drive path too
 
 
 def source_ids(store: IF.EvidenceStore, paths: Iterable[str], *, root: str = "", stems: Iterable[str] = (),
@@ -124,8 +129,8 @@ def source_ids(store: IF.EvidenceStore, paths: Iterable[str], *, root: str = "",
     Google or Notion URL (by ext_id), "tracker" (the register files and the store's Tracker), and the call's stems.
     Returns (ids, unmatched paths, root_moved 0 or 1)."""
     smap = smap if smap is not None else source_map(store)
-    rp_root = nfc(os.path.realpath(os.path.expanduser(root))) if root else ""
-    hint = nfc(store.meta("root_hint") or "")
+    rp_root = posix(nfc(os.path.realpath(os.path.expanduser(root)))) if root else ""
+    hint = posix(nfc(store.meta("root_hint") or ""))
     moved = int(bool(rp_root and hint and rp_root != hint))
     ids, unmatched = set(), 0
     for raw in paths or ():
@@ -140,8 +145,8 @@ def source_ids(store: IF.EvidenceStore, paths: Iterable[str], *, root: str = "",
             got = {s["id"] for s in smap if ext and s["ext_id"] == ext} if ext else \
                 {s["id"] for s in smap if s["kind"] == "web_page"}         # strict: an unticked page with no ext_id
         else:
-            p = nfc(os.path.realpath(os.path.expanduser(raw if os.path.isabs(os.path.expanduser(raw)) or not root
-                                                        else os.path.join(root, raw))))
+            p = posix(nfc(os.path.realpath(os.path.expanduser(raw if os.path.isabs(os.path.expanduser(raw)) or not root
+                                                              else os.path.join(root, raw)))))
             if rp_root and (p == rp_root or rp_root.startswith(p.rstrip("/") + "/")):
                 # the project root (or a folder above it) is a folder too (5.1 step 4): every file source under it,
                 # the ones the store keeps by a root-relative path, plus an absolute uri under the path given; never a
@@ -149,7 +154,7 @@ def source_ids(store: IF.EvidenceStore, paths: Iterable[str], *, root: str = "",
                 got = {s["id"] for s in smap if _under_root(s)}
             k = p[len(rp_root) + 1:] if rp_root and p.startswith(rp_root + "/") else p
             if k != rp_root:
-                got |= {s["id"] for s in smap if k and (s["uri"] == k or s["uri"].startswith(k.rstrip("/") + "/"))}
+                got |= {s["id"] for s in smap if k and (posix(s["uri"]) == k or posix(s["uri"]).startswith(k.rstrip("/") + "/"))}
         if got:
             ids |= got
         else:
@@ -1002,7 +1007,8 @@ def _write_private(path: Path, obj) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix="." + path.name + ".", suffix=".part")
     try:
-        os.fchmod(fd, 0o600)
+        if hasattr(os, "fchmod"):          # Windows has none; mkstemp makes the file private there too
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n")
         os.replace(tmp, path)

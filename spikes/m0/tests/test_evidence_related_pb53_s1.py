@@ -260,7 +260,7 @@ def _abs_forms(root, rel):
 def test_paths_in_every_form_hide_a_fact_stated_only_there(env, monkeypatch):
     monkeypatch.setenv("HOME", str(env))
     root, path = world(env)
-    assert any(f.startswith("~/") for f in _abs_forms(root, CONTRACT))
+    assert any(f.startswith("~" + os.sep) for f in _abs_forms(root, CONTRACT))
     st = S.Store.open(path=path, readonly=True)
     want = st.one("SELECT id FROM source WHERE uri=?", (CONTRACT,))[0]
     for form in _abs_forms(root, CONTRACT):
@@ -1114,7 +1114,7 @@ def _root_file(root, path):
 def _root_forms(root):
     home = str(Path.home())
     tilde = str(root).replace(home, "~", 1)
-    assert tilde.startswith("~/")
+    assert tilde.startswith("~" + os.sep)
     return [ROOT_FILE, str(root / ROOT_FILE), str(root), str(root) + "/", tilde, tilde + "/", ".",
             str(root.parent), str(root.parent) + "/"]
 

@@ -723,7 +723,7 @@ def iter_files(roots: list[tuple[Path, str]], exclude: set[str] | None = None):
                 if st.st_size > MAX_BYTES or st.st_size == 0:
                     continue
                 seen.add(ap)
-                yield ap, (prefix + "/" if prefix else "") + str(rel), st
+                yield ap, (prefix + "/" if prefix else "") + rel.as_posix(), st
     for ap, rel, st in answer_card_files(roots):      # 0.8.7 (H5): even when its folder is skipped or excluded
         if ap not in seen:
             seen.add(ap)
@@ -997,7 +997,9 @@ class ProjectIndex:
             if gen == self.gen_loaded and d == self.loaded_from and not force:
                 return True
             try:
-                vecs = np.load(d / f"vectors-{gen}.npy", mmap_mode="r") if m.get("chunks") else \
+                # Windows: read into memory, not mapped. A mapped file cannot be deleted or replaced there, so the
+                # old-generation cleanup and moving or removing the index folder would fail while a reader is open.
+                vecs = np.load(d / f"vectors-{gen}.npy", mmap_mode=None if os.name == "nt" else "r") if m.get("chunks") else \
                     np.zeros((0, int(m.get("dim") or 0)), dtype=np.float16)
                 meta = []
                 if m.get("chunks"):

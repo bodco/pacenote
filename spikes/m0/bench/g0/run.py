@@ -135,10 +135,12 @@ def load_gold(path: Path = GOLD) -> dict:
 def tree_sha(*roots: Path, skip=()) -> str:
     h = hashlib.sha256()
     for root in roots:
-        files = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file()
-                                                     and p.relative_to(root).parts[0] not in skip)
+        # the POSIX order and names on every platform (Windows sorts paths without case and writes backslashes)
+        files = [root] if root.is_file() else sorted((p for p in root.rglob("*") if p.is_file()
+                                                      and p.relative_to(root).parts[0] not in skip),
+                                                     key=lambda p: p.relative_to(root).parts)
         for p in files:
-            h.update(str(p.relative_to(root.parent)).encode("utf-8"))
+            h.update(p.relative_to(root.parent).as_posix().encode("utf-8"))
             h.update(p.read_bytes())
     return h.hexdigest()[:16]
 
