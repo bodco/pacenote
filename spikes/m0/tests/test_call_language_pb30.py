@@ -170,7 +170,8 @@ def test_stop_phrase_on_near_silence_is_dropped_but_not_in_a_normal_voice(T):
     cfg = {"silence_max_s": 2.5, "silence_rms": 0.0035}
     assert T.silence_stop("Дякую за перегляд!", 1.2, 0.002, cfg)
     assert T.silence_stop("Thank you for watching.", 0.9, 0.001, cfg)
-    assert not T.silence_stop("Дякую за перегляд!", 1.2, 0.05, cfg)         # normal voice
+    assert T.silence_stop("Дякую за перегляд!", 1.2, 0.05, cfg)             # PB-275: a short credit, any loudness
+    assert not T.silence_stop("Дякую за увагу!", 1.2, 0.05, cfg)            # normal voice
     assert not T.silence_stop("Дякую за перегляд!", 6.0, 0.002, cfg)        # long: not a hallucination of this kind
     assert not T.silence_stop("Дякую за вашу відповідь", 1.2, 0.002, cfg)   # not a stop-phrase
     for reply in ("Так.", "Okay", "Добре", "Yes, sure", "Дякую, до зустрічі"):   # ordinary replies are never stop-phrases
@@ -198,7 +199,7 @@ def test_quiet_short_reply_inside_a_padded_segment_survives(T):
 def test_hallucinated_stop_phrase_on_near_silence_is_dropped_by_the_wiring_helper(T):
     cfg = dict(T.DEFAULTS)
     assert T.drop_silence_stop(padded(T, 0.002), "Дякую за перегляд!", cfg)
-    assert not T.drop_silence_stop(padded(T, 0.05), "Дякую за перегляд!", cfg)
+    assert not T.drop_silence_stop(padded(T, 0.05), "Дякую за увагу!", cfg)   # PB-275: a short credit goes at any loudness
     unknown = T.Segment("them", 1.0, 2.0, np.full(T.SR, 0.002, dtype=np.float32))   # no voiced_rms: whole audio
     assert T.drop_silence_stop(unknown, "Thank you for watching", cfg)
 
@@ -277,7 +278,7 @@ def run(T, w, seg, langs=("uk", "en"), last="uk", dominant=None, me_langs=()):
 
 
 def test_voiced_short_replies_survive_the_whole_cleanup_and_near_silent_ones_do_not(T):
-    for reply in ("Дякую.", "Bye.", "Thank you for watching.", "Thank you."):
+    for reply in ("Дякую.", "Bye.", "Thanks.", "Thank you."):   # PB-275: "Thank you for watching." is a credit now
         w = make(T, ["uk"], says={"uk": reply})
         res, _ = run(T, w, seg_of(T, 0.05), langs=["uk"])           # a normal voice: kept
         assert res is not None and res[0] == reply
@@ -363,10 +364,12 @@ def test_unclear_short_segment_still_keeps_the_previous_language_when_it_differs
     assert res[1] == "uk"                                           # unclear: the previous language, as before
 
 
-def test_listed_subtitle_stop_phrases_survive_a_normal_voice_and_die_on_near_silence(T):
+def test_listed_subtitle_credits_die_at_any_loudness(T):
+    # PB-275 (was: survive a normal voice): a subtitle credit is no longer a stop-phrase judged by loudness, so the
+    # hallucination patterns remove it whatever the volume
     for phrase in ("Субтитри зроблені спільнотою", "Subtitles by"):
         res, _ = run(T, make(T, ["uk"], says={"uk": phrase}), seg_of(T, 0.05, 1.0), langs=["uk"])
-        assert res is not None and res[0] == phrase                 # said at a normal volume: a real line
+        assert res is None
         res, _ = run(T, make(T, ["uk"], says={"uk": phrase}), seg_of(T, 0.002, 1.0), langs=["uk"])
         assert res is None                                          # near-silence: the Whisper credit line
     res, _ = run(T, make(T, ["uk"], says={"uk": "Субтитри зроблені спільнотою Amara.org"}), seg_of(T, 0.05), langs=["uk"])

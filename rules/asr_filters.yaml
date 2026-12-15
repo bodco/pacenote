@@ -29,15 +29,22 @@ silence_stop_families:
   - '(?:всім |всем |to everyone )?(?:дякую|дякуємо|спасибо|благодарю|thank you|thanks|danke|vielen dank|gracias|muchas gracias|grazie|molte grazie|merci)(?: \w+){0,2} (?:за|for|fürs|für|por|per|pour)(?: \w+){0,3} (?:увагу|уважність|перегляд\w*|слухання|просмотр\w*|внимание|watching|listening|attention|viewing|zuschauen|zuhören|aufmerksamkeit|atención|atencion|ver|visione|ascolto|l?attenzione|guardare|ascoltare)(?: \w+){0,3}'
   - '(?:до зустрічі|до побачення|до наступного (?:разу|відео)|до скорої зустрічі|до нових зустрічей|всього найкращого|усього найкращого|всього доброго|усього доброго|гарного дня|на все добре|бувайте|до свидания|до встречи|до скорой встречи|всего доброго|всего хорошего|всего наилучшего|see you(?: (?:next time|soon|later|in the next (?:video|one)))?|goodbye|bye bye|have a (?:nice|good|great) day|all the best|auf wiedersehen|bis (?:bald|später|zum nächsten mal)|tschüss|alles gute|hasta (?:luego|pronto|la próxima)|adiós|adios|nos vemos(?: pronto)?|a la próxima|arrivederci|a presto|alla prossima|ciao a tutti|buona giornata)(?: a todos| allen| a tutti| всім| всем)?'
   - '(?:на цьому все|це все(?: на сьогодні)?|на этом вс[её]|это вс[её](?: на сегодня)?|thats all(?: for today)?|thats it for today|that is all(?: for today)?|das wars für heute|eso es todo|è tutto per oggi|questo è tutto)'
+# Short real words: dropped only on near-silence (silence_rms), the same words in a normal voice stay.
 silence_stop_phrases:
-  - "дякую за перегляд"
-  - "дякуємо за перегляд"
-  - "продовження буде"
-  - "субтитри зроблені спільнотою"
-  - "subtitles by"
-  - "thanks for watching"
-  - "thank you for watching"
   - "thank you"
   - "thanks"
   - "bye"
   - "дякую"
+# PB-275: subtitle credits Whisper recalls from its training videos (matched per sentence after lowercasing and
+# removing punctuation; a line is a credit when one sentence is and the others are stop-phrases). Such a line is dropped
+# when its speech is up to silence_max_s whatever its loudness (room noise at RMS 0.004-0.02 is decoded as a confident
+# "Дякую за перегляд!"), on a longer line when the decode is unsure (avg logprob under -1.0 or no_speech_prob >=
+# silence_nsp), and when one repeats within silence_repeat_s on the same channel. "Субтитри ..." and "Subtitles by ..."
+# are removed at any length by the hallucination patterns in transcriber.py and counted as credits. A sentence that
+# only starts with these words ("Дякую за перегляд вашої презентації") is not a credit.
+silence_repeat_s: 60
+subtitle_credits:
+  - '(?:всім |всем )?(?:дякую|дякуємо|спасибо|thank you|thanks)(?: вам| всім| всем| you all| so much| very much)? (?:за|for) (?:перегляд|просмотр|watching|viewing)(?: (?:цього |этого |this |the |our )?(?:відео|видео|video|ролика|каналу|канала|channel))?'
+  - '(?:субтитри|субтитры) (?:зроблені|створені|зробила|зробив|сделаны|создавал|делал)(?: \w+){0,4}'
+  - '(?:subtitles|captions) by(?: \w+){0,4}'
+  - '(?:продовження буде|продолжение следует|to be continued)'

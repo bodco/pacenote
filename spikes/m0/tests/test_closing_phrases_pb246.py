@@ -150,6 +150,9 @@ def test_the_phrase_said_in_a_normal_voice_is_kept(T, channel, lang, phrase):
     seg = replay(T, channel, 0.05)
     assert seg is not None
     res = run(T, seg, phrase)
+    if T.is_credit(phrase):          # PB-275: a short subtitle credit goes at any loudness (test_subtitle_credits_pb275.py)
+        assert res is None, phrase
+        return
     assert res is not None and res[0] == phrase
 
 
@@ -174,7 +177,7 @@ def test_dropped_stop_phrases_are_counted_per_channel(T):
     before = dict(T.STOP_DROPPED)
     assert run(T, replay(T, "them", 0.006), "Дякую за увагу!", nsp=0.8) is None
     assert run(T, replay(T, "me", 0.006), "Thank you for watching", nsp=0.8) is None
-    assert run(T, replay(T, "me", 0.05), "Thank you for watching") is not None      # kept: not counted
+    assert run(T, replay(T, "me", 0.05), "Thank you for listening") is not None     # kept: not counted
     assert T.STOP_DROPPED["them"] == before["them"] + 1
     assert T.STOP_DROPPED["me"] == before["me"] + 1
 
