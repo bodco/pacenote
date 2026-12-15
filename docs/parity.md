@@ -146,7 +146,7 @@ These are small, but slice 1 hits the first three.
 
 | # | Feature | File in code | Layer | Windows equivalent | Slice |
 |---|---|---|---|---|---|
-| D1 | Start call form: project, audience, type, languages; remembered per regular meeting | `LiveTips/CallSetup.swift`, `HomeData.swift`, `Packages/PacenoteCalls/.../CallStartPlan.swift`, `CallSession.swift`, `CallHost.swift` | Swift UI + Swift logic | slice 1 has a minimal form (title, project folder, languages); the full form in slice 2 | 1 |
+| D1 | Start call form: project, audience, type, languages; remembered per regular meeting; the languages picked in the tips window are the project's next default (PB-266) | `LiveTips/CallSetup.swift`, `HomeData.swift`, `LiveTipsCore/CallLanguageDefaults.swift`, `Packages/PacenoteCalls/.../CallStartPlan.swift`, `CallSession.swift`, `CallHost.swift` | Swift UI + Swift logic | slice 1 has a minimal form (title, project folder, languages); the full form in slice 2 | 1 |
 | D2 | One call at a time per meeting (lock across host apps) | `Packages/PacenoteCalls/.../MeetingCallLock.swift` | Swift logic (file lock) | core `filelock.py`, same folder name | 2 |
 | D3 | Prepare through Claude Code (`claude -p`, Opus) | `LiveTips/PrepRunner.swift`, `AccountLogin.swift`, `livetips_m0/pn_mcp.py` | Swift UI + core | the Claude CLI exists for Windows; drive it from the shell | 2 |
 | D4 | Prepare through the API key, a ChatGPT account, or a local model | `livetips_m0/apiprep.py`, `codexprep.py`, `localprep.py`, `LiveTipsCore/CodexCLI.swift`, `LiveTips/LocalLLM.swift` (Ollama) | core + Swift UI | Ollama and Codex CLI exist for Windows | 4 |

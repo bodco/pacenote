@@ -714,6 +714,10 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                 UserDefaults.standard.set(prefs, forKey: "prompterPrefs")
             }
             guard !args.inbox.isEmpty else { return }
+            if key == "call_lang", !args.demo, let v = d["value"] as? String {
+                // PB-266: the languages picked during the call are this project's default for its next call
+                CallLanguageDefaults.remember(v, slug: (CallEngine.shared.callRequest["slug"] as? String) ?? "", in: .standard)
+            }
             let inbox = args.inbox, st = stem, (ct, cp) = Self.callNames()
             ioQueue.async {      // PB-164 (fix round 3): written off the main thread, in order with the other edits
                 appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": key, "value": d["value"] ?? NSNull()]), to: inbox)

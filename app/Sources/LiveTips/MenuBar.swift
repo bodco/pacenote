@@ -906,7 +906,10 @@ final class StartCallModel: ObservableObject {
     @Published var recording = AppConfigStore.shared.config.recording.defaultForCall
     @Published var hiringRole = "observer"      // interview: observer | interviewer | coach (as in the skill)
     @Published var tipModel = ""                // "" = the model from Settings > AI
-    @Published var language = "uk"
+    @Published var language = "uk" { didSet { languageAt = Date() } }
+    /// PB-266: when `language` was set (a series entry or a saved Up Next call: when that was saved), so a later pick in
+    /// the tips window for this project wins at the start.
+    var languageAt = Date()
     @Published var note = ""
     /// 2026-10-26 (owner): a template instead of an empty field; empty lines of it are not sent.
     /// 2026-10-27 (owner): the template follows the interface language; no Ukrainian words in an English UI.
@@ -1220,9 +1223,16 @@ final class StartCallModel: ObservableObject {
         // QA 26.10: the language follows the project (English client -> English) until the PM picks one.
         guard !languageTouched else { return }
         // 0.25 (R5): otherwise the languages of Settings > Transcription (Ukrainian when not set)
+        // PB-266: the languages last picked in the tips window for this project come first; an English client puts
+        // English first and keeps the other Settings languages (it used to drop them: English only)
         let own = AppConfigStore.shared.config.callLanguage
-        language = (project?.clientLanguage.lowercased().hasPrefix("english") ?? false) ? "en" : (own.isEmpty ? "uk" : own)
+        language = CallLanguageDefaults.start(remembered: rememberedLanguage?.value, settings: own,
+                                              englishClient: project?.clientLanguage.lowercased().hasPrefix("english") ?? false)
     }
+
+    /// PB-266: the key the tips window remembers this call's languages under (the start request's slug).
+    var languageSlug: String { project?.slug ?? workspace?.name.lowercased() ?? "" }
+    var rememberedLanguage: (value: String, at: Date?)? { CallLanguageDefaults.remembered(slug: languageSlug, in: .standard) }
 
     /// `participants`: the people of this call and of the series' earlier calls (StartCallModel.lookUp, read off the main
     /// thread).
@@ -1230,8 +1240,11 @@ final class StartCallModel: ObservableObject {
     /// the start builds its request on the main thread with no file check.
     func requestJSON(participants people: [String], found: StartFound) -> [String: Any]? {
         guard let root = root, !root.isEmpty else { note = L("call.noFolder"); return nil }
-        let langs: (String, [String]) = language == "en" ? ("en", ["en"]) : language == "en+es" ? ("en", ["en", "es"])
-            : language == "uk" ? ("uk", ["uk"]) : ("uk", ["uk", "en"])
+        // PB-266: a pick in the tips window made after this form's languages were set wins (an Up Next call or an open
+        // form made before it); any set is sent in its order (en+uk was sent as uk+en)
+        let r = rememberedLanguage, chosen = CallLanguageDefaults.newer(language, setAt: languageAt, remembered: r?.value, rememberedAt: r?.at)
+        if chosen != language { language = chosen }
+        let langs = CallLanguageDefaults.request(language)
         // PB-164 (fix round 8): the last used project is written on the ordered save queue, as a change of these two
         // fields of the saved registry (never a whole older copy over a Settings save). A file that is there but cannot be
         // read (a cloud folder still syncing it) is left as it is; with no file yet, this window's registry is saved
@@ -1249,7 +1262,7 @@ final class StartCallModel: ObservableObject {
         return ["project_dir": root, "title": title.isEmpty ? (project?.name ?? workspace?.name ?? "Meeting") : title,
                 "slug": project?.slug ?? workspace?.name.lowercased() ?? "", "call_type": callType, "audience": audience,
                 "hiring_role": callType == "interview" ? hiringRole : "", "tip_model": tipModel,
-                "me_lang": langs.0, "langs": langs.1, "me_langs": language == "uk+en" ? ["uk", "en"] : [langs.0],
+                "me_lang": langs.me, "langs": langs.langs, "me_langs": langs.meLangs,
                 "context": cleanContext(dirs: found.folderDirs), "participants": people, "pm_projects": pmProjects,
                 "workspace": workspace?.name ?? registry.workspaces.first { w in w.projects.contains(project?.slug ?? "\u{0}") }?.name ?? "",
                 "scheduled_at": ISO8601DateFormatter().string(from: callDate), "mic_device": micDevice, "standby": standby,

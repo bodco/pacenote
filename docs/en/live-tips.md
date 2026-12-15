@@ -555,8 +555,10 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   paused.
 - **Transcript and call language (PB-49, PB-125):** the `💬` Transcript button is always in the strip, right next to the mic (`⌘⇧T`;
   a second click closes the panel). The language chip next to mic, pause and the bulb (`UK`, `EN`, `UK+EN`) opens a
-  menu with one row per language and a mixed row. A pick changes only what is transcribed, from the next phrase and for
-  this call only; the call's output language still follows the language mostly spoken. In a mixed call the menu also has
+  menu with one row per language and a mixed row. A pick changes only what is transcribed, from the next phrase; the
+  call's output language still follows the language mostly spoken. The picked languages become the default for the
+  next call of the same project (PB-266); for all projects, set them in Settings > Transcription. A project with an
+  English client starts with English first and keeps your other Settings languages. In a mixed call the menu also has
   "Tips in" (UK or EN); switching to one language also moves the tips to it, once the recorder confirms (the message
   says "Call and tips language"). A mixed row lists at most three languages. Below 760 px the strip has two rows.
 - **"Now speaking" line** under it (with speaker identification on): `🗣 Maria` or

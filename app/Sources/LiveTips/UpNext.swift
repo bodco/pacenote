@@ -338,6 +338,7 @@ final class UpNext: ObservableObject {
         var deck: DeckSetup?              // 0.8.5; older files have none
         var callEnd: Date?                // PB-163; older files have none (a fallback length is used)
         var prepFailReason: String?       // PB-163
+        var languageAt: Date?             // PB-266; older files have none (a later tips window pick wins)
     }
 
     /// False when the list could not be encoded or written (PB-134, review 1: the page's Save must not close then).
@@ -374,7 +375,7 @@ final class UpNext: ObservableObject {
                   context: m.context, folders: m.folders, useProjectFolder: m.useProjectFolder, callDate: m.callDate,
                   chosenPrep: m.chosenPrep, prepBase: m.prepBase, prepFailed: m.prepFailed, pickedPrep: m.pickedPrep,
                   calEventID: m.calEventID, seriesKey: m.seriesKey, deck: m.deck.phase == .none ? nil : m.deck,
-                  callEnd: m.callEnd, prepFailReason: m.prepFailReason)
+                  callEnd: m.callEnd, prepFailReason: m.prepFailReason, languageAt: m.languageAt)
         }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
         do { return try enc.encode(list) } catch {
@@ -395,6 +396,7 @@ final class UpNext: ObservableObject {
             m.useProjectFolder = s.useProjectFolder; m.callDate = s.callDate; m.chosenPrep = s.chosenPrep; m.pickedPrep = s.pickedPrep
             m.prepBase = s.prepBase; m.prepFailed = s.prepFailed; m.calEventID = s.calEventID; m.seriesKey = s.seriesKey
             m.callEnd = s.callEnd; m.prepFailReason = s.prepFailReason
+            m.languageAt = s.languageAt ?? .distantPast
             if var dk = s.deck { if case .reading = dk.phase { dk.phase = dk.info == nil ? .none : .ready }; m.deck = dk }
             return m
         }

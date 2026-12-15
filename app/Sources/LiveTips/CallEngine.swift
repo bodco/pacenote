@@ -829,6 +829,14 @@ final class CallEngine {
         return ["uk", "en"].contains(r) ? r : "en"
     }
 
+    /// PB-266: the tips engine's call languages (its prompt says "Languages: ..." and keeps a one-language call in that
+    /// language) are this call's, not config.json's: with no "langs" there every call was told English only.
+    nonisolated static func sidecarLangs(_ req: [String: Any], core: [String: Any]) -> [String] {
+        if let l = req["langs"] as? [String], !l.isEmpty { return l }
+        if let l = core["langs"] as? [String], !l.isEmpty { return l }
+        return ["en"]
+    }
+
     /// PB-32 S5 (D56, owner answer 3A): the languages the tips window may switch between. Only a mixed call (two or
     /// more of uk/en chosen in Start call) has a switch; a one-language call has none, whatever the interface language is.
     nonisolated static func tipsLangs(_ req: [String: Any]) -> [String] {
@@ -853,7 +861,7 @@ final class CallEngine {
             "periodic_classify_s": 20, "max_parallel_calls": 4, "max_tokens": ["classify": 60, "tip": 900],
             "request_extra": ["classify": ["thinking": ["type": "disabled"]], "tip": ["thinking": ["type": "between_tools"]]],
             "me_label": core["me_label"] ?? "Me", "them_label": core["them_label"] ?? "Other",
-            "name_aliases": c.nameAliases, "langs": core["langs"] ?? ["en"], "tips_lang": Self.tipsLang(callRequest, ui: c.uiLanguage),      // 0.8.5 (owner): the meeting's language
+            "name_aliases": c.nameAliases, "langs": Self.sidecarLangs(callRequest, core: core), "tips_lang": Self.tipsLang(callRequest, ui: c.uiLanguage),      // 0.8.5 (owner): the meeting's language
             "budget": ["ledger": SpendLedger.defaultPath, "call_soft_usd": c.budget.callSoftUSD,
                        "call_hard_usd": c.budget.callHardUSD, "monthly_hard_usd": c.budget.monthlyHardUSD]]
         // Call context: the PM's note, the project's current state and local files found for it (lt search).
