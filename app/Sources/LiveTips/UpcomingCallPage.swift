@@ -107,7 +107,7 @@ struct UpcomingCallPage: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .pnShotTab)) { n in if let s = n.object as? String { tab = s } }
-        .textSelection(.enabled)      // 2026-11-10 (owner): the call's title and every text on the page can be selected and copied
+        .textSelection(.enabled)      // 2026-11-10 (owner): the call's title and every text on the page can be selected and copied; PB-270: kept page-wide, its cost is not measured yet
         .background(PN.C.bg)
         .onAppear {
             if snap == nil { snap = SetupSnap(model) }; model.scanPrep(); syncDoc()
@@ -285,7 +285,7 @@ struct UpcomingCallPage: View {
 
     /// The page follows the sheet file off the main thread: built, refreshed, or another version chosen.
     private func syncDoc() {
-        SheetCache.shared.refreshPath(for: model) { p in
+        SheetCache.shared.refreshPath(for: model, force: true) { p in      // PB-270 (review 1): forced, so `done` is never dropped
             if p != doc?.path { doc = p.map { SheetDoc(path: $0) } } else { doc?.syncIfChanged() }    // PB-270: no forced reload
         }
     }
