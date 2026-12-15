@@ -200,8 +200,9 @@ def run(args, T) -> int:
         pass
     langs = [l.strip() for l in (args.langs or "uk").replace("+", ",").split(",") if l.strip()]
     cfg["langs"] = langs
-    if args.model:
-        cfg["model"] = args.model
+    # PB-263 fix round 2: a file keeps the full model (W3, no real time to keep up with): --model, config.json, or the
+    # person's choice in Settings > Components, never the measured pick of a slow Mac
+    T.resolve_model(cfg, args.model or None, live=False)
     cfg["slug"] = args.slug or ""
     people = [p.strip() for p in (args.people or "").split(",") if p.strip()]
     cfg["people"] = people

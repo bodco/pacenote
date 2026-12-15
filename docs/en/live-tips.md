@@ -2029,6 +2029,18 @@ search; removing the link downloader leaves Transcribe a recording with files on
 recognition, the local search model, the recorder and tips engine) are locked, with Check again and Repair. Nothing
 is installed or removed during a call. About keeps the app's signature and Manage components.
 
+**Speech model (PB-263, rules/asr.yaml).** After the model downloads (or once after an app update, on a Mac that
+already has it), Pacenote measures how fast this Mac transcribes short phrases, and every call updates the measure
+(seconds only, no text). When Large v3 Turbo does not keep up with headroom (under 2x real time, 2.5x on battery),
+calls use the lighter Small model, so battery never gets a heavier model than power; that measure after an update also
+downloads Small (about 490 MB) in the background when no call runs. The Speech model section of Settings > Components
+shows the model of calls and its measured speed; you can choose a model yourself instead of Automatic, and a model
+that is not on this Mac yet comes with the Download button (a call never downloads anything). A recording transcribed
+from a file keeps Large v3 Turbo (or the model you chose): it has no real time to keep up with. The model never changes
+during a call: when 2 or more phrases wait, the recorder transcribes the waiting phrases of each side together (up to
+24 s; the other side's turn in between is not a pause) and cuts longer pieces until the queue is empty, so no line is
+lost, and End call still ends the call at once.
+
 **What's new (0.16.0).** After an update, once, Pacenote shows what changed since the version you last saw, only
 what applies to you (for example, your AI provider), and a setup step you have not done yet, such as choosing the
 optional add-ons right in the window. Remind me later shows it at the next launch; it never opens during a call or

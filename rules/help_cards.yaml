@@ -311,7 +311,7 @@
 
 # ---- Components and Help ----
 - id: "components"
-  setting_ids: ["comp.disk", "comp.optional", "comp.required"]
+  setting_ids: ["comp.disk", "comp.optional", "comp.speech", "comp.required"]
   anchor: {en: "141h-pacenote-086-transcribe-a-recording-your-notion-tasks-optional-add-ons", uk: "141h-pacenote-086-транскрипція-запису-твої-задачі-з-notion-необовʼязкові-доповнення"}
   title: {en: "Components and disk space", uk: "Компоненти і місце на диску"}
   what: {en: "Shows what Pacenote installed on this computer and how much space it takes. Required parts are needed for every call, optional ones such as the local model or the call agent can be removed.", uk: "Показує, що Pacenote встановив на цьому компʼютері і скільки це займає. Обовʼязкові частини потрібні для кожного дзвінка, необовʼязкові, як-от локальну модель чи агента дзвінка, можна прибрати."}

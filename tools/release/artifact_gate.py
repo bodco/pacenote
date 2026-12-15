@@ -73,6 +73,7 @@ REQUIRED_FILES = [
     "Contents/Resources/core/src/call_layout.py",
     "Contents/Resources/core/src/rehearsal_memory.py",
     "Contents/Resources/core/src/translate.py",
+    "Contents/Resources/core/src/asr_choice.py",
     "Contents/Resources/core/bin/read_delta.py",
     "Contents/Resources/engine/VERSION",
     "Contents/Resources/engine/rules",

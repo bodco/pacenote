@@ -1,0 +1,39 @@
+# PB-263: which speech model a call uses and what the engine does when transcription falls behind.
+# Mirrored in recorder/src/asr_choice.py (RULES) and app/Sources/LiveTipsCore/SpeechModel.swift (the model list);
+# spikes/m0/tests/test_asr_keeps_up_pb263.py keeps the three in step.
+schema_version: 1
+# Heaviest first. The first one is the default and is always installed (setup.sh install:whisper).
+models:
+  - repo: mlx-community/whisper-large-v3-turbo
+    label: Large v3 Turbo
+    size_bytes: 1620000000
+  - repo: mlx-community/whisper-small-mlx
+    label: Small
+    size_bytes: 490000000
+# The first-run benchmark (setup.sh install:whisper runs `asr_choice.py bench`) and every call measure how fast the
+# model decodes the live shape: short phrases, each padded to Whisper's 30 s window. speed_x = seconds of speech per
+# second of decoding. A model is used only with headroom over real time (two channels, a language check per line).
+first_run:
+  # pick: the heaviest model with enough headroom is used by itself. recommend: it is only shown in Settings >
+  # Components and the person decides (owner rule W3: quality wins, no automatic downgrade).
+  mode: pick
+  clip_s: 6
+  runs: 3
+  min_speed_x: 2.0
+  # On battery the bar is higher, so battery never picks a heavier model than power.
+  battery_min_speed_x: 2.5
+  # a call shorter than this many seconds of decoded speech does not update the measure
+  call_min_audio_s: 60
+# During a call the model never changes (W3, and a second model would not fit an 8 GB Mac). When segments wait, the
+# engine decodes longer chunks: the waiting phrases of each side are merged into one decode (Whisper costs about the
+# same per call whatever the length; the other side's turn between them is not a pause; the mic's run ends where the
+# call's run ended, so an echo still matches), and the segmenter cuts longer phrases until the queue is empty again.
+backlog:
+  degrade_at: 2          # waiting segments that switch longer chunks on (AC: the queue stays under 5)
+  recover_at: 0          # ... and off again, once the queue was this short for
+  recover_after: 5       # ... this many decodes in a row (no flapping)
+  merge_max_s: 24.0      # one merged decode stays under Whisper's 30 s window
+  merge_gap_s: 1.5       # only phrases this close together are glued (a longer pause is another turn)
+  max_segment: 20.0      # the segmenter's hard cut while behind (normal: 9)
+  soft_segment: 14.0     # ... and its soft cut (normal: 6)
+  warn_at: 5             # the log line "N segments waiting, transcription is behind" from this many

@@ -54,6 +54,7 @@ enum AppLog {
             }
         }
         return [("python", pyv + (fm.fileExists(atPath: own) ? " own" : "")), ("packages", pk.joined(separator: ",")),
-                ("whisper", "large-v3-turbo"), ("tz", TimeZone.current.identifier)]
+                ("whisper", SpeechModel.summary(SpeechModel.parse(fm.contents(atPath: (r as NSString).appendingPathComponent(SpeechModel.fileName))))),
+                ("tz", TimeZone.current.identifier)]
     }
 }
