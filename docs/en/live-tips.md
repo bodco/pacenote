@@ -830,12 +830,15 @@ admin history take?" finds the fact "Admin audit logs: 16 h".
   you can judge on your own calls whether it helps. The "Local AI (Ollama)" switch in ⚙
   Display turns it off for a call; when Ollama is not running the layer is `off` with the
   reason and the recorder retries every 30 s.
-- **16 GB Mac.** `bge-m3` takes about 1.2 GB next to Whisper (about 1.6 GB); a call makes
-  about 7 short embedding requests a minute. The built-in engine uses 2 processor threads and
+- **16 GB Mac.** `bge-m3` takes about 1.2 GB next to Whisper (about 1.6 GB). Since PB-272 the call's lines are
+  embedded together in one request every 6 seconds (`semantic_batch_s`; a question of the other side goes at once),
+  and not at all while the call has no fact and no card to match (HELP NOW embeds the recent lines when you press it);
+  the semantic summary line in the log gives the batches and the skipped lines. The built-in engine uses 2 processor threads and
   indexing runs at background priority (`defaults write io.github.example.livetips embedThreads -int 4`
   gives the engine more threads). Since 0.26.3 the built-in engine is not kept running: it starts when a call, the
   index or a brief needs it (about a second) and quits after 10 minutes without work, so it frees its memory between
-  calls; during a call it stays up (`defaults write io.github.example.livetips embedIdleExit -int 0` keeps it running
+  calls; after a call it quits within a minute once nothing uses it (`embed_release_s`, 40 s), while the call's
+  quality check, project memory or `lt index` still work it stays up; during a call it stays up (`defaults write io.github.example.livetips embedIdleExit -int 0` keeps it running
   all the time, another number sets the idle seconds). Pre-index before the call. Under memory
   pressure set `index_enabled: false` (no background indexing) or `semantic_enabled: false`
   in `config.json`.
