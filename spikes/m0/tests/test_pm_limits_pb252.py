@@ -599,3 +599,80 @@ def test_r4_a_real_number_date_still_fires(T):
                  "We'll deliver by the 15.", "We'll deliver by the 15th of January.", "Зробимо до 11.12 максимум.",
                  "Зробимо до 11.12, домовились.", "We can ship it on 12/25 in the morning.", "We'll deliver by 11.12 EOD."):
         assert T.pm_rule_hit("date", text), text
+
+
+# ---------------------------------------------------------------- review r5
+
+R5_NOT_DELIVERY = ("Let me check with the team, and we'll come back to you next week.", "We'll come back to you tomorrow.",
+                   "I'll come back to you next week.", "I'll check internally and come back to you next week.",
+                   "We'll go over it on Friday.", "We'll get you a quote by Friday.", "I'll let you know by Friday.",
+                   "We'll confirm by Monday.", "We'll review it on Thursday.", "I'll give you an answer tomorrow.",
+                   "We'll deliver the estimate by Friday.", "We'll do a review on Thursday.",
+                   "We'll fix it and get back to you by Friday.", "Sure, let's have a call on Monday about the launch.",
+                   "Ми повернемося до вас наступного тижня.", "Підтвердимо до понеділка.", "Переглянемо в четвер.",
+                   "Зробимо оцінку до п'ятниці.",
+                   # a state word belongs to the act before it; "start" is a verb only
+                   "We'll have the estimate ready by Friday.", "I'll have an answer ready for you tomorrow.",
+                   "We'll get the quote done by Friday.", "Зробимо так, щоб оцінка була готова до п'ятниці.",
+                   "We'll come back to you at the start of next week.", "We'll run it by the team by Friday.",
+                   "We'll run through it on Friday.",
+                   # a delivery word that is the object of an answer act answers too
+                   "We'll review the fix on Thursday.", "We'll discuss the release on Friday.",
+                   "We'll confirm the launch date by Monday.", "I'll let you know about the release by Friday.",
+                   "We'll have a call about the launch on Monday.", "We'll meet about the migration on Monday.",
+                   "Обговоримо налаштування в п'ятницю.", "Переглянемо виправлення в четвер.")
+R5_DELIVERY = ("Sure, we'll fix it tomorrow.", "We'll ship it next week.", "We'll get it done by Friday.",
+               "Можемо здати до п'ятниці.", "We'll review it and fix it by Friday.",
+               "Sure, we'll take a look at it and have it ready by Friday for the sync.",
+               "Tomorrow we'll fix it.", "It should be ready by Friday.", "We'll fix the checkout by Friday.",
+               "We'll ship the confirmation page by Friday.", "We'll ship the email templates by Friday.",
+               "We'll fix the invite link tomorrow.", "Sure, we'll start on Monday.",
+               "We'll review it and get it done by Friday.", "We'll meet the deadline and ship it on Friday.")
+
+
+def _uk(text):
+    return "uk" if any("Ѐ" <= ch <= "ӿ" for ch in text) else "en"
+
+
+def test_r5_a_reply_review_or_quote_date_never_spends_the_dates_point(T, tmp_path):
+    """Review r5 blocker: a date of a reply, a confirmation, a review, a discussion or a quote took the once-a-call dates
+    point, so the later delivery promise was silent. The rule is closed now: the act nearest the date decides, and only
+    a delivery act (do it, ship, deliver, fix, have it ready, здати, зробити) spends the point."""
+    for name, sheet in (("fixture", _case()["sheet"]), ("dates", _dates_sheet())):
+        for text in R5_NOT_DELIVERY:
+            sl, c, tips = _wire(T, tmp_path, sheet)
+            c.check(T.Line(channel="me", t=1.0, lang=_uk(text), text=text))
+            assert not [r for r in _cards(tips) if r["card"].endswith(".date")], (name, text)
+            c.check(T.Line(channel="me", t=2.0, lang="en", text="Sure, we'll deliver it by Friday."))
+            assert len([r for r in _cards(tips) if r["card"].endswith(".date")]) == 1, (name, text)
+
+
+def test_r5_a_delivery_date_still_fires_through_the_card(T, tmp_path):
+    for name, sheet in (("fixture", _case()["sheet"]), ("dates", _dates_sheet())):
+        for text in R5_DELIVERY:
+            sl, c, tips = _wire(T, tmp_path, sheet)
+            c.check(T.Line(channel="me", t=1.0, lang=_uk(text), text=text))
+            assert len([r for r in _cards(tips) if r["card"].endswith(".date")]) == 1, (name, text)
+
+
+def test_r5_an_act_on_no_list_never_spends_the_dates_point(T):
+    """Closed design: a verb on neither list ("think about it", "sort out the invite") stays silent."""
+    for verb in ("think about it", "ping Emily", "sort out the invite", "bring it up", "mention it", "plan it",
+                 "prepare the questions"):
+        for when in ("by Friday", "next week", "tomorrow"):
+            text = f"Sure, we'll {verb} {when}."
+            assert not T.pm_rule_hit("date", text), text
+    for text in ("Звісно, подумаємо до п'ятниці.", "Звісно, погуглимо це завтра."):
+        assert not T.pm_rule_hit("date", text), text
+
+
+def test_r5_a_reply_about_the_red_line_topic_never_spends_the_dates_point(T, tmp_path):
+    """The dates-only Sheet's date point also carries the topic words ("dates", "timeline"): a reply that names them
+    ("We'll come back to you on the timeline next week") is no promise either."""
+    for text in ("We'll come back to you on the timeline next week.", "I'll let you know about the dates by Friday.",
+                 "We'll confirm the timeline by Monday.", "We'll come back to you on the release timeline next week."):
+        sl, c, tips = _wire(T, tmp_path, _dates_sheet())
+        c.check(T.Line(channel="me", t=1.0, lang="en", text=text))
+        assert not [r for r in _cards(tips) if r["card"].endswith(".date")], text
+        c.check(T.Line(channel="me", t=2.0, lang="en", text="Sure, we'll deliver it by Friday."))
+        assert len([r for r in _cards(tips) if r["card"].endswith(".date")]) == 1, text

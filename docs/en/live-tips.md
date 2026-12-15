@@ -3574,7 +3574,7 @@ switched AI.
 when their topic comes up (never one you already asked; a preset without an Agenda block shows them as the agenda strip
 too, once); Red lines warn only when you sound like promising something
 on the list, once per point: a red line about prices, hours or dates warns when you name an amount, hours or a date as
-a promise (never when you refuse one, ask about it or put the answer off, such as "I will come back with a date"; a plain number such as "24/7", "version 2.5" or "by 1.5 seconds" is no date, "by 11.12" is), in whatever language the call is, and on a client call (sales intro, upsell, repeat call, client sync) your
+a promise (never when you refuse one, ask about it or put the answer off, such as "I will come back with a date"; a plain number such as "24/7", "version 2.5" or "by 1.5 seconds" is no date, "by 11.12" is; a date counts only for delivering work, such as "we'll ship it next week", never for a reply, a review or a quote, such as "we'll come back to you next week" or "we'll confirm by Monday"), in whatever language the call is, and on a client call (sales intro, upsell, repeat call, client sync) your
 own words are also checked against four general limits (new scope without "we will estimate it" or "separately", more
 than about 2 hours of work with no price, CR or estimate, changing or running something on the client's production
 outside the agreed plan, taking the blame before an RCA; "no charge" or "without a CR" does not count as a price or a CR), and a date you promise warns once when the sheet has no date

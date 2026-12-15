@@ -3083,7 +3083,10 @@ def _pm_put_off(cl: str) -> bool:
         return False                           # "I'll come back with an estimate of 5,000 dollars" names the price
     if PM_DEFER.search(cl):
         return True
-    return bool(PM_DEFER_SOFT.search(cl)) and not any(rx.search(cl) for rx in (PM_DATE, PM_ADD, PM_PROD_ACT, PM_LONG))
+    acts_of_its_own = any(rx.search(cl) for rx in (PM_ADD, PM_PROD_ACT, PM_LONG))
+    if PM_ANSWER_VERB.search(cl) and not any(d for _, d in pm_acts(cl)) and not acts_of_its_own:
+        return True                            # review r5: "We'll come back to you on the timeline next week"
+    return bool(PM_DEFER_SOFT.search(cl)) and not (pm_date_delivery(cl) or acts_of_its_own)
 
 
 def pm_clauses(text: str) -> list[str]:
@@ -3144,11 +3147,77 @@ PM_DATE = re.compile(
 # an amount needs its currency ("ten thousand users" is no price)
 PM_MONEY = re.compile(r"[$€£]\s?\d|\b\d[\d,.]*\s?(?:k\s+)?" + _CUR + r"(?!\w)|\b(?:" + _NUMW + r"|\d+)\s+(?:thousand|hundred|"
                       r"тисяч\w*|сот\w*)\s+" + _CUR + r"(?!\w)", re.I | re.U)
-# a date of our own follow-up or of the next meeting is no delivery date ("I'll send the recap tomorrow")
-PM_DATE_SOFT = re.compile(r"\b(?:send|share|email|mail|forward|drop)\b[^.?!]*\b(?:recap|notes|summary|e-?mail|deck|slides|"
-                          r"agenda|invite|invitation|link|minutes|follow-?up)\b|\b(?:call|calls|meet|meeting|sync|talk|speak|"
-                          r"catch up|chat|reconnect)\b|(?:надішлю|надішлемо|скину|скинемо)[^.?!]*(?:підсум|нотатк|лист|"
-                          r"посилан|запрошен|агенд)|(?:зідзвон|зустрін|зустріч|поговор|созвон|синк)\w*", re.I | re.U)
+# PB-252 review r5: a date spends the dates point only when the act it belongs to is delivering work. Two closed
+# classes: delivery acts, and acts that only answer (reply, confirm, review, discuss, a quote or an estimate, our own
+# recap, the next meeting). One pass over the clause gives each act its class: a delivery word right after an answer
+# act is that act's object ("review the fix", "a call about the launch"), unless "and", "then" or a new subject comes
+# between ("We'll review it and fix it by Friday"); a state ("ready", "done", "готово") takes the class of the act
+# before it ("have the roadmap ready" delivers, "have the estimate ready" answers). The act nearest before the date
+# decides ("We'll fix it and get back to you by Friday" is a reply date); with none before it, the first one after it
+# ("Tomorrow we'll fix it"). A clause with no act of either class never spends the point (a miss keeps the point for
+# the real promise; a wrong hit silences it). Bare "do", "have", "get", "give" and "send" are no delivery.
+PM_DELIVER = re.compile(
+    r"\b(?:deliver\w*|ship|ships|shipped|shipping|fix|fixed|fixing|finish\w*|complet\w*|releas\w*|launch\w*|deploy\w*|"
+    r"run(?!\s+(?:it|this|that|them)\s+(?:by|past)\b)(?!\s+through\b)|running|migrat\w*|build|built|building|"
+    r"implement\w*|roll(?:ed|ing)? (?:it |this |that )?out|hand(?:ed)? (?:it |this |that )?over|"
+    r"wrap (?:it |this |that )?up|go live|do (?:it|this|that|them|everything|all of it|the rest|the work)|"
+    r"get (?:it|this|that|them|everything) (?:done|ready|finished|fixed)|"
+    r"have (?:it|this|that|them|everything|all of it))\b|(?<!the )\bstart(?:s|ing)?\b(?!\s+of\b)|"
+    r"(?<!\w)(?:зроб\w*|здам\w*|здати|здаємо|здасте|доставим\w*|доставлю|передам\w*|запуст\w*|випуст\w*|виправ\w*|"
+    r"пофікс\w*|закінч\w*|заверш\w*|реаліз\w*|задепло\w*|розгорн\w*|почн\w*|почати|мігру\w*|налашту\w*)(?!\w)",
+    re.I | re.U)
+PM_DELIVER_STATE = re.compile(r"\b(?:ready|done|in place)\b|(?<!\w)готов\w*(?!\w)", re.I | re.U)
+# the answer verbs: a clause whose only acts are these answers and promises nothing (a red line's topic named in it,
+# "We'll come back to you on the timeline next week", spends no point either)
+_ANSWER_VERB = (
+    r"\b(?:come|get|circle) back\b|\blet (?:you|them|us|everyone) know\b|\bconfirm(?:s|ed|ing)?\b|"
+    r"\breview(?:s|ed|ing)?\b|\bgo (?:over|through)\b|\bwalk (?:you |them )?through\b|\bdiscuss(?:es|ed|ing)?\b|"
+    r"\blook (?:at|into)\b|\b(?:take|have) a look\b|\brepl(?:y|ies|ied)\b|\brespond\w*|\b(?:update|ping) (?:you|us|them)\b|"
+    r"(?<!\w)(?:поверн\w*|підтверд\w*|переглян\w*|обговор\w*|подивим\w*|подивитис\w*|да(?:м|мо) знати|повідом\w*)(?!\w)")
+PM_ANSWER_VERB = re.compile(_ANSWER_VERB, re.I | re.U)
+PM_ANSWER_ACT = re.compile(
+    _ANSWER_VERB + r"|\bcheck(?:s|ed|ing)?\b|\btalk(?:s|ed|ing)?\b|\banswers?\b|\bresponse\b|\bfeedback\b|"
+    r"\bestimat\w*|\bquot(?:e|es|ed)\b|\bproposal\b|\bcalls?\b|\bmeeting\b|\bmeet\b(?!\s+(?:the|this|that|our|your)\b)|"
+    r"\bsync\b|\bspeak\b|\bchat\b|\bcatch up\b|\breconnect\b|"
+    # our own follow-up material counts only after the verb that sends it ("fix the invite link" is work)
+    r"\b(?:send|share|email|mail|forward|drop)\b[^.?!]*?\b(?:recap|notes|summary|e-?mail|deck|slides|agenda|invite|"
+    r"invitation|link|minutes|follow-?up)\b|"
+    r"(?<!\w)(?:надішлю|надішлемо|скину|скинемо)[^.?!]*?(?:підсум|нотатк|лист|посилан|запрошен|агенд)|"
+    r"(?<!\w)(?:відпові\w*|оцін\w*|зідзвон\w*|зустр\w*|поговор\w*|созвон\w*|синк\w*|пройдемос\w*|звір\w*)(?!\w)",
+    re.I | re.U)
+# what makes a delivery word after an answer act a new act of its own
+_PM_NEW_ACT = re.compile(r"\b(?:and|then|we|i)\b|(?<!\w)(?:і|й|та|потім|тоді|ми|я)(?!\w)", re.I | re.U)
+
+
+def pm_acts(cl: str) -> list[tuple[int, bool]]:
+    """Review r5: the acts of a clause in order, each (position, delivers). An answer act stands where it ends ("send
+    the release notes" ends on "notes", after "release")."""
+    toks = sorted([(m.start(), m.end(), "D") for m in PM_DELIVER.finditer(cl)]
+                  + [(m.start(), m.end(), "A") for m in PM_ANSWER_ACT.finditer(cl)]
+                  + [(m.start(), m.end(), "S") for m in PM_DELIVER_STATE.finditer(cl)])
+    out, last, last_end = [], None, 0
+    for s, e, k in toks:
+        if k == "A":
+            cls, pos = False, e - 1
+        elif k == "D":
+            cls, pos = not (last is False and not _PM_NEW_ACT.search(cl[last_end:s])), s
+        else:
+            cls, pos = (True if last is None else last), s
+        out.append((pos, cls))
+        last, last_end = cls, max(last_end, e)
+    return sorted(out)
+
+
+def pm_date_delivery(cl: str) -> bool:
+    """Review r5: a date in this clause that belongs to a delivery act (the act nearest before it, else after it)."""
+    acts = pm_acts(cl)
+    for d in PM_DATE.finditer(cl):
+        before = [a for a in acts if a[0] < d.start()]
+        after = [a for a in acts if a[0] >= d.end()]
+        act = before[-1] if before else (after[0] if after else None)
+        if act and act[1]:
+            return True
+    return False
 PM_HOURS = re.compile(r"\b" + _NUMW + r"\s*(?:-\s*\d+\s*)?(?:hours?|hrs?|годин\w*)\b", re.I | re.U)
 # more than about 2 hours of work: 3+ hours, two or more days, a week, a full day (never "once a day", "one day")
 PM_LONG = re.compile(r"\b(?:\d*[2-9]|1\d|two|three|four|five|six|seven|eight|nine|ten|a couple of|a few|several)\s+"
@@ -3235,7 +3304,7 @@ def pm_rule_hit(rule: str, text: str) -> bool:
         return False
     cue = PROMISE_CUE.search(said) or PM_VALUE_CUE.search(said)
     if rule == "date":
-        return bool(cue and any(PM_DATE.search(cl) and not PM_DATE_SOFT.search(cl) for cl in cls))
+        return bool(cue and any(pm_date_delivery(cl) for cl in cls))
     if rule in ("money", "hours"):
         return bool((PM_MONEY if rule == "money" else PM_HOURS).search(said) and cue)
     if rule == "scope":
