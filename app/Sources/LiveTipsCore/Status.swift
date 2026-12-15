@@ -93,6 +93,9 @@ public struct EngineStatus {
     public var callSilentS: Int?
     /// PB-268: seconds the PM spoke while the call waits in standby (status `standby_me_s`); at 30 s the strip asks.
     public var standbyMeS = 0.0
+    /// PB-271: this call's real-time factor so far (status asr_rtf) and its longest queue of waiting segments (queue_peak)
+    public var asrRtf: Double?
+    public var queuePeak: Int?
     public var pmSpeakingInStandby: Bool { state == "standby" && standbyMeS >= 30 }
     /// PB-130: the live timers count from here: the current part's start, so the gap between the parts never counts.
     public var liveSince: Date? { (resumedAt ?? startedAt).flatMap { ISO8601DateFormatter().date(from: $0) } }
@@ -123,6 +126,8 @@ public struct EngineStatus {
         let mtime = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
         s.callSilentS = (mtime.map { Date().timeIntervalSince($0) <= 10 } ?? false) ? (o["call_silent_s"] as? NSNumber)?.intValue : nil
         s.standbyMeS = (o["standby_me_s"] as? NSNumber)?.doubleValue ?? 0
+        s.asrRtf = (o["asr_rtf"] as? NSNumber)?.doubleValue
+        s.queuePeak = (o["queue_peak"] as? NSNumber)?.intValue
         // model-tips engine numbers (state/llm.json next to status.json)
         let llm = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent("llm.json")
         if let d2 = FileManager.default.contents(atPath: llm), let o2 = try? JSONSerialization.jsonObject(with: d2) as? [String: Any] {

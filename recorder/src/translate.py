@@ -192,9 +192,13 @@ class TranslateWorker(threading.Thread):
     dst)` says whether a translation is good enough (it must not be Russian or in a wrong script)."""
 
     def __init__(self, translate: Callable[[str, str, str], "str | None"], apply: Callable[[dict, str], None],
-                 accept: Callable[[str, str], bool], maxlen: int = 16, log: Callable[[str], None] = lambda m: None):
+                 accept: Callable[[str, str], bool], maxlen: int = 16, log: Callable[[str], None] = lambda m: None,
+                 hold: Callable[[], bool] = lambda: False):
         super().__init__(daemon=True, name="translate")
         self.translate, self.apply, self.accept, self.log = translate, apply, accept, log
+        # PB-271: true while transcription is far behind (asr_choice.BEHIND): queued lines wait, End call still drains
+        self.hold = hold
+        self.draining = False
         self.jobs: collections.deque = collections.deque()
         self.maxlen = maxlen
         self.cv = threading.Condition()
@@ -214,7 +218,7 @@ class TranslateWorker(threading.Thread):
     def run(self) -> None:
         while True:
             with self.cv:
-                while not self.jobs and not self.stopping:
+                while (not self.jobs or (self.hold() and not self.draining)) and not self.stopping:
                     self.cv.wait(0.5)
                 if not self.jobs:
                     return
@@ -240,6 +244,8 @@ class TranslateWorker(threading.Thread):
         """Wait up to `drain_s` for the queued lines, then leave the rest marked."""
         end = time.monotonic() + max(0.0, drain_s)
         with self.cv:
+            self.draining = True          # PB-271: held lines are translated now
+            self.cv.notify_all()
             while (self.jobs or self.busy) and time.monotonic() < end:
                 self.cv.wait(0.2)
             self.stopping = True

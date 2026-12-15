@@ -1,29 +1,63 @@
 # PB-263: which speech model a call uses and what the engine does when transcription falls behind.
+# PB-271: the bars are real-time factors and a lighter model is picked only once its accuracy was measured.
 # Mirrored in recorder/src/asr_choice.py (RULES) and app/Sources/LiveTipsCore/SpeechModel.swift (the model list);
-# spikes/m0/tests/test_asr_keeps_up_pb263.py keeps the three in step.
+# spikes/m0/tests/test_asr_keeps_up_pb263.py and test_asr_model_benchmark_pb271.py keep the three in step.
 schema_version: 1
-# Heaviest first. The first one is the default and is always installed (setup.sh install:whisper).
+# Most accurate first. The first one is the default and is always installed (setup.sh install:whisper).
+# family: the quantized turbo models are the same model with smaller weights (q8: 8-bit, q4: 4-bit).
+# verified: a Mac downloaded this repo and measured it (tools/asr_model_wer.py); false = never offered, not in the
+# Settings list. size_bytes of q8 and q4 are estimates (half and a quarter of the 16-bit weights) until that Mac step.
+# wer: word error rate in percent on our reference calls (Fixtures/bench, spoken by the Mac's voices), per set; null =
+# not measured. Filled from the output of tools/asr_model_wer.py.
 models:
   - repo: mlx-community/whisper-large-v3-turbo
     label: Large v3 Turbo
     size_bytes: 1620000000
+    family: large-v3-turbo
+    verified: true
+    wer: {uk: null, en: null, mixed: null}
+  - repo: mlx-community/whisper-large-v3-turbo-q8
+    label: Large v3 Turbo q8
+    size_bytes: 870000000
+    family: large-v3-turbo
+    verified: false
+    wer: {uk: null, en: null, mixed: null}
+  - repo: mlx-community/whisper-large-v3-turbo-q4
+    label: Large v3 Turbo q4
+    size_bytes: 470000000
+    family: large-v3-turbo
+    verified: false
+    wer: {uk: null, en: null, mixed: null}
   - repo: mlx-community/whisper-small-mlx
     label: Small
     size_bytes: 490000000
+    family: small
+    verified: true
+    wer: {uk: null, en: null, mixed: null}
 # The first-run benchmark (setup.sh install:whisper runs `asr_choice.py bench`) and every call measure how fast the
-# model decodes the live shape: short phrases, each padded to Whisper's 30 s window. speed_x = seconds of speech per
-# second of decoding. A model is used only with headroom over real time (two channels, a language check per line).
+# model decodes the live shape: short phrases, each padded to Whisper's 30 s window. RTF = seconds of decoding per
+# second of speech (speed_x in asr_model.json is 1 / RTF). A model is used only with headroom (two channels, a
+# language check per line).
 first_run:
-  # pick: the heaviest model with enough headroom is used by itself. recommend: it is only shown in Settings >
-  # Components and the person decides (owner rule W3: quality wins, no automatic downgrade).
+  # pick: the most accurate model within the bar is used by itself. recommend: it is only shown in Settings >
+  # Components and the person decides.
   mode: pick
   clip_s: 6
   runs: 3
-  min_speed_x: 2.0
-  # On battery the bar is higher, so battery never picks a heavier model than power.
-  battery_min_speed_x: 2.5
+  # the benchmark's sentences are repeated until one timed pass holds this many seconds of speech
+  bench_audio_s: 30
+  # PB-271: the default is kept while its RTF is at most this; above it the most accurate offered model within it
+  max_rtf: 0.6
+  # On battery the bar is lower, so battery never picks a heavier model than power.
+  battery_max_rtf: 0.4
   # a call shorter than this many seconds of decoded speech does not update the measure
   call_min_audio_s: 60
+# PB-271 (owner rule W3, quality wins): a lighter model is picked by itself only when it is verified and its WER on
+# every set below is no more than max_wer_loss points over the default's. Nothing passes: the default stays and the
+# transcript may lag. A person can still choose any listed model in Settings > Components.
+offer:
+  max_wer_loss: 1.0
+  langs: [uk, en, mixed]
 # During a call the model never changes (W3, and a second model would not fit an 8 GB Mac). When segments wait, the
 # engine decodes longer chunks: the waiting phrases of each side are merged into one decode (Whisper costs about the
 # same per call whatever the length; the other side's turn between them is not a pause; the mic's run ends where the
@@ -37,3 +71,7 @@ backlog:
   max_segment: 20.0      # the segmenter's hard cut while behind (normal: 9)
   soft_segment: 14.0     # ... and its soft cut (normal: 6)
   warn_at: 5             # the log line "N segments waiting, transcription is behind" from this many
+  # PB-271: more than this many waiting segments set the 'behind' flag (asr_choice.BEHIND): live translation and the
+  # line embedding wait until the queue is back at resume_secondary_at. Both moments are logged.
+  pause_secondary_over: 20
+  resume_secondary_at: 2
