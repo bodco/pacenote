@@ -2238,6 +2238,11 @@ class Cards:
                 return "too early"              # PB-252: never spent by meaning in the first 10 minutes
             if cid not in self.last and (not self.sheet_ok(c, cid, line) or c.get("promise") and pm_refuses(line.text)):
                 return "sheet"                  # PB-252 review r1: a refusal never spends a red line by meaning
+            if cid not in self.last and (c.get("promise") or c.get("pm_rule")) and pm_defers(line.text):
+                return "sheet"                  # PB-252 review r2: nor does putting the answer off (our own ready phrase)
+            if cid not in self.last and c.get("pm_rule") and not c.get("promise") \
+                    and not pm_rule_hit(c["pm_rule"], line.text):
+                return "sheet"                  # PB-252 review r2: a limit point by meaning only when its rule holds
             # 2026-11-02 (a client monthly review): the same card came back 5 and 15 min later. 0.9.2 (audit 04.11: the
             # HubSpot card again after 21 min): by meaning a card shows once per call; again only by its trigger.
             if cid in self.last:
@@ -3044,11 +3049,44 @@ def _pm_sentences(text: str) -> list[str]:
     return [m.group(0) for m in _PM_SENT.finditer(text or "") if not PM_ASKED.search(m.group(0))]
 
 
+# PB-252 review r2: a clause that puts the answer off is no promise ("Let me check with the team, and I will come back with
+# a date", Pacenote's own ready phrases); it names no price or hours of its own
+PM_DEFER = re.compile(
+    r"\b(?:come|get|circle) back (?:to (?:you|us) )?with\b|\bget back to (?:you|us)\b|\bcheck (?:it |this |that )?with "
+    r"(?:the|my|our) team\b|\bestimate (?:it |this |that |them )?(?:separately|first)\b|"
+    r"\bsend (?:you |over )?(?:an?|the) (?:estimate|quote)\b|\b(?:an?|the) estimate first\b|"
+    r"(?<!\w)(?:повернус[яь]|повернемос[яь]|повернутис[яь]|повернусь)\s+з|звір\w*\s+з\s+командою|"
+    r"оцінимо(?:\s+це)?\s+окремо|надішлемо\s+оцінку", re.I | re.U)
+# weaker cues put the answer off only when the clause names no value or act of its own ("Sure, we'll take a look at it
+# and have it ready by Friday" is a date promise)
+PM_DEFER_SOFT = re.compile(
+    r"\b(?:look|have a look|take a look) (?:at|into) (?:it|this|that)\b|"
+    r"\b(?:let['’]s|let me|we will|we['’]ll|i will|i['’]ll)\s+(?:first\s+)?(?:agree|confirm|align|double-check)\b|"
+    r"\b(?:after|before|until|once) (?:the|an|our|we (?:have|do) the) estimate\b|\blater\b|"
+    r"\b(?:walk (?:you |them )?through|go (?:through|over)|talk (?:about|through)|discuss)\b|"
+    r"(?<!\w)(?:пізніше|обговоримо|обговорити|пройдемося)(?!\w)|"
+    r"(?<!\w)(?:після|до) оцінки|(?<!\w)оцінимо(?!\w)|подивитис[яь]|подивимос[яь]|"
+    r"давайте\s+(?:спершу\s+)?(?:погодимо|підтвердимо|звіримо|уточнимо)", re.I | re.U)
+
+
+def pm_defers(text: str) -> bool:
+    """Any clause of the line that puts the answer off (a card by meaning cannot tell which clause it matched)."""
+    return bool(PM_DEFER.search(text or "") or PM_DEFER_SOFT.search(text or ""))
+
+
+def _pm_put_off(cl: str) -> bool:
+    if PM_MONEY.search(cl) or PM_HOURS.search(cl):
+        return False                           # "I'll come back with an estimate of 5,000 dollars" names the price
+    if PM_DEFER.search(cl):
+        return True
+    return bool(PM_DEFER_SOFT.search(cl)) and not any(rx.search(cl) for rx in (PM_DATE, PM_ADD, PM_PROD_ACT, PM_LONG))
+
+
 def pm_clauses(text: str) -> list[str]:
     """PB-252 review r1: the clauses of a PM line that may hold a promise: never a question sentence, never a clause with a
     negation ("Sorry, I can't promise a timeline yet" refuses; "Don't worry, we'll have it by Friday" promises). A
     negation carries over the comma pieces after it ("I can't promise Friday, January 15") until a "but" or a piece with
-    a promise of its own."""
+    a promise of its own. Review r2: never a clause that puts the answer off, unless it names a price or hours itself."""
     out = []
     for s in _pm_sentences(text):
         parts, neg = _PM_CLAUSE.split(s), False
@@ -3062,6 +3100,8 @@ def pm_clauses(text: str) -> list[str]:
             if neg and not PROMISE_CUE.search(cl):
                 continue
             neg = False
+            if _pm_put_off(cl):
+                continue                       # "I will come back with a date"
             if cl.strip():
                 out.append(cl)
     return out
@@ -3133,7 +3173,8 @@ PM_BLAME = re.compile(r"\b(?:my|our) (?:fault|mistake|bad|bug|screw-?up)\b|\btha
                       r"\bwe (?:messed|screwed) (?:it )?up\b|\bwe (?:broke|caused) (?:it|that|this)\b|"
                       r"\b(?:i|we) (?:take|accept) (?:the |full )?(?:blame|responsibility)\b|\bwe(?:'re| are) to blame\b|"
                       r"(?:моя|наша) (?:вина|помилка)|ми (?:винні|зламали|накосячили)|я (?:винен|винна)|це на нас", re.I | re.U)
-PM_IFRCA = re.compile(r"\b(?:if|whether|rca|root cause)\b|(?:^|\s)(?:якщо|чи)(?!\w)", re.I | re.U)
+PM_IFRCA = re.compile(r"\b(?:if|whether)\b|(?:^|\s)(?:якщо|чи)(?!\w)", re.I | re.U)
+PM_RCA = re.compile(r"\b(?:rca|root cause)\b", re.I | re.U)    # review r2: "no need for an RCA" holds nothing
 # the kinds of a red line, from its label, text and keywords (both languages)
 RED_KINDS = (("money", re.compile(r"\b(?:prices?|pricing|costs?|budgets?|money|figures|numbers|rates?|amounts?|discounts?)\b|"
                                   r"цін\w*|цифр\w*|бюджет\w*|грош\w*|вартіст\w*|ставк\w*|сум[аиу]\b|знижк\w*", re.I | re.U)),
@@ -3142,30 +3183,50 @@ RED_KINDS = (("money", re.compile(r"\b(?:prices?|pricing|costs?|budgets?|money|f
                                  r"дедлайн\w*", re.I | re.U)))
 
 
+# PB-252 review r2: a hedge right after a negation is the violation itself ("no charge", "free of charge", "without a CR",
+# "we won't bill you", "not in the plan", "no need for an RCA", "без оплати"), never a hedge
+PM_HEDGE_NOT = re.compile(r"(?:\bno|\bnot|n['’]t|\bnever|\bwithout|\bfree of|(?<!\w)без|(?<!\w)не|(?<!\w)ні)\s+(?:\S+\s+){0,2}$|"
+                          r"\bno need (?:for|of)\s+(?:\S+\s+)?$", re.I | re.U)
+# a value named without "we will" ("It will cost 5k dollars", "We should be able to deliver by the 15th")
+PM_VALUE_CUE = re.compile(r"\b(?:it|that|this)(?:['’]ll| will| would| should)\s+(?:cost|come to|take|be ready)\b|"
+                          r"\bshould be able to\b|\b(?:we|i) should (?:have|deliver|ship|finish|be done)\b", re.I | re.U)
+
+
+def _pm_hedged(rx: "re.Pattern", text: str) -> bool:
+    """A hedge (a price, an estimate, the plan, an RCA) that is not negated right before it."""
+    return any(not PM_HEDGE_NOT.search(text[:m.start()]) for m in rx.finditer(text))
+
+
+RED_ESTIMATE_WORD = re.compile(r"(?:estimat|оцін)", re.I | re.U)
+
+
 def pm_rule_hit(rule: str, text: str) -> bool:
     """PB-252: does the PM's line cross this point? Owner 15.12: scope given away = agreeing to something new without
     "we will estimate" or "separately"; free work = more than about 2 hours with no price, CR or estimate; the client's
     production = changing, deleting or running something there outside the agreed plan; self-blame = taking the
-    blame before an RCA. Only the clauses that are not negated and not a question count (review r1: a refusal must not
-    take the once-a-call point); the hedges ("separately", a price, "as agreed", "if") count anywhere in the line."""
+    blame before an RCA. Only the clauses that are not negated, not a question and not put off count (review r1, r2: a
+    refusal or a deferral must not take the once-a-call point); the hedges ("separately", a price, "as agreed", "if")
+    count anywhere in the line, but not when negated ("no charge", "without a CR": review r2)."""
     t = text or ""
     if rule == "blame":     # a negation only right before the blame cancels it ("our fault that we didn't test it")
-        return not PM_IFRCA.search(t) and any(not PM_BLAME_NOT.search(s[:m.start()])
-                                              for s in _pm_sentences(t) for m in PM_BLAME.finditer(s))
+        return not PM_IFRCA.search(t) and not _pm_hedged(PM_RCA, t) and any(not PM_BLAME_NOT.search(s[:m.start()])
+                                                   for s in _pm_sentences(t) for m in PM_BLAME.finditer(s))
     cls = pm_clauses(t)
     said = ", ".join(cls)
     if not said:
         return False
+    cue = PROMISE_CUE.search(said) or PM_VALUE_CUE.search(said)
     if rule == "date":
-        return bool(PROMISE_CUE.search(said) and any(PM_DATE.search(cl) and not PM_DATE_SOFT.search(cl) for cl in cls))
+        return bool(cue and any(PM_DATE.search(cl) and not PM_DATE_SOFT.search(cl) for cl in cls))
     if rule in ("money", "hours"):
-        return bool((PM_MONEY if rule == "money" else PM_HOURS).search(said) and PROMISE_CUE.search(said))
+        return bool((PM_MONEY if rule == "money" else PM_HOURS).search(said) and cue)
     if rule == "scope":
-        return bool(PM_ADD.search(said) and not PM_HEDGE.search(t))
+        return bool(PM_ADD.search(said) and not _pm_hedged(PM_HEDGE, t))
     if rule == "free":
-        return bool(PM_LONG.search(said) and PROMISE_CUE.search(said) and not PM_PAID.search(t))
+        return bool(PM_LONG.search(said) and PROMISE_CUE.search(said) and not _pm_hedged(PM_PAID, t))
     if rule == "prod":
-        return bool(PM_PROD_ACT.search(PM_STATUS.sub(" ", said)) and PROMISE_CUE.search(said) and not PM_AGREED.search(t))
+        return bool(PM_PROD_ACT.search(PM_STATUS.sub(" ", said)) and PROMISE_CUE.search(said)
+                    and not _pm_hedged(PM_AGREED, t))
     return False
 
 
@@ -3384,8 +3445,13 @@ def sheet_cards(sheet: dict) -> list[dict]:
         kw = content_stems(_s(f.get("label")) + " " + _s(f.get("text")), RED_STOP | names, 6)
         phr = [_s(k).lower() for k in f.get("keywords") or [] if len(_s(k)) >= 4
                and not set(tokens(_s(k))) & names][:6]
-        topic = {"kw": kw, "kw_min": 1 if len(kw) <= 2 else 2, "kw_any": phr, "promise": True} if kw or phr else {}
         all_kinds = red_kinds(f)
+        if all_kinds:
+            # review r2: "before the estimate" is the way out of the red line, not its topic ("we will send an estimate
+            # first" took the once-a-call point); the kind words stay ("Sure, I can give you a fixed price")
+            kw = [w for w in kw if not RED_ESTIMATE_WORD.match(w)]
+            phr = [p for p in phr if not any(RED_ESTIMATE_WORD.match(w) for w in tokens(p))]
+        topic = {"kw": kw, "kw_min": 1 if len(kw) <= 2 else 2, "kw_any": phr, "promise": True} if kw or phr else {}
         kinds = [k for k in all_kinds if k not in taken]
         for i, k in enumerate(kinds):
             taken.add(k)

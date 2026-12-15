@@ -3574,10 +3574,10 @@ switched AI.
 when their topic comes up (never one you already asked; a preset without an Agenda block shows them as the agenda strip
 too, once); Red lines warn only when you sound like promising something
 on the list, once per point: a red line about prices, hours or dates warns when you name an amount, hours or a date as
-a promise (never when you refuse one or ask about it), in whatever language the call is, and on a client call (sales intro, upsell, repeat call, client sync) your
+a promise (never when you refuse one, ask about it or put the answer off, such as "I will come back with a date"), in whatever language the call is, and on a client call (sales intro, upsell, repeat call, client sync) your
 own words are also checked against four general limits (new scope without "we will estimate it" or "separately", more
 than about 2 hours of work with no price, CR or estimate, changing or running something on the client's production
-outside the agreed plan, taking the blame before an RCA), and a date you promise warns once when the sheet has no date
+outside the agreed plan, taking the blame before an RCA; "no charge" or "without a CR" does not count as a price or a CR), and a date you promise warns once when the sheet has no date
 red line; My focus points show when the other side names them, as before the sheet; every Agenda point that has options, what exists or what to decide gets its own fact card with those lines
 (shown once when the point comes up; the checklist strip stays as it was); an Agenda item that is a list ("3 to confirm") keeps its points in the sheet (the brief and the strip show the item as one line for now); facts answer with their source number "[2]"; Best outcome is checked before you close (never in the first 10 minutes); 5 minutes before the planned end, or once both sides say goodbye after 10 minutes (when the planned end is not known, at the first goodbye), one card lists our promises with their dates, theirs, and the agenda items and best outcome points not covered yet; Structure and
 roles gives the slides with a colleague's backup text. A stand-up sheet gives one "My update" card in the normal window,

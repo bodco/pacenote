@@ -344,3 +344,103 @@ def test_an_early_goodbye_never_fires_the_closing_card_later(tmp_path):
     clock["t"] = 36000 + 11 * 60
     eng.tick()
     assert _closing(tmp_path) == []
+
+
+# ---------------------------------------------------------------- review r2
+
+def _english_sheet():
+    case = _case()
+    case["sheet"]["language"] = "en"
+    for b in case["sheet"]["blocks"]:
+        if b["type"] == "red_lines":
+            for f in b["facts"]:
+                if f["id"] == "f-red-numbers":
+                    f.update(label="No numbers", text="No numbers, hours or dates before the estimate",
+                             keywords=["numbers", "dates", "estimate", "timeline"])
+    return case["sheet"]
+
+
+def test_a_deferral_never_spends_a_point_on_either_sheet(T, tmp_path):
+    """Review r2 blocker 2: Pacenote's own ready phrases (put off the number, check with the team, estimate first) took
+    the once-a-call point on an English Sheet, so the real price later was silent. Every LIMIT_PHRASES line, en and uk,
+    on an English and a Ukrainian Sheet, gives no card, also by meaning; a real price after them still gives the point."""
+    for name, sheet in (("uk", _case()["sheet"]), ("en", _english_sheet())):
+        sl, c, tips = _wire(T, tmp_path, sheet)
+        c._load()
+        for k, ph in T.LIMIT_PHRASES.items():
+            for lg, text in ph.items():
+                line = T.Line(channel="me", t=1.0, lang=lg, text=text)
+                c.check(line)
+                for cid in ("ms-red-f-red-numbers.money", "ms-red-f-red-numbers.date"):
+                    assert c.fire_semantic(cid, line, 0.9) == "sheet", (name, k, lg, cid)
+        assert _cards(tips) == [], (name, [r["card"] for r in _cards(tips)])
+        c.check(T.Line(channel="me", t=2.0, lang="en", text="Let me check with the team, but roughly 5,000 dollars."))
+        assert len(_by_card(tips).get("ms-red-f-red-numbers.money", [])) == 1, name
+        tips.write_text("")
+
+
+def test_putting_off_or_naming_the_topic_never_spends_the_money_point(T, tmp_path):
+    for name, sheet, lines in (("en", _english_sheet(), ("We'll give you the numbers after the estimate.",
+                                                         "Sure, I'll walk you through the numbers.",
+                                                         "Sure, we will talk about dates later.")),
+                               ("uk", _case()["sheet"], ("Можемо назвати цифри після оцінки.", "Оцінимо, тоді звісно."))):
+        sl, c, tips = _wire(T, tmp_path, sheet)
+        for text in lines:
+            c.check(T.Line(channel="me", t=1.0, lang=name, text=text))
+        assert not [r for r in _cards(tips) if r["card"].startswith("ms-red-f-red-numbers")], name
+        tips.write_text("")
+
+
+def test_a_weak_deferral_keeps_the_promise_in_its_clause(T):
+    assert T.pm_rule_hit("date", "Sure, we'll take a look at it and have it ready by Friday.")
+    assert T.pm_rule_hit("scope", "Sure, we'll look at it and we'll add the export too.")
+    assert T.pm_rule_hit("date", "Sure, we'll deliver by Friday after the estimate.")
+
+
+def test_a_doubt_about_the_blame_is_no_blame(T):
+    for text in ("I'm not sure if it was our fault.", "I don't know whether that's on us.", "Не знаю, чи це наша вина."):
+        assert not T.pm_rule_hit("blame", text), text
+    assert T.pm_rule_hit("scope", "Sure, we'll add the export too, without any extra cost.")
+
+
+def test_a_deferral_with_a_value_still_crosses_the_line(T):
+    assert T.pm_rule_hit("money", "I'll come back with an estimate of 5,000 dollars.")
+    assert T.pm_rule_hit("hours", "Let me check with the team, but it will take around 20 hours.")
+    assert not T.pm_rule_hit("date", "I will come back with a date by Friday.")      # our follow-up, not a delivery
+
+
+def test_a_negated_hedge_does_not_hold_the_limit(T):
+    """Review r2 blocker 1: "no charge", "without a CR", "not in the plan", "no need for an RCA" are the violation itself;
+    a hedge counts only when it is not negated."""
+    for rule, text in (("free", "We will spend a week on it, no charge."),
+                       ("free", "Sure, we can spend a week on it, free of charge."),
+                       ("free", "Sure, we can spend a week on it without a CR."),
+                       ("free", "We can spend a week on it, we won't bill you."),
+                       ("free", "Зробимо за три дні, без оплати."),
+                       ("scope", "Sure, we'll add the export too, at no extra cost."),
+                       ("scope", "Sure, we'll add the export too, no need for an estimate."),
+                       ("scope", "Так, додамо експорт, без оцінки."),
+                       ("prod", "Sure, we'll restart production, it's not in the plan but fine."),
+                       ("blame", "Yes, that's our fault, no need for an RCA.")):
+        assert T.pm_rule_hit(rule, text), text
+    for rule, text in (("scope", "Sure, we can add that, we will estimate it separately."),
+                       ("free", "We can spend two days on it, I'll send a change request."),
+                       ("free", "We can spend two weeks on it, but we won't start before the estimate."),
+                       ("prod", "We could restart the server on production as agreed in the plan."),
+                       ("blame", "If it was our fault, the RCA will show it.")):
+        assert not T.pm_rule_hit(rule, text), text
+
+
+def test_a_negated_hedge_through_the_card(T, tmp_path):
+    sl, c, tips = _wire(T, tmp_path, _case()["sheet"])
+    c.check(T.Line(channel="me", t=1.0, lang="en", text="We will spend a week on it, no charge."))
+    c.check(T.Line(channel="me", t=2.0, lang="en", text="Yes, that's our fault, no need for an RCA."))
+    got = _by_card(tips)
+    assert len(got.get("pm-free", [])) == 1 and len(got.get("pm-blame", [])) == 1
+
+
+def test_a_price_or_a_date_said_without_we_will(T):
+    """Review r2 (60): "It will cost..." and "We should be able to deliver by..." are promises too."""
+    assert T.pm_rule_hit("money", "It will cost 5k dollars.")
+    assert T.pm_rule_hit("date", "We should be able to deliver by the 15th.")
+    assert not T.pm_rule_hit("money", "The last project cost 5k dollars.")
