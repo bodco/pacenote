@@ -22,6 +22,9 @@ public struct BuildVariant: Equatable {
     public var badge: String = ""
     /// PB-278: the bundle id of the old app whose settings a first launch may copy (CarryOver); empty: none.
     public var carryFromBundleID: String = ""
+    /// PB-278 (review round 1): the data folder under <work folder>/Tools ("LiveTips-dev" for Dev, from the variant file
+    /// field ownDataFolder); empty keeps "LiveTips" (Prod and the own build). A value with a path separator is ignored.
+    public var dataFolder: String = ""
 
     public static let infoKey = "PNVariant"
     public static let urlFields = ["api", "console", "site", "website", "privacy", "terms", "telemetry", "source"]
@@ -35,7 +38,8 @@ public struct BuildVariant: Equatable {
         return BuildVariant(id: id, api: s("api"), console: s("console"), site: s("site"), website: s("website"),
                             privacy: s("privacy"), terms: s("terms"), telemetry: s("telemetry"), source: s("source"),
                             entitlementKeys: (d["entitlementKeys"] as? [String: String]) ?? [:], bundleID: s("bundleID"), support: s("support"),
-                            badge: s("badge"), carryFromBundleID: s("carryFromBundleID"))
+                            badge: s("badge"), carryFromBundleID: s("carryFromBundleID"),
+                            dataFolder: s("dataFolder").contains("/") || s("dataFolder").hasPrefix(".") ? "" : s("dataFolder"))
     }
 
     /// An app/variants/<id>.json file (the URL fields sit under "urls").
@@ -44,6 +48,7 @@ public struct BuildVariant: Equatable {
         var flat: [String: Any] = (o["urls"] as? [String: Any]) ?? [:]
         flat["id"] = o["id"]; flat["entitlementKeys"] = o["entitlementKeys"]; flat["bundleID"] = o["bundleID"]; flat["support"] = o["support"]
         flat["badge"] = o["badge"]; flat["carryFromBundleID"] = (o["carryFrom"] as? [String: Any])?["bundleID"]
+        if (o["ownDataFolder"] as? Bool) == true { flat["dataFolder"] = SupportFolder.name(bundleID: o["bundleID"] as? String) }
         return from(plist: flat)
     }
 

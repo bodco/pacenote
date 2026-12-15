@@ -73,7 +73,7 @@ def test_prod_dev_and_own_build_have_three_different_support_folders():
 def test_prod_info_plist_is_byte_for_byte_as_before():
     now = variant_render.render("pacenote").encode()
     assert now == GOLDEN.read_bytes().replace(b"\r\n", b"\n")      # a Windows checkout may turn the fixture's LF into CRLF
-    assert b"badge" not in now and b"carryFrom" not in now
+    assert b"badge" not in now and b"carryFrom" not in now and b"dataFolder" not in now
 
 
 def test_dev_info_plist_has_the_new_id_the_dev_feed_and_the_dev_key():
@@ -105,7 +105,7 @@ def test_a_bad_badge_stops_the_build(tmp_path, bad):
 
 
 def test_carry_over_names_the_old_shared_id_only_in_the_dev_variant():
-    assert v.load("volya")["carryFrom"] == {"bundleID": PROD_ID}    # Maria's old Volya app had the shared id
+    assert v.load("volya")["carryFrom"] == {"bundleID": PROD_ID}    # the old Volya app had the shared id
     assert "carryFrom" not in v.load("pacenote")
     assert f"<key>carryFromBundleID</key><string>{PROD_ID}</string>" in run("plist", "volya").stdout
     assert "carryFrom" not in run("plist", "pacenote").stdout
@@ -120,4 +120,30 @@ def test_a_bad_carry_from_stops_the_build(tmp_path, carry):
     cfg["carryFrom"] = carry
     (tmp_path / "volya.json").write_text(json.dumps(cfg))
     with pytest.raises(v.VariantError, match="carryFrom"):
+        v.load("volya", tmp_path)
+
+
+def test_dev_keeps_its_data_in_its_own_work_folder_entry():
+    # Review round 1 (B1): with a work folder the data root was <work>/Tools/LiveTips for every build, so Dev wrote
+    # into Prod's data. Dev opts in to its own folder in the variant file; Prod and the own build keep "LiveTips".
+    assert v.load("volya")["ownDataFolder"] is True and v.folder(DEV_ID) == "LiveTips-dev"
+    assert "ownDataFolder" not in v.load("pacenote")
+    assert "<key>dataFolder</key><string>LiveTips-dev</string>" in run("plist", "volya").stdout
+    assert "dataFolder" not in run("plist", "pacenote").stdout
+
+
+@pytest.mark.parametrize("cfg", [{"ownDataFolder": "yes"}, {"ownDataFolder": 1}, {"ownDataFolder": None}])
+def test_a_bad_own_data_folder_stops_the_build(tmp_path, cfg):
+    base = json.loads((ROOT / "app/variants/volya.json").read_text())
+    base.update(cfg)
+    (tmp_path / "volya.json").write_text(json.dumps(base))
+    with pytest.raises(v.VariantError, match="ownDataFolder"):
+        v.load("volya", tmp_path)
+
+
+def test_carry_over_needs_its_own_data_folder(tmp_path):
+    cfg = json.loads((ROOT / "app/variants/volya.json").read_text())
+    cfg.pop("ownDataFolder")
+    (tmp_path / "volya.json").write_text(json.dumps(cfg))
+    with pytest.raises(v.VariantError, match="carryFrom needs ownDataFolder"):
         v.load("volya", tmp_path)

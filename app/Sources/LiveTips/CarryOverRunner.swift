@@ -10,6 +10,8 @@ enum CarryOverRunner {
 
     /// How many items the copy carried over, while the notice has not been shown yet (nil: nothing to say).
     nonisolated(unsafe) private static var pendingCount: Int?
+    /// How many items could not be copied (the notice says so; app.log names them).
+    nonisolated(unsafe) private static var pendingFailed = 0
 
     static func runAtLaunch() {
         let v = BuildVariant.current
@@ -25,11 +27,14 @@ enum CarryOverRunner {
         if env.isEmpty, !UserDefaults.standard.bool(forKey: announcedKey),
            let data = try? Data(contentsOf: markerURL), let m = try? JSONDecoder().decode(CarryOver.Marker.self, from: data) {
             pendingCount = m.copied.count
+            pendingFailed = m.failed?.count ?? 0
         }
         // Which server did the old install use? Two facts, either may be missing: the signing key of its entitlements
         // cache (the cache sits in the old config's app root) and the Info.plist of the old app copies still installed.
         let oldConfig = AppConfig.load(from: old.appendingPathComponent("config.json"))
-        let cache = URL(fileURLWithPath: oldConfig.effectiveAppRoot(appSupport: old.path)).appendingPathComponent("state/entitlements.json")
+        // the old install used the old rule (<work folder>/Tools/LiveTips), not this variant's own data folder
+        let oldRoot = oldConfig.effectiveAppRoot(appSupport: old.path, dataFolder: AppConfig.defaultDataFolder)
+        let cache = URL(fileURLWithPath: oldRoot).appendingPathComponent("state/entitlements.json")
         let kids = CarryOver.signingKeyIDs(entitlementsCache: fm.contents(atPath: cache.path))
         let hosts = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: v.carryFromBundleID).map { url -> String in
             let d = Bundle(url: url)?.object(forInfoDictionaryKey: BuildVariant.infoKey) as? [String: Any]
@@ -46,12 +51,18 @@ enum CarryOverRunner {
             return
         }
         do {
-            let r = try CarryOver.copy(from: old, to: new)
-            let m = CarryOver.Marker(from: old.path, at: ISO8601DateFormatter().string(from: Date()), copied: r.copied)
+            // Review round 1: with a work folder the old data (state/, calls) sits in <work folder>/Tools/LiveTips;
+            // it is copied to this variant's own data folder (Dev: Tools/LiveTips-dev), never shared.
+            let data = CarryOver.dataRoots(oldConfig: oldConfig, oldSupport: old.path, dataFolder: AppConfig.dataFolder)
+            let r = try CarryOver.copy(from: old, to: new, data: data)
+            let m = CarryOver.Marker(from: old.path, at: ISO8601DateFormatter().string(from: Date()), copied: r.copied, failed: r.failed)
             try JSONEncoder().encode(m).write(to: markerURL, options: .atomic)
             UserDefaults.standard.set(false, forKey: announcedKey)
             pendingCount = r.copied.count
-            AppLog.app("carry-over: copied \(r.copied.count) items from \(old.lastPathComponent), \(r.skipped.count) skipped, \(r.pathsRewritten) paths rewritten")
+            pendingFailed = r.failed.count
+            AppLog.app("carry-over: copied \(r.copied.count) items from \(old.lastPathComponent)\(data.map { " and \($0.old)" } ?? ""), "
+                       + "\(r.skipped.count) already there, \(r.pathsRewritten) paths rewritten"
+                       + (r.failed.isEmpty ? "" : "; not copied: \(r.failed.joined(separator: ", "))"))
         } catch {
             AppLog.app("carry-over: failed (\(error.localizedDescription)); nothing was changed in the old folder")
         }
@@ -63,6 +74,7 @@ enum CarryOverRunner {
         guard let n = pendingCount else { return }
         pendingCount = nil
         UserDefaults.standard.set(true, forKey: announcedKey)
-        _ = MovePrompt.run(title: L("carry.title"), text: L("carry.body", ["count": String(n)]), buttons: [.init(L("carry.ok"), primary: true)])
+        let text = L("carry.body", ["count": String(n)]) + (pendingFailed > 0 ? " " + L("carry.partial", ["count": String(pendingFailed)]) : "")
+        _ = MovePrompt.run(title: L("carry.title"), text: text, buttons: [.init(L("carry.ok"), primary: true)])
     }
 }

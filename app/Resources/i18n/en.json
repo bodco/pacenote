@@ -5482,5 +5482,6 @@
  "home.badge.a11y": "{badge} build",
  "carry.title": "Your settings were copied",
  "carry.body": "This is the new separate app. {count} items from your earlier Pacenote folder (settings, projects and call data) were copied here. The earlier app and its folder are untouched, and nothing was moved. Pacenote asks you to sign in once more here, and to enter your API keys again, because this app keeps its own passwords in the Keychain. The speech engine and models are downloaded again in Settings > Components.",
+ "carry.partial": "{count} items could not be copied; app.log names them, and they are still in the earlier folder.",
  "carry.ok": "OK"
 }

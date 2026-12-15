@@ -1,10 +1,11 @@
 {
-  "_doc": "PB-23, PB-278: the Volya build variant, the Dev line (bundle id io.github.bodco.pacenote.dev; Prod keeps its own id; badge is the small label on Home; carryFrom is the old shared bundle id whose settings a first launch may copy, see CarryOver.swift) with its own server, console, update feed and entitlements key). shared lists the fields this variant keeps equal to Pacenote on purpose; CoreChecks (variantPB23) and variant.py fail on any other Pacenote value here. Empty URLs are off until the owner gives the Volya addresses (Google Picker opens the file in the browser, no telemetry, no website, privacy or terms links).",
+  "_doc": "PB-23, PB-278: the Volya build variant, the Dev line (bundle id io.github.bodco.pacenote.dev; Prod keeps its own id; badge is the small label on Home; carryFrom is the old shared bundle id whose settings a first launch may copy, see CarryOver.swift; ownDataFolder gives it its own data folder <work folder>/Tools/LiveTips-dev, Prod keeps Tools/LiveTips) with its own server, console, update feed and entitlements key. shared lists the fields this variant keeps equal to Pacenote on purpose; CoreChecks (variantPB23) and variant.py fail on any other Pacenote value here. Empty URLs are off until the owner gives the Volya addresses (Google Picker opens the file in the browser, no telemetry, no website, privacy or terms links).",
   "id": "volya",
   "name": "Pacenote",
   "bundleID": "io.github.bodco.pacenote.dev",
   "badge": "Dev",
   "carryFrom": {"bundleID": "io.github.example.livetips"},
+  "ownDataFolder": true,
   "defaultStyle": "volya",
   "mark": {"shape": "route-p", "ink": "#1C1D21", "dot": "#0A6CFF", "tileTop": "#FFFFFF", "tileBottom": "#E6E8ED"},
   "urls": {

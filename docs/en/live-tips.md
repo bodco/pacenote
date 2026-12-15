@@ -1333,7 +1333,9 @@ What it does:
   so launch Dev once before you delete the old app), Dev **copies** (never moves) the
   settings, projects and call data into `LiveTips-dev` and says so once; the speech engine and models are downloaded again in
   Settings > Components. A `LiveTips` folder of a Prod install is never copied. After the copy works, remove the old Volya
-  app; the old folder stays where it is until you delete it yourself.
+  app; the old folder stays where it is until you delete it yourself. With a work folder set, Dev keeps its data (state,
+  calls, logs) in `<work folder>/Tools/LiveTips-dev` and Prod keeps it in `<work folder>/Tools/LiveTips` as before, so the
+  two apps never write into the same data; the carry-over copies that data too.
 - Expect rough edges, and report them with log lines, never with transcripts.
 
 ### 14.1 App or skill

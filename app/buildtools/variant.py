@@ -83,6 +83,13 @@ def validate(v, vid):
         need(isinstance(cf, dict) and set(cf) == {"bundleID"}
              and re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", str(cf.get("bundleID", ""))) and cf["bundleID"] != v["bundleID"],
              "carryFrom must be a bundleID (reverse-DNS) other than this variant's own")
+    # PB-278 (review round 1): with a work folder the data root was <work folder>/Tools/LiveTips for every build.
+    # ownDataFolder true gives this variant <work folder>/Tools/<its support folder name> (Dev: LiveTips-dev); absent or
+    # false keeps "LiveTips" (Prod and the own build, as before).
+    if "ownDataFolder" in v:
+        need(isinstance(v["ownDataFolder"], bool), "ownDataFolder must be true or false")
+    # a carry-over copies the old data into this variant's own data folder, so it needs one
+    need("carryFrom" not in v or v.get("ownDataFolder") is True, "carryFrom needs ownDataFolder true (the copied data needs its own folder)")
     shared = v.get("shared")
     need(isinstance(shared, list) and set(shared) <= SHAREABLE, f"shared may list only {sorted(SHAREABLE)}")
 
@@ -151,7 +158,7 @@ def leaks(vid, text, base=DIR, path=""):
     carry = load(vid, base).get("carryFrom", {}).get("bundleID")
     if carry:
         text = text.replace(f"<key>carryFromBundleID</key><string>{escape(carry)}</string>", "")
-    out =sorted(f"{k} {val}" for k, val in foreign(vid, base) if _pattern(k, val).search(text))
+    out = sorted(f"{k} {val}" for k, val in foreign(vid, base) if _pattern(k, val).search(text))
     bad = foreign_names(vid, base)
     return out + sorted(f"name {n}" for n in identity_names(path, text) if n.strip() in bad)
 
@@ -194,6 +201,8 @@ def plist(vid, base=DIR):
     keys = "".join(f"<key>{escape(a)}</key><string>{escape(b)}</string>" for a, b in sorted(v["entitlementKeys"].items()))
     if v.get("badge"):          # PB-278: absent for Prod, so its Info.plist stays byte for byte as before
         rows.append(f"<key>badge</key><string>{escape(v['badge'])}</string>")
+    if v.get("ownDataFolder"):  # absent for Prod: its Info.plist stays byte for byte as before
+        rows.append(f"<key>dataFolder</key><string>{escape(folder(v['bundleID']))}</string>")
     if v.get("carryFrom"):
         rows.append(f"<key>carryFromBundleID</key><string>{escape(v['carryFrom']['bundleID'])}</string>")
     rows.append(f"<key>support</key><string>{escape(v.get('support', ''))}</string>")   # PB-178: not a URL, not an identity token

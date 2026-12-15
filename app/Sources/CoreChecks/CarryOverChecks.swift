@@ -90,4 +90,61 @@ func carryOverPB278() {
     var n = 0
     let kept = CarryOver.rewritePaths("/a/LiveTipsX/y", from: "/a/LiveTips", to: "/b", count: &n) as? String
     expect(kept == "/a/LiveTipsX/y" && n == 0, "PB-278: only a whole path component is rewritten")
+
+    // 5. Review round 1 (B1): with a work folder the data root was <work>/Tools/LiveTips for every build, so a fresh
+    //    Dev wrote into Prod's data. Dev opts in to its own folder in the variant file; Prod and the own build do not.
+    expect(dev.dataFolder == "LiveTips-dev" && pn.dataFolder.isEmpty, "PB-278 r1: Dev has its own data folder, Prod keeps the default (\(dev.dataFolder))")
+    expect(BuildVariant.from(plist: ["id": "volya", "dataFolder": "../x"])?.dataFolder == ""
+           && BuildVariant.from(plist: ["id": "volya", "dataFolder": "a/b"])?.dataFolder == "", "PB-278 r1: a data folder with a path in it is ignored")
+    var w = AppConfig(); w.workRoot = "/w"
+    let prodRoot = w.effectiveAppRoot(appSupport: "/AS/LiveTips", dataFolder: pn.dataFolder.isEmpty ? AppConfig.defaultDataFolder : pn.dataFolder)
+    let devRoot = w.effectiveAppRoot(appSupport: "/AS/LiveTips-dev", dataFolder: dev.dataFolder)
+    expect(prodRoot == "/w/Tools/LiveTips" && devRoot == "/w/Tools/LiveTips-dev",
+           "PB-278 r1: with a work folder Prod and the own build stay in Tools/LiveTips, Dev is in Tools/LiveTips-dev (\(prodRoot), \(devRoot))")
+    var x = AppConfig(); x.workRoot = "/w"; x.appRoot = "/custom"
+    expect(x.effectiveAppRoot(appSupport: "/AS", dataFolder: "LiveTips-dev") == "/custom"
+           && AppConfig().effectiveAppRoot(appSupport: "/AS", dataFolder: "LiveTips-dev") == "/AS", "PB-278 r1: an explicit app folder and no work folder are as before")
+
+    // 6. Review round 1 (B1): the carry-over copies the old data root too when it is outside the support folder
+    func layout(_ name: String, appRoot: (URL) -> String?, work: Bool) {
+        let base = fm.temporaryDirectory.appendingPathComponent("pb278r1-\(name)-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: base) }
+        let o = base.appendingPathComponent("AS/LiveTips"), nw = base.appendingPathComponent("AS/LiveTips-dev")
+        let workDir = base.appendingPathComponent("work")
+        try? fm.createDirectory(at: o, withIntermediateDirectories: true)
+        var c: [String: Any] = ["name": "Emily"]
+        if work { c["workRoot"] = workDir.path }
+        if let a = appRoot(base) { c["appRoot"] = a }
+        try? JSONSerialization.data(withJSONObject: c).write(to: o.appendingPathComponent("config.json"))
+        let oldCfg = AppConfig.load(from: o.appendingPathComponent("config.json"))
+        let oldRoot = URL(fileURLWithPath: oldCfg.effectiveAppRoot(appSupport: o.path, dataFolder: AppConfig.defaultDataFolder))
+        try? fm.createDirectory(at: oldRoot.appendingPathComponent("state"), withIntermediateDirectories: true)
+        try? fm.createDirectory(at: oldRoot.appendingPathComponent(".venv"), withIntermediateDirectories: true)
+        try? Data("call".utf8).write(to: oldRoot.appendingPathComponent("state/call.json"))
+        let before = (try? fm.subpathsOfDirectory(atPath: base.path).sorted()) ?? []
+        let data = CarryOver.dataRoots(oldConfig: oldCfg, oldSupport: o.path, dataFolder: "LiveTips-dev")
+        let res = try? CarryOver.copy(from: o, to: nw, data: data)
+        let newCfg = AppConfig.load(from: nw.appendingPathComponent("config.json"))
+        let newRoot = newCfg.effectiveAppRoot(appSupport: nw.path, dataFolder: "LiveTips-dev")
+        expect(data != nil && newRoot != oldRoot.path && newRoot == data?.new, "PB-278 r1 \(name): Dev's data root is its own (\(newRoot) vs \(oldRoot.path))")
+        expect(fm.fileExists(atPath: newRoot + "/state/call.json") && !fm.fileExists(atPath: newRoot + "/.venv") && res?.failed == [],
+               "PB-278 r1 \(name): the call data is in Dev's data root, the runtime is not")
+        let after = ((try? fm.subpathsOfDirectory(atPath: base.path).sorted()) ?? []).filter { !$0.hasPrefix("AS/LiveTips-dev") && !$0.contains("LiveTips-dev") }
+        expect(after == before, "PB-278 r1 \(name): the old folders are untouched")
+    }
+    layout("work folder", appRoot: { _ in nil }, work: true)
+    layout("app folder outside", appRoot: { $0.appendingPathComponent("code/Tools/LiveTips").path }, work: true)
+    layout("app folder with a tilde", appRoot: { b in
+        let home = NSHomeDirectory()
+        let p = b.appendingPathComponent("code/LiveTips").path
+        return p.hasPrefix(home + "/") ? "~" + String(p.dropFirst(home.count)) : p
+    }, work: false)
+    var tn = 0
+    let tilde = CarryOver.rewritePaths("~/x/LiveTips/state", pairs: [(NSHomeDirectory() + "/x/LiveTips", "/new/LiveTips-dev")], count: &tn) as? String
+    expect(tilde == "/new/LiveTips-dev/state" && tn == 1, "PB-278 r1: a path written with ~ is found and rewritten (\(tilde ?? "nil"))")
+    // no work folder: the data is in the support folder, the support copy carries it (the case of section 4)
+    expect(CarryOver.dataRoots(oldConfig: AppConfig(), oldSupport: "/AS/LiveTips", dataFolder: "LiveTips-dev") == nil,
+           "PB-278 r1: without a work folder there is no separate data root")
+    var inside = AppConfig(); inside.appRoot = "/AS/LiveTips/state"
+    expect(CarryOver.dataRoots(oldConfig: inside, oldSupport: "/AS/LiveTips", dataFolder: "LiveTips-dev") == nil, "PB-278 r1: an app folder inside the old folder is carried by the support copy")
 }
