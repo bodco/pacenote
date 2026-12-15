@@ -181,6 +181,9 @@ def run_output(args, timeout: float, **kw) -> str:
             out, _err = p.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             kill_tree(p)
-            p.communicate()
+            if sys.platform == "win32":
+                p.communicate()      # as subprocess.run: drain the pipes, the tree is gone after taskkill /T
+            else:
+                p.wait()             # as subprocess.run on POSIX: a grandchild may still hold the pipes
             raise
     return out or ""
