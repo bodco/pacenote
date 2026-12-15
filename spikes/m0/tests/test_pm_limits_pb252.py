@@ -655,15 +655,17 @@ def test_r5_a_delivery_date_still_fires_through_the_card(T, tmp_path):
             assert len([r for r in _cards(tips) if r["card"].endswith(".date")]) == 1, (name, text)
 
 
-def test_r5_an_act_on_no_list_never_spends_the_dates_point(T):
-    """Closed design: a verb on neither list ("think about it", "sort out the invite") stays silent."""
-    for verb in ("think about it", "ping Emily", "sort out the invite", "bring it up", "mention it", "plan it",
-                 "prepare the questions"):
+def test_r6_only_the_closed_think_or_talk_class_keeps_the_dates_point(T):
+    """Review r6: the closed lists are the answer acts and the "think, plan, prepare the questions, tell, ask" class.
+    Any other act with a promise and a date is delivery, also one on no list ("sort out the invite")."""
+    for verb in ("think about it", "ping Emily", "bring it up", "mention it", "plan it", "prepare the questions"):
         for when in ("by Friday", "next week", "tomorrow"):
             text = f"Sure, we'll {verb} {when}."
             assert not T.pm_rule_hit("date", text), text
     for text in ("Звісно, подумаємо до п'ятниці.", "Звісно, погуглимо це завтра."):
         assert not T.pm_rule_hit("date", text), text
+    for when in ("by Friday", "next week", "tomorrow"):
+        assert T.pm_rule_hit("date", f"Sure, we'll sort out the invite {when}."), when
 
 
 def test_r5_a_reply_about_the_red_line_topic_never_spends_the_dates_point(T, tmp_path):
@@ -676,3 +678,56 @@ def test_r5_a_reply_about_the_red_line_topic_never_spends_the_dates_point(T, tmp
         assert not [r for r in _cards(tips) if r["card"].endswith(".date")], text
         c.check(T.Line(channel="me", t=2.0, lang="en", text="Sure, we'll deliver it by Friday."))
         assert len([r for r in _cards(tips) if r["card"].endswith(".date")]) == 1, text
+
+
+# ---------------------------------------------------------------- review r6
+
+# a promise with a date and an act on no list delivered on 30d40e51 and went silent in r5 (closed list of delivery acts)
+R6_DELIVERY = ("We'll add SSO by Friday.", "We'll have the API by Friday.", "We'll update the dashboard by Monday.",
+               "We'll change the colors by Monday.", "We'll make it work by Friday.", "We'll set it up by Friday.",
+               "We'll integrate Stripe next week.", "We'll send it to you by Friday.", "We'll get it to you by Friday.",
+               "We'll add the export next week.", "We'll send you the new version by Friday.",
+               "We'll create the reports by Friday.", "We'll connect it to your CRM by Monday.",
+               "We'll provide the API by Friday.", "We'll write the integration by Friday.",
+               "We'll have the new screens by next week.", "We'll make the changes by Friday.",
+               "We'll check it and add SSO by Friday.",
+               # silent before r5 too: Ukrainian "we will" forms and a promise without "we will"
+               "Додамо це до п'ятниці.", "Оновимо до понеділка.", "Підключимо до понеділка.",
+               "Надішлемо вам версію до п'ятниці.", "It will be live by Friday.",
+               "The fix will be on staging by Friday.", "You will get it by Friday.", "Let's say we deliver it next week.",
+               # an answer word after the date, "think", "later" or the client's words never take the date away
+               "I think it should be ready by Friday.", "I think we'll add SSO by Friday.",
+               "We'll add the export you asked for by Friday.", "We'll add the report you mentioned by Monday.",
+               "We'll make sure it'll be out by Friday.", "We'll add SSO by Friday for the sync.",
+               "We'll have the new screens by next week for the call.", "We'll add SSO later this week.")
+# the answer class and the closed "think, plan, prepare the questions, tell, ask, be away" class stay silent
+R6_QUIET = ("We'll send you an update by Friday.", "I'll ask the team tomorrow.", "I'll tell you on Monday.",
+            "We'll be in touch next week.", "See you on Monday.", "I'll be out next week.", "We'll know more by Friday.",
+            "Sure. The office is closed on Friday.", "We'll fix the agenda and send it tomorrow.",
+            "Спитаємо команду завтра.", "Скажемо вам у понеділок.",
+            # a request to the client, waiting, being away and a soft deferral are no delivery
+            "We'll need the credentials from you by Friday.", "We'll see next week.", "I'll be back on Monday.",
+            "We'll wait until Monday.", "We'll have more details by Friday.", "The team will be there on Friday.",
+            "On Friday we'll have a call.", "We'll double-check it on Friday.", "Let's align on Monday.",
+            "Давайте уточнимо в понеділок.")
+
+
+def test_r6_a_promise_with_a_date_and_any_act_spends_the_dates_point(T, tmp_path):
+    """Review r6 blocker: delivery was a closed list, so "We'll add SSO by Friday" crossed "no dates" in silence (the
+    08.12 class of miss). Now only the answer and think classes are closed; any other act with a promise and a date
+    delivers."""
+    for name, sheet in (("fixture", _case()["sheet"]), ("dates", _dates_sheet())):
+        for text in R6_DELIVERY:
+            sl, c, tips = _wire(T, tmp_path, sheet)
+            c.check(T.Line(channel="me", t=1.0, lang=_uk(text), text=text))
+            assert len([r for r in _cards(tips) if r["card"].endswith(".date")]) == 1, (name, text)
+
+
+def test_r6_the_closed_classes_keep_the_point_for_the_real_promise(T, tmp_path):
+    for name, sheet in (("fixture", _case()["sheet"]), ("dates", _dates_sheet())):
+        for text in R6_QUIET:
+            sl, c, tips = _wire(T, tmp_path, sheet)
+            c.check(T.Line(channel="me", t=1.0, lang=_uk(text), text=text))
+            assert not [r for r in _cards(tips) if r["card"].endswith(".date")], (name, text)
+            c.check(T.Line(channel="me", t=2.0, lang="en", text="Sure, we'll deliver it by Friday."))
+            assert len([r for r in _cards(tips) if r["card"].endswith(".date")]) == 1, (name, text)

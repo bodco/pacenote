@@ -3147,15 +3147,18 @@ PM_DATE = re.compile(
 # an amount needs its currency ("ten thousand users" is no price)
 PM_MONEY = re.compile(r"[$€£]\s?\d|\b\d[\d,.]*\s?(?:k\s+)?" + _CUR + r"(?!\w)|\b(?:" + _NUMW + r"|\d+)\s+(?:thousand|hundred|"
                       r"тисяч\w*|сот\w*)\s+" + _CUR + r"(?!\w)", re.I | re.U)
-# PB-252 review r5: a date spends the dates point only when the act it belongs to is delivering work. Two closed
-# classes: delivery acts, and acts that only answer (reply, confirm, review, discuss, a quote or an estimate, our own
-# recap, the next meeting). One pass over the clause gives each act its class: a delivery word right after an answer
+# PB-252 review r5, r6: a date spends the dates point unless the act it belongs to only answers or thinks. The closed
+# class is the answer acts (reply, confirm, review, discuss, a quote or an estimate, our own recap, the next meeting,
+# think, plan it, prepare the questions, tell, ask, be away); any other promised act with a date delivers, also one on
+# no list ("We'll add SSO by Friday"). PM_DELIVER below only tells a delivery word that starts a new act from the object
+# of an answer act ("review it and fix it" against "review the fix"). One pass over the clause gives each act its
+# class: a delivery word right after an answer
 # act is that act's object ("review the fix", "a call about the launch"), unless "and", "then" or a new subject comes
 # between ("We'll review it and fix it by Friday"); a state ("ready", "done", "готово") takes the class of the act
 # before it ("have the roadmap ready" delivers, "have the estimate ready" answers). The act nearest before the date
 # decides ("We'll fix it and get back to you by Friday" is a reply date); with none before it, the first one after it
-# ("Tomorrow we'll fix it"). A clause with no act of either class never spends the point (a miss keeps the point for
-# the real promise; a wrong hit silences it). Bare "do", "have", "get", "give" and "send" are no delivery.
+# ("Tomorrow we'll fix it"), both within the part of the clause the date is in ("check it and add SSO by Friday"). A
+# part with no listed act delivers when its clause promises (see pm_date_delivery).
 PM_DELIVER = re.compile(
     r"\b(?:deliver\w*|ship|ships|shipped|shipping|fix|fixed|fixing|finish\w*|complet\w*|releas\w*|launch\w*|deploy\w*|"
     r"run(?!\s+(?:it|this|that|them)\s+(?:by|past)\b)(?!\s+through\b)|running|migrat\w*|build|built|building|"
@@ -3183,7 +3186,20 @@ PM_ANSWER_ACT = re.compile(
     r"\b(?:send|share|email|mail|forward|drop)\b[^.?!]*?\b(?:recap|notes|summary|e-?mail|deck|slides|agenda|invite|"
     r"invitation|link|minutes|follow-?up)\b|"
     r"(?<!\w)(?:надішлю|надішлемо|скину|скинемо)[^.?!]*?(?:підсум|нотатк|лист|посилан|запрошен|агенд)|"
-    r"(?<!\w)(?:відпові\w*|оцін\w*|зідзвон\w*|зустр\w*|поговор\w*|созвон\w*|синк\w*|пройдемос\w*|звір\w*)(?!\w)",
+    r"(?<!\w)(?:відпові\w*|оцін\w*|зідзвон\w*|зустр\w*|поговор\w*|созвон\w*|синк\w*|пройдемос\w*|звір\w*)(?!\w)|"
+    # review r6: the material named first and sent after ("fix the agenda and send it tomorrow")
+    r"\b(?:recap|notes|summary|deck|slides|agenda|invite|invitation|minutes|follow-?up)\b[^.?!]*?"
+    r"\b(?:send|share|email|mail|forward|drop)\s+(?:it|them|this|that)\b|"
+    # review r6: the closed "think, plan, prepare the questions, tell, ask, be away" class
+    r"\bthink (?:about|it over|over|it through)\b|\bplan (?:it|this|that|them|for)\b|\bprepare\b[^.?!]*?\bquestions\b|"
+    r"\bping\b|\bmention (?:it|this|that)\b|\bbring (?:it |this |that )?up\b|"
+    r"\bask (?:the|them|him|her|around|internally|our|my|your)\b|\btell (?:you|them|us|everyone)\b|\bbe in touch\b|"
+    r"\bsee you\b|\b(?:i|we)(?:['’]ll| will) (?:be (?:back|out|away|off|on (?:vacation|holiday|leave))|see|wait)\b|"
+    r"\bwait(?:s|ed|ing)?\b|\bknow more\b|\b(?:have|get) more (?:details|info\w*|news|clarity)\b|"
+    r"\bneed\b[^.?!]*?\bfrom (?:you|them|your|their)\b|\b(?:agree|align)\b(?!\s+to\b)|\bdouble-check\b|"
+    r"\brun (?:it |this |that |them )?(?:by|past|through)\b|"
+    r"\bsend (?:you |them |us )?(?:an?|the) (?:update|status)\b|"
+    r"(?<!\w)(?:подума\w*|погугл\w*|сплану\w*|спита\w*|скаж(?:у|емо)|на зв['’ʼ]язку|погод\w*|уточн\w*|почека\w*)(?!\w)",
     re.I | re.U)
 # what makes a delivery word after an answer act a new act of its own
 _PM_NEW_ACT = re.compile(r"\b(?:and|then|we|i)\b|(?<!\w)(?:і|й|та|потім|тоді|ми|я)(?!\w)", re.I | re.U)
@@ -3208,14 +3224,41 @@ def pm_acts(cl: str) -> list[tuple[int, bool]]:
     return sorted(out)
 
 
+# review r6: "and" or "then" before a new verb starts a new act ("We'll check it and add SSO by Friday"), never before
+# an object ("review the fix and the release")
+_PM_ACT_SPLIT = re.compile(
+    r"\b(?:and(?:\s+then)?|then)\s+(?!(?:the|a|an|our|your|their|its|this|that|these|those|my|his|her|some|all|any|"
+    r"more|other|\d+)\b)(?=[a-z])|"
+    r"(?<!\w)(?:і|й|та|потім|тоді)\s+(?:ми\s+|я\s+)?(?=[\w'’ʼ]+(?:мо|ю|ам)(?!\w))", re.I | re.U)
+def _pm_promises(s: str) -> bool:
+    """Review r6: a first person promise in this text itself ("Sure. The office is closed on Friday" promises nothing)."""
+    return bool(PROMISE_CUE.search(s) or PM_VALUE_CUE.search(s) or PM_DATE_CUE.search(s))
+
+
 def pm_date_delivery(cl: str) -> bool:
-    """Review r5: a date in this clause that belongs to a delivery act (the act nearest before it, else after it)."""
+    """Review r6: a date in this clause spends the dates point unless the act it belongs to is an answer or a "think,
+    tell, ask, wait" act. The act is the listed one nearest before the date in its part of the clause; with none before
+    it, a promise before the date is an act of its own ("We'll add SSO by Friday for the sync" delivers), else the first
+    listed act after the date decides ("Tomorrow we'll fix it", "On Friday we'll have a call"). A part with no listed act
+    delivers when the clause promises."""
     acts = pm_acts(cl)
+    cuts = [0] + [m.start() for m in _PM_ACT_SPLIT.finditer(cl)] + [len(cl) + 1]
     for d in PM_DATE.finditer(cl):
-        before = [a for a in acts if a[0] < d.start()]
-        after = [a for a in acts if a[0] >= d.end()]
-        act = before[-1] if before else (after[0] if after else None)
-        if act and act[1]:
+        lo = max(c for c in cuts if c <= d.start())
+        hi = min(c for c in cuts if c > d.start())
+        part = [a for a in acts if lo <= a[0] < hi]
+        before = [a for a in part if a[0] < d.start()]
+        after = [a for a in part if a[0] >= d.end()]
+        if before:
+            act = before[-1]
+        elif _pm_promises(cl[lo:d.start()]):
+            act = (d.start(), True)
+        else:
+            act = after[0] if after else None
+        if act is not None:
+            if act[1]:
+                return True
+        elif _pm_promises(cl):
             return True
     return False
 PM_HOURS = re.compile(r"\b" + _NUMW + r"\s*(?:-\s*\d+\s*)?(?:hours?|hrs?|годин\w*)\b", re.I | re.U)
@@ -3277,6 +3320,12 @@ PM_HEDGE_NOT = re.compile(r"(?:\bno|\bnot|n['’]t|\bnever|\bwithout|\bfree of|(
 # a value named without "we will" ("It will cost 5k dollars", "We should be able to deliver by the 15th")
 PM_VALUE_CUE = re.compile(r"\b(?:it|that|this)(?:['’]ll| will| would| should)\s+(?:cost|come to|take|be ready)\b|"
                           r"\bshould be able to\b|\b(?:we|i) should (?:have|deliver|ship|finish|be done)\b", re.I | re.U)
+# review r6, the dates point only: "It will be live by Friday", "You will get it by Friday", "Let's say we deliver it",
+# the Ukrainian "we will" forms ("Додамо це до п'ятниці")
+PM_DATE_CUE = re.compile(r"\b(?:it|that|this|the \w+)(?:['’]ll| will) be (?:live|ready|done|out|deployed|shipped|released|"
+                         r"on (?:staging|production|prod))\b|"
+                         r"\byou(?:['’]ll| will) (?:get|have|see|receive) (?:it|them|this|that|the \w+)\b|"
+                         r"\blet['’]?s say (?:we|i)\b|(?<!\w)[а-яіїєґ'’ʼ]{2,}(?:имо|емо|амо)(?!\w)", re.I | re.U)
 
 
 def _pm_hedged(rx: "re.Pattern", text: str) -> bool:
@@ -3304,7 +3353,7 @@ def pm_rule_hit(rule: str, text: str) -> bool:
         return False
     cue = PROMISE_CUE.search(said) or PM_VALUE_CUE.search(said)
     if rule == "date":
-        return bool(cue and any(pm_date_delivery(cl) for cl in cls))
+        return bool((cue or PM_DATE_CUE.search(said)) and any(pm_date_delivery(cl) for cl in cls))
     if rule in ("money", "hours"):
         return bool((PM_MONEY if rule == "money" else PM_HOURS).search(said) and cue)
     if rule == "scope":
