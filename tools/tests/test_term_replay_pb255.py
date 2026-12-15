@@ -120,7 +120,30 @@ def test_main_prints_counts_only(stubbed, tmp_path, capsys):
     assert rows["with"]["Moov"]["hits"] == 2 and rows["with"]["Plaid"]["hits"] == 2
     assert rows["with"]["DRB"]["hits"] == 0 and rows["with"]["DRB"]["misses"] == 0       # no data, not a miss
     assert res["runs"]["with"]["right"] == 1.0 and res["runs"]["without"]["right"] == 0.0
-    assert res["meets_target"] is True and res["not_tested"] == []
+    assert res["not_tested"] == [] and res["no_data"] == ["DRB"]
+    assert res["meets_target"] is None and res["verdict"] == "incomplete"     # DRB never heard: 2 of 3 measured
+
+
+def test_met_only_when_every_term_is_measured(monkeypatch, tmp_path, capsys):
+    real = TR.load_transcriber
+    say = lambda self, a, lang, prompt: (("Moov, Plaid, DRB" if prompt and "Moov" in prompt else "Move, plate, ERD"),
+                                         lang or "en")
+    monkeypatch.setattr(TR, "load_transcriber", lambda rec, root=None: stub(real(rec, root), say))
+    wav = write_wav(tmp_path / "rec.wav")
+    rc = TR.main(["--wav", str(wav), "--langs", "en", "--fake-whisper", "--root", str(tmp_path),
+                  "--term", "Moov=Move,Mu", "--term", "Plaid=plate", "--term", "DRB=ERD"])
+    out = capsys.readouterr().out
+    assert rc == 0 and "criterion 3 (>= 80% right with the terms): met" in out
+
+
+def test_a_term_cut_off_the_prompt_is_not_tested(stubbed, tmp_path, capsys):
+    wav = write_wav(tmp_path / "rec.wav")
+    flat = [x for i in range(30) for x in ("--term", "Vendorname%02d" % i)]
+    rc = TR.main(["--wav", str(wav), "--langs", "en", "--fake-whisper", "--json", "--root", str(tmp_path),
+                  *flat, "--term", "Moov=Move"])
+    res = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert "Moov" in res["not_tested"] and "Vendorname00" not in res["not_tested"]   # Moov did not fit in 220 chars
 
 
 def call_md(tmp_path):
@@ -153,6 +176,6 @@ def test_md_takes_the_projects_waiting_suggestions_from_root(stubbed, tmp_path, 
     assert rc == 0, out
     assert "with the call's terms (1 prompt terms)" in out
     assert "not tested (not in the second run's prompt): Plaid" in out    # Plaid is not scored
-    assert "criterion 3 (>= 80% right with the terms): met" in out
+    assert "criterion 3 (>= 80% right with the terms): incomplete, 1 of 2 terms measured" in out
     assert "Move and" not in out and "Moov and" not in out
 

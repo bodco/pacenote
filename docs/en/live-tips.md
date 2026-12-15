@@ -830,12 +830,15 @@ admin history take?" finds the fact "Admin audit logs: 16 h".
   you can judge on your own calls whether it helps. The "Local AI (Ollama)" switch in ⚙
   Display turns it off for a call; when Ollama is not running the layer is `off` with the
   reason and the recorder retries every 30 s.
-- **16 GB Mac.** `bge-m3` takes about 1.2 GB next to Whisper (about 1.6 GB); a call makes
-  about 7 short embedding requests a minute. The built-in engine uses 2 processor threads and
+- **16 GB Mac.** `bge-m3` takes about 1.2 GB next to Whisper (about 1.6 GB). Since PB-272 the call's lines are
+  embedded together in one request every 6 seconds (`semantic_batch_s`; a question of the other side goes at once),
+  and not at all while the call has no fact and no card to match (HELP NOW embeds the recent lines when you press it, within the same 2 seconds it waited before);
+  the semantic summary line in the log gives the batches and the skipped lines. The built-in engine uses 2 processor threads and
   indexing runs at background priority (`defaults write io.github.example.livetips embedThreads -int 4`
   gives the engine more threads). Since 0.26.3 the built-in engine is not kept running: it starts when a call, the
   index or a brief needs it (about a second) and quits after 10 minutes without work, so it frees its memory between
-  calls; during a call it stays up (`defaults write io.github.example.livetips embedIdleExit -int 0` keeps it running
+  calls; after a call it quits within a minute once nothing uses it (`embed_release_s`, 40 s), while the call's
+  quality check, project memory or `lt index` still work it stays up; during a call it stays up (`defaults write io.github.example.livetips embedIdleExit -int 0` keeps it running
   all the time, another number sets the idle seconds). Pre-index before the call. Under memory
   pressure set `index_enabled: false` (no background indexing) or `semantic_enabled: false`
   in `config.json`.
@@ -1322,6 +1325,20 @@ What it does:
   its own folder `~/Library/Application Support/LiveTips-<last part of the id>` (for example
   `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
   are kept as is; nothing is moved or deleted on disk.
+- **Prod and Dev are two separate apps (PB-278).** The Dev build (the owner's and a few testers') has its own bundle id
+  `io.github.bodco.pacenote.dev`, its own folder `LiveTips-dev`, its own Keychain items and its own update feed, and Home
+  shows a small **Dev** label next to the Pacenote mark; Prod (bundle id unchanged) shows no label. First install of Dev:
+  one manual install of the Dev disk image (drag it to Applications), then give the microphone and screen recording
+  permissions again (macOS keeps them per app), and sign in once; API keys and other passwords are kept per app, so enter them
+  again too. After that Dev updates itself through Sparkle. On the first launch, if the old Volya app of this Mac
+  left settings in the `LiveTips` folder and that install talked to the Dev server (Dev checks the signing key of the plan
+  data the old install saved, and the server of the old app if it is still installed; if neither tells, nothing is copied,
+  so launch Dev once before you delete the old app), Dev **copies** (never moves) the
+  settings, projects and call data into `LiveTips-dev` and says so once; the speech engine and models are downloaded again in
+  Settings > Components. A `LiveTips` folder of a Prod install is never copied. After the copy works, remove the old Volya
+  app; the old folder stays where it is until you delete it yourself. With a work folder set, Dev keeps its data (state,
+  calls, logs) in `<work folder>/Tools/LiveTips-dev` and Prod keeps it in `<work folder>/Tools/LiveTips` as before, so the
+  two apps never write into the same data; the carry-over copies that data too.
 - Expect rough edges, and report them with log lines, never with transcripts.
 
 ### 14.1 App or skill
@@ -2031,15 +2048,28 @@ is installed or removed during a call. About keeps the app's signature and Manag
 
 **Speech model (PB-263, rules/asr.yaml).** After the model downloads (or once after an app update, on a Mac that
 already has it), Pacenote measures how fast this Mac transcribes short phrases, and every call updates the measure
-(seconds only, no text). When Large v3 Turbo does not keep up with headroom (under 2x real time, 2.5x on battery),
-calls use the lighter Small model, so battery never gets a heavier model than power; that measure after an update also
-downloads Small (about 490 MB) in the background when no call runs. The Speech model section of Settings > Components
+(seconds only, no text). When Large v3 Turbo does not keep up with headroom (since PB-271: the limits and the accuracy
+check below), calls use a lighter model, so battery never gets a heavier model than power; that measure after an update also
+downloads that model in the background when no call runs. The Speech model section of Settings > Components
 shows the model of calls and its measured speed; you can choose a model yourself instead of Automatic, and a model
 that is not on this Mac yet comes with the Download button (a call never downloads anything). A recording transcribed
 from a file keeps Large v3 Turbo (or the model you chose): it has no real time to keep up with. The model never changes
 during a call: when 2 or more phrases wait, the recorder transcribes the waiting phrases of each side together (up to
 24 s; the other side's turn in between is not a pause) and cuts longer pieces until the queue is empty, so no line is
 lost, and End call still ends the call at once.
+
+**Speech model by real-time factor (PB-271).** The measure is a real-time factor (RTF: seconds of transcribing per
+second of speech, about 30 s of spoken reference sentences per pass), stored per model in `asr_model.json`. While Large
+v3 Turbo stays at RTF 0.6 or less (0.4 on battery) it is kept. Above that, Automatic takes a faster model of the same
+family (Large v3 Turbo q8 or q4, the same model with smaller weights) only when its word error rate on our reference
+calls (Ukrainian, English and mixed, from the anonymized bench transcripts, `tools/asr_model_wer.py` on a Mac) is no
+more than 1 point worse on each; Small and any model without such numbers are never taken by themselves, only when
+you choose them. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
+first). Settings > Components > Speech model says why: the measured RTF, the limit and the model it picked or that
+none is as accurate yet. An app update that changes which models may be picked measures them once again. When more
+than 20 phrases wait during a call, live translation pauses until the queue is back at 2;
+the recorder log says when it pauses and resumes. The usage log's `call_ended` gets the call's RTF and longest queue
+as buckets (`asr_rtf`, `queue_peak`).
 
 **What's new (0.16.0).** After an update, once, Pacenote shows what changed since the version you last saw, only
 what applies to you (for example, your AI provider), and a setup step you have not done yet, such as choosing the
@@ -2140,8 +2170,27 @@ month and a state chip per call. A series has What changed, the commitments and 
 that stay open as the panel. The Team tab has Calls and Overview as a segmented group and a row per colleague's call.
 Notices are white banners with the icon and border of their level (VoiceOver reads the level's word) and Close; a
 question such as End call? is a panel whose buttons are never red; the AI status is a chip with the list of AI routes. A narrow window puts the side column under
-the main one. Call pages, preparation, Settings and onboarding (groups 2 to 5) keep their current layouts until their
-steps. Roadbook and Broadsheet look as before.
+the main one. Call pages, preparation and Settings keep their current layouts until their steps; the onboarding and
+the service windows have their Volya layout since PB-9 (below). Roadbook and Broadsheet look as before.
+
+**Onboarding and the service windows laid out like the rest (PB-9, layouts R6).** The onboarding steps (permissions
+included), the sign-in window, the What's new window after an update, the Components window and the What to install
+list of the onboarding now use the layout of the other screens, in every
+style and mode. In Roadbook, Classic and Broadsheet: a left-aligned head in the style's display face with the step or
+the version as its small meta line, flat blocks under a rule instead of rounded grey cards, square framed fields with
+mono labels in the sign-in window, and the buttons on a rule at the bottom. An error that belongs to no field (an
+install that failed with Retry, no Python, a refused sign-in, Pacenote's server out of reach) sits on a tinted block
+with a bar in the danger colour. In Volya the same windows have white cards, the rounded progress bar, rounded fields,
+a Volya title and the state of each part in What to install as a chip with its word. The steps, texts, checks, buttons and
+window sizes are the same as before (the onboarding and What's new 760 x 680 pt, Components 640 x 640 pt, sign-in
+420 pt wide); a long text wraps or scrolls. The confirmation dialogs drawn by macOS are unchanged, and Settings >
+Components and Settings > Help > What's new keep the layout of Settings. For developers: `LT_SHEETSHOTS_ONLY=pb9 LiveTips --render-sheet-shots <out>` draws these windows in every style, Light
+and Dark, English and Ukrainian. A plain `--render-sheet-shots` run (the gate) draws each of these 20 screens once,
+rotated over the four styles, Light and Dark, English and Ukrainian. On every onboarding step the main button is in
+the same place at the bottom right, with a status line under it; on What to install that is "Install selected" or "Continue without extras".
+When an install fails, Python is missing or parts are downloading, the message is a block just above the bottom rule,
+so the button does not move. The heading of the required parts gives the size and the usual minutes while a part is
+still to install and says "Required · can't be removed" once everything is installed. In the sign-in window "Quit Pacenote" and the policy links take their own rows when they do not fit on one.
 
 **The default style depends on the build (0.28.0, PB-152).** The standard Pacenote build opens in Broadsheet; another
 build may pick its own default style (Roadbook, Broadsheet or Volya). A fresh install and a config without a style start
@@ -3685,7 +3734,8 @@ remove it with the minus button; the list is saved in the app's settings and cop
   terms of the brief (PB-255).
 - **Suggested from past calls.** After each call Pacenote compares the call's terms with the past transcripts of the
   project and lists spellings that sound like a term and came up at least twice, for example "Moov" heard as "Move".
-  Until you click **Add**, only the correct word goes to the transcription model and the transcript text stays as
+  Until you click **Add**, only the correct word goes to the transcription model (at most 5 such words, after the
+  dictionary, the Meeting Sheet and the brief, so they never push those names out) and the transcript text stays as
   heard; **Add** puts the variant into the dictionary, **Dismiss** hides it for good. Only the terms, the variants and
   a count are kept (`heard-suggestions.json` in the app folder), never a transcript line (PB-255).
 

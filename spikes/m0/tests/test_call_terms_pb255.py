@@ -132,7 +132,7 @@ def test_recording_after_the_call_gets_the_sheet_terms_and_keeps_the_text(T, tmp
     sp.parent.mkdir(parents=True, exist_ok=True)
     sp.write_text(json.dumps(sheet_with([], glossary=["Moov", "Plaid"])), encoding="utf-8")
     HV.save(root / HV.FILE, "proj", [{"word": "DRB", "heard": ["ERD"], "count": 2}])
-    assert T.recording_terms(out) == ["DRB", "Moov", "Plaid"]
+    assert T.recording_terms(out) == ["Moov", "Plaid", "DRB"]        # the sheet first, waiting suggestions last
     prompts = []
 
     def fake(self, audio, language, prompt):
@@ -224,3 +224,59 @@ def test_a_pending_suggestion_never_changes_the_transcript_text(T, tmp_path):
     g = T.CallGlossary("Hi.", T.glossary_with_dictionary(T.dictionary_words(entries), HV.pending_words(path, "northpoint")))
     assert g.prompt() == "Hi. Plaid, Moov."            # the correct word only, never "Move"
     assert "Move" not in g.prompt()
+
+
+# --- review round 1: many waiting suggestions never push the sheet or the brief out of the prompt ---------------------
+
+MANY = [{"word": "Vendorname%02d" % i, "heard": ["Vendername%02d" % i], "count": 30 - i} for i in range(25)]
+BRIEF = "# Brief\n\n## 5. Names and aliases\n- Kestrel: the client's product\n- Orbitex (the vendor)\n\n## 6. Next\n"
+
+
+def test_many_waiting_suggestions_leave_the_sheet_and_brief_terms_in_the_live_prompt(T, tmp_path):
+    path = tmp_path / "heard-suggestions.json"
+    HV.save(path, "northpoint", MANY)
+    g = T.call_glossary("Mike and Emily.", [], [], HV.pending_words(path, "northpoint"))
+    g.add(T.sheet_glossary(sheet_with([], glossary=["Moov", "Plaid", "DRB"])))
+    g.add(T.glossary_terms(BRIEF))
+    p = g.prompt()
+    assert all(w in p for w in ("Moov", "Plaid", "DRB", "Kestrel", "Orbitex")), p
+    assert p.index("Orbitex") < p.index("Vendorname00")             # suggestions come after the sheet and the brief
+    assert sum(1 for t in g.fitted() if t.startswith("Vendorname")) <= T.PENDING_PROMPT_TERMS
+    assert len(p) - len("Mike and Emily. ") <= T.GLOSSARY_CHARS + 1
+
+
+def test_start_of_call_wiring_keeps_waiting_suggestions_out_of_the_main_terms(T):
+    g = T.call_glossary("Hi.", [{"word": "Testlum", "heard": ["Tesla"]}], ["Lumenfield"], ["Moov", "Testlum"])
+    assert T.GLOSSARY == ["Testlum", "Lumenfield"]                    # the dictionary and config terms only
+    assert g.prompt() == "Hi. Testlum, Lumenfield, Moov."             # a waiting word already present stays once
+    g.add(["Plaid", "Moov"])
+    assert g.prompt() == "Hi. Testlum, Lumenfield, Plaid, Moov."      # a sheet term takes its own place, never twice
+
+
+def test_a_recording_with_many_suggestions_keeps_the_sheet_terms(T, tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    monkeypatch.setattr(T, "ROOT", root)
+    out = tmp_path / "proj" / "live" / "2026-12-08-moov-sync" / "2026-12-08-1000-moov-sync.md"
+    out.parent.mkdir(parents=True)
+    sp = T.call_layout.sidecar_of(out, ".sheet.json")
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    sp.write_text(json.dumps(sheet_with([], glossary=["Moov", "Plaid", "DRB"])), encoding="utf-8")
+    HV.save(root / HV.FILE, "proj", MANY)
+    terms = T.recording_terms(out)
+    assert terms[:3] == ["Moov", "Plaid", "DRB"]
+    assert len(terms) == 3 + T.PENDING_PROMPT_TERMS
+    p = T.with_glossary("Mike and Emily.", terms)
+    assert all(w in p for w in ("Moov", "Plaid", "DRB"))
+
+
+def test_fitted_terms_are_what_the_prompt_really_holds(T):
+    terms = ["Vendorname%02d" % i for i in range(30)]
+    fit = T.fitted_terms(terms)
+    assert 0 < len(fit) < len(terms)
+    assert T.with_glossary("Hi.", terms) == "Hi. " + ", ".join(fit) + "."
+
+
+def test_function_words_are_never_suggested():
+    lines = ["[10:00:%02d] Mike (en): Not now. Not yet. So be it. So what." % i for i in range(3)]
+    assert HV.suggest(["Notion", "Soap"], lines) == []

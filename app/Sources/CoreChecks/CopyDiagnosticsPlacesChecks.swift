@@ -24,8 +24,10 @@ func copyDiagnosticsPlacesPB243() {
     expect(src("SettingsComponents.swift").contains("CopyDiagnosticsButton()"), "PB-243: Settings > Components has Copy diagnostics")
     let setupWindow = region(src("Setup.swift"), from: "struct SetupView: View", to: "struct SetupLoader")
     expect(setupWindow.contains("CopyDiagnosticsButton()"), "PB-243: the Setup window has Copy diagnostics")
-    let failed = region(src("Setup.swift"), from: "} else if !model.busy && !failed.isEmpty {", to: "} else if showButton")
-    expect(failed.contains("L(\"setup.retry\")") && failed.contains("CopyDiagnosticsButton()"),
+    // PB-9: the failed branch draws `failedRows` (on the service error block or plain); the rows and the buttons live there
+    let failedBranch = region(src("Setup.swift"), from: "} else if !model.busy && !failed.isEmpty {", to: "} else if showButton")
+    let failed = region(src("Setup.swift"), from: "@ViewBuilder var failedRows: some View {", to: "var nowLine")
+    expect(failedBranch.contains("failedRows") && failed.contains("L(\"setup.retry\")") && failed.contains("CopyDiagnosticsButton()"),
            "PB-243: a failed required part shows Copy diagnostics next to Retry")
     let comp = region(src("OptionalComponents.swift"), from: "struct ComponentAction: View", to: "default:")
     expect(comp.contains("case .failed") && comp.contains("L(\"comp.retry\")") && comp.contains("CopyDiagnosticsButton()"),

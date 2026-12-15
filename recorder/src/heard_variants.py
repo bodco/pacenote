@@ -11,6 +11,7 @@ from <app folder>/heard-suggestions.json. A dismissed pair stays in "dismissed" 
 Nothing here logs or stores transcript lines: the file holds the term, the variants and a count."""
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -26,6 +27,12 @@ LINE_RX = re.compile(r"^\[\d{2}:\d{2}:\d{2}\]\s+.+?\s+\([\w+-]+\):\s?(.*)$")
 _CALL = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}-[^.]+(\.app)?\.md$")
 _WORD = re.compile(r"(?<![\w'-])([A-Za-z][A-Za-z0-9]*)(?![\w'-])")
 
+# Short function words: at the start of a sentence they are capitalized and would pass as a clipped name ("Not" for
+# Notion, "So" for Soap). Real mishearings such as "Move" or "plate" are content words and stay.
+_FUNCTION = frozenset("""a an and are as at be but by can did do does for from had has have he her him his how i if in
+is it its just me my no not now of off on one or our out so than that the them then there they this to too up us was
+we were what when who why will with yet you your""".split())
+
 # Letters by the sound of their English name: B, D, E, P, T sound alike ("bee", "dee", "ee"), and so on.
 _LETTER = {**{c: "E" for c in "BCDEGPTVZ"}, **{c: "A" for c in "AJK"}, **{c: "S" for c in "FLMNSX"},
            **{c: "I" for c in "IY"}, "O": "O", **{c: "U" for c in "QUW"}, "R": "R", "H": "H"}
@@ -35,6 +42,7 @@ def is_acronym(w: str) -> bool:
     return 2 <= len(w) <= 5 and w.isupper() and w.isalpha()
 
 
+@functools.lru_cache(maxsize=8192)
 def sound_key(w: str) -> str:
     """The consonant outline: voiced and voiceless pairs merged, vowels and y, w, h dropped, doubles collapsed."""
     s = w.lower()
@@ -108,7 +116,7 @@ def suggest(terms, lines, known: dict | None = None) -> list[dict]:
         found = []
         for k, forms in words.items():
             n = sum(forms.values())
-            if n < MIN_SEEN or k in term_keys or k in skip:
+            if n < MIN_SEEN or k in term_keys or k in skip or k in _FUNCTION:
                 continue
             form = max(forms, key=lambda f: (forms[f], f))      # the spelling Whisper used most
             if sounds_like(t, form):

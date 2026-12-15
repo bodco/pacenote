@@ -23,8 +23,9 @@ compare the two tables rather than reading one alone.
 Terms of the "with" run: what a recording transcribed after this call gets (transcriber.recording_terms: the
 project's waiting "heard as" suggestions, the Meeting Sheet's glossary, the brief's terms) from --md; without --md,
 the expected terms themselves. The PM dictionary is left out of both runs (its "heard as" replacements would hide the
-recognizer's own result), unless --keep-dictionary. A term that is not in the second run's prompt reads "not tested"
-and a term heard 0 times "no data"; neither counts toward the verdict. Exit code: 0 done, 2 the "with" run had no
+recognizer's own result), unless --keep-dictionary. A term that is not in the second run's prompt (also one cut off
+at the prompt's room) reads "not tested" and a term heard 0 times "no data"; neither counts toward the share, and the
+verdict is "met" or "not met" only when every expected term was measured, otherwise "incomplete". Exit code: 0 done, 2 the "with" run had no
 terms to add (the two runs would be the same), 1 a run failed (only the stage and the error type are printed)."""
 from __future__ import annotations
 
@@ -93,11 +94,19 @@ def load_transcriber(recorder: Path, root: Path | None = None):
 LINE_RX = re.compile(r"^\[\d{2}:\d{2}:\d{2}\]\s+.+?\s+\([\w+-]+\):\s?(.*)$")
 
 
-def one_run(T, F, wav: Path, args, prompt_terms: list[str], keep_dictionary: bool) -> list[str]:
+def one_run(T, F, wav: Path, args, prompt_terms: list[str], keep_dictionary: bool,
+            fitted: list | None = None) -> list[str]:
     """fromfile.run on the recording with these prompt terms; the transcript lines, read back from a temporary
-    folder that is gone when this returns."""
-    real_terms, real_dict = T.recording_terms, T.dictionary_entries
+    folder that is gone when this returns. `fitted` gets the terms the prompt really held (after the PM dictionary,
+    within the prompt's room)."""
+    real_terms, real_dict, real_wg = T.recording_terms, T.dictionary_entries, T.with_glossary
     T.recording_terms = lambda _out: list(prompt_terms)
+
+    def with_glossary(prompt, terms):
+        if fitted is not None:
+            fitted[:] = T.fitted_terms(terms)
+        return real_wg(prompt, terms)
+    T.with_glossary = with_glossary
     if not keep_dictionary:
         T.dictionary_entries = lambda _v: []
     try:
@@ -120,7 +129,7 @@ def one_run(T, F, wav: Path, args, prompt_terms: list[str], keep_dictionary: boo
                     texts.append(m.group(1))
             return texts
     finally:
-        T.recording_terms, T.dictionary_entries = real_terms, real_dict
+        T.recording_terms, T.dictionary_entries, T.with_glossary = real_terms, real_dict, real_wg
 
 
 def table(title: str, rows: list[dict], scored: list[dict]) -> str:
@@ -164,9 +173,10 @@ def main(argv=None) -> int:
         runs = {}
         for name, pt in (("without", []), ("with", with_terms)):
             stage = f"run {name} the terms"
-            texts = one_run(T, F, Path(args.wav), args, pt, args.keep_dictionary)
+            fitted: list = []
+            texts = one_run(T, F, Path(args.wav), args, pt, args.keep_dictionary, fitted)
             rows = count_terms(texts, terms)
-            have = {t.casefold() for t in pt}
+            have = {t.casefold() for t in fitted}       # a term cut off at the prompt's room was not in it
             for r in rows:
                 r["in_prompt"] = r["term"].casefold() in have
             runs[name] = rows
@@ -180,7 +190,15 @@ def main(argv=None) -> int:
               "not_tested": [r["term"] for r in runs["with"] if not r["in_prompt"]],
               "runs": {k: {"rows": v, "right": share(scored[k])} for k, v in runs.items()}}
     s = result["runs"]["with"]["right"]
-    result["meets_target"] = s is not None and s >= TARGET
+    measured = [r["term"] for r in scored["with"] if r["hits"] + r["misses"]]
+    result["no_data"] = [r["term"] for r in scored["with"] if not r["hits"] + r["misses"]]
+    result["measured"] = {"terms": len(measured), "of": len(terms)}
+    # met or not met only when every expected term was in the prompt and heard; otherwise the replay is incomplete
+    if s is None or len(measured) < len(terms):
+        result["meets_target"], result["verdict"] = None, "incomplete"
+    else:
+        result["meets_target"] = s >= TARGET
+        result["verdict"] = "met" if result["meets_target"] else "not met"
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
     else:
@@ -190,7 +208,10 @@ def main(argv=None) -> int:
         print()
         if result["not_tested"]:
             print("not tested (not in the second run's prompt): " + ", ".join(result["not_tested"]))
-        print(f"criterion 3 (>= {TARGET:.0%} right with the terms): {'met' if result['meets_target'] else 'not met'}")
+        verdict = result["verdict"]
+        if verdict == "incomplete":
+            verdict += f", {len(measured)} of {len(terms)} terms measured"
+        print(f"criterion 3 (>= {TARGET:.0%} right with the terms): {verdict}")
     return 0
 
 

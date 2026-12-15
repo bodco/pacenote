@@ -3789,7 +3789,10 @@
  "cmp.speech.notMeasured": "Not measured yet: the next call measures it",
  "cmp.speech.missing": "{name} keeps up better on this Mac but is not downloaded yet. Until then calls use {default}.",
  "cmp.speech.download": "Download ({size})",
- "cmp.speech.foot": "Pacenote measures how fast speech is transcribed on this Mac and picks the model that keeps up live, with a lighter one on battery. The model never changes during a call; when lines fall behind, longer pieces are transcribed at once so nothing is lost.",
+ "cmp.speech.foot": "Pacenote measures how fast speech is transcribed on this Mac and picks the model that keeps up live. A faster model is picked only when it is as accurate on our test calls (no more than 1 point more errors). The model never changes during a call; when lines fall behind, longer pieces are transcribed at once so nothing is lost.",
+ "cmp.speech.why.keepsUp": "{default} keeps up on this Mac: real-time factor {rtf}, the limit is {max}.",
+ "cmp.speech.why.faster": "{default} is too slow on this Mac (real-time factor {rtf}, the limit is {max}), so calls use {name}: it is as accurate on our test calls, within 1 point.",
+ "cmp.speech.why.noOffer": "{default} is slow on this Mac (real-time factor {rtf}, the limit is {max}). No faster model is as accurate yet, so it stays: in long calls the transcript may run a little behind, nothing is lost.",
  "cmp.confirm.title": "Remove the {name}?",
  "cmp.confirm.body": "This frees about {size}. You can install it again later from this page.",
  "cmp.confirm.button": "Remove and free {size}",
@@ -5483,5 +5486,10 @@
  "storage.toServerFromCopy.m": "Pacenote removes the copy of this project from this Mac. A file that was changed outside Pacenote is saved aside first. The server keeps everything. Your own files are not touched.",
  "storage.orgNoLocal.ask": "The time to decide has passed. Choose where {project} is kept to prepare for its calls: on the Pacenote server, or on the server with a copy on this Mac.",
  "storage.firstRun.suggested": "Suggested for you",
- "storage.fromServerSuffix": " (from server)"
+ "storage.fromServerSuffix": " (from server)",
+ "home.badge.a11y": "{badge} build",
+ "carry.title": "Your settings were copied",
+ "carry.body": "This is the new separate app. {count} items from your earlier Pacenote folder (settings, projects and call data) were copied here. The earlier app and its folder are untouched, and nothing was moved. Pacenote asks you to sign in once more here, and to enter your API keys again, because this app keeps its own passwords in the Keychain. The speech engine and models are downloaded again in Settings > Components.",
+ "carry.partial": "{count} items could not be copied; app.log names them, and they are still in the earlier folder.",
+ "carry.ok": "OK"
 }

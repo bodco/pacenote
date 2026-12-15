@@ -94,6 +94,7 @@ extension HomeView {
     private var volyaNav: some View {
         HStack(alignment: .center, spacing: VH.gapRow) {
             PacenoteSymbol(height: VH.mark).accessibilityLabel(L("app.name"))
+            if !VariantBadgeText.text.isEmpty { VariantBadge(text: VariantBadgeText.text) }     // PB-278: "Dev" next to the mark; Prod draws nothing
             HStack(spacing: VM.gap) {
                 VChip(text: L("home.nav.home"), kind: .selected, action: { nav.path = [] })
                 if trackerOn { VChip(text: L("home.nav.tracker")) { nav.open(.tracker) } }

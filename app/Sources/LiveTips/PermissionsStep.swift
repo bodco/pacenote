@@ -121,40 +121,55 @@ struct PermissionsStep: View {
     func row(_ k: PermissionKind) -> some View {
         let s = state(k)
         let n = note(k, s)
-        return HStack(spacing: 12) {
-            Image(systemName: icon(k)).frame(width: 22).foregroundStyle(PN.C.accent).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title(k)).foregroundStyle(PN.C.text)
-                if !n.isEmpty { Text(n).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
-                if s != .granted {
-                    Text(L("perm.pane", ["pane": L("perm.pane.\(k.rawValue)")])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                }
-            }
-            Spacer()
-            statusPill(s)
-            if s != .granted {
-                VStack(alignment: .trailing, spacing: 4) {
-                    if PermissionPlan.action(s) == .ask {
-                        Button(askLabel(k)) { ask(k) }.buttonStyle(.pnSecondary)
+        return ServiceCard(section: false) {      // PB-9 (R6): a row of the list under a rule (a white card in Volya)
+            HStack(spacing: 12) {
+                Image(systemName: icon(k)).frame(width: 22).foregroundStyle(PN.C.accent).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title(k)).foregroundStyle(PN.C.text)
+                    if !n.isEmpty { Text(n).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
+                    if s != .granted {
+                        Text(L("perm.pane", ["pane": L("perm.pane.\(k.rawValue)")])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                     }
-                    if PermissionPlan.action(s) == .openSettings {
-                        Button(L("perm.openSettings")) { open(k) }.buttonStyle(.pnSecondary)
-                    } else {
-                        Button(L("perm.openSettings")) { open(k) }.buttonStyle(.pnTertiary)
+                }
+                Spacer()
+                PermissionStatePill(state: s)
+                if s != .granted {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        if PermissionPlan.action(s) == .ask {
+                            Button(askLabel(k)) { ask(k) }.buttonStyle(.pnSecondary)
+                        }
+                        if PermissionPlan.action(s) == .openSettings {
+                            Button(L("perm.openSettings")) { open(k) }.buttonStyle(.pnSecondary)
+                        } else {
+                            Button(L("perm.openSettings")) { open(k) }.buttonStyle(.pnTertiary)
+                        }
                     }
                 }
             }
         }
-        .padding(12).background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
         .accessibilityElement(children: .contain)
     }
 
-    func statusPill(_ s: PermissionState) -> some View {
-        let c: Color = s == .granted ? PN.C.turn : s == .denied ? PN.C.danger : PN.C.onMe
+}
+
+/// The state of one permission: the tinted pill in Roadbook, Classic and Broadsheet; a Volya chip with its word in
+/// Volya (PB-9, Volya/VolyaService.swift), like the states in What to install.
+struct PermissionStatePill: View {
+    let state: PermissionState
+    @Environment(\.pnTheme) private var theme
+
+    var body: some View {
+        if theme.style == .volya { volyaBody } else { standardBody }
+    }
+
+    var label: String { L(PermissionPlan.statusKey(state)) }
+
+    private var standardBody: some View {
+        let c: Color = state == .granted ? PN.C.turn : state == .denied ? PN.C.danger : PN.C.onMe
         return HStack(spacing: 4) {
-            Image(systemName: s == .granted ? "checkmark.circle.fill" : s == .denied ? "xmark.circle.fill" : "circle.dotted")
+            Image(systemName: state == .granted ? "checkmark.circle.fill" : state == .denied ? "xmark.circle.fill" : "circle.dotted")
                 .accessibilityHidden(true)
-            Text(L(PermissionPlan.statusKey(s))).font(PN.Font.caption.weight(.semibold))
+            Text(label).font(PN.Font.caption.weight(.semibold))
         }
         .foregroundStyle(c)
         .padding(.horizontal, 8).padding(.vertical, 2)
