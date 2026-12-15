@@ -1326,7 +1326,7 @@ What it does:
   `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
   are kept as is; nothing is moved or deleted on disk.
 - **Prod and Dev are two separate apps (PB-278).** The Dev build (the owner's and a few testers') has its own bundle id
-  `io.github.bodco.pacenote.dev`, its own folder `LiveTips-dev`, its own Keychain items and its own update feed, and Home
+  (from its variant file), its own folder `LiveTips-dev`, its own Keychain items and its own update feed, and Home
   shows a small **Dev** label next to the Pacenote mark; Prod (bundle id unchanged) shows no label. First install of Dev:
   one manual install of the Dev disk image (drag it to Applications), then give the microphone and screen recording
   permissions again (macOS keeps them per app), and sign in once; API keys and other passwords are kept per app, so enter them
