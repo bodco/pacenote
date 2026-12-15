@@ -7,7 +7,7 @@ from livetips_m0.sheet import build as B
 
 def _fake(tmp_path, out):
     p = tmp_path / ("claude-%d" % abs(hash(out)))
-    p.write_text("#!/bin/sh\necho '%s'\n" % out)
+    p.write_text("#!/bin/sh\necho '%s'\n" % out, encoding="utf-8")
     p.chmod(p.stat().st_mode | stat.S_IEXEC)
     return str(p)
 

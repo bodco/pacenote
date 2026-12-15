@@ -50,7 +50,7 @@ def test_dictionary_words_go_first_in_whisper_prompt(T):
 def test_recording_after_the_call_uses_the_dictionary(T, F, tmp_path, monkeypatch):
     root = tmp_path / "root"
     root.mkdir()
-    (root / "config.json").write_text(json.dumps({"dictionary": [{"word": "Lumenfield", "heard": ["Lumen field"]}]}))
+    (root / "config.json").write_text(json.dumps({"dictionary": [{"word": "Lumenfield", "heard": ["Lumen field"]}]}), encoding="utf-8")
     monkeypatch.setattr(T, "ROOT", root)
     prompts = []
 

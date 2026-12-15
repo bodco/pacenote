@@ -205,7 +205,7 @@ def judge_all(prov, model, system, lines, items, extra, out: Path) -> list:
     out.mkdir(parents=True, exist_ok=True)
     outp = out / "judge.jsonl"
     if outp.exists():
-        outp.write_text("")
+        outp.write_text("", encoding="utf-8")
     recs = []
     for it in items:
         rec = judge_one(prov, model, system, lines, it, extra)
@@ -258,7 +258,7 @@ def main(argv=None, provider=None):
     recs = judge_all(prov, model, system, lines, items, judge_extra(a.quick), out)
     summary = summarize(recs)
     summary["meta"] = {"model": model, "quick": a.quick, "call_type": call_type, "judged": len(recs)}
-    (out / "judge.summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False))
+    (out / "judge.summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False))
     return summary
 

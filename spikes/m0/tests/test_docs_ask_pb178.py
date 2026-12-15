@@ -450,7 +450,7 @@ def test_question_text_is_not_in_the_cli_output_beyond_the_contract(repo, capsys
 
 def test_unwritable_support_folder_does_not_break_the_answer(repo, tmp_path):
     blocker = tmp_path / "file"
-    blocker.write_text("x")
+    blocker.write_text("x", encoding="utf-8")
     r = docs_ask.ask("quantum banana", "en", repo_root=repo, provider=step_fake({"answered": False}), model="m",
                      support_dir=blocker / "sub")
     assert r["gap"] is True

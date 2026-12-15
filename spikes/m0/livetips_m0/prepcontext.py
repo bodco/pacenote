@@ -55,7 +55,7 @@ def read_text(p: str) -> str:
     """The whole text of a file (.docx and the like through textutil on a Mac); "" when unreadable."""
     try:
         if p.lower().endswith((".docx", ".doc", ".rtf", ".odt", ".pages")):
-            r = subprocess.run(["textutil", "-convert", "txt", "-stdout", p], capture_output=True, text=True, timeout=30)
+            r = subprocess.run(["textutil", "-convert", "txt", "-stdout", p], capture_output=True, text=True, timeout=30, encoding="utf-8")
             return r.stdout
         return Path(p).read_text(encoding="utf-8", errors="replace")
     except Exception:  # noqa: BLE001
@@ -305,7 +305,7 @@ def build(r: dict, previous: Optional[List[Tuple[str, str]]] = None, route: str 
         if r.get("lt") and root:
             try:
                 d = subprocess.run(r["lt"] + ["digest", root, "--days", "14", "--max-chars", str(STATE_CAPS["digest"])],
-                                   capture_output=True, text=True, timeout=60)
+                                   capture_output=True, text=True, timeout=60, encoding="utf-8")
                 put(Item(label="Digest of the last 14 days (lt digest)", kind="digest", tier=1, reason="project state"),
                     d.stdout, STATE_CAPS["digest"])
             except Exception:  # noqa: BLE001

@@ -431,7 +431,7 @@ class OllamaClient:
             pass
         try:
             import subprocess  # noqa: PLC0415
-            out = subprocess.run(["ollama", "ps"], capture_output=True, text=True, timeout=2).stdout
+            out = subprocess.run(["ollama", "ps"], capture_output=True, text=True, timeout=2, encoding="utf-8").stdout
             for ln in out.splitlines()[1:]:
                 parts = ln.split()
                 if parts and parts[0].split(":")[0] == self.model.split(":")[0] and len(parts) >= 4:
@@ -900,7 +900,7 @@ class IndexLock:
 
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.f = open(self.path, "a+")
+        self.f = open(self.path, "a+", encoding="utf-8")
         if fcntl is None:
             return self
         deadline = time.time() + self.wait

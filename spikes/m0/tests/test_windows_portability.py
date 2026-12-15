@@ -42,10 +42,10 @@ def test_lock_excludes_a_second_holder_and_releases(tmp_path):
     p = tmp_path / "x.lock"
     with filelock.locked(p) as a:
         assert a is not None
-        with open(p, "a+") as b:
+        with open(p, "a+", encoding="utf-8") as b:
             assert filelock.try_lock(b) is False
             assert filelock.lock(b, timeout=0.1) is False
-    with open(p, "a+") as b:
+    with open(p, "a+", encoding="utf-8") as b:
         assert filelock.try_lock(b) is True
         filelock.unlock(b)
 
@@ -56,7 +56,7 @@ def test_lock_across_processes(tmp_path):
             "f = open(sys.argv[1], 'a+'); print(F.try_lock(f))")
     with filelock.locked(p):
         out = subprocess.run([sys.executable, "-c", code, str(p), str(APP / "spikes/m0")],
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, text=True, timeout=60, encoding="utf-8")
     assert out.stdout.strip() == "False", out.stderr
 
 

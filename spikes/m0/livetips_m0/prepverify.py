@@ -267,7 +267,7 @@ def run(req: dict, runner: Optional[Callable] = None) -> dict:
     model = req.get("model") or r["model"]
     t0 = time.time()
     prompt = PROMPT.format(brief=str(brief_p), max_claims=int(r["max_claims"]))
-    runner = runner or (lambda a: subprocess.run(a, cwd=req.get("root") or None, capture_output=True, text=True, timeout=600))
+    runner = runner or (lambda a: subprocess.run(a, cwd=req.get("root") or None, capture_output=True, text=True, timeout=600, encoding="utf-8"))
     res = {"schema_version": 1, "model": model, "route": req.get("route") or "plan",
            "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     try:

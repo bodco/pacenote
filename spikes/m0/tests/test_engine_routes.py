@@ -113,7 +113,7 @@ def test_reload_prep(tmp_path):
     eng.speech_item = None
     eng.prompt = Prompt(_brief="## Your speech\n- point one\n", boom=False, changed=True, meta=real.meta)
     assert eng.reload_prep() is True and "facts" in calls
-    tips = [json.loads(l) for l in eng.out_tips.path.read_text().splitlines()]
+    tips = [json.loads(l) for l in eng.out_tips.path.read_text(encoding="utf-8").splitlines()]
     assert any(t.get("kind") == "notice" and t["gist"].startswith("Preparation updated") for t in tips)
     assert any(t.get("kind") == "speech" and t["items"] == ["point one"] for t in tips)
     eng.prompt = object()

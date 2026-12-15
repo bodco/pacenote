@@ -793,7 +793,7 @@ def _migration_lock(folder):
     register, released when the process ends)."""
     p = path_for(folder)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p.parent / ".commitments.lock", "a") as f:
+    with open(p.parent / ".commitments.lock", "a", encoding="utf-8") as f:
         try:
             from . import filelock
             filelock.lock(f)

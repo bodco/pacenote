@@ -305,7 +305,7 @@ def digest_text(req: dict) -> str:
         return ""
     try:
         r = subprocess.run(list(lt) + ["digest", os.path.expanduser(root), "--days", "14", "--max-chars", "8000"],
-                           capture_output=True, text=True, timeout=90)
+                           capture_output=True, text=True, timeout=90, encoding="utf-8")
         return r.stdout
     except Exception:  # noqa: BLE001
         return ""
@@ -790,7 +790,7 @@ def claude_too_old(claude: str, minimum: str = MIN_CLAUDE) -> Optional[str]:
     out = _CLAUDE_SEEN.get(key)
     if out is None:
         try:
-            out = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=3).stdout or ""
+            out = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=3, encoding="utf-8").stdout or ""
         except Exception:  # noqa: BLE001
             out = ""
         _CLAUDE_SEEN[key] = out
@@ -836,7 +836,7 @@ def run_claude(req: dict, prompt: str, files: Dict[str, str], hosts: List[str], 
     final = ""
     # 0.10.0 (Meeting Sheet, hardening): its own process group, so the watchdog stops claude and anything it started
     p = subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                         start_new_session=True)
+                         start_new_session=True, encoding="utf-8")
     deadline = time.time() + float(req.get("timeout") or 1500)
     n_src = max(1, len(files))
     # 0.10.0 (Meeting Sheet, hardening): a watchdog, so `claude -p` that prints nothing (signed out, a hung tool, no

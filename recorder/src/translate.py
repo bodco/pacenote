@@ -136,7 +136,7 @@ class Translator:
         if self.cmd_dir:
             env["PYTHONPATH"] = self.cmd_dir + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         p = subprocess.run(self.cmd, input=json.dumps({"text": text, "src": src, "dst": dst}), capture_output=True,
-                           text=True, timeout=self.timeout, env=env, cwd=self.cmd_dir or None)
+                           text=True, timeout=self.timeout, env=env, cwd=self.cmd_dir or None, encoding="utf-8")
         if p.returncode != 0:
             raise RouteFailed(f"exit {p.returncode}")
         return str(json.loads(p.stdout.strip().splitlines()[-1]).get("text", "")).strip() or None

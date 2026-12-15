@@ -34,7 +34,7 @@ def test_source_from_fact_ids(tmp_path):
     facts = tmp_path / "facts.json"
     facts.write_text(json.dumps([{"id": "F1", "title": "Release", "text": "Tue, Nov 24", "source": "Release plan · Nov 14"},
                                  {"id": "F2", "title": "Pilot", "text": "5 users", "source": "Status report · Nov 14"},
-                                 {"id": "F3", "title": "QA", "text": "first week", "source": "Release plan · Nov 14"}]))
+                                 {"id": "F3", "title": "QA", "text": "first week", "source": "Release plan · Nov 14"}]), encoding="utf-8")
     pb = PromptBuilder(Rules(), {"tips_lang": "en", "langs": ["en"]}, facts_path=facts)
     assert pb.fact_sources(["F1", "fact:F3", "F2"]) == "Release plan · Nov 14; Status report · Nov 14"
     assert pb.fact_sources(["nope"]) == ""

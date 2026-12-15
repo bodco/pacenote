@@ -126,7 +126,7 @@ def test_a_typed_question_and_help_now_carry_the_snapshot_item(world, tmp_path):
     _wait(eng)
     sos = [u for u in seen if "HELP NOW" in u]
     assert sos and eng.MEMORY_HEAD in sos[-1] and "Item 13 blocks the SSO integration." in sos[-1]
-    timing = [json.loads(x) for x in (tmp_path / "o" / "demo-call.app.timing.jsonl").read_text().splitlines()]
+    timing = [json.loads(x) for x in (tmp_path / "o" / "demo-call.app.timing.jsonl").read_text(encoding="utf-8").splitlines()]
     assert any(t.get("request") == "sos" and t.get("memory_items") == 1 for t in timing)   # a count, never text
 
 
@@ -305,7 +305,7 @@ def test_a_cached_background_result_never_outlives_a_hide_of_a_call_the_snapshot
         import subprocess
         r = subprocess.run([sys.executable, "-m", "livetips_m0.evidence", "exclude", "--store", world["path"],
                             "--hidden-calls", old], capture_output=True, text=True, timeout=60,
-                           cwd=str(Path(__file__).parents[1]), env=dict(os.environ, LT_EVIDENCE="1"))
+                           cwd=str(Path(__file__).parents[1]), env=dict(os.environ, LT_EVIDENCE="1"), encoding="utf-8")
         assert json.loads(r.stdout)["status"] == "applied", r.stderr
     assert not any(old in p["uri"] for p in mem.cached(FREEZE))
     assert not any(old in p["uri"] for p in mem.search(FREEZE))

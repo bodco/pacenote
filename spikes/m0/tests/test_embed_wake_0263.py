@@ -22,12 +22,12 @@ def S(monkeypatch):
 
 def write_launcher(root, **over):
     py = root / "python"
-    py.write_text("")
+    py.write_text("", encoding="utf-8")
     d = {"python": str(py), "cwd": str(root), "args": ["-m", "livetips_m0.embed_server", "--idle-exit", "600"],
          "log": str(root / "local-ai.log")}
     d.update(over)
     (root / "state").mkdir(exist_ok=True)
-    (root / "state" / "embed-server.json").write_text(json.dumps(d))
+    (root / "state" / "embed-server.json").write_text(json.dumps(d), encoding="utf-8")
     return d
 
 

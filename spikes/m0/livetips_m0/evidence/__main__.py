@@ -85,7 +85,7 @@ def _store(a, create: bool = True, readonly: bool = False) -> S.Store:
 
 def _scope(a, root: str):
     if a.scope_json:
-        sc = json.loads(Path(a.scope_json[1:]).read_text() if a.scope_json.startswith("@") else a.scope_json)
+        sc = json.loads(Path(a.scope_json[1:]).read_text(encoding="utf-8") if a.scope_json.startswith("@") else a.scope_json)
         return sc or None
     if a.title or a.companies:
         return CS.decide(root, a.title or "", _list(a.companies))

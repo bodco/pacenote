@@ -46,7 +46,7 @@ def test_the_local_model_is_asked_directly_even_with_a_proxy_in_the_environment(
     monkeypatch.setenv("http_proxy", "http://proxy.example.invalid:3128")
     hosts = connects(monkeypatch)
     with pytest.raises(OSError):                       # the probe sees a proxy when the default opener is used
-        urllib.request.build_opener(TR._LoopbackOnly).open("http://127.0.0.1:11434/api/tags", timeout=1)
+        urllib.request.build_opener(TR._LoopbackOnly).open("http://127.0.0.1:11434/api/tags", timeout=1, encoding="utf-8")
     assert hosts == ["proxy.example.invalid"]
     hosts.clear()
     tr = TR.Translator({"ollama_url": "http://127.0.0.1:11434", "translate_model": "m"})

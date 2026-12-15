@@ -58,7 +58,7 @@ def ledger(tmp_path, monkeypatch):
 
 
 def spent(p):
-    return sum(json.loads(p.read_text())[k] for k in json.loads(p.read_text())) if p.exists() else 0.0
+    return sum(json.loads(p.read_text(encoding="utf-8"))[k] for k in json.loads(p.read_text(encoding="utf-8"))) if p.exists() else 0.0
 
 
 def run(repo, prov, q="why is my transcript behind, the delay?", lang="en", model="claude-sonnet-5-5"):
@@ -165,7 +165,7 @@ def test_the_cost_file_stays_bounded(repo, ledger, monkeypatch):
 
 def test_an_unwritable_support_folder_does_not_break_the_answer(repo, tmp_path, ledger):
     blocker = tmp_path / "file"
-    blocker.write_text("x")
+    blocker.write_text("x", encoding="utf-8")
     r = docs_ask.ask("why is my transcript behind?", "en", repo_root=repo, provider=Priced([pick()], [ANSWER]),
                      model="claude-sonnet-5-5", support_dir=blocker / "sub")
     assert r["source"] == "ai"

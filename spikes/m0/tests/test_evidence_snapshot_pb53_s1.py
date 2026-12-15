@@ -274,7 +274,7 @@ def test_a_hidden_call_leaves_the_snapshot_and_the_loader_without_its_quotes(on,
         lo = REL.load_snapshot("", STEM, store_path=path)     # ... but the loader drops it from the log alone
         assert lo and not k_items(lo) and not holds_k(lo)
         assert cli("ingest", "--store", path, "--root", str(root), "--quiet-seconds", "0", "--no-embed")["ok"]
-        assert not st.log_path.exists() or not st.log_path.read_text().strip()      # compacted after the reconcile
+        assert not st.log_path.exists() or not st.log_path.read_text(encoding="utf-8").strip()      # compacted after the reconcile
     doc = snap(path)
     assert not k_items(doc) and not holds_k(doc) and REL.check_snapshot(doc) == []
     assert doc["removed"] and {r["why"] for r in doc["removed"]} == {"hidden call"}
@@ -371,14 +371,14 @@ def test_a_failed_reconcile_leaves_the_log_uncompacted_and_is_retried(on, monkey
         raise OSError("disk full")
     monkeypatch.setattr(REL, "reconcile_snapshots", boom)
     assert cli("ingest", "--store", path, "--root", str(root), "--quiet-seconds", "0", "--no-embed")["ok"]
-    assert st.log_path.read_text().strip()                    # the hide line stays: nothing was reconciled
+    assert st.log_path.read_text(encoding="utf-8").strip()                    # the hide line stays: nothing was reconciled
     assert holds_k(snap(path))
     rec = st.meta_json("snapshot_reconcile")                  # spec 13: logged with counts
     assert rec["failures"] >= 1 and rec["last_error"] == "OSError" and rec["snapshots"] == 1 and rec["ledgers"] == 1
     assert "snapshot reconcile failed (OSError)" in capsys.readouterr().err
     monkeypatch.setattr(REL, "reconcile_snapshots", real)
     assert cli("ingest", "--store", path, "--root", str(root), "--quiet-seconds", "0", "--no-embed")["ok"]
-    assert not st.log_path.read_text().strip() and not holds_k(snap(path))
+    assert not st.log_path.read_text(encoding="utf-8").strip() and not holds_k(snap(path))
     assert st.meta("snapshot_reconcile") == ""                # the next success clears it
     st.close()
 
@@ -395,12 +395,12 @@ def test_a_direct_hide_whose_reconcile_fails_is_logged_for_the_loader(on, monkey
     monkeypatch.setattr(REL, "reconcile_snapshots", boom)
     assert cli("exclude", "--store", path, "--hidden-calls", K)["status"] == "applied"
     st = S.Store.open(path=path)
-    assert holds_k(snap(path)) and st.log_path.read_text().strip()
+    assert holds_k(snap(path)) and st.log_path.read_text(encoding="utf-8").strip()
     lo = REL.load_snapshot("", STEM, store_path=path)
     assert lo and not k_items(lo) and not holds_k(lo)
     monkeypatch.setattr(REL, "reconcile_snapshots", real)
     assert cli("ingest", "--store", path, "--root", str(root), "--quiet-seconds", "0", "--no-embed")["ok"]
-    assert not st.log_path.read_text().strip() and not holds_k(snap(path))
+    assert not st.log_path.read_text(encoding="utf-8").strip() and not holds_k(snap(path))
     st.close()
 
 

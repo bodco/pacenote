@@ -139,7 +139,7 @@ def test_notion_lines_and_followup_carry_the_blocks(tmp_path):
     assert any(x.startswith("План дій: Legal review · вони") for x in uk)
     plan = sales_plan_lines(md)
     assert plan[0] == "- Legal review · owner: them · due: Dec 1" and plan[-1].startswith("- Next step: Send the contract")
-    assert json.loads((tmp_path / "call.sales.json").read_text())["stage"] == "negotiation"
+    assert json.loads((tmp_path / "call.sales.json").read_text(encoding="utf-8"))["stage"] == "negotiation"
 
 
 def test_meeting_sheet_has_the_deal_blocks_and_decider_rule():

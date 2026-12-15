@@ -174,7 +174,7 @@ def run_variant(name: str, tmp: Path) -> dict:
     res = {"requests": [{"model": c["model"], "user_sha": hashlib.sha1(c["user"].encode()).hexdigest()[:12]} for c in prov.calls]}
     for kind in ("tips", "timing", "llm"):
         p = out / (stem + ".app." + kind + ".jsonl")
-        res[kind] = [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+        res[kind] = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
     return _clean(res)
 
 
@@ -188,8 +188,8 @@ def main():
         p = GOLD / (name + ".json")
         if write:
             GOLD.mkdir(exist_ok=True)
-            p.write_text(json.dumps(got, ensure_ascii=False, indent=0, sort_keys=True))
-        elif json.loads(p.read_text()) != got:
+            p.write_text(json.dumps(got, ensure_ascii=False, indent=0, sort_keys=True), encoding="utf-8")
+        elif json.loads(p.read_text(encoding="utf-8")) != got:
             bad += 1
             print("DIFF", name)
         print(name, {k: len(v) for k, v in got.items()})

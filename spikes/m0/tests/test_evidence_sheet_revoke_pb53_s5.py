@@ -119,20 +119,20 @@ def test_a_hide_removes_every_fact_resting_only_on_its_items_from_every_sheet_fi
     root, path = T.world(env)
     _req, x, plain, res = _build(root, path)
     before = {n: _facts(sh)[MIXED] for n, sh in _sheets(res).items() if MIXED in _facts(sh)}
-    assert len(before) >= 3 and ONLY_X in _files(res)[Path(res["sheet"]).name[:-5] + ".md"].read_text()
+    assert len(before) >= 3 and ONLY_X in _files(res)[Path(res["sheet"]).name[:-5] + ".md"].read_text(encoding="utf-8")
     _hide(path, way)
     sheets = _assert_clean(res, x, before)
     latest = sheets[Path(res["sheet"]).name]
     parent = next(s for s in latest["sources"] if s["id"] == REL.PARENT_ID)
     assert parent["removed_facts"] == 1 and parent["reason"].endswith(REL.facts_line(1))
     files = _files(res)
-    rep = json.loads(files[Path(res["sheet"]).name.replace(".sheet.json", ".sheet.sources.json")].read_text())
+    rep = json.loads(files[Path(res["sheet"]).name.replace(".sheet.json", ".sheet.sources.json")].read_text(encoding="utf-8"))
     prow = next(r for r in rep["sources"] if r["id"] == REL.PARENT_ID)
     assert prow["reason"] == parent["reason"] and parent["reason"] in rep["notes"]
     xrow = next(r for r in rep["sources"] if r["id"] == x["id"])
     assert xrow["title"] == "" and xrow["facts"] == 1 and xrow["used"] == "skipped"     # MIXED still cites it
     stem = Path(res["sheet"]).name[:-len(".sheet.json")]
-    assert any(c.get("gist", "").endswith(OTHER) for c in json.loads(files[stem + ".cards.json"].read_text()))
+    assert any(c.get("gist", "").endswith(OTHER) for c in json.loads(files[stem + ".cards.json"].read_text(encoding="utf-8")))
 
 
 def test_every_version_is_cleaned_not_only_the_latest(env):
@@ -212,7 +212,7 @@ def test_a_refresh_after_the_hide_keeps_the_facts_out(env):
     sh, res2 = T3._refresh(req, path)
     assert ONLY_X not in _facts(sh) and MIXED in _facts(sh)
     assert next(s for s in sh["sources"] if s["id"] == REL.PARENT_ID)["removed_facts"] == 1
-    assert ONLY_X not in _files(res2)[Path(res2["sheet"]).name[:-5] + ".md"].read_text()
+    assert ONLY_X not in _files(res2)[Path(res2["sheet"]).name[:-5] + ".md"].read_text(encoding="utf-8")
     assert any(ONLY_X in _facts(s) for s in _sheets(res2).values())          # older versions: until the pass
     _hide(path)
     _assert_clean(res2, x)
@@ -289,7 +289,7 @@ def test_a_sheet_written_between_the_read_and_the_write_is_not_overwritten(tmp_p
     assert REL.clean_sheet_files(base, {"s-ev-aaaa", "s-ev-bbbb"}) is None
     assert p.read_bytes() == before
     monkeypatch.setattr(REL, "_mtime", real)
-    assert REL.clean_sheet_files(base, {"s-ev-aaaa", "s-ev-bbbb"}) == 2 and ONLY_X not in p.read_text()
+    assert REL.clean_sheet_files(base, {"s-ev-aaaa", "s-ev-bbbb"}) == 2 and ONLY_X not in p.read_text(encoding="utf-8")
 
 
 def test_a_rewritten_sheet_fixture_matches_the_swift_decode_check(env):
@@ -353,19 +353,19 @@ def test_the_cleaner_removes_the_agenda_gone_facts_was_and_diff_traces(tmp_path)
     assert CL.sidecar(base, ".agenda.json").exists()
     assert REL.clean_sheet_files(base, tomb) == 2          # the agenda fact and f-ov-2, counted once over three files
     for v in (".sheet.json", ".sheet.v1.json", ".sheet.v2.json"):
-        sh = json.loads(CL.sidecar(base, v).read_text())
+        sh = json.loads(CL.sidecar(base, v).read_text(encoding="utf-8"))
         assert {f["id"] for b in sh["blocks"] for f in b["facts"]} == {"f-ov-1", "f-ov-3"}   # no source_ids: stays
         assert "was" not in next(f for b in sh["blocks"] for f in b["facts"] if f["id"] == "f-ov-1")
         assert sh["gone_facts"] == [] and sh["diff"] == {"new": [], "changed": ["f-ov-1"], "gone": []}
     assert not CL.sidecar(base, ".agenda.json").exists()   # left empty: removed, as the build writes none then
     for suf in (".sheet.json", ".sheet.v1.json", ".sheet.sources.json", ".sheet.md", ".brief.md", ".cards.json",
                 ".facts.json"):
-        txt = CL.sidecar(base, suf).read_text()
+        txt = CL.sidecar(base, suf).read_text(encoding="utf-8")
         assert ONLY_X not in txt and AGENDA_X not in txt and "tech sync" not in txt and "item 13" not in txt, suf
-    rep = json.loads(CL.sidecar(base, ".sheet.sources.json").read_text())
+    rep = json.loads(CL.sidecar(base, ".sheet.sources.json").read_text(encoding="utf-8"))
     assert next(r for r in rep["sources"] if r["id"] == REL.PARENT_ID)["reason"].endswith(REL.facts_line(2))
     assert REL.clean_sheet_files(base, tomb) == 0
-    sh = json.loads(CL.sidecar(base, ".sheet.json").read_text())
+    sh = json.loads(CL.sidecar(base, ".sheet.json").read_text(encoding="utf-8"))
     parent = next(s for s in sh["sources"] if s["id"] == REL.PARENT_ID)
     assert parent["removed_facts"] == 2 and parent["reason"].count("removed with") == 1   # the second run adds none
 
@@ -375,11 +375,11 @@ def test_a_pm_edited_fact_resting_only_on_a_removed_item_is_removed_too(tmp_path
     from livetips_m0 import call_layout as CL
     base = _hand_sheet(tmp_path)
     p = CL.sidecar(base, ".sheet.json")
-    sh = json.loads(p.read_text())
+    sh = json.loads(p.read_text(encoding="utf-8"))
     sh["blocks"][1]["facts"][1]["status"] = "edited"
     B._write_json(str(p), sh)
     REL.clean_sheet_files(base, {"s-ev-aaaa", "s-ev-bbbb"})
-    assert ONLY_X not in p.read_text()
+    assert ONLY_X not in p.read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------- fix round 1 (review of 28.11)

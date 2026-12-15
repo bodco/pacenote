@@ -219,7 +219,7 @@ def _feed(eng, clock, raw, n, at):
 def _out(tmp_path):
     def rd(name):
         p = call_layout.sidecar(tmp_path / "o" / "2026-03-12-1500-demo", ".app." + name + ".jsonl")
-        return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+        return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
     return rd("tips"), rd("timing")
 
 

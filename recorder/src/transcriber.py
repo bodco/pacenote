@@ -703,7 +703,7 @@ def launch_prompter(title: str, tips: Path, inbox: Path) -> None:
         return
     pid_file = STATE / "prompter.pid"
     try:
-        os.kill(int(pid_file.read_text().strip()), signal.SIGTERM)
+        os.kill(int(pid_file.read_text(encoding="utf-8").strip()), signal.SIGTERM)
     except (OSError, ValueError):
         pass
     try:
@@ -716,7 +716,7 @@ def launch_prompter(title: str, tips: Path, inbox: Path) -> None:
              "--status", str(STATE / "status.json"), "--html", str(ROOT / "src" / "prompter.html"),
              "--title", f"Суфлер · {title}"],
             stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-        pid_file.write_text(str(proc.pid))
+        pid_file.write_text(str(proc.pid), encoding="utf-8")
         log(f"prompter: window opened (pid {proc.pid})")
     except Exception as e:  # noqa: BLE001
         log(f"prompter: could not start ({e!r}), tips stay in the chat")
@@ -1722,11 +1722,11 @@ def run_finish_tails(fake: bool = False) -> int:
         return 0
     pid_file = root / "finisher.pid"
     try:
-        if _pid_alive(int(pid_file.read_text().strip())):
+        if _pid_alive(int(pid_file.read_text(encoding="utf-8").strip())):
             return 0
     except (OSError, ValueError):
         pass
-    pid_file.write_text(str(os.getpid()))
+    pid_file.write_text(str(os.getpid()), encoding="utf-8")
     abort = threading.Event()
     for name in ("SIGTERM", "SIGINT"):
         if hasattr(signal, name):
@@ -4420,7 +4420,7 @@ def call_audio_state(*, now_t: float, zero_since: float, output_playing, zero_s:
 def output_playing(timeout: float = 3.0) -> bool:
     """The default output device is running (audiocap --output-running prints 1 or 0). False when unknown."""
     try:
-        r = subprocess.run([str(BIN), "--output-running"], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run([str(BIN), "--output-running"], capture_output=True, text=True, timeout=timeout, encoding="utf-8")
         return r.stdout.strip() == "1"
     except (OSError, subprocess.SubprocessError):
         return False
@@ -5913,7 +5913,7 @@ def mic_inputs_poller(stop: threading.Event) -> None:
     window keeps its two fixed choices."""
     while not stop.is_set():
         try:
-            r = subprocess.run([str(BIN), "--list-inputs"], capture_output=True, text=True, timeout=6)
+            r = subprocess.run([str(BIN), "--list-inputs"], capture_output=True, text=True, timeout=6, encoding="utf-8")
             if r.returncode == 0:
                 data = json.loads(r.stdout.strip() or "[]")
                 if isinstance(data, list):
@@ -5998,7 +5998,7 @@ class Capture(threading.Thread):
     def run(self) -> None:
         LOGS.mkdir(parents=True, exist_ok=True)
         while not self.stop_ev.is_set():
-            errlog = open(LOGS / f"audiocap-{self.source}.log", "a")
+            errlog = open(LOGS / f"audiocap-{self.source}.log", "a", encoding="utf-8")
             try:
                 cmd = [str(BIN), "--source", self.source]
                 if self.source == "mic" and (self.device == "builtin" or self.device.startswith("uid:")):
@@ -6429,7 +6429,7 @@ def main() -> int:
     tips_file = call_layout.sidecar_of(out, ".tips.jsonl")
     inbox_file = call_layout.sidecar_of(out, ".inbox.jsonl")
     STATE.mkdir(parents=True, exist_ok=True)
-    (STATE / "pid").write_text(str(os.getpid()))
+    (STATE / "pid").write_text(str(os.getpid()), encoding="utf-8")
     try:
         (STATE / "listener").unlink()   # a poll from a previous call must not count
     except OSError:

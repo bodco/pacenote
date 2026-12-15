@@ -172,7 +172,7 @@ def test_overlay_replays_on_a_base_fixture_without_a_manifest(bench, tmp_path, m
                 if r["uri"] in ov_uris:
                     continue
                 for seg in bench.SG.of_revision(ctx["store"], r["id"]):
-                    (fx / (seg["seg_hash"] + ".json")).write_text('{"extractor": "test", "items": {}}')
+                    (fx / (seg["seg_hash"] + ".json")).write_text('{"extractor": "test", "items": {}}', encoding="utf-8")
             monkeypatch.setattr(bench, "EXTRACT", fx)
             rep = bench.replay_prep_overlay(ctx, ov, tmp_path / "x")
             assert rep["state"] == "ok" and rep["misses"] == 0 and rep["overlay_answers"] == len(ov_uris)
@@ -514,7 +514,7 @@ def test_the_scale_prep_project_has_the_noise_and_the_overlay(bench, tmp_path):
 
 def _git_names(results, *args):
     out = subprocess.run(["git", "ls-files", *args, "--", "."], cwd=results,
-                         capture_output=True, text=True, check=True).stdout
+                         capture_output=True, text=True, check=True, encoding="utf-8").stdout
     return {Path(line).name for line in out.splitlines() if line.endswith(".json")}
 
 

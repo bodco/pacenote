@@ -92,7 +92,7 @@ def test_success_written_to_spend_ledger(monkeypatch, tmp_path):
         {"type": "response.output_text.delta", "delta": "OK"}, terminal()))
     rp = RoutedProvider("after", "openai", {"openai": OpenAIProvider("test-key")}, state=RouteState(str(tmp_path / "s.json")))
     assert complete(rp).error is None
-    row = json.loads((tmp_path / "spend-ledger.jsonl").read_text())
+    row = json.loads((tmp_path / "spend-ledger.jsonl").read_text(encoding="utf-8"))
     assert row["route"] == "openai" and row["usd"] == pytest.approx(0.0000164, abs=1e-6)  # the ledger keeps 6 decimals  # gpt-6-luna: 60 x 0.10 + 40 x 0.01 + 20 x 0.50 per 1M
 
 

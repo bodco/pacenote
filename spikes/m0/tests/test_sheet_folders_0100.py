@@ -151,12 +151,12 @@ def test_build_report_lists_the_folder_with_counts_and_file_rows(tmp_path):
     req = _sheet_req(f, tmp_path)
     res = B.build(req, emit=lambda **k: None, responder=lambda s, u: json.dumps(ANSWER))
     assert res.get("done"), res
-    sheet = json.loads(Path(res["sheet"]).read_text())
+    sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
     assert S.validate(sheet) == []
     folder = next(s for s in sheet["sources"] if s["type"] == "folder")
     kids = [s for s in sheet["sources"] if s.get("parent") == folder["id"]]
     assert folder["access"] == "ok" and folder["used"] != "skipped" and len(kids) == 4
-    rep = json.loads(Path(req["base"] + ".sheet.sources.json").read_text())
+    rep = json.loads(Path(req["base"] + ".sheet.sources.json").read_text(encoding="utf-8"))
     row = rep["folders"][0]
     assert row["recent"] == 4 and row["searchable"] == 6 and row["days"] == 7 and len(row["files"]) == 4
     assert row["line"].startswith("4 recent files for the preparation (last 7 days)")
@@ -169,7 +169,7 @@ def test_lookup_finds_an_old_file_of_a_folder_source_that_the_prep_did_not_take(
     f = _folder(tmp_path)
     req = _sheet_req(f, tmp_path)
     res = B.build(req, emit=lambda **k: None, responder=lambda s, u: json.dumps(ANSWER))
-    sheet = json.loads(Path(res["sheet"]).read_text())
+    sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
     prep_paths = {s.get("path") for s in sheet["sources"] if s.get("type") == "folder_file"}
     old = str(f / "contract-2026-09-13.md")
     assert old not in prep_paths                                   # 60 days old: not in the preparation

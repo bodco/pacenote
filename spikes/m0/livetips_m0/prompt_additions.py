@@ -103,7 +103,7 @@ def write_stamps(transcript, ids, store: Optional[dict] = None) -> dict:
     try:
         p = stamp_path(transcript)
         p.parent.mkdir(parents=True, exist_ok=True)
-        with open(p.with_name(p.name + ".lock"), "a") as lk:
+        with open(p.with_name(p.name + ".lock"), "a", encoding="utf-8") as lk:
             filelock.lock(lk)
             cur = read_stamps(transcript)
             for i in ids:

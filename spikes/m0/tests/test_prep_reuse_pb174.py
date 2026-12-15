@@ -176,7 +176,7 @@ def test_two_app_prepares_in_separate_processes_with_auto_picked_sources_build_o
         env = dict(os.environ, PYTHONHASHSEED=str(11 + i * 31),
                    PYTHONPATH=os.pathsep.join([str(here.parent), str(here), os.environ.get("PYTHONPATH", "")]))
         cp = subprocess.run([sys.executable, "-c", _CHILD, str(p), str(counter)], cwd=str(here.parent), env=env,
-                            capture_output=True, text=True, timeout=300)
+                            capture_output=True, text=True, timeout=300, encoding="utf-8")
         assert cp.returncode == 0, cp.stderr[-2000:]
         outs.append(json.loads(cp.stdout.strip().splitlines()[-1]))
     assert outs[0].get("done"), outs[0]

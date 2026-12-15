@@ -174,7 +174,7 @@ def test_a_flag_off_build_imports_no_evidence_store_code(env):
             "print(sorted(m for m in sys.modules if m.startswith('livetips_m0.evidence')))\n")
     tests = Path(__file__).parent
     out = subprocess.run([sys.executable, "-c", code, str(tests), str(tests.parent), str(env)], capture_output=True,
-                         text=True, timeout=120, env=dict(os.environ, LT_SUPPORT_DIR=str(env / "support")))
+                         text=True, timeout=120, env=dict(os.environ, LT_SUPPORT_DIR=str(env / "support")), encoding="utf-8")
     assert out.returncode == 0, out.stderr[-2000:]
     assert json.loads(out.stdout.strip().splitlines()[-1].replace("'", '"')) == ["livetips_m0.evidence"]
 

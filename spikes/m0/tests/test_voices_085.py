@@ -30,7 +30,7 @@ def vec(i, j=None, w=0.0):
 def lib(T, tmp_path, people, aliases=None):
     p = tmp_path / "voices.json"
     p.write_text(json.dumps({"people": {n: {"embeddings": [e] * 3, "calls": 2, "side": "team", "where": ["all"]} for n, e in people.items()},
-                             **({"aliases": aliases} if aliases else {})}))
+                             **({"aliases": aliases} if aliases else {})}), encoding="utf-8")
     return T.VoiceLibrary(p)
 
 
@@ -43,9 +43,9 @@ def test_merge_and_aliases(T, tmp_path):
     again = T.VoiceLibrary(tmp_path / "voices.json")
     assert again.canonical("Maria H.") == "Mariia H." and set(again.people) == {"Mariia H."}
     # an alias still kept as a person (an older recorder wrote it) joins the name kept on load
-    d = json.loads((tmp_path / "voices.json").read_text())
+    d = json.loads((tmp_path / "voices.json").read_text(encoding="utf-8"))
     d["people"]["Maria H."] = {"embeddings": [vec(0)] * 2, "calls": 1}
-    (tmp_path / "voices.json").write_text(json.dumps(d))
+    (tmp_path / "voices.json").write_text(json.dumps(d), encoding="utf-8")
     assert set(T.VoiceLibrary(tmp_path / "voices.json").people) == {"Mariia H."}
 
 

@@ -25,7 +25,7 @@ def test_prompt_block():
 def test_followup_revise_and_lessons(monkeypatch, tmp_path):
     from livetips_m0 import followup
     md = tmp_path / "call.md"
-    md.write_text("# Weekly (2026-10-29 10:00)\n\n**Me** 10:00:01: hello\n")
+    md.write_text("# Weekly (2026-10-29 10:00)\n\n**Me** 10:00:01: hello\n", encoding="utf-8")
     seen = []
 
     def fake(system, user, model, max_tokens, provider):

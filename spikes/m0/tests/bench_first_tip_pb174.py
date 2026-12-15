@@ -82,10 +82,10 @@ def run_call(tmp: Path, mode: str, *, load_s: float, search_s: float, digest_s: 
     tmp.mkdir(parents=True, exist_ok=True)
     md = tmp / "live-call.md"
     lt = tmp / "fake_lt.py"
-    lt.write_text(FAKE_LT.format(search=search_s, digest=digest_s))
+    lt.write_text(FAKE_LT.format(search=search_s, digest=digest_s), encoding="utf-8")
     proj = tmp / "proj"
     (proj / "_notion").mkdir(parents=True, exist_ok=True)
-    (proj / "_notion" / "current-state.md").write_text("Payment retries are planned for release 2.4.")
+    (proj / "_notion" / "current-state.md").write_text("Payment retries are planned for release 2.4.", encoding="utf-8")
     saved = (context.ThreadPoolExecutor, live._timed_context, replay_mod.Engine)
     if mode == "main":
         orig_timed = live._timed_context
@@ -109,18 +109,18 @@ def run_call(tmp: Path, mode: str, *, load_s: float, search_s: float, digest_s: 
     def recorder():
         time.sleep(load_s)                   # the model load: no transcript file yet
         part = tmp / "live-call.md.part"
-        part.write_text("# Live transcript: live-call\n\n")
+        part.write_text("# Live transcript: live-call\n\n", encoding="utf-8")
         part.replace(md)
         t_file = time.monotonic()
         for after_s, text in questions:
             time.sleep(max(0.0, t_file + after_s - time.monotonic()))
             now = dt.datetime.now()
             start = now - dt.timedelta(seconds=1)
-            with (tmp / "live-call.md.timing.jsonl").open("a") as f:
+            with (tmp / "live-call.md.timing.jsonl").open("a", encoding="utf-8") as f:
                 f.write(json.dumps({"t": start.strftime("%H:%M:%S"), "ch": "them",
                                     "seg_end": now.strftime("%H:%M:%S.%f")[:-3],
                                     "written": now.strftime("%H:%M:%S.%f")[:-3]}) + "\n")
-            with md.open("a") as f:
+            with md.open("a", encoding="utf-8") as f:
                 f.write("[{}] Other (en): {}\n".format(start.strftime("%H:%M:%S"), text))
 
     cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp / "spend.json")), name_aliases=["Mike"],
@@ -138,7 +138,7 @@ def run_call(tmp: Path, mode: str, *, load_s: float, search_s: float, digest_s: 
     finally:
         th.join()
         context.ThreadPoolExecutor, live._timed_context, replay_mod.Engine = saved
-    rows = [json.loads(x) for x in (tmp / "out" / "live-call.app.timing.jsonl").read_text().splitlines()]
+    rows = [json.loads(x) for x in (tmp / "out" / "live-call.app.timing.jsonl").read_text(encoding="utf-8").splitlines()]
     ready = next(r for r in rows if r.get("outcome") == "engine_ready")
     card = next((r for r in rows if r.get("outcome") == "emitted"), None)
     ft = latency_audit.first_tip(rows)

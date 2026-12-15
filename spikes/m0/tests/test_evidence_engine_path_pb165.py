@@ -31,7 +31,7 @@ CODE = ["app/Sources/LiveTips", "app/Sources/LiveTipsCore", "app/buildtools", "s
 
 
 def test_no_code_path_builds_the_old_app_folder():
-    r = subprocess.run(["git", "grep", "-n", "-F", NEEDLE, "--"] + CODE, cwd=REPO, capture_output=True, text=True)
+    r = subprocess.run(["git", "grep", "-n", "-F", NEEDLE, "--"] + CODE, cwd=REPO, capture_output=True, text=True, encoding="utf-8")
     assert r.returncode in (0, 1), r.stderr
     assert r.stdout.strip() == "", "old app folder in code:\n" + r.stdout
 
@@ -101,7 +101,7 @@ def test_sizes_command_runs_as_documented(env, tmp_path):
     clean = {k: v for k, v in os.environ.items() if not k.startswith("LT_")}
     clean.update(LT_EVIDENCE="1", LT_SUPPORT_DIR=str(tmp_path / "support"))
     r = subprocess.run([sys.executable, "-m", "livetips_m0.evidence", "status", "--project-uid", "p-2", "--sizes"],
-                       cwd=M0, env=clean, capture_output=True, text=True)
+                       cwd=M0, env=clean, capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
     out = json.loads(r.stdout.strip().splitlines()[-1])
     assert out["sizes"]["kinds"]["file"]["sources"] == 1

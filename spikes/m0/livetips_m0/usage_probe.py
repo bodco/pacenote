@@ -70,7 +70,7 @@ def probe_claude(cli: Optional[str], state_path, timeout: float = 90.0, run=subp
     with tempfile.TemporaryDirectory(prefix="pacenote-probe-") as cwd:     # an empty folder: no CLAUDE.md, no project
         try:
             r = run(claude_args(cli), input=PROMPT, capture_output=True, text=True, cwd=cwd,
-                    env=routing.cc_env(os.environ), timeout=timeout)
+                    env=routing.cc_env(os.environ), timeout=timeout, encoding="utf-8")
         except subprocess.TimeoutExpired:
             return summary("code", None, {}, "timeout")
         except OSError as e:

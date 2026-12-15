@@ -117,15 +117,15 @@ def test_run_json_names_the_route_and_model_that_really_run(tmp_path):
     assert planned_models(api, models)["tip"] == {"route": "api", "model": "claude-haiku-5-5", "available": True}
     code = RoutedProvider("tips", "code", {"code": None}, state=RouteState(str(tmp_path / "c.json")))
     assert planned_models(code, {"tip": "claude-haiku-5-5"})["tip"]["route"] == "code"
-    (tmp_path / "call.app.run.json").write_text(json.dumps(info))
+    (tmp_path / "call.app.run.json").write_text(json.dumps(info), encoding="utf-8")
     rows = [{"role": "tip", "route": "openai", "model": "gpt-6-luna"}, {"role": "classify", "route": "openai", "model": "gpt-6-luna"},
             {"role": "situation", "route": "openai", "model": "gpt-6-luna"}, {"role": "hedge_extra", "model": "x"}]
-    (tmp_path / "call.app.llm.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    (tmp_path / "call.app.llm.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
     assert observed_models(tmp_path / "call.app.llm.jsonl")["tip"] == {"openai gpt-6-luna": 1}
     done = finish_run_info(tmp_path, "call")
     assert done["models_match"] is True and "hedge_extra" not in done["observed"]
     rows.append({"role": "tip", "route": "api", "model": "claude-haiku-5-5"})
-    (tmp_path / "call.app.llm.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    (tmp_path / "call.app.llm.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
     assert finish_run_info(tmp_path, "call")["models_match"] is False
 
 
@@ -204,7 +204,7 @@ def test_your_turn_card_is_held_not_shown(T, tmp_path):
     cs.check(T.Line("them", 1000.0, "en", "Mike, can you give us your update?"))
     cs.check(T.Line("them", 1001.0, "en", "Could you also add the export?"))
     assert [t["card"] for t in _tips(tmp_path)] == ["cr"]
-    fired = [json.loads(x) for x in (tmp_path / "c.cards-fired.jsonl").read_text().splitlines()]
+    fired = [json.loads(x) for x in (tmp_path / "c.cards-fired.jsonl").read_text(encoding="utf-8").splitlines()]
     assert fired[0] == {"id": "your-turn", "t": T.hhmmss(1000.0), "ch": "them", "line": "Mike, can you give us your update?",
                         "held": "address"}
     assert cs.is_address({"id": "x", "address": True, "triggers": ["anything"]})
@@ -241,8 +241,8 @@ def test_prep_check_finds_and_fixes_ignored_one_word_triggers(LT, T, tmp_path, c
         assert LT.dead_trigger(t) == (not t.startswith("re:") and not T.Cards._hit(t, t.lower(), plain)), t
     base = tmp_path / "call"
     (tmp_path / "call.cards.json").write_text(json.dumps(cards), encoding="utf-8")
-    (tmp_path / "call.facts.json").write_text(json.dumps([{"id": "f", "title": "t", "text": "x", "keywords": ["k"]}]))
-    (tmp_path / "call.brief.md").write_text("# Live Brief: Call\n")
+    (tmp_path / "call.facts.json").write_text(json.dumps([{"id": "f", "title": "t", "text": "x", "keywords": ["k"]}]), encoding="utf-8")
+    (tmp_path / "call.brief.md").write_text("# Live Brief: Call\n", encoding="utf-8")
     LT.cmd_prep_check([str(base) + ".md"])
     res = json.loads(capsys.readouterr().out)
     assert res["verdict"] == "OK" and res["warnings"][0].startswith("4 triggers the recorder ignores")
@@ -250,7 +250,7 @@ def test_prep_check_finds_and_fixes_ignored_one_word_triggers(LT, T, tmp_path, c
     LT.cmd_prep_check([str(base) + ".md", "--fix"])
     res = json.loads(capsys.readouterr().out)
     assert "warnings" not in res and res["fixed"][0].startswith("4 one-word triggers moved")
-    got = json.loads((tmp_path / "call.cards.json").read_text())
+    got = json.loads((tmp_path / "call.cards.json").read_text(encoding="utf-8"))
     assert got[0]["triggers"] == ["sales hub", "intelligence", "re:\\bgdpr\\b", "v2"] and got[0]["words"] == ["hubspot", "міні-crm"]
     assert got[1]["triggers"] == [] and got[1]["words"] == ["gdpr", "bipa"]
     assert [c["id"] for c in T.parse_cards(got)] == ["hub", "law"]

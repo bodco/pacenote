@@ -123,7 +123,7 @@ def test_engine_with_fake_runtime(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "tokenizers", types.SimpleNamespace(Tokenizer=Tok))
     with pytest.raises(SystemExit):
         E.Engine(tmp_path)
-    (tmp_path / "model_quantized.onnx").write_text("")
+    (tmp_path / "model_quantized.onnx").write_text("", encoding="utf-8")
     eng = E.Engine(tmp_path, threads=2)
     assert calls["init"][1] == 2 and calls["init"][2] == ["CPUExecutionProvider"]
     assert calls["so"].inter_op_num_threads == 1                      # PB-166: idle threads sleep, one inter-op thread

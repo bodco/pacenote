@@ -102,11 +102,11 @@ def test_run_writes_verify_json_the_original_and_the_ledger(tmp_path):
     runner, calls = fake(out)
     res = pv.run(r, runner)
     assert res["ok"] and res["verified"] == 1 and res["cost_usd"] == 0.012 and res["turns"] == 7
-    v = json.loads(open(r["base"] + ".verify.json").read())
+    v = json.loads(open(r["base"] + ".verify.json", encoding="utf-8").read())
     assert v["unverified"] == 3 and len(v["corrected"]) == 1 and "removed" not in v and len(v["claims_list"]) == 6
-    assert open(r["base"] + ".brief.preverify.md").read() == BRIEF
-    assert "(unverified)" in open(r["base"] + ".brief.md").read()
-    row = json.loads((tmp_path / "spend-ledger.jsonl").read_text().splitlines()[-1])
+    assert open(r["base"] + ".brief.preverify.md", encoding="utf-8").read() == BRIEF
+    assert "(unverified)" in open(r["base"] + ".brief.md", encoding="utf-8").read()
+    row = json.loads((tmp_path / "spend-ledger.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert row["job"] == "prep_verify" and row["route"] == "api" and row["usd"] == 0.012 and row["model"] == "claude-haiku-5-5"
     a = calls[0]
     assert a[0] == "/bin/claude" and a[a.index("--model") + 1] == "claude-haiku-5-5"
@@ -123,7 +123,7 @@ def test_account_way_has_no_budget_flag_and_a_bad_answer_keeps_the_brief(tmp_pat
     res = pv.run(r, runner)
     assert "--max-budget-usd" not in calls[0]
     assert res["ok"] is False and "no verdicts" in res["error"] and "error_max_turns" in res["error"]
-    assert open(r["base"] + ".brief.md").read() == BRIEF
+    assert open(r["base"] + ".brief.md", encoding="utf-8").read() == BRIEF
     assert not (tmp_path / "live" / "2026-11-06-1000-orbit-weekly.brief.preverify.md").exists()
 
 

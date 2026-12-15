@@ -35,7 +35,7 @@ def embed(url, texts):
 
 def lt_hits(lt, root, q, url, k=8):
     out = subprocess.run(lt + ["search", q, "--root", root, "-k", str(k), "--json", "--url", url],
-                         capture_output=True, text=True, timeout=60).stdout
+                         capture_output=True, text=True, timeout=60, encoding="utf-8").stdout
     i = out.find("{")
     d = json.loads(out[i:]) if i >= 0 else {}
     return [h.get("rel") or h.get("path") for h in d.get("hits", [])]
@@ -70,7 +70,7 @@ def main(argv=None):
         res["search"] = rows
         res["search_top1_same"] = sum(r["top1_same"] for r in rows)
         res["search_overlap_mean"] = float(np.mean([r["overlap_at_8"] for r in rows]))
-    json.dump(res, open(a.out, "w"), ensure_ascii=False, indent=1)
+    json.dump(res, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(json.dumps(res, ensure_ascii=False, indent=1))
 
 

@@ -239,7 +239,7 @@ def test_pm_answer_aloud_suppresses_follow_ups(tmp_path):
 def test_teammate_answer_aloud_suppresses_follow_ups(tmp_path):
     spk = tmp_path / "speakers.json"
     spk.write_text(json.dumps({"clusters": {"S1": {"name": "Emily R."}, "S2": {"name": "David K."}},
-                               "roster": [{"name": "Emily R.", "side": "team"}, {"name": "David K.", "side": None}]}))
+                               "roster": [{"name": "Emily R.", "side": "team"}, {"name": "David K.", "side": None}]}), encoding="utf-8")
     eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True, speakers_file=str(spk))
     _feed(eng, clock, Q1, 1, 36001)
     _feed(eng, clock, "[10:00:10] Other [S1] (en): The Ledgerly price sync with Bluebird is planned for the next phase.", 2, 36011)
@@ -321,7 +321,7 @@ def test_a_client_voice_does_not_cover():
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "s.json"
         p.write_text(json.dumps({"clusters": {"S1": {"name": "Emily R.", "side": None}, "S2": {"name": "David K.", "side": "client"}},
-                                 "roster": [{"name": "Emily R.", "side": "team"}]}))
+                                 "roster": [{"name": "Emily R.", "side": "team"}]}), encoding="utf-8")
         sn = SpeakerNames(str(p))
         assert sn.side(parse_line("[10:00:00] Other [S1] (en): hi", 0, "Me")) == "team"
         assert sn.side(parse_line("[10:00:00] Other [S2] (en): hi", 0, "Me")) == "client"

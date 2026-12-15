@@ -583,7 +583,7 @@ def recent_commits(folder: str, since: _dt.date, limit: int = 20) -> str:
     import subprocess
     try:
         r = subprocess.run(["git", "-C", folder, "log", f"--since={since.isoformat()}", f"-n{limit}",
-                            "--date=short", "--pretty=format:%ad %an: %s"], capture_output=True, text=True, timeout=15)
+                            "--date=short", "--pretty=format:%ad %an: %s"], capture_output=True, text=True, timeout=15, encoding="utf-8")
         return r.stdout.strip() if r.returncode == 0 else ""
     except Exception:  # noqa: BLE001
         return ""

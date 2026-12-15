@@ -100,7 +100,7 @@ def test_no_fixture_file_is_gitignored():
     probe = "spikes/m0/bench/g0/fixtures/v9/files/live/x.md"        # the rule that hid v2: must still be ignored
     try:
         got = subprocess.run(["git", "-C", str(repo), "check-ignore", "--no-index", "--stdin"],
-                             input="\n".join(files + [probe]), capture_output=True, text=True, timeout=30)
+                             input="\n".join(files + [probe]), capture_output=True, text=True, timeout=30, encoding="utf-8")
     except (OSError, subprocess.TimeoutExpired):
         pytest.skip("git is not available")
     if got.returncode not in (0, 1):
@@ -134,7 +134,7 @@ def test_offline_blocks_every_host_but_loopback(bench):
 
 
 def test_a_existing_columns_equal_the_last_committed_a_result(bench, results):
-    last = json.loads((G0 / "results" / "A-2026-11-24-3.json").read_text())     # the newest A result on main before S2
+    last = json.loads((G0 / "results" / "A-2026-11-24-3.json").read_text(encoding="utf-8"))     # the newest A result on main before S2
     mine = results["A"]["totals"]
     moved = {"item13_cross_client"}     # PB-73: the call's Tracker within the client scope, 4 -> 0 (test_g0_bench)
     assert {k: v for k, v in mine.items() if k not in TIMING | moved} == \
@@ -241,7 +241,7 @@ def _record(bench, ctx, folder: Path) -> int:
     n = 0
     for r in ctx["store"].q("SELECT id FROM revision WHERE extract_state='pending'"):
         for seg in SG.of_revision(ctx["store"], r["id"]):
-            (folder / (seg["seg_hash"] + ".json")).write_text(json.dumps({"extractor": "test", "items": {}}))
+            (folder / (seg["seg_hash"] + ".json")).write_text(json.dumps({"extractor": "test", "items": {}}), encoding="utf-8")
             n += 1
     return n
 
@@ -403,8 +403,8 @@ def test_query_vec_adds_allowed_snippets_by_cosine_only(tmp_path, monkeypatch):
     monkeypatch.setenv("LT_EVIDENCE", "1")
     root = tmp_path / "proj"
     (root / "docs" / "acme").mkdir(parents=True)
-    (root / "docs" / "acme" / "a.md").write_text("# A\n\nThe kestrel rollout waits for legal.\n")
-    (root / "docs" / "acme" / "b.md").write_text("# B\n\nThe heron contract ends in May.\n")
+    (root / "docs" / "acme" / "a.md").write_text("# A\n\nThe kestrel rollout waits for legal.\n", encoding="utf-8")
+    (root / "docs" / "acme" / "b.md").write_text("# B\n\nThe heron contract ends in May.\n", encoding="utf-8")
     (root / "live").mkdir()
     st = S.Store.open(uid="qv", root=str(root))
 

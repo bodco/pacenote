@@ -14,10 +14,10 @@ def test_budget_ledger(tmp_path):
     g.add(None)
     g.add(0.5)
     assert g.call_spent == 1.1 and g.state() == "soft" and abs(g.month_spent() - 1.1) < 1e-9
-    led.write_text("{bad")
+    led.write_text("{bad", encoding="utf-8")
     assert g.month_spent() == 0.0
     g.add(0.25)
-    assert json.loads(led.read_text()) == {g._month(): 0.25}
+    assert json.loads(led.read_text(encoding="utf-8")) == {g._month(): 0.25}
     g.add(1.0)
     assert g.state() == "hard"
     h = BudgetGuard(str(led), 10, 10, 1.0)
@@ -28,14 +28,14 @@ def write_call(root: Path, name: str, lines, title="Weekly"):
     live = root / "live"
     live.mkdir(parents=True, exist_ok=True)
     md = live / name
-    md.write_text("# Live transcript: " + title + "\n- Start: 10:00\n- Project: demo-proj\n\n" + "\n".join(lines) + "\n")
+    md.write_text("# Live transcript: " + title + "\n- Start: 10:00\n- Project: demo-proj\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
     return md
 
 
 def test_callinfo_items_and_header(tmp_path):
     md = write_call(tmp_path, "2026-10-01-1000-weekly.md", ["[10:00:01] Me (en): hello there"])
-    Path(str(md) + ".tips.jsonl").write_text('{"kind": "risk", "what": "a"}\nnot json "risk"\n{"kind": "tip", "gist": "risk"}\n')
-    Path(callinfo.stem_of(md) + ".tips.jsonl").write_text('{"kind": "risk", "what": "b"}\n')
+    Path(str(md) + ".tips.jsonl").write_text('{"kind": "risk", "what": "a"}\nnot json "risk"\n{"kind": "tip", "gist": "risk"}\n', encoding="utf-8")
+    Path(callinfo.stem_of(md) + ".tips.jsonl").write_text('{"kind": "risk", "what": "b"}\n', encoding="utf-8")
     assert [o["what"] for o in callinfo.items_of_kind(md, "risk")] == ["a", "b"]
     assert callinfo.last_item(md, "risk")["what"] == "b" and callinfo.last_item(md, "agenda") is None
     assert callinfo.header(md) == {"title": "Weekly", "start": "10:00", "project": "demo-proj"}
@@ -48,7 +48,7 @@ def test_memory_passages(tmp_path, monkeypatch):
                                                      "[10:00:09] Other (en): good, the report needs it"])
     write_call(root, "2026-10-02-1000-sync.app.md", ["[10:00:01] Me (en): duplicate of the same call"])
     write_call(root, "2026-10-01-0900-old.md", ["[09:00:01] Other (en): nothing here"])
-    (root / "live" / "notes.md").write_text("not a call")
+    (root / "live" / "notes.md").write_text("not a call", encoding="utf-8")
     assert [p.name for p in memory.transcripts(root)] == ["2026-10-02-1000-sync.md", "2026-10-01-0900-old.md"]
     assert memory.transcripts(tmp_path / "none") == []
     hits = [{"path": str(a), "preview": "the CSV export ships Friday and more"},
@@ -80,9 +80,9 @@ def test_fact_lines_and_facts_block(tmp_path):
     assert fact_lines([{"id": 1, "gist": "G", "phrase": "P", "note": "N"}, "skip"], "card") == ["- [card:1] G | P | N"]
     assert fact_lines({"items": [{"title": "T"}]}, "fact") == ["- [fact:] T |  | "]
     f = tmp_path / "f.json"
-    f.write_text('{"facts": [{"id": "a", "title": "T", "text": "x", "source": "s"}]}')
+    f.write_text('{"facts": [{"id": "a", "title": "T", "text": "x", "source": "s"}]}', encoding="utf-8")
     bad = tmp_path / "bad.json"
-    bad.write_text("{")
+    bad.write_text("{", encoding="utf-8")
     assert facts_block(f, bad) == "- [fact:a] T | x | s" and facts_block(None, tmp_path / "none") == ""
     assert facts_block(f, None, limit=5) == "- [fa"
 
@@ -95,9 +95,9 @@ def test_refresh_brief(tmp_path):
     brief = tmp_path / "brief.md"
     pb = PromptBuilder(rules, {"title": "T"}, brief_path=brief)
     assert pb._brief == "(no brief)" and pb.refresh_brief() is False
-    brief.write_text("")
+    brief.write_text("", encoding="utf-8")
     assert pb.refresh_brief() is False                    # an empty file is not a brief yet
-    brief.write_text("New brief")
+    brief.write_text("New brief", encoding="utf-8")
     os.utime(brief, (1, 2))
     assert pb.refresh_brief() is True and "New brief" in pb.blocks[1]["text"]
     assert pb.refresh_brief() is False                    # same file, same time
@@ -126,7 +126,7 @@ def test_context_parts(tmp_path):
     ws = tmp_path / "Acme General"
     for name in ("Acme General", "Alpha", "Beta", "_hidden"):
         (tmp_path / name / "_notion").mkdir(parents=True)
-        (tmp_path / name / "_notion" / "current-state.md").write_text("state of " + name)
+        (tmp_path / name / "_notion" / "current-state.md").write_text("state of " + name, encoding="utf-8")
     (ws / "_notion" / "current-state.md").unlink()
     assert context.workspace_bases(ws) == [ws, tmp_path]
     part = context.state_part(ws)
@@ -162,7 +162,7 @@ def test_commitments_cli_and_fold(tmp_path, capsys):
     import pytest
     with pytest.raises(SystemExit):
         R.main(["done", str(folder)])
-    (folder / R.FILE).open("a").write("bad\n{\"op\": \"done\"}\n" + json.dumps({"op": "done", "id": "nope"}) + "\n")
+    (folder / R.FILE).open("a", encoding="utf-8").write("bad\n{\"op\": \"done\"}\n" + json.dumps({"op": "done", "id": "nope"}) + "\n")
     assert len(R.load(folder)) == 3
 
 
@@ -199,7 +199,7 @@ def test_judge_helpers(tmp_path):
     assert not shown_tip({"kind": "tip", "src": "s", "at": "a", "engine": "skill"}, set(), "skill")
     assert not shown_tip({"kind": "retract"}, set()) and not shown_tip({"kind": "tip", "src": "s", "at": "a", "partial": True}, set())
     f = tmp_path / "t.jsonl"
-    f.write_text("")
+    f.write_text("", encoding="utf-8")
     assert same_file(f, f) and not same_file(None, f) and not same_file(f, tmp_path / "x")
     lines = [S(written=100.0, t_s=0), S(written=None, t_s=0), S(written=200.0, t_s=0)]
     items = [{"src_s": 30}, {"src_s": 50}, {"src_s": 260}, {"src_s": 261}]
@@ -231,9 +231,9 @@ def test_budget_boundaries(tmp_path, monkeypatch):
     g.call_spent = 2.0
     assert g.state() == "hard"
     g.call_spent = 0.0
-    (tmp_path / "s.json").write_text(json.dumps({g._month(): 5.0}))
+    (tmp_path / "s.json").write_text(json.dumps({g._month(): 5.0}), encoding="utf-8")
     assert g.state() == "hard"
-    (tmp_path / "s.json").write_text(json.dumps({g._month(): 4.99}))
+    (tmp_path / "s.json").write_text(json.dumps({g._month(): 4.99}), encoding="utf-8")
     assert g.state() == "ok"
     deep = BudgetGuard(str(tmp_path / "a" / "b" / "s.json"), 1, 2, 3)
     deep.add(0.1)

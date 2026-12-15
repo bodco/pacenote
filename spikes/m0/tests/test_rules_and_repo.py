@@ -20,13 +20,13 @@ def test_rules_load_and_versions():
 
 
 def test_i18n_keys_match():
-    en = json.loads((APP / "rules/i18n/en.json").read_text())
-    uk = json.loads((APP / "rules/i18n/uk.json").read_text())
+    en = json.loads((APP / "rules/i18n/en.json").read_text(encoding="utf-8"))
+    uk = json.loads((APP / "rules/i18n/uk.json").read_text(encoding="utf-8"))
     assert set(en) == set(uk)
 
 
 def test_generated_skill_section_is_current():
-    p = subprocess.run([sys.executable, str(APP / "tools/gen_skill_section.py"), "--check"], capture_output=True, text=True)
+    p = subprocess.run([sys.executable, str(APP / "tools/gen_skill_section.py"), "--check"], capture_output=True, text=True, encoding="utf-8")
     assert p.returncode == 0, p.stderr
 
 
@@ -35,7 +35,7 @@ def test_prompt_has_no_long_dash():
 
 
 def test_anonymization_clean():
-    p = subprocess.run([sys.executable, str(APP / "tools/check_anonymized.py")], capture_output=True, text=True)
+    p = subprocess.run([sys.executable, str(APP / "tools/check_anonymized.py")], capture_output=True, text=True, encoding="utf-8")
     assert p.returncode == 0, p.stdout
 
 

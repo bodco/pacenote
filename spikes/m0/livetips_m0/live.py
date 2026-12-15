@@ -151,7 +151,7 @@ def seed_tips_switch(eng, status: Path) -> None:
     the window's commands before it attached are skipped, so Settings > Tip frequency = Off would undo an "on" (and a
     Normal call would undo an "off"). No status or no "tips" key: the engine decides as on a fresh start."""
     try:
-        v = json.loads(status.read_text()).get("tips") if status and status.exists() else None
+        v = json.loads(status.read_text(encoding="utf-8")).get("tips") if status and status.exists() else None
     except (OSError, ValueError, AttributeError):
         return
     if v in ("on", "off"):
@@ -572,7 +572,7 @@ class LiveRun:
             (state_dir / "listener").touch()      # the window shows "not listening" without it
             (state_dir / "llm.json").write_text(json.dumps({
                 "spent_usd": round(eng.budget.call_spent, 4) if eng.budget else 0, "tips": len(eng.tips),
-                "budget": eng.budget.state() if eng.budget else "ok", "updated": time.strftime("%H:%M:%S")}))
+                "budget": eng.budget.state() if eng.budget else "ok", "updated": time.strftime("%H:%M:%S")}), encoding="utf-8")
         except OSError:
             pass
 
@@ -581,7 +581,7 @@ class LiveRun:
         if not (status and status.exists()):
             return False
         try:
-            st = json.loads(status.read_text())
+            st = json.loads(status.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return False
         if not isinstance(st, dict):
@@ -660,7 +660,7 @@ def run(cfg, md: Path, out: Path, status: Path = None, idle_min: float = 6.0, po
                           "context_digest": "RECENT CALLS (digest;" in context})
     (call_layout.sidecar(out / stem, ".app.run.json")).write_text(json.dumps(run_info(
         eng.provider, cfg, md=md.name, mode="live", variant=cfg.get("variant"),
-        cache_ttl=cfg.get("cache_ttl"), started=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False, indent=1))
+        cache_ttl=cfg.get("cache_ttl"), started=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False, indent=1), encoding="utf-8")
     eng.prior_seconds = float(prior_seconds or 0)       # PB-130: the earlier parts' recorded time (the Sales 40 % rule)
     lr = LiveRun(cfg, eng, md, inbox, from_start, context_marker, context_prior)
     if not from_start:
@@ -676,7 +676,7 @@ def run(cfg, md: Path, out: Path, status: Path = None, idle_min: float = 6.0, po
         eng.final_wrapup()
     except Exception as e:  # noqa: BLE001
         print("wrapup:", repr(e), flush=True)
-    (call_layout.sidecar(out / stem, ".app.summary.json")).write_text(json.dumps(lr.summary(), indent=1))
+    (call_layout.sidecar(out / stem, ".app.summary.json")).write_text(json.dumps(lr.summary(), indent=1), encoding="utf-8")
     finish_run_info(out, stem)
     return eng
 

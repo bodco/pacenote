@@ -31,7 +31,7 @@ def vec(i, j=None, w=0.0):
 def tracker(T, tmp_path, participants):
     p = tmp_path / "voices.json"
     p.write_text(json.dumps({"people": {n: {"embeddings": [e] * 3, "calls": 2, "side": "client", "where": ["all"]}
-                                        for n, e in {"Mike T.": vec(0), "Emily R.": vec(1), "John D.": vec(2)}.items()}}))
+                                        for n, e in {"Mike T.": vec(0), "Emily R.": vec(1), "John D.": vec(2)}.items()}}), encoding="utf-8")
     return T.SpeakerTracker({"participants": participants}, tmp_path / "s.speakers.json", library=T.VoiceLibrary(p))
 
 

@@ -137,7 +137,7 @@ def test_flag_from_config(tmp_path, monkeypatch):
     monkeypatch.delenv("LT_EVIDENCE", raising=False)
     assert not EV.enabled() and not EV.enabled({"features": {}})
     cfg = tmp_path / "c.json"
-    cfg.write_text(json.dumps({"features": {"evidence_store": True}}))
+    cfg.write_text(json.dumps({"features": {"evidence_store": True}}), encoding="utf-8")
     assert EV.enabled(str(cfg))
 
 
@@ -515,7 +515,7 @@ def test_a_request_applied_during_a_pass_is_not_undone_by_its_lists(env):
 def test_partial_log_line_is_skipped(env):
     st = open_store("p-l", env)
     st.append_request("hidden_calls", {"hidden_calls": ["a.md"]}, "r-a")
-    with open(st.log_path, "a") as f:
+    with open(st.log_path, "a", encoding="utf-8") as f:
         f.write('{"request_id": "r-b", "kind": "hidden')
     assert [r["request_id"] for r in st.read_log()] == ["r-a"]
 
@@ -528,7 +528,7 @@ def test_sigkill_leaves_lines_for_the_next_writer(env):
     code = ("import sys, time; sys.path.insert(0, {m0!r}); from livetips_m0.evidence import store as S;"
             "st = S.Store.open(path={p!r}); lk = st.project_lock(0); print('locked', flush=True); time.sleep(60)").format(
         m0=str(M0), p=str(st.path))
-    proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, encoding="utf-8")
     assert proc.stdout.readline().strip() == "locked"
     assert st.project_lock(0) is None
     assert CLI.main(["exclude", "--hidden-calls", HIDDEN + ".md", "--request-id", "r-k", "--project-uid", "p-k"]) == 0
@@ -1305,7 +1305,7 @@ def test_reader_during_a_write_sees_the_previous_revision(env):
             "r = S.Store.open(path={p!r}, readonly=True);"
             "print(' '.join(i['text'] for i in SE.search(r, 'puffin count', mode='live')['items']))").format(
         m0=str(M0), p=str(w.path))
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, encoding="utf-8")
     w.conn.rollback()
     assert "count is 10" in out.stdout, out.stderr
 

@@ -93,7 +93,7 @@ def test_iface_imports_no_store_at_the_top_and_no_posix_only_module():
             "bad = [m for m in ('livetips_m0.evidence.store', 'fcntl', 'resource', 'termios', 'pwd') if m in sys.modules]\n"
             "print(bad)\n")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
-                         cwd=str(EVIDENCE.parents[1]))
+                         cwd=str(EVIDENCE.parents[1]), encoding="utf-8")
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "[]", out.stdout
 
