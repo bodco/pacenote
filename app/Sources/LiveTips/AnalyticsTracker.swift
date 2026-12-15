@@ -181,7 +181,10 @@ final class AnalyticsTracker {
     private var lastView: (scr: String, sub: String?, at: Date)?
 
     /// A button or menu item from the fixed list: `action {scr, name}`.
-    func action(_ name: String, scr: String, o: String? = nil) { track("action", ["name": name], scr: scr, o: o) }
+    func action(_ name: String, scr: String, o: String? = nil) {
+        ActionTrail.note("action." + name)      // PB-264: a stall line after a click names the button (the fixed list only)
+        track("action", ["name": name], scr: scr, o: o)
+    }
 
     var header: Analytics.Header {
         var s = TelemetrySender.load()

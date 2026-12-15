@@ -15,7 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var panel: MenuBarPanelController?      // Pacenote 0.8 (F1): the menu bar panel instead of an NSMenu
     var menuLang = L10n.lang
     var clock: Timer?               // the elapsed time next to the menu bar icon while recording
-    var lastStatus = EngineStatus()
+    /// PB-264: every new status also lands in `CallLiveState.polledStatusState`, so "is a call live" is a memory read anywhere.
+    var lastStatus = EngineStatus() { didSet { CallLiveState.setPolled(state: lastStatus.state) } }
+    private var menuIconKey = ""          // PB-264: the icon and notice dot last set; an unchanged one is not drawn again
     /// PB-164 (fix round 7): true once the background poll has filled `lastStatus`.
     var statusPolled = false
     var floatingControls: FloatingCallController?
@@ -494,6 +496,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             LiveStatusStore.shared.poll(upNextBases: upNextBases, liveFile: liveFile,
                                         engineRunning: ce.isRunning, needRestoreNotion: needRestoreNotion) { [weak self] cfg, reg, st, isLive, month in
                 guard let self else { return }
+                let span = ActionTrail.span("menu_bar.refresh")       // PB-264: the stall line names the last busy step
+                defer { span.end() }
                 let root = cfg.effectiveAppRoot(appSupport: AppPaths.support.path)
                 IndexService.shared.configure(projects: reg.projects, appRoot: root,
                                               python: cfg.engine.python, enabled: cfg.localAI.enabled)
@@ -502,10 +506,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.warnIfNoAudio(st)
                 self.warnIfMicMuted(st)
                 if self.menuLang != L10n.lang { self.menuLang = L10n.lang; self.installMainMenu() }     // the app menu follows the language
+                let fill = ActionTrail.span("menu_bar.fill_panel")
                 self.fillPanel(st, isLive: isLive, month: month, cfg: cfg)
+                fill.end()
+                let strip = ActionTrail.span("floating_controls.refresh")
                 self.floatingControls?.refresh(st, config: cfg)
+                strip.end()
+                let spend = ActionTrail.span("menu_bar.spend_watch")
                 SpendWatch.check(config: cfg)
                 let providerAlert = SpendWatch.anyAlert(config: cfg)
+                spend.end()
                 let nearLimit = st.callSpentUSD >= cfg.budget.callSoftUSD || month >= cfg.budget.monthlyHardUSD * 0.9 || providerAlert
                 let icon: Brand.MenuIconState = st.state == "recording" ? .recording
                     : nearLimit ? .nearLimit
@@ -518,8 +528,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let rejected: NoticeLevel? = s.rejected.isEmpty ? nil : .error
                 let credit: NoticeLevel? = s.creditWarnings.isEmpty ? nil : s.creditWarnings.contains { $0.fallback == nil } ? .error : .warning
                 let dot = [unread, muted, rejected, credit].compactMap { $0 }.max { $0.rank < $1.rank }
-                self.item?.button?.image = Brand.menuBarImage(icon, notice: dot)
-                self.item?.button?.contentTintColor = nil
+                // PB-264: a new image every 2 s made the status item redraw each time; set it only when the icon or dot changed
+                let iconKey = "\(icon)|" + (dot.map { "\($0)" } ?? "-")
+                if iconKey != self.menuIconKey || self.item?.button?.image == nil {
+                    self.menuIconKey = iconKey
+                    self.item?.button?.image = Brand.menuBarImage(icon, notice: dot)
+                    self.item?.button?.contentTintColor = nil
+                }
                 self.setClock(st.state == "recording")      // ticks the panel's elapsed time; nothing is written next to the icon
             }
         }

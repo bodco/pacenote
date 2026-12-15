@@ -30,6 +30,13 @@ public enum StallMeter {
     /// The app.log line of one stall; `screen` is the last screen shown (never a call title or a name).
     public static func line(ms: Int, screen: String) -> String { "stall: main thread busy \(ms) ms (screen \(screen))" }
 
+    /// PB-264 (acceptance 3): the same line with the last action before the stall ("last action update.live_check 598 ms",
+    /// from `ActionTrail.describe`); tools/stall_report.py keeps the screen column clean and counts the actions.
+    public static func line(ms: Int, screen: String, action: String?) -> String {
+        guard let action, !action.isEmpty else { return line(ms: ms, screen: screen) }
+        return "stall: main thread busy \(ms) ms (screen \(screen), last action \(action))"
+    }
+
     /// Review round 10 (acceptance 6): one line a minute while the watch runs, so a window with no stall line is told
     /// apart from a window where the app did not run (tools/stall_report.py --rest needs one for every minute).
     public static let heartbeatEvery: TimeInterval = 60
@@ -38,6 +45,84 @@ public enum StallMeter {
     }
     /// Whether a heartbeat is due at `now` (seconds, monotonic) after the last one at `last`.
     public static func heartbeatDue(last: TimeInterval, now: TimeInterval) -> Bool { now - last >= heartbeatEvery }
+}
+
+/// PB-264 (acceptance 3): what the main thread did last, so a stall line names the work and not only the screen. Timers
+/// and clicks put a name here (a fixed identifier like "menu_bar.refresh", never a title, a file or a person); a
+/// measured section also keeps how long it ran. Thread safe (the watch reads it on the main thread, spans end there too).
+public final class ActionTrail: @unchecked Sendable {
+    public struct Entry: Equatable, Sendable {
+        public let name: String
+        public let ended: TimeInterval     // seconds, the monotonic clock of StallMeter (systemUptime)
+        public let ms: Int
+        public init(name: String, ended: TimeInterval, ms: Int) { self.name = name; self.ended = ended; self.ms = ms }
+    }
+
+    /// A section that runs on the main thread: `let s = ActionTrail.span("menu_bar.refresh"); defer { s.end() }`.
+    public struct Span {
+        let trail: ActionTrail
+        let name: String
+        let started: TimeInterval
+        public func end() {
+            let now = ActionTrail.now()
+            trail.record(name, ended: now, ms: Int(((now - started) * 1000).rounded()))
+        }
+    }
+
+    public static let shared = ActionTrail()
+    /// Sections shorter than this are not kept (a busy tick must not push the culprit out of the ring).
+    public static let keepOverMs = 10
+    public static let capacity = 24
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    public init() {}
+
+    public static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+    public func span(_ name: String) -> Span { Span(trail: self, name: name, started: Self.now()) }
+    public static func span(_ name: String) -> Span { shared.span(name) }
+
+    /// A click or a state change (not a measured section): kept always, with 0 ms.
+    public func note(_ name: String, at: TimeInterval = ActionTrail.now()) { push(Entry(name: Self.clean(name), ended: at, ms: 0)) }
+    public static func note(_ name: String) { shared.note(name) }
+
+    public func record(_ name: String, ended: TimeInterval, ms: Int) {
+        guard ms >= Self.keepOverMs else { return }
+        push(Entry(name: Self.clean(name), ended: ended, ms: ms))
+    }
+
+    public var all: [Entry] { lock.lock(); defer { lock.unlock() }; return entries }
+
+    private func push(_ e: Entry) {
+        lock.lock(); defer { lock.unlock() }
+        entries.append(e)
+        if entries.count > Self.capacity { entries.removeFirst(entries.count - Self.capacity) }
+    }
+
+    /// Only letters, digits and `._-` stay (nothing a person typed ends up in app.log).
+    public static func clean(_ s: String) -> String {
+        String(s.unicodeScalars.map { c -> Character in
+            (c.isASCII && (CharacterSet.alphanumerics.contains(c) || "._-".unicodeScalars.contains(c))) ? Character(c) : "_"
+        }.prefix(48))
+    }
+
+    /// The culprit of a stall whose probe was posted at `posted` and ran at `ran`: the longest section that ended inside
+    /// that wait ("update.live_check 598 ms"), else the newest entry before it with its age ("action.show_tips 2 s ago",
+    /// up to a minute), else nil.
+    public static func describe(_ entries: [Entry], posted: TimeInterval, ran: TimeInterval) -> String? {
+        let inside = entries.filter { $0.ended >= posted && $0.ended <= ran + 0.05 }
+        if let top = inside.max(by: { $0.ms < $1.ms }), top.ms > 0 { return "\(top.name) \(top.ms) ms" }
+        if let last = inside.last { return last.name }
+        if let before = entries.filter({ $0.ended < posted }).max(by: { $0.ended < $1.ended }) {
+            let age = Int((posted - before.ended).rounded())
+            if age <= 60 { return "\(before.name) \(age) s ago" }
+        }
+        return nil
+    }
+
+    public func describe(posted: TimeInterval, ran: TimeInterval) -> String? {
+        Self.describe(all, posted: posted, ran: ran)
+    }
 }
 
 /// PB-164 (fix round 8, acceptance 6): one call page switch, from the click that changed the screen to the moment the
@@ -121,6 +206,14 @@ public enum CallLiveState {
         if let a = itemEventID, let b = engineEventID { return a == b }
         return !engineTitleKey.isEmpty && engineTitleKey == itemTitleKey && abs(itemDate.timeIntervalSince(now)) < 2 * 3600
     }
+
+    /// PB-264: the recorder's state as the last status poll saw it, readable from any thread without a file read. The
+    /// menu bar poll (every 2 s, off the main thread) sets it; Settings' 3 s "is a call live" timers and the update checks
+    /// read it, so they never open status.json on the main thread (0.32.0: "stall: main thread busy 250-920 ms (screen settings)").
+    public static func setPolled(state: String) { polledLock.lock(); polledState = state; polledLock.unlock() }
+    public static var polledStatusState: String { polledLock.lock(); defer { polledLock.unlock() }; return polledState }
+    private static let polledLock = NSLock()
+    nonisolated(unsafe) private static var polledState = "idle"
 
     /// Review round 10, finding 4: a Transcribe run waits while a call runs here. The recorder's own state and a start
     /// in progress are in memory and count at once (a start's file steps run in the background, so the recorder is not
