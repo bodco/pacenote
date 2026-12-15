@@ -1,7 +1,8 @@
 """Found while tracing PB-245, not its root cause (the cause is still open, see test_them_lines_pb245.py). In standby
 (the app's default start) the recorder waits for standby_auto_s of the other side's speech inside a 30 s window; every
 segment that counted toward it, and the owner's lines in the same span, must be transcribed at the switch, not only
-the last 20 s. The owner's own voice never starts the call (docs/en/live-tips.md, Standby start)."""
+the last 20 s. The owner's own voice in the room never starts the call (docs/en/live-tips.md, Standby start); PB-268:
+on an online meeting it does, and the buffer keeps 120 s (test_standby_pm_speech_pb268.py)."""
 import importlib.util
 import queue
 import sys
@@ -56,13 +57,13 @@ def test_owner_speech_never_starts_the_call_but_is_kept_for_the_switch(T):
     assert [s.channel for s in st["buf"]] == ["me", "me", "them"]
 
 
-def test_speech_older_than_the_window_neither_counts_nor_is_kept(T):
+def test_speech_older_than_the_window_does_not_count_but_is_kept(T):
     st = gate(T)
     old = seg(T, "them", T0 + 2, 4.0)
     assert not T.standby_observe(st, old, T0 + 2)
     late = seg(T, "them", T0 + 40, 3.0)                    # 4 s of speech is 38 s old: 3 s alone is not enough
     assert not T.standby_observe(st, late, T0 + 40)
-    assert st["buf"] == [late]
+    assert st["buf"] == [old, late]                        # PB-268: the buffer keeps 120 s, the count stays 30 s
 
 
 def test_progress_is_the_seconds_counted_so_far(T):

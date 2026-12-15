@@ -134,6 +134,16 @@ test('status: standby is ready, recording is live, problems become one alert', (
   assert.strictEqual(get().call.title, 'New name');
 });
 
+test('PB-268: after 30 s of the PM speaking in standby the window asks to start', () => {
+  const { f, get } = make();
+  f.setStatus({ state: 'standby', standby: true, standby_me_s: 12 });
+  assert.strictEqual(get().call.meSpeaking, false);
+  f.setStatus({ state: 'standby', standby: true, standby_me_s: 31.5 });
+  assert.strictEqual(get().call.meSpeaking, true);
+  f.setStatus({ state: 'recording', standby: false, standby_me_s: 31.5 });     // live: nothing to ask
+  assert.strictEqual(get().call.meSpeaking, false);
+});
+
 test('0.26.0 (C): a cold standby start is Ready with "Getting ready", Start pressed then is Starting', () => {
   const { f, get } = make();
   f.setStatus({ state: 'loading_model', standby: true, started_at: '2026-10-28T10:00:00+02:00' });
