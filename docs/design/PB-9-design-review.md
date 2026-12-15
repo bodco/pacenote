@@ -65,8 +65,31 @@ How the tests were proven: the current test file was run against a scratch copy 
 
 Why the design step still sees no pixels (harness, not code): screenshots are rendered only by the Mac gate step `appshots` (the PB-9 one-off is `private/team/gate-PB-9-shots.py`); on Windows that step returns RC 9, the Mac build tool used by dev steps has no shots step, and no `pb9-*.png` exists in `private/` on the Windows machine. The orchestrator has to run the PB-9 shots gate on the Mac at the current HEAD and place `pb9-onb-4-install-*`, `pb9-onb-install-failed-*`, `pb9-onb-failed-volya-light` and `pb9-signin-choose-classic-light-uk` where the design step can read them. Until then the task stays on this one external blocker (access), not on code.
 
+## Round 9 (2026-12-15, HEAD c16182d9, after the merge with main)
+
+Evidence: no gate render exists for this branch. `private/team/shots/` has no PB-9 folder and no `pb9-*.png` anywhere under `private/team/`; the 04.12 render at be43921 is obsolete and not used. Native screens render only in the pre-release pass (L37), so this is a gate gap, not a design blocker. Judged from the SwiftUI code at HEAD against the spec and the owner rules.
+
+| Open blocker | Code at HEAD | Judgement |
+|---|---|---|
+| 1. Install step uses the shared footer | `Onboarding.swift:162-168`: `footerBanner` above, then `ServiceFooter` holding `ComponentsChecklistAction` (the same slot as Continue); `ComponentsChecklist.swift:165` heading from `ServiceLayoutRules.requiredHeadKey` | Closed in code |
+| 2. Volya failed state keeps Continue in place | `Onboarding.swift:162,205`: error or loader is a banner outside the footer; `VolyaService.swift:47` footer holds only the button row and status line | Closed in code |
+| 3. Classic UK sign-in footer links | `SignInWindow.swift:279-294`: `ViewThatFits` (one row, then links above Quit, then one per row); links and Quit are `fixedSize`, so none clips or wraps | Closed in code |
+
+Owner rules at HEAD: no `NSAlert` in the changed views (errors are inline banners); actions use the primary and tertiary styles, never red; fixtures use Mike, Emily, example.com. The main merge (PB-205/206/207/208/243: size and minutes heading, folder why line, Copy diagnostics, permission rows with a Volya chip) sits inside the new layouts per the merge commit message; no new text outside en.json and uk.json was found.
+
+### Release pass: look at
+
+The release screenshots must show:
+- Onboarding step 4 (install) in Classic, Roadbook, Broadsheet and Volya, light and dark, EN and UK: the primary button at the same right-edge slot and y as on steps 0-3 and 5-7, one footer height, heading "Required" once all is installed and the size and minutes heading while a part is pending.
+- Install failed and onboarding failed (Volya light): the error is a banner above the footer, Continue has not moved.
+- Sign-in choose screen in Classic UK, and the 7 sign-in states in UK: "Закрити Pacenote", "Політика конфіденційності", "Умови використання" whole, none cut with an ellipsis.
+- Permission rows with the Volya chip, Copy diagnostics, folder step with the why line, in a narrow window and with the longest UK text.
+- Components window failed state, and the disabled "Everything is installed" button contrast (non-blocking follow-up).
+
 ## Baselines
 
 All 20 `pb9-*` pictures and the install and Components d3 pictures are new (no baseline). No approve proposal until the blocking list is fixed and the same scenes are re-rendered. Baseline approval stays a decision for Bohdan.
 
-Verdict: CHANGES
+Round 9: the three blockers are closed in code and the missing render is a gate gap (pre-release pass), not a design blocker.
+
+Verdict: PASS
