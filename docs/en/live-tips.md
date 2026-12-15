@@ -2045,15 +2045,28 @@ is installed or removed during a call. About keeps the app's signature and Manag
 
 **Speech model (PB-263, rules/asr.yaml).** After the model downloads (or once after an app update, on a Mac that
 already has it), Pacenote measures how fast this Mac transcribes short phrases, and every call updates the measure
-(seconds only, no text). When Large v3 Turbo does not keep up with headroom (under 2x real time, 2.5x on battery),
-calls use the lighter Small model, so battery never gets a heavier model than power; that measure after an update also
-downloads Small (about 490 MB) in the background when no call runs. The Speech model section of Settings > Components
+(seconds only, no text). When Large v3 Turbo does not keep up with headroom (since PB-271: the limits and the accuracy
+check below), calls use a lighter model, so battery never gets a heavier model than power; that measure after an update also
+downloads that model in the background when no call runs. The Speech model section of Settings > Components
 shows the model of calls and its measured speed; you can choose a model yourself instead of Automatic, and a model
 that is not on this Mac yet comes with the Download button (a call never downloads anything). A recording transcribed
 from a file keeps Large v3 Turbo (or the model you chose): it has no real time to keep up with. The model never changes
 during a call: when 2 or more phrases wait, the recorder transcribes the waiting phrases of each side together (up to
 24 s; the other side's turn in between is not a pause) and cuts longer pieces until the queue is empty, so no line is
 lost, and End call still ends the call at once.
+
+**Speech model by real-time factor (PB-271).** The measure is a real-time factor (RTF: seconds of transcribing per
+second of speech, about 30 s of spoken reference sentences per pass), stored per model in `asr_model.json`. While Large
+v3 Turbo stays at RTF 0.6 or less (0.4 on battery) it is kept. Above that, Automatic takes a faster model of the same
+family (Large v3 Turbo q8 or q4, the same model with smaller weights) only when its word error rate on our reference
+calls (Ukrainian, English and mixed, from the anonymized bench transcripts, `tools/asr_model_wer.py` on a Mac) is no
+more than 1 point worse on each; Small and any model without such numbers are never taken by themselves, only when
+you choose them. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
+first). Settings > Components > Speech model says why: the measured RTF, the limit and the model it picked or that
+none is as accurate yet. An app update that changes which models may be picked measures them once again. When more
+than 20 phrases wait during a call, live translation pauses until the queue is back at 2;
+the recorder log says when it pauses and resumes. The usage log's `call_ended` gets the call's RTF and longest queue
+as buckets (`asr_rtf`, `queue_peak`).
 
 **What's new (0.16.0).** After an update, once, Pacenote shows what changed since the version you last saw, only
 what applies to you (for example, your AI provider), and a setup step you have not done yet, such as choosing the

@@ -79,6 +79,9 @@ final class CallEngine {
     /// 2026-10-23: a visible confirmation that the call ended and the transcript is saved (menu, tips window).
     var lastCallSummary = ""
     var lastLines = 0
+    /// PB-271: the recorder's asr_rtf and queue_peak of this call (status.json), sent as buckets with call_ended
+    var lastAsrRtf: Double?
+    var lastQueuePeak: Int?
     // 0.24.1 (F6, F7): the readiness answer of the call being started, End call time, the model load at the start
     var startReady = true
     /// PB-89: where the PM pressed Start (call_started.from, a start_from value; "" = not sent) and whether a
@@ -460,6 +463,7 @@ final class CallEngine {
         MainActor.assumeIsolated { NotionAutoAdd.snapshotOffMain(project) }
         AppLog.app("call: start (ready=\(startReady))")
         stopAt = nil; loadingSince = nil; sawLoading = false; sawRecording = false; lastLines = 0
+        lastAsrRtf = nil; lastQueuePeak = nil                                // PB-271
         let p = files.process
         do { try p.run() } catch {
             BackgroundIO.saveQueue.async { EvidenceService.callEnded() }      // the file step wrote call-active.json
@@ -534,6 +538,8 @@ final class CallEngine {
             }
             if st.state == "recording" { self.sawRecording = true }
             if st.lines > 0 { self.lastLines = st.lines }
+            if let r = st.asrRtf { self.lastAsrRtf = r }                  // PB-271: for call_ended
+            if let q = st.queuePeak { self.lastQueuePeak = max(self.lastQueuePeak ?? 0, q) }
             if st.callSpentUSD > self.liveSpent { self.liveSpent = st.callSpentUSD }
             if st.tips > self.liveTips { self.liveTips = st.tips }
             // PB-164 (fix round 11, review finding 5): the steps that run once per call (the first recording: prep check,
@@ -2025,7 +2031,11 @@ final class CallEngine {
         let lines = lastLines
         if let s = usageStart {
             let mins = Int(Date().timeIntervalSince(s) / 60)
-            UsageLog.log("call_ended", ["minutes": mins]); usageStart = nil
+            var ended: [String: Any] = ["minutes": mins]
+            // PB-271: how fast this Mac transcribed the call and its longest queue, as buckets (rules/usage.yaml)
+            if let b = SpeechModel.rtfBucket(lastAsrRtf) { ended["asr_rtf"] = b }
+            if let b = SpeechModel.queueBucket(lastQueuePeak) { ended["queue_peak"] = b }
+            UsageLog.log("call_ended", ended); usageStart = nil
             // PB-89: read now, before the hop to the main thread (an Up next switch may start the next call meanwhile)
             let brief = CallBriefSignal.atEnd(transcript: file, chosen: CallBriefSignal.chosen(callRequest), late: lateBrief)
             // PB-130: the quality facts and the judge of a continued part read the whole call's minutes (call_ended: this part's)
