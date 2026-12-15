@@ -461,6 +461,8 @@ def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict], g4: bool
     s = time.perf_counter()
     LK.snippets(t["live_questions"][0]["q"], sheet=sheet, roots=[str(root)], k=6, max_seconds=1.0, exclude_prefix=prefix)
     cold_ms = (time.perf_counter() - s) * 1000
+    if isinstance(index, dict) and index.get("store") is not None:
+        index["store"].close()          # B and C: before the temp folder goes (Windows cannot delete an open file)
     ok = sum(1 for r in rows if r["ok"])
     text_ok = sum(1 for r in rows if r["answer_in_top"])
     return {"answer_rate": pct(ok, len(rows)), "answered": ok, "total": len(rows), "questions": rows,
