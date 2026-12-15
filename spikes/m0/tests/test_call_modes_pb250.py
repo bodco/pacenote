@@ -202,3 +202,8 @@ def test_engine_cost_quiet_sends_no_tip_request(tmp_path):
     time.sleep(0.05)
     after = len(eng.out_llm.path.read_text().splitlines()) if eng.out_llm.path.exists() else 0
     assert after == before
+
+
+def test_the_held_tips_file_has_a_sidecar_class():
+    from livetips_m0.sx3.classify import sidecar_class
+    assert sidecar_class(".app.held.jsonl") == "upload"        # tip rows with a reason, no voice data
