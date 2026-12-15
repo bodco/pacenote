@@ -38,3 +38,32 @@ def test_two_live_speakers_of_one_person_replay_as_one(tmp_path):
     assert out["speakers"] == 1 and out["names"] == ["Mike T."]
     assert out["live_to_replay"] == {"Mike T.": {"Mike T.": 2}, "Speaker 2": {"Mike T.": 2}}
     assert lib.read_text() == before                      # the library is never written
+
+
+def test_the_replay_sees_the_voices_saved_for_the_calls_project(tmp_path):
+    # Mike is saved for one project only; the call's voices record says it was that project's call. The live
+    # recorder opens the library with that project, so the replay must too, or it names nobody (r2 review tail).
+    lib = tmp_path / "voices.json"
+    lib.write_text(json.dumps({"people": {"Mike T.": {"embeddings": [vec((0, 1))] * 3, "side": "client",
+                                                      "where": ["project:acme"]}}}))
+    lines = {f"10:00:{10 * i + 1:02d}": {"sid": "S1", "emb": vec((0, 1), (3, 0.1)), "dur": 5.0, "member": True}
+             for i in range(4)}
+    voices = tmp_path / "call.voices.json"
+    voices.write_text(json.dumps({"version": 1, "lines": lines, "project": "acme", "workspace": ""}))
+    args = [sys.executable, str(ROOT / "tools/replay_speakers.py"), "--voices", str(voices), "--library", str(lib),
+            "--participants", "Mike T.,Emily R.", "--team", "Emily R."]
+    r = subprocess.run(args, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["names"] == ["Mike T."] and out["project"] == "acme"
+    # --project overrides the record: on another project's call Mike's voice is not offered
+    r = subprocess.run(args + ["--project", "other"], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["names"] != ["Mike T."]
+    # a voice saved for a workspace is seen on a call of that workspace
+    lib.write_text(json.dumps({"people": {"Mike T.": {"embeddings": [vec((0, 1))] * 3, "side": "client",
+                                                      "where": ["workspace:w1"]}}}))
+    voices.write_text(json.dumps({"version": 1, "lines": lines, "project": "", "workspace": "w1"}))
+    r = subprocess.run(args, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["names"] == ["Mike T."]

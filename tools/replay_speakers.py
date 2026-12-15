@@ -3,7 +3,7 @@
 
   python3 tools/replay_speakers.py --voices <call>/.work/<stem>.voices.json --library <tool root>/voices/voices.json
       [--speakers <call>/.work/<stem>.speakers.json] [--participants "Mike T.,Emily R."] [--team "Emily R."]
-      [--aliases "Alex"] [--set speaker_same_top=0.75 ...]
+      [--aliases "Alex"] [--project acme] [--workspace w] [--set speaker_same_top=0.75 ...]
 
 Lines are fed in time order (voices.json `lines`: tag, print, length). The output is JSON with counts and names only:
 how many speakers the replay finds, and for each live speaker (the --speakers file gives the live names) which replay
@@ -28,9 +28,18 @@ def hms_s(t: str) -> float:
     return h * 3600 + m * 60 + s
 
 
-def replay(voices: dict, library: Path, cfg: dict, live: dict | None = None) -> dict:
+def replay(voices: dict, library: Path, cfg: dict, live: dict | None = None, project: str | None = None,
+           workspace: str | None = None) -> dict:
     T.log = lambda msg: print(msg, file=sys.stderr)        # never into the recorder's own transcriber.log
-    lib = T.VoiceLibrary(library, remember=False)          # remember False: nothing is written to the library
+    # the library is opened as on the live call (transcriber main): the call's project and workspace come from its
+    # voices record, so voices saved for that project only are seen; remember False: nothing is written
+    project = (voices.get("project") or "") if project is None else project
+    workspace = (voices.get("workspace") or "") if workspace is None else workspace
+    if not project and not workspace:
+        print("replay: no project or workspace (record or --project): voices saved for one project are not seen",
+              file=sys.stderr)
+    lib = T.VoiceLibrary(library, project=project, team_names=cfg.get("people_team") or [], remember=False,
+                         workspace=workspace)
     if voices.get("lib_added"):
         lib.apply_call(voices["lib_added"], {})             # in memory only: the call's own prints would confirm it
     with tempfile.TemporaryDirectory() as d:
@@ -50,7 +59,7 @@ def replay(voices: dict, library: Path, cfg: dict, live: dict | None = None) -> 
         for t, (old, new) in tags.items():
             lab = sp.label(t, new) or "untagged"
             per_live[live_names.get(old, old or "untagged")][lab] += 1
-        return {"lines": len(tags), "speakers": len(sp.clusters),
+        return {"project": project, "workspace": workspace, "lines": len(tags), "speakers": len(sp.clusters),
                 "names": sorted(c["name"] or f"Speaker {s[1:]}" for s, c in sp.clusters.items()),
                 "live_to_replay": {k: dict(v) for k, v in sorted(per_live.items())}}
 
@@ -63,6 +72,8 @@ def main(argv=None) -> int:
     ap.add_argument("--participants", default="")
     ap.add_argument("--team", default="")
     ap.add_argument("--aliases", default="")
+    ap.add_argument("--project", default=None, help="project slug (default: the one in the voices record)")
+    ap.add_argument("--workspace", default=None, help="workspace (default: the one in the voices record)")
     ap.add_argument("--set", nargs="*", default=[])
     a = ap.parse_args(argv)
     split = lambda s: [x.strip() for x in s.split(",") if x.strip()]  # noqa: E731
@@ -72,7 +83,8 @@ def main(argv=None) -> int:
         cfg[k.strip()] = float(v)
     live = json.loads(Path(a.speakers).read_text(encoding="utf-8")) if a.speakers else None
     with contextlib.redirect_stdout(sys.stderr):             # the tracker's log lines go to stderr, the JSON to stdout
-        out = replay(json.loads(Path(a.voices).read_text(encoding="utf-8")), Path(a.library), cfg, live)
+        out = replay(json.loads(Path(a.voices).read_text(encoding="utf-8")), Path(a.library), cfg, live,
+                     a.project, a.workspace)
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0
 
