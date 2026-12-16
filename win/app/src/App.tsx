@@ -28,6 +28,8 @@ export function App() {
   const [ending, setEnding] = useState(false);
   const [lastFile, setLastFile] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [hasKey, setHasKey] = useState<boolean | null>(null);
+  const [keyDraft, setKeyDraft] = useState("");
 
   const refresh = () =>
     invoke<Choice>("pn_speech_model").then(setChoice, (e) => setErr(String(e)));
@@ -43,6 +45,7 @@ export function App() {
 
   useEffect(() => {
     load();
+    invoke<boolean>("pn_key_status").then(setHasKey, () => setHasKey(false));
     invoke<CallView | null>("pn_call_state").then((v) => {
       if (v) {
         setInCall(true);
@@ -132,6 +135,19 @@ export function App() {
     });
   };
 
+  const saveKey = () => {
+    setErr(null);
+    invoke("pn_key_set", { key: keyDraft }).then(
+      () => {
+        setKeyDraft("");
+        setHasKey(true);
+      },
+      (e) => setErr(String(e)),
+    );
+  };
+
+  const clearKey = () => invoke("pn_key_clear").then(() => setHasKey(false), (e) => setErr(String(e)));
+
   const canStart = !!ov?.core && !needsSetup && !installing && !busy && !inCall && title.trim().length > 0;
 
   return (
@@ -181,6 +197,21 @@ export function App() {
           </div>
         )}
         {lastFile && <p data-testid="last-file">Transcript: {lastFile}</p>}
+        {hasKey === false && !inCall && <p>Tips need your Claude API key (below). Without it the call is transcribed only.</p>}
+      </section>
+      <section style={box}>
+        <h2 style={{ fontSize: 15, margin: "0 0 8px" }}>Claude API key</h2>
+        {hasKey ? (
+          <p>
+            Saved in Windows Credential Manager for this computer. <button onClick={clearKey}>Remove</button>
+          </p>
+        ) : (
+          <div style={{ display: "flex", gap: 8 }}>
+            <input type="password" aria-label="Claude API key" placeholder="sk-ant-..." value={keyDraft} autoComplete="off"
+              onChange={(e) => setKeyDraft(e.target.value)} style={{ flex: 1, padding: 6 }} />
+            <button disabled={!keyDraft.trim()} onClick={saveKey}>Save</button>
+          </div>
+        )}
       </section>
       <section style={box}>
         <h2 style={{ fontSize: 15, margin: "0 0 8px" }}>Speech model</h2>

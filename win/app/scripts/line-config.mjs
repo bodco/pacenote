@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { stageCore } from "./stage-core.mjs";
+import { stageCore, stageTips } from "./stage-core.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const APP = join(here, "..");
@@ -76,5 +76,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   }
   const { line } = writeLine(id);
   const n = stageCore();
+  stageTips();
   console.log(`line ${line.id}: ${line.productName} (${line.identifier}), core: ${n} files`);
 }

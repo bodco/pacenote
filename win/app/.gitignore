@@ -5,3 +5,5 @@ src-tauri/gen/
 src-tauri/line.gen.json
 src-tauri/line.gen.conf.json
 src-tauri/core/
+public/tips/
+public/Fonts/

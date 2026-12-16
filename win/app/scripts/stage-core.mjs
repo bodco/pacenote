@@ -47,3 +47,19 @@ export function stageAudiocap(out, repo = REPO) {
   mkdirSync(dirname(dst), { recursive: true });
   copyFileSync(join(crate, "target", "release", "audiocap.exe"), dst);
 }
+
+// W4 step 6: the Mac's tips window (app/Resources/tips) and its fonts, as the shell's page assets public/tips and
+// public/Fonts (gitignored; Vite copies public/ into dist). One source for both platforms: never edit the copies.
+export const TIPS_DIRS = ["app/Resources/tips", "app/Resources/Fonts"];
+
+export function stageTips(pub = join(APP, "public"), repo = REPO) {
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", ...TIPS_DIRS], { cwd: repo, encoding: "utf8" }).split("\0").filter(Boolean);
+  for (const d of ["tips", "Fonts"]) rmSync(join(pub, d), { recursive: true, force: true });
+  for (const f of tracked) {
+    const rel = f.replace(/^app\/Resources\//, "");
+    mkdirSync(dirname(join(pub, rel)), { recursive: true });
+    copyFileSync(join(repo, f), join(pub, rel));
+  }
+  if (!tracked.some((f) => f.endsWith("tips/index.html"))) throw new Error("app/Resources/tips/index.html missing from git");
+  return tracked.length;
+}

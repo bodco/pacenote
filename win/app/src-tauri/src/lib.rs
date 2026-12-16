@@ -5,6 +5,8 @@ pub mod call;
 pub mod job;
 pub mod line;
 pub mod setup;
+pub mod tips;
+pub mod secret;
 pub mod sidecar;
 
 use serde::Serialize;
@@ -15,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 /// The running core step, so Quit and a second Measure never leave a Python behind.
 #[derive(Default)]
@@ -24,6 +26,36 @@ struct Running(Arc<Mutex<Option<Child>>>);
 /// The recorder of the call in progress (W4 step 5). One call at a time, as on the Mac.
 #[derive(Default)]
 struct Call(Arc<Mutex<Option<Child>>>);
+
+/// The tips page of the call: its pushes wait until the page says it is ready (W4 step 6).
+#[derive(Default)]
+struct TipsPage {
+    ready: AtomicBool,
+    pending: Mutex<Vec<String>>,
+}
+
+impl TipsPage {
+    fn push(&self, app: &AppHandle, js: String) {
+        if self.ready.load(Ordering::SeqCst) {
+            if let Some(w) = app.get_webview_window("tips") {
+                let _ = w.eval(&js);
+                return;
+            }
+        }
+        if let Ok(mut q) = self.pending.lock() {
+            q.push(js);
+        }
+    }
+    fn flush(&self, app: &AppHandle) {
+        self.ready.store(true, Ordering::SeqCst);
+        let q: Vec<String> = self.pending.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
+        if let Some(w) = app.get_webview_window("tips") {
+            for js in q {
+                let _ = w.eval(&js);
+            }
+        }
+    }
+}
 
 /// The core the installer carries (resources/core), found once at start.
 struct Bundled(Option<PathBuf>);
@@ -223,15 +255,22 @@ fn pn_call_start(
     *guard = Some(child);
     drop(guard);
     set_call_menu(&app, true);
+    let python = core.python.clone();
+    let core_root = core.root.clone();
+    let identifier = l.identifier.clone();
     std::thread::spawn(move || {
         let mut last: Option<call::CallView> = None;
+        let mut live = Live::new(&app, &data, req, identifier);
+        let mut tick = 0u64;
         let ok = loop {
+            tick += 1;
             if let Some(s) = call::read_status(&data) {
                 let v = call::view(&s);
                 if last.as_ref() != Some(&v) {
                     let _ = app.emit("pn://call-status", v.clone());
                     last = Some(v);
                 }
+                live.feed(&app, &s, &python, &core_root);
             }
             let look = match slot.lock() {
                 Ok(mut g) => match g.as_mut() {
@@ -247,17 +286,201 @@ fn pn_call_start(
             if let Some(ok) = look {
                 break ok;
             }
-            std::thread::sleep(std::time::Duration::from_secs(1));
+            let _ = tick;
+            std::thread::sleep(std::time::Duration::from_millis(500));
         };
         if let Ok(mut g) = slot.lock() {
             *g = None;
         }
+        if let Some(s) = call::read_status(&data) {
+            live.feed(&app, &s, &python, &core_root); // the last lines and the stopped status
+        }
+        live.end();
         set_call_menu(&app, false);
         let file = call::read_status(&data).map(|s| call::view(&s).file).or(last.map(|v| v.file)).unwrap_or_default();
         let error = (!ok).then(|| recorder_tail(&data));
         let _ = app.emit("pn://call-done", CallDone { ok, file, error });
     });
     Ok(())
+}
+
+/// The live part of a call: the tips engine and the panel's feed from the call's files (Prompter.swift's tick).
+struct Live {
+    data: PathBuf,
+    req: serde_json::Value,
+    identifier: String,
+    started: bool,
+    engine: Option<Child>,
+    tips: Option<tips::Tail>,
+    transcript: Option<tips::Tail>,
+    last_status: String,
+}
+
+impl Live {
+    fn new(_app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, last_status: String::new() }
+    }
+
+    /// The first status that names the call's files opens the panel and starts the tips engine; every status after
+    /// that pushes what is new.
+    fn feed(&mut self, app: &AppHandle, s: &serde_json::Value, python: &std::path::Path, core: &std::path::Path) {
+        let file = s.get("file").and_then(|v| v.as_str()).unwrap_or("");
+        let tips_file = s.get("tips_file").and_then(|v| v.as_str()).unwrap_or("");
+        if file.is_empty() || tips_file.is_empty() {
+            return;
+        }
+        let page = app.state::<TipsPage>();
+        if !self.started {
+            self.started = true;
+            page.ready.store(false, Ordering::SeqCst);
+            if let Ok(mut q) = page.pending.lock() {
+                q.clear();
+            }
+            open_tips(app);
+            let ui = self.req.get("ui_lang").and_then(|v| v.as_str()).unwrap_or("en").to_string();
+            page.push(app, format!("window.LiveTips && LiveTips.setLang('{}')", if ui == "uk" { "uk" } else { "en" }));
+            self.tips = Some(tips::Tail::new(tips_file));
+            self.transcript = Some(tips::Tail::new(file));
+            self.engine = self.start_engine(python, core, file, tips_file, s, &ui);
+        }
+        let raw = s.to_string();
+        if raw != self.last_status {
+            page.push(app, format!("window.setStatus({raw})"));
+            self.last_status = raw;
+        }
+        if let Some(t) = self.tips.as_mut() {
+            let lines = tips::json_objects(t.lines());
+            if !lines.is_empty() {
+                page.push(app, format!("window.addItems([{}])", lines.join(",")));
+            }
+        }
+        if let Some(t) = self.transcript.as_mut() {
+            let lines = t.lines();
+            let replaced = t.replaced;
+            if !lines.is_empty() || replaced {
+                let js = serde_json::to_string(&lines).unwrap_or_else(|_| "[]".into());
+                page.push(app, if replaced { format!("window.setTranscript && window.setTranscript({js})") } else { format!("window.addTranscript && window.addTranscript({js})") });
+            }
+        }
+    }
+
+    fn start_engine(&self, python: &std::path::Path, core: &std::path::Path, file: &str, tips_file: &str, s: &serde_json::Value, ui: &str) -> Option<Child> {
+        let key = match secret::get(&secret::target(&self.identifier)) {
+            Ok(Some(k)) => k,
+            Ok(None) => {
+                tips::log_window(&self.data, "tips engine not started: no Claude key (Settings in the main window)");
+                return None;
+            }
+            Err(e) => {
+                tips::log_window(&self.data, &format!("tips engine not started: {e}"));
+                return None;
+            }
+        };
+        let state = self.data.join("state");
+        let core_cfg: serde_json::Value = std::fs::read(self.data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let cfg = tips::sidecar_config(&self.req, &core_cfg, &self.data, &tips::tips_lang(&self.req, ui));
+        let cfg_path = state.join("sidecar-config.json");
+        std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).unwrap_or_default()).ok()?;
+        let inbox = s.get("inbox_file").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let md = PathBuf::from(file);
+        let stem = md.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        let out = self.data.join("runs").join(stem);
+        let status = state.join("status.json");
+        let (tips_out, inbox_p) = (PathBuf::from(tips_file), PathBuf::from(&inbox));
+        let files = tips::EngineFiles { config: &cfg_path, md: &md, status: &status, tips_out: &tips_out, inbox: &inbox_p, out: &out, state: &state };
+        match tips::engine(python, core, &self.data, &files, &key).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
+            Ok(child) => {
+                let _ = job::adopt(&child);
+                tips::log_window(&self.data, "tips engine started");
+                Some(child)
+            }
+            Err(e) => {
+                tips::log_window(&self.data, &format!("tips engine not started: {e}"));
+                None
+            }
+        }
+    }
+
+    /// After the recorder: the engine gets a moment to write its last tips, then it stops.
+    fn end(&mut self) {
+        if let Some(mut c) = self.engine.take() {
+            let t = std::time::Instant::now();
+            while t.elapsed() < std::time::Duration::from_secs(20) {
+                if !matches!(c.try_wait(), Ok(None)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+/// The tips panel: on top, out of the taskbar, hidden from screen capture (WDA_EXCLUDEFROMCAPTURE, as the Mac panel's
+/// sharingType none), the Mac page with the bridge for its messages.
+fn open_tips(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("tips") {
+        let _ = w.eval("location.reload()");
+        let _ = w.show();
+        return;
+    }
+    let r = WebviewWindowBuilder::new(app, "tips", WebviewUrl::App("tips/index.html".into()))
+        .title("Pacenote tips")
+        .inner_size(440.0, 680.0)
+        .min_inner_size(320.0, 360.0)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .content_protected(true)
+        .initialization_script(tips::BRIDGE)
+        .build();
+    if let Err(e) = r {
+        eprintln!("tips window: {e}");
+    }
+}
+
+/// A message of the tips page (webkit.messageHandlers.liveTips.postMessage on the Mac).
+#[tauri::command]
+fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>, page: State<'_, TipsPage>) -> Result<(), String> {
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    match tips::action(&msg) {
+        tips::Action::EndCall => end_call(call.0.clone(), call::STOP_GRACE),
+        tips::Action::Mute(on) => tips::set_muted(&data, on),
+        tips::Action::Ask(text) => {
+            let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
+            match inbox {
+                Some(p) => tips::append_line(&p, &tips::inbox_line(&tips::hms(), &text)),
+                None => Err("No call is running".into()),
+            }
+        }
+        tips::Action::Ready => {
+            page.flush(&app);
+            Ok(())
+        }
+        tips::Action::Log(s) => {
+            tips::log_window(&data, &s);
+            Ok(())
+        }
+        tips::Action::Ignore => Ok(()),
+    }
+}
+
+/// Whether this line has a Claude key in Credential Manager (the key itself never leaves the shell).
+#[tauri::command]
+fn pn_key_status() -> Result<bool, String> {
+    Ok(secret::get(&secret::target(&line::current().identifier))?.is_some())
+}
+
+#[tauri::command]
+fn pn_key_set(key: String) -> Result<(), String> {
+    let k = secret::clean_key(&key)?;
+    let l = line::current();
+    secret::set(&secret::target(&l.identifier), &l.product_name, &k)
+}
+
+#[tauri::command]
+fn pn_key_clear() -> Result<(), String> {
+    secret::delete(&secret::target(&line::current().identifier))
 }
 
 #[derive(Clone, Serialize)]
@@ -386,7 +609,8 @@ pub fn run() {
         .manage(Running::default())
         .manage(Installing::default())
         .manage(Call::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state])
+        .manage(TipsPage::default())
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;
