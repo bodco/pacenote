@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **A language the call does not allow is offered in the tips window.** When about 20 s of recent speech is in another language (Ukrainian on an English-only call), the window says "Sounds like Ukrainian." with Add Ukrainian, Switch to Ukrainian and Not now; Add and Switch apply at once like the language menu (and are kept for the project's next call), the lines heard in it since then are transcribed again in that language, and each language is asked at most once per call (PB-267).
 ## 0.33.0 (2026-12-16)
 
 - **The Dev build is now a separate app from Prod.** Dev gets its own bundle id, folders (`LiveTips-dev` in Application Support and, with a work folder, `<work folder>/Tools/LiveTips-dev`), Keychain items and update feed, and a small "Dev" label next to the mark on Home (Prod is unchanged, no label); on its first launch Dev copies, never moves, the settings of an old Volya install of the same Mac and says so once, and asks for one new sign-in (PB-278).

@@ -264,6 +264,7 @@ events:
   call_reassign: {when: code, files: count}
   call_reassign_notion: {kind: code}
   meeting_end: {action: code}
+  language_offer: {action: code}                          # PB-267: the tips window offered another language
   calendar_refresh: {from: code, new: count}              # 2026-11-17: Refresh calendars by hand
   # logged by the app since 0.15-0.18 but missing from schema 1 (18 events), so never written (finding of S1, spec section 13)
   whatsnew_shown: {from: version, to: version}
@@ -346,6 +347,7 @@ values:
   call_reassign.when: [live, after]
   call_reassign_notion.kind: [meetings, new_page]
   meeting_end.action: [keep, stop, ask]
+  language_offer.action: [add, switch, not_now]
   calendar_refresh.from: [home, menu_bar]
   addons_chosen.where: [whatsnew, onboarding]
   component_removed.id: [local_model, agent, link_downloader]

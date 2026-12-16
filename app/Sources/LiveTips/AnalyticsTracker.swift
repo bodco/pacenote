@@ -77,7 +77,8 @@ final class AnalyticsTracker {
 
     /// Events of a running call carry its organization; edits on a call page that of the page (spec 3.2, D36).
     static let liveEvents: Set<String> = ["tip_action", "tip_rated", "rec_started", "rec_paused", "rec_saved", "hotkey",
-                                          "presentation_mode_on", "slide_sync", "meeting_end", "speakers_merged", "update_crm"]
+                                          "presentation_mode_on", "slide_sync", "meeting_end", "speakers_merged", "update_crm",
+                                          "language_offer"]
     /// Events done on a call page or an upcoming call page (they carry that page's organization).
     static let pageEvents: Set<String> = ["call_page_edited", "followup_written", "followup_copied", "followup_open_mail",
                                           "decision_added", "decision_superseded", "risk_added", "google_meet", "call_reassign",

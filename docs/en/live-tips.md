@@ -561,6 +561,12 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   English client starts with English first and keeps your other Settings languages. In a mixed call the menu also has
   "Tips in" (UK or EN); switching to one language also moves the tips to it, once the recorder confirms (the message
   says "Call and tips language"). A mixed row lists at most three languages. Below 760 px the strip has two rows.
+- **Another language heard (PB-267):** when about 20 s of the recent speech is in a language the call does not allow
+  (Ukrainian on an English-only call), a strip under the header says "Sounds like Ukrainian." with **Add Ukrainian**
+  (keeps the call's languages and adds it), **Switch to Ukrainian** (that language only) and **Not now**. Add and
+  Switch work like a pick in the language menu (also kept for the project's next call), and the lines heard in that
+  language since then are transcribed again in it. Not now hides it for this call; each language is asked at most once
+  per call. Russian is never offered.
 - **"Now speaking" line** under it (with speaker identification on): `🗣 Maria` or
   `🗣 Speaker 2`. Click it to rename that speaker, move one line to someone else ("this line
   was someone else") or merge two speakers. Hidden when you speak or nobody does.

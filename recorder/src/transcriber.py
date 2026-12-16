@@ -47,6 +47,10 @@ import call_layout
 import rehearsal_memory
 import translate as TR
 try:
+    import language_offer as LO     # PB-267; an app folder not set up again since the update has no copy yet: no offer
+except ImportError:
+    LO = None
+try:
     import semantic as SEM
     SEM_ERR = None
 except Exception as _e:  # noqa: BLE001
@@ -1214,7 +1218,7 @@ class Writer:
             label += f" [{line.sid}]"
         return f"[{hhmmss(line.t)}] {label} ({line.lang}): {line.text}{tr_mark(line.translated_from)}"
 
-    def replace(self, line: Line, text: str, announce=None) -> str | None:
+    def replace(self, line: Line, text: str, announce=None, lang: str | None = None, credit=None) -> str | None:
         """PB-30: a background translation replaces the line text. A line still held is changed in memory; a written
         one is rewritten in close(), so a reader that follows the file by offset never sees an earlier row change.
         -> None when the writer is closed; else the row as it was written ("" when the line is still held), read
@@ -1225,6 +1229,10 @@ class Writer:
                 return None
             old = line.row
             line.text = " ".join(text.split())      # a row is one line; a break would leave an untagged tail
+            if lang:                                # PB-267: decoded again in the language now allowed
+                line.lang, line.translated_from = lang, None
+                if credit is not None and not old:
+                    line.credit = credit            # still held: counted in the new language when written
             if old:
                 self.replaced.append((old, line.row_occ, self._row(line)))
                 if announce is not None:
@@ -6910,6 +6918,8 @@ def main() -> int:
 
     def apply_translation(j: dict, new: str) -> None:
         """The translation replaces the line text (the file at the end of the call); the sidecar keeps the original."""
+        if getattr(j["line"], "redone", False):
+            return              # PB-267: decoded again in the language now allowed; a late translation never wins
         new = apply_dictionary(" ".join(new.split()), DICT_RULES)   # one line: a break would split the transcript row
 
         def announce(_row: str) -> None:
@@ -6926,6 +6936,49 @@ def main() -> int:
                 log(f"translate: live event for row {j['line'].seq} not written: {type(e).__name__}")
 
         writer.replace(j["line"], new, announce)   # closed, or a held line: no event, it goes out translated
+
+    # PB-267 (recorder/src/language_offer.py): another language dominates the speech; Add or Switch in the tips window
+    # comes as call_lang, and the lines heard in it since the mismatch are decoded again here (ASR worker only).
+    lang_offer = LO.LanguageOffer(cfg) if LO is not None and cfg.get("language_offer", True) else None
+    if LO is None:
+        log("language offer: off (language_offer.py is not in the app folder yet)")
+
+    def redo_decode(audio, lang: str) -> str:
+        text = clean_text(whisper.decode(audio, lang, pcell[0], lang)[0], pwords[0])
+        if not text or not norm(text) or is_credit(text) or stop_kind(text):
+            return ""           # nothing real, or a Whisper stop-phrase: the old row stays
+        return apply_dictionary(text, DICT_RULES)
+
+    def redo_write(line: Line, text: str, lang: str) -> None:
+        """The row gets the new text and language tag; live readers change it in place (a "translated" event with
+        redo), and its seconds move to the new language in the call totals (PB-72)."""
+        was, secs = getattr(line, "credit", (None, 0.0))
+        orig, line.redone = line.text, True
+        text = " ".join(text.split())
+
+        def announce(_row: str) -> None:
+            if secs > 0 and was != lang:
+                lang_share.uncount(was, secs)
+                lang_share.count(lang, secs)
+            line.credit = (lang, secs)
+            try:
+                with open(call_layout.sidecar_of(out, ".timing.jsonl"), "a", encoding="utf-8") as tf:
+                    tf.write(json.dumps({"event": "translated", "redo": True, "lang": lang, "seq": line.seq,
+                                         "t": hhmmss(line.t), "ch": line.channel, "translated_from": None,
+                                         "original": orig, "text": text}, ensure_ascii=False) + "\n")
+            except OSError as e:
+                log(f"language offer: live event for row {line.seq} not written: {type(e).__name__}")
+
+        writer.replace(line, text, announce, lang=lang, credit=(lang, secs))
+
+    def redo_idle() -> None:
+        """PB-267: one line decoded again, only when no live segment waits (W3: the live transcript comes first)."""
+        if lang_offer is not None and segq.empty() and not behind.flag.is_set():
+            try:
+                if lang_offer.redo_next(redo_decode, redo_write) and not lang_offer.pending():
+                    log("language offer: the lines heard since the mismatch are transcribed again")
+            except Exception as e:  # noqa: BLE001
+                log(f"language offer: redo failed ({type(e).__name__})")
 
     def publish_row(line: Line) -> None:
         """The writer is about to append this row: publish its seq. Readers pair rows with seq by this event (time,
@@ -6985,6 +7038,14 @@ def main() -> int:
         line_obj = Line(seg.channel, seg.t_start, lang, text, sid=sid, translated_from=translated_from,
                         seq=next(line_seq), credit=getattr(res, "credit", (None, 0.0)))
         writer.add(line_obj)
+        if lang_offer is not None:          # PB-267: is another language dominating? (codes and seconds only)
+            try:
+                o = lang_offer.observe(seg, line_obj, res, cfg, getattr(whisper, "detector", None), behind.flag.is_set())
+                lang_offer.publish(status)
+                if o:
+                    log(f"language offer: {o['lang']} heard {o['heard_s']:.0f} s in a {'+'.join(cfg['langs'])} call")
+            except Exception as e:  # noqa: BLE001
+                log(f"language offer: {type(e).__name__}")
         if tr_worker is not None and needs_translation(text, lang, translated_from, low_conf):
             tr_worker.submit({"text": text, "src": translated_from, "dst": lang, "line": line_obj,
                               "t": hhmmss(seg.t_start), "ch": seg.channel})
@@ -7123,6 +7184,7 @@ def main() -> int:
                 seg = segq.get(timeout=0.5)
             except queue.Empty:
                 behind_note(behind.observe(0))          # PB-271: a merge emptied the queue: the flag goes off here too
+                redo_idle()                             # PB-267: lines to decode again in a language just allowed
                 continue
             extra = 0
             behind_note(behind.observe(segq.qsize()))   # PB-271: counts only, never text
@@ -7212,6 +7274,15 @@ def main() -> int:
                 elif v.strip().isdigit():
                     outline.add30(int(v))
                 continue
+            if key == "lang_offer":
+                # PB-267: the window's answer to "Sounds like ...": add|uk, switch|uk, not_now|uk (the switch is call_lang)
+                ans = LO.parse_answer(val) if lang_offer is not None else None
+                if ans:
+                    lang_offer.answer(*ans)
+                    lang_offer.publish(status)
+                    changed = True
+                    log(f"language offer: {ans[0]} {ans[1]}")
+                continue
             if key == "call_lang" and isinstance(val, str) and val not in LANG_SETS and re.fullmatch(r"[a-z]{2,3}(\+[a-z]{2,3}){0,4}", val):
                 # 2026-10-27: any Whisper language or a set of them ("es", "de+en"); the first is the main one.
                 codes = val.split("+")
@@ -7228,6 +7299,11 @@ def main() -> int:
                 pcell[0] = with_glossary(newp, GLOSSARY) if newp else newp      # 0.9.7
                 writer.marker(L("мова: ", "language: ") + '+'.join(langs))
                 log(f"languages switched in the tips window: me={me} allowed={'+'.join(langs)}")
+                if lang_offer is not None:      # PB-267: the lines heard in a language now allowed are done again
+                    n_redo = lang_offer.on_switch(list(langs))
+                    lang_offer.publish(status)
+                    if n_redo:
+                        log(f"language offer: {n_redo} line(s) heard since the mismatch to transcribe again")
             elif key == "mic_device" and (val in ("default", "builtin") or (val.startswith("uid:") and len(val) > 4)):
                 caps[0].switch_device(val)
                 cfg["mic_device"] = val

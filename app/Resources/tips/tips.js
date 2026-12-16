@@ -86,6 +86,8 @@
         rewrite: 'Rewrite', copy: 'Copy', openMail: 'Open in Mail', edit: 'Edit', neverSends: 'Pacenote never sends it for you', openNotion: 'Open in Notion', openCall: 'Open call page', done: 'Done',
         lessons: (o) => `Uses ${o.n} of your recurring corrections`, copied: 'Copied' },
       meetEnd: { q: (o) => `The meeting has ended? Stopping the call in ${o.n} s`, stop: 'Stop now', keep: 'Keep recording' },
+      langOffer: { q: (o) => `Sounds like ${o.name}.`, add: (o) => `Add ${o.name}`, sw: (o) => `Switch to ${o.name}`, later: 'Not now',
+        info: 'The lines heard in it since then are transcribed again.' },
       sys: { details: 'Details', hideDetails: 'Hide', notRecording: 'Not recording', noAudio: 'No audio is captured', noAudioWhy: 'No sound from the microphone or the call for a minute. Usually another app took the microphone, or macOS revoked access after an update.',
         restart: 'End and restart', noAudioFoot: (o) => `Tips are off until audio comes back. What was said before ${o.t} is saved.`,
         noOther: "Can't hear the other side", noOtherTitle: 'No call audio is coming in', noOtherWhy: 'No call audio for 45 s while you were not speaking. Most often the call plays through another device, or Pacenote lost access to system audio.',
@@ -196,6 +198,8 @@
         rewrite: 'Переписати', copy: 'Копіювати', openMail: 'Відкрити в Mail', edit: 'Редагувати', neverSends: 'Pacenote ніколи не надсилає його за вас', openNotion: 'Відкрити в Notion', openCall: 'Сторінка дзвінка', done: 'Готово',
         lessons: (o) => `Враховує ваші повторювані правки: ${o.n}`, copied: 'Скопійовано' },
       meetEnd: { q: (o) => `Мітинг закінчився? Зупиняю дзвінок за ${o.n} с`, stop: 'Зупинити зараз', keep: 'Не зупиняти' },
+      langOffer: { q: (o) => `Схоже, звучить мова: ${o.name}.`, add: (o) => `Додати: ${o.name}`, sw: (o) => `Лише ${o.name}`, later: 'Не зараз',
+        info: 'Рядки цією мовою відтоді буде розпізнано ще раз.' },
       sys: { details: 'Деталі', hideDetails: 'Сховати', notRecording: 'Запис не йде', noAudio: 'Звук не записується', noAudioWhy: 'Хвилину немає звуку ні з мікрофона, ні з дзвінка. Найчастіше мікрофон зайняв інший застосунок або macOS забрав доступ після оновлення.',
         restart: 'Завершити і почати знову', noAudioFoot: (o) => `Підказки вимкнені, поки звук не повернеться. Сказане до ${o.t} збережено.`,
         noOther: 'Не чую співрозмовника', noOtherTitle: 'Звук дзвінка не надходить', noOtherWhy: '45 с немає звуку дзвінка, поки ви мовчали. Найчастіше дзвінок іде через інший пристрій або Pacenote втратив доступ до системного звуку.',
@@ -636,6 +640,7 @@
     app.classList.toggle('sysview', sysOn);
     renderSys(sysOn);
     renderMeetEnd(!!(S.meetEnd && !ended));   // 2026-11-10 (owner): the meeting app let go of the microphone
+    renderLangOffer(ended ? null : langOfferNow());   // PB-267: another language dominates the speech
     renderNotice();                           // 0.26.0: the app's notices instead of a modal alert
     renderAsk();                              // 0.26.0 (block 2): End the call? and the other questions, inline
 
@@ -759,6 +764,7 @@
     const me = T().meetEnd;
     if (S.ask) note = askCard(S.ask);         // 0.26.0 (block 2): the PM's own click comes first
     else if (S.meetEnd && !ended) note = `<div class="tc-alert warn" role="alert"><span>${esc(me.q({ n: S.meetEnd.left }))}</span><button class="tc-link" type="button" data-act="meetend-keep">${esc(me.keep)}</button><button class="tc-link" type="button" data-act="meetend-stop">${esc(me.stop)}</button></div>`;
+    else if (!ended && langOfferNow()) note = langOfferCard(langOfferNow());   // PB-267
     else if (S.sys && !ended) note = `<div class="tc-alert warn" role="status"><span>${esc(c2.problem)}</span><button class="tc-link" type="button" data-act="card-expand">${esc(c2.open)}</button></div>`;
     else if (S.notice) note = noticeCard(S.notice);   // 0.26.0: the app's notice (Notion, recording, Drive...), also after the call
     else if (al && al.text) note = `<div class="tc-alert${al.level === 'warn' ? ' warn' : ''}" role="status">${esc(al.text)}</div>`;
@@ -1348,6 +1354,49 @@
     el.innerHTML = `<div class="strip"><span class="st">${esc(t.q({ n: S.meetEnd.left }))}</span>
         <button class="sbtn" type="button" data-act="meetend-keep">${esc(t.keep)}</button>
         <button class="sbtn ghostish" type="button" data-act="meetend-stop">${esc(t.stop)}</button></div>`;
+  }
+
+  // ---------- PB-267: "Sounds like Ukrainian": the recorder heard another language dominate (status lang_offer) ----------
+  /** The open offer, unless the PM already answered it in this window (the recorder's echo can lag a second). */
+  function langOfferNow() {
+    const o = S.call && S.call.langOffer;
+    if (!o) { S.ui.langOfferDone = null; return null; }      // answered and gone (or a new call): nothing to remember
+    return !(S.ui.langOfferDone || {})[o.lang] ? o : null;
+  }
+  function langOfferBtns(o, cls, ghost) {
+    const t = T().langOffer, name = langName(o.lang);
+    return (o.add ? `<button class="${cls}" type="button" data-act="lang-offer" data-b="add">${esc(t.add({ name }))}</button>` : '')
+      + `<button class="${cls}" type="button" data-act="lang-offer" data-b="switch">${esc(t.sw({ name }))}</button>`
+      + `<button class="${cls}${ghost}" type="button" data-act="lang-offer" data-b="not_now">${esc(t.later)}</button>`;
+  }
+  function langOfferCard(o) {
+    const q = T().langOffer.q({ name: capFirst(langName(o.lang)) });
+    return `<div class="tc-alert tc-ask" role="alertdialog" aria-label="${esc(q)}"><span class="tc-ntext">${esc(q)}</span>${langOfferBtns(o, 'tc-link', ' tc-cancel')}</div>`;
+  }
+  function renderLangOffer(o) {
+    let el = $('langOffer');
+    if (!el) {
+      const bar = document.querySelector('header.bar'); if (!bar) return;
+      el = document.createElement('section'); el.id = 'langOffer'; el.className = 'sys ask'; el.setAttribute('role', 'alertdialog');
+      bar.parentNode.insertBefore(el, bar.nextSibling);
+    }
+    el.hidden = !o;
+    if (!o) { el.innerHTML = ''; el.dataset.html = ''; return; }
+    const t = T().langOffer, q = t.q({ name: capFirst(langName(o.lang)) });
+    const html = `<div class="strip"><span class="st"><b>${esc(q)}</b><span class="ai">${esc(t.info)}</span></span>${langOfferBtns(o, 'sbtn', ' ghostish')}</div>`;
+    el.setAttribute('aria-label', q);
+    if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  }
+  /** Add and Switch go out as the usual call_lang (the live switch, remembered for the project's next call, PB-266);
+   *  the answer itself tells the recorder which offer it was, so it is asked at most once per language per call. */
+  function answerLangOffer(b) {
+    const o = langOfferNow(); if (!o) return;
+    (S.ui.langOfferDone || (S.ui.langOfferDone = {}))[o.lang] = true;
+    if (b === 'add' && o.add) pickLang(o.add);
+    else if (b === 'switch') pickLang(o.switch);
+    post('setting', { key: 'lang_offer', value: `${b}|${o.lang}` });
+    usage('language_offer', { action: b });
+    render();
   }
 
   // ---------- 0.26.0 (block 1): the app's notices (NoticeCenter): {id, level: info|warning|error, text, act?, close} ----------
@@ -2194,6 +2243,7 @@
       case 'lang-more': S.ui.langMenu = false; post('menu', { item: 'settings' }); render(); return;
       case 'card-transcript': cardTranscript(); return;
       case 'ask-b': answerAsk(b.dataset.b); return;
+      case 'lang-offer': answerLangOffer(b.dataset.b); return;   // PB-267
       case 'notice-act': if (S.notice) post('notice', { id: S.notice.id, item: 'act' }); S.notice = null; render(); return;
       case 'notice-close': if (S.notice) post('notice', { id: S.notice.id, item: 'close' }); S.notice = null; render(); return;
       case 'meetend-stop': post('meetend', { item: 'stop' }); S.meetEnd = null; render(); return;
