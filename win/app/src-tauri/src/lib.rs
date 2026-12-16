@@ -257,8 +257,8 @@ fn pn_call_start(
     set_call_menu(&app, true);
     let python = core.python.clone();
     let core_root = core.root.clone();
-    let identifier = l.identifier.clone();
-    let identifier2 = l.identifier.clone();
+    let identifier = l.credential_target.clone();
+    let identifier2 = l.credential_target.clone();
     std::thread::spawn(move || {
         let mut last: Option<call::CallView> = None;
         let mut live = Live::new(&app, &data, req, identifier);
@@ -421,6 +421,42 @@ impl Live {
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfo {
+    /// False when this build has no updater key (a local build): nothing to check.
+    enabled: bool,
+    current: String,
+    available: Option<String>,
+    notes: Option<String>,
+}
+
+/// Is there a newer signed build at the line's feed? (Tauri updater, the signature is checked on install.)
+#[tauri::command]
+async fn pn_update_check(app: AppHandle) -> Result<UpdateInfo, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let current = app.package_info().version.to_string();
+    if line::current().updater_pubkey.is_empty() {
+        return Ok(UpdateInfo { enabled: false, current, available: None, notes: None });
+    }
+    let u = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| format!("update check: {e}"))?;
+    Ok(UpdateInfo { enabled: true, current, available: u.as_ref().map(|u| u.version.clone()), notes: u.and_then(|u| u.body) })
+}
+
+/// Downloads, checks and installs the update, then restarts. Never during a call.
+#[tauri::command]
+async fn pn_update_install(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let busy = app.try_state::<Call>().map(|c| c.0.lock().map(|g| g.is_some()).unwrap_or(true)).unwrap_or(false);
+    if busy {
+        return Err("End the call first".into());
+    }
+    let u = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?.ok_or("No update")?;
+    u.download_and_install(|_, _| {}, || {}).await.map_err(|e| format!("update: {e}"))?;
+    stop_core(&app);
+    app.restart();
+}
+
 #[derive(Clone, Serialize)]
 struct NotesDone {
     ok: bool,
@@ -500,19 +536,19 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
 /// Whether this line has a Claude key in Credential Manager (the key itself never leaves the shell).
 #[tauri::command]
 fn pn_key_status() -> Result<bool, String> {
-    Ok(secret::get(&secret::target(&line::current().identifier))?.is_some())
+    Ok(secret::get(&secret::target(&line::current().credential_target))?.is_some())
 }
 
 #[tauri::command]
 fn pn_key_set(key: String) -> Result<(), String> {
     let k = secret::clean_key(&key)?;
     let l = line::current();
-    secret::set(&secret::target(&l.identifier), &l.product_name, &k)
+    secret::set(&secret::target(&l.credential_target), &l.product_name, &k)
 }
 
 #[tauri::command]
 fn pn_key_clear() -> Result<(), String> {
-    secret::delete(&secret::target(&line::current().identifier))
+    secret::delete(&secret::target(&line::current().credential_target))
 }
 
 #[derive(Clone, Serialize)]
@@ -636,13 +672,16 @@ fn show_main(app: &AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let l = line::current();
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+    let mut builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)));
+    if !l.updater_pubkey.is_empty() {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    builder
         .manage(Running::default())
         .manage(Installing::default())
         .manage(Call::default())
         .manage(TipsPage::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_update_check, pn_update_install])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;

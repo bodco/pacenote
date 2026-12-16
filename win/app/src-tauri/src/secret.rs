@@ -1,5 +1,5 @@
 //! The Claude key in Windows Credential Manager (W4 step 7), the counterpart of SecretStore (Keychain) on the Mac:
-//! one generic credential per line, `<identifier>/claude_api`, for this user on this computer. The key leaves it only
+//! one generic credential per line, `<credentialTarget>/claude_api` (win/lines), for this user on this computer. The key leaves it only
 //! into the environment of the tips engine (CLAUDE_API); it is never written to a file, a log or the page.
 
 #[cfg(windows)]

@@ -42,11 +42,17 @@ export function shellValues({ line, variant }) {
     console: variant.urls?.console ?? "",
     updates: line.updates,
     support: variant.support ?? "",
+    // W4 step 8: the updater's public key (win/lines/<id>.json "updaterPubkey"); empty: this build does not update itself
+    updaterPubkey: line.updaterPubkey ?? "",
   };
 }
 
 export function tauriOverlay({ line }) {
+  const updater = line.updaterPubkey
+    ? { plugins: { updater: { pubkey: line.updaterPubkey, endpoints: [line.updates], windows: { installMode: "passive" } } } }
+    : {};
   return {
+    ...updater,
     identifier: line.identifier,
     productName: line.productName,
     app: {
@@ -57,6 +63,8 @@ export function tauriOverlay({ line }) {
       windows: { nsis: { installMode: "currentUser" } },
       // W4 step 2b: the core staged by scripts/stage-core.mjs (Python packages are installed on first start)
       resources: ["core/"],
+      // W4 step 8: the signed update artifacts (<installer>.exe.sig) only for a line with an updater key
+      createUpdaterArtifacts: !!line.updaterPubkey,
     },
   };
 }

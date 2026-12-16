@@ -35,6 +35,11 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `node win/app/scripts/lock-core.mjs` (`python <version> <tag>` for Python), never by hand.
     `win/audiocap/` is the Windows `audiocap.exe` (Rust, WASAPI; `cargo test` there, `-- --ignored` for the real
     devices); `stage-core.mjs` builds it into the installer, the shell copies it to `<data>\bin` with the recorder.
+    In `win/app/src-tauri/src`: `call.rs` starts and stops the recorder (`control/start.json`), `tips.rs` runs the
+    tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
+    and the notes, `secret.rs` keeps the Claude key in Credential Manager. `npm run build:<line>` signs updates only
+    for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
+    User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.
   - `skill/`: the Cowork skill `live-tips`. `tools/`: build, appcast, screenshot and test tools.

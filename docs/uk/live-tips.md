@@ -216,7 +216,8 @@ Runtime-папки (не в git): `.venv/`, `bin/audiocap`, `logs/`, `state/`, `
 
 ## 3. Вимоги
 
-- Мак на Apple Silicon (M1 і новіші), macOS 14.2 або новіша.
+- Мак на Apple Silicon (M1 і новіші), macOS 14.2 або новіша. Windows 10 або 11: попередня версія клієнта, див.
+  [windows.md](windows.md).
 - Xcode Command Line Tools (`xcode-select --install`; якщо їх немає, `install.sh` сам
   запропонує).
 - Python 3.10+ (`brew install python@3.12`).

@@ -31,6 +31,8 @@ export function App() {
   const [now, setNow] = useState(Date.now());
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [keyDraft, setKeyDraft] = useState("");
+  const [upd, setUpd] = useState<{ enabled: boolean; current: string; available: string | null } | null>(null);
+  const [updBusy, setUpdBusy] = useState(false);
 
   const refresh = () =>
     invoke<Choice>("pn_speech_model").then(setChoice, (e) => setErr(String(e)));
@@ -152,6 +154,20 @@ export function App() {
 
   const clearKey = () => invoke("pn_key_clear").then(() => setHasKey(false), (e) => setErr(String(e)));
 
+  const checkUpdate = () => {
+    setErr(null);
+    setUpdBusy(true);
+    invoke<{ enabled: boolean; current: string; available: string | null }>("pn_update_check").then(
+      (u) => { setUpd(u); setUpdBusy(false); },
+      (e) => { setErr(String(e)); setUpdBusy(false); },
+    );
+  };
+
+  const installUpdate = () => {
+    setUpdBusy(true);
+    invoke("pn_update_install").catch((e) => { setErr(String(e)); setUpdBusy(false); });
+  };
+
   const canStart = !!ov?.core && !needsSetup && !installing && !busy && !inCall && title.trim().length > 0;
 
   return (
@@ -231,6 +247,18 @@ export function App() {
         {lines.length > 0 && (
           <pre style={{ whiteSpace: "pre-wrap", background: "#F6F7F9", padding: 8, borderRadius: 6 }}>{lines.join("\n")}</pre>
         )}
+      </section>
+      <section style={box}>
+        <h2 style={{ fontSize: 15, margin: "0 0 8px" }}>Updates</h2>
+        {upd && !upd.enabled && <p>This build does not update itself (version {upd.current}).</p>}
+        {upd?.enabled && !upd.available && <p>Version {upd.current} is the latest.</p>}
+        {upd?.available && (
+          <p>
+            Version {upd.available} is ready.{" "}
+            <button disabled={updBusy || inCall} onClick={installUpdate}>{updBusy ? "Installing..." : "Install and restart"}</button>
+          </p>
+        )}
+        {!upd?.available && <button disabled={updBusy} onClick={checkUpdate}>{updBusy ? "Checking..." : "Check for updates"}</button>}
       </section>
       {err && <p style={{ color: "#B42318" }}>{err}</p>}
     </main>

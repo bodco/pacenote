@@ -14,8 +14,8 @@
     "line:prod": "node scripts/line-config.mjs prod",
     "line:dev": "node scripts/line-config.mjs dev",
     "app:dev": "node scripts/line-config.mjs dev && tauri dev --config src-tauri/line.gen.conf.json",
-    "build:prod": "node scripts/line-config.mjs prod && tauri build --config src-tauri/line.gen.conf.json",
-    "build:dev": "node scripts/line-config.mjs dev && tauri build --config src-tauri/line.gen.conf.json"
+    "build:prod": "node scripts/build-line.mjs prod",
+    "build:dev": "node scripts/build-line.mjs dev"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

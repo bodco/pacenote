@@ -218,7 +218,8 @@ written in the last minutes waits for the next launch; a clashing file stays whe
 
 ## 3. Requirements
 
-- An Apple Silicon Mac (M1 or newer), macOS 14.2 or newer.
+- An Apple Silicon Mac (M1 or newer), macOS 14.2 or newer. Windows 10 or 11: the preview client, see
+  [windows.md](windows.md).
 - Xcode Command Line Tools (`xcode-select --install`; `install.sh` offers it if missing).
 - Python 3.10+ (`brew install python@3.12`).
 - ~2.5 GB free disk (model + venv). Optional: ~30 MB for speaker identification, ~1.2 GB

@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Pacenote for Windows (preview, not released yet).** A Windows client over the same core: it installs per user without administrator rights, installs and updates its speech engine (Python and packages checked against pinned SHA-256), picks the speech model by a speed test, records the microphone and the call's sound without a virtual driver (`audiocap.exe`, WASAPI), shows the Mac's tips window on top and hidden from screen sharing, runs the tips engine and the notes after the call with the Claude key kept in Windows Credential Manager, and updates itself from a signed feed per line once the line has an update key. Prod and Dev install side by side. See docs/en/windows.md; what is not on Windows yet is in docs/parity.md (W4).
+
 ## 0.33.0 (2026-12-16)
 
 - **The Dev build is now a separate app from Prod.** Dev gets its own bundle id, folders (`LiveTips-dev` in Application Support and, with a work folder, `<work folder>/Tools/LiveTips-dev`), Keychain items and update feed, and a small "Dev" label next to the mark on Home (Prod is unchanged, no label); on its first launch Dev copies, never moves, the settings of an old Volya install of the same Mac and says so once, and asks for one new sign-in (PB-278).

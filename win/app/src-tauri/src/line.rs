@@ -17,6 +17,9 @@ pub struct Line {
     pub console: String,
     pub updates: String,
     pub support: String,
+    /// W4 step 8: the updater's public key; empty when this build does not update itself.
+    #[serde(default)]
+    pub updater_pubkey: String,
 }
 
 const BAKED: &str = include_str!("../line.gen.json");
@@ -54,6 +57,7 @@ mod tests {
             console: String::new(),
             updates: String::new(),
             support: String::new(),
+            updater_pubkey: String::new(),
         }
     }
 
