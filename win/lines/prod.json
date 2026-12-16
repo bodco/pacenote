@@ -1,0 +1,11 @@
+{
+  "_doc": "W4: the Prod line on Windows (colleagues, pacenote-api). Only the Windows fields live here; name and server URLs come from app/variants/<variant>.json, so one value has one home. win/app/scripts/line-config.mjs turns this into the Tauri config and the shell's build values.",
+  "id": "prod",
+  "variant": "pacenote",
+  "identifier": "io.github.example.livetips",
+  "productName": "Pacenote",
+  "dataFolder": "LiveTips",
+  "credentialTarget": "Pacenote",
+  "updates": "https://pacenote.bodco.pm/win/latest.json",
+  "signingKeyVar": "TAURI_SIGNING_PRIVATE_KEY_PROD"
+}

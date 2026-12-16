@@ -300,7 +300,7 @@ def test_the_cache_is_written_atomically_without_leftovers(repo, dmap, fake):
 
 def test_an_unwritable_support_dir_does_not_break_the_ranking(repo, dmap, fake, tmp_path):
     blocker = tmp_path / "file"
-    blocker.write_text("x")
+    blocker.write_text("x", encoding="utf-8")
     sem = docs_semantic.Semantic(dmap, blocker / "sub", port=fake.port)           # a file where a folder must be
     assert sem.prepare("transcript lag") is True and sem.rank()
 

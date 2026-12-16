@@ -141,7 +141,7 @@ def _live_engine(tmp_path, monkeypatch, md, on=True):
     from livetips_m0.providers import FakeProvider
     from test_engine import CFG
     md.parent.mkdir(parents=True, exist_ok=True)
-    md.write_text((FIX / "demo-call.md").read_text())
+    md.write_text((FIX / "demo-call.md").read_text(encoding="utf-8"), encoding="utf-8")
     got = {}
     real = LV.build_engine
 
@@ -213,7 +213,7 @@ def test_project_items_merge_by_id_and_a_close_in_any_copy_wins(tmp_path):
     live = _register(tmp_path)
     folder = live / "2026-11-20-weekly-sync"
     folder.mkdir()
-    (folder / "commitments.jsonl").write_text((live / "commitments.jsonl").read_text())
+    (folder / "commitments.jsonl").write_text((live / "commitments.jsonl").read_text(encoding="utf-8"), encoding="utf-8")
     docs = next(i for i in R.load(live) if i["text"] == "send the API docs by Friday")
     R.mark(folder, docs["id"], "done")
     items = A.project_items(live)
@@ -221,7 +221,7 @@ def test_project_items_merge_by_id_and_a_close_in_any_copy_wins(tmp_path):
     assert A.Index(items).check(SAID) is None
     assert len(A.project_items(folder)) == 3                     # the same from inside a call folder
     (live / "sources").mkdir()                                   # not a call folder, never read
-    (live / "sources" / "commitments.jsonl").write_text('{"op":"add","id":"x","text":"send the API docs by Friday"}\n')
+    (live / "sources" / "commitments.jsonl").write_text('{"op":"add","id":"x","text":"send the API docs by Friday"}\n', encoding="utf-8")
     assert len(A.project_items(live)) == 3
 
 
@@ -484,7 +484,7 @@ def test_a_continued_call_does_not_repeat_part_1s_card(tmp_path):
     eng, clock = _engine(tmp_path, live)
     item = next(i for i in R.load(live) if i["text"] == "send the API docs by Friday")
     part1 = tmp_path / "part1_tips.jsonl"
-    part1.write_text(json.dumps({"kind": "agreement_mismatch", "commitment": item["id"], "topic": item["text"]}) + "\n")
+    part1.write_text(json.dumps({"kind": "agreement_mismatch", "commitment": item["id"], "topic": item["text"]}) + "\n", encoding="utf-8")
     eng.seed_from_tips(part1)
     _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
     assert _cards(tmp_path)[0] == []
@@ -543,7 +543,7 @@ def test_skill_section_matches_the_rules():
     import subprocess
     import sys
     r = subprocess.run([sys.executable, "tools/gen_skill_section.py", "--compare", "skill/SKILL.md"], cwd=ROOT,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
 
 
@@ -597,7 +597,7 @@ def test_shown_event_and_window_kinds(tmp_path, monkeypatch):
     live = _register(tmp_path)
     eng, clock = _engine(tmp_path, live)
     _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
-    lines = [json.loads(x) for f in (tmp_path / "usage").glob("*.jsonl") for x in f.read_text().splitlines()]
+    lines = [json.loads(x) for f in (tmp_path / "usage").glob("*.jsonl") for x in f.read_text(encoding="utf-8").splitlines()]
     assert {"e": "tip_shown", "p": {"kind": "agreement_mismatch"}}.items() <= {k: v for k, v in lines[-1].items()}.items()
     an = yaml.safe_load((ROOT / "rules/analytics.yaml").read_text(encoding="utf-8"))["values"]
     for k in ("tip_shown.kind", "tip_action.kind", "tip_rated.kind"):     # shown, Said it, rated used
@@ -646,7 +646,7 @@ def test_a_real_brief_rule_cuts_the_reply(tmp_path):
     eng, _ = build_engine(cfg, md, tmp_path / "o", lambda: clock["t"], FakeProvider(_quiet, 0.0, 0.0))
     assert eng.brief_guard() is not None and eng.brief_guard().active
     _feed(eng, clock, "[10:00:05] Other (en): We agreed the Keyhaven discount offer comes by Friday.", 1, 36005.0)
-    tips = [json.loads(x) for x in (tmp_path / "o" / "2026-03-12-1500-demo.app.tips.jsonl").read_text().splitlines()]
+    tips = [json.loads(x) for x in (tmp_path / "o" / "2026-03-12-1500-demo.app.tips.jsonl").read_text(encoding="utf-8").splitlines()]
     cards = [t for t in tips if t.get("kind") == "agreement_mismatch"]
     assert len(cards) == 1 and "phrase" not in cards[0]
     assert cards[0]["items"][0] == "Agreed 20.11: send the Keyhaven discount offer by Friday"

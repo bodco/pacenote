@@ -118,7 +118,7 @@ def test_measure_log_and_usage_event_hold_no_fixture_name_or_path(g0):
     assert _hits(text, needles) == []
     # the one word the vocabulary exclusion takes out is the product's own name in the schema, nothing else
     assert _hits(text, _needles(g0, raw=True)) == ["pacenote"]
-    events = [json.loads(x) for f in (g0["tmp"] / "usage").glob("*.jsonl") for x in f.read_text().splitlines()]
+    events = [json.loads(x) for f in (g0["tmp"] / "usage").glob("*.jsonl") for x in f.read_text(encoding="utf-8").splitlines()]
     ev = [e for e in events if e["e"] == "evidence_prep"]
     assert len(ev) == len(g0["builds"]) and sum(e["p"]["linked"] + e["p"]["passages"] + e["p"]["topics"] for e in ev) > 0
     assert _hits("\n".join(json.dumps(e) for e in ev), needles) == []
@@ -188,16 +188,16 @@ def test_cited_items_and_taken_but_not_packed_are_counted(g0):
 def test_flag_off_build_writes_no_measure_line_and_no_event(g0):
     """Flag off: no file change. A-prep through the same bench build adds no line to the log and no usage event."""
     before = g0["log"].read_bytes()
-    n_usage = sum(len(f.read_text().splitlines()) for f in (g0["tmp"] / "usage").glob("*.jsonl"))
+    n_usage = sum(len(f.read_text(encoding="utf-8").splitlines()) for f in (g0["tmp"] / "usage").glob("*.jsonl"))
     t = g0["gp"]["targets"][0]
     off = g0["bench"].prep_build(g0["bench"].prep_request(t, g0["ctx"]["root"], g0["gold"]), "codex")
     assert off["sheet"] and off["ev"] is None
     assert g0["log"].read_bytes() == before
-    assert sum(len(f.read_text().splitlines()) for f in (g0["tmp"] / "usage").glob("*.jsonl")) == n_usage
+    assert sum(len(f.read_text(encoding="utf-8").splitlines()) for f in (g0["tmp"] / "usage").glob("*.jsonl")) == n_usage
 
 
 def test_usage_event_is_declared_in_the_rules_and_the_engine():
-    events = yaml.safe_load((ROOT / "rules/usage.yaml").read_text())["events"]
+    events = yaml.safe_load((ROOT / "rules/usage.yaml").read_text(encoding="utf-8"))["events"]
     assert events["evidence_prep"] == usage.EVENTS["evidence_prep"]
     assert usage.line("evidence_prep", {"readiness": "ready", "linked": 3, "passages": 2, "topics": 0, "chars": 900,
                                         "ms": 41, "vectors": False}) is not None
@@ -234,7 +234,7 @@ def test_review_writes_only_its_log_line_and_makes_no_request(g0, monkeypatch, c
     review line; no other file under the run's folder (project folder, store, snapshots, ledger, usage) changes."""
     stem, doc = _reviewed(g0)
     before = _tree(g0["tmp"], g0["log"])
-    n0 = len(g0["log"].read_text().splitlines())
+    n0 = len(g0["log"].read_text(encoding="utf-8").splitlines())
     _block_network(monkeypatch)
     kinds = [it["kind"] for it in doc["items"]]
     answers = (["u", "n", "c", "f", "o", "s"] * 10)[:len(kinds)]
@@ -244,7 +244,7 @@ def test_review_writes_only_its_log_line_and_makes_no_request(g0, monkeypatch, c
     assert out["ok"] and out["items"] == len(kinds)
     assert doc["items"][0]["reason"] in cap.err                    # the block is printed for the owner, not logged
     assert _tree(g0["tmp"], g0["log"]) == before
-    lines = g0["log"].read_text().splitlines()
+    lines = g0["log"].read_text(encoding="utf-8").splitlines()
     assert len(lines) == n0 + 1
     rv = json.loads(lines[-1])
     assert rv["kind"] == "review" and rv["items_reviewed"] == len(kinds)
@@ -257,7 +257,8 @@ def test_review_writes_only_its_log_line_and_makes_no_request(g0, monkeypatch, c
         want[k][M.ANSWERS[a]] += 1
     assert rv["counts"] == want
     assert _hits(lines[-1], _needles(g0)) == []
-    assert stat_mode(g0["log"]) == 0o600 and stat_mode(g0["log"].parent) == 0o700
+    if os.name != "nt":                # POSIX file modes; Windows keeps the folder private by its ACL
+        assert stat_mode(g0["log"]) == 0o600 and stat_mode(g0["log"].parent) == 0o700
     rep = M.report(M.read_log(g0["log"]))
     assert rep["calls_reviewed"] >= 1 and rep["answers"]["useful"] == answers.count("u")
 
@@ -277,10 +278,10 @@ def test_review_asks_again_on_a_bad_answer_and_skips_the_rest_at_the_end_of_inpu
 
 
 def test_review_without_a_snapshot_writes_nothing(g0, monkeypatch, capsys):
-    n0 = len(g0["log"].read_text().splitlines())
+    n0 = len(g0["log"].read_text(encoding="utf-8").splitlines())
     assert CLI.main(["related", "--review", "2026-01-01-no-such-call", "--store", g0["store"], "--answers", "u"]) == 1
     assert json.loads(capsys.readouterr().out)["error"] == "no snapshot"
-    assert len(g0["log"].read_text().splitlines()) == n0
+    assert len(g0["log"].read_text(encoding="utf-8").splitlines()) == n0
 
 
 # ---------------------------------------------------------------- acceptance 3: --report on a hand-made log

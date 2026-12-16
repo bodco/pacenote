@@ -2,12 +2,15 @@
 import os
 import stat
 
+from fake_cli import python_cli
 from livetips_m0.sheet import build as B
 
 
 def _fake(tmp_path, out):
     p = tmp_path / ("claude-%d" % abs(hash(out)))
-    p.write_text("#!/bin/sh\necho '%s'\n" % out)
+    if os.name == "nt":                           # Windows: a .cmd shim over Python (no /bin/sh)
+        return python_cli(p, "print(%r)\n" % out)
+    p.write_text("#!/bin/sh\necho '%s'\n" % out, encoding="utf-8")
     p.chmod(p.stat().st_mode | stat.S_IEXEC)
     return str(p)
 

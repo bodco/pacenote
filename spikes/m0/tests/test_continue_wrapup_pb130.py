@@ -149,7 +149,7 @@ def fake(call, monkeypatch):
     f = FakeNotion()
     monkeypatch.setattr(W, "notion", f)
     clean = call.tmp / "clean.md"
-    clean.write_text(PART1)
+    clean.write_text(PART1, encoding="utf-8")
     return f
 
 
@@ -159,8 +159,8 @@ def _meeting_pages(f):
 
 def _resume(call):
     """Part 2 ended: the transcript and its clean copy hold both parts."""
-    (call.tmp / "clean.md").write_text(PART1 + PART2)
-    call.md.write_text(call.md.read_text() + PART2)
+    (call.tmp / "clean.md").write_text(PART1 + PART2, encoding="utf-8")
+    call.md.write_text(call.md.read_text(encoding="utf-8") + PART2, encoding="utf-8")
 
 
 def _record(call) -> dict:
@@ -269,14 +269,14 @@ def test_set_owned_keeps_keys_it_does_not_own(call, fake):
     """T14b: same page keeps transcript_pages and footer, drops legacy when not passed; another page or a broken
     record carries nothing over."""
     p = W._owned_path(call.md)
-    p.write_text(json.dumps({"page_id": "A", "ids": ["x"], "legacy": ["l"], "transcript_pages": ["t"], "footer": ["d", "f"]}))
+    p.write_text(json.dumps({"page_id": "A", "ids": ["x"], "legacy": ["l"], "transcript_pages": ["t"], "footer": ["d", "f"]}), encoding="utf-8")
     W.set_owned(call.md, "A", ["y"])
-    assert json.loads(p.read_text()) == {"page_id": "A", "ids": ["y"], "transcript_pages": ["t"], "footer": ["d", "f"]}
+    assert json.loads(p.read_text(encoding="utf-8")) == {"page_id": "A", "ids": ["y"], "transcript_pages": ["t"], "footer": ["d", "f"]}
     W.set_owned(call.md, "B", ["z"])
-    assert json.loads(p.read_text()) == {"page_id": "B", "ids": ["z"]}
-    p.write_text("{broken")
+    assert json.loads(p.read_text(encoding="utf-8")) == {"page_id": "B", "ids": ["z"]}
+    p.write_text("{broken", encoding="utf-8")
     W.set_owned(call.md, "B", ["z"])
-    assert json.loads(p.read_text()) == {"page_id": "B", "ids": ["z"]}
+    assert json.loads(p.read_text(encoding="utf-8")) == {"page_id": "B", "ids": ["z"]}
 
 
 def test_resumed_run_finds_the_subpage_of_an_older_version(call, fake, capsys):
@@ -286,7 +286,7 @@ def test_resumed_run_finds_the_subpage_of_an_older_version(call, fake, capsys):
     rec = _record(call)
     rec.pop("transcript_pages")
     rec.pop("footer")
-    W._owned_path(call.md).write_text(json.dumps(rec))
+    W._owned_path(call.md).write_text(json.dumps(rec), encoding="utf-8")
     _resume(call)
     assert W.main(call.base + ["--page", url, "--fill", "--resumed"]) == 0
     subs = fake.sub_pages(pid)
@@ -301,7 +301,7 @@ def test_older_version_sub_page_after_another_calls_section_is_not_taken(call, f
     mine = fake.sub_pages(pid)[0]["id"]
     rec = _record(call)
     rec.pop("transcript_pages")
-    W._owned_path(call.md).write_text(json.dumps(rec))
+    W._owned_path(call.md).write_text(json.dumps(rec), encoding="utf-8")
     fake.kids(pid)[:] = [b for b in fake.kids(pid) if b["id"] != mine]
     fake.kids(pid).append(fake.block(W.h(2, "Pacenote: summary (11:00)")))
     fake("POST", "/pages", {"parent": {"type": "page_id", "page_id": pid},

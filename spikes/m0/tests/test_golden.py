@@ -28,4 +28,4 @@ def _r(o):
 def test_engine_behaviour_is_unchanged(name):
     with tempfile.TemporaryDirectory() as d:
         got = g.run_variant(name, Path(d))
-    assert _r(got) == _r(json.loads((g.GOLD / (name + ".json")).read_text()))
+    assert _r(got) == _r(json.loads((g.GOLD / (name + ".json")).read_text(encoding="utf-8")))

@@ -306,7 +306,7 @@ def test_the_cli_command_dry_run_writes_files_and_verifies_responses(env, tmp_pa
     st2 = S.Store.open(path=str(tmp_path / "e.sqlite"))
     srv = FakeServer(local_hashes(st2))
     st2.close()
-    answers = {json.loads(f.read_text())["ingest_id"]: srv("graph/ingest", json.loads(f.read_text())) for f in files}
+    answers = {json.loads(f.read_text(encoding="utf-8"))["ingest_id"]: srv("graph/ingest", json.loads(f.read_text(encoding="utf-8"))) for f in files}
     rp = tmp_path / "answers.json"
     rp.write_text(json.dumps(answers), encoding="utf-8")
     assert CLI.main(base + ["--responses", "@" + str(rp)]) == 0

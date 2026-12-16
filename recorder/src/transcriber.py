@@ -55,7 +55,7 @@ except Exception as _e:  # noqa: BLE001
     SEM_ERR = f"src/semantic.py not loaded ({_e!r})"
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / "bin" / "audiocap"
+BIN = ROOT / "bin" / ("audiocap.exe" if sys.platform == "win32" else "audiocap")   # W4: the shell's Rust capture
 CONTROL = ROOT / "control"
 STATE = ROOT / "state"
 LOGS = ROOT / "logs"
@@ -657,6 +657,41 @@ def norm(text: str) -> str:
     return re.sub(r"[^\w\s]", "", text.lower()).strip()
 
 
+# W4 step 3: the IANA zone of a Windows clock (registry TimeZoneKeyName -> CLDR windowsZones, territory 001), for the
+# zones of the people Pacenote is used with; any other zone is None (the skill then asks, as for an older recorder).
+WIN_ZONES = {
+    "FLE Standard Time": "Europe/Kyiv", "GTB Standard Time": "Europe/Bucharest", "E. Europe Standard Time": "Europe/Chisinau",
+    "W. Europe Standard Time": "Europe/Berlin", "Central Europe Standard Time": "Europe/Budapest",
+    "Central European Standard Time": "Europe/Warsaw", "Romance Standard Time": "Europe/Paris",
+    "GMT Standard Time": "Europe/London", "Greenwich Standard Time": "Atlantic/Reykjavik", "UTC": "Etc/UTC",
+    "Turkey Standard Time": "Europe/Istanbul", "Israel Standard Time": "Asia/Jerusalem", "Russian Standard Time": "Europe/Moscow",
+    "Arabian Standard Time": "Asia/Dubai", "India Standard Time": "Asia/Kolkata", "China Standard Time": "Asia/Shanghai",
+    "Tokyo Standard Time": "Asia/Tokyo", "Singapore Standard Time": "Asia/Singapore", "AUS Eastern Standard Time": "Australia/Sydney",
+    "Eastern Standard Time": "America/New_York", "Central Standard Time": "America/Chicago",
+    "Mountain Standard Time": "America/Denver", "US Mountain Standard Time": "America/Phoenix",
+    "Pacific Standard Time": "America/Los_Angeles", "Alaskan Standard Time": "America/Anchorage",
+    "Hawaiian Standard Time": "Pacific/Honolulu", "Atlantic Standard Time": "America/Halifax",
+    "E. South America Standard Time": "America/Sao_Paulo", "SA Pacific Standard Time": "America/Bogota",
+}
+
+
+def windows_timezone(key_name: str | None = None) -> str | None:
+    """IANA zone of a Windows clock, None when unknown (WIN_ZONES)."""
+    if key_name is None:
+        try:
+            import winreg  # type: ignore
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation") as k:
+                key_name = winreg.QueryValueEx(k, "TimeZoneKeyName")[0]
+        except (ImportError, OSError):
+            return None
+    return WIN_ZONES.get(str(key_name).strip())
+
+
+def local_timezone() -> str | None:
+    """status.json timezone: the IANA zone of this computer's clock (macOS /etc/localtime, Windows the registry)."""
+    return windows_timezone() if sys.platform == "win32" else mac_timezone()
+
+
 def mac_timezone() -> str | None:
     """IANA zone of the Mac clock, e.g. Europe/Kyiv (from the /etc/localtime symlink)."""
     try:
@@ -708,13 +743,16 @@ def exit_process(rc, _exit=os._exit, join_s: float = 5.0) -> None:
 
 def launch_prompter(title: str, tips: Path, inbox: Path) -> None:
     """Open the tips window. Closes a window left from a previous call first. Never fatal."""
+    if sys.platform == "win32":
+        log("prompter: the Windows shell shows the tips (it reads state/status.json and the tips file)")
+        return
     exe = ROOT / "bin" / "prompter"
     if not exe.exists():
         log("prompter: bin/prompter not built (re-run install.sh), tips stay in the chat")
         return
     pid_file = STATE / "prompter.pid"
     try:
-        os.kill(int(pid_file.read_text().strip()), signal.SIGTERM)
+        os.kill(int(pid_file.read_text(encoding="utf-8").strip()), signal.SIGTERM)
     except (OSError, ValueError):
         pass
     try:
@@ -727,7 +765,7 @@ def launch_prompter(title: str, tips: Path, inbox: Path) -> None:
              "--status", str(STATE / "status.json"), "--html", str(ROOT / "src" / "prompter.html"),
              "--title", f"Суфлер · {title}"],
             stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-        pid_file.write_text(str(proc.pid))
+        pid_file.write_text(str(proc.pid), encoding="utf-8")
         log(f"prompter: window opened (pid {proc.pid})")
     except Exception as e:  # noqa: BLE001
         log(f"prompter: could not start ({e!r}), tips stay in the chat")
@@ -1497,6 +1535,16 @@ def merge_waiting(seg: "Segment", q, max_s: float, gap_s: float, heard=(), cut_a
     return merged, len(parts) - 1
 
 
+def queue_audio_s(q) -> float:
+    """W4 (decision 05.12): seconds of speech waiting to be transcribed, for the panel's "the transcript is N s behind".
+    Reads the queue under its own lock and never takes from it; 0.0 for anything that is not a queue of segments."""
+    try:
+        with q.mutex:
+            return round(sum(float(getattr(x, "duration", 0.0)) for x in q.queue), 1)
+    except (AttributeError, TypeError):
+        return 0.0
+
+
 def next_segment(seg: "Segment", q, backlog: "ASR.Backlog | None") -> "tuple[Segment, int]":
     """PB-263: what the worker decodes next: `seg` itself, or with longer chunks on, the merged waiting run. The
     switch follows the queue here (rules/asr.yaml > backlog), never the model (owner rule W3)."""
@@ -1685,7 +1733,7 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
             if holder["w"] is None:
                 wait_asr_free(state_dir, me)
                 try:
-                    holder["w"] = (whisper_factory or (lambda c: Whisper(c)))(cfg)
+                    holder["w"] = (whisper_factory or new_whisper)(cfg)
                 except Exception as e:  # noqa: BLE001
                     raise TailModelError(repr(e)) from e
             return holder["w"]
@@ -1733,11 +1781,11 @@ def run_finish_tails(fake: bool = False) -> int:
         return 0
     pid_file = root / "finisher.pid"
     try:
-        if _pid_alive(int(pid_file.read_text().strip())):
+        if _pid_alive(int(pid_file.read_text(encoding="utf-8").strip())):
             return 0
     except (OSError, ValueError):
         pass
-    pid_file.write_text(str(os.getpid()))
+    pid_file.write_text(str(os.getpid()), encoding="utf-8")
     abort = threading.Event()
     for name in ("SIGTERM", "SIGINT"):
         if hasattr(signal, name):
@@ -1753,8 +1801,53 @@ def run_finish_tails(fake: bool = False) -> int:
     return 0
 
 
+class FWWhisper(Whisper):
+    """W4 step 3: the same Whisper on faster-whisper (Windows, rules/asr.yaml > windows). Only the model setup and the
+    language detector differ; every decode rule is the parent's (whisper_fw.Shim speaks the mlx_whisper call)."""
+
+    def __init__(self, cfg: dict):   # noqa: D401  (replaces the MLX setup only)
+        import whisper_fw as FW
+        r = ASR.rules_for()
+        self.repo = cfg["model"]
+        self.langs = [l for l in cfg["langs"] if l] or ["uk"]
+        self.bias = float(cfg.get("lang_bias") or 1.0)
+        self.foreign_min = float(cfg.get("lang_foreign_min") or 0.5)
+        self.max_no_speech = float(cfg.get("max_no_speech") or 0.85)
+        self.detector = None
+        t0 = time.perf_counter()
+        self.mlx_whisper = FW.Shim(FW.load_model(self.repo, ASR.hub_dir(), r.get("compute", "int8")))
+        FW.warm(self.mlx_whisper, self.langs[0])
+        log(f"faster-whisper {self.repo} ({r.get('compute', 'int8')}) ready in {time.perf_counter() - t0:.1f} s")
+        global _FW_LIVE
+        _FW_LIVE = self
+        self._init_detector()
+
+    def _init_detector(self) -> None:
+        try:
+            self.mlx_whisper.language_probs(np.zeros(SR, dtype=np.float32))
+            self.detector = self.mlx_whisper.language_probs
+            log("language detection: restricted to " + "+".join(self.langs) + " (faster-whisper)")
+        except Exception as e:  # noqa: BLE001
+            self.detector = None
+            log(f"restricted language detection unavailable ({e!r}); using whisper auto + check")
+
+
+_FW_LIVE: "FWWhisper | None" = None   # the loaded faster-whisper model, so release_whisper can free it
+
+
+def new_whisper(cfg: dict) -> Whisper:
+    """The speech backend of this platform (asr_choice.rules_for): MLX on the Mac, faster-whisper on Windows."""
+    if ASR.rules_for().get("backend") == "faster-whisper":
+        return FWWhisper(cfg)
+    return Whisper(cfg)
+
+
 def release_whisper() -> None:
     """Free the speech model's memory (mlx_whisper keeps it in ModelHolder); the next decode loads it again."""
+    global _FW_LIVE
+    if _FW_LIVE is not None:                 # W4: faster-whisper keeps it in the shim's model
+        _FW_LIVE.mlx_whisper.model = None
+        _FW_LIVE = None
     try:
         from mlx_whisper.transcribe import ModelHolder  # type: ignore
         ModelHolder.model = None
@@ -4661,7 +4754,7 @@ def call_audio_state(*, now_t: float, zero_since: float, output_playing, zero_s:
 def output_playing(timeout: float = 3.0) -> bool:
     """The default output device is running (audiocap --output-running prints 1 or 0). False when unknown."""
     try:
-        r = subprocess.run([str(BIN), "--output-running"], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run([str(BIN), "--output-running"], capture_output=True, text=True, timeout=timeout, encoding="utf-8")
         return r.stdout.strip() == "1"
     except (OSError, subprocess.SubprocessError):
         return False
@@ -6349,7 +6442,7 @@ def mic_inputs_poller(stop: threading.Event) -> None:
     window keeps its two fixed choices."""
     while not stop.is_set():
         try:
-            r = subprocess.run([str(BIN), "--list-inputs"], capture_output=True, text=True, timeout=6)
+            r = subprocess.run([str(BIN), "--list-inputs"], capture_output=True, text=True, timeout=6, encoding="utf-8")
             if r.returncode == 0:
                 data = json.loads(r.stdout.strip() or "[]")
                 if isinstance(data, list):
@@ -6434,7 +6527,7 @@ class Capture(threading.Thread):
     def run(self) -> None:
         LOGS.mkdir(parents=True, exist_ok=True)
         while not self.stop_ev.is_set():
-            errlog = open(LOGS / f"audiocap-{self.source}.log", "a")
+            errlog = open(LOGS / f"audiocap-{self.source}.log", "a", encoding="utf-8")
             try:
                 cmd = [str(BIN), "--source", self.source]
                 if self.source == "mic" and (self.device == "builtin" or self.device.startswith("uid:")):
@@ -6524,7 +6617,8 @@ def record_call_speed(cfg: dict, meter: dict, root: Path | None = None) -> float
     speed = audio / dec
     try:
         p = (root or ROOT) / ASR.STATE_NAME
-        ASR.save_state(p, ASR.record_measure(ASR.load_state(p), cfg["model"], speed, bool(cfg.get("on_battery")), "call"))
+        ASR.save_state(p, ASR.record_measure(ASR.load_state(p), cfg["model"], speed, bool(cfg.get("on_battery")), "call",
+                                             ASR.rules_for()))
         log(f"speech model speed this call: {speed:.1f}x real time over {audio:.0f} s of speech")
     except Exception as e:  # noqa: BLE001
         log(f"speech model speed not saved ({e!r})")
@@ -6537,15 +6631,16 @@ def resolve_model(cfg: dict, requested: str | None = None, live: bool = True) ->
     Settings > Components, else the measured pick for this power state, among the models on this Mac only (a call never
     downloads one). live=False (a file, fix round 2): never the measured pick, there is no real time to keep up with.
     Sets cfg model, asr_model_source, asr_model_wanted and on_battery."""
-    pinned = requested or (cfg.get("model") if cfg.get("model") != ASR.default_repo() else None)
+    rules = ASR.rules_for()                               # W4: the model list of this platform
+    pinned = requested or (cfg.get("model") if cfg.get("model") not in (ASR.default_repo(), ASR.default_repo(rules)) else None)
     batt = ASR.on_battery() if live else False
     try:
         state = ASR.load_state(ROOT / ASR.STATE_NAME)
-        r = (ASR.resolve(pinned, state, batt, ASR.installed) if live
-             else ASR.resolve_file(pinned, state, ASR.installed))
+        r = (ASR.resolve(pinned, state, batt, ASR.installed, rules) if live
+             else ASR.resolve_file(pinned, state, ASR.installed, rules))
     except Exception as e:  # noqa: BLE001
         log(f"speech model choice failed ({e!r}): the default")
-        r = {"model": pinned or ASR.default_repo(), "source": "pinned" if pinned else "default", "wanted": None}
+        r = {"model": pinned or ASR.default_repo(rules), "source": "pinned" if pinned else "default", "wanted": None}
     cfg.update(model=r["model"], asr_model_source=r["source"], asr_model_wanted=r["wanted"], on_battery=batt)
     return r
 
@@ -6967,7 +7062,7 @@ def main() -> int:
     tips_file = call_layout.sidecar_of(out, ".tips.jsonl")
     inbox_file = call_layout.sidecar_of(out, ".inbox.jsonl")
     STATE.mkdir(parents=True, exist_ok=True)
-    (STATE / "pid").write_text(str(os.getpid()))
+    (STATE / "pid").write_text(str(os.getpid()), encoding="utf-8")
     try:
         (STATE / "listener").unlink()   # a poll from a previous call must not count
     except OSError:
@@ -6990,10 +7085,11 @@ def main() -> int:
 
     status = {"state": "loading_model", "standby": standby["on"], "pid": os.getpid(), "file": str(out), "title": title,
               "slug": cfg.get("slug"), "started_at": dt.datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds"),
-              "timezone": mac_timezone(),
+              "timezone": local_timezone(),
               "langs": cfg["langs"], "me_lang": cfg["me_lang"], "me_langs": cfg["me_langs"],
               "mic_device": cfg["mic_device"],
-              "tips_file": str(tips_file), "inbox_file": str(inbox_file), "lines": 0, "queue": 0,
+              "tips_file": str(tips_file), "inbox_file": str(inbox_file), "lines": 0, "queue": 0, "queue_s": 0.0,
+              "asr_behind": False,
               "system_audio": "starting", "mic": "starting", "errors": [],
               "setup_open": bool(cfg.get("setup")), "call_type": call_type, "audience": audience,
               "proactive": normalize_proactive(cfg.get("proactive")),
@@ -7052,7 +7148,7 @@ def main() -> int:
     # PB-262: an earlier call's tail that still holds its speech model frees it first (it sees this status)
     wait_asr_free(STATE, os.getpid())
     try:
-        whisper = FakeWhisper(cfg) if args.fake_whisper else Whisper(cfg)
+        whisper = FakeWhisper(cfg) if args.fake_whisper else new_whisper(cfg)
     except Exception as e:  # noqa: BLE001
         status.update(state="error", errors=[f"whisper load failed: {e!r}"])
         put_status()
@@ -7887,7 +7983,8 @@ def main() -> int:
                 mute_track["n"] += 1
                 log(f"mic muted for {round(muted_s)} s while the other side talked {round(them_s)} s: warning {mute_track['n']}")
             status.update(mic_muted_s=round(muted_s), muted_them_s=round(them_s), mic_muted_warn=mute_track["n"])
-            status.update(lines=writer.lines, queue=segq.qsize(), errors=errs,
+            status.update(lines=writer.lines, queue=segq.qsize(), queue_s=queue_audio_s(segq),
+                          errors=errs,
                           last_line_at=hhmmss(writer.last_line_at) if writer.last_line_at else None,
                           audio_lost_s={k: round(v.lost) for k, v in segs.items()},
                           mic=("muted" if segs["me"].muted else
@@ -7947,7 +8044,7 @@ def main() -> int:
     def tail_reload() -> None:
         nonlocal whisper
         try:
-            whisper = FakeWhisper(cfg) if args.fake_whisper else Whisper(cfg)
+            whisper = FakeWhisper(cfg) if args.fake_whisper else new_whisper(cfg)
         except Exception as e:  # noqa: BLE001
             log(f"tail: speech model reload failed ({e!r}), the rest waits for the next launch")
             tail_abort.set()

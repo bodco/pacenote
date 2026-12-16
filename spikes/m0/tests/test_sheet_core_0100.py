@@ -347,14 +347,14 @@ def test_cli(capsys, tmp_path, rules):
     req = tmp_path / "new.json"
     req.write_text(json.dumps({"preset": "client_sync", "meeting": {"start": "2026-11-14T15:00:00+02:00", "title": "Orbit weekly"},
                                "participants": {"ours": [{"name": "Sarah M."}], "theirs": [{"name": "Mike Carter", "domain": "orbit.example"}]},
-                               "out": str(tmp_path / "live/prep-2026-11-14-1500-orbit.sheet.json"), "today": TODAY}))
+                               "out": str(tmp_path / "live/prep-2026-11-14-1500-orbit.sheet.json"), "today": TODAY}), encoding="utf-8")
     code, o = run_cli(capsys, "new", "--request", str(req))
     assert code == 0 and o["mode"] == "quick" and o["readiness"]["state"] == "not_ready"        # empty agenda
     assert S.validate(json.loads(Path(o["sheet"]).read_text(encoding="utf-8"))) == []
 
     preq = tmp_path / "p.json"
     preq.write_text(json.dumps({"action": "save", "app_root": str(tmp_path / "app"), "name": "Quick sync",
-                                "blocks": ["header", "agenda"], "readiness": ["agenda_set"]}))
+                                "blocks": ["header", "agenda"], "readiness": ["agenda_set"]}), encoding="utf-8")
     code, o = run_cli(capsys, "presets", "--request", str(preq))
     assert code == 0 and o["preset"]["id"] == "my_quick_sync"
     code, o = run_cli(capsys, "presets", "--app-root", str(tmp_path / "app"))
@@ -366,12 +366,12 @@ def test_cli(capsys, tmp_path, rules):
     assert code == 2
 
     bad = tmp_path / "bad.json"
-    bad.write_text(json.dumps({"schema": "pacenote.sheet/1"}))
+    bad.write_text(json.dumps({"schema": "pacenote.sheet/1"}), encoding="utf-8")
     code, o = run_cli(capsys, "validate", "--sheet", str(bad))
     assert code == 1 and o["ok"] is False and o["errors"]
 
 
 def test_cli_as_module(tmp_path):
     r = subprocess.run([sys.executable, "-m", "livetips_m0.sheet", "presets"], cwd=Path(__file__).parents[1],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0 and len(json.loads(r.stdout)["presets"]) == 8

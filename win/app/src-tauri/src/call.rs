@@ -1,0 +1,287 @@
+//! One call (W4 step 5), the Windows counterpart of CallEngine.start/stop on the Mac: the shell writes
+//! control/start.json and runs `transcriber.py --from-control` from the line's folder, reads state/status.json for the
+//! window, and ends the call with control/stop (the recorder's protocol). A recorder that does not finish in time is
+//! killed; its Job Object ends every child (audiocap.exe) with it.
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+/// How long the recorder may take after control/stop (it drains the speech queue and writes the transcript's end).
+pub const STOP_GRACE: Duration = Duration::from_secs(180);
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartArgs {
+    pub title: String,
+    /// The language the person speaks ("en", "uk"); the call's languages are this plus `other_langs`.
+    pub me_lang: String,
+    #[serde(default)]
+    pub other_langs: Vec<String>,
+    #[serde(default)]
+    pub mic_device: Option<String>,
+    /// The window language, for the service lines of the transcript.
+    #[serde(default)]
+    pub ui_lang: Option<String>,
+}
+
+fn lang(s: &str) -> Option<String> {
+    let s = s.trim().to_ascii_lowercase();
+    (s.len() >= 2 && s.len() <= 3 && s.chars().all(|c| c.is_ascii_lowercase())).then_some(s)
+}
+
+/// The start request, as the Mac app writes it: the recorder shows no prompter (the shell has its own window) and
+/// names its files <stem>.app.* so the Cowork skill can record the same call.
+pub fn start_request(a: &StartArgs, project_dir: &Path) -> Result<Value, String> {
+    let title = a.title.trim();
+    if title.is_empty() {
+        return Err("Give the call a title".into());
+    }
+    let me = lang(&a.me_lang).ok_or("Choose your language")?;
+    let mut langs = vec![me.clone()];
+    for l in a.other_langs.iter().filter_map(|l| lang(l)) {
+        if !langs.contains(&l) {
+            langs.push(l);
+        }
+    }
+    let mic = match a.mic_device.as_deref() {
+        Some("builtin") => "builtin".to_string(),
+        Some(d) if d.starts_with("uid:") && d.len() > 4 => d.to_string(),
+        _ => "default".to_string(),
+    };
+    let ui = if a.ui_lang.as_deref() == Some("uk") { "uk" } else { "en" };
+    Ok(json!({
+        "project_dir": project_dir.display().to_string(),
+        "title": title.chars().take(200).collect::<String>(),
+        "me_lang": me,
+        "langs": langs,
+        "mic_device": mic,
+        "prompter": false,
+        "stem_suffix": ".app",
+        "ui_lang": ui,
+    }))
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// control/start.json written, the last call's status and a stale stop removed, the project folder made.
+pub fn prepare(data: &Path, req: &Value) -> Result<(), String> {
+    let control = data.join("control");
+    for d in [control.clone(), data.join("logs"), data.join("state")] {
+        fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    if let Some(p) = req["project_dir"].as_str() {
+        fs::create_dir_all(p).map_err(|e| format!("{p}: {e}"))?;
+    }
+    let _ = fs::remove_file(data.join("state").join("status.json"));
+    let _ = fs::remove_file(control.join("stop"));
+    let body = serde_json::to_vec_pretty(req).map_err(|e| e.to_string())?;
+    write_atomic(&control.join("start.json"), &body)
+}
+
+/// `python <data>/src/transcriber.py --from-control`, run in the line's folder (its ROOT), output to logs/recorder.log.
+pub fn recorder(python: &Path, data: &Path) -> Result<Command, String> {
+    let script = data.join("src").join("transcriber.py");
+    if !script.exists() {
+        return Err("The recorder is not installed yet: update the speech engine".into());
+    }
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("logs").join("recorder.log"))
+        .map_err(|e| format!("recorder.log: {e}"))?;
+    let log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let mut c = Command::new(python);
+    c.arg(&script).arg("--from-control").current_dir(data);
+    crate::sidecar::core_env(&mut c, data);
+    c.stdout(log).stderr(log2);
+    Ok(c)
+}
+
+pub fn request_stop(data: &Path) -> Result<(), String> {
+    let control = data.join("control");
+    fs::create_dir_all(&control).map_err(|e| e.to_string())?;
+    fs::write(control.join("stop"), b"").map_err(|e| format!("control/stop: {e}"))
+}
+
+pub fn read_status(data: &Path) -> Option<Value> {
+    let t = fs::read(data.join("state").join("status.json")).ok()?;
+    serde_json::from_slice(&t).ok()
+}
+
+/// What the window shows of a running call, from status.json (numbers and states only, never transcript text).
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CallView {
+    pub state: String,
+    pub title: String,
+    pub file: String,
+    pub started_at: String,
+    pub lines: u64,
+    pub mic: String,
+    pub system_audio: String,
+    /// Seconds of speech waiting for the speech model; the transcript is this far behind.
+    pub queue_s: f64,
+    pub behind: bool,
+    pub call_audio: Option<String>,
+    pub errors: Vec<String>,
+}
+
+pub fn view(s: &Value) -> CallView {
+    let st = |k: &str| s.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    CallView {
+        state: st("state"),
+        title: st("title"),
+        file: st("file"),
+        started_at: st("started_at"),
+        lines: s.get("lines").and_then(|v| v.as_u64()).unwrap_or(0),
+        mic: st("mic"),
+        system_audio: st("system_audio"),
+        queue_s: s.get("queue_s").and_then(|v| v.as_f64()).unwrap_or(0.0),
+        behind: s.get("asr_behind").and_then(|v| v.as_bool()).unwrap_or(false),
+        call_audio: s.get("call_audio").and_then(|v| v.as_str()).map(str::to_string),
+        errors: s
+            .get("errors")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).take(5).collect())
+            .unwrap_or_default(),
+    }
+}
+
+/// Where calls are recorded when no project is chosen: Documents\<product name>.
+pub fn default_project_dir(documents: &Path, product: &str) -> PathBuf {
+    documents.join(product)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pn-call-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn args(title: &str, me: &str, other: &[&str]) -> StartArgs {
+        StartArgs { title: title.into(), me_lang: me.into(), other_langs: other.iter().map(|s| s.to_string()).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn the_request_is_the_mac_apps_request() {
+        let r = start_request(&args(" Weekly sync with Northwind ", "en", &["uk", "en", "x y"]), Path::new("C:/calls")).unwrap();
+        assert_eq!(r["title"], "Weekly sync with Northwind");
+        assert_eq!(r["langs"], json!(["en", "uk"]));
+        assert_eq!(r["me_lang"], "en");
+        assert_eq!(r["prompter"], false);
+        assert_eq!(r["stem_suffix"], ".app");
+        assert_eq!(r["mic_device"], "default");
+        assert_eq!(r["ui_lang"], "en");
+        assert!(start_request(&args("  ", "en", &[]), Path::new("C:/calls")).is_err());
+        assert!(start_request(&args("Call", "english!", &[]), Path::new("C:/calls")).is_err());
+        let mut a = args("Call", "uk", &[]);
+        a.mic_device = Some("uid:{0.0.1}.{x}".into());
+        a.ui_lang = Some("uk".into());
+        let r = start_request(&a, Path::new("C:/calls")).unwrap();
+        assert_eq!((r["mic_device"].as_str(), r["ui_lang"].as_str()), (Some("uid:{0.0.1}.{x}"), Some("uk")));
+    }
+
+    #[test]
+    fn a_request_never_carries_settings_the_recorder_refuses() {
+        // transcriber.REQUEST_BLOCKED and *_url: a start request sets call settings only
+        let r = start_request(&args("Call", "en", &[]), Path::new("C:/calls")).unwrap();
+        assert!(r.as_object().unwrap().keys().all(|k| !k.ends_with("_url")));
+    }
+
+    #[test]
+    fn prepare_writes_the_request_and_clears_the_last_call() {
+        let data = tmp("prep");
+        fs::create_dir_all(data.join("state")).unwrap();
+        fs::create_dir_all(data.join("control")).unwrap();
+        fs::write(data.join("state").join("status.json"), "{}").unwrap();
+        fs::write(data.join("control").join("stop"), "").unwrap();
+        let req = start_request(&args("Call", "en", &[]), &data.join("calls")).unwrap();
+        prepare(&data, &req).unwrap();
+        let back: Value = serde_json::from_slice(&fs::read(data.join("control").join("start.json")).unwrap()).unwrap();
+        assert_eq!(back, req);
+        assert!(!data.join("state").join("status.json").exists());
+        assert!(!data.join("control").join("stop").exists());
+        assert!(data.join("calls").is_dir() && data.join("logs").is_dir());
+        request_stop(&data).unwrap();
+        assert!(data.join("control").join("stop").exists());
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn no_recorder_no_start() {
+        let data = tmp("norec");
+        assert!(recorder(Path::new("python.exe"), &data).unwrap_err().contains("update the speech engine"));
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_view_takes_numbers_and_states_only() {
+        let s = json!({"state": "recording", "title": "Call", "lines": 12, "mic": "ok", "system_audio": "ok",
+                       "queue_s": 7.5, "asr_behind": true, "call_audio": "silent", "errors": ["a", 3, "b"],
+                       "file": "C:/x.md", "started_at": "2026-12-16T21:21:42+02:00", "last_question": "secret text"});
+        let v = view(&s);
+        assert_eq!((v.lines, v.queue_s, v.behind), (12, 7.5, true));
+        assert_eq!(v.errors, ["a", "b"]);
+        assert_eq!(v.call_audio.as_deref(), Some("silent"));
+        assert!(!serde_json::to_string(&v).unwrap().contains("secret"));
+        assert_eq!(view(&json!({})), CallView::default());
+    }
+}
+
+/// A real call against a real line folder, run by hand only (the mic from a WAV through PN_AUDIO_FILE_MIC):
+/// `PN_REAL_DATA=<data> PN_AUDIO_FILE_MIC=<wav> cargo test real_call -- --ignored --nocapture`
+#[cfg(test)]
+mod real {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn real_call() {
+        let data = PathBuf::from(std::env::var("PN_REAL_DATA").expect("PN_REAL_DATA"));
+        let project = std::env::temp_dir().join(format!("pn-real-call-{}", std::process::id()));
+        let a = StartArgs { title: "Weekly sync with Northwind".into(), me_lang: "en".into(), ..Default::default() };
+        let req = start_request(&a, &project).unwrap();
+        prepare(&data, &req).unwrap();
+        let mut child = recorder(&crate::setup::venv_python(&data), &data).unwrap().spawn().unwrap();
+        crate::job::adopt(&child).unwrap();
+        let t = std::time::Instant::now();
+        let mut seen = vec![];
+        while t.elapsed() < Duration::from_secs(30) {
+            if let Some(v) = read_status(&data).map(|s| view(&s)) {
+                if seen.last() != Some(&v.state) {
+                    println!("{:>5.1} s  {}", t.elapsed().as_secs_f64(), v.state);
+                    seen.push(v.state.clone());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        request_stop(&data).unwrap();
+        let st = std::time::Instant::now();
+        let code = loop {
+            if let Some(c) = child.try_wait().unwrap() {
+                break c;
+            }
+            assert!(st.elapsed() < STOP_GRACE, "the recorder did not stop");
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        println!("stopped in {:.1} s: {code}", st.elapsed().as_secs_f64());
+        let v = view(&read_status(&data).unwrap());
+        println!("final: {} lines, state {}, file {}", v.lines, v.state, v.file);
+        assert!(code.success() && seen.contains(&"recording".to_string()) && v.lines > 0);
+        println!("{}", fs::read_to_string(&v.file).unwrap());
+        let _ = fs::remove_dir_all(&project);
+    }
+}

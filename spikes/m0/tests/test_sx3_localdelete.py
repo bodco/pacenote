@@ -189,7 +189,7 @@ def test_the_graph_ingest_counts_must_match_and_never_pass_silently(tmp_path, gr
 
 def test_a_second_scan_that_finds_a_new_file_blocks_the_flip(tmp_path):
     h = migrated(setup(tmp_path))
-    (h.root / "lessons2.md").write_text("added after the run")
+    (h.root / "lessons2.md").write_text("added after the run", encoding="utf-8")
     r = h.m.verify(h.status, lambda: True)
     assert not r.ready and "second_scan_found_changes" in r.blockers and h.m.flip_mark() is None
     h.m.run()                                            # the next run uploads it, then the scan finds nothing
@@ -198,7 +198,7 @@ def test_a_second_scan_that_finds_a_new_file_blocks_the_flip(tmp_path):
 
 def test_a_changed_file_blocks_the_flip(tmp_path):
     h = migrated(setup(tmp_path))
-    (h.root / "lessons.md").write_text("edited")
+    (h.root / "lessons.md").write_text("edited", encoding="utf-8")
     assert "second_scan_found_changes" in h.m.verify(h.status, lambda: True).blockers
 
 
@@ -353,7 +353,7 @@ def test_without_the_persons_confirmation_nothing_goes(tmp_path):
 def test_a_confirmation_does_not_cover_a_plan_that_changed(tmp_path):
     h = flipped(migrated(setup(tmp_path)))
     plan = h.ld.plan()
-    (h.root / "lessons.md").write_text("edited after the person confirmed")    # a new revision is due, not a delete
+    (h.root / "lessons.md").write_text("edited after the person confirmed", encoding="utf-8")    # a new revision is due, not a delete
     before = snapshot(h.root)
     res = h.ld.apply(plan.plan_id)
     assert res.deleted == [] and snapshot(h.root) == before
@@ -362,7 +362,7 @@ def test_a_confirmation_does_not_cover_a_plan_that_changed(tmp_path):
 
 def test_a_second_scan_that_finds_something_blocks_the_delete(tmp_path):
     h = flipped(migrated(setup(tmp_path)))
-    (h.root / "late.md").write_text("added after the flip")
+    (h.root / "late.md").write_text("added after the flip", encoding="utf-8")
     before = snapshot(h.root)
     plan = h.ld.plan()
     assert "second_scan_found_changes" in plan.blockers and plan.delete == []
@@ -386,7 +386,7 @@ def test_a_file_touched_between_the_plan_and_the_unlink_stays(tmp_path, monkeypa
 def test_a_link_or_a_path_outside_the_folder_is_never_unlinked(tmp_path):
     h = flipped(migrated(setup(tmp_path)))
     outside = tmp_path / "outside.md"
-    outside.write_text("not in the project")
+    outside.write_text("not in the project", encoding="utf-8")
     link = h.root / "lessons.md"
     size = link.stat().st_size
     link.unlink()
@@ -398,7 +398,7 @@ def test_a_link_or_a_path_outside_the_folder_is_never_unlinked(tmp_path):
     plan = h.ld.plan()
     assert "lessons.md" not in plan.delete
     h.ld.apply(plan.plan_id)
-    assert outside.read_text() == "not in the project"
+    assert outside.read_text(encoding="utf-8") == "not in the project"
 
 
 def test_the_local_delete_never_touches_the_server_or_the_manifest_of_archives(tmp_path):
@@ -463,7 +463,7 @@ def test_the_plan_id_changes_with_the_files(tmp_path):
     oid = h.m.manifest.entries()[REC]["object_id"]
     h.status.lack[oid] = {"backup_verified_at"}
     assert h.ld.plan().plan_id == a                        # the backup night does not change what was confirmed
-    (h.root / "lessons.md").write_text("changed")
+    (h.root / "lessons.md").write_text("changed", encoding="utf-8")
     h.m.run()
     assert h.ld.plan().plan_id != a
 
@@ -501,7 +501,7 @@ def test_a_file_that_was_not_in_the_confirmation_is_never_deleted_by_a_later_run
     h.status.lack[oid] = {"backup_verified_at"}
     plan = h.ld.plan()
     h.ld.apply(plan.plan_id)
-    (h.root / "new-after.md").write_text("made after the confirmation")
+    (h.root / "new-after.md").write_text("made after the confirmation", encoding="utf-8")
     h.m.run()
     h.status.lack = {}
     res = h.ld.apply()
@@ -528,7 +528,7 @@ def test_a_project_folder_reached_through_a_link_into_a_cloud_folder_is_synced(t
 
 def test_a_file_edited_once_is_deletable_after_its_second_upload(tmp_path):
     h = flipped(migrated(setup(tmp_path)))
-    (h.root / "lessons.md").write_text("edited once")
+    (h.root / "lessons.md").write_text("edited once", encoding="utf-8")
     h.m.run()                                            # a new revision replaces the confirmed one
     assert h.m.verify(h.status, lambda: True).ready
     assert "lessons.md" in h.ld.plan().delete
@@ -545,7 +545,7 @@ def test_a_stale_awaiting_read_back_is_cleared_once_confirmed_and_does_not_block
 @pytest.mark.parametrize("ans", ["pending:server_error", "flagged"])
 def test_an_edit_after_the_flip_whose_upload_failed_stays(tmp_path, ans):
     h = flipped(migrated(setup(tmp_path)))
-    (h.root / "lessons.md").write_text("edited after flip")   # the only copy of this edit is on disk
+    (h.root / "lessons.md").write_text("edited after flip", encoding="utf-8")   # the only copy of this edit is on disk
     h.server.answer["lessons.md"] = ans
     h.m.run()
     before = snapshot(h.root)
@@ -617,7 +617,7 @@ def test_a_rebuild_after_a_partial_delete_never_replaces_the_complete_archive(tm
     assert not (h.root / member).exists()
     archive_before = h.server.objects[ARCHIVE]
     calls = len(h.server.calls)
-    (h.root / WORK_SPEAKERS).write_text('{"names": {"S1": "Emily"}}')    # the kept original changes
+    (h.root / WORK_SPEAKERS).write_text('{"names": {"S1": "Emily"}}', encoding="utf-8")    # the kept original changes
     res = h.m.run()
     assert h.server.objects[ARCHIVE] == archive_before and len(h.server.calls) == calls
     assert h.m.manifest.get(WORK_SPEAKERS)["last_reason"] == "archive_members_deleted_locally"

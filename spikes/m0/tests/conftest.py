@@ -4,6 +4,9 @@ from pathlib import Path
 
 import pytest
 
+# Windows: the sidecar starts the core with PYTHONUTF8=1, so child Pythons the tests start run that way too.
+# UTF-8 mode cannot be switched on for this process here; its own file and pipe calls name encoding="utf-8".
+os.environ.setdefault("PYTHONUTF8", "1")
 os.environ.setdefault("LT_VOICES", "")   # PB-51: never the PM's own voice library (identity.voices_path)
 
 HERE = Path(__file__).absolute()   # not resolve(): mutation testing links the tree and must import its own copy

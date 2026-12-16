@@ -89,7 +89,7 @@ def test_resume_writes_the_marker_before_the_first_status(T, call, tmp_path, mon
     assert st["resumed"] is True and st["resumed_n"] == 1 and st["resumed_at"]
     assert st["started_at"].startswith("2026-11-26T14:30:00")
     assert st["tips_file"].endswith("2026-11-26-1430-weekly-sync-with-northwind.app.tips.jsonl")
-    ev = [json.loads(l) for l in timing.read_text().splitlines()][-1]
+    ev = [json.loads(l) for l in timing.read_text(encoding="utf-8").splitlines()][-1]
     assert ev["event"] == "resumed" and ev["n"] == 1 and ev["after_seq"] == 3
     assert sorted(p.name for p in (proj / "live").iterdir()) == ["2026-11-26-weekly-sync-with-northwind"]   # no new folder
 
@@ -118,12 +118,12 @@ def test_resume_file_refused(T, call, tmp_path, monkeypatch):
     other = tmp_path / "elsewhere" / "live"
     other.mkdir(parents=True)
     outside = other / "2026-11-26-1430-x.app.md"
-    outside.write_text(PART1)
+    outside.write_text(PART1, encoding="utf-8")
     named = md.with_name(md.name.replace(".app.md", ".app.named.md"))
-    named.write_text(PART1)
+    named.write_text(PART1, encoding="utf-8")
     before[named] = named.read_bytes()
     bare = md.with_name("2026-11-26-1431-y.app.md")
-    bare.write_text("no header\n")
+    bare.write_text("no header\n", encoding="utf-8")
     before[bare] = bare.read_bytes()
     link = md.with_name("2026-11-26-1432-z.app.md")
     os.symlink(outside, link)
@@ -133,7 +133,7 @@ def test_resume_file_refused(T, call, tmp_path, monkeypatch):
         assert "resumed_n" not in st and "file" not in st
     after = {p: p.read_bytes() for p in proj.rglob("*") if p.is_file() and not p.is_symlink()}
     assert after == {p: b for p, b in before.items() if not p.is_symlink()}
-    assert outside.read_text() == PART1
+    assert outside.read_text(encoding="utf-8") == PART1
 
 
 def test_resume_seqs_continue_and_translation_keeps_part1(T, call):
@@ -175,7 +175,7 @@ def test_resume_removes_stale_named_md_at_the_first_row(T, call):
     named.write_text("part 1 only", encoding="utf-8")
     seen = []
     hook = T.resumed_rows(seen.append, named)
-    assert named.read_text() == "part 1 only"            # nothing written yet: kept
+    assert named.read_text(encoding="utf-8") == "part 1 only"            # nothing written yet: kept
     hook("row 1")
     assert not named.exists() and seen == ["row 1"]
     named.write_text("written again by finalize", encoding="utf-8")
@@ -189,7 +189,7 @@ def test_resume_keeps_the_earlier_parts_languages(T, call, monkeypatch):
     saved = {}
     monkeypatch.setattr(T.call_layout, "save_spoken", lambda t, secs, dom: saved.update(secs=secs, dom=dom))
     monkeypatch.setattr(T.call_layout, "recording_meta", lambda t: md.with_name("meta.json"))
-    md.with_name("meta.json").write_text(json.dumps({"languages": {"uk": 600.0}}))
+    md.with_name("meta.json").write_text(json.dumps({"languages": {"uk": 600.0}}), encoding="utf-8")
     share = T.LangShare(["uk", "en"], 60.0)
     share.total = {"en": 100.0}
     share.call_t0 = 0.0

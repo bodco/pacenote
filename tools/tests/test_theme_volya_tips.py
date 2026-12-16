@@ -5,8 +5,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).absolute().parents[2]
 APP = ROOT / "app"
-TIPS_CSS = (APP / "Resources" / "tips" / "tips.css").read_text()
-TIPS_JS = (APP / "Resources" / "tips" / "tips.js").read_text()
+TIPS_CSS = (APP / "Resources" / "tips" / "tips.css").read_text(encoding="utf-8")
+TIPS_JS = (APP / "Resources" / "tips" / "tips.js").read_text(encoding="utf-8")
 SRC = APP / "Sources" / "LiveTips"
 PKG = ROOT / "Packages" / "PacenoteDesign" / "Sources" / "PacenoteDesign"   # PB-144: themes and shared components
 MARK = "PB-76 (Volya theme 3/4)"
@@ -54,7 +54,7 @@ def test_tips_js_has_no_new_branch_for_the_other_styles():
 def test_no_blur_in_tips_or_in_the_changed_swift_views():
     assert "backdrop-filter" not in TIPS_CSS and "blur(" not in TIPS_CSS
     for f in ("FloatingCallControls.swift", "RecordingPicker.swift", "AfterCall.swift"):
-        t = (SRC / f).read_text()
+        t = (SRC / f).read_text(encoding="utf-8")
         assert "NSVisualEffectView" not in t and ".ultraThinMaterial" not in t and ".regularMaterial" not in t, f
 
 
@@ -87,7 +87,7 @@ def test_end_call_is_not_red_in_volya():
         for b in bodies:
             assert "--rec" not in b and "--pn-rec" not in b and "danger" not in b, sel
     # the strip: End uses the text colour in Volya, danger elsewhere
-    strip = (SRC / "FloatingCallControls.swift").read_text()
+    strip = (SRC / "FloatingCallControls.swift").read_text(encoding="utf-8")
     assert 'control("end", "stop.fill", "menubar.endCall", tint: PN.isVolya ? PN.C.text : PN.C.danger)' in strip
 
 
@@ -132,7 +132,7 @@ def test_compact_card_and_after_call_are_rounded_cards():
 # --- acceptance: floating strip and What to record picker ---
 
 def test_floating_strip_is_60_pt_with_42_pt_targets_and_radius_12():
-    s = (SRC / "FloatingCallControls.swift").read_text()
+    s = (SRC / "FloatingCallControls.swift").read_text(encoding="utf-8")
     assert "static var width: CGFloat { PN.isVolya ? 60 : 52 }" in s
     assert "private var side: CGFloat { PN.isVolya ? 42 : 36 }" in s
     assert s.count("PN.r(10, volya: 12)") >= 2
@@ -141,14 +141,14 @@ def test_floating_strip_is_60_pt_with_42_pt_targets_and_radius_12():
 
 
 def test_recording_picker_is_rounded_with_a_2pt_accent_row_in_volya():
-    s = (SRC / "RecordingPicker.swift").read_text()
+    s = (SRC / "RecordingPicker.swift").read_text(encoding="utf-8")
     assert s.count("PN.r(12, volya: 16)") == 2
     assert "lineWidth: PN.isVolya ? 2 : 1.5" in s
     assert "PN.C.accentFill : PN.C.accent" in s
 
 
 def test_volya_radius_helper_keeps_the_other_styles():
-    t = (PKG / "PacenoteTheme.swift").read_text()
+    t = (PKG / "PacenoteTheme.swift").read_text(encoding="utf-8")
     assert "static func r(_ v: CGFloat, volya: CGFloat) -> CGFloat { isVolya ? volya : r(v) }" in t
     assert "static func r(_ v: CGFloat) -> CGFloat { classicLook ? v : 0 }" in t     # unchanged
 
@@ -330,7 +330,7 @@ def test_slide_indicators_colleague_ink3_mine_accent():
 
 def test_colleague_number_text_is_readable_on_ink3():
     # Volya Light ink3 #6B6B6B on the surface #FFFFFF; Dark ink3 #CACACA with the surface #0A3142
-    tokens = (APP / "Resources" / "tips" / "tokens.css").read_text()
+    tokens = (APP / "Resources" / "tips" / "tokens.css").read_text(encoding="utf-8")
     for blk, ink3, surf in (('[data-style="volya"][data-theme="light"]', "6B6B6B", "FFFFFF"), ('[data-style="volya"][data-theme="dark"]', "CACACA", "0A3142")):
         body = tokens[tokens.index(blk + "{"):]
         body = body[:body.index("}")]

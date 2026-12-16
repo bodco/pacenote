@@ -13,11 +13,11 @@ def _tracked_files():
         pytest.skip("git is not installed")
     here = Path(__file__).resolve().parent
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=here,
-                         capture_output=True, text=True)
+                         capture_output=True, text=True, encoding="utf-8")
     if top.returncode != 0:
         pytest.skip("not inside a git checkout")
     return subprocess.run(["git", "ls-files"], cwd=top.stdout.strip(),
-                          capture_output=True, text=True, check=True).stdout.splitlines()
+                          capture_output=True, text=True, check=True, encoding="utf-8").stdout.splitlines()
 
 
 def test_no_scratch_files_are_tracked():

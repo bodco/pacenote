@@ -41,21 +41,21 @@ def summ(ms):
 
 def rss_mb(pid):
     try:
-        out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8").stdout.strip()
         return round(int(out) / 1024) if out else None
     except Exception:
         return None
 
 
 def pids(name):
-    out = subprocess.run(["pgrep", "-f", name], capture_output=True, text=True).stdout.split()
+    out = subprocess.run(["pgrep", "-f", name], capture_output=True, text=True, encoding="utf-8").stdout.split()
     return [int(x) for x in out]
 
 
 def cpu_of(name):
     tot = 0.0
     for pid in pids(name):
-        out = subprocess.run(["ps", "-o", "pcpu=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        out = subprocess.run(["ps", "-o", "pcpu=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8").stdout.strip()
         try:
             tot += float(out)
         except ValueError:
@@ -133,7 +133,7 @@ def make_audio(tmp, log):
     """6 s of synthetic Ukrainian speech, 16 kHz mono wav (macOS say + ffmpeg)."""
     aiff, wav = os.path.join(tmp, "a.aiff"), os.path.join(tmp, "a.wav")
     text = "Добрий день. Коли буде готовий реліз платіжного модуля і хто відповідає за тестування на наступному тижні?"
-    voices = subprocess.run(["say", "-v", "?"], capture_output=True, text=True).stdout
+    voices = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, encoding="utf-8").stdout
     voice = "Lesya" if "Lesya" in voices else None
     cmd = ["say", "-o", aiff] + (["-v", voice] if voice else []) + [text]
     subprocess.run(cmd, check=True)
@@ -153,7 +153,7 @@ def main(argv=None):
     ap.add_argument("--wait-quiet-s", type=int, default=5400)
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
-    logf = (a.out / "bench.log").open("a")
+    logf = (a.out / "bench.log").open("a", encoding="utf-8")
 
     def log(m):
         line = "{} {}".format(time.strftime("%H:%M:%S"), m)
@@ -224,10 +224,10 @@ def main(argv=None):
         try:
             wav = make_audio(tmp, log)
             wp = os.path.join(tmp, "w.py")
-            open(wp, "w").write(WHISPER_WORKER)
+            open(wp, "w", encoding="utf-8").write(WHISPER_WORKER)
             n = 12
             p = subprocess.Popen([os.path.expanduser(a.whisper_python), wp, wav, a.whisper_model, str(3 * n)],
-                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
             while True:
                 line = p.stdout.readline()
                 if not line or line.startswith("READY"):
@@ -278,13 +278,13 @@ def main(argv=None):
             res["asr_with_embeddings"] = {"error": "{}: {}".format(type(e).__name__, str(e)[:300])}
             log("asr error {}".format(e))
     try:
-        res["ollama_ps"] = subprocess.run(["ollama", "ps"], capture_output=True, text=True, timeout=5).stdout
-        vm = subprocess.run(["memory_pressure"], capture_output=True, text=True, timeout=10).stdout.strip().splitlines()[-1:]
+        res["ollama_ps"] = subprocess.run(["ollama", "ps"], capture_output=True, text=True, timeout=5, encoding="utf-8").stdout
+        vm = subprocess.run(["memory_pressure"], capture_output=True, text=True, timeout=10, encoding="utf-8").stdout.strip().splitlines()[-1:]
         res["memory_pressure"] = vm
     except Exception:
         pass
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    (a.out / "bench.json").write_text(json.dumps(res, ensure_ascii=False, indent=1))
+    (a.out / "bench.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     log("done")
 
 

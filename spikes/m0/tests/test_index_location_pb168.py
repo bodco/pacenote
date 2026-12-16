@@ -52,6 +52,7 @@ def tree_bytes(d: Path) -> dict:
     return {str(p.relative_to(d)): p.read_bytes() for p in sorted(d.rglob("*")) if p.is_file()}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="goldens of POSIX paths and the macOS support folder, pinned to Swift")
 def test_golden_keys_match_swift():
     sem = semantic()
     assert sem.index_key("/nonexistent-pb168/Orbit Project") == "Orbit_Project-f28cb1741e67"
@@ -77,6 +78,7 @@ def test_symlinked_root_gets_the_same_key(tmp_path):
     assert sem.index_key(link) == sem.index_key(root)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="goldens of POSIX paths and the macOS support folder, pinned to Swift")
 def test_support_dir_follows_env(tmp_path, monkeypatch):
     sem = semantic()
     monkeypatch.delenv("LT_INDEX_DIR", raising=False)

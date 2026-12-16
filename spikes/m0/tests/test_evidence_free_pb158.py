@@ -225,7 +225,7 @@ def test_meeting_cli_off_and_busy_send_nothing(app_mode, monkeypatch, tmp_path):
     ingest(st, root)
     st.close()
     req = tmp_path / "req.json"
-    req.write_text(json.dumps({"meeting": {"title": "Acme weekly: Halberd rollout"}, "project": {"root": str(root)}}))
+    req.write_text(json.dumps({"meeting": {"title": "Acme weekly: Halberd rollout"}, "project": {"root": str(root)}}), encoding="utf-8")
     tr = FakeTransport()
     fake_child(monkeypatch, tr)
     monkeypatch.setenv("LT_EVIDENCE_LIMITS", json.dumps({"mode": "on_demand", "extract": False}))

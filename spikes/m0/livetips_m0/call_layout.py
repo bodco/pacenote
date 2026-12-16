@@ -122,7 +122,7 @@ def save_spoken(transcript, secs: dict, dominant=None) -> Path:
     import json
     p = recording_meta(transcript)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with open(str(p) + ".lock", "a") as lk:
+    with open(str(p) + ".lock", "a", encoding="utf-8") as lk:
         _lock_exclusive(lk)
         try:
             d = json.loads(p.read_text("utf-8"))

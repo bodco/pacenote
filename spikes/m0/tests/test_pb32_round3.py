@@ -29,7 +29,7 @@ def test_regenerate_twice_with_a_pm_edit_between_keeps_the_pm_block(call, capsys
 def test_concurrent_sidecar_writers_do_not_lose_each_other(tmp_path, monkeypatch):
     """An artifact write overlapping the PM's language choice keeps both (flock around read, merge and replace)."""
     md = tmp_path / "c.md"
-    md.write_text("x")
+    md.write_text("x", encoding="utf-8")
     real = CL.read_sidecar
     inside, go = threading.Event(), threading.Event()
 

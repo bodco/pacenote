@@ -92,16 +92,16 @@ class LoopEngine:
 def test_live_run_parts(tmp_path, monkeypatch):
     from livetips_m0 import live
     md = tmp_path / "c.md"
-    md.write_text("# Live transcript: c\n[10:00:00] Me (en): old line\n")
-    (tmp_path / "c.md.timing.jsonl").write_text("")
+    md.write_text("# Live transcript: c\n[10:00:00] Me (en): old line\n", encoding="utf-8")
+    (tmp_path / "c.md.timing.jsonl").write_text("", encoding="utf-8")
     inbox = tmp_path / "in.jsonl"
-    inbox.write_text(json.dumps({"text": "old"}) + "\n")
+    inbox.write_text(json.dumps({"text": "old"}) + "\n", encoding="utf-8")
     eng = LoopEngine()
     lr = live.LiveRun({"me_label": "Me"}, eng, md, inbox, from_start=False)
     assert lr.t_md.pos == md.stat().st_size and lr.t_in.pos == inbox.stat().st_size
-    with md.open("a") as f:
+    with md.open("a", encoding="utf-8") as f:
         f.write("[10:00:05] Other (en): a new line\n[10:00:06] Me (en): mine\nnot a line\n")
-    with (tmp_path / "c.md.timing.jsonl").open("a") as f:
+    with (tmp_path / "c.md.timing.jsonl").open("a", encoding="utf-8") as f:
         f.write(json.dumps({"t": "10:00:05", "ch": "them", "seg_end": "10:00:06.5", "written": "10:00:07"}) + "\nbad\n")
     lr.step()
     assert [l.text for l in eng.lines] == ["a new line"] and len(lr.pending) == 1
@@ -116,16 +116,16 @@ def test_live_run_parts(tmp_path, monkeypatch):
     state = tmp_path / "state"
     state.mkdir()
     lr.touch_state(state)
-    assert (state / "listener").exists() and json.loads((state / "llm.json").read_text())["budget"] == "soft"
+    assert (state / "listener").exists() and json.loads((state / "llm.json").read_text(encoding="utf-8"))["budget"] == "soft"
     lr.touch_state(None)
     lr.last_touch = 0
     lr.touch_state(tmp_path / "missing" / "dir")          # an OSError is ignored
     assert lr.last_touch == 10 ** 9
     st = tmp_path / "status.json"
     assert lr.follow_status(None) is False and lr.follow_status(st) is False
-    st.write_text(json.dumps({"state": "stopped", "audience": "team", "call_type": ""}))
+    st.write_text(json.dumps({"state": "stopped", "audience": "team", "call_type": ""}), encoding="utf-8")
     assert lr.follow_status(st) is True and eng.meetings == [{"audience": "team"}]
-    st.write_text("{bad")
+    st.write_text("{bad", encoding="utf-8")
     assert lr.follow_status(st) is False
     assert lr.timed_out(1, None) and lr.timed_out(0, 5) and not lr.timed_out(0, None)
 
@@ -133,14 +133,14 @@ def test_live_run_parts(tmp_path, monkeypatch):
 def test_wait_for(tmp_path):
     from livetips_m0.live import wait_for
     wait_for(tmp_path / "never", limit_s=0.02, step=0.01)
-    (tmp_path / "x").write_text("")
+    (tmp_path / "x").write_text("", encoding="utf-8")
     wait_for(tmp_path / "x")
 
 
 def test_live_run_boundaries(tmp_path, monkeypatch):
     from livetips_m0 import live
     md = tmp_path / "c.md"
-    md.write_text("")
+    md.write_text("", encoding="utf-8")
     now = {"t": 1000.0}
     monkeypatch.setattr(live.time, "monotonic", lambda: now["t"])
     eng = LoopEngine()
@@ -163,7 +163,7 @@ def test_live_run_boundaries(tmp_path, monkeypatch):
     lr.touch_state(state)
     lr.last_touch = 0
     lr.touch_state(state)
-    assert json.loads((state / "llm.json").read_text())["spent_usd"] == 0 and json.loads((state / "llm.json").read_text())["budget"] == "ok"
+    assert json.loads((state / "llm.json").read_text(encoding="utf-8"))["spent_usd"] == 0 and json.loads((state / "llm.json").read_text(encoding="utf-8"))["budget"] == "ok"
     ln = SimpleNamespace(t="10:00:00", speaker="them", seg_end=None, written=None)
     lr.pending = [(ln, 999.0)]
     lr.feed_ready()

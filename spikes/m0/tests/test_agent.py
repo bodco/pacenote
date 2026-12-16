@@ -68,7 +68,7 @@ def test_one_session_for_the_call_and_cost_per_answer(tmp_path):
     assert abs(a.spent - 0.074) < 1e-9 and a.asks == 2
     assert "them: c" in c.prompts[1] and "them: a" not in c.prompts[1]   # only the new lines
     assert "English" in c.prompts[0]
-    rows = [json.loads(x) for x in (tmp_path / "spend-ledger.jsonl").read_text().splitlines()]
+    rows = [json.loads(x) for x in (tmp_path / "spend-ledger.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [r["job"] for r in rows] == ["agent", "agent"] and rows[0]["route"] == "api"
     assert rows[0]["cache_read"] == 1000 and abs(rows[1]["usd"] - 0.008) < 1e-6
 
@@ -107,7 +107,7 @@ def test_why_not(tmp_path):
     assert ag.why_not(on, "", sdk=True) == "no_key"
     assert ag.why_not(on, "k", sdk=False) == "no_sdk"
     assert ag.why_not(on, "k", sdk=True) is None
-    (tmp_path / "economy").write_text("1")
+    (tmp_path / "economy").write_text("1", encoding="utf-8")
     assert ag.why_not(on, "k", sdk=True) is None          # 0.9.6 Б1: economy is a profile, not a reason
     e = ag.effective_cfg(dict(on, agent=dict(on["agent"], max_usd_per_call=1.0, proactive=True)))
     assert e["economy"] and e["model"] == "claude-haiku-5-5" and e["max_turns"] == 6 and e["max_usd_per_ask"] == 0.05
@@ -117,7 +117,7 @@ def test_why_not(tmp_path):
     assert ag.effective_cfg(on)["economy"] is False and ag.effective_cfg(on)["model"] == "claude-sonnet-5-5"
     led = tmp_path / "spend-ledger.jsonl"
     import time
-    led.write_text(json.dumps({"at": time.strftime("%Y-%m-%dT10:00:00+0200"), "route": "api", "usd": 5.0}) + "\n")
+    led.write_text(json.dumps({"at": time.strftime("%Y-%m-%dT10:00:00+0200"), "route": "api", "usd": 5.0}) + "\n", encoding="utf-8")
     caps = ProviderCaps({"claude": 4.0}, led)
     assert ag.why_not(on, "k", caps, sdk=True) == "capped"
 
@@ -148,7 +148,7 @@ def test_background_search_has_its_own_share(tmp_path):
     assert a.ask("q3", [], "English", background=True)["skipped"] == "budget"
     assert a.ask("PM question", [], "English").get("answered") is True    # the PM's questions are not limited by it
     a.close()
-    rows = [json.loads(x) for x in (tmp_path / "spend-ledger.jsonl").read_text().splitlines()]
+    rows = [json.loads(x) for x in (tmp_path / "spend-ledger.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [bool(r.get("background")) for r in rows] == [True, True, False]
 
 
@@ -222,7 +222,7 @@ def test_economy_switches_the_session_mid_call(tmp_path):
     cfg = {"project_root": str(tmp_path), "agent": {"enabled": True, "proactive": True, "economy_file": str(eco)}}
     a = ag.CallAgent(cfg, "sk-test", ctx=None, state_dir=str(tmp_path), client_factory=factory)
     a.ask("q1", [], "English")
-    eco.write_text("on")                                        # the PM turns economy on during the call
+    eco.write_text("on", encoding="utf-8")                                        # the PM turns economy on during the call
     r = a.ask("q2", [], "English")
     assert len(made) == 2 and made[0][1] == "claude-sonnet-5-5" and made[1][1:] == ("claude-haiku-5-5", 6)
     assert r["economy"] is True and abs(r["cost_usd"] - 0.05) < 1e-9     # a new session: its own running total
@@ -232,5 +232,5 @@ def test_economy_switches_the_session_mid_call(tmp_path):
     a.ask("q3", [], "English")
     a.close()
     assert len(made) == 3 and made[2][1] == "claude-sonnet-5-5"
-    rows = [json.loads(x) for x in (tmp_path / "spend-ledger.jsonl").read_text().splitlines()]
+    rows = [json.loads(x) for x in (tmp_path / "spend-ledger.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [bool(r.get("economy")) for r in rows] == [False, True, False]

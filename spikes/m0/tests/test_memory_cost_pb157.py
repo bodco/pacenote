@@ -93,7 +93,7 @@ def test_ceiling_keep_up_with_calls(monkeypatch):
 def test_recommendation_states_where_ceiling_falls_behind():
     # section 5 of both docs must quote the keep-up numbers summarize.py writes, not only "it covers the average"
     import json
-    k = json.loads((COST / "results" / "summary.json").read_text())["budget_3pct"]["keep_up"]
+    k = json.loads((COST / "results" / "summary.json").read_text(encoding="utf-8"))["budget_3pct"]["keep_up"]
     a, m = k["app_count"], k["measured_chatgpt_plus"]
     g, gm = a["queue_growth_parts_per_day"], m["queue_growth_parts_per_day"]
     docs = COST.parents[3] / "docs"

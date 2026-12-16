@@ -251,12 +251,12 @@ def test_checks_per_hour_sums_each_replay(tmp_path):
         p = tmp_path / "c{}.app.timing.jsonl".format(i)
         check = {"verdict": ("moved", "unavailable")[i], "ms": 40.0}
         p.write_text(json.dumps({"available_at": 36000.0}) + "\n"
-                     + json.dumps({"available_at": 39600.0, "moved_on_meaning": check}) + "\n")
+                     + json.dumps({"available_at": 39600.0, "moved_on_meaning": check}) + "\n", encoding="utf-8")
         paths.append(p)
     got = moved_on_bench.checks_per_hour(paths)
     assert got["hours"] == 2.0 and got["per_hour"] == 1.0 and got["files"] == 2
     assert got["verdicts"] == {"same": 0, "moved": 1, "unavailable": 1} and got["ms_p95"] == 40.0
-    (tmp_path / "c0.app.summary.json").write_text(json.dumps({"call_span_s": 7200}))
+    (tmp_path / "c0.app.summary.json").write_text(json.dumps({"call_span_s": 7200}), encoding="utf-8")
     assert moved_on_bench.checks_per_hour(paths)["hours"] == 3.0, "the summary's call span wins over the tip rows"
 
 
@@ -275,13 +275,13 @@ def test_replay_flag_turns_the_rule_on(tmp_path, monkeypatch):
         return seen["eng"]
     monkeypatch.setattr(rp, "replay", fast)
     cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "s.json")))
-    (tmp_path / "cfg.json").write_text(json.dumps(cfg))
+    (tmp_path / "cfg.json").write_text(json.dumps(cfg), encoding="utf-8")
     for flag, on in (([], False), (["--moved-on"], True)):
         out = tmp_path / ("on" if on else "off")
         rp.main(["--config", str(tmp_path / "cfg.json"), "--md", str(FIX / "demo-call.md"), "--out", str(out),
                  "--minutes", "1"] + flag)
         assert seen["eng"].moved_on["enabled"] is on
-        assert json.loads((out / "demo-call.app.run.json").read_text())["moved_on"] is on
-        span = json.loads((out / "demo-call.app.summary.json").read_text())["call_span_s"]
+        assert json.loads((out / "demo-call.app.run.json").read_text(encoding="utf-8"))["moved_on"] is on
+        span = json.loads((out / "demo-call.app.summary.json").read_text(encoding="utf-8"))["call_span_s"]
         got = moved_on_bench.checks_per_hour([out / "demo-call.app.timing.jsonl"])
         assert got["hours"] == round(span / 3600.0, 3), "the bench finds the replay's own summary"

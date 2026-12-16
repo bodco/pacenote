@@ -1004,6 +1004,6 @@ def test_flag_off_notes_import_nothing_of_the_store():
             "callnotes._what_changed(None, None, '## Meeting notes', 'en', '')\n"
             "print(sorted(m for m in sys.modules if m.startswith('livetips_m0.evidence')))\n")
     out = subprocess.run([sys.executable, "-c", code, str(Path(__file__).absolute().parent.parent)],
-                         capture_output=True, text=True, timeout=60)
+                         capture_output=True, text=True, timeout=60, encoding="utf-8")
     assert out.returncode == 0, out.stderr[-2000:]
     assert out.stdout.strip().splitlines()[-1] == "[]"

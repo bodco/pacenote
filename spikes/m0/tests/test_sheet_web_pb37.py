@@ -139,7 +139,7 @@ def test_a_second_run_never_overwrites_the_first_runs_stored_page(tmp_path):
 
     first, second = run("/p?id=1")["sources"][0]["path"], run("/p?id=2")["sources"][0]["path"]
     assert first != second
-    assert "alpha" in Path(first).read_text() and "bravo" in Path(second).read_text()
+    assert "alpha" in Path(first).read_text(encoding="utf-8") and "bravo" in Path(second).read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -189,21 +189,21 @@ def test_cli_contract_and_fixture_contacts(http_fixture, tmp_path, capsys):
     pages["/team"] = page("Team", LOREM + " mike@lumenfield.example +1 512 555 0142")
     request = tmp_path / "request.json"
     request.write_text(json.dumps({"url": base, "goal": "Team", "call_type": "interview",
-                                   "audience": "external", "route": "local"}))
+                                   "audience": "external", "route": "local"}), encoding="utf-8")
     assert cli.main(["webplan", "--request", str(request)]) == 0
     plan = json.loads(capsys.readouterr().out)
     assert planned_paths(plan)[1] == "/team"
     assert hits == ["/robots.txt", "/"]
     cancel = tmp_path / "cancel"
     args = {"plan": plan, "delay": 0, "start_n": 4, "out_dir": str(tmp_path / "pages"), "cancel_path": str(cancel)}
-    request.write_text(json.dumps(args))
+    request.write_text(json.dumps(args), encoding="utf-8")
     assert cli.main(["webfetch", "--request", str(request)]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["sources"][0]["n"] == 4
     assert report["suggested"]
     team = next(row for row in report["sources"] if row["uri"].endswith("/team"))
     assert team["parent_uri"] == plan["url"] and team["checked_at"] and team["why"]
-    stored = Path(team["path"]).read_text()
+    stored = Path(team["path"]).read_text(encoding="utf-8")
     assert "[email removed]" in stored and "[phone removed]" in stored
     assert "/contact" not in hits and "/private/secret" not in hits
     assert all("Pacenote" in agent for agent in agents)
@@ -293,7 +293,7 @@ def test_call_start_stops_webplan_through_the_cancel_file(http_fixture, tmp_path
     cancel = tmp_path / "plan.cancel"
     cancel.touch()
     request = tmp_path / "request.json"
-    request.write_text(json.dumps({"url": "http://127.0.0.1:8000", "cancel_path": str(cancel)}))
+    request.write_text(json.dumps({"url": "http://127.0.0.1:8000", "cancel_path": str(cancel)}), encoding="utf-8")
     assert cli.main(["webplan", "--request", str(request)]) == 4
     assert json.loads(capsys.readouterr().out) == {"error": "cancelled"}
     assert hits == []

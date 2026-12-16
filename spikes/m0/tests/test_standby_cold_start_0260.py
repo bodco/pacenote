@@ -22,7 +22,7 @@ def T():
 
 
 def test_standby_begin_clears_a_stale_start(T, tmp_path):
-    (tmp_path / "go").write_text("")
+    (tmp_path / "go").write_text("", encoding="utf-8")
     st = T.standby_begin({"standby": True}, tmp_path)
     assert st == {"on": True, "heard": [], "buf": [], "me": [], "pm_starts": False}     # PB-268: me, pm_starts
     assert not (tmp_path / "go").exists()
@@ -35,7 +35,7 @@ def test_standby_begin_without_standby_or_go(T, tmp_path):
 
 def test_start_written_after_begin_is_kept(T, tmp_path):
     T.standby_begin({"standby": True}, tmp_path)
-    (tmp_path / "go").write_text("")        # the PM presses Start while the model loads
+    (tmp_path / "go").write_text("", encoding="utf-8")        # the PM presses Start while the model loads
     assert (tmp_path / "go").exists()       # nothing in the recorder removes it before the main loop reads it
 
 
@@ -55,7 +55,7 @@ def test_main_order_begin_before_model_and_status_has_standby():
 def test_start_pressed_before_the_recorder_is_kept(T, tmp_path):
     """Review 4: the PM pressed Start after the app wrote the request but before Python came up."""
     import os
-    (tmp_path / "go").write_text("")
+    (tmp_path / "go").write_text("", encoding="utf-8")
     req_at = (tmp_path / "go").stat().st_mtime - 5      # the request was written 5 s before the Start
     T.standby_begin({"standby": True}, tmp_path, since=req_at)
     assert (tmp_path / "go").exists()

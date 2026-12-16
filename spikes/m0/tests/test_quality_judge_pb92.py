@@ -72,7 +72,7 @@ def _parse(argv):
 
 
 def _q(md):
-    return json.loads((md.parent / (md.name[:-3] + ".quality.json")).read_text())
+    return json.loads((md.parent / (md.name[:-3] + ".quality.json")).read_text(encoding="utf-8"))
 
 
 @pytest.fixture(autouse=True)
@@ -151,11 +151,11 @@ def test_day_and_week_caps_count_slots_and_expired_gives_back(tmp_path):
     # three slots in the last 7 days on other days: week_cap
     rows = [{"stem": "s{}".format(i), "decided": (NOW - dt.timedelta(days=i + 1)).isoformat(), "state": "done"}
             for i in range(3)]
-    (tmp_path / "quality-slots.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (tmp_path / "quality-slots.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     assert _run(_args(b, tmp_path), FakeProvider(_answer))["why"] == "week_cap"
     # a queued row older than expire_hours is an expired call: no slot
     rows = [{"stem": "q", "decided": (NOW - dt.timedelta(hours=30)).isoformat(), "state": "queued"}]
-    (tmp_path / "quality-slots.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (tmp_path / "quality-slots.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     assert _run(_args(b, tmp_path), FakeProvider(_answer))["state"] == "done"
 
 
@@ -163,7 +163,7 @@ def test_expired_call_is_not_judged_and_holds_no_slot(tmp_path):
     md, _ = _call(tmp_path)
     j = _run(_args(md, tmp_path, "--ended", (NOW - dt.timedelta(hours=25)).isoformat()), FakeProvider(_answer))
     assert j["why"] == "expired"
-    assert not (tmp_path / "quality-slots.jsonl").read_text().strip()
+    assert not (tmp_path / "quality-slots.jsonl").read_text(encoding="utf-8").strip()
 
 
 def test_wrong_fact_parse_and_validation():
@@ -197,7 +197,7 @@ def test_month_cap_from_the_ledger(tmp_path):
     md, _ = _call(tmp_path)
     (tmp_path / "spend-ledger.jsonl").write_text(
         json.dumps({"at": "2026-11-03T10:00:00+0200", "job": "judge", "route": "api", "usd": 0.99}) + "\n"
-        + json.dumps({"at": "2026-11-03T10:00:00+0200", "job": "after", "route": "api", "usd": 5}) + "\n")
+        + json.dumps({"at": "2026-11-03T10:00:00+0200", "job": "after", "route": "api", "usd": 5}) + "\n", encoding="utf-8")
     assert _run(_args(md, tmp_path), FakeProvider(_answer))["why"] == "budget"
 
 
@@ -211,7 +211,7 @@ def test_unpriced_model_on_a_metered_route_does_not_run(tmp_path):
 
 def test_plan_route_has_no_usd_cap(tmp_path):
     md, _ = _call(tmp_path)
-    (tmp_path / "spend-ledger.jsonl").write_text(json.dumps({"at": "2026-11-03", "job": "judge", "usd": 9}) + "\n")
+    (tmp_path / "spend-ledger.jsonl").write_text(json.dumps({"at": "2026-11-03", "job": "judge", "usd": 9}) + "\n", encoding="utf-8")
     a = _args(md, tmp_path)
     a[a.index("--route") + 1] = "code"
 
@@ -316,7 +316,7 @@ def test_rows_that_are_not_cards_never_count_as_shown(tmp_path):
     extra.append({"engine": "app", "kind": "ack", "at": "10:20:00"})
     with tips.open("a", encoding="utf-8") as f:
         f.write("".join(json.dumps(r) + "\n" for r in extra))
-    recs = [json.loads(x) for x in tips.read_text().splitlines()]
+    recs = [json.loads(x) for x in tips.read_text(encoding="utf-8").splitlines()]
     assert qj.shown_count(recs) == 8
     assert qj.shown_times(recs) == [i * 60 + 30 + 36000 for i in range(8)]
     prov = FakeProvider(_answer)
@@ -329,7 +329,7 @@ def test_rows_that_are_not_cards_never_count_as_shown(tmp_path):
 
 def test_card_kinds_follow_the_analytics_catalog(tmp_path):
     import yaml
-    cat = yaml.safe_load((qj.RULES / "analytics.yaml").read_text())["values"]["tip_shown.kind"]
+    cat = yaml.safe_load((qj.RULES / "analytics.yaml").read_text(encoding="utf-8"))["values"]["tip_shown.kind"]
     assert qj.CARD_KINDS == (set(cat) - qj.NOT_CARDS) | set(qj.JUDGED_KINDS)
     assert set(qj._CARD_KINDS_FALLBACK) == set(cat) - qj.NOT_CARDS          # the fallback mirrors the catalog
     assert qj.card_kinds(tmp_path) == frozenset(qj._CARD_KINDS_FALLBACK) | set(qj.JUDGED_KINDS)   # no file: fallback
@@ -374,7 +374,7 @@ def test_few_judgeable_tips_skip_as_few_tips_on_every_route(tmp_path, route):
     assert j["why"] == "few_tips" and j["state"] == "not_eligible" and prov.calls == []
     assert _q(md)["eligibility"]["why"] == "few_tips"
     slots = tmp_path / "quality-slots.jsonl"
-    assert not slots.exists() or '"running"' not in slots.read_text()
+    assert not slots.exists() or '"running"' not in slots.read_text(encoding="utf-8")
 
 
 def _stopping(sig, after):
@@ -391,7 +391,7 @@ def test_call_start_requeues_once_with_exit_75(tmp_path):
     assert qj.main(_args(md, tmp_path), provider=_stopping(signal.SIGINT, 2)) == qj.REQUEUE_EXIT
     j = _q(md)["judge"]
     assert j["state"] == "queued" and j["stops"] == 1 and len(j["tips"]) == 2
-    assert '"queued"' in (tmp_path / "quality-slots.jsonl").read_text()       # the slot is kept
+    assert '"queued"' in (tmp_path / "quality-slots.jsonl").read_text(encoding="utf-8")       # the slot is kept
 
 
 def test_resume_scores_only_unscored_tips_and_keeps_its_slot(tmp_path):
@@ -418,7 +418,7 @@ def test_switch_off_during_run_stops_and_marks_not_sent(tmp_path):
     assert qj.main(_args(md, tmp_path, "--mark", "off")) == 0
     q = _q(md)["judge"]
     assert q["why"] == "off" and q["send"] is False and q["state"] == "partial"
-    slots = (tmp_path / "quality-slots.jsonl").read_text()
+    slots = (tmp_path / "quality-slots.jsonl").read_text(encoding="utf-8")
     assert '"partial"' in slots                                 # requests were sent: the slot is kept
 
 
@@ -433,7 +433,7 @@ def test_switch_off_while_queued_sends_no_request(tmp_path):
 def test_merge_keeps_other_sections(tmp_path):
     md, _ = _call(tmp_path)
     qp = md.parent / (md.name[:-3] + ".quality.json")
-    qp.write_text(json.dumps({"format_version": 1, "call": {"minutes": 42}, "local": {"tips_shown": 6}, "sent": {"x": 1}}))
+    qp.write_text(json.dumps({"format_version": 1, "call": {"minutes": 42}, "local": {"tips_shown": 6}, "sent": {"x": 1}}), encoding="utf-8")
     _run(_args(md, tmp_path), FakeProvider(_answer))
     q = _q(md)
     assert q["call"] == {"minutes": 42} and q["local"] == {"tips_shown": 6} and q["sent"] == {"x": 1}
@@ -532,7 +532,7 @@ def test_exception_during_the_run_ends_it_failed_not_running(tmp_path):
     j = qj.run(_parse(_args(md, tmp_path)), Boom(_answer), rules=_sending(), now=NOW)
     assert j["state"] == "failed" and j["error"] == "RuntimeError" and j["send"] is False and j["requests"] == 1
     assert _q(md)["judge"]["state"] == "failed"
-    slots = [json.loads(x) for x in (tmp_path / "quality-slots.jsonl").read_text().splitlines()]
+    slots = [json.loads(x) for x in (tmp_path / "quality-slots.jsonl").read_text(encoding="utf-8").splitlines()]
     assert slots[-1]["state"] == "failed"
 
 
@@ -562,7 +562,7 @@ def _final(q):
 def test_project_with_the_ai_off_gets_a_final_skip_and_no_request(tmp_path):
     md, _ = _call(tmp_path)
     qp = md.parent / (md.name[:-3] + ".quality.json")
-    qp.write_text(json.dumps({"format_version": 1, "call": {"minutes": 42}, "local": {"tips_shown": 6}}))
+    qp.write_text(json.dumps({"format_version": 1, "call": {"minutes": 42}, "local": {"tips_shown": 6}}), encoding="utf-8")
     prov = FakeProvider(_answer)
     j = _run(_args(md, tmp_path, "--app-why", "no_route"), prov)
     q = _q(md)
@@ -580,7 +580,7 @@ def test_failure_before_the_first_write_ends_failed_and_gives_the_slot_back(tmp_
     j = _q(md)["judge"]
     assert j["state"] == "failed" and j["why"] == "failed" and j["error"] == "OSError" and _final(_q(md))
     slots = tmp_path / "quality-slots.jsonl"
-    assert not slots.exists() or md.name[:-3] not in slots.read_text()      # nothing was sent: no slot held
+    assert not slots.exists() or md.name[:-3] not in slots.read_text(encoding="utf-8")      # nothing was sent: no slot held
     err = capsys.readouterr().err
     assert "judge failed: OSError" in err and "Sarah" not in err
 
@@ -610,7 +610,7 @@ def test_signals_are_ignored_after_the_run_until_main_ends(tmp_path):
 
 def _qfile(d, stem, body):
     d.mkdir(parents=True, exist_ok=True)
-    (d / (stem + ".quality.json")).write_text(json.dumps(body))
+    (d / (stem + ".quality.json")).write_text(json.dumps(body), encoding="utf-8")
 
 
 def test_leftovers_at_launch(tmp_path):
@@ -621,7 +621,7 @@ def test_leftovers_at_launch(tmp_path):
     call.mkdir(parents=True)
     for stem in ("2026-11-25-1000-a.app", "2026-11-25-1100-b.app", "2026-11-25-1200-c.app", "2026-11-25-1300-d.app",
                  "2026-11-25-1400-e.app"):
-        (call / (stem + ".md")).write_text("# Live transcript\n")
+        (call / (stem + ".md")).write_text("# Live transcript\n", encoding="utf-8")
     _qfile(work, "2026-11-25-1000-a.app", {"format_version": 1, "local": {}, "call": {
         "ended": "2026-11-25T10:40:00Z", "minutes": 42, "type": "sales", "brief": "chosen", "sheet": "quick"}})
     _qfile(work, "2026-11-25-1100-b.app", {"format_version": 1, "judge": {"state": "done"}})
@@ -632,22 +632,22 @@ def test_leftovers_at_launch(tmp_path):
                                            "call": {"ended": "2026-11-25T14:30:00Z"}})
     _qfile(work, "2026-11-25-1600-gone.app", {"format_version": 1})                   # no transcript: left alone
     _qfile(live, "2026-11-01-0900-old.app", {"format_version": 1})                    # older than 14 days: not read
-    (live / "2026-11-01-0900-old.app.md").write_text("x")
+    (live / "2026-11-01-0900-old.app.md").write_text("x", encoding="utf-8")
     out = qj.leftovers([live, tmp_path / "missing"], tmp_path, now=now)
     got = {os.path.basename(r["md"]): r["ended"] for r in out}
     assert got == {"2026-11-25-1000-a.app.md": "2026-11-25T10:40:00Z", "2026-11-25-1400-e.app.md": "2026-11-25T14:30:00Z"}
     a = next(r for r in out if r["md"].endswith("1000-a.app.md"))
     assert (a["minutes"], a["type"], a["brief"]) == (42, "sales", "chosen") and "sheet" not in a   # CQ2's call facts
-    d = json.loads((work / "2026-11-25-1300-d.app.quality.json").read_text())["judge"]
+    d = json.loads((work / "2026-11-25-1300-d.app.quality.json").read_text(encoding="utf-8"))["judge"]
     assert d["state"] == "failed" and d["send"] is False and _final({"judge": d})       # a run the quit cut off
-    assert '"failed"' in (tmp_path / "quality-slots.jsonl").read_text()                # it sent requests: slot kept
+    assert '"failed"' in (tmp_path / "quality-slots.jsonl").read_text(encoding="utf-8")                # it sent requests: slot kept
 
 
 def test_leftover_cli_prints_the_list(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(qj, "_now", lambda: dt.datetime(2026, 11, 26, 15, 0, tzinfo=dt.timezone.utc))  # fixed clock
     live = tmp_path / "live"
     _qfile(live, "2026-11-26-1000-x.app", {"format_version": 1})
-    (live / "2026-11-26-1000-x.app.md").write_text("x")
+    (live / "2026-11-26-1000-x.app.md").write_text("x", encoding="utf-8")
     assert qj.main(["--leftover", str(live), "--state-dir", str(tmp_path)]) == 0
     rows = json.loads(capsys.readouterr().out)
     assert [os.path.basename(r["md"]) for r in rows] == ["2026-11-26-1000-x.app.md"] and rows[0]["ended"]

@@ -7,6 +7,7 @@ the sources do not say is "not_found", never invented. The packed routes get the
 get the same contract and read the files themselves (agent_prompt).
 """
 import json
+import os
 from typing import Dict, List, Optional
 
 from .. import call_language as CL
@@ -182,6 +183,11 @@ under. Drop repetition and boilerplate. Write in the source's own language. At m
 """ + UT.RULE       # PB-24 (SEC-01): the summary pass reads one whole source
 
 
+def posix(path: str) -> str:
+    """W3: a path the model reads, with forward slashes on every OS (Windows accepts them), so the prompt is the same."""
+    return path.replace(os.sep, "/") if os.sep != "/" else path
+
+
 def agent_prompt(req: dict, blocks_text: str, sources: List[dict], files: Dict[str, str], texts: Dict[str, str],
                  lang: str, call_langs: List[str], store: Optional[dict] = None, evidence: bool = False) -> str:
     """The Claude routes: the same contract; Claude opens the files itself. files: id -> path to Read."""
@@ -193,7 +199,7 @@ def agent_prompt(req: dict, blocks_text: str, sources: List[dict], files: Dict[s
             lines.append(f"- {s['id']} ({s.get('type')}, {title}" + (f", dated {s['modified_at']}" if s.get("modified_at") else "")
                          + (f", page {uri}" if s.get("type") == "web_page" and uri else "")      # PB-37: stored copy, cite this URL
                          + (", ONLY for the user's own blocks that list it" if s.get("block") else "")      # PB-101
-                         + f"): Read {files[s['id']]}")
+                         + f"): Read {posix(files[s['id']])}")
         elif s.get("fetch") and uri:
             lines.append(f"- {s['id']} (web page, {title}): WebFetch {uri} (this page only)")
     inline = [source_block(s, texts[s["id"]]) for s in sources if s["id"] not in files and texts.get(s["id"])]

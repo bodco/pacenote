@@ -312,7 +312,7 @@ def test_web_fetch_pages_become_sources_with_a_report(site, tmp_path):
     # 0.10.0 (round 2): the Contact page is skipped entirely: never fetched, never a source
     assert st["/contact"] == "skipped" and "/contact" not in h.hits
     assert not any(s["uri"].endswith("/contact") for s in srcs)
-    assert "Footer links" not in Path(srcs[0]["path"]).read_text()           # main content only
+    assert "Footer links" not in Path(srcs[0]["path"]).read_text(encoding="utf-8")           # main content only
     empty = next(s for s in srcs if s["uri"].endswith("/empty"))
     assert empty["used"] == "not_used" and "placeholder" in empty["reason"]
     fetched = [x for x in r["pages"] if x["status"] in ("read", "empty", "duplicate", "error")]
@@ -351,7 +351,7 @@ def test_web_fetch_pages_with_the_same_file_name_get_their_own_files(tmp_path):
     r = W.fetch(_plan(urls), tmp_path, delay=0, getter=_fake_site(pages), sleep=lambda s: None)
     files = [s["path"] for s in r["sources"]]
     assert len(files) == 4 and len(set(files)) == 4
-    texts = [Path(f).read_text() for f in files]
+    texts = [Path(f).read_text(encoding="utf-8") for f in files]
     for word in ("alpha", "bravo", "charlie", "delta"):
         assert sum(word in t for t in texts) == 1
 
@@ -390,7 +390,7 @@ def test_cli_webfetch_progress_is_json_lines_and_the_report_is_the_last(site, tm
     p = W.plan(base + "/", max_pages=3)
     req = tmp_path / "f.json"
     req.write_text(json.dumps({"plan": p, "out_dir": str(tmp_path / "pages"), "delay": 0, "progress": True,
-                               "cancel_path": str(tmp_path / ".cancel")}))
+                               "cancel_path": str(tmp_path / ".cancel")}), encoding="utf-8")
     assert M.main(["webfetch", "--request", str(req)]) == 0
     lines = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
     assert all("progress" in l for l in lines[:-1]) and "pages" in lines[-1] and "progress" not in lines[-1]
@@ -435,7 +435,7 @@ def test_captured_pages_and_cli(tmp_path, monkeypatch, capsys):
     req = tmp_path / "req.json"
     req.write_text(json.dumps({"captured": [
         {"html": str(li_html), "url": "https://www.linkedin.com/in/emily-parker-lf/", "captured_at": "2026-11-12T01:02:03Z"},
-        {"html": str(site_html), "url": "https://lumenfield.example/"}]}))
+        {"html": str(site_html), "url": "https://lumenfield.example/"}]}), encoding="utf-8")
     code = M.main(["webfetch", "--request", str(req)])
     out = json.loads(capsys.readouterr().out)
     assert code == 0
@@ -451,12 +451,12 @@ def test_cli_webplan_and_webfetch(site, tmp_path, capsys):
     from livetips_m0.sheet import __main__ as M
     base, _h = site
     req = tmp_path / "p.json"
-    req.write_text(json.dumps({"url": base + "/", "max_pages": 4}))
+    req.write_text(json.dumps({"url": base + "/", "max_pages": 4}), encoding="utf-8")
     assert M.main(["webplan", "--request", str(req)]) == 0
     p = json.loads(capsys.readouterr().out)
     assert p["planned"] == 4
     req2 = tmp_path / "f.json"
-    req2.write_text(json.dumps({"plan": p, "out_dir": str(tmp_path / "pages"), "delay": 0}))
+    req2.write_text(json.dumps({"plan": p, "out_dir": str(tmp_path / "pages"), "delay": 0}), encoding="utf-8")
     assert M.main(["webfetch", "--request", str(req2)]) == 0
     f = json.loads(capsys.readouterr().out)
     assert f["summary"]["read"] >= 3 and f["suggested"]

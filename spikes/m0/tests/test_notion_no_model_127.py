@@ -78,7 +78,7 @@ def test_page_and_call_page_say_the_same_words(call, capsys):
     rule as LiveTipsCore CallLists), word for word, also after the PM edited the decisions on the call page."""
     tips = call.tmp / "2026-10-01-1000-weekly.md.tips.jsonl"
     tips.write_text(json.dumps({"kind": "situation", "source": "call_page", "lists": ["decisions"],
-                                "decisions": ["Ship on Monday instead"]}) + "\n")
+                                "decisions": ["Ship on Monday instead"]}) + "\n", encoding="utf-8")
     assert W.main(call.base) == 0
     page = next(c for c in call.calls if c[0] == "PATCH" and c[1].endswith("/children"))[2]["children"]
     lists = call_lists.read(call.md)                                             # what the call page shows
@@ -180,10 +180,10 @@ def test_the_notes_step_writes_the_register_fields_in_the_same_request(tmp_path)
     (tmp_path / "Orbit" / "pacenote").mkdir()
     snap = tmp_path / "Orbit" / "pacenote" / "decisions.md"
     snap.write_text(snapshot_text(
-        [{"date": "2026-10-01", "title": "Pilot goes to Acme first", "stated_by": "David Kim", "area": "Scope"}], "now"))
-    areas_path(snap).write_text(json.dumps(["Scope", "Budget, Q4"]))
+        [{"date": "2026-10-01", "title": "Pilot goes to Acme first", "stated_by": "David Kim", "area": "Scope"}], "now"), encoding="utf-8")
+    areas_path(snap).write_text(json.dumps(["Scope", "Budget, Q4"]), encoding="utf-8")
     md = live / "2026-10-12-1000-orbit.md"
-    md.write_text("[10:00:01] Me (en): hi\n")
+    md.write_text("[10:00:01] Me (en): hi\n", encoding="utf-8")
     seen = []
 
     def ask(system, user, max_tokens):
@@ -241,7 +241,7 @@ def test_the_area_options_live_beside_the_snapshot_not_in_it(tmp_path):
     t = snapshot_text([{"date": "2026-10-01", "title": "Acme first", "stated_by": "", "area": "Scope"}], "now")
     assert "Area options" not in t and [d["title"] for d in parse_snapshot(t)] == ["Acme first"]
     assert read_areas(snap) == []                                                          # an older snapshot: no file
-    areas_path(snap).write_text(json.dumps(["Scope", "Budget, Q4"]))
+    areas_path(snap).write_text(json.dumps(["Scope", "Budget, Q4"]), encoding="utf-8")
     assert read_areas(snap) == ["Scope", "Budget, Q4"] and areas_path(snap).name == ".decision-areas.json"
 
 
@@ -302,7 +302,7 @@ def test_model_calls_per_call_from_the_ledger(call, capsys, monkeypatch, tmp_pat
     monkeypatch.setenv("LT_AI_STAGE", "after_decision_notion")
     assert D.main(["--db", "dec1", "--title", "Orbit pilot goes to Northwind first", "--call-file", str(md)]) == 0
     capsys.readouterr()
-    rows = [json.loads(x) for x in (state.parent / "spend-ledger.jsonl").read_text().splitlines()]
+    rows = [json.loads(x) for x in (state.parent / "spend-ledger.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [r["job"] for r in rows] == ["after_notes"] * (made + 1) + ["live"]
     assert "call" not in rows[-1] and routing.call_model_calls(state, "c0ffee000001")["calls"] == made
     assert routing.call_model_calls(state, "") == {"calls": 0, "by_stage": {}}

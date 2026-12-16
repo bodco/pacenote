@@ -9,7 +9,7 @@ from livetips_m0.routing import RoutedProvider, RouteState
 
 def ledger(tmp_path, rows):
     p = tmp_path / "spend-ledger.jsonl"
-    p.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")
+    p.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n", encoding="utf-8")
     return p
 
 

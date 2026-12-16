@@ -67,6 +67,11 @@ def _series_words(live: str) -> set:
     return out
 
 
+def posix(p: str) -> str:
+    """W3: a rel path with forward slashes (a no-op on macOS)."""
+    return p.replace(os.sep, "/") if os.sep != "/" else p
+
+
 def _client_dirs(root: str, hints: set) -> Dict[str, Dict[str, str]]:
     """{parent rel path: {label: rel path}} of the folders whose name (as one word) is a hint."""
     out: Dict[str, Dict[str, str]] = {}
@@ -79,7 +84,8 @@ def _client_dirs(root: str, hints: set) -> Dict[str, Dict[str, str]]:
         for x in dirs:
             label = slug(x)
             if label and label in hints:
-                out.setdefault("" if rel_d == "." else rel_d, {})[label] = os.path.normpath(os.path.join(rel_d, x))
+                # W3: POSIX rel paths on every OS (the scope goes into requests, the store's uris and the app)
+                out.setdefault("" if rel_d == "." else posix(rel_d), {})[label] = posix(os.path.normpath(os.path.join(rel_d, x)))
     return out
 
 
@@ -235,15 +241,15 @@ def side(scope: Optional[dict], path: str) -> Optional[str]:
     if not scope or not path:
         return None
     try:
-        rel = os.path.relpath(os.path.realpath(os.path.expanduser(str(path))), scope["root"])
+        rel = posix(os.path.relpath(os.path.realpath(os.path.expanduser(str(path))), scope["root"]))
     except ValueError:
         return None
     if rel.startswith(".."):
         return None
     for lb, rels in scope.get("folders", {}).items():
-        if any(rel == r or rel.startswith(r + os.sep) for r in rels):
+        if any(rel == posix(r) or rel.startswith(posix(r) + "/") for r in rels):
             return "own" if lb == scope["client"] else "other"
-    parts = rel.split(os.sep)
+    parts = rel.split("/")
     parts[-1] = os.path.splitext(parts[-1])[0]
     return _pick(scope, set().union(*(_names(p) for p in parts)))
 

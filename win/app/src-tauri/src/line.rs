@@ -1,0 +1,83 @@
+//! The build line (Prod or Dev), baked in from line.gen.json (scripts/line-config.mjs). Every value that differs
+//! between the lines comes from here, so the rest of the shell never names a line.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Line {
+    pub line: String,
+    pub variant: String,
+    pub identifier: String,
+    pub product_name: String,
+    pub data_folder: String,
+    pub credential_target: String,
+    pub api: String,
+    pub console: String,
+    pub updates: String,
+    pub support: String,
+    /// W4 step 8: the updater's public key; empty when this build does not update itself.
+    #[serde(default)]
+    pub updater_pubkey: String,
+}
+
+const BAKED: &str = include_str!("../line.gen.json");
+
+pub fn current() -> Line {
+    serde_json::from_str(BAKED).expect("line.gen.json is written by scripts/line-config.mjs")
+}
+
+/// `%APPDATA%\<dataFolder>`: the support folder of this line (LT_SUPPORT_DIR for the core). Two lines, two folders.
+pub fn data_dir(line: &Line, appdata: Option<PathBuf>) -> Result<PathBuf, String> {
+    let base = appdata.ok_or("APPDATA is not set")?;
+    if line.data_folder.is_empty() || line.data_folder.contains(['\\', '/', ':']) {
+        return Err(format!("bad data folder: {:?}", line.data_folder));
+    }
+    Ok(base.join(&line.data_folder))
+}
+
+pub fn appdata() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(folder: &str) -> Line {
+        Line {
+            line: "dev".into(),
+            variant: "volya".into(),
+            identifier: "io.github.bodco.pacenote.dev".into(),
+            product_name: "Pacenote Dev".into(),
+            data_folder: folder.into(),
+            credential_target: "Pacenote Dev".into(),
+            api: String::new(),
+            console: String::new(),
+            updates: String::new(),
+            support: String::new(),
+            updater_pubkey: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_baked_line_parses_and_names_its_own_folder() {
+        let l = current();
+        assert!(!l.identifier.is_empty() && !l.data_folder.is_empty());
+        assert!(l.line == "prod" || l.line == "dev");
+    }
+
+    #[test]
+    fn data_dir_is_under_appdata() {
+        let d = data_dir(&line("LiveTips-dev"), Some(PathBuf::from(r"C:\Users\Mike\AppData\Roaming"))).unwrap();
+        assert_eq!(d, PathBuf::from(r"C:\Users\Mike\AppData\Roaming\LiveTips-dev"));
+    }
+
+    #[test]
+    fn data_dir_refuses_a_path_or_no_appdata() {
+        assert!(data_dir(&line(r"..\x"), Some(PathBuf::from("C:\\"))).is_err());
+        assert!(data_dir(&line(""), Some(PathBuf::from("C:\\"))).is_err());
+        assert!(data_dir(&line("LiveTips"), None).is_err());
+    }
+}

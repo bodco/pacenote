@@ -488,7 +488,7 @@ def collect(question: str, sheet=None, roots=(), max_files: int = 4000, max_byte
             if pp.suffix.lower() in (".json", ".jsonl") or pp.name.endswith(".jsonl"):
                 text = _jsonl_text(text)
             try:
-                rel = str(pp.relative_to(root))
+                rel = pp.relative_to(root).as_posix()
             except ValueError:
                 rel = pp.name
             date = _date_of(pp, rel)
@@ -507,7 +507,7 @@ def collect(question: str, sheet=None, roots=(), max_files: int = 4000, max_byte
             text = _text_of(pp, max_bytes, scope)
             if not text.strip():
                 continue
-            rel = root.name + "/" + str(pp.relative_to(root)) if str(pp).startswith(str(root)) else pp.name
+            rel = root.name + "/" + pp.relative_to(root).as_posix() if str(pp).startswith(str(root)) else pp.name
             date = _date_of(pp, pp.name)
             for head, body in chunks(text)[: max(0, max_docs - len(docs))]:
                 docs.append({"src": rel, "path": str(pp), "date": date, "head": head, "text": body, "n": None})
@@ -721,7 +721,7 @@ class FolderIndex:
                 if not text.strip():
                     continue
                 try:
-                    rel = str(pp.relative_to(root))
+                    rel = pp.relative_to(root).as_posix()
                     if str(root) in self.deep or str(root) in {os.path.expanduser(d) for d in self.deep}:
                         rel = root.name + "/" + rel             # a folder source: its name leads the citation
                 except ValueError:

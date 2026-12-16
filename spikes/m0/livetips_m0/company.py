@@ -75,7 +75,7 @@ def files(folder: str) -> List[str]:
         return []
     from .sheet.lookup import walk_files
     root = Path(folder)
-    return [str(p.relative_to(root)) for p in walk_files(root, max_files=2000) if p.name != "README.md"]
+    return [p.relative_to(root).as_posix() for p in walk_files(root, max_files=2000) if p.name != "README.md"]
 
 
 def search(folder: str, question: str, queries=(), k: int = 4, budget_chars: int = 4000,

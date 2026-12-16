@@ -24,10 +24,10 @@ if sys.argv[1] == "digest":
 
 def test_call_context_is_built_while_the_recorder_loads_its_model(tmp_path, monkeypatch):
     lt = tmp_path / "fake_lt.py"
-    lt.write_text(FAKE_LT)
+    lt.write_text(FAKE_LT, encoding="utf-8")
     proj = tmp_path / "proj"
     (proj / "_notion").mkdir(parents=True)
-    (proj / "_notion" / "current-state.md").write_text("Pilot for the support team starts on 15.01.")
+    (proj / "_notion" / "current-state.md").write_text("Pilot for the support team starts on 15.01.", encoding="utf-8")
     md = tmp_path / "live-call.md"
     started = threading.Event()
     real_build = context.build
@@ -43,16 +43,16 @@ def test_call_context_is_built_while_the_recorder_loads_its_model(tmp_path, monk
         # this waits out its 5 s and the file appears with the context not begun.
         seen["before_file"] = started.wait(5)
         tmp = tmp_path / "live-call.md.part"
-        tmp.write_text("# Live transcript: live-call\n\n")
+        tmp.write_text("# Live transcript: live-call\n\n", encoding="utf-8")
         tmp.replace(md)                     # the header right after the model load, as the recorder's Writer does
         time.sleep(0.3)                     # the first speech and its segment
         now = dt.datetime.now()
         start = now - dt.timedelta(seconds=3)
         (tmp_path / "live-call.md.timing.jsonl").write_text(json.dumps(
             {"t": start.strftime("%H:%M:%S"), "ch": "them", "seg_end": now.strftime("%H:%M:%S.%f")[:-3],
-             "written": now.strftime("%H:%M:%S.%f")[:-3]}) + "\n")
+             "written": now.strftime("%H:%M:%S.%f")[:-3]}) + "\n", encoding="utf-8")
         seen["line_at"] = now_sod()         # before the append: the engine may read the line at once
-        with md.open("a") as f:
+        with md.open("a", encoding="utf-8") as f:
             f.write("[{}] Other (en): Hi Mike, what would a rollout look like for our team?\n"
                     .format(start.strftime("%H:%M:%S")))
 
@@ -65,14 +65,14 @@ def test_call_context_is_built_while_the_recorder_loads_its_model(tmp_path, monk
     th.join()
     assert seen["before_file"], "the call context waited for the transcript file"
     out = tmp_path / "out"
-    rows = [json.loads(x) for x in (out / "live-call.app.timing.jsonl").read_text().splitlines()]
+    rows = [json.loads(x) for x in (out / "live-call.app.timing.jsonl").read_text(encoding="utf-8").splitlines()]
     ready = next(r for r in rows if r.get("outcome") == "engine_ready")
     assert ready["context_s"] >= LT_S - 0.1, "the lt runs ran"
     # the stand-in search prints no hits: engine_ready says the search part is missing, the digest came back
     assert ready["context_search"] is False and ready["context_digest"] is True
     first = next(r for r in rows if r.get("outcome") == "first_line")
     assert first["line_id"] == 0 and first["available_at"] >= seen["line_at"]
-    ctx = (out / "live-call.app.context.md").read_text()
+    ctx = (out / "live-call.app.context.md").read_text(encoding="utf-8")
     # the same context as before: the PM's note, the project state, the digest
     assert "Rollout plan for the support team" in ctx and "Pilot for the support team" in ctx
     assert "Emily asked about the rollout plan" in ctx
@@ -139,23 +139,23 @@ def test_first_question_gets_its_card_while_the_context_is_built(tmp_path, monke
 
     monkeypatch.setattr(replay_mod, "Engine", ScaledEngine)
     lt = tmp_path / "fake_lt.py"
-    lt.write_text(E2E_LT)
+    lt.write_text(E2E_LT, encoding="utf-8")
     proj = tmp_path / "proj"
     (proj / "_notion").mkdir(parents=True)
-    (proj / "_notion" / "current-state.md").write_text("Payment retries are planned for release 2.4.")
+    (proj / "_notion" / "current-state.md").write_text("Payment retries are planned for release 2.4.", encoding="utf-8")
     md = tmp_path / "live-call.md"
 
     def recorder():
         time.sleep(0.2)                     # the model load
         tmp = tmp_path / "live-call.md.part"
-        tmp.write_text("# Live transcript: live-call\n\n")
+        tmp.write_text("# Live transcript: live-call\n\n", encoding="utf-8")
         tmp.replace(md)
         now = dt.datetime.now()
         start = now - dt.timedelta(seconds=1)
         (tmp_path / "live-call.md.timing.jsonl").write_text(json.dumps(
             {"t": start.strftime("%H:%M:%S"), "ch": "them", "seg_end": now.strftime("%H:%M:%S.%f")[:-3],
-             "written": now.strftime("%H:%M:%S.%f")[:-3]}) + "\n")
-        with md.open("a") as f:
+             "written": now.strftime("%H:%M:%S.%f")[:-3]}) + "\n", encoding="utf-8")
+        with md.open("a", encoding="utf-8") as f:
             f.write("[{}] Other (en): Mike, when do payment retries ship?\n".format(start.strftime("%H:%M:%S")))
 
     th = threading.Thread(target=recorder)
@@ -166,9 +166,9 @@ def test_first_question_gets_its_card_while_the_context_is_built(tmp_path, monke
         from_start=True)
     th.join()
     out = tmp_path / "out"
-    rows = [json.loads(x) for x in (out / "live-call.app.timing.jsonl").read_text().splitlines()]
+    rows = [json.loads(x) for x in (out / "live-call.app.timing.jsonl").read_text(encoding="utf-8").splitlines()]
     ready = next(r for r in rows if r.get("outcome") == "engine_ready")
-    ctx = (out / "live-call.app.context.md").read_text()
+    ctx = (out / "live-call.app.context.md").read_text(encoding="utf-8")
     # the same context as before: the PM's note, the project state, the search hits, the digest, in that order
     assert ctx.index("When payment retries ship") < ctx.index("Payment retries are planned") \
         < ctx.index("notes/retries.md") < ctx.index("Emily asked when payment retries ship")

@@ -90,7 +90,7 @@ def test_chosen_codex_out_goes_down_the_chain_marked_until_reset(tmp_path):
     s = st.read()["codex"]
     assert s["down"] and s["reason"] == "limit" and s["until"] > time.time()
     assert not st.due("codex", 0)                        # out until the reset time, not every check interval
-    sw = [json.loads(x) for x in (tmp_path / "ai-switches.jsonl").read_text().splitlines()]
+    sw = [json.loads(x) for x in (tmp_path / "ai-switches.jsonl").read_text(encoding="utf-8").splitlines()]
     assert sw[-1]["from"] == "codex" and sw[-1]["to"] == "api" and sw[-1]["reason"] == "limit"
     # the next job goes straight to the API; the reset time passes, the ChatGPT account answers, the job goes back
     ask(rp)
@@ -149,7 +149,7 @@ def test_account_usage_reports(tmp_path):
     sp = str(tmp_path / "ai-routes.json")
     note_account_usage("code", u, sp)
     note_account_usage("codex", account_usage_codex(rl, now=1), sp)
-    d = json.loads((tmp_path / "ai-accounts.json").read_text())
+    d = json.loads((tmp_path / "ai-accounts.json").read_text(encoding="utf-8"))
     assert set(d) == {"code", "codex"} and d["code"]["windows"][1]["used_percent"] == 81.0
     # Claude Code's stream line lands on the completion; Codex events carry rate_limits anywhere
     from livetips_m0.routing import cc_event
@@ -190,7 +190,7 @@ def test_build_switches_a_failed_pass_to_the_next_ai(tmp_path, monkeypatch):
     sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
     assert sheet["route"] == "gemini" and sheet["route_switches"][0]["to"] == "gemini"
     assert any("Switched from codex to gemini" in n for n in res["notes"])
-    st = json.loads((tmp_path / "state" / "ai-routes.json").read_text())
+    st = json.loads((tmp_path / "state" / "ai-routes.json").read_text(encoding="utf-8"))
     assert st["codex"]["down"] and st["codex"]["until"] > time.time()
 
 

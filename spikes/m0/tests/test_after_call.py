@@ -17,7 +17,7 @@ def _call(tmp_path, name="2026-10-20-1000-orbit-weekly.app.md"):
     shutil.copy(FIX / "demo-call.md", md)
     (live / (name + ".tips.jsonl")).write_text(json.dumps({"kind": "situation", "decisions": ["Release on Tuesday"],
         "actions": [{"what": "send the test accounts", "due": "Friday"}], "theirs": [{"who": "Dana", "what": "share the spec"}],
-        "asks": [{"what": "who tests the pilot", "type": "question"}]}) + "\n")
+        "asks": [{"what": "who tests the pilot", "type": "question"}]}) + "\n", encoding="utf-8")
     return md
 
 
@@ -48,7 +48,7 @@ def test_memory_answers_from_this_project_only_with_the_moment(tmp_path):
 
 def test_rehearsal_questions_and_scores(tmp_path):
     base = str(tmp_path / "prep-2026-10-29-1000-demo")
-    open(base + ".brief.md", "w").write("# Live Brief: demo\nGoal: pilot plan\n")
+    open(base + ".brief.md", "w", encoding="utf-8").write("# Live Brief: demo\nGoal: pilot plan\n")
     q = rehearse.questions(base, "en", "fake", FakeProvider(lambda m, u: json.dumps({"questions": ["Who tests?", "When?", "Cost?", "Risks?", "Extra?"]})))
     assert q["questions"] == ["Who tests?", "When?", "Cost?", "Risks?"]
     s = rehearse.score(base, [{"q": "Who tests?", "a": "Our QA"}, {"q": "When?", "a": ""}], "en", "fake",
@@ -92,7 +92,7 @@ def test_a_risk_the_pm_said_gets_no_card_but_stays_in_the_wrapup(tmp_path):
 
 def test_risk_notion_needs_a_database_and_dry_runs(tmp_path, capsys):
     cfg = tmp_path / "p.md"
-    cfg.write_text("**risks_db**: `collection://abc123`\n")
+    cfg.write_text("**risks_db**: `collection://abc123`\n", encoding="utf-8")
     assert risk_notion.main(["--project-config", str(cfg), "--title", "API may slip " + LD + " pilot moves", "--dry-run"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["db"] == "abc123" and LD not in out["title"]
@@ -198,7 +198,7 @@ def test_callnotes_coverage_and_names(tmp_path):
     c = covered("Domain orbit-demo.pro, ORB-2530, expires 07.11. Emily asks whether the domain expires and the ticket", d)
     assert c["keys"][:2] == (1, 1) and c["addresses"][:2] == (1, 1) and c["numbers"][0] == 2 and c["numbers"][1] == 3
     cfg = tmp_path / "p.md"
-    cfg.write_text("| Name | Role |\n| Ann Lee | QA |\nSentry: error tracking\n")
+    cfg.write_text("| Name | Role |\n| Ann Lee | QA |\nSentry: error tracking\n", encoding="utf-8")
     b = names_block(["Mike", "Michael"], str(cfg))
     assert "Mike / Michael" in b and "Ann Lee" in b
 

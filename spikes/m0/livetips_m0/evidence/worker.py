@@ -203,7 +203,7 @@ class ChildHandle(Handle):
         self.proc = subprocess.Popen([sys.executable, "-m", "livetips_m0.evidence.request"], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                                      start_new_session=True, cwd=str(Path(__file__).resolve().parents[2]),
-                                     env=env or dict(os.environ))
+                                     env=env or dict(os.environ), encoding="utf-8")
         self.out: Optional[str] = None
         self.cancelled = False
         self.t = threading.Thread(target=self._talk, args=(json.dumps(req, ensure_ascii=False),), daemon=True)

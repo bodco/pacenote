@@ -58,11 +58,11 @@ def skill_tips(md: Path):
 
 
 def analyse_run(run: Path, calls_root: List[Path]) -> Dict:
-    meta = json.loads(next(run.glob("*.app.run.json")).read_text())
+    meta = json.loads(next(run.glob("*.app.run.json")).read_text(encoding="utf-8"))
     stem = meta["md"][:-3]
     timing = jl(run / (stem + ".app.timing.jsonl"))
     llm = jl(run / (stem + ".app.llm.jsonl"))
-    summ = json.loads((run / (stem + ".app.summary.json")).read_text()) if (run / (stem + ".app.summary.json")).exists() else {}
+    summ = json.loads((run / (stem + ".app.summary.json")).read_text(encoding="utf-8")) if (run / (stem + ".app.summary.json")).exists() else {}
     em = [s for s in timing if s.get("outcome") == "emitted"]
     asr_lag = [s["written"] - s["seg_end"] for s in em if s.get("written") and s.get("seg_end")]
     wait = [s["available_at"] - s["written"] for s in em if s.get("written")]
@@ -146,7 +146,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     res = [analyse_run(r, a.calls_root) for r in a.runs if list(r.glob("*.app.run.json"))]
     if a.json_out:
-        a.json_out.write_text(json.dumps(res, ensure_ascii=False, indent=1))
+        a.json_out.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     md = to_markdown(res)
     if a.md_out:
         a.md_out.write_text(md, encoding="utf-8")
