@@ -59,19 +59,19 @@ A row can have two layers (for example core + Swift UI): the work is then the se
 
 ## Known Windows gaps in the core (found while building this list)
 
-These are small, but slice 1 hits the first three. Checked again on main fa27dec4 (draft 2): none of them is fixed in
-main yet; the line numbers below are the ones of fa27dec4.
+These are small, but slice 1 hits the first three. Checked again on main fa27dec4 (draft 2); the line numbers below are
+the ones of fa27dec4. The Status column says where each one stands in the W4 branch `win/w4` (step 3, 16.12).
 
-| Gap | Where | Fix |
-|---|---|---|
-| The audio helper is looked up as `bin/audiocap` without `.exe` | `recorder/src/transcriber.py:57` | resolve `audiocap.exe` on Windows |
-| Whisper is hard-wired to MLX (`import mlx_whisper`) | `recorder/src/transcriber.py:945` (`class Whisper`); `FakeWhisper` (line 1077) shows the seam | second backend with the same `transcribe` interface (faster-whisper, W3). Not in main: the W3 branch `win/w3` adds only the Windows model choice (`recorder/src/asr_choice.py`, row A26), not the backend class |
-| Process stop uses `start_new_session` and SIGTERM | `recorder/src/transcriber.py` lines 706, 718, 5955-5961 | `CREATE_NEW_PROCESS_GROUP`, `terminate()`; follow `CLAUDE.md` rules on `os.kill` and `killpg` |
-| System time zone read from `/etc/localtime` | `recorder/src/transcriber.py:649` (`mac_timezone`) | `tzlocal` or `datetime.now().astimezone().tzinfo` on Windows |
-| Data folder hard-coded to `~/Library/Application Support/LiveTips` | `recorder/src/semantic.py:859` (`support_dir`, honors `LT_SUPPORT_DIR` since PB-168, Mac default otherwise), `livetips_m0/evidence/store.py:220` (`support_dir`), `livetips_m0/docs_ask.py:810` (`support_dir_default`, PB-193), `livetips_m0/identity.py:149`, `livetips_m0/learning.py:13`, `livetips_m0/routing.py:113` | one `support_dir()` helper that honors `LT_SUPPORT_DIR` and picks `%APPDATA%` on Windows |
-| Battery check calls `/usr/bin/pmset` | `livetips_m0/gentle.py:144` | `psutil.sensors_battery()` or skip on Windows |
-| `webrtcvad-wheels`, `sherpa-onnx`, `onnxruntime`, `numpy` must have Windows wheels | `app/Resources/python/*.in` | verify in the W2 spike (not verified here) |
-| Skill-side launchers are macOS-only | `recorder/bin/lt`, `on-control.sh`, `run.command`, `recorder/launchd/` | not needed: the Windows shell replaces them |
+| Gap | Where | Fix | Status (win/w4) |
+|---|---|---|---|
+| The audio helper is looked up as `bin/audiocap` without `.exe` | `recorder/src/transcriber.py:57` | resolve `audiocap.exe` on Windows | fixed: `BIN` is `bin/audiocap.exe` on Windows; the helper itself is step 4 |
+| Whisper is hard-wired to MLX (`import mlx_whisper`) | `recorder/src/transcriber.py:945` (`class Whisper`); `FakeWhisper` (line 1077) shows the seam | second backend with the same `transcribe` interface (faster-whisper, W3). Not in main: the W3 branch `win/w3` adds only the Windows model choice (`recorder/src/asr_choice.py`, row A26), not the backend class | fixed: `CT2Whisper` (`recorder/src/whisper_ct2.py`) under the same `Whisper` rules, picked by `new_whisper` from `asr_choice.rules_for()` |
+| Process stop uses `start_new_session` and SIGTERM | `recorder/src/transcriber.py` lines 706, 718, 5955-5961 | `CREATE_NEW_PROCESS_GROUP`, `terminate()`; follow `CLAUDE.md` rules on `os.kill` and `killpg` | open, small: on Windows the prompter is not started (the shell shows tips) and `terminate()` is TerminateProcess; the shell stops the call with `control/stop` and its Job Object ends every child |
+| System time zone read from `/etc/localtime` | `recorder/src/transcriber.py:649` (`mac_timezone`) | `tzlocal` or `datetime.now().astimezone().tzinfo` on Windows | fixed: `local_timezone()` reads the registry zone and maps it to IANA (`WIN_ZONES`); an unmapped zone is `null`, as from an older recorder |
+| Data folder hard-coded to `~/Library/Application Support/LiveTips` | `recorder/src/semantic.py:859` (`support_dir`, honors `LT_SUPPORT_DIR` since PB-168, Mac default otherwise), `livetips_m0/evidence/store.py:220` (`support_dir`), `livetips_m0/docs_ask.py:810` (`support_dir_default`, PB-193), `livetips_m0/identity.py:149`, `livetips_m0/learning.py:13`, `livetips_m0/routing.py:113` | one `support_dir()` helper that honors `LT_SUPPORT_DIR` and picks `%APPDATA%` on Windows | fixed for Windows by the shell: every listed helper honors `LT_SUPPORT_DIR`, and the shell sets it to `%APPDATA%\<line folder>`; the recorder itself runs from that folder (copied like `CallEngine.verifyCore`) |
+| Battery check calls `/usr/bin/pmset` | `livetips_m0/gentle.py:144` | `psutil.sensors_battery()` or skip on Windows | open (battery reads as off on Windows; the model choice reads the battery through `GetSystemPowerStatus`) |
+| `webrtcvad-wheels`, `sherpa-onnx`, `onnxruntime`, `numpy` must have Windows wheels | `app/Resources/python/*.in` | verify in the W2 spike (not verified here) | fixed: `win/component/core.lock` installs all of them from wheels on Windows (W4 step 2b) |
+| Skill-side launchers are macOS-only | `recorder/bin/lt`, `on-control.sh`, `run.command`, `recorder/launchd/` | not needed: the Windows shell replaces them | n/a |
 
 ## Checklist
 

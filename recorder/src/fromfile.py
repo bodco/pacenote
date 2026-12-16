@@ -220,7 +220,7 @@ def run(args, T) -> int:
     total = len(audio) / SR
     emit({"stage": "prepare", "done_s": 0, "total_s": round(total, 1)})
     try:
-        whisper = T.FakeWhisper(cfg) if args.fake_whisper else T.Whisper(cfg)
+        whisper = T.FakeWhisper(cfg) if args.fake_whisper else T.new_whisper(cfg)   # W4: faster-whisper on Windows
     except Exception as e:  # noqa: BLE001
         emit({"stage": "error", "error": f"whisper load failed: {e!r}"}); return 1
     # 0.10.0 (owner 12.11): the PM's dictionary (Settings > Transcription), as in a live call: the correct words go to

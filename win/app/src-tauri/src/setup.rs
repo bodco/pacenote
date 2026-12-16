@@ -5,6 +5,9 @@
 //! On first start the shell installs them into the line's folder, nothing needs admin rights:
 //!   <data>\python         the unpacked Python (swapped in only after it starts; the old one stays on any failure)
 //!   <data>\venv           a venv of it, packages from core.lock with --require-hashes
+//!   <data>\src, bin, config.json  the recorder, copied from the installer's core as on the Mac (CallEngine.verifyCore):
+//!                         its control, state and logs then live next to it in the line's folder, and a file changed
+//!                         outside the app is put back before a call
 //!   <data>\component.json what was installed (Python version, SHA-256 of the lock), so a new build with new pins
 //!                         brings every PC in line by itself, as ComponentRefresher on the Mac.
 
@@ -90,6 +93,9 @@ pub fn status(data: &Path, core: &Path) -> Result<Status, String> {
     }
     if have.lock != sha256_hex(&lock) || !venv_python(data).exists() {
         todo.push(format!("{} packages", lock_pins(&String::from_utf8_lossy(&lock)).len()));
+    }
+    if !data.join("src").join("transcriber.py").exists() {
+        todo.push("the recorder".into());
     }
     Ok(Status { ready: todo.is_empty(), todo })
 }
@@ -273,11 +279,49 @@ pub fn install(data: &Path, core: &Path, say: Say) -> Result<(), String> {
             have.lock = lock.clone();
             write_installed(data, &have)?;
         }
+        let put = verify_core(core, data)?;
+        if !put.is_empty() {
+            say(format!("Recorder files placed: {}", put.len()));
+        }
         say("The speech engine is ready".into());
         Ok(())
     })();
     let _ = fs::remove_dir_all(&stage);
     r
+}
+
+/// The recorder files the line's folder runs from (the Mac's verifyCore list, plus the Windows speech backend).
+pub const RECORDER_FILES: &[&str] = &[
+    "src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py",
+    "src/rehearsal_memory.py", "src/translate.py", "src/asr_choice.py", "src/whisper_ct2.py", "src/prompter.html",
+    "bin/read_delta.py",
+];
+
+/// Copies every recorder file whose bytes differ from the installer's copy (core/recorder/<rel>) into <data>/<rel>,
+/// through a temporary file, and config.json when the folder has none (it is the person's settings after that).
+/// -> the files it put. A file missing from the installer is skipped (an older build).
+pub fn verify_core(core: &Path, data: &Path) -> Result<Vec<String>, String> {
+    let rec = core.join("recorder");
+    let mut put = vec![];
+    let mut files: Vec<(&str, bool)> = RECORDER_FILES.iter().map(|f| (*f, true)).collect();
+    files.push(("config.json", false));
+    for (rel, keep_in_step) in files {
+        let src = rec.join(rel);
+        let Ok(want) = fs::read(&src) else { continue };
+        let dst = data.join(rel);
+        match fs::read(&dst) {
+            Ok(have) if have == want || !keep_in_step => continue,
+            _ => {}
+        }
+        if let Some(dir) = dst.parent() {
+            fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        let tmp = dst.with_extension("new");
+        fs::write(&tmp, &want).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        fs::rename(&tmp, &dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+        put.push(rel.to_string());
+    }
+    Ok(put)
 }
 
 fn write_installed(data: &Path, have: &Installed) -> Result<(), String> {
@@ -349,23 +393,66 @@ mod tests {
     }
 
     #[test]
+    fn the_recorder_is_copied_into_the_line_folder_and_a_changed_file_is_put_back() {
+        let (data, core) = (tmp("vc-data"), tmp("vc-core"));
+        let rec = core.join("recorder");
+        fs::create_dir_all(rec.join("src")).unwrap();
+        fs::create_dir_all(rec.join("bin")).unwrap();
+        fs::write(rec.join("src").join("transcriber.py"), "v1").unwrap();
+        fs::write(rec.join("bin").join("read_delta.py"), "rd").unwrap();
+        fs::write(rec.join("config.json"), "{}").unwrap();
+        let mut put = verify_core(&core, &data).unwrap();
+        put.sort();
+        assert_eq!(put, ["bin/read_delta.py", "config.json", "src/transcriber.py"]);
+        assert!(verify_core(&core, &data).unwrap().is_empty(), "nothing to do the second time");
+        // a file changed outside the app comes back; the person's config.json stays
+        fs::write(data.join("src").join("transcriber.py"), "changed").unwrap();
+        fs::write(data.join("config.json"), r#"{"me_lang":"en"}"#).unwrap();
+        assert_eq!(verify_core(&core, &data).unwrap(), ["src/transcriber.py"]);
+        assert_eq!(fs::read_to_string(data.join("src").join("transcriber.py")).unwrap(), "v1");
+        assert_eq!(fs::read_to_string(data.join("config.json")).unwrap(), r#"{"me_lang":"en"}"#);
+        let _ = (fs::remove_dir_all(&data), fs::remove_dir_all(&core));
+    }
+
+    #[test]
     fn the_status_follows_the_pins_so_a_new_build_updates_every_pc() {
         let (data, core) = (tmp("st-data"), tmp("st-core"));
         fs::write(core.join("python.json"), r#"{"version":"3.13.18","url":"u","sha256":"s","size":22000000}"#).unwrap();
         fs::write(core.join("core.lock"), "numpy==2.5.4 \\\n    --hash=sha256:aa\n").unwrap();
         let s = status(&data, &core).unwrap();
         assert!(!s.ready);
-        assert_eq!(s.todo, ["Python 3.13.18, about 22 MB", "1 packages"]);
+        assert_eq!(s.todo, ["Python 3.13.18, about 22 MB", "1 packages", "the recorder"]);
         fs::create_dir_all(data.join("python")).unwrap();
         fs::write(python_exe(&data), "").unwrap();
         fs::create_dir_all(data.join("venv").join("Scripts")).unwrap();
         fs::write(venv_python(&data), "").unwrap();
         let lock = sha256_hex(&fs::read(core.join("core.lock")).unwrap());
         write_installed(&data, &Installed { python: "3.13.18".into(), lock }).unwrap();
+        fs::create_dir_all(data.join("src")).unwrap();
+        fs::write(data.join("src").join("transcriber.py"), "").unwrap();
         assert!(status(&data, &core).unwrap().ready);
         // a new lock in a new build: the packages step comes back, Python stays
         fs::write(core.join("core.lock"), "numpy==2.5.5 \\\n    --hash=sha256:bb\n").unwrap();
         assert_eq!(status(&data, &core).unwrap().todo, ["1 packages"]);
         let _ = (fs::remove_dir_all(&data), fs::remove_dir_all(&core));
+    }
+}
+
+/// The real install against a real line folder, run by hand only:
+/// `PN_REAL_DATA=<data> PN_REAL_CORE=<core> cargo test real_install -- --ignored --nocapture`
+#[cfg(test)]
+mod real {
+    #[test]
+    #[ignore]
+    fn real_install() {
+        let (Some(data), Some(core)) = (std::env::var_os("PN_REAL_DATA"), std::env::var_os("PN_REAL_CORE")) else {
+            panic!("set PN_REAL_DATA and PN_REAL_CORE");
+        };
+        let (data, core) = (std::path::PathBuf::from(data), std::path::PathBuf::from(core));
+        println!("before: {:?}", super::status(&data, &core).unwrap());
+        super::install(&data, &core, &mut |l| println!("{l}")).unwrap();
+        let s = super::status(&data, &core).unwrap();
+        println!("after: {s:?}");
+        assert!(s.ready);
     }
 }
