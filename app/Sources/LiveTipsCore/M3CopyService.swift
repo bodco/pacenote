@@ -11,8 +11,9 @@ import Foundation
 // presses Delete from server (one call of the `deleteOnServer` port for that one file) or Keep (no call at all). No pass,
 // no watcher event and no app start ever calls that port.
 //
-// Everything that talks to the engine or the server is an injected port, so CoreChecks runs it with fakes. The bridge of
-// app-T2 (`SX3Engine`) has no mirror command yet; wiring the ports to it is a follow-up of that file's owner.
+// Everything that talks to the engine or the server is an injected port, so CoreChecks runs it with fakes. PB-122-int-M
+// (D9): `M3Copy.workerPorts` binds the pass to the worker ops `mirror_check` and `mirror_sweep`, and `M3Registry` keeps one
+// service per M3 project (the app's `M3Host` feeds it the registry, the flag and the worker's `mode` events).
 
 public enum M3Copy {
     /// The engine's reserved folder for temporary files of data writes (`sx3/workspace.py` TMP_DIR): never a change.
@@ -128,6 +129,92 @@ public enum M3Copy {
     public static func isReadOnly(_ path: String) -> Bool {
         guard let mode = (try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions] as? NSNumber else { return false }
         return mode.uint16Value & 0o222 == 0
+    }
+
+    // MARK: PB-122-int-M (D9): the worker's `mirror` event
+
+    /// The restore notice of section 5 (`storage.m3.restored.notice`, {file} and {days}): the user notification and the
+    /// line on the project's copy page. `Notice.textKey` stays the app-T1 text with the folder.
+    public static let restoredNoticeKey = "storage.m3.restored.notice"
+
+    public static func restoredNoticeArgs(_ n: Notice) -> [String: String]? {
+        guard case let .restored(file, _, days) = n else { return nil }
+        let name = (file as NSString).lastPathComponent
+        return ["file": name.isEmpty ? file : name, "days": String(days)]
+    }
+
+    /// The `mirror` event (section 3) as one done pass: an overwritten file was changed and saved aside, any other
+    /// restored file was deleted or renamed (no aside, so no notice), `own_new` went up, `own_removed` is still on the
+    /// server. The event carries no status, so an engine that skipped the own files (`own_upload_held`) cannot be told
+    /// apart here (a request to the worker's owner).
+    public static func passResult(_ m: SX3Engine.MirrorReport) -> PassResult {
+        var r = PassResult()
+        for rel in m.restored where safeRel(rel) { r.restored[rel] = "deleted" }
+        for o in m.overwritten where safeRel(o.rel) {
+            r.restored[o.rel] = "changed"
+            if !o.aside.isEmpty { r.aside[o.rel] = o.aside }
+        }
+        r.uploaded = m.ownNew.filter(safeRel)
+        r.ownStillOnServer = m.ownRemoved.filter(safeRel)
+        return r
+    }
+
+    /// The ports of one project's copy over the worker. `projectID` is the server id (D5, resolved per pass so an app
+    /// start offline still builds the service); a pass is `mirror_check`, at app start followed by `mirror_sweep`
+    /// (old saved-aside versions). Any failure is "no result" (nothing changes). Delete from server has no worker op yet:
+    /// it answers false and the file stays listed.
+    public static func workerPorts(projectID: @escaping () async throws -> String, root: String,
+                                   request: @escaping (SX3Engine.Command) async throws -> SX3Engine.Event,
+                                   newID: @escaping () -> String,
+                                   notify: @escaping (Notice) -> Void, removedChanged: @escaping ([String]) -> Void) -> M3CopyService.Ports {
+        M3CopyService.Ports(runPass: { trigger in
+            guard let pid = try? await projectID(), !pid.isEmpty,
+                  case .mirror(let m)? = try? await request(.mirrorCheck(id: newID(), project: pid, root: root)) else { return nil }
+            if trigger == .appStart { _ = try? await request(.mirrorSweep(id: newID(), project: pid, root: root)) }
+            return passResult(m)
+        }, deleteOnServer: { _ in false }, notify: notify, removedChanged: removedChanged)
+    }
+}
+
+/// PB-122-int-M (D9): one `M3CopyService` per project kept as a copy (M3) while the flag `sx3` is on. `reconcile` builds
+/// a service for a new M3 project (or one whose folder moved) and drops the service of a project that left M3, after
+/// stopping its watcher. Building reads the choices file: call `reconcile` off the main thread.
+public final class M3Registry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bySlug: [String: M3CopyService] = [:]
+    public init() {}
+
+    public struct Change {
+        public var added: [M3CopyService] = []
+        public var dropped: [String] = []
+    }
+
+    public var slugs: [String] { lock.withLock { bySlug.keys.sorted() } }
+    public func service(slug: String) -> M3CopyService? { lock.withLock { bySlug[slug] } }
+
+    @discardableResult
+    public func reconcile(_ projects: [Project], flagOn: Bool, make: (Project) -> M3CopyService) -> Change {
+        let want = flagOn ? projects.filter { $0.storageMode == .serverCopy && !$0.slug.isEmpty && !$0.root.isEmpty } : []
+        var ch = Change()
+        let wanted = Dictionary(want.map { ($0.slug, $0) }, uniquingKeysWith: { a, _ in a })
+        var stop: [M3CopyService] = []
+        // one lock for the whole pass: two overlapping calls never build two services for one project (`make` must not
+        // call back into the registry)
+        lock.lock()
+        var next: [String: M3CopyService] = [:]
+        for (slug, s) in bySlug {
+            if let p = wanted[slug], p.root == s.root { next[slug] = s } else { stop.append(s); ch.dropped.append(slug) }
+        }
+        for (slug, p) in wanted.sorted(by: { $0.key < $1.key }) where next[slug] == nil {
+            let s = make(p)
+            next[slug] = s
+            ch.added.append(s)
+        }
+        bySlug = next
+        lock.unlock()
+        for s in stop { s.update(mode: .server, flagOn: false) }     // stops the watcher; nothing is deleted
+        ch.dropped.sort()
+        return ch
     }
 }
 
