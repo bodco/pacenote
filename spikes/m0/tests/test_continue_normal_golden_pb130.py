@@ -14,6 +14,9 @@ SRC = Path(__file__).absolute().parents[3] / "recorder" / "src" / "transcriber.p
 GOLDEN = Path(__file__).absolute().parent / "golden" / "continue_normal_call_pb130.json"
 sys.path.insert(0, str(SRC.parent))
 VOLATILE = ("pid", "timezone")          # the process id and the Mac's time zone name differ per run
+# Fields added to status.json after the golden was recorded, with the value a normal start must give them. They are
+# checked here and left out of the byte comparison, which stays about what PB-130 could have changed.
+ADDED_AFTER = {"queue_s": 0.0, "asr_behind": False}   # W4 step 3: the transcript lag for the Windows panel
 AT = dt.datetime(2026, 11, 26, 14, 30, 0).timestamp()
 
 
@@ -38,6 +41,8 @@ def run_normal_start(T, tmp_path: Path, monkeypatch, ui_lang: str) -> dict:
     for k, v in (("ROOT", root), ("CONTROL", root / "control"), ("STATE", root / "state"), ("LOGS", root / "logs")):
         monkeypatch.setattr(T, k, v)
     monkeypatch.setattr(T, "now", lambda: AT)
+    if hasattr(T, "ASR") and hasattr(T.ASR, "rules_for"):   # W4: the golden is a Mac start (the Mac's model list)
+        monkeypatch.setattr(T.ASR, "rules_for", lambda platform=None: T.ASR.RULES)
     monkeypatch.setattr(sys, "argv", ["transcriber.py", "--from-control", "--fake-whisper"])
     statuses = []
     real = T.write_json_atomic
@@ -74,6 +79,8 @@ def T():
 def test_normal_call_byte_identical(T, tmp_path, monkeypatch, ui_lang):
     got = run_normal_start(T, tmp_path, monkeypatch, ui_lang)
     want = json.loads(GOLDEN.read_text(encoding="utf-8"))[ui_lang]
+    for k, v in ADDED_AFTER.items():
+        assert got["status"].pop(k) == v, k
     assert got == want
     assert "call continued" not in got["text"] and "дзвінок продовжено" not in got["text"]
     assert not {"resumed", "resumed_n", "resumed_at"} & set(got["status"])
