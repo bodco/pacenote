@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { describeChoice, lagsBehind, type Choice } from "./choice";
+import { audioWarning, elapsed, lagLine, stateLabel, type CallView } from "./call";
 import { describeTodo, parseProgress, progressLabel, type Progress, type Status } from "./setup";
 
 type Line = { line: string; productName: string; identifier: string; api: string };
@@ -20,6 +21,13 @@ export function App() {
   const [installing, setInstalling] = useState(false);
   const [step, setStep] = useState<string | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
+  const [title, setTitle] = useState("");
+  const [meLang, setMeLang] = useState("en");
+  const [call, setCall] = useState<CallView | null>(null);
+  const [inCall, setInCall] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [lastFile, setLastFile] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now());
 
   const refresh = () =>
     invoke<Choice>("pn_speech_model").then(setChoice, (e) => setErr(String(e)));
@@ -35,6 +43,24 @@ export function App() {
 
   useEffect(() => {
     load();
+    invoke<CallView | null>("pn_call_state").then((v) => {
+      if (v) {
+        setInCall(true);
+        setCall(v);
+      }
+    });
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    const un5 = listen<CallView>("pn://call-status", (e) => {
+      setInCall(true);
+      setCall(e.payload);
+    });
+    const un6 = listen<{ ok: boolean; file: string; error: string | null }>("pn://call-done", (e) => {
+      setInCall(false);
+      setEnding(false);
+      setCall(null);
+      setLastFile(e.payload.file || null);
+      if (!e.payload.ok) setErr(e.payload.error || "The recorder stopped");
+    });
     const un3 = listen<{ text: string }>("pn://setup-line", (e) => {
       const p = parseProgress(e.payload.text);
       if (p) setProgress(p);
@@ -55,23 +81,14 @@ export function App() {
       if (!e.payload.ok) setErr(e.payload.error || "The speed test stopped");
       refresh();
     });
-    const install = () => {
-    setErr(null);
-    setStep(null);
-    setInstalling(true);
-    invoke("pn_setup").catch((e) => {
-      setInstalling(false);
-      setErr(String(e));
-    });
-  };
-
-  const needsSetup = ov?.setup != null && !ov.setup.ready;
-
-  return () => {
+    return () => {
       un1.then((f) => f());
       un2.then((f) => f());
       un3.then((f) => f());
       un4.then((f) => f());
+      un5.then((f) => f());
+      un6.then((f) => f());
+      clearInterval(tick);
     };
   }, []);
 
@@ -97,6 +114,26 @@ export function App() {
 
   const needsSetup = ov?.setup != null && !ov.setup.ready;
 
+  const startCall = () => {
+    setErr(null);
+    setLastFile(null);
+    setInCall(true);
+    invoke("pn_call_start", { args: { title, meLang, uiLang: "en" } }).catch((e) => {
+      setInCall(false);
+      setErr(String(e));
+    });
+  };
+
+  const endCall = () => {
+    setEnding(true);
+    invoke("pn_call_stop").catch((e) => {
+      setEnding(false);
+      setErr(String(e));
+    });
+  };
+
+  const canStart = !!ov?.core && !needsSetup && !installing && !busy && !inCall && title.trim().length > 0;
+
   return (
     <main style={{ font: "14px/1.45 system-ui, sans-serif", color: "#1C1D21", padding: 20 }}>
       <h1 style={{ fontSize: 20, margin: "0 0 12px" }}>{ov?.line.productName ?? "Pacenote"}</h1>
@@ -117,6 +154,34 @@ export function App() {
           {installing && progress && <p>{progressLabel(progress)}</p>}
         </section>
       )}
+      <section style={box}>
+        <h2 style={{ fontSize: 15, margin: "0 0 8px" }}>Call</h2>
+        {!inCall && (
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <input aria-label="Call title" placeholder="Call title, e.g. Weekly sync with Mike" value={title}
+              onChange={(e) => setTitle(e.target.value)} style={{ flex: "1 1 240px", padding: 6 }} />
+            <select aria-label="Your language" value={meLang} onChange={(e) => setMeLang(e.target.value)}>
+              <option value="en">I speak English</option>
+              <option value="uk">I speak Ukrainian</option>
+            </select>
+            <button disabled={!canStart} onClick={startCall}>Start call</button>
+          </div>
+        )}
+        {inCall && (
+          <div data-testid="call">
+            <p>
+              <b>{call ? stateLabel(call) : "Starting"}</b>
+              {call?.startedAt && call.state === "recording" ? ` ${elapsed(call.startedAt, now)}` : ""}
+              {call ? `, ${call.lines} lines` : ""}
+            </p>
+            {call && lagLine(call) && <p>{lagLine(call)}</p>}
+            {call && audioWarning(call) && <p style={{ color: "#B54708" }}>{audioWarning(call)}</p>}
+            {call?.errors.map((e) => <p key={e} style={{ color: "#B42318" }}>{e}</p>)}
+            <button disabled={ending} onClick={endCall}>{ending ? "Ending..." : "End call"}</button>
+          </div>
+        )}
+        {lastFile && <p data-testid="last-file">Transcript: {lastFile}</p>}
+      </section>
       <section style={box}>
         <h2 style={{ fontSize: 15, margin: "0 0 8px" }}>Speech model</h2>
         {ov && !ov.core && !needsSetup && <p>{ov.coreError}</p>}
