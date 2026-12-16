@@ -660,7 +660,7 @@ WIN_ZONES = {
     "Central European Standard Time": "Europe/Warsaw", "Romance Standard Time": "Europe/Paris",
     "GMT Standard Time": "Europe/London", "Greenwich Standard Time": "Atlantic/Reykjavik", "UTC": "Etc/UTC",
     "Turkey Standard Time": "Europe/Istanbul", "Israel Standard Time": "Asia/Jerusalem", "Russian Standard Time": "Europe/Moscow",
-    "Arabian Standard Time": "Asia/Dubai", "India Standard Time": "Asia/Calcutta", "China Standard Time": "Asia/Shanghai",
+    "Arabian Standard Time": "Asia/Dubai", "India Standard Time": "Asia/Kolkata", "China Standard Time": "Asia/Shanghai",
     "Tokyo Standard Time": "Asia/Tokyo", "Singapore Standard Time": "Asia/Singapore", "AUS Eastern Standard Time": "Australia/Sydney",
     "Eastern Standard Time": "America/New_York", "Central Standard Time": "America/Chicago",
     "Mountain Standard Time": "America/Denver", "US Mountain Standard Time": "America/Phoenix",
