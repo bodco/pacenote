@@ -27,6 +27,7 @@ export function App() {
   const [inCall, setInCall] = useState(false);
   const [ending, setEnding] = useState(false);
   const [lastFile, setLastFile] = useState<string | null>(null);
+  const [notes, setNotes] = useState<{ ok: boolean; path: string | null; error: string | null } | null>(null);
   const [now, setNow] = useState(Date.now());
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [keyDraft, setKeyDraft] = useState("");
@@ -64,6 +65,7 @@ export function App() {
       setLastFile(e.payload.file || null);
       if (!e.payload.ok) setErr(e.payload.error || "The recorder stopped");
     });
+    const un7 = listen<{ ok: boolean; path: string | null; error: string | null }>("pn://call-notes", (e) => setNotes(e.payload));
     const un3 = listen<{ text: string }>("pn://setup-line", (e) => {
       const p = parseProgress(e.payload.text);
       if (p) setProgress(p);
@@ -91,6 +93,7 @@ export function App() {
       un4.then((f) => f());
       un5.then((f) => f());
       un6.then((f) => f());
+      un7.then((f) => f());
       clearInterval(tick);
     };
   }, []);
@@ -120,6 +123,7 @@ export function App() {
   const startCall = () => {
     setErr(null);
     setLastFile(null);
+    setNotes(null);
     setInCall(true);
     invoke("pn_call_start", { args: { title, meLang, uiLang: "en" } }).catch((e) => {
       setInCall(false);
@@ -197,6 +201,9 @@ export function App() {
           </div>
         )}
         {lastFile && <p data-testid="last-file">Transcript: {lastFile}</p>}
+        {notes && !notes.ok && !notes.error && <p>Writing the notes of the call...</p>}
+        {notes?.ok && notes.path && <p data-testid="notes">Notes: {notes.path}</p>}
+        {notes?.error && <p style={{ color: "#B42318" }}>{notes.error}</p>}
         {hasKey === false && !inCall && <p>Tips need your Claude API key (below). Without it the call is transcribed only.</p>}
       </section>
       <section style={box}>

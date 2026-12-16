@@ -258,6 +258,7 @@ fn pn_call_start(
     let python = core.python.clone();
     let core_root = core.root.clone();
     let identifier = l.identifier.clone();
+    let identifier2 = l.identifier.clone();
     std::thread::spawn(move || {
         let mut last: Option<call::CallView> = None;
         let mut live = Live::new(&app, &data, req, identifier);
@@ -299,7 +300,10 @@ fn pn_call_start(
         set_call_menu(&app, false);
         let file = call::read_status(&data).map(|s| call::view(&s).file).or(last.map(|v| v.file)).unwrap_or_default();
         let error = (!ok).then(|| recorder_tail(&data));
-        let _ = app.emit("pn://call-done", CallDone { ok, file, error });
+        let _ = app.emit("pn://call-done", CallDone { ok, file: file.clone(), error });
+        if ok && !file.is_empty() {
+            write_notes(&app, &python, &core_root, &data, &identifier2, PathBuf::from(file));
+        }
     });
     Ok(())
 }
@@ -415,6 +419,34 @@ impl Live {
             let _ = c.wait();
         }
     }
+}
+
+#[derive(Clone, Serialize)]
+struct NotesDone {
+    ok: bool,
+    path: Option<String>,
+    error: Option<String>,
+}
+
+/// After a call: its notes (livetips_m0.callnotes), when the line has a Claude key. `pn://call-notes` when done.
+fn write_notes(app: &AppHandle, python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, identifier: &str, md: PathBuf) {
+    let Ok(Some(key)) = secret::get(&secret::target(identifier)) else { return };
+    if tips::find_notes(&md).is_some() {
+        return;
+    }
+    let _ = app.emit("pn://call-notes", NotesDone { ok: false, path: None, error: None }); // started
+    let r = tips::notes(python, core, data, &md, &key).and_then(|mut c| {
+        let mut child = c.spawn().map_err(|e| e.to_string())?;
+        let _ = job::adopt(&child);
+        child.wait().map_err(|e| e.to_string())
+    });
+    let path = tips::find_notes(&md).map(|p| p.display().to_string());
+    let ok = matches!(&r, Ok(s) if s.success()) && path.is_some();
+    let error = (!ok).then(|| match r {
+        Err(e) => e,
+        Ok(_) => "The notes were not written (see logs/notes.log)".into(),
+    });
+    let _ = app.emit("pn://call-notes", NotesDone { ok, path, error });
 }
 
 /// The tips panel: on top, out of the taskbar, hidden from screen capture (WDA_EXCLUDEFROMCAPTURE, as the Mac panel's

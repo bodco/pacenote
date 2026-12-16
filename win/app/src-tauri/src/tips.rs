@@ -131,6 +131,40 @@ pub fn engine(python: &Path, core: &Path, data: &Path, f: &EngineFiles, key: &st
     Ok(c)
 }
 
+/// The call's notes after the call (CallEngine.writeCallNotes): `python -m livetips_m0.callnotes` on Sonnet, the key
+/// in the child's environment only, output to logs/notes.log.
+pub fn notes(python: &Path, core: &Path, data: &Path, md: &Path, key: &str) -> Result<Command, String> {
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("logs").join("notes.log"))
+        .map_err(|e| format!("notes.log: {e}"))?;
+    let log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let mut c = Command::new(python);
+    c.args(["-m", "livetips_m0.callnotes", "--md"]).arg(md).args(["--model", "claude-sonnet-5-5", "--lang", "auto", "--aliases", ""])
+        .current_dir(core.join("spikes").join("m0"));
+    crate::sidecar::core_env(&mut c, data);
+    c.env("CLAUDE_API", key)
+        .env_remove("ANTHROPIC_API_KEY")
+        .env("LT_AI_JOB", "after")
+        .env("LT_AI_ROUTE", "api")
+        .env("LT_AI_AUTO", "0")
+        .env("LT_AI_STAGE", "after_notes")
+        .env("LT_AI_STATE", data.join("state").join("ai-state.json"))
+        .env("PYTHONDONTWRITEBYTECODE", "1");
+    c.stdout(log).stderr(log2);
+    Ok(c)
+}
+
+/// The notes file of a transcript: <stem>.notes.md next to it or in the call folder's work folder (call_layout).
+pub fn find_notes(md: &Path) -> Option<PathBuf> {
+    let name = md.file_name()?.to_string_lossy().into_owned();
+    let stem = name.strip_suffix(".md").unwrap_or(&name).to_string();
+    let want = format!("{stem}.notes.md");
+    let dir = md.parent()?;
+    [dir.join(&want), dir.join(".work").join(&want)].into_iter().find(|p| p.exists())
+}
+
 /// What a message of the page asks the shell to do. Slice 1 acts on the call itself; the rest is logged.
 #[derive(Debug, PartialEq)]
 pub enum Action {
@@ -263,6 +297,19 @@ mod tests {
         assert_eq!(action(&json!({"action": "usage", "e": "x"})), Action::Ignore);
         assert_eq!(action(&json!({"action": "rate", "id": 3})), Action::Log("not on Windows yet: rate".into()));
         assert!(matches!(action(&json!({"action": "jserror", "where": "feed", "msg": "boom"})), Action::Log(s) if s.contains("boom")));
+    }
+
+    #[test]
+    fn notes_are_found_next_to_the_transcript_or_in_its_work_folder() {
+        let d = tmp("notes");
+        let md = d.join("2026-12-16-call.app.md");
+        assert_eq!(find_notes(&md), None);
+        fs::create_dir_all(d.join(".work")).unwrap();
+        fs::write(d.join(".work").join("2026-12-16-call.app.notes.md"), "n").unwrap();
+        assert_eq!(find_notes(&md), Some(d.join(".work").join("2026-12-16-call.app.notes.md")));
+        fs::write(d.join("2026-12-16-call.app.notes.md"), "n").unwrap();
+        assert_eq!(find_notes(&md), Some(d.join("2026-12-16-call.app.notes.md")));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
