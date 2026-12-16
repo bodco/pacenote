@@ -28,7 +28,7 @@ CLASS_MAC_ONLY = "mac_only"
 # Every suffix passed to a sidecar helper by recorder/src, spikes/m0/livetips_m0 and app/Sources (scan of 11.12.2026;
 # the test keeps this list complete). The Swift app writes the same names with an ".app" stem; see sidecar_class.
 _UPLOAD = (
-    ".actions.jsonl .agenda.json .analysis.json .app.context.md .app.llm.jsonl .app.run.json .app.summary.json "
+    ".actions.jsonl .agenda.json .analysis.json .app.context.md .app.held.jsonl .app.llm.jsonl .app.run.json .app.summary.json "
     ".app.threads.jsonl .app.timing.jsonl .app.tips.jsonl .brief.md .brief.orig.md .brief.prev.md .brief.preverify.md "
     ".cards-fired.jsonl .cards.json .context-correction.txt .context.json .crm-log.json .crm.json .crm.md "
     ".decision-register.json .deck.json .digest.md .drive.json .edits.jsonl .facts.json .feedback.jsonl .inbox.jsonl "

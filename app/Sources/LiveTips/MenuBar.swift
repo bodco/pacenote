@@ -1259,8 +1259,11 @@ final class StartCallModel: ObservableObject {
             reg.lastUsedAt[used] = at
             try? reg.save(to: url)
         }
-        return ["project_dir": root, "title": title.isEmpty ? (project?.name ?? workspace?.name ?? "Meeting") : title,
+        let sentTitle = title.isEmpty ? (project?.name ?? workspace?.name ?? "Meeting") : title
+        return ["project_dir": root, "title": sentTitle,
                 "slug": project?.slug ?? workspace?.name.lowercased() ?? "", "call_type": callType, "audience": audience,
+                // PB-250: the call type kept for this series in the tips window, else "auto" (the engine reads the calendar)
+                "call_kind": CallModeDefaults.request(slug: languageSlug, title: sentTitle, in: .standard),
                 "hiring_role": callType == "interview" ? hiringRole : "", "tip_model": tipModel,
                 "me_lang": langs.me, "langs": langs.langs, "me_langs": langs.meLangs,
                 "context": cleanContext(dirs: found.folderDirs), "participants": people, "pm_projects": pmProjects,

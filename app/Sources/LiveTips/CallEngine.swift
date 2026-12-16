@@ -873,7 +873,8 @@ final class CallEngine {
         // Call context: the PM's note, the project's current state and local files found for it (lt search).
         sc["call_context"] = callContext
         // The meeting concept of this call (Start call): type, audience, interview role, tip model.
-        for k in ["call_type", "audience", "hiring_role"] { if let v = callRequest[k] as? String, !v.isEmpty { sc[k] = v } }
+        // PB-250: call_kind too (a type kept for the series, or "auto": the engine sets the mode from the calendar)
+        for k in ["call_type", "audience", "hiring_role", "call_kind"] { if let v = callRequest[k] as? String, !v.isEmpty { sc[k] = v } }
         sc["ai"] = AIRoute.sidecarBlock(config: c)      // 0.8.2: models live in Settings > AI only, not per call
         // 0.9.6 (owner): monthly limits per provider, and the call agent behind its flag (economy: a file, live)
         sc["provider_caps"] = ProviderLimits.caps(c.providerBudgets)

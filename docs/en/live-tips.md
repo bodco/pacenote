@@ -431,6 +431,22 @@ default is facts or silence: answers to questions, facts for the live topic, "fi
 date", "your turn" and red flags. Turn proactive tips on in ⚙ Call when you want them
 (`tips.proactive` in `settings.yaml`).
 
+**Call modes by call type (the app, PB-250).** The tips window's menu (⋯) shows the call type and
+its mode. The type comes from the calendar event (its title and the audience, for example "stand-up",
+"daily" or "1:1" in the title) unless you picked one for this meeting series:
+
+| Call type | Mode | What you see |
+|---|---|---|
+| Client call, Rehearsal | All tips | Everything, as before |
+| Client stand-up, Internal daily, PM stand-up | Only when you are asked | A tip only when someone names you or asks you, or it is your turn; no risk or question cards |
+| 1:1 | Notes only | No live tips; the speech card, the agenda and HELP NOW stay |
+
+A call of no listed type gets all tips. Pick another type in the menu and it is kept for every call of
+the series; "Reset to the type from the calendar" forgets the pick. Cards a mode does not show still
+go into the notes (the call picture, commitments and the wrap-up keep running). Prepared cards and
+Meeting Sheet cards follow the mode too: in "Only when you are asked" and "Notes only" they are not
+shown; HELP NOW always answers, and "Only when you are asked" keeps "Your turn: slide N".
+
 **When you ask the questions.** Any call can switch between you asking and you being asked.
 The skill notices the stretches where you ask and the other side answers, tracks your
 planned questions (asked, answered, partial) and tips where an answer is vague. The wrap-up
