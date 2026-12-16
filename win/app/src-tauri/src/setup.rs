@@ -293,12 +293,31 @@ pub fn install(data: &Path, core: &Path, say: Say) -> Result<(), String> {
     r
 }
 
-/// The recorder files the line's folder runs from (the Mac's verifyCore list, plus the Windows speech backend).
+/// The recorder files the line's folder runs from (the Mac's verifyCore list, plus the Windows speech backend). Every
+/// other module the installer carries in recorder/src is copied too (recorder_files), so a new import of the
+/// transcriber (PB-255 heard_variants) never misses on Windows.
 pub const RECORDER_FILES: &[&str] = &[
     "src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py",
     "src/rehearsal_memory.py", "src/translate.py", "src/asr_choice.py", "src/whisper_fw.py", "src/prompter.html",
     "bin/read_delta.py", "bin/audiocap.exe",
 ];
+
+/// RECORDER_FILES plus every .py and .html file in <rec>/src, sorted, each once.
+pub fn recorder_files(rec: &Path) -> Vec<String> {
+    let mut v: Vec<String> = RECORDER_FILES.iter().map(|f| f.to_string()).collect();
+    if let Ok(rd) = fs::read_dir(rec.join("src")) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let ok = e.file_type().map(|t| t.is_file()).unwrap_or(false) && (name.ends_with(".py") || name.ends_with(".html"));
+            let rel = format!("src/{name}");
+            if ok && !v.contains(&rel) {
+                v.push(rel);
+            }
+        }
+    }
+    v.sort();
+    v
+}
 
 /// Copies every recorder file whose bytes differ from the installer's copy (core/recorder/<rel>) into <data>/<rel>,
 /// through a temporary file, and config.json when the folder has none (it is the person's settings after that).
@@ -306,9 +325,10 @@ pub const RECORDER_FILES: &[&str] = &[
 pub fn verify_core(core: &Path, data: &Path) -> Result<Vec<String>, String> {
     let rec = core.join("recorder");
     let mut put = vec![];
-    let mut files: Vec<(&str, bool)> = RECORDER_FILES.iter().map(|f| (*f, true)).collect();
-    files.push(("config.json", false));
+    let mut files: Vec<(String, bool)> = recorder_files(&rec).into_iter().map(|f| (f, true)).collect();
+    files.push(("config.json".into(), false));
     for (rel, keep_in_step) in files {
+        let rel = rel.as_str();
         let src = rec.join(rel);
         let Ok(want) = fs::read(&src) else { continue };
         let dst = data.join(rel);
@@ -402,11 +422,14 @@ mod tests {
         fs::create_dir_all(rec.join("src")).unwrap();
         fs::create_dir_all(rec.join("bin")).unwrap();
         fs::write(rec.join("src").join("transcriber.py"), "v1").unwrap();
+        fs::write(rec.join("src").join("heard_variants.py"), "hv").unwrap(); // a module no list names (PB-255)
+        fs::write(rec.join("src").join("audiocap.swift"), "mac").unwrap(); // not Python: stays out
         fs::write(rec.join("bin").join("read_delta.py"), "rd").unwrap();
         fs::write(rec.join("config.json"), "{}").unwrap();
         let mut put = verify_core(&core, &data).unwrap();
         put.sort();
-        assert_eq!(put, ["bin/read_delta.py", "config.json", "src/transcriber.py"]);
+        assert_eq!(put, ["bin/read_delta.py", "config.json", "src/heard_variants.py", "src/transcriber.py"]);
+        assert!(!data.join("src").join("audiocap.swift").exists());
         assert!(verify_core(&core, &data).unwrap().is_empty(), "nothing to do the second time");
         // a file changed outside the app comes back; the person's config.json stays
         fs::write(data.join("src").join("transcriber.py"), "changed").unwrap();

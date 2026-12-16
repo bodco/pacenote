@@ -247,6 +247,9 @@ fn pn_call_start(
             return Err("A call is already running".into());
         }
     }
+    // As the Mac's CallEngine does before every call: the recorder in the line's folder matches the installed build
+    // (an update brings new modules; a file changed by hand comes back). Byte compare, cheap when nothing changed.
+    setup::verify_core(&core.root, &data)?;
     let docs = app.path().document_dir().map_err(|e| e.to_string())?;
     let req = call::start_request(&args, &call::default_project_dir(&docs, &l.product_name))?;
     call::prepare(&data, &req)?;
