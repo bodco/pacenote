@@ -98,11 +98,13 @@ enum PyTool {
         return label
     }
 
-    /// The registered project or workspace whose folder holds this transcript.
+    /// The registered project or workspace whose folder holds this transcript. PB-122-int-C: a call of an M2 or M3
+    /// project lives in `<support>/workspace/<projectID>/live/...`; that folder belongs to its project too (string
+    /// compares only, the call page asks from its body).
     static func project(of file: String) -> (project: Project?, workspace: Workspace?) {
         let reg = ProjectRegistryStore.shared.registry
         let dir = (CallLayout.liveFolder(of: file) as NSString).deletingLastPathComponent
-        return (reg.projects.first { !$0.root.isEmpty && $0.root == dir }, reg.workspaces.first { $0.root == dir })
+        return (WorkspaceService.project(ofDir: dir, projects: reg.projects, support: AppPaths.support.path), reg.workspaces.first { $0.root == dir })
     }
 }
 

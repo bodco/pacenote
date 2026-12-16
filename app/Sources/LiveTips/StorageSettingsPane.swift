@@ -18,6 +18,8 @@ struct StorageSettingsData {
     var voiceBytes: Int64?
     var overwrittenBytes: Int64?
     var overwrittenFolder = ""
+    /// PB-122-int-C: the files in Replaced versions (absolute paths), newest first, at most `overwrittenShown`.
+    var overwrittenFiles: [String] = []
     var flagged: [StorageFlaggedFile] = []
 }
 
@@ -31,6 +33,7 @@ struct StorageSettingsPane: View {
     @State private var accountDefault: StorageMode
     @State private var plan: StorageApplyAllPlan?
     @State private var askDeleteVoices = false
+    @ObservedObject private var pending = WorkspacePending.shared     // PB-122-int-C: "Waiting for the server: N"
 
     init(model: SettingsModel, preview: StorageSettingsData? = nil, onRetryFlagged: (() -> Void)? = nil) {
         self.model = model; self.preview = preview; self.onRetryFlagged = onRetryFlagged
@@ -46,6 +49,9 @@ struct StorageSettingsPane: View {
         return f.string(fromByteCount: b)
     }
 
+    /// The Replaced versions list shows this many files; the folder holds the rest.
+    static let overwrittenShown = 50
+
     var body: some View {
         Form {
             Section {
@@ -58,6 +64,11 @@ struct StorageSettingsPane: View {
                             .disabled(!StorageApplyAllPlan.make(target: accountDefault, projects: projects).needsDialog)
                     }
                 }
+            }
+            Section {
+                // PB-122-int-C (D7): always shown, 0 included
+                let line = WorkspaceService.pendingLine(preview == nil ? pending.waiting : WorkspaceService.Waiting())
+                Text(L(line.key, line.args))
             }
             if projects.contains(where: { $0.mode == .serverCopy }) {
                 Section {
@@ -88,6 +99,15 @@ struct StorageSettingsPane: View {
                     }
                     Text(L("storage.overwritten.sub", ["folder": data.overwrittenFolder, "days": "\(StorageLocalStores.overwrittenKeepDays)"]))
                         .font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                    // PB-122-int-C: each replaced file with Show in Finder
+                    ForEach(data.overwrittenFiles, id: \.self) { f in
+                        HStack {
+                            Text((f as NSString).lastPathComponent).font(PN.Font.caption).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Button(L("storage.overwritten.open")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: f)]) }
+                                .buttonStyle(.pnSecondary)
+                        }
+                    }
                 }
             }
             if !data.flagged.isEmpty {
@@ -174,9 +194,27 @@ struct StorageSettingsPane: View {
         data.projects = Self.rows(model)
         let support = AppPaths.support, root = Self.voicesRoot
         let folder = (StorageLocalStores.overwritten(in: support).path as NSString).abbreviatingWithTildeInPath
-        let sizes = await Task.detached(priority: .utility) {
-            (StorageLocalStores.size(of: StorageLocalStores.voices(in: root)), StorageLocalStores.size(of: StorageLocalStores.overwritten(in: support)))
+        // PB-122-int-C: an M3 project's copy on this Mac is its project folder
+        let copies = model.registry.projects.filter { $0.storageMode == .serverCopy && !$0.root.isEmpty }.map { ($0.slug, $0.root) }
+        let shown = Self.overwrittenShown
+        let sizes = await Task.detached(priority: .utility) { () -> (Int64, Int64, [String: Int64], [String]) in
+            var copySizes: [String: Int64] = [:]
+            for (slug, dir) in copies { copySizes[slug] = StorageLocalStores.size(of: URL(fileURLWithPath: dir, isDirectory: true)) }
+            return (StorageLocalStores.size(of: StorageLocalStores.voices(in: root)), StorageLocalStores.size(of: StorageLocalStores.overwritten(in: support)),
+                    copySizes, Self.replacedFiles(in: StorageLocalStores.overwritten(in: support), limit: shown))
         }.value
         data.voiceBytes = sizes.0; data.overwrittenBytes = sizes.1; data.overwrittenFolder = folder
+        data.copySizes = sizes.2; data.overwrittenFiles = sizes.3
+    }
+
+    /// The files under Replaced versions, newest first. Reads the disk: off the main thread only.
+    nonisolated static func replacedFiles(in dir: URL, limit: Int, fm: FileManager = .default) -> [String] {
+        guard let e = fm.enumerator(at: dir, includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey], options: [.skipsHiddenFiles]) else { return [] }
+        var found: [(String, Date)] = []
+        for case let u as URL in e {
+            let v = try? u.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
+            if v?.isRegularFile == true { found.append((u.path, v?.contentModificationDate ?? .distantPast)) }
+        }
+        return found.sorted { $0.1 > $1.1 }.prefix(limit).map(\.0)
     }
 }

@@ -36,6 +36,19 @@ public enum WorkspaceService {
         (root(support: support) as NSString).appendingPathComponent(projectID(p))
     }
 
+    /// PB-122-int-C: the project whose folder is `dir` (the folder that holds `live/`): its own root first, then its
+    /// folder in the workspace (`<support>/workspace/<projectID>`, an M2 or M3 call). String compares only, so the call
+    /// page can ask from its body.
+    public static func project(ofDir dir: String, projects: [Project], support: String) -> Project? {
+        let d = (dir as NSString).standardizingPath
+        guard !d.isEmpty else { return nil }
+        if let p = projects.first(where: { !$0.root.isEmpty && $0.root == dir }) { return p }
+        let ws = (root(support: support) as NSString).standardizingPath
+        guard (d as NSString).deletingLastPathComponent == ws else { return nil }
+        let name = (d as NSString).lastPathComponent
+        return projects.first { projectID($0) == name }
+    }
+
     /// Only a project kept on the server, and only while the flag `sx3` is on. M1 and the flag off change nothing.
     public static func applies(_ p: Project?, flagOn: Bool) -> Bool {
         flagOn && (p?.storageMode.onServer ?? false)
@@ -102,8 +115,10 @@ public enum WorkspaceService {
         public var state: String
         public var call: String?
         public var preparedAt: Double?
-        public init(state: String, call: String? = nil, preparedAt: Double? = nil) {
-            self.state = state; self.call = call; self.preparedAt = preparedAt
+        /// PB-122-int-C: when the entry last changed state (a file pending again after a rewrite is new from then).
+        public var updatedAt: Double?
+        public init(state: String, call: String? = nil, preparedAt: Double? = nil, updatedAt: Double? = nil) {
+            self.state = state; self.call = call; self.preparedAt = preparedAt; self.updatedAt = updatedAt
         }
     }
 
@@ -128,32 +143,54 @@ public enum WorkspaceService {
             for (k, v) in (o["entries"] as? [String: Any]) ?? [:] {
                 guard let e = v as? [String: Any] else { continue }
                 entries[k] = Entry(state: (e["state"] as? String) ?? "", call: e["call"] as? String,
-                                   preparedAt: (e["prepared_at"] as? NSNumber)?.doubleValue)
+                                   preparedAt: (e["prepared_at"] as? NSNumber)?.doubleValue,
+                                   updatedAt: (e["updated_at"] as? NSNumber)?.doubleValue)
             }
         }
     }
 
     /// The core side of every operation. Reads one JSON request on stdin, answers one JSON line. `register` marks only
-    /// paths the manifest does not know yet (mark_pending resets the hash, so a known path is never marked again).
+    /// paths the manifest does not know yet (mark_pending resets the hash, so a pending path is never marked again).
+    /// PB-122-int-C: a known path that is `confirmed` or `downloaded` but was rewritten since (other size or mtime than
+    /// the manifest recorded) is pending again (`reclaimed`), in `register` for the call's paths and in `refresh` for
+    /// every confirmed file, so a rewritten file goes to the server again and is never wiped as confirmed.
     /// No secret is ever in the request.
     public static let script = #"""
-import json, sys
+import json, os, sys
 try:
     from livetips_m0.sx3.workspace import Workspace, ManifestError
 except Exception as e:
     print(json.dumps({"error": "core: " + e.__class__.__name__})); sys.exit(0)
+def changed(ws, rel, e):
+    try:
+        st = os.stat(ws._abs(rel))
+    except (OSError, ValueError):
+        return False
+    return (e.get("size") is not None and e["size"] != st.st_size) or \
+        (e.get("mtime_ns") is not None and e["mtime_ns"] != st.st_mtime_ns)
 try:
     req = json.loads(sys.stdin.readline())
     ws = Workspace(req["root"], workspace_max_days=float(req.get("max_days", 7.0)))
     op = req.get("op")
     if op == "register":
         have = ws.entries()
-        added = []
+        added, reclaimed = [], []
         for rel in req.get("paths", []):
+            e = have.get(rel)
             if rel not in have:
                 ws.mark_pending(rel, call=req.get("call"))
                 added.append(rel)
-        out = {"added": added}
+            elif isinstance(e, dict) and e.get("state") in ("confirmed", "downloaded") and changed(ws, rel, e):
+                ws.mark_pending(rel, call=req.get("call"))
+                reclaimed.append(rel)
+        out = {"added": added, "reclaimed": reclaimed}
+    elif op == "refresh":
+        reclaimed = []
+        for rel, e in sorted(ws.entries().items()):
+            if isinstance(e, dict) and e.get("state") == "confirmed" and changed(ws, rel, e):
+                ws.mark_pending(rel)
+                reclaimed.append(rel)
+        out = {"reclaimed": reclaimed}
     elif op == "wipe_call":
         out = ws.wipe_call(req["call"])
     elif op == "wipe_app_start":
@@ -229,6 +266,79 @@ print(json.dumps(out))
 
     public static func entries(root: String, bridge: Bridge) -> Report {
         bridge.run(["op": "entries", "root": root, "max_days": maxDays])
+    }
+
+    /// PB-122-int-C: before an upload pass, every confirmed file rewritten since its confirm is pending again.
+    public static func refresh(root: String, bridge: Bridge) -> Report {
+        guard FileManager.default.fileExists(atPath: root) else { return Report() }
+        return bridge.run(["op": "refresh", "root": root, "max_days": maxDays])
+    }
+
+    // MARK: PB-122-int-C: the per-call upload (D6) and the banner (D7)
+
+    /// D7: the banner shows once anything has waited this long after its call ended.
+    public static let pendingBannerAfter: TimeInterval = 120
+    /// D6: a pass every this many seconds while anything waits.
+    public static let uploadEvery: TimeInterval = 300
+
+    /// The workspace folders (`projectID`) that hold a pending file: the projects an upload pass asks for.
+    public static func pendingFolders(_ entries: [String: Entry]) -> [String] {
+        Array(Set(entries.compactMap { k, e in e.state == "pending" ? k.split(separator: "/").first.map(String.init) : nil })).sorted()
+    }
+
+    /// The calls whose every file is confirmed (none pending, none in an unknown state, at least one confirmed): the
+    /// only ones the app asks `wipe_call` for. A call of only `downloaded` files (prepared material, a reopened call)
+    /// is never one; the core refuses a partial call again on its own.
+    public static func confirmedCalls(_ entries: [String: Entry]) -> [String] {
+        var group: [String: [Entry]] = [:]
+        for e in entries.values { if let c = e.call, !c.isEmpty { group[c, default: []].append(e) } }
+        return group.compactMap { c, es in
+            es.allSatisfy { $0.state == "confirmed" || $0.state == "downloaded" } && es.contains { $0.state == "confirmed" } ? c : nil
+        }.sorted()
+    }
+
+    /// D7: "Files waiting for the server: N" at once when the server cannot be reached and something waits, or when a
+    /// file of a call that ended waited `pendingBannerAfter`. A call still recording or finishing (`active`) counts only
+    /// for the unreachable case. `endedAt` is when each call ended in this app run; a call ended before (or a file
+    /// pending again after a rewrite) waits from when the entry last changed. Key and arguments; nil = no banner.
+    public static func pendingBanner(_ entries: [String: Entry], endedAt: [String: Double], active: Set<String>,
+                                     serverReachable: Bool, now: Date) -> (key: String, args: [String: String])? {
+        let pending = entries.filter { $0.value.state == "pending" }
+        guard !pending.isEmpty else { return nil }
+        let args = ["n": String(pending.count)]
+        if !serverReachable { return ("storage.pending.now", args) }
+        let t = now.timeIntervalSince1970
+        let late = pending.contains { _, e in
+            if let c = e.call, active.contains(c) { return false }
+            let ended = e.call.flatMap { endedAt[$0] }
+            let since = [ended, e.updatedAt ?? e.preparedAt].compactMap { $0 }.max()
+            guard let since else { return true }
+            return t - since >= pendingBannerAfter
+        }
+        return late ? ("storage.pending.now", args) : nil
+    }
+
+    /// When the banner rule can turn true next without a new event (a call's 2 minutes run out); nil = never by itself.
+    public static func nextBannerCheck(_ entries: [String: Entry], endedAt: [String: Double], active: Set<String>, now: Date) -> Date? {
+        let t = now.timeIntervalSince1970
+        let due = entries.values.compactMap { e -> Double? in
+            guard e.state == "pending" else { return nil }
+            if let c = e.call, active.contains(c) { return nil }
+            let since = [e.call.flatMap { endedAt[$0] }, e.updatedAt ?? e.preparedAt].compactMap { $0 }.max() ?? t
+            let at = since + pendingBannerAfter
+            return at > t ? at : nil
+        }.min()
+        return due.map { Date(timeIntervalSince1970: $0 + 1) }
+    }
+
+    /// Settings > Storage: always a line, "Waiting for the server: 0" included.
+    public static func pendingLine(_ w: Waiting) -> (key: String, args: [String: String]) {
+        w.files == 0 ? ("storage.pending.zero", [:]) : ("storage.pending.now", ["n": String(w.files)])
+    }
+
+    /// The pending files of one call (the call page's line in M2 and M3).
+    public static func pendingFiles(of call: String, _ entries: [String: Entry]) -> Int {
+        entries.values.filter { $0.state == "pending" && $0.call == call }.count
     }
 
     /// The call key the manifest stores: the transcript's workspace path. nil = the call is not in the workspace (M1).
