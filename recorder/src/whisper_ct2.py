@@ -6,7 +6,7 @@ reads `language` and `segments[*].{text, no_speech_prob, avg_logprob, compressio
 faster-whisper, so every decode rule of the recorder (language set, Russian retry, low-confidence drops) runs unchanged.
 The model and its settings come from rules/asr.yaml > windows (asr_choice.RULES_WIN); the files from the speech model
 cache (asr_choice.hub_dir(), the shell sets PACENOTE_WHISPER_HUB). A call never downloads a model (local_files_only).
-The core's copy of the W2 spike adapter (win/spike/win_whisper.py stays for the spike scripts).
+The core's copy of the W2 spike adapter (the spike itself stays in the branch win/w3, not in main).
 """
 from __future__ import annotations
 

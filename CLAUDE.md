@@ -26,7 +26,8 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
   - `app/`: the macOS client (SwiftUI, menu bar). Builds and GUI checks only on a Mac.
   - `recorder/`: the Python core (audio, transcription, diarization, tips engine). New logic goes here or to the
     server, not into Swift or the Windows shell.
-  - `win/` (from W2): the Windows client (Tauri 2 shell over the same Python core). `win/spike/` holds spike code.
+  - `win/` (from W2): the Windows client (Tauri 2 shell over the same Python core). The W2 spike code stays in the branches `win/w2-spike` and `win/w3`, never in main
+    (a local `win/spike/.venv` is only a developer's Python for debug builds, ignored by git).
     `win/app/` is the shell (React + Vite + TS, Rust in `src-tauri/`), `win/lines/{prod,dev}.json` hold only the
     Windows values of each line; name and server URLs come from `app/variants/`. In `win/app`: `npm test`,
     `cargo test` in `src-tauri` (after `npm run line:dev`), `npm run build:prod` / `npm run build:dev` (NSIS, per user).
@@ -52,7 +53,7 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
 
 ## Branches
 - Never commit straight to `main`. Work in a feature branch (`feature/...`, `fix/...`, `docs/...`, `win/...`).
-- The Windows spike works in its own branch with code in `win/spike/`; no commits to `main`, no push without the word.
+- The Windows spike works in its own branch with code in `win/spike/`; spike code never goes to `main`.
 - `team/*` branches belong to the agent team (dispatcher, gate, merge scripts). Do not rewrite or delete them.
 
 ## How a change is made
