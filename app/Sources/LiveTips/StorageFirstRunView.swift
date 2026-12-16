@@ -114,7 +114,9 @@ struct OrgNoLocalBanner: View {
 /// is not an answer, so the screen comes back at the next start (8.0). The first audience is kept, so a new account
 /// that closes the screen is not treated as an existing user next time (the first-start steps set `onboardingDone`).
 /// Confirm keeps the chosen mode as the account default on this Mac (the new project wizard preselects it) and the
-/// projects "all my projects" lists for the migration (app-T5a, app-T7); no project changes here.
+/// projects "all my projects" lists for the migration (app-T5a, app-T7); no project changes here. The listed projects
+/// then get the switch window one by one (StorageSwitchWindow.nextFirstRunMove, PB-122-int-S), right after Confirm and
+/// at the next starts while any is left; each moves only after the person confirms it in that window.
 @MainActor
 enum StorageFirstRunWindow {
     static var window: NSWindow?
@@ -123,7 +125,8 @@ enum StorageFirstRunWindow {
     static let audienceKey = "pn.sx3.firstRunAudience"
     /// The confirmed default mode (raw `StorageMode`) until the server keeps the account default (app-T5a).
     static let defaultKey = "pn.sx3.accountDefault"
-    /// The slugs "Use this for all my projects" asked to move, for the migration (app-T7). Nothing reads them yet.
+    /// The slugs "Use this for all my projects" asked to move; the switch window takes them one at a time and drops each
+    /// one once its window closed with nothing running.
     static let pendingMoveKey = "pn.sx3.firstRunPendingMove"
 
     static var onboarded: Bool { UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded") }
@@ -149,6 +152,8 @@ enum StorageFirstRunWindow {
 
     /// From every start once Home is open; `MenuBar.launchWindows` calls it after What's new.
     static func showAtStart() {
+        // answered before: the projects still listed for the move get their switch window (flag on, signed in, no call)
+        if UserDefaults.standard.bool(forKey: confirmedKey) { StorageSwitchWindow.nextFirstRunMove() }
         let settings = SettingsWindow.model
         let projects = StorageFirstRun.own(settings.registry.projects)
         showIfNeeded(flagOn: SX3Flag.on(settings.config), signedIn: PacenoteAccount.shared.signedIn,
@@ -190,5 +195,9 @@ enum StorageFirstRunWindow {
         d.set(dec.moveSlugs, forKey: pendingMoveKey)
         d.set(true, forKey: confirmedKey)
         AppLog.app("sx3 first-start screen: confirmed \(dec.defaultMode.rawValue), \(dec.moveSlugs.count) to move, \(dec.skippedSlugs.count) skipped")
+        // after this window has closed, so the first switch window is in front
+        if !dec.moveSlugs.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { StorageSwitchWindow.nextFirstRunMove() } }
+        }
     }
 }

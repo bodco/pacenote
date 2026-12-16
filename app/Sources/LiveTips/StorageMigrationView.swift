@@ -6,11 +6,13 @@ import SwiftUI
 // and the pause states) and the one delete confirmation after the flip, plus their appshots. The logic and every text
 // key are in LiveTipsCore/CloudFolder.swift (`StorageMigrationScreen`, checked by CoreChecks). The view does no file
 // work: the folder verdict (`CloudFolder.live`) and the counts come in with the model, computed off the main thread by
-// the caller. It has no live mount yet: the switch flows (app-T9) open it with the bridge's status (app-T2). Buttons
-// hand the choice to the callbacks; nothing here starts, deletes or moves anything.
+// the caller. The switch window (StorageSwitchWindow.swift, PB-122-int-S) mounts it with the worker's dry run and events.
+// Buttons hand the choice to the callbacks; nothing here starts, deletes or moves anything.
 
 struct StorageMigrationView: View {
     let screen: StorageMigrationScreen
+    /// A line under the progress (done, failed, finishing on the server), already localized; nil = none.
+    var note: String? = nil
     var onStart: () -> Void = {}
     var onResume: () -> Void = {}
     var onClose: () -> Void = {}
@@ -44,9 +46,13 @@ struct StorageMigrationView: View {
                     .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(PN.C.accent.opacity(0.08)))
             }
             progress
+            if let note {
+                Text(note).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+            }
             Spacer(minLength: 0)
             HStack {
-                Button(L("common.cancel")) { onClose() }.buttonStyle(.pnTertiary).keyboardShortcut(.cancelAction)
+                // before the move Cancel; once it runs the window only closes (the move goes on)
+                Button(L(screen.phase == .dryRun ? "common.cancel" : "common.close")) { onClose() }.buttonStyle(.pnTertiary).keyboardShortcut(.cancelAction)
                 Spacer()
                 if screen.canResume {
                     Button(L("storage.migrate.resume")) { onResume() }.buttonStyle(.pnSecondary)
@@ -93,7 +99,8 @@ struct StorageMigrationDeleteConfirm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(screen.project).font(PN.sys(15, .semibold))
+            Text(L("storage.delete.offer.title")).font(PN.sys(15, .semibold))
+            Text(screen.project).font(PN.sys(13, .medium)).foregroundStyle(PN.C.text3)
             Text(L("storage.migrate.removeAfter", ["n": "\(offer.count)", "size": StorageMigrationScreen.size(offer.bytes)]))
                 .font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
             if let c = screen.confirmation {
@@ -106,7 +113,7 @@ struct StorageMigrationDeleteConfirm: View {
                 Button(L("common.continue")) { onConfirm(offer.planId) }.buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20).frame(width: 520, height: 260)
+        .padding(20).frame(width: 520, height: 290)
     }
 }
 
@@ -138,10 +145,48 @@ extension SheetShots {
         }
         let plain = screen(.server, .notSynced, .done)
         if let offer = plain.deleteOffer(MigrationDeletePlan(confirmCount: 940, confirmBytes: 2_250_000_000, planId: "demo")) {
-            s.append(Scene(name: "storage-migrate-delete-confirm", size: NSSize(width: 520, height: 260), make: {
+            s.append(Scene(name: "storage-migrate-delete-confirm", size: NSSize(width: 520, height: 290), make: {
                 AnyView(StorageMigrationDeleteConfirm(screen: plain, offer: offer).background(Color(nsColor: .windowBackgroundColor)))
             }, still: true))
         }
+        s += storageSwitchWindowScenes(dry: dry)
+        return s
+    }
+
+    /// PB-122-int-S: the live switch window in each of its states, from fixed hosts (`StorageSwitchHost(shot:)`), so the
+    /// gate draws them without a worker or a server.
+    func storageSwitchWindowScenes(dry: MigrationDryRun) -> [Scene] {
+        let orbit = Project(name: "Orbit", slug: "orbit", root: "/Users/you/Projects/Orbit")
+        let plan = StorageSwitchPlan(count: 1_284, bytes: 2_400_000_000, expired: ["", ""])
+        func flow(_ from: StorageMode, _ to: StorageMode, folder: CloudFolder.Verdict = .notSynced) -> StorageSwitchFlow {
+            var f = StorageSwitchFlow(project: "Orbit", facts: StorageSwitchFacts(current: from, folder: folder))
+            _ = f.choose(to, plan: plan)
+            return f
+        }
+        func scene(_ name: String, _ height: CGFloat, _ target: StorageMode, _ stage: StorageSwitchHost.Stage, _ f: StorageSwitchFlow? = nil) -> Scene {
+            let host = StorageSwitchHost(shot: orbit, target: target, stage: stage, flow: f)
+            return Scene(name: name, size: NSSize(width: 520, height: height), make: {
+                AnyView(StorageSwitchView(host: host).background(Color(nsColor: .windowBackgroundColor)))
+            }, still: true)
+        }
+        let m2 = StorageMigrationScreen(project: "Orbit", target: .server, folder: .notSynced, dryRun: dry, phase: .done)
+        var s: [Scene] = []
+        s.append(scene("storage-migrate-switch-checking", 300, .server, .checking))
+        s.append(scene("storage-migrate-switch-refused", 300, .local, .refused(StorageSwitchRefusal.otherMacPending("").text)))
+        s.append(scene("storage-migrate-switch-confirm-copy", 300, .serverCopy, .confirmSwitch, flow(.server, .serverCopy, folder: .synced(.googleDrive))))
+        s.append(scene("storage-migrate-switch-confirm-local", 300, .local, .confirmSwitch, flow(.serverCopy, .local)))
+        s.append(scene("storage-migrate-switch-progress-local", 300, .local,
+                       .switching(MigrationText("storage.toLocal.progress", ["done": "412", "n": "1284"]), fraction: 0.32)))
+        s.append(scene("storage-migrate-switch-deleting-local", 300, .local, .switching(MigrationText("storage.toLocal.deleting"), fraction: 1)))
+        s.append(scene("storage-migrate-switch-progress-copy", 300, .serverCopy,
+                       .switching(MigrationText("storage.toCopy.progress", ["done": "412", "n": "1284"]), fraction: 0.32)))
+        s.append(scene("storage-migrate-switch-done-local", 300, .local, .result(MigrationText("storage.toLocal.done"), ok: true)))
+        s.append(scene("storage-migrate-live-done", 470, .server, .migration(m2, note: MigrationText("storage.migrate.done", ["n": "1284"]))))
+        s.append(scene("storage-migrate-live-finishing", 470, .server,
+                       .migration(StorageMigrationScreen(project: "Orbit", target: .server, folder: .notSynced, dryRun: dry,
+                                                         phase: .running(done: 1_284, total: 1_284, fraction: 1)),
+                                  note: MigrationText("storage.migrate.finishing"))))
+        s.append(scene("storage-migrate-live-failed", 300, .server, .result(MigrationText("storage.migrate.failed", ["reason": "server_unreadable"]), ok: false)))
         return s
     }
 }

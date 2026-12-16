@@ -5,7 +5,8 @@ import LiveTipsCore
 // PB-122 app-T5b (SX3, spec 1A.5, 1A.6): Settings > Projects > the project > Storage. The mode and the exclusion list
 // ("Not uploaded"). The logic is in LiveTipsCore/ProjectStoragePage.swift (checked by CoreChecks). Shown only with the
 // flag `sx3` on (the section link in SettingsSearchUI.swift). Nothing here moves a project: a mode choice is kept as a
-// request for the switch flow (app-T9). What the engine counts (the dry run's "N files are not uploaded" and how many
+// request and opens the switch window (StorageSwitchWindow.swift, PB-122-int-S), which runs the move only after the
+// person confirms it there; the page then follows the mode the window reports. What the engine counts (the dry run's "N files are not uploaded" and how many
 // uploaded files a new exclusion matches) is not wired yet: the count line stays hidden, and a change in M2 or M3 then
 // applies without removing anything from the server (never read as "0 matches"). The appshots give fixed counts.
 
@@ -89,6 +90,13 @@ struct ProjectStoragePage: View {
             .formStyle(.grouped).toggleStyle(.pnSwitch)
         }
         .frame(width: 560, height: 720)
+        // the switch window ended a run or closed: the real mode (read back from projects.json) and the request left
+        .onReceive(NotificationCenter.default.publisher(for: StorageSwitchWindow.changed)) { n in
+            guard !preview, n.userInfo?["slug"] as? String == data.slug,
+                  let raw = n.userInfo?["mode"] as? String, let m = StorageMode(rawValue: raw) else { return }
+            data.mode = m
+            data.pending = ProjectModeChoice.pending(Self.requests, slug: data.slug, current: m)
+        }
         .alert(L("excl.title"), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { c in
             Button(L("common.continue")) { apply(c.confirmed, removeOnServer: true); asking = nil }
             Button(L("common.cancel"), role: .cancel) { asking = nil }      // the list stays as it was
@@ -187,10 +195,15 @@ struct ProjectStoragePage: View {
     }
 
     /// A mode choice is a request for the switch flow (app-T9); the project keeps its mode until the switch succeeds.
+    /// The switch window opens on it (one per project: a move that runs already is shown instead).
     private func choose(_ m: StorageMode) {
         guard offered.contains(m) else { return }
+        guard !preview else { data.pending = m == data.mode ? nil : m; return }
+        // first the window: replacing a resting window of another choice drops that choice's request
+        if m != data.mode, let p = SettingsWindow.model.registry.project(slug: data.slug) {
+            StorageSwitchWindow.open(project: p, target: m)
+        }
         data.pending = m == data.mode ? nil : m
-        guard !preview else { return }
         let next = ProjectModeChoice.requests(Self.requests, slug: data.slug, current: data.mode, chosen: m)
         UserDefaults.standard.set(next, forKey: ProjectModeChoice.requestsKey)
         AppLog.app("sx3 project storage: \(data.slug) requested \(m.rawValue) (now \(data.mode.rawValue))")
