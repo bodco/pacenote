@@ -46,6 +46,7 @@ from . import sources as SRC
 from . import standup as SU
 from . import verbatim as V
 from . import custom as C
+from . import glossary as GL
 
 PACKED = ("local", "codex", "openai", "gemini", "fake")
 CLAUDE = ("code", "api")
@@ -1814,6 +1815,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     for b in sheet["blocks"]:
         for f in b.get("facts") or []:
             f.pop("pass", None) if not f.get("pass") else None
+    sheet["glossary"] = GL.terms(sheet)       # PB-255: the names the speech recognizer should spell right
     errs = S.validate(sheet, P.method_names(rules))
     if errs:
         return {"error": "the built sheet is invalid", "errors": errs[:20], "code": 1}

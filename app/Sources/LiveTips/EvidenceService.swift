@@ -63,7 +63,7 @@ final class EvidenceService: ObservableObject {
             refreshNotionRevoked(p)                       // Notion pages lost while the app was closed
             resendPending(p, all: true)
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("evidence")); defer { span.end() }
             MainActor.assumeIsolated { EvidenceService.shared.tick() }
         }
     }

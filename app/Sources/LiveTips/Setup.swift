@@ -628,7 +628,7 @@ struct SetupLoader: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in if model.busy { model.objectWillChange.send() } }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("setup_busy")); defer { span.end() }; if model.busy { model.objectWillChange.send() } }
     }
 
     @ViewBuilder var failedRows: some View {

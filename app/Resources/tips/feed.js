@@ -227,6 +227,16 @@
     return true;
   };
 
+  /** PB-250 (rules/meeting.yaml > call_modes > recorder): a card the recorder wrote itself (no `engine` stamp) in a
+   * listener or quiet call. HELP NOW the PM asked for (sos) stays; listener keeps the PM's turn in a presentation. */
+  Feed.prototype.recorderHeld = function (it) {
+    const mode = this.callMode ? this.callMode.mode : 'full';
+    if ((mode !== 'listener' && mode !== 'quiet') || it.engine) return false;
+    if (it.sos || /^\s*\u{1F198}/u.test(String(it.gist || ''))) return false;
+    if (mode === 'listener' && /^handoff-/.test(String(it.card || ''))) return false;
+    return true;
+  };
+
   // ---------- the item stream ----------
 
   Feed.prototype.addItems = function (items) {
@@ -245,6 +255,10 @@
       return true;
     }
     if (k === 'speech' && it.standup) this.standup = true;   // 0.10.0 (Meeting Sheet, phase 7): a stand-up sheet
+    // PB-250: the call type and its mode (the engine's call_mode row). The engine holds its own cards a mode does not
+    // show; the recorder's cards (prepared cards, Meeting Sheet, slide Q&A) reach this file directly, so the window holds
+    // them in recorderHeld (the recorder's "❓" rows are never shown here, see case 'question')
+    if (k === 'call_mode') { this.callMode = { kind: String(it.call_kind || ''), mode: String(it.tips_mode || 'full'), source: String(it.source || '') }; return true; }
     switch (k) {
       case 'retract': { const id = 'u:' + it.uid, c = this.byId[id]; if (c) { this.cards.splice(this.cards.indexOf(c), 1); delete this.byId[id]; } return true; }
       case 'context_reset':
@@ -439,7 +453,7 @@
           return true;
         }
         break;
-      case 'card': if (!this.cardPasses(it)) return false; break;
+      case 'card': if (this.recorderHeld(it) || !this.cardPasses(it)) return false; break;   // the mode first: a held card is not "seen"
       case 'fact': if (!it.q) return false; break;
       default: break;
     }
@@ -834,7 +848,7 @@
         paused: s.tips_paused === true || s.tips_paused === 'on' || s.tips_paused === 'true',
         tipsOff: s.tips === 'off' || s.call_type === 'transcript' && s.tips !== 'on',   // rules/meeting.yaml > tips
         proactive: s.proactive == null ? null : (s.proactive === true || s.proactive === 'on' || s.proactive === 'true' || s.proactive === '1'),
-        standup: !!this.standup,
+        standup: !!this.standup, callMode: this.callMode ? Object.assign({}, this.callMode) : null,
         micOff: s.mic === 'muted', minutesLeft: this.minutesLeft(s),
         recap: this.recap, briefLine, prep: this.prep, prepInfo: this.prepInfo || { made: '', before: false, progress: 0 }, alert: this.alert(), presentable: steps.length > 0 || presType, presenting, presType
       },

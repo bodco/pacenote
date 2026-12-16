@@ -189,38 +189,48 @@ def work_question(text: str) -> bool:
 
 
 GENERIC_WHO = re.compile(r"\[|\bS\d+\b|speaker|співрозмовник|спікер|unknown|невідом|someone|хтось", re.I)
+COLLEAGUE = re.compile(r"colleague|колег", re.I)     # PB-254: an unnamed voice of our side (engine.SpeakerNames.who)
+
+
+def _nobody(w: str, uk: bool) -> str:
+    """PB-254: who an unnamed voice is on a card: "A colleague" for our side, else "The client"."""
+    if COLLEAGUE.search(w or ""):
+        return "Колега" if uk else "A colleague"
+    return "Клієнт" if uk else "The client"
 
 
 def who_label(who: str, names: Iterable[str], uk: bool) -> str:
     """The name on a card: a name of the speaker map as is; a cluster tag, "Speaker 4" or a name the map does not have
-    becomes "the client" (owner 11.12: never a wrong or made-up name)."""
+    becomes "the client", "a colleague" for our side (owner 11.12, PB-254: never a wrong or made-up name)."""
     w = " ".join(str(who or "").split())
     known = {" ".join(str(n).split()).lower() for n in names or () if str(n).strip()}
     if w and not GENERIC_WHO.search(w) and w.lower() in known:
         return w
-    return "Клієнт" if uk else "The client"
+    return _nobody(w, uk)
 
 
-SPEAKER_TAG = re.compile(r"(?:\b(?:Other side|Other|Інша сторона|Співрозмовник|Speaker)\s*)?\[S\d+\]|"
+SPEAKER_TAG = re.compile(r"(?:\b(?:Other side|Other|Інша сторона|Співрозмовник|Speaker|Colleague|Колега)\s*)?\[S\d+\]|"
                          r"\b(?:Speaker|Спікер|Співрозмовник)\s*#?\d+\b", re.I)
 
 
 def plain_names(text: str, uk: bool) -> str:
     """PB-248: a cluster tag ("Other [S4]", "[S4]"; a bare "S3" is left, it is often a product name) or a numbered
     speaker ("Speaker 4") in a card's text becomes "the client" (owner 11.12: names come from the speaker map, "the
-    client" when unsure); capitalised when it opens the text."""
+    client" when unsure), PB-254: "a colleague" for a "Colleague [S2]" of our side; capitalised when it opens the text."""
     t = str(text or "")
     own = re.sub(r"[«“\"].*?[»”\"]", " ", SPEAKER_TAG.sub(" ", t))      # a quoted line keeps its own language
     cyr, lat = len(CYR.findall(own)), len(LAT.findall(own))
-    label = "клієнт" if (cyr > lat if cyr + lat else uk) else "the client"     # the card's own language
-    t = SPEAKER_TAG.sub(label, t)
-    return re.sub(r"^(\W*)" + label, lambda m: m.group(1) + label[0].upper() + label[1:], t)
+    ua = cyr > lat if cyr + lat else uk                                   # the card's own language
+    client, colleague = ("клієнт", "колега") if ua else ("the client", "a colleague")
+    t = SPEAKER_TAG.sub(lambda m: colleague if COLLEAGUE.search(m.group(0)) else client, t)
+    return re.sub(r"^(\W*)(" + client + "|" + colleague + ")", lambda m: m.group(1) + m.group(2)[0].upper() + m.group(2)[1:], t)
 
 
 def plain_who(who: str, uk: bool) -> str:
-    """PB-248: the "who" of a card: a cluster tag or "Speaker 4" becomes "the client", a name stays."""
+    """PB-248: the "who" of a card: a cluster tag or "Speaker 4" becomes "the client" ("a colleague" for our side,
+    PB-254), a name stays."""
     w = " ".join(str(who or "").split())
-    return ("Клієнт" if uk else "The client") if w and GENERIC_WHO.search(w) else w
+    return _nobody(w, uk) if w and GENERIC_WHO.search(w) else w
 
 
 def wrong_script(text: str, lang: str) -> bool:

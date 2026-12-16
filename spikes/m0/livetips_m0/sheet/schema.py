@@ -99,6 +99,7 @@ def validate(sheet: Any, methods: Optional[Iterable[str]] = None) -> List[str]:
     for k in ("id", "title", "preset", "language", "route", "call_type", "audience", "goal", "built_at", "refreshed_at"):
         v.typ(sheet, k, str, p)
     v.enum(sheet, "mode", MODES, p)
+    v.strs(sheet, "glossary", p)          # PB-255: the terms for the speech recognizer (sheet/glossary.py)
     mr = sheet.get("meeting_ref")
     if mr is not None and v.obj(mr, f"{p}.meeting_ref"):
         v.req(mr, ("start",), f"{p}.meeting_ref")

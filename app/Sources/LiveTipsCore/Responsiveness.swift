@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 // PB-99 (owner 25.11, "a click shows nothing for a moment, so I click again"): the pure parts of the app's
 // responsiveness. PendingGate keeps one action of a kind running at a time (a second click while it is pending does
@@ -59,16 +60,21 @@ public final class ActionTrail: @unchecked Sendable {
     }
 
     /// A section that runs on the main thread: `let s = ActionTrail.span("menu_bar.refresh"); defer { s.end() }`.
+    /// PB-274 (acceptance 3): each span is also an os_signpost interval ("span", category "ticks"), so Instruments and
+    /// `log stream --signpost` show which tick ran; the trail keeps the name for the stall line.
     public struct Span {
         let trail: ActionTrail
         let name: String
         let started: TimeInterval
+        let signpost: OSSignpostIntervalState
         public func end() {
             let now = ActionTrail.now()
+            ActionTrail.signposter.endInterval("span", signpost)
             trail.record(name, ended: now, ms: Int(((now - started) * 1000).rounded()))
         }
     }
 
+    static let signposter = OSSignposter(subsystem: "pacenote", category: "ticks")
     public static let shared = ActionTrail()
     /// Sections shorter than this are not kept (a busy tick must not push the culprit out of the ring).
     public static let keepOverMs = 10
@@ -79,7 +85,11 @@ public final class ActionTrail: @unchecked Sendable {
     public init() {}
 
     public static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
-    public func span(_ name: String) -> Span { Span(trail: self, name: name, started: Self.now()) }
+    public func span(_ name: String) -> Span {
+        let clean = Self.clean(name)
+        let state = Self.signposter.beginInterval("span", id: Self.signposter.makeSignpostID(), "\(clean, privacy: .public)")
+        return Span(trail: self, name: name, started: Self.now(), signpost: state)
+    }
     public static func span(_ name: String) -> Span { shared.span(name) }
 
     /// A click or a state change (not a measured section): kept always, with 0 ms.

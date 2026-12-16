@@ -1,0 +1,134 @@
+import Foundation
+import LiveTipsCore
+
+/// PB-274 (battery mode): one on-battery signal, UI timers that stop while their window is not seen and slow x5 on
+/// battery, every periodic tick named on the trail (and as an os_signpost), and call_ended on_battery and energy_mw.
+func batteryModePB274() {
+    // 1. the power source
+    expect(PowerState.isBattery(providingType: "Battery Power") && !PowerState.isBattery(providingType: "AC Power")
+           && !PowerState.isBattery(providingType: "UPS Power") && !PowerState.isBattery(providingType: nil),
+           "PB-274: only Battery Power counts as battery, unknown counts as power")
+    let was = PowerState.onBattery
+    var posted = 0
+    let tok = NotificationCenter.default.addObserver(forName: PowerState.changed, object: nil, queue: nil) { _ in posted += 1 }
+    PowerState.set(onBattery: !was)
+    let same = PowerState.set(onBattery: !was)
+    expect(PowerState.onBattery == !was && posted == 1 && !same, "PB-274: a change is posted once, a repeat is not")
+    PowerState.set(onBattery: was)
+    NotificationCenter.default.removeObserver(tok)
+
+    // 2. the timer rule
+    typealias P = UITimerPolicy
+    expect(P.pageInterval(base: 5, visible: true, onBattery: false) == 5, "PB-274: a seen page on power keeps its timer")
+    expect(P.pageInterval(base: 5, visible: true, onBattery: true) == 25, "PB-274: a seen page on battery runs 5 times slower")
+    expect(P.pageInterval(base: 2, visible: false, onBattery: false) == nil && P.pageInterval(base: 2, visible: false, onBattery: true) == nil,
+           "PB-274: a page nobody sees does not tick")
+    expect(P.menuBarInterval(base: 2, panelOpen: false, callActive: false, onBattery: true) == 10,
+           "PB-274: the idle menu bar poll on battery every 10 s")
+    expect(P.menuBarInterval(base: 2, panelOpen: false, callActive: true, onBattery: true) == 2
+           && P.menuBarInterval(base: 2, panelOpen: true, callActive: false, onBattery: true) == 2
+           && P.menuBarInterval(base: 2, panelOpen: false, callActive: false, onBattery: false) == 2,
+           "PB-274: the menu bar poll stays 2 s during a call, with its panel open and on power")
+    expect(P.tolerance(10) == 2, "PB-274: a timer may move by a fifth of its interval")
+    expect(P.catchUp(lastRun: nil, now: 100, base: 5) && P.catchUp(lastRun: 90, now: 100, base: 5) && !P.catchUp(lastRun: 98, now: 100, base: 5),
+           "PB-274: a page seen again ticks at once only after a missed tick")
+    expect(P.tickName("home") == "tick.home" && P.tickName("a b") == "tick.a_b", "PB-274: a tick's trail name")
+
+    // 3. the stall line names the tick that ran inside the wait
+    let trail = ActionTrail()
+    trail.record(P.tickName("meeting_sheet"), ended: 10.2, ms: 480)
+    trail.record("menu_bar.refresh", ended: 10.1, ms: 30)
+    let line = StallMeter.line(ms: 520, screen: "upcoming_page", action: trail.describe(posted: 9.8, ran: 10.3))
+    expect(line == "stall: main thread busy 520 ms (screen upcoming_page, last action tick.meeting_sheet 480 ms)",
+           "PB-274: the stall line names the periodic tick")
+    let span = trail.span(P.tickName("home"))
+    span.end()
+    expect(trail.all.count == 2, "PB-274: a short tick (under 10 ms) stays off the trail, its signpost still ends")
+
+    // 4. the call's energy
+    var now: TimeInterval = 0
+    var counters: [Int32: UInt64] = [1: 1_000_000_000, 2: 5_000_000_000]
+    var battery = true
+    let e = CallEnergy(reader: { counters[$0] }, clock: { now }, battery: { battery })
+    expect(e.end() == nil, "PB-274: no call measured, no result")
+    e.begin(pids: [1, 2])
+    now = 300; counters[1] = 31_000_000_000; counters[2] = 95_000_000_000; e.sample()     // +30 J app, +90 J recorder
+    counters[2] = nil; battery = false                                                       // the recorder is gone
+    now = 600
+    let r = e.end()
+    // 120 J over 600 s = 200 mW; battery at 2 of 3 readings
+    expect(r == CallEnergy.Result(onBattery: true, milliwatts: 200), "PB-274: app and recorder energy, the recorder's last reading counts")
+    expect(e.end() == nil, "PB-274: one result per call")
+    expect(CallEnergy.milliwatts(nanojoules: 0, seconds: 600) == nil && CallEnergy.milliwatts(nanojoules: 1_000_000_000, seconds: 10) == nil,
+           "PB-274: no counter or a call under 30 s sends no energy")
+    expect(CallEnergy.bucket(milliwatts: 99) == "0-100" && CallEnergy.bucket(milliwatts: 100) == "100-300"
+           && CallEnergy.bucket(milliwatts: 2999) == "1000-3000" && CallEnergy.bucket(milliwatts: 50_000) == "3000+",
+           "PB-274: the buckets")
+    // fix round 1: the own energy counter (ri_energy_nj); ri_billed_energy stayed flat here through CPU work
+    let before = CallEnergy.processEnergy(pid: getpid())
+    var x: UInt64 = 1
+    let until = Date().addingTimeInterval(0.3)                                  // CPU work by the clock, not a count
+    while Date() < until { for i in 0..<100_000 { x = x &* 6364136223846793005 &+ UInt64(i) } }
+    usleep(50_000)                                                              // a context switch books it
+    let after = CallEnergy.processEnergy(pid: getpid())
+    print("PB-274: ri_energy_nj of CoreChecks \(before.map(String.init) ?? "nil") -> \(after.map(String.init) ?? "nil") nJ (\(x % 2))")
+    expect(before != nil && after != nil, "PB-274: this process's energy counter can be read")
+    #if arch(arm64)
+    expect((after ?? 0) > (before ?? 0), "PB-274: this process's energy counter grows with work")
+    #else
+    print("PB-274: energy counter growth not checked on an Intel Mac (it may report no energy, call_ended then sends none)")
+    #endif
+    // a process that joins later (the tips engine) counts from its first reading
+    counters = [1: 1_000_000_000, 3: 2_000_000_000]; now = 0; battery = false
+    e.begin(pids: [1])
+    now = 100; e.add(pid: 3); counters[3] = 32_000_000_000; e.sample()                    // +30 J from the engine
+    now = 300
+    expect(e.end() == CallEnergy.Result(onBattery: false, milliwatts: 100), "PB-274: the tips engine's energy is added")
+
+    // 5. call_ended carries them, as the catalog types them
+    let base = Analytics.callEnded(minutes: 10, tips: 3, rated: 0, asks: 1, recorded: true)
+    let p = Analytics.callEndedPower(base, CallEnergy.Result(onBattery: true, milliwatts: 450))
+    expect(p["on_battery"] as? Bool == true && p["energy_mw"] as? String == "300-1000", "PB-274: call_ended on_battery and energy_mw")
+    let c = Analytics.clean("call_ended", p, scr: nil)
+    expect(c?.dropped == 0 && c?.p["energy_mw"] as? String == "300-1000" && c?.p["on_battery"] as? Bool == true,
+           "PB-274: the catalog keeps both")
+    expect(!Analytics.valid("call_ended", "energy_mw", "bucket_mw", "450", scr: nil), "PB-274: energy_mw is a closed bucket list")
+    let noEnergy = Analytics.callEndedPower(base, CallEnergy.Result(onBattery: false, milliwatts: nil))
+    expect(noEnergy["on_battery"] as? Bool == false && noEnergy["energy_mw"] == nil, "PB-274: no energy key without a counter")
+    expect(Analytics.callEndedPower(base, nil).count == base.count, "PB-274: no call measured, the event as before")
+
+    // 6. source guards: the timers go through the rule, the poll samples the energy
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
+    func src(_ n: String) -> String { (try? String(contentsOf: dir.appendingPathComponent(n), encoding: .utf8)) ?? "" }
+    for f in ["HomeWindow.swift", "HomeLayout.swift", "AIStatusView.swift", "CallReadyBanner.swift", "CallSetup.swift",
+              "MeetingSheetView.swift", "UpcomingCallPage.swift", "UpdateService.swift"] {
+        let s = src(f)
+        let left = s.components(separatedBy: ".onReceive(Timer.publish(").count - 1
+        // Home's 60 s tick adopts prepared events for Up next: not a UI timer, it keeps running hidden
+        expect(s.contains(".periodicTick(\"") && left == (f == "HomeWindow.swift" ? 1 : 0), "PB-274: \(f) ticks through periodicTick")
+    }
+    expect(src("HomeWindow.swift").contains(".onReceive(Timer.publish(every: 60,"), "PB-274: Home's 60 s Up next tick is kept")
+    let menu = src("MenuBar.swift")
+    expect(menu.contains("PowerWatch.start()") && menu.contains("UITimerPolicy.menuBarInterval(")
+           && !menu.contains("Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }"),
+           "PB-274: the menu bar poll follows the rule")
+    if let r = menu.range(of: "@objc func statusItemClicked(") {
+        expect(String(menu[r.lowerBound...].prefix(400)).contains("panel?.toggle() }\n        armMenuTimer()"),
+               "PB-274: opening the panel re-arms the poll at 2 s")
+    } else { expect(false, "PB-274: statusItemClicked is there") }
+    for (f, name) in [("AutoStart.swift", "auto_start"), ("MeetingEndWatch.swift", "meeting_end"), ("IndexService.swift", "index"),
+                      ("NotionMirror.swift", "notion_mirror_watch"), ("MenuBar.swift", "menu_bar_clock"), ("MenuBar.swift", "menu_bar")] {
+        expect(src(f).contains("ActionTrail.span(UITimerPolicy.tickName(\"\(name)\"))"), "PB-274: \(f) names its tick \(name)")
+    }
+    let watch = src("PowerWatch.swift")
+    expect(watch.contains("IOPSNotificationCreateRunLoopSource") && watch.contains("ActionTrail.span(UITimerPolicy.tickName(name))")
+           && watch.contains("occlusionState.contains(.visible)"), "PB-274: power by notification, ticks named, occlusion read")
+    let engine = src("CallEngine.swift")
+    expect(engine.contains("CallEnergy.shared.begin(pids: [getpid(), p.processIdentifier])") && engine.contains("CallEnergy.shared.sample()")
+           && engine.contains("CallEnergy.shared.add(pid: p.processIdentifier)"),
+           "PB-274: the call's energy is measured from the start, at every status poll, with the tips engine")
+    // taken next to brief, before the hop to the main thread (an Up next switch may start the next call meanwhile)
+    expect(engine.contains("let power = CallEnergy.shared.end()") && engine.contains(", power: power) }"),
+           "PB-274: recorderEnded takes the call's energy before the hop")
+    expect(src("AnalyticsTracker.swift").contains("Analytics.callEndedPower(base, power)"), "PB-274: call_ended gets on_battery and energy_mw")
+}

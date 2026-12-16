@@ -367,7 +367,7 @@ struct HomeAIStatus: View {
         .popover(isPresented: $open, arrowEdge: .bottom) { AIStatusList(m: m).frame(width: 380) }
         .onChange(of: open) { if open { AIUsageProbe.shared.popoverOpened() } }
         .onAppear { m.refresh(force: true) }
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in m.refresh() }
+        .periodicTick("ai_status_home", every: 5) { m.refresh() }
     }
 }
 

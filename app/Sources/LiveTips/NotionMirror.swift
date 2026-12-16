@@ -76,7 +76,7 @@ final class NotionMirrorService: @unchecked Sendable {
     func startSchedule() {
         guard timer == nil else { return }
         if !Self.hasBuiltin { Self.moveInManaged(config) }     // an M1 copy in <work>/Tools moves in at launch
-        timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in self?.tick() }
+        timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in let span = ActionTrail.span(UITimerPolicy.tickName("notion_mirror")); defer { span.end() }; self?.tick() }
     }
 
     /// A call (or the recorder getting ready), a preparation or a Meeting Sheet build.
@@ -340,7 +340,7 @@ final class NotionMirrorService: @unchecked Sendable {
     /// Pauses a running mirror while busy and starts a waiting run when free.
     private func startWatch() {
         guard watch == nil else { return }
-        watch = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.watchTick() }
+        watch = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in let s = ActionTrail.span(UITimerPolicy.tickName("notion_mirror_watch")); self?.watchTick(); s.end() }
         watchTick()
     }
 

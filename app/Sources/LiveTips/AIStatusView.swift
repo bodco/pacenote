@@ -47,7 +47,7 @@ final class AIStatusModel: ObservableObject {
     func start() {
         refresh(force: true)
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 180, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 180, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("ai_status_force")); defer { span.end() }
             MainActor.assumeIsolated { AIStatusModel.shared.refresh(force: true) }
         }
     }
@@ -281,7 +281,7 @@ struct AIStatusIcon: View {
         .popover(isPresented: $open, arrowEdge: .bottom) { AIStatusList(m: m).frame(width: 380) }
         .onChange(of: open) { if open { AIUsageProbe.shared.popoverOpened() } }      // 0.10.0: numbers older than 10 min
         .onAppear { m.refresh(force: true) }
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in m.refresh() }
+        .periodicTick("ai_status", every: 5) { m.refresh() }
     }
 }
 

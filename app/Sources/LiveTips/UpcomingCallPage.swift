@@ -114,7 +114,7 @@ struct UpcomingCallPage: View {
             if let t = Self.openTab.removeValue(forKey: model.id.uuidString) { tab = t }
         }
         .onReceive(jobs.objectWillChange) { DispatchQueue.main.async { syncDoc() } }
-        .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { _ in syncDoc() }    // PB-270: path check only; the sheet file is watched by its stamp (SheetFileWatcher)
+        .periodicTick("upcoming_page", every: 15) { syncDoc() }    // PB-270: path check only; the sheet file is watched by its stamp (SheetFileWatcher)
         .sheet(isPresented: $exporting) { if let d = doc { SheetExportView(doc: d, done: { exporting = false }) } }
         .onDisappear { askToSave() }
         .confirmationDialog(L("sheet.ui.refresh.title"), isPresented: $confirmAgain) {

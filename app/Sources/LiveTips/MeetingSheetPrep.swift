@@ -111,7 +111,7 @@ struct SheetPrepView: View {
             PrepRunner.shared.refreshAuth(); draft.objectWillChange.send()
         }
         .onReceive(PrepRunner.shared.$loggedIn) { _ in draft.objectWillChange.send() }
-        .onReceive(outTick) { _ in     // the out line ends at its time (a redraw on the change, also when it ends)
+        .onReceive(outTick) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("sheet_prep_out")); defer { span.end() };     // the out line ends at its time (a redraw on the change, also when it ends)
             if AIRoute.outLineChanged(draft.route, shown: outShown) { outShown.toggle(); draft.objectWillChange.send() }
         }
         .onChange(of: lib.loaded) { if draft.presetSuggested { draft.applyPreset(draft.presetID) } }

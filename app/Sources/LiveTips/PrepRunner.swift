@@ -1296,7 +1296,7 @@ final class PrepRunner: ObservableObject {
         waitSince = Date()
         tickWait()
         waitTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tickWait() }
+            Task { @MainActor in let span = ActionTrail.span(UITimerPolicy.tickName("prep_wait")); defer { span.end() }; self?.tickWait() }
         }
     }
 

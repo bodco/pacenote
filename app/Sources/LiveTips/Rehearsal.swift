@@ -116,7 +116,7 @@ struct RehearsalView: View {
         .padding(24)
         .background(PN.C.bg)
         .onAppear { steps = RehearsalWindow.steps(base: base) }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { now = ShotDemo.active ? ShotDemo.now : $0 }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { let span = ActionTrail.span(UITimerPolicy.tickName("rehearsal_clock")); defer { span.end() }; now = ShotDemo.active ? ShotDemo.now : $0 }
     }
         .trackScreen("rehearsal")
     }

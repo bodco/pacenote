@@ -115,7 +115,7 @@ struct PermissionsStep: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             m.refreshPermissions(); if !ShotDemo.active { cal.updateAccess() }
         }
-        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in if !ShotDemo.active { cal.updateAccess() } }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("permissions_calendar")); defer { span.end() }; if !ShotDemo.active { cal.updateAccess() } }
     }
 
     func row(_ k: PermissionKind) -> some View {

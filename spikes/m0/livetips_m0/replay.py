@@ -78,12 +78,37 @@ def build_engine(cfg, md: Path, out: Path, clock, provider=None, context=None):
     cfg.setdefault("call_file", str(md))
     eng = Engine(cfg=cfg, rules=rules, provider=provider, prompt=prompt, out_dir=out, stem=stem,
                  clock=clock, budget=budget)
+    if cfg.get("call_kind"):
+        seed_call_mode(eng)               # PB-250: the window shows the call type and its mode
     if cfg.get("speech_card", True):
         eng.speech_card(_brief_text(base))
     eng.set_agenda_items(_brief_text(base))
     if cfg.get("lookup_prewarm", True):
         eng.prewarm_lookup()          # 0.10.0 (Meeting Sheet, hardening): read the folders in the background now
     return eng, stem
+
+
+def seed_call_mode(eng) -> None:
+    """PB-250: an engine that joins a running call (a restart) keeps the call type of the call's last call_mode row (a
+    pick in the window it never saw); a fresh call writes its first row."""
+    last = None
+    try:
+        for ln in Path(eng.out_tips.path).read_text(encoding="utf-8", errors="replace").splitlines():
+            if '"call_mode"' in ln:
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and r.get("kind") == "call_mode":
+                    last = r
+    except OSError:
+        pass
+    if last is None:
+        eng.emit_call_mode()
+        return
+    from . import call_mode
+    kind = last.get("call_kind") if last.get("source") == "series" else ""
+    eng.call_kind, eng.tips_mode, eng.mode_source = call_mode.resolve(kind, eng._mode_meta())
 
 
 def planned_models(provider, models: dict) -> dict:

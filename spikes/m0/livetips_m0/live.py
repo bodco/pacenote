@@ -166,6 +166,7 @@ def _call_type(eng, value) -> None:
 SETTINGS = {
     "tips": _tips,
     "call_type": _call_type,
+    "call_kind": lambda eng, v: eng.set_call_kind(v),                        # PB-250: the call type in the window
     "tips_paused": _paused,
     "proactive": _proactive,
     "title": _title,
