@@ -402,7 +402,7 @@ final class StorageSwitchHost: ObservableObject {
         f.finish(status: r.status, reason: r.reason, modeNow: now ?? f.mode)
         flow = f
         running = false
-        StorageSwitchWindow.release(slug)
+        StorageSwitchWindow.releaseRun(slug)
         AppLog.app("sx3 switch: \(slug) \(kind.rawValue) ended \(r.status) (\(r.reason ?? "-")), mode now \(f.mode.rawValue)")
         StorageSwitchWindow.tell(slug, mode: f.mode)
         switch f.phase {
@@ -641,7 +641,7 @@ enum StorageSwitchWindow {
         return true
     }
 
-    static func release(_ slug: String) { if running == slug { running = nil } }
+    static func releaseRun(_ slug: String) { if running == slug { running = nil } }
 
     /// The project's mode as projects.json holds it now (off the main thread); nil when it cannot be read.
     static func readMode(_ slug: String) async -> StorageMode? {

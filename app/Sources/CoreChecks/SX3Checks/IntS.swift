@@ -133,11 +133,11 @@ func sx3IntSModeAfterAck() async {
         sent.add(c)
         guard let h = hubRef.all.first else { return true }
         switch c {
-        case .switchMode(let id, let p, _, _, let to, _):
+        case .switchMode(_, let p, _, _, let to, _):
+            let wire = SX3Engine.wire(to)     // a String: StorageMode itself is not Sendable
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) {
                 h.receive(id: nil, event: .progress(.init(filesDone: 6, filesTotal: 12)))
-                h.receive(id: nil, event: .mode(project: p, mode: SX3Engine.wire(to)))
-                _ = id
+                h.receive(id: nil, event: .mode(project: p, mode: wire))
             }
         case .modeAck(_, let m, let ok):
             if let run = sent.all.reversed().first(where: intsIsRun), let rid = run.id {
@@ -200,17 +200,25 @@ func sx3IntSDeleteAfterConfirm() async {
     let hub = SX3Hub(idPrefix: "d", send: { c in
         sent.add(c)
         guard let h = hubRef.all.first, let id = c.id else { return true }
+        let step: String     // a Sendable tag: the command enum itself is not Sendable
+        switch c {
+        case .migrate(_, _, _, _, _, true, _): step = "dry"
+        case .migrate(_, _, _, _, _, false, _): step = "run"
+        case .deletePlan: step = "plan"
+        case .deleteApply: step = "apply"
+        default: step = ""
+        }
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) {
-            switch c {
-            case .migrate(_, _, _, _, _, true, _):
+            switch step {
+            case "dry":
                 var d = SX3Engine.DryRun(); d.id = id; d.files = 80; d.bytes = 2_400_000_000; d.recordingBytes = 2_000_000_000
                 d.removeFiles = 70; d.removeBytes = 2_200_000_000
                 h.receive(id: id, event: .dryRun(d))
-            case .migrate(_, _, _, _, _, false, _): h.receive(id: id, event: .state("done", reason: nil))
-            case .deletePlan:
+            case "run": h.receive(id: id, event: .state("done", reason: nil))
+            case "plan":
                 var p = SX3Engine.DeletePlan(); p.id = id; p.planID = "plan-7"; p.files = 70; p.bytes = 2_200_000_000
                 h.receive(id: id, event: .deletePlan(p))
-            case .deleteApply:
+            case "apply":
                 var d = SX3Engine.Deleted(); d.id = id; d.files = 70; d.bytes = 2_200_000_000
                 h.receive(id: id, event: .deleted(d))
             default: break
