@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -24,7 +25,7 @@ from livetips_m0.sx3 import archive as AR
 from livetips_m0.sx3.workspace import Workspace
 
 M0 = Path(__file__).absolute().parents[1]
-PID = "11111111-2222-4333-8444-555555555555"
+PID = str(uuid.UUID(int=0x1111))
 KEY = bytes(range(32))
 KEY_B64 = base64.b64encode(KEY).decode()
 CALL = "live/2026-11-05-weekly-sync"

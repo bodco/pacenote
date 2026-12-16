@@ -40,7 +40,7 @@ class FakeObjectsServer(A.Transport):
         self.single_put_max = single_put_max
         self.api = API               # PB-122-int-E: instance hosts, so a loopback HTTP wrapper can serve the same fake
         self.storage = STORAGE
-        self.me_id = "00000000-0000-4000-8000-00000000a11c"
+        self.me_id = str(uuid.UUID(int=0xA11C))
         self.storage_modes = {}      # project_id -> {"mode", "exclusions"} (PUT /v1/projects/{id}/storage)
         self.allowed_modes = ["m1", "m2", "m3"]
         self.other_mac_pending = False

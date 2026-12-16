@@ -15,7 +15,7 @@ from livetips_m0.sx3 import host as H
 from livetips_m0.sx3.transfer import RetryPolicy
 from livetips_m0.sx3.workspace import Workspace
 
-PID = "11111111-2222-4333-8444-555555555555"
+PID = str(uuid.UUID(int=0x1111))
 KEY = bytes(range(32))
 CALL = "live/2026-11-05-weekly-sync"
 STEM = "2026-11-05-1430-weekly-sync"
@@ -97,7 +97,7 @@ def test_objects_map_the_contract_fields_and_mine_fails_closed(tmp_path):
     a, b = str(uuid.uuid4()), str(uuid.uuid4())
     fake.seed_confirmed(a, b"x" * 60, KEY, PID, rel_path="a.txt", kind="project_file")
     fake.seed_confirmed(b, b"y" * 70, KEY, PID, rel_path="b.txt", kind="recording")
-    fake.objects[b]["owner_id"] = "00000000-0000-4000-8000-0000000000ff"     # a colleague
+    fake.objects[b]["owner_id"] = str(uuid.UUID(int=0xFF))     # a colleague
     fake.objects[b]["expires_at"] = "2020-01-01T00:00:00Z"
     got = {o["rel"]: o for o in H.ServerPort(ph).objects()}
     assert got["a.txt"]["mine"] is True and got["a.txt"]["confirmed"] is True and got["a.txt"]["size"] == 60
