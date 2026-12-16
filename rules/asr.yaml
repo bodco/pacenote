@@ -90,7 +90,7 @@ windows:
     - repo: Systran/faster-whisper-small
       label: Small
       size_bytes: 484000000
-      ref_wer: {en: 0.7, uk: 5.7}      # W2 spike, offline bench per phrase, CPU int8 greedy
+      ref_wer: {en: 0.7, uk: 5.7}      # W2 spike, recorded-file bench per phrase, CPU int8 greedy
   # A recording transcribed from a file has no real time to keep up with: the heavier model (like model_large on the Mac).
   file_model:
     repo: Systran/faster-whisper-medium
