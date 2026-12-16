@@ -185,6 +185,9 @@ Rules:
   at most 5 risks, 2-4 points per topic, one line each. A detail that does not change what a reader does or knows stays in the full notes.
 - Never write "heard", "unclear", "(heard ...)" or "inaudible" inside the notes. Speech recognition garbles names: write
   the real name (use the names below and the full notes); what stays doubtful goes once into ### Unclear at the end.
+- A voice labeled "Speaker N" was not named: in the text call that person "the client" (or "a colleague" when it is
+  clearly our side), in {LANG}; as an action item owner "us" or "them" as below. Never a person's name guessed from the
+  invite, the project or what was said.
 - Every item starts with the time of the transcript line where it was said, copied as [HH:MM:SS] (not in ### Recap).
 - Use EXACTLY these headings in English (the app reads them), the text under them in {LANG}. Leave out a heading
   that has nothing under it, except TL;DR, Recap and Topics.

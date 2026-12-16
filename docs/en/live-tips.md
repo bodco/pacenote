@@ -4703,6 +4703,18 @@ fits), the speaker is named after about 4 seconds of speech (`speaker_auto_s`). 
 the same meeting series are named this way, as before. Anyone else, an unsure match or a name already on this call is
 asked. The library does not learn from a name given this way until you confirm or rename it.
 
+**One person is one speaker (PB-254).** Two speakers whose closest saved voice is the same person (cosine 0.72 or more,
+`speaker_same_top`, clearly ahead of the next person) become one speaker, during the call and once more at the end, so
+the notes never show a "Speaker N" next to that person; their own voices must still be somewhat alike (cosine 0.35,
+`speaker_same_floor`). A speaker you named as someone else is never merged this way. A participant's voice is named by
+itself only when it is also clearly closer to that person than to any other saved voice, invited or not, and when no
+speaker you named as someone else on this call sounds about as much like that person; such a voice is asked about.
+When the invitation has exactly one external participant (not you, not a colleague) whose voice is not saved yet, a new
+voice is named after them without asking, but only when it does not sound like any saved voice of another person and
+every other invitee has a saved voice. If a second unknown voice speaks before you confirm the name, or if the voice later
+turns out to sound like a saved voice of another person, the name is taken back. Otherwise the speaker stays unnamed and tips, answers and notes say "the client" (or "a colleague" for a voice
+marked as your side), never another person's name.
+
 **The speaker model.** setup.sh downloads `wespeaker_en_voxceleb_resnet34_LM.onnx` from Pacenote's own release
 (bodco/live-tips, models-wespeaker-1), the upstream sherpa-onnx file only as a fallback, and checks the same SHA-256 for
 both. The upstream file was re-uploaded without its `feature_normalize_type` metadata, which changes the voice prints.
