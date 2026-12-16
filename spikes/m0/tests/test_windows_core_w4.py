@@ -134,3 +134,22 @@ def test_every_whisper_of_the_core_comes_from_the_platform_factory():
         direct = [m.start() for m in re.finditer(r"(?<![\w.])(?:T\.)?Whisper\(cfg\)", src)]
         allowed = src.index("def new_whisper") if f == "transcriber.py" else -1
         assert all(allowed < i < allowed + 400 for i in direct), (f, direct)
+
+
+def test_no_status_field_is_given_twice_in_one_update():
+    """W4 step 4 found it on a real call: a field passed by name and again by **ASR.call_numbers() stops the call at
+    its first status update (TypeError). Every status.update(...) that spreads call_numbers names none of its keys."""
+    import ast
+    import threading
+    import types
+
+    keys = set(AC.call_numbers({}, types.SimpleNamespace(peak=0, flag=threading.Event())))
+    src = Path(T.__file__).read_text(encoding="utf-8")
+    spreads = 0
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "update":
+            named = {k.arg for k in node.keywords if k.arg}
+            if any(k.arg is None and "call_numbers" in ast.unparse(k.value) for k in node.keywords):
+                spreads += 1
+                assert not named & keys, sorted(named & keys)
+    assert spreads >= 1

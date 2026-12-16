@@ -33,6 +33,8 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `win/component/` pins the speech engine the shell installs on first start (`python.json`: python-build-standalone
     with SHA-256; `core.lock`: packages with hashes, from `core.in`); update both only with
     `node win/app/scripts/lock-core.mjs` (`python <version> <tag>` for Python), never by hand.
+    `win/audiocap/` is the Windows `audiocap.exe` (Rust, WASAPI; `cargo test` there, `-- --ignored` for the real
+    devices); `stage-core.mjs` builds it into the installer, the shell copies it to `<data>\bin` with the recorder.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.
   - `skill/`: the Cowork skill `live-tips`. `tools/`: build, appcast, screenshot and test tools.

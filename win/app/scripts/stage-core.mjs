@@ -31,8 +31,19 @@ export function stageCore(out = join(APP, "src-tauri", "core"), repo = REPO) {
     copyFileSync(join(repo, f), join(out, f));
   }
   for (const f of ["core.lock", "python.json"]) copyFileSync(join(repo, "win", "component", f), join(out, f));
+  stageAudiocap(out, repo);
   const version = JSON.parse(readFileSync(join(APP, "package.json"), "utf8")).version;
   const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
   writeFileSync(join(out, "VERSION"), `${version}-${commit}\n`);
   return files.length;
+}
+
+// W4 step 4: recorder/bin/audiocap.exe, the Windows build of recorder/src/audiocap.swift (win/audiocap, Rust). The
+// recorder runs it from <data>/bin like the Mac app's bin/audiocap; the shell copies it there with the recorder files.
+export function stageAudiocap(out, repo = REPO) {
+  const crate = join(repo, "win", "audiocap");
+  execFileSync("cargo", ["build", "--release", "--locked", "--manifest-path", join(crate, "Cargo.toml")], { cwd: crate, stdio: "inherit" });
+  const dst = join(out, "recorder", "bin", "audiocap.exe");
+  mkdirSync(dirname(dst), { recursive: true });
+  copyFileSync(join(crate, "target", "release", "audiocap.exe"), dst);
 }

@@ -7657,7 +7657,7 @@ def main() -> int:
                 log(f"mic muted for {round(muted_s)} s while the other side talked {round(them_s)} s: warning {mute_track['n']}")
             status.update(mic_muted_s=round(muted_s), muted_them_s=round(them_s), mic_muted_warn=mute_track["n"])
             status.update(lines=writer.lines, queue=segq.qsize(), queue_s=queue_audio_s(segq),
-                          asr_behind=ASR.BEHIND.is_set(), errors=errs,
+                          errors=errs,
                           last_line_at=hhmmss(writer.last_line_at) if writer.last_line_at else None,
                           audio_lost_s={k: round(v.lost) for k, v in segs.items()},
                           mic=("muted" if segs["me"].muted else

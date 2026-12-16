@@ -94,7 +94,10 @@ pub fn status(data: &Path, core: &Path) -> Result<Status, String> {
     if have.lock != sha256_hex(&lock) || !venv_python(data).exists() {
         todo.push(format!("{} packages", lock_pins(&String::from_utf8_lossy(&lock)).len()));
     }
-    if !data.join("src").join("transcriber.py").exists() {
+    let capture = Path::new("bin").join("audiocap.exe");   // W4 step 4: an installer that carries it, a folder without it
+    if !data.join("src").join("transcriber.py").exists()
+        || (core.join("recorder").join(&capture).exists() && !data.join(&capture).exists())
+    {
         todo.push("the recorder".into());
     }
     Ok(Status { ready: todo.is_empty(), todo })
@@ -294,7 +297,7 @@ pub fn install(data: &Path, core: &Path, say: Say) -> Result<(), String> {
 pub const RECORDER_FILES: &[&str] = &[
     "src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py",
     "src/rehearsal_memory.py", "src/translate.py", "src/asr_choice.py", "src/whisper_ct2.py", "src/prompter.html",
-    "bin/read_delta.py",
+    "bin/read_delta.py", "bin/audiocap.exe",
 ];
 
 /// Copies every recorder file whose bytes differ from the installer's copy (core/recorder/<rel>) into <data>/<rel>,
@@ -434,6 +437,14 @@ mod tests {
         // a new lock in a new build: the packages step comes back, Python stays
         fs::write(core.join("core.lock"), "numpy==2.5.5 \\\n    --hash=sha256:bb\n").unwrap();
         assert_eq!(status(&data, &core).unwrap().todo, ["1 packages"]);
+        // an installer that carries audiocap.exe: a folder without it needs the recorder step
+        fs::write(core.join("core.lock"), "numpy==2.5.4 \\\n    --hash=sha256:aa\n").unwrap();
+        fs::create_dir_all(core.join("recorder").join("bin")).unwrap();
+        fs::write(core.join("recorder").join("bin").join("audiocap.exe"), [0x4d, 0x5a, 0, 0xff]).unwrap();
+        assert_eq!(status(&data, &core).unwrap().todo, ["the recorder"]);
+        assert_eq!(verify_core(&core, &data).unwrap(), ["bin/audiocap.exe"]);
+        assert_eq!(fs::read(data.join("bin").join("audiocap.exe")).unwrap(), [0x4d, 0x5a, 0, 0xff]);
+        assert!(status(&data, &core).unwrap().ready);
         let _ = (fs::remove_dir_all(&data), fs::remove_dir_all(&core));
     }
 }
