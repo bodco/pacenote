@@ -572,10 +572,18 @@ public struct AppConfig: Codable, Equatable {
         return notionMigrationNote
     }
 
+    /// PB-278 (review round 1): the folder under <work folder>/Tools. "LiveTips" for Prod and the own build (as before);
+    /// a variant with ownDataFolder (Dev) gets its own ("LiveTips-dev"), so Dev never writes into Prod's data.
+    public static let defaultDataFolder = "LiveTips"
+    public static var dataFolder: String {
+        let d = BuildVariant.current.dataFolder
+        return d.isEmpty ? defaultDataFolder : d
+    }
+
     /// Where control/ and state/ live. Inside the work folder by default, so the Cowork skill sees the status.
-    public func effectiveAppRoot(appSupport: String) -> String {
+    public func effectiveAppRoot(appSupport: String, dataFolder: String = AppConfig.dataFolder) -> String {
         if !appRoot.isEmpty { return (appRoot as NSString).expandingTildeInPath }
-        if !workRoot.isEmpty { return ((workRoot as NSString).expandingTildeInPath as NSString).appendingPathComponent("Tools/LiveTips") }
+        if !workRoot.isEmpty { return ((workRoot as NSString).expandingTildeInPath as NSString).appendingPathComponent("Tools/" + dataFolder) }
         return appSupport
     }
 

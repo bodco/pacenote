@@ -8,6 +8,8 @@ code change: it only points `ollama_url` at this server.
   GET  /api/ps        -> {"models": [{"name": "bge-m3", "size": <rss bytes>}]}
   GET  /api/keepalive -> {"ok": true}   (0.26.3: counts as use, the app sends it during a call)
   GET  /api/priority?mode=interactive|background -> {"ok": true, "priority": mode}   (PB-166)
+  GET  /api/release?after=40 -> {"ok", "released_s"}   (PB-272: the call ended, quit after 40 s without use)
+  GET  /api/hold      -> {"ok": true, "released_s": null}   (PB-272: a call holds it, the normal idle limit again)
   POST /api/embed     {"model", "input": str | [str]} -> {"model", "embeddings": [[...]]}
   POST /api/embeddings {"model", "prompt": str}      -> {"embedding": [...]}
 
@@ -50,7 +52,8 @@ try:
 except ImportError:                 # run as a plain script
     from livetips_m0 import gentle as G
 
-VERSION = "livetips-embedded-3"     # 2: /api/version gives pid and idle_exit_s, /api/keepalive; 3 (PB-166): /api/priority
+VERSION = "livetips-embedded-4"     # 2: /api/version gives pid and idle_exit_s, /api/keepalive; 3 (PB-166): /api/priority
+                                    # 4 (PB-272): /api/release, /api/hold
 MODEL_NAME = "bge-m3"
 BATCH = 16
 
@@ -143,20 +146,54 @@ def rss_bytes() -> int:
 
 
 class Activity:
-    """When the server was last used (an embedding request or a keepalive)."""
+    """When the server was last used (an embedding request or a keepalive).
+
+    PB-272: after a call the recorder releases the server (GET /api/release?after=40): it quits once `after` seconds
+    pass from the release (or from its last use after it) without use, so it does not hold ~730 MB for the full idle
+    limit, and the call's quality check that starts up to 30 s later still finds it. Use after the release (the
+    call's quality check, project memory) keeps it up while it works, with the short limit; a call's hold
+    (GET /api/hold) brings the normal limit back. A request still running never lets it quit."""
 
     def __init__(self, idle_exit_s: float = 0.0):
         self.idle_exit_s = float(idle_exit_s or 0)
         self.last = time.monotonic()
+        self.released_s: "float | None" = None
+        self.running = 0
+        self._lock = threading.Lock()
 
     def touch(self) -> None:
         self.last = time.monotonic()
+
+    def begin(self) -> None:
+        with self._lock:
+            self.running += 1
+        self.touch()
+
+    def end(self) -> None:
+        with self._lock:
+            self.running = max(0, self.running - 1)
+        self.touch()
+
+    def release(self, after_s: float) -> bool:
+        """The short limit from now on. False (nothing changes) when the server is set to never quit."""
+        if self.idle_exit_s <= 0:
+            return False
+        self.released_s = max(0.0, min(float(after_s), self.idle_exit_s))
+        self.touch()                    # fix r1: the short limit counts from the release, never from older use
+        return True
+
+    def hold(self) -> None:
+        self.released_s = None
+        self.touch()
+
+    def limit(self) -> float:
+        return self.idle_exit_s if self.released_s is None else self.released_s
 
     def idle_for(self) -> float:
         return time.monotonic() - self.last
 
     def expired(self) -> bool:
-        return self.idle_exit_s > 0 and self.idle_for() >= self.idle_exit_s
+        return self.idle_exit_s > 0 and self.running == 0 and self.idle_for() >= self.limit()
 
 
 GET_ROUTES = {
@@ -225,7 +262,17 @@ def make_handler(engine, activity: "Activity | None" = None, priority: "Priority
                 return self._send(200, {"ok": True})
             if self.path == "/api/version":
                 return self._send(200, {"version": VERSION, "pid": os.getpid(), "idle_exit_s": act.idle_exit_s,
-                                        "priority": prio.mode})
+                                        "priority": prio.mode, "released_s": act.released_s})
+            if self.path.startswith("/api/release"):         # PB-272: the short limit counts from now
+                try:
+                    after = float((parse_qs(urlparse(self.path).query).get("after") or ["40"])[0])
+                except ValueError:
+                    return self._send(400, {"error": "after is a number of seconds"})
+                ok = act.release(after)
+                return self._send(200, {"ok": ok, "released_s": act.released_s, "idle_s": round(act.idle_for(), 1)})
+            if self.path == "/api/hold":
+                act.hold()
+                return self._send(200, {"ok": True, "released_s": act.released_s})
             if self.path.startswith("/api/priority"):
                 mode = (parse_qs(urlparse(self.path).query).get("mode") or [""])[0]
                 if not prio.set(mode):
@@ -235,11 +282,11 @@ def make_handler(engine, activity: "Activity | None" = None, priority: "Priority
             return self._send(200, get()) if get else self._send(404, {"error": "not found"})
 
         def do_POST(self):
-            act.touch()
+            act.begin()
             try:
                 code, obj = post_reply(engine, self.path, self._body())
             finally:
-                act.touch()                 # a long batch counts until it ends
+                act.end()                   # a long batch counts until it ends (PB-272: and is never cut off)
             return self._send(code, obj)
 
         def _body(self):
@@ -261,13 +308,15 @@ class _Later:
         return self.engine.embed(texts)
 
 
-def watch_idle(srv, activity: Activity, check_s: float = 15.0) -> threading.Thread:
-    """Stops the server once `activity` has expired (0.26.3)."""
+def watch_idle(srv, activity: Activity, check_s: float = 5.0) -> threading.Thread:
+    """Stops the server once `activity` has expired (0.26.3; PB-272: checked every 5 s, so a release of 40 s ends
+    the process within 45 s)."""
     def loop():
         while True:
             time.sleep(check_s)
             if activity.expired():
-                print(json.dumps({"idle_exit": True, "idle_s": round(activity.idle_for())}), flush=True)
+                print(json.dumps({"idle_exit": True, "idle_s": round(activity.idle_for()),
+                                  "released": activity.released_s is not None}), flush=True)
                 srv.shutdown()
                 return
     t = threading.Thread(target=loop, daemon=True)

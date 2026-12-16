@@ -446,7 +446,10 @@ final class SheetShots: NSObject, NSApplicationDelegate {
         writeSheet()
         let only = ProcessInfo.processInfo.environment["LT_SHEETSHOTS_ONLY"] ?? ""   // a prefix, or several split by commas
         if Self.r3 { r3Queue() }       // 0.25 (R3a): only the preparation screens by the boards, every style
-        for (lang, themes) in Self.r3 ? [] : [("en", ["light", "dark"]), ("uk", ["light", "dark"])] {
+        if Self.pb9 { pb9Queue() }     // PB-9 (R6): onboarding and the service windows, every style, EN and UK (SheetShotsPB9.swift)
+        // PB-9 fix round 5: one of each pb9 scene in the gate's plain run, first, so a run stopped by its time limit has them
+        if !Self.r3 && !Self.pb9 && only.isEmpty { pb9GateQueue() }
+        for (lang, themes) in Self.r3 || Self.pb9 ? [] : [("en", ["light", "dark"]), ("uk", ["light", "dark"])] {
             queue.append { [unowned self] in L10n.set(lang); next(0.3) }
             for t in themes {
                 queue.append { [unowned self] in theme = t; NSApp.appearance = NSAppearance(named: t == "dark" ? .darkAqua : .aqua); next(0.3) }

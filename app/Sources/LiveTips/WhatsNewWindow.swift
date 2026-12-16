@@ -52,23 +52,27 @@ struct WhatsNewView: View {
 
     var body: some View {
         Group {
-        VStack(spacing: 12) {
-            Text(L("wn.updated", ["v": WhatsNewStore.current])).pnLabel().foregroundStyle(PN.C.text3).padding(.top, 16)
-            PacenoteSymbol(height: 44)
-            Text(L("wn.title", ["v": WhatsNew.short(WhatsNewStore.current)])).font(PN.sys(.title.weight(.semibold), 22, .bold)).foregroundStyle(PN.C.text)
-            Text(items.contains { $0.setupStep != nil } ? L("wn.sub.setup", ["from": from]) : L("wn.sub", ["from": from]))
-                .font(PN.sys(.body, 13)).foregroundStyle(PN.C.text2).multilineTextAlignment(.center).frame(maxWidth: 560)
+        // PB-9 (R6): the layout of the service windows: a left-aligned head with the version as its meta line, the items
+        // as rows under a rule (white cards in Volya), the buttons on a footer rule.
+        VStack(alignment: .leading, spacing: 12) {
+            ServiceHead(meta: L("wn.updated", ["v": WhatsNewStore.current]),
+                        title: L("wn.title", ["v": WhatsNew.short(WhatsNewStore.current)]),
+                        sub: items.contains { $0.setupStep != nil } ? L("wn.sub.setup", ["from": from]) : L("wn.sub", ["from": from]))
+                .padding(.top, 20)
             ScrollView {
-                VStack(spacing: 10) { ForEach(items, id: \.id) { card($0) } }.frame(width: 620)
+                VStack(spacing: 10) { ForEach(items, id: \.id) { card($0) } }.frame(maxWidth: .infinity)
             }
-            Text(L("wn.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            HStack(spacing: 10) {
-                Button(L("wn.later")) { close(false) }.buttonStyle(.pnSecondary)
-                Button { close(true) } label: { Text(L("wn.done")).frame(minWidth: 200) }.buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
+            ServiceFooter {
+                HStack(spacing: 10) {
+                    Text(L("wn.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                    Spacer()
+                    Button(L("wn.later")) { close(false) }.buttonStyle(.pnSecondary)
+                    Button { close(true) } label: { Text(L("wn.done")).frame(minWidth: 200) }.buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
+                }
             }
             .padding(.bottom, 20)
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 32)
         .frame(width: 760, height: 680)
         .background(PN.C.bg)
     }
@@ -78,7 +82,7 @@ struct WhatsNewView: View {
     func card(_ i: WhatsNew.Item) -> some View {
         let lang = L10n.lang
         let stepDone = i.setupStep.map { doneSteps.contains($0) } ?? false
-        return VStack(alignment: .leading, spacing: 8) {
+        let row = VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: icon(i)).font(PN.sys(16)).foregroundStyle(PN.C.accent).frame(width: 20).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -107,8 +111,7 @@ struct WhatsNewView: View {
                 .padding(.leading, 32)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
+        return ServiceCard(section: false) { row }      // PB-9 (R6)
     }
 
     func icon(_ i: WhatsNew.Item) -> String {
