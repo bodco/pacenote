@@ -63,7 +63,7 @@ final class IndexService: @unchecked Sendable {
         self.python = python
         self.enabled = enabled
         if timer == nil {
-            timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.tick() }
+            timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in let s = ActionTrail.span(UITimerPolicy.tickName("index")); self?.tick(); s.end() }
         }
         if observers.isEmpty {                           // PB-166: a preparation or a Meeting Sheet build holds at once
             MainActor.assumeIsolated {

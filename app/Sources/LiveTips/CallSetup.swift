@@ -51,7 +51,7 @@ struct CallSetupView: View {
             pageForm
                 .onAppear { model.refreshTemplate(); model.scanPrep(); model.loadMicInputs(); PrepRunner.shared.refreshAuth() }
                 .onChange(of: model.target) { model.applyProjectDefaults(); model.scanPrep(); copied = false; if !model.target.isEmpty { model.note = "" } }
-                .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in model.scanPrep(); routeTick() }
+                .periodicTick("get_ready", every: 5) { model.scanPrep(); routeTick() }
         } else {
         VStack(spacing: 0) {
             ScrollView {
@@ -89,7 +89,7 @@ struct CallSetupView: View {
         .frame(minWidth: 600, idealWidth: 640, maxWidth: .infinity, minHeight: 480, idealHeight: 820, maxHeight: .infinity)
         .onAppear { model.refreshTemplate(); model.scanPrep(); model.loadMicInputs(); PrepRunner.shared.refreshAuth() }
         .onChange(of: model.target) { model.applyProjectDefaults(); model.scanPrep(); copied = false; if !model.target.isEmpty { model.note = "" } }
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in model.scanPrep(); routeTick() }
+        .periodicTick("get_ready", every: 5) { model.scanPrep(); routeTick() }
         }
     }
         .trackScreen("get_ready", sub: "\(mode)", on: mode != .page)

@@ -58,7 +58,7 @@ final class AnalyticsTracker {
         }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: Analytics.sendEvery, repeats: true) { _ in
-            Task { @MainActor in AnalyticsTracker.shared.sweepQuality(); await AnalyticsTracker.shared.flush(why: "hour") }
+            Task { @MainActor in let span = ActionTrail.span(UITimerPolicy.tickName("analytics_send")); AnalyticsTracker.shared.sweepQuality(); span.end(); await AnalyticsTracker.shared.flush(why: "hour") }
         }
         // what waited from the last run goes a minute after launch (sign-in and plan info are loaded by then)
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
@@ -363,12 +363,13 @@ final class AnalyticsTracker {
     /// with the counters and the organization taken now (an Up next start may reset them before the event goes). On a
     /// continued call `asks` is the whole call's (as call_quality has it); minutes, tips and rated are this part's.
     func callEnded(minutes: Int, recorded: Bool, lines: Int? = nil, stopMs: Int? = nil, brief: String? = nil, resumed: Int = 0,
-                   tipsFile: String?) {
+                   tipsFile: String?, power: CallEnergy.Result? = nil) {
         let counts = callCounts, org = callOrg
         DispatchQueue.global(qos: .utility).async {
             let asks = tipsFile.map { CallAsks.count(tipsFile: $0) } ?? 0
-            let p = Analytics.callEnded(minutes: minutes, tips: counts.tips, rated: counts.rated, asks: asks, recorded: recorded,
-                                        lines: lines, stopMs: stopMs, brief: brief, resumed: resumed)
+            let base = Analytics.callEnded(minutes: minutes, tips: counts.tips, rated: counts.rated, asks: asks, recorded: recorded,
+                                           lines: lines, stopMs: stopMs, brief: brief, resumed: resumed)
+            let p = Analytics.callEndedPower(base, power)          // PB-274: on_battery, energy_mw
             AnalyticsTracker.onMain { AnalyticsTracker.shared.track("call_ended", p, o: org) }
         }
         timers["first_tip|"] = nil; timers["answer_tip|"] = nil

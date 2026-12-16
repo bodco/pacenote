@@ -144,7 +144,7 @@ final class GoogleService: ObservableObject {
                 DispatchQueue.main.async { MainActor.assumeIsolated { GoogleService.shared.loaded(list) } }
             }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in let span = ActionTrail.span(UITimerPolicy.tickName("google_events")); defer { span.end() }
             MainActor.assumeIsolated { guard let s = self else { return }; Task { await s.refreshEvents() } }
         }
     }

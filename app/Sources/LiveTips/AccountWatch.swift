@@ -26,7 +26,7 @@ final class AccountWatch: ObservableObject {
         CodexAccount.shared.$signedIn.sink { [weak self] v in self?.localChanged("codex", v) }.store(in: &subs)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.focused() }.store(in: &subs)
-        timer = Timer.scheduledTimer(withTimeInterval: AccountAuth.pollS, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: AccountAuth.pollS, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("account_watch")); defer { span.end() }
             MainActor.assumeIsolated { AccountWatch.shared.refreshLocal() }
         }
     }

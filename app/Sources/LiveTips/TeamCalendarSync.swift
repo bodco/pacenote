@@ -53,7 +53,7 @@ final class TeamCalendarSync {
         started = true
         eventsSub = CalendarService.shared.$events.dropFirst().debounce(for: .seconds(60), scheduler: DispatchQueue.main)
             .sink { _ in MainActor.assumeIsolated { TeamCalendarSync.shared.sync() } }
-        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("team_calendar")); defer { span.end() }
             MainActor.assumeIsolated { TeamCalendarSync.shared.sync() }
         }
         NotificationCenter.default.addObserver(forName: PacenoteAccount.orgsChanged, object: nil, queue: .main) { _ in

@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var item: NSStatusItem?
     var tips: PrompterController?
     var timer: Timer?
+    private var menuTimerEvery: TimeInterval = 0     // PB-274: the poll's current interval (armMenuTimer)
     var panel: MenuBarPanelController?      // Pacenote 0.8 (F1): the menu bar panel instead of an NSMenu
     var menuLang = L10n.lang
     var clock: Timer?               // the elapsed time next to the menu bar icon while recording
@@ -166,7 +167,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Review round 10: from here on a main-thread config or projects read is a memory read; the refresh in each tick
         // keeps both current off the main thread
         ConfigRefresh.start(config: AppPaths.config, projects: AppPaths.projects)
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
+        PowerWatch.start()                  // PB-274: PowerState.onBattery for the UI timers and call_ended
+        armMenuTimer()
+        NotificationCenter.default.addObserver(forName: PowerState.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.armMenuTimer() }
+        }
         // 0.22.0 (D50, Bohdan 18.11): Pacenote needs an account. The sign-in screen comes first, then onboarding or Home;
         // it comes back when the session ends (signed out, revoked, deleted), but never cuts a live call.
         NotificationCenter.default.addObserver(forName: PacenoteAccount.sessionChanged, object: nil, queue: .main) { [weak self] _ in
@@ -479,10 +484,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = main
     }
 
+    /// PB-274: the menu bar poll is also the app's status poll: every 2 s, every 10 s on battery while its panel is closed
+    /// and no call is live, starting or ending (UITimerPolicy). Re-armed after each poll and on a power change.
+    func armMenuTimer() {
+        let ce = CallEngine.shared
+        let live = ce.isRunning || ce.isFinalizing || CallLiveState.isLive(engineRunning: false, statusState: lastStatus.state)
+        let (open, starting) = MainActor.assumeIsolated { (panel?.isOpen == true, CallStartState.shared.starting != nil) }
+        let every = UITimerPolicy.menuBarInterval(base: 2, panelOpen: open, callActive: live || starting, onBattery: PowerState.onBattery)
+        if timer != nil && every == menuTimerEvery { return }
+        menuTimerEvery = every
+        timer?.invalidate()
+        let t = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in
+            let s = ActionTrail.span(UITimerPolicy.tickName("menu_bar")); self?.refresh(); s.end()
+        }
+        t.tolerance = UITimerPolicy.tolerance(every)
+        timer = t
+    }
+
     @objc func statusItemClicked(_ sender: Any?) {
         if MainActor.assumeIsolated({ gatedToSignIn() }) { return }
         refresh()
         MainActor.assumeIsolated { panel?.toggle() }
+        armMenuTimer()                      // PB-274: the 2 s poll while the panel is open
     }
 
     func refresh() {
@@ -503,6 +526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                               python: cfg.engine.python, enabled: cfg.localAI.enabled)
                 self.lastStatus = st
                 self.statusPolled = true
+                self.armMenuTimer()          // PB-274: a call that started or ended, or the panel, changes the interval
                 self.warnIfNoAudio(st)
                 self.warnIfMicMuted(st)
                 if self.menuLang != L10n.lang { self.menuLang = L10n.lang; self.installMainMenu() }     // the app menu follows the language
@@ -1569,7 +1593,7 @@ extension AppDelegate {
     func setClock(_ on: Bool) {
         if on {
             if clock == nil {
-                clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tickClock() }
+                clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in let s = ActionTrail.span(UITimerPolicy.tickName("menu_bar_clock")); self?.tickClock(); s.end() }
             }
             tickClock()
         } else if clock != nil {

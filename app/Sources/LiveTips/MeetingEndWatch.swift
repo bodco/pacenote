@@ -40,7 +40,7 @@ final class MeetingEndWatch {
             UNUserNotificationCenter.current().setNotificationCategories(have.filter { $0.identifier != MeetingEndWatch.category }.union([cat]))
         }
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: Self.step, repeats: true) { _ in MainActor.assumeIsolated { MeetingEndWatch.shared.tick() } }
+        timer = Timer.scheduledTimer(withTimeInterval: Self.step, repeats: true) { _ in let s = ActionTrail.span(UITimerPolicy.tickName("meeting_end")); MainActor.assumeIsolated { MeetingEndWatch.shared.tick() }; s.end() }
     }
 
     func tick() {

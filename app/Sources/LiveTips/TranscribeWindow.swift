@@ -101,7 +101,7 @@ final class TranscribeModel: ObservableObject {
         if duringCall || ComponentRefresher.shared.holdStart() != nil {
             phase = .waiting
             waitTimer?.invalidate()
-            waitTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] t in
+            waitTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] t in let span = ActionTrail.span(UITimerPolicy.tickName("transcribe_wait")); defer { span.end() }
                 MainActor.assumeIsolated {
                     guard let self = self, !self.duringCall, ComponentRefresher.shared.installing == nil else { return }
                     t.invalidate(); self.run()
@@ -902,7 +902,7 @@ struct PlayerBar: View {
             Text(TranscribeView.hm(pos) + " / " + TranscribeView.hm(total)).font(PN.Font.caption.monospacedDigit()).foregroundStyle(PN.C.text3)
         }
         .padding(8).background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.s))
-        .onReceive(tick) { _ in
+        .onReceive(tick) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("transcribe_player")); defer { span.end() }
             pos = player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0
             if let d = player.currentItem?.duration.seconds, d.isFinite { total = d }
             playing = player.rate > 0

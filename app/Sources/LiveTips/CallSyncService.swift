@@ -129,7 +129,7 @@ final class CallSyncService: ObservableObject {
             MainActor.assumeIsolated { CallSyncService.shared.sync(file) }
         }
         // 0.17.0 (contract 9, block 2): colleagues' changes in the project registers come back every 10 minutes
-        pullTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in
+        pullTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("call_sync_pull")); defer { span.end() }
             MainActor.assumeIsolated { CallSyncService.shared.pull() }
         }
     }

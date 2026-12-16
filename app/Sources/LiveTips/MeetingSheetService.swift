@@ -1036,7 +1036,7 @@ final class SheetReminder {
             UNUserNotificationCenter.current().setNotificationCategories(have.filter { $0.identifier != SheetReminder.category }.union([cat]))
         }
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in MainActor.assumeIsolated { SheetReminder.shared.tick() } }
+        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("sheet_reminder")); defer { span.end() }; MainActor.assumeIsolated { SheetReminder.shared.tick() } }
     }
 
     /// PB-249: when each call's sheet last asked the engine to catch up with the same day (call key -> time).
