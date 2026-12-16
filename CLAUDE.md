@@ -30,6 +30,9 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `win/app/` is the shell (React + Vite + TS, Rust in `src-tauri/`), `win/lines/{prod,dev}.json` hold only the
     Windows values of each line; name and server URLs come from `app/variants/`. In `win/app`: `npm test`,
     `cargo test` in `src-tauri` (after `npm run line:dev`), `npm run build:prod` / `npm run build:dev` (NSIS, per user).
+    `win/component/` pins the speech engine the shell installs on first start (`python.json`: python-build-standalone
+    with SHA-256; `core.lock`: packages with hashes, from `core.in`); update both only with
+    `node win/app/scripts/lock-core.mjs` (`python <version> <tag>` for Python), never by hand.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.
   - `skill/`: the Cowork skill `live-tips`. `tools/`: build, appcast, screenshot and test tools.

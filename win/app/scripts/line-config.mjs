@@ -6,6 +6,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stageCore } from "./stage-core.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const APP = join(here, "..");
@@ -54,6 +55,8 @@ export function tauriOverlay({ line }) {
     bundle: {
       shortDescription: line.productName,
       windows: { nsis: { installMode: "currentUser" } },
+      // W4 step 2b: the core staged by scripts/stage-core.mjs (Python packages are installed on first start)
+      resources: ["core/"],
     },
   };
 }
@@ -72,5 +75,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     process.exit(2);
   }
   const { line } = writeLine(id);
-  console.log(`line ${line.id}: ${line.productName} (${line.identifier})`);
+  const n = stageCore();
+  console.log(`line ${line.id}: ${line.productName} (${line.identifier}), core: ${n} files`);
 }
