@@ -44,6 +44,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asr_choice as ASR
 import call_layout
+import heard_variants as HV
 import rehearsal_memory
 import translate as TR
 try:
@@ -6433,17 +6434,119 @@ def glossary_terms(brief: str, limit: int = 14) -> list[str]:
     return terms[:limit]
 
 
-def with_glossary(prompt: str | None, terms: list[str]) -> str | None:
-    """The names prompt plus the call's terms, within GLOSSARY_CHARS more characters."""
-    if not terms:
-        return prompt
-    extra, out = "", []
-    for t in terms:
-        if len(extra) + len(t) + 2 > GLOSSARY_CHARS:
+def fitted_terms(terms: list[str]) -> list[str]:
+    """PB-255: the leading terms that fit in GLOSSARY_CHARS, the ones the prompt really holds."""
+    out: list[str] = []
+    n = 0
+    for t in terms or []:
+        if n + len(t) + 2 > GLOSSARY_CHARS:
             break
         out.append(t)
-        extra = ", ".join(out)
+        n = len(", ".join(out))
+    return out
+
+
+def with_glossary(prompt: str | None, terms: list[str]) -> str | None:
+    """The names prompt plus the call's terms, within GLOSSARY_CHARS more characters."""
+    extra = ", ".join(fitted_terms(terms))
     return ((prompt or "").rstrip() + " " + extra + ".").strip() if extra else prompt
+
+
+PENDING_PROMPT_TERMS = 5  # PB-255 review: waiting "heard as" suggestions in the prompt, after every other term
+
+
+def with_pending(terms: list[str], pending, limit: int = PENDING_PROMPT_TERMS) -> list[str]:
+    """PB-255: the call's terms, then at most `limit` waiting suggestions that are not among them. The suggestions go
+    last so that many of them never push the Meeting Sheet's or the brief's names out of the prompt."""
+    have = {t.casefold() for t in terms}
+    tail: list[str] = []
+    for w in pending or []:
+        if len(tail) >= limit:
+            break
+        if w and w.casefold() not in have:
+            have.add(w.casefold()); tail.append(w)
+    return list(terms) + tail
+
+
+SHEET_PROMPT_TERMS = 10  # PB-255: the sheet's share of the prompt, so the brief's "Names and aliases" still fit after it
+
+
+def sheet_glossary(sheet, limit: int = SHEET_PROMPT_TERMS) -> list[str]:
+    """PB-255: the Meeting Sheet's terms for Whisper ("glossary", written by livetips_m0.sheet.glossary, the companies
+    first), at most `limit`; a sheet from before PB-255 gives the repeated names of its fact texts the way a brief does."""
+    if not isinstance(sheet, dict):
+        return []
+    g = sheet.get("glossary")
+    if isinstance(g, list):
+        return [t.strip() for t in g if isinstance(t, str) and t.strip()][:limit]
+    blocks = sheet.get("blocks")
+    if not isinstance(blocks, list):
+        return []
+    texts = [_s(f.get("text")) for b in blocks if isinstance(b, dict) for f in b.get("facts") or []
+             if isinstance(f, dict) and f.get("status") not in SHEET_SKIP_STATUS and f.get("diff") != "gone"]
+    return glossary_terms("\n".join(texts), limit)
+
+
+def recording_terms(transcript: Path) -> list[str]:
+    """PB-255: the terms of a recording transcribed after the call, as a live call has them: the Meeting Sheet's
+    glossary, the brief's terms, then up to PENDING_PROMPT_TERMS of the project's waiting "heard as" suggestions
+    (their correct words only)."""
+    out: list[str] = []
+    pending: list[str] = []
+    try:
+        pending = HV.pending_words(ROOT / HV.FILE, call_layout.live_folder(transcript).parent.name)
+    except Exception as e:  # noqa: BLE001
+        log(f"heard-as suggestions not read ({type(e).__name__})")
+    out += sheet_glossary(load_sheet(call_layout.sidecar_of(transcript, ".sheet.json")))
+    try:
+        bp = call_layout.sidecar_of(transcript, ".brief.md")
+        if bp.exists():
+            out += glossary_terms(bp.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        pass
+    return with_pending(out, pending)
+
+
+class CallGlossary:
+    """PB-255: Whisper's prompt of the call, the names prompt plus the call's terms. The terms come in any order (the
+    PM dictionary at the start, the Meeting Sheet, the brief when it is copied in), each once; the project's waiting
+    "heard as" suggestions always go after them (at most PENDING_PROMPT_TERMS). Every addition rebuilds the prompt. A
+    language switch that drops the prompt (English without its own) keeps it dropped until the next switch, as before."""
+
+    def __init__(self, base: str | None, terms: list[str], pending=()):
+        self.base = base
+        self.muted = False
+        self.terms = terms if isinstance(terms, list) else list(terms)
+        self.pending = list(pending or [])
+
+    def all_terms(self) -> list[str]:
+        return with_pending(self.terms, self.pending)
+
+    def fitted(self) -> list[str]:
+        return fitted_terms(self.all_terms())
+
+    def prompt(self) -> str | None:
+        return None if self.muted else with_glossary(self.base, self.all_terms())
+
+    def add(self, terms) -> list[str]:
+        have = {t.casefold() for t in self.terms}
+        new = []
+        for t in terms or []:
+            if t and t.casefold() not in have:
+                have.add(t.casefold()); new.append(t)
+        self.terms.extend(new)
+        return new
+
+    def switch(self, base: str | None) -> str | None:
+        self.base, self.muted = base, not base
+        return self.prompt()
+
+
+def call_glossary(prompt: str | None, dict_entries: list[dict], glossary, pending) -> CallGlossary:
+    """PB-255: the call's prompt at the start: GLOSSARY = the PM dictionary words and config.json "glossary"; the
+    waiting suggestions stay out of it and only trail the prompt."""
+    GLOSSARY[:] = glossary_with_dictionary(dictionary_words(dict_entries), _strs(glossary))
+    return CallGlossary(prompt, GLOSSARY, pending)
 
 
 def dictionary_entries(v) -> list[dict]:
@@ -6850,16 +6953,44 @@ def main() -> int:
     # replaced in every line before it is shown, stored or sent to the tips model.
     dict_entries = dictionary_entries(cfg.get("dictionary"))
     DICT_RULES[:] = dictionary_rules(dict_entries)
-    GLOSSARY[:] = glossary_with_dictionary(dictionary_words(dict_entries), _strs(cfg.get("glossary")))
+    # PB-255 (owner 15.12): the waiting "heard as" suggestions of this project put only their correct word into the
+    # prompt; they never reach DICT_RULES, so the transcript text stays as heard until the PM says yes in Settings.
+    project_key = Path(cfg["project_dir"]).name
+    try:
+        pending = HV.pending_words(ROOT / HV.FILE, project_key)
+    except Exception as e:  # noqa: BLE001
+        pending = []
+        log(f"heard-as suggestions not read ({type(e).__name__})")
+    call_terms = call_glossary(cfg.get("prompt"), dict_entries, cfg.get("glossary"), pending)
     if dict_entries:
         log(f"dictionary: {len(dict_entries)} words, {len(DICT_RULES)} heard-as variants")
-    prompt = with_glossary(prompt, GLOSSARY)
-    gloss = {"base": cfg.get("prompt"), "next": 0.0, "done": False}
+    if pending:
+        log(f"whisper prompt: up to {PENDING_PROMPT_TERMS} of {len(pending)} waiting heard-as suggestions, after the "
+            f"other terms")
+    prompt = call_terms.prompt()
+    gloss = {"next": 0.0, "brief": False, "sheet_m": None}
+
+    def add_terms(terms: list[str], what: str) -> None:
+        new = call_terms.add(terms)
+        if new:
+            pcell[0] = call_terms.prompt()
+            log(f"whisper prompt: {len(new)} terms from the {what} ({len(call_terms.fitted())} of "
+                f"{len(call_terms.all_terms())} fit)")
 
     def maybe_glossary() -> None:
-        if gloss["done"] or now() < gloss["next"]:
+        # PB-255: the Meeting Sheet's glossary (whenever the sheet appears or changes) and the brief's terms, in any
+        # order; a call with a sheet and no brief, or a brief without "Names and aliases", still gets the names.
+        if now() < gloss["next"]:
             return
         gloss["next"] = now() + 20
+        m = sheet_live.mtime
+        if m is not None and m != gloss["sheet_m"]:
+            gloss["sheet_m"] = m
+            with sheet_live.lock:
+                sh = sheet_live.sheet
+            add_terms(sheet_glossary(sh), "Meeting Sheet")
+        if gloss["brief"]:
+            return
         bp = call_layout.sidecar_of(out, ".brief.md")
         try:
             if not bp.exists():
@@ -6867,11 +6998,8 @@ def main() -> int:
             terms = glossary_terms(bp.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             return
-        gloss["done"] = True
-        GLOSSARY.extend(t for t in terms if t.casefold() not in {g.casefold() for g in GLOSSARY})
-        if GLOSSARY and pcell[0] == prompt:
-            pcell[0] = with_glossary(gloss["base"], GLOSSARY)
-            log(f"whisper prompt: {len(GLOSSARY)} terms from the brief")
+        gloss["brief"] = True
+        add_terms(terms, "brief")
     # The Whisper prompt biases the language: a Ukrainian prompt makes English speech come out
     # as Ukrainian gibberish. When the window switches the call language, the prompt follows.
     cards = Cards(out, tips_file)
@@ -7225,7 +7353,7 @@ def main() -> int:
                 status.update(call_lang=val, me_lang=me, me_langs=me_langs, langs=langs)
                 newp = cfg.get("prompt_" + val) or (None if val == "en" else cfg.get("prompt"))
                 pwords[0] = set(re.findall(r"\w+", (newp or "").lower()))
-                pcell[0] = with_glossary(newp, GLOSSARY) if newp else newp      # 0.9.7
+                pcell[0] = call_terms.switch(newp)      # 0.9.7, PB-255: the call's terms follow the language
                 writer.marker(L("мова: ", "language: ") + '+'.join(langs))
                 log(f"languages switched in the tips window: me={me} allowed={'+'.join(langs)}")
             elif key == "mic_device" and (val in ("default", "builtin") or (val.startswith("uid:") and len(val) > 4)):
@@ -7680,6 +7808,16 @@ def main() -> int:
     # PB-262: the slot files went at the saved moment (tail_begin); now they may be the next call's, so they stay.
     # The record says done: the app runs the notes after the call, the tips engine its wrap-up.
     spool.finish(lines=writer.lines)
+    try:
+        # PB-255: suggested "heard as" variants of this call's terms from the project's transcripts (this one too), for
+        # the PM to accept in Settings > Transcription; only terms and counts are stored or logged, never a line. After
+        # "done", so the notes never wait for it.
+        hv_path = ROOT / HV.FILE
+        rows = HV.mine(cfg["project_dir"], list(GLOSSARY) + pending, HV.known_variants(dict_entries, HV.load(hv_path)))
+        HV.save(hv_path, project_key, rows)
+        log(f"heard-as suggestions: {len(rows)} terms")
+    except Exception as e:  # noqa: BLE001
+        log(f"heard-as suggestions failed ({type(e).__name__})")
     log(f"done: {writer.lines} lines -> {out}")
     return 0
 

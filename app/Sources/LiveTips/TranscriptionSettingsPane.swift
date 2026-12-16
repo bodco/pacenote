@@ -10,6 +10,7 @@ import LiveTipsCore
 struct TranscriptionSettingsPane: View {
     @ObservedObject var model: SettingsModel
     @AppStorage(SettingsSearch.advancedKey("transcription")) private var adv = "0"      // 0.25 (R5)
+    @State private var suggestions: [HeardSuggestion] = []      // PB-255: loaded here, the section is empty without them
 
     /// The languages new calls start with ("" = Ukrainian, as before 0.25); a project whose client speaks English
     /// still starts in English, and Start call can change it for any call.
@@ -53,11 +54,53 @@ struct TranscriptionSettingsPane: View {
             } header: { Text(L("dict.head")).settingsAnchor("tr.dict") } footer: {
                 Text(L("dict.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
-            .onChange(of: model.config.dictionary) { LocalAIService.shared.writeCoreConfig() }
+            .onChange(of: model.config.dictionary) { LocalAIService.shared.writeCoreConfig(); reloadSuggestions() }
+            if !suggestions.isEmpty { HeardSuggestionsSection(model: model, rows: suggestions, reload: reloadSuggestions) }
             SpeakersSection(model: model)
             }
         }
         .formStyle(.grouped).toggleStyle(.pnSwitch)
+        .onAppear(perform: reloadSuggestions)
+        .onChange(of: adv) { reloadSuggestions() }
+    }
+
+    private func reloadSuggestions() {
+        suggestions = HeardSuggestions.load(HeardSuggestions.url(appRoot: LocalAIService.shared.appRoot),
+                                            dictionary: model.config.dictionary)
+    }
+}
+
+/// PB-255 (owner 15.12): the "heard as" variants the recorder found in the project's past transcripts. Shown only
+/// when there are some. Until the PM adds one, only its correct word helps the recognizer and the transcript text
+/// stays as heard; Add puts the variant into the dictionary, Dismiss hides it for good.
+private struct HeardSuggestionsSection: View {
+    @ObservedObject var model: SettingsModel
+    let rows: [HeardSuggestion]
+    let reload: () -> Void
+
+    private var url: URL { HeardSuggestions.url(appRoot: LocalAIService.shared.appRoot) }
+
+    var body: some View {
+        Section {
+            ForEach(rows) { s in
+                HStack(spacing: 8) {
+                    Text(s.word).frame(width: 170, alignment: .leading)
+                    Text(L("dict.sugg.heard", ["heard": s.heard]))
+                        .foregroundStyle(PN.C.text2).frame(maxWidth: .infinity, alignment: .leading)
+                    Button(L("dict.sugg.add")) {
+                        HeardSuggestions.remove(s, from: url, dismiss: false)
+                        model.config.dictionary = HeardSuggestions.accept(s, into: model.config.dictionary)
+                        reload()
+                    }
+                    Button(L("dict.sugg.dismiss")) {
+                        HeardSuggestions.remove(s, from: url, dismiss: true)
+                        reload()
+                    }
+                }
+            }
+        } header: { Text(L("dict.sugg.head")) } footer: {
+            Text(L("dict.sugg.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
