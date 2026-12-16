@@ -39,13 +39,13 @@ def test_this_windows_clock_gives_a_zone_or_none():
 
 def test_the_backend_follows_the_platform(monkeypatch):
     made = []
-    monkeypatch.setattr(T, "CT2Whisper", lambda cfg: made.append("ct2") or "ct2")
+    monkeypatch.setattr(T, "FWWhisper", lambda cfg: made.append("fw") or "fw")
     monkeypatch.setattr(T, "Whisper", lambda cfg: made.append("mlx") or "mlx")
     monkeypatch.setattr(AC, "rules_for", lambda platform=None: AC.RULES_WIN)
-    assert T.new_whisper({}) == "ct2"
+    assert T.new_whisper({}) == "fw"
     monkeypatch.setattr(AC, "rules_for", lambda platform=None: AC.RULES)
     assert T.new_whisper({}) == "mlx"
-    assert made == ["ct2", "mlx"]
+    assert made == ["fw", "mlx"]
 
 
 def test_a_windows_call_takes_its_model_from_the_windows_list(monkeypatch, tmp_path):
@@ -115,14 +115,14 @@ def test_the_recorder_transcribes_speech_on_faster_whisper(monkeypatch, tmp_path
     monkeypatch.setattr(AC, "rules_for", lambda platform=None: AC.RULES_WIN)
     monkeypatch.setattr(T, "LOGS", tmp_path)
     w = T.new_whisper(dict(T.DEFAULTS, model=SMALL, langs=["en", "uk"], me_lang="en"))
-    assert isinstance(w, T.CT2Whisper) and w.detector is not None
+    assert isinstance(w, T.FWWhisper) and w.detector is not None
     out = w.mlx_whisper.transcribe(clip, language="en")
     text = out["text"].lower()
     assert "mike" in text and "thursday" in text, text
     probs = w.detector(clip[:16000 * 5])
     assert max(probs, key=probs.get) == "en"
     T.release_whisper()
-    assert w.mlx_whisper.model is None and T._CT2_LIVE is None
+    assert w.mlx_whisper.model is None and T._FW_LIVE is None
 
 
 def test_every_whisper_of_the_core_comes_from_the_platform_factory():

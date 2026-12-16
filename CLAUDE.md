@@ -78,7 +78,7 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
   (on Windows it terminates the process); `os.killpg` only behind `hasattr`; tests signal themselves with
   `signal.raise_signal`. `tests/test_windows_portability.py` guards this.
 - The speech backend comes from `transcriber.new_whisper(cfg)`: MLX on the Mac, faster-whisper on Windows
-  (`recorder/src/whisper_ct2.py`, rules `windows` in `rules/asr.yaml`). Never build `Whisper(cfg)` directly. On Windows
+  (`recorder/src/whisper_fw.py`, rules `windows` in `rules/asr.yaml`). Never build `Whisper(cfg)` directly. On Windows
   the shell copies the recorder into the line's folder (`%APPDATA%\<folder>`) like the Mac app does, so `ROOT` is that
   folder there too.
 

@@ -1796,12 +1796,12 @@ def run_finish_tails(fake: bool = False) -> int:
     return 0
 
 
-class CT2Whisper(Whisper):
+class FWWhisper(Whisper):
     """W4 step 3: the same Whisper on faster-whisper (Windows, rules/asr.yaml > windows). Only the model setup and the
-    language detector differ; every decode rule is the parent's (whisper_ct2.Shim speaks the mlx_whisper call)."""
+    language detector differ; every decode rule is the parent's (whisper_fw.Shim speaks the mlx_whisper call)."""
 
     def __init__(self, cfg: dict):   # noqa: D401  (replaces the MLX setup only)
-        import whisper_ct2 as CT2
+        import whisper_fw as FW
         r = ASR.rules_for()
         self.repo = cfg["model"]
         self.langs = [l for l in cfg["langs"] if l] or ["uk"]
@@ -1810,11 +1810,11 @@ class CT2Whisper(Whisper):
         self.max_no_speech = float(cfg.get("max_no_speech") or 0.85)
         self.detector = None
         t0 = time.perf_counter()
-        self.mlx_whisper = CT2.Shim(CT2.load_model(self.repo, ASR.hub_dir(), r.get("compute", "int8")))
-        CT2.warm(self.mlx_whisper, self.langs[0])
+        self.mlx_whisper = FW.Shim(FW.load_model(self.repo, ASR.hub_dir(), r.get("compute", "int8")))
+        FW.warm(self.mlx_whisper, self.langs[0])
         log(f"faster-whisper {self.repo} ({r.get('compute', 'int8')}) ready in {time.perf_counter() - t0:.1f} s")
-        global _CT2_LIVE
-        _CT2_LIVE = self
+        global _FW_LIVE
+        _FW_LIVE = self
         self._init_detector()
 
     def _init_detector(self) -> None:
@@ -1827,22 +1827,22 @@ class CT2Whisper(Whisper):
             log(f"restricted language detection unavailable ({e!r}); using whisper auto + check")
 
 
-_CT2_LIVE: "CT2Whisper | None" = None   # the loaded faster-whisper model, so release_whisper can free it
+_FW_LIVE: "FWWhisper | None" = None   # the loaded faster-whisper model, so release_whisper can free it
 
 
 def new_whisper(cfg: dict) -> Whisper:
     """The speech backend of this platform (asr_choice.rules_for): MLX on the Mac, faster-whisper on Windows."""
     if ASR.rules_for().get("backend") == "faster-whisper":
-        return CT2Whisper(cfg)
+        return FWWhisper(cfg)
     return Whisper(cfg)
 
 
 def release_whisper() -> None:
     """Free the speech model's memory (mlx_whisper keeps it in ModelHolder); the next decode loads it again."""
-    global _CT2_LIVE
-    if _CT2_LIVE is not None:                 # W4: faster-whisper keeps it in the shim's model
-        _CT2_LIVE.mlx_whisper.model = None
-        _CT2_LIVE = None
+    global _FW_LIVE
+    if _FW_LIVE is not None:                 # W4: faster-whisper keeps it in the shim's model
+        _FW_LIVE.mlx_whisper.model = None
+        _FW_LIVE = None
     try:
         from mlx_whisper.transcribe import ModelHolder  # type: ignore
         ModelHolder.model = None

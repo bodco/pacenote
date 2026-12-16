@@ -296,7 +296,7 @@ pub fn install(data: &Path, core: &Path, say: Say) -> Result<(), String> {
 /// The recorder files the line's folder runs from (the Mac's verifyCore list, plus the Windows speech backend).
 pub const RECORDER_FILES: &[&str] = &[
     "src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py",
-    "src/rehearsal_memory.py", "src/translate.py", "src/asr_choice.py", "src/whisper_ct2.py", "src/prompter.html",
+    "src/rehearsal_memory.py", "src/translate.py", "src/asr_choice.py", "src/whisper_fw.py", "src/prompter.html",
     "bin/read_delta.py", "bin/audiocap.exe",
 ];
 
