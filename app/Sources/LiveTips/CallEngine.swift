@@ -185,7 +185,7 @@ final class CallEngine {
         let fm = FileManager.default
         guard fm.fileExists(atPath: (core as NSString).appendingPathComponent("VERSION")) else { return }   // dev build
         var restored: [String] = []
-        for rel in ["src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py", "src/rehearsal_memory.py", "src/translate.py", "src/asr_choice.py", "bin/lt", "bin/read_delta.py", "bin/audiocap"] {
+        for rel in ["src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py", "src/rehearsal_memory.py", "src/translate.py", "src/asr_choice.py", "src/heard_variants.py", "bin/lt", "bin/read_delta.py", "bin/audiocap"] {
             let src = (core as NSString).appendingPathComponent(rel), dst = (appRoot as NSString).appendingPathComponent(rel)
             guard let a = fm.contents(atPath: src) else { continue }
             if fm.contents(atPath: dst) == a { continue }
@@ -470,6 +470,7 @@ final class CallEngine {
             return L("eng.cantStart", ["err": error.localizedDescription])
         }
         recorder = p
+        CallEnergy.shared.begin(pids: [getpid(), p.processIdentifier])     // PB-274: call_ended on_battery and energy_mw
         if resume == nil { MainActor.assumeIsolated { self.offerEndsOffMain(.otherStart) } }     // PB-130 (R1): any other start ends the offer
         IndexService.shared.pause()        // the indexer waits while Whisper and the tips engine run
         LocalAIService.shared.holdForCall(true)   // 0.26.3: the embedding engine does not fall asleep during the call
@@ -482,13 +483,14 @@ final class CallEngine {
         // main thread in the order read (one read at a time, a tick that comes while one runs is skipped)
         let state = CallPoll(resume: resume, apiAllowed: apiAllowed)
         let path = statusPath
-        poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
+        poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in let span = ActionTrail.span(UITimerPolicy.tickName("call_status")); defer { span.end() }
             guard self != nil else { t.invalidate(); return }
             guard !state.reading else { return }
             state.reading = true
             let lastKnownFile = self?.lastFile
             Self.statusQueue.async {
                 let exited = !p.isRunning
+                CallEnergy.shared.sample()          // PB-274: the recorder's last reading counts once it is gone
                 var st = EngineStatus.load(path: path)
                 // PB-262: the recorder saved the call and transcribes its tail in the background: the call ends now
                 let ended = exited || (st.state == "stopped" && st.finishing)
@@ -873,7 +875,8 @@ final class CallEngine {
         // Call context: the PM's note, the project's current state and local files found for it (lt search).
         sc["call_context"] = callContext
         // The meeting concept of this call (Start call): type, audience, interview role, tip model.
-        for k in ["call_type", "audience", "hiring_role"] { if let v = callRequest[k] as? String, !v.isEmpty { sc[k] = v } }
+        // PB-250: call_kind too (a type kept for the series, or "auto": the engine sets the mode from the calendar)
+        for k in ["call_type", "audience", "hiring_role", "call_kind"] { if let v = callRequest[k] as? String, !v.isEmpty { sc[k] = v } }
         sc["ai"] = AIRoute.sidecarBlock(config: c)      // 0.8.2: models live in Settings > AI only, not per call
         // 0.9.6 (owner): monthly limits per provider, and the call agent behind its flag (economy: a file, live)
         sc["provider_caps"] = ProviderLimits.caps(c.providerBudgets)
@@ -965,6 +968,7 @@ final class CallEngine {
         p.standardError = log
         try? p.run()
         sidecar = p
+        if p.isRunning { CallEnergy.shared.add(pid: p.processIdentifier) }      // PB-274: the tips engine's energy too
     }
 
     /// After the call: the Meetings DB page in Notion from the call's notes, no model request (PB-127) (existing page of
@@ -1722,7 +1726,7 @@ final class CallEngine {
         var reading = false
         let path = statusPath
         let root = ((path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent  // <app>/state/status.json
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in let span = ActionTrail.span(UITimerPolicy.tickName("call_orphan_wait")); defer { span.end() }
             guard let self else { t.invalidate(); return }
             guard !reading else { return }
             reading = true
@@ -2043,13 +2047,14 @@ final class CallEngine {
             UsageLog.log("call_ended", ended); usageStart = nil
             // PB-89: read now, before the hop to the main thread (an Up next switch may start the next call meanwhile)
             let brief = CallBriefSignal.atEnd(transcript: file, chosen: CallBriefSignal.chosen(callRequest), late: lateBrief)
+            let power = CallEnergy.shared.end()       // PB-274: on_battery and energy_mw of this call, before a next start
             // PB-130: the quality facts and the judge of a continued part read the whole call's minutes (call_ended: this part's)
             let callMins = resumed > 0 ? ResumableCall.wholeCallMinutes(partSeconds: Date().timeIntervalSince(s), priorSeconds: priorSeconds)
                                        : min(max(mins, 0), 1440)
             judgeFacts = ["--minutes", String(callMins), "--brief", brief,                     // PB-92
                           "--type", Analytics.callType(callRequest["call_type"] as? String)]
             judgeFactsFile = file
-            AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief, resumed: resumed, tipsFile: file.map { CallLayout.sidecar(of: $0, ".tips.jsonl") }) }   // PB-177: the file quality.py reads
+            AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief, resumed: resumed, tipsFile: file.map { CallLayout.sidecar(of: $0, ".tips.jsonl") }, power: power) }   // PB-177: the file quality.py reads
             qualityArgs = ["--minutes", "\(callMins)", "--brief", brief]   // PB-91: the same values for quality.json
         }
         qualityArgs += ["--type", Analytics.callType(callRequest["call_type"] as? String), "--sheet", CallBriefSignal.sheet(callRequest)]

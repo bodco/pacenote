@@ -51,7 +51,7 @@ final class EntitlementsStore: ObservableObject {
             await refresh()
         }
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: Entitlements.refreshEvery, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: Entitlements.refreshEvery, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("entitlements")); defer { span.end() }
             Task { @MainActor in await EntitlementsStore.shared.refresh(force: true) }
         }
         NotificationCenter.default.addObserver(forName: PacenoteAccount.orgsChanged, object: nil, queue: .main) { _ in

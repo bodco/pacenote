@@ -189,6 +189,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     }
 
     @objc func tick() {
+        let span = ActionTrail.span(UITimerPolicy.tickName("tips_feed")); defer { span.end() }     // PB-274
         let engineRunning = CallEngine.shared.isRunning
         guard PrompterTickPolicy.shouldTick(isDemo: args.demo, callEnded: callEnded, engineRunning: engineRunning,
                                             statusState: lastStatusState, hasSeenStatus: hasSeenStatus) else {
@@ -414,6 +415,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     }
 
     @objc func afterTick() {
+        let span = ActionTrail.span(UITimerPolicy.tickName("tips_after_call")); defer { span.end() }     // PB-274
         guard PrompterTickPolicy.afterCallRuns(windowClosed: windowClosed) else { afterTicker?.invalidate(); afterTicker = nil; return }
         let step = PrompterTickPolicy.afterCallStep(tick: afterTicks, afterShown: afterShown)
         afterTicks += 1
@@ -717,6 +719,11 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             if key == "call_lang", !args.demo, let v = d["value"] as? String {
                 // PB-266: the languages picked during the call are this project's default for its next call
                 CallLanguageDefaults.remember(v, slug: (CallEngine.shared.callRequest["slug"] as? String) ?? "", in: .standard)
+            }
+            if key == "call_kind", !args.demo, let v = d["value"] as? String {
+                // PB-250: the call type picked in the window is kept for the meeting series; "auto" (the reset) forgets it
+                let req = CallEngine.shared.callRequest
+                CallModeDefaults.remember(v, slug: (req["slug"] as? String) ?? "", title: (req["title"] as? String) ?? "", in: .standard)
             }
             let inbox = args.inbox, st = stem, (ct, cp) = Self.callNames()
             ioQueue.async {      // PB-164 (fix round 3): written off the main thread, in order with the other edits

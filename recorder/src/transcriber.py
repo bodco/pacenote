@@ -44,6 +44,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asr_choice as ASR
 import call_layout
+import heard_variants as HV
 import rehearsal_memory
 import translate as TR
 try:
@@ -129,6 +130,10 @@ DEFAULTS = {
     "speaker_auto": 0.72,       # 2026-10-26: a voice this close to a name used on this meeting series is named by itself
                                 # 0.24.1 (owner): ... or to a participant of this call (Start call, the calendar event)
     "speaker_auto_s": 4.0,      # 0.24.1: s of speech before that check runs (the ask still waits for speaker_prompt_s)
+    "speaker_same_top": 0.72,   # PB-254: two speakers whose top library match is one person from this cosine are merged
+    "speaker_same_floor": 0.35, # PB-254: ... only when their own voices are at least this close (one line pair: ~0.5)
+    "speaker_hint": 0.9,        # PB-254: confidence of the invite hint (exactly one external participant, an unknown voice)
+    "speaker_hint_min": 0.85,   # PB-254: a hint this confident names the voice without asking (set above 0.9 to turn it off)
     "speaker_prompt_s": 15.0,   # 2026-10-26 (was 8: short exclamations were asked about); s of speech of an unnamed cluster before the window asks "Who is speaking?"
     "speaker_min_s": 1.0,       # s of speech a segment needs to get an embedding
     "speaker_inherit_s": 1.5,   # a segment without a usable embedding keeps the previous speaker within this gap
@@ -5415,6 +5420,8 @@ class SpeakerTracker:
         self.people = clean_people(self.participants + self.people)
         self.rosters: Rosters | None = None
         self.auto: set[str] = set()           # sids named by the series roster (not by the PM)
+        self.hinted: set[str] = set()         # PB-254: sids named by the invite hint (also in auto)
+        self.hint_off = False                 # PB-254: a second unknown voice spoke, the hint is not used again
         self.prior_voices: dict = {}          # PB-130: the voice prints of the earlier parts of a continued call
 
     def preload(self, transcript: Path) -> None:
@@ -5626,7 +5633,15 @@ class SpeakerTracker:
             self.last_sid, self.last_end = sid, t_end
             self.now_info = {"sid": sid, "t": t_hms}
             if member:
+                self._hint_recheck()                   # PB-254 r4: a hint name holds only while the voice is no saved one
                 self._automerge(sid)
+                s = self.resolve(sid)
+                if s in self.clusters:
+                    self._same_person(s)
+                self._hint_recheck()                   # merges move centroids
+                s = self.resolve(sid)
+                if s in self.clusters:
+                    self._hint_doubt(s)
             self._save()
             return sid
 
@@ -5661,6 +5676,12 @@ class SpeakerTracker:
         b["quotes"] = sorted(b["quotes"] + a["quotes"])[-6:]
         if not b["name"] and a["name"]:
             b["name"] = a["name"]
+            if src in self.auto:                   # PB-254: a roster or hint name stays unlearned after a merge
+                self.auto.add(dst)
+                if src in self.hinted:
+                    self.hinted.add(dst)
+        self.auto.discard(src)
+        self.hinted.discard(src)
         self.merged[src] = dst
         for k, v in list(self.merged.items()):
             if v == src:
@@ -5696,6 +5717,162 @@ class SpeakerTracker:
                 log(f"speakers: {drop} merged into {keep} (same voice)")
                 self._merge(drop, keep)
                 return
+
+    # ---- PB-254: one person is one speaker; the invite hint
+    def _top(self, sid: str) -> str | None:
+        """The saved person this speaker clearly sounds like: the best of ALL saved voices (any project) from
+        speaker_same_top, at least 0.05 ahead of the next one; None when unsure or there is not enough speech."""
+        c = self.clusters.get(sid) or {}
+        cent = c.get("centroid")
+        if self.lib is None or cent is None or float(c.get("seconds") or 0) < self._f("speaker_auto_s"):
+            return None
+        ranked = sorted((float(np.dot(cent, v)), n) for n, v in self.lib.cents.items() if len(v) == len(cent))
+        if not ranked:
+            return None
+        sc, name = ranked[-1]
+        second = ranked[-2][0] if len(ranked) > 1 else 0.0
+        return name if sc >= self._f("speaker_same_top") and sc - second >= 0.05 else None
+
+    def _same_person(self, sid: str) -> bool:
+        """Two speakers whose top saved voice is the same person with high confidence are one speaker (the older label
+        stays). A speaker the PM named another name is never merged by the library; a roster or hint name the voice
+        contradicts is dropped first (the library decides), so the merged speaker never carries it."""
+        x = self._top(sid)
+        if not x:
+            return False
+        k = x.casefold()
+        for other in sorted(self.clusters, key=lambda s: int(s[1:])):
+            if other == sid or self._top(other) != x:
+                continue
+            # the two voices must also be somewhat alike themselves: a saved print polluted by two people must not
+            # turn two remote speakers into one
+            if float(np.dot(self.clusters[sid]["centroid"], self.clusters[other]["centroid"])) < self._f("speaker_same_floor"):
+                continue
+            pair = (sid, other)
+            wrong = [s for s in pair if self.clusters[s]["name"] and self.lib.canonical(self.clusters[s]["name"]).casefold() != k]
+            if any(s not in self.auto for s in wrong):
+                continue                           # only the PM's word keeps two speakers apart
+            for s in wrong:
+                self._drop_auto(s, f"both it and {[o for o in pair if o != s][0]} are clearly {x}'s voice",
+                                "invite_doubt" if s in self.hinted else "voice_doubt")
+            keep, drop = sorted((sid, other), key=lambda s: int(s[1:]))
+            log(f"speakers: {drop} merged into {keep} (both clearly {x}'s voice)")
+            return self._merge(drop, keep)
+        return False
+
+    def merge_same_people(self) -> int:
+        """The last check at the end of the call (and in tools/replay_speakers.py) that one person is one speaker, so
+        the notes never show a merged "Speaker N". Returns the number of merges."""
+        n = 0
+        with self.lock:
+            self._hint_recheck()
+            while any(self._same_person(s) for s in sorted(self.clusters, key=lambda s: int(s[1:]))):
+                n += 1
+                self._hint_recheck()
+        return n
+
+    def _like_saved(self, vec, exclude: str = "") -> bool:
+        """The voice is similar (speaker_lib_min) to any saved voice, of any project, other than `exclude`'s."""
+        if self.lib is None or vec is None:
+            return False
+        ex = self.lib.canonical(exclude).casefold() if exclude else ""
+        return any(float(np.dot(vec, v)) >= self._f("speaker_lib_min") for n, v in self.lib.cents.items()
+                   if len(v) == len(vec) and n.casefold() != ex)
+
+    def _is_team(self, name: str) -> bool:
+        n = self.lib.canonical(name) if self.lib is not None else name
+        return (self.lib is not None and n in self.lib.people and self.lib.side(n) == "team") \
+            or self._roster_side(name) == "team"
+
+    def _unknown_rival(self, sid: str) -> bool:
+        """Another unnamed speaker with enough speech whose voice is no saved person's: the invite hint cannot tell
+        which of the two is the external participant."""
+        for s, o in self.clusters.items():
+            if s != sid and not o["name"] and o["centroid"] is not None \
+                    and o["seconds"] >= self._f("speaker_auto_s") and not self._like_saved(o["centroid"]):
+                return True
+        return False
+
+    def _invite_hint(self, sid: str) -> bool:
+        """Owner 15.12: with exactly one external participant in the invite, an unknown voice is named after them
+        without asking, only when it is not similar to any saved voice of another person. Also needed: that person has
+        no saved voice (else the library decides), every other invitee but the PM has one (else the voice may be
+        theirs), and no second unknown voice spoke. Otherwise nothing is named ("the client" in the text)."""
+        if self.lib is None or self.hint_off or self._f("speaker_hint") < self._f("speaker_hint_min"):
+            return False
+        c = self.clusters[sid]
+        if c["name"] or c["centroid"] is None:
+            return False
+        ext, seen = [], set()
+        for p in self.participants:
+            k = short_name(p).casefold()
+            if not self._is_pm(p) and not self._is_team(p) and k not in seen:
+                seen.add(k)
+                ext.append(p)
+        if len(ext) != 1:
+            return False
+        name = self.lib.canonical(ext[0])
+        if name in self.lib.cents or self.by_name(name) or self.by_name(short_name(name)):
+            return False
+        for p in self.participants:
+            if p is not ext[0] and not self._is_pm(p) and self.lib.canonical(p) not in self.lib.cents:
+                return False
+        if self._like_saved(c["centroid"], name) or self._unknown_rival(sid):
+            return False
+        c["name"] = name
+        self.auto.add(sid)
+        self.hinted.add(sid)
+        self._recompute(sid)
+        self.rev += 1
+        self._lib_sync()
+        self._save()
+        score = round(self._f("speaker_hint"), 2)
+        self.emit({"kind": "speaker_auto", "sid": sid, "name": name, "score": score, "how": "invite", "at": hhmmss(now())})
+        log(f"speakers: {sid} named {name} by the invite (the one external participant, {score})")
+        return True
+
+    def _hint_doubt(self, sid: str) -> None:
+        """A second unknown voice spoke while a hint name is not confirmed by the PM: which voice is the external
+        participant is no longer known, so the hint name goes (back to "the client") and is not used again."""
+        c = self.clusters.get(sid) or {}
+        if not self.hinted or c.get("name") or c.get("centroid") is None or c["seconds"] < self._f("speaker_auto_s") \
+                or self._like_saved(c["centroid"]):
+            return
+        for h in list(self.hinted):
+            h2 = self.resolve(h)
+            self.hinted.discard(h)
+            if h2 != sid:
+                self._drop_auto(h2, "a second unknown voice spoke")
+        self.hint_off = True
+
+    def _hint_recheck(self) -> None:
+        """PB-254 r4: a hint name is checked again every time its speaker grows (the first line of a colleague is often
+        under the bar): once the voice is similar to a saved voice of another person, the name goes, the hint is not
+        used again on this call, and the library decides (the voice is named by itself or stays "the client")."""
+        for h in list(self.hinted):
+            h2 = self.resolve(h)
+            c = self.clusters.get(h2 or "")
+            if not c or h2 not in self.auto or not c["name"]:
+                self.hinted.discard(h)
+                continue
+            if c["centroid"] is not None and self._like_saved(c["centroid"], c["name"]):
+                self.hinted.discard(h)
+                self._drop_auto(h2, "the voice is like a saved voice of another person")
+                self.hint_off = True
+
+    def _drop_auto(self, sid: str | None, why: str, how: str = "invite_doubt") -> None:
+        """A name the PM did not give (series roster, invite hint) goes: the speaker is unnamed again and may be asked."""
+        c = self.clusters.get(sid or "")
+        if not c or sid not in self.auto or not c["name"]:
+            return
+        log(f"speakers: {sid} loses the name {c['name']}: {why}")
+        c["name"] = None
+        self.auto.discard(sid)
+        self.hinted.discard(sid)
+        self._recompute(sid)
+        self.rev += 1
+        # the window (feed.js) takes the empty name from the same event it took the auto name from
+        self.emit({"kind": "speaker_auto", "sid": sid, "name": "", "score": None, "how": how, "at": hhmmss(now())})
 
     # ---- asks
     def _quote(self, c: dict) -> tuple[str | None, str]:
@@ -5794,7 +5971,7 @@ class SpeakerTracker:
             return
         # 0.24.1 (owner): a known voice of a participant is named as soon as there is enough speech to tell,
         # not after the ask delay; the check runs again as the speaker grows
-        if c["seconds"] >= self._f("speaker_auto_s") and self._auto_name(sid):
+        if c["seconds"] >= self._f("speaker_auto_s") and (self._auto_name(sid) or self._invite_hint(sid)):
             return
         if c["seconds"] < self._f("speaker_prompt_s"):
             return
@@ -5829,6 +6006,24 @@ class SpeakerTracker:
         if (float(top.get("score") or 0) < self._f("speaker_auto") or float(top["score"]) - second < 0.05
                 or self._is_pm(name) or self.by_name(name, exclude=sid)):
             return False
+        # PB-254: suggestions are cut to the participants, so also rank against ALL saved voices: a voice that is as
+        # close (or closer) to someone else, invited or not, of any project, is not named by itself
+        cent = self.clusters[sid]["centroid"]
+        if cent is not None and self.lib is not None:
+            own = self.lib.canonical(name).casefold()
+            rival = max((float(np.dot(cent, v)) for n, v in self.lib.cents.items()
+                         if len(v) == len(cent) and n.casefold() != own), default=-2.0)
+            if float(top["score"]) - rival < 0.05:
+                return False
+            # review r0: another speaker of this call, named someone else, sounds about as much like this saved print:
+            # that print does not tell the two apart here, so it names nobody (the PM's word beats the library)
+            prints = [v for n, v in self.lib.cents.items() if len(v) == len(cent) and n.casefold() == own]
+            for s, o in self.clusters.items():
+                if s == sid or s in self.auto or not o["name"] or o["centroid"] is None \
+                        or self.lib.canonical(o["name"]).casefold() == own:
+                    continue
+                if any(float(np.dot(o["centroid"], v)) >= float(top["score"]) - 0.05 for v in prints):
+                    return False
         self.clusters[sid]["name"] = name
         self.auto.add(sid)
         self._recompute(sid)
@@ -5862,6 +6057,7 @@ class SpeakerTracker:
         self.skipped.clear()
         self.asked.clear()
         self.auto.clear()
+        self.hinted.clear()
         self.ask_open, self.ask_queue = None, []
         if self.rosters is not None:
             self.rosters.forget()
@@ -5929,9 +6125,12 @@ class SpeakerTracker:
                 if other:
                     changed = self._merge(sid, other)      # the name already belongs to a speaker of this call
                     sid = other
+                    self.auto.discard(other)               # PB-254 r4: the PM gave this name: learned, never taken back
+                    self.hinted.discard(other)
                 else:
                     self.clusters[sid]["name"] = name or None
                     self.auto.discard(sid)                 # the PM named it: the library may learn it now
+                    self.hinted.discard(sid)               # PB-254: and a second voice never takes it back
                     self._recompute(sid)
                     if old and name:
                         self._split_on_rename(sid, old, name)
@@ -6106,6 +6305,7 @@ class SpeakerTracker:
     def finalize(self, transcript: Path, them_label: str) -> Path | None:
         """On stop: final library sync, speakers.json, and <stem>.named.md (the md stays untouched)."""
         with self.lock:
+            self.merge_same_people()
             self._lib_sync()
             self._save()
             if self.rosters is not None and self.lib is not None and self.lib.remember:
@@ -6441,17 +6641,119 @@ def glossary_terms(brief: str, limit: int = 14) -> list[str]:
     return terms[:limit]
 
 
-def with_glossary(prompt: str | None, terms: list[str]) -> str | None:
-    """The names prompt plus the call's terms, within GLOSSARY_CHARS more characters."""
-    if not terms:
-        return prompt
-    extra, out = "", []
-    for t in terms:
-        if len(extra) + len(t) + 2 > GLOSSARY_CHARS:
+def fitted_terms(terms: list[str]) -> list[str]:
+    """PB-255: the leading terms that fit in GLOSSARY_CHARS, the ones the prompt really holds."""
+    out: list[str] = []
+    n = 0
+    for t in terms or []:
+        if n + len(t) + 2 > GLOSSARY_CHARS:
             break
         out.append(t)
-        extra = ", ".join(out)
+        n = len(", ".join(out))
+    return out
+
+
+def with_glossary(prompt: str | None, terms: list[str]) -> str | None:
+    """The names prompt plus the call's terms, within GLOSSARY_CHARS more characters."""
+    extra = ", ".join(fitted_terms(terms))
     return ((prompt or "").rstrip() + " " + extra + ".").strip() if extra else prompt
+
+
+PENDING_PROMPT_TERMS = 5  # PB-255 review: waiting "heard as" suggestions in the prompt, after every other term
+
+
+def with_pending(terms: list[str], pending, limit: int = PENDING_PROMPT_TERMS) -> list[str]:
+    """PB-255: the call's terms, then at most `limit` waiting suggestions that are not among them. The suggestions go
+    last so that many of them never push the Meeting Sheet's or the brief's names out of the prompt."""
+    have = {t.casefold() for t in terms}
+    tail: list[str] = []
+    for w in pending or []:
+        if len(tail) >= limit:
+            break
+        if w and w.casefold() not in have:
+            have.add(w.casefold()); tail.append(w)
+    return list(terms) + tail
+
+
+SHEET_PROMPT_TERMS = 10  # PB-255: the sheet's share of the prompt, so the brief's "Names and aliases" still fit after it
+
+
+def sheet_glossary(sheet, limit: int = SHEET_PROMPT_TERMS) -> list[str]:
+    """PB-255: the Meeting Sheet's terms for Whisper ("glossary", written by livetips_m0.sheet.glossary, the companies
+    first), at most `limit`; a sheet from before PB-255 gives the repeated names of its fact texts the way a brief does."""
+    if not isinstance(sheet, dict):
+        return []
+    g = sheet.get("glossary")
+    if isinstance(g, list):
+        return [t.strip() for t in g if isinstance(t, str) and t.strip()][:limit]
+    blocks = sheet.get("blocks")
+    if not isinstance(blocks, list):
+        return []
+    texts = [_s(f.get("text")) for b in blocks if isinstance(b, dict) for f in b.get("facts") or []
+             if isinstance(f, dict) and f.get("status") not in SHEET_SKIP_STATUS and f.get("diff") != "gone"]
+    return glossary_terms("\n".join(texts), limit)
+
+
+def recording_terms(transcript: Path) -> list[str]:
+    """PB-255: the terms of a recording transcribed after the call, as a live call has them: the Meeting Sheet's
+    glossary, the brief's terms, then up to PENDING_PROMPT_TERMS of the project's waiting "heard as" suggestions
+    (their correct words only)."""
+    out: list[str] = []
+    pending: list[str] = []
+    try:
+        pending = HV.pending_words(ROOT / HV.FILE, call_layout.live_folder(transcript).parent.name)
+    except Exception as e:  # noqa: BLE001
+        log(f"heard-as suggestions not read ({type(e).__name__})")
+    out += sheet_glossary(load_sheet(call_layout.sidecar_of(transcript, ".sheet.json")))
+    try:
+        bp = call_layout.sidecar_of(transcript, ".brief.md")
+        if bp.exists():
+            out += glossary_terms(bp.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        pass
+    return with_pending(out, pending)
+
+
+class CallGlossary:
+    """PB-255: Whisper's prompt of the call, the names prompt plus the call's terms. The terms come in any order (the
+    PM dictionary at the start, the Meeting Sheet, the brief when it is copied in), each once; the project's waiting
+    "heard as" suggestions always go after them (at most PENDING_PROMPT_TERMS). Every addition rebuilds the prompt. A
+    language switch that drops the prompt (English without its own) keeps it dropped until the next switch, as before."""
+
+    def __init__(self, base: str | None, terms: list[str], pending=()):
+        self.base = base
+        self.muted = False
+        self.terms = terms if isinstance(terms, list) else list(terms)
+        self.pending = list(pending or [])
+
+    def all_terms(self) -> list[str]:
+        return with_pending(self.terms, self.pending)
+
+    def fitted(self) -> list[str]:
+        return fitted_terms(self.all_terms())
+
+    def prompt(self) -> str | None:
+        return None if self.muted else with_glossary(self.base, self.all_terms())
+
+    def add(self, terms) -> list[str]:
+        have = {t.casefold() for t in self.terms}
+        new = []
+        for t in terms or []:
+            if t and t.casefold() not in have:
+                have.add(t.casefold()); new.append(t)
+        self.terms.extend(new)
+        return new
+
+    def switch(self, base: str | None) -> str | None:
+        self.base, self.muted = base, not base
+        return self.prompt()
+
+
+def call_glossary(prompt: str | None, dict_entries: list[dict], glossary, pending) -> CallGlossary:
+    """PB-255: the call's prompt at the start: GLOSSARY = the PM dictionary words and config.json "glossary"; the
+    waiting suggestions stay out of it and only trail the prompt."""
+    GLOSSARY[:] = glossary_with_dictionary(dictionary_words(dict_entries), _strs(glossary))
+    return CallGlossary(prompt, GLOSSARY, pending)
 
 
 def dictionary_entries(v) -> list[dict]:
@@ -6858,16 +7160,44 @@ def main() -> int:
     # replaced in every line before it is shown, stored or sent to the tips model.
     dict_entries = dictionary_entries(cfg.get("dictionary"))
     DICT_RULES[:] = dictionary_rules(dict_entries)
-    GLOSSARY[:] = glossary_with_dictionary(dictionary_words(dict_entries), _strs(cfg.get("glossary")))
+    # PB-255 (owner 15.12): the waiting "heard as" suggestions of this project put only their correct word into the
+    # prompt; they never reach DICT_RULES, so the transcript text stays as heard until the PM says yes in Settings.
+    project_key = Path(cfg["project_dir"]).name
+    try:
+        pending = HV.pending_words(ROOT / HV.FILE, project_key)
+    except Exception as e:  # noqa: BLE001
+        pending = []
+        log(f"heard-as suggestions not read ({type(e).__name__})")
+    call_terms = call_glossary(cfg.get("prompt"), dict_entries, cfg.get("glossary"), pending)
     if dict_entries:
         log(f"dictionary: {len(dict_entries)} words, {len(DICT_RULES)} heard-as variants")
-    prompt = with_glossary(prompt, GLOSSARY)
-    gloss = {"base": cfg.get("prompt"), "next": 0.0, "done": False}
+    if pending:
+        log(f"whisper prompt: up to {PENDING_PROMPT_TERMS} of {len(pending)} waiting heard-as suggestions, after the "
+            f"other terms")
+    prompt = call_terms.prompt()
+    gloss = {"next": 0.0, "brief": False, "sheet_m": None}
+
+    def add_terms(terms: list[str], what: str) -> None:
+        new = call_terms.add(terms)
+        if new:
+            pcell[0] = call_terms.prompt()
+            log(f"whisper prompt: {len(new)} terms from the {what} ({len(call_terms.fitted())} of "
+                f"{len(call_terms.all_terms())} fit)")
 
     def maybe_glossary() -> None:
-        if gloss["done"] or now() < gloss["next"]:
+        # PB-255: the Meeting Sheet's glossary (whenever the sheet appears or changes) and the brief's terms, in any
+        # order; a call with a sheet and no brief, or a brief without "Names and aliases", still gets the names.
+        if now() < gloss["next"]:
             return
         gloss["next"] = now() + 20
+        m = sheet_live.mtime
+        if m is not None and m != gloss["sheet_m"]:
+            gloss["sheet_m"] = m
+            with sheet_live.lock:
+                sh = sheet_live.sheet
+            add_terms(sheet_glossary(sh), "Meeting Sheet")
+        if gloss["brief"]:
+            return
         bp = call_layout.sidecar_of(out, ".brief.md")
         try:
             if not bp.exists():
@@ -6875,11 +7205,8 @@ def main() -> int:
             terms = glossary_terms(bp.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             return
-        gloss["done"] = True
-        GLOSSARY.extend(t for t in terms if t.casefold() not in {g.casefold() for g in GLOSSARY})
-        if GLOSSARY and pcell[0] == prompt:
-            pcell[0] = with_glossary(gloss["base"], GLOSSARY)
-            log(f"whisper prompt: {len(GLOSSARY)} terms from the brief")
+        gloss["brief"] = True
+        add_terms(terms, "brief")
     # The Whisper prompt biases the language: a Ukrainian prompt makes English speech come out
     # as Ukrainian gibberish. When the window switches the call language, the prompt follows.
     cards = Cards(out, tips_file)
@@ -7296,7 +7623,7 @@ def main() -> int:
                 status.update(call_lang=val, me_lang=me, me_langs=me_langs, langs=langs)
                 newp = cfg.get("prompt_" + val) or (None if val == "en" else cfg.get("prompt"))
                 pwords[0] = set(re.findall(r"\w+", (newp or "").lower()))
-                pcell[0] = with_glossary(newp, GLOSSARY) if newp else newp      # 0.9.7
+                pcell[0] = call_terms.switch(newp)      # 0.9.7, PB-255: the call's terms follow the language
                 writer.marker(L("мова: ", "language: ") + '+'.join(langs))
                 log(f"languages switched in the tips window: me={me} allowed={'+'.join(langs)}")
                 if lang_offer is not None:      # PB-267: the lines heard in a language now allowed are done again
@@ -7756,6 +8083,16 @@ def main() -> int:
     # PB-262: the slot files went at the saved moment (tail_begin); now they may be the next call's, so they stay.
     # The record says done: the app runs the notes after the call, the tips engine its wrap-up.
     spool.finish(lines=writer.lines)
+    try:
+        # PB-255: suggested "heard as" variants of this call's terms from the project's transcripts (this one too), for
+        # the PM to accept in Settings > Transcription; only terms and counts are stored or logged, never a line. After
+        # "done", so the notes never wait for it.
+        hv_path = ROOT / HV.FILE
+        rows = HV.mine(cfg["project_dir"], list(GLOSSARY) + pending, HV.known_variants(dict_entries, HV.load(hv_path)))
+        HV.save(hv_path, project_key, rows)
+        log(f"heard-as suggestions: {len(rows)} terms")
+    except Exception as e:  # noqa: BLE001
+        log(f"heard-as suggestions failed ({type(e).__name__})")
     log(f"done: {writer.lines} lines -> {out}")
     return 0
 

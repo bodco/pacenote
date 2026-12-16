@@ -36,7 +36,7 @@ import LiveTipsCore
         }
         tick()
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
+        timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("telemetry")); defer { span.end() }; MainActor.assumeIsolated { tick() } }
     }
 
     /// The switch in Settings: turning it on starts from today (nothing older is ever sent) and makes the install id; off forgets both.

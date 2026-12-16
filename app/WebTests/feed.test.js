@@ -1392,5 +1392,39 @@ test('PB-253-D the opened agenda: "k of n" and the points with a covered mark, n
   assert.ok(!plain.includes('kn') && !plain.includes('pts'));
 });
 
+test('PB-250: the call type and mode reach the window state', () => {
+  const { f, get } = make();
+  f.addItems([DEMO[2]]);
+  assert.strictEqual(get().call.callMode, null);                                  // no call type given: as before
+  f.addItems([{ t: '10:30:00', kind: 'call_mode', call_kind: 'internal_daily', tips_mode: 'listener', source: 'calendar' }]);
+  assert.deepStrictEqual(get().call.callMode, { kind: 'internal_daily', mode: 'listener', source: 'calendar' });
+  assert.strictEqual(get().cards.length, 1);                                      // the row is no card
+  f.addItems([{ t: '10:32:00', kind: 'call_mode', call_kind: 'client_call', tips_mode: 'full', source: 'series' }]);
+  assert.strictEqual(get().call.callMode.source, 'series');
+});
+
+test('PB-250 r2: the recorder\'s own cards (prepared, Meeting Sheet) follow the mode; HELP NOW and engine cards stay', () => {
+  const mode = (m) => ({ t: '10:30:00', kind: 'call_mode', call_kind: m === 'quiet' ? 'one_on_one' : 'internal_daily', tips_mode: m, source: 'calendar' });
+  const rec = (id, extra) => Object.assign({ t: '10:31:00', at: '10:31:00', kind: 'card', card: id, level: 'orange', gist: 'Ask about the ' + id }, extra || {});
+  const shown = (get, id) => get().cards.some((c) => c.card === id && c.state !== 'hidden');
+  // no call_mode row, or full: as before
+  { const { f, get } = make(); f.addItems([rec('pricing')]); assert.ok(shown(get, 'pricing')); }
+  { const { f, get } = make(); f.addItems([mode('full'), rec('pricing')]); assert.ok(shown(get, 'pricing')); }
+  for (const m of ['quiet', 'listener']) {
+    const { f, get } = make();
+    f.addItems([mode(m), rec('pricing')]);
+    assert.ok(!shown(get, 'pricing'), m + ': a recorder card is held');
+    f.addItems([rec('sos-1', { level: 'red', gist: '\u{1F198} Pricing', sos: true })]);
+    assert.ok(shown(get, 'sos-1'), m + ': HELP NOW the PM asked for stays');
+    f.addItems([rec('brief-goal-1', { engine: 'app', schema_version: 1 })]);
+    assert.ok(shown(get, 'brief-goal-1'), m + ': an engine card was already checked by the engine');
+  }
+  // the PM's turn in a presentation is the PM's turn: listener keeps it, quiet does not
+  { const { f, get } = make(); f.addItems([mode('listener'), rec('handoff-3', { level: 'red' })]); assert.ok(shown(get, 'handoff-3')); }
+  { const { f, get } = make(); f.addItems([mode('quiet'), rec('handoff-3', { level: 'red' })]); assert.ok(!shown(get, 'handoff-3')); }
+  // a card held in quiet is not counted as seen: back to full, the same card shows
+  { const { f, get } = make(); f.addItems([mode('quiet'), rec('pricing'), mode('full'), rec('pricing')]); assert.ok(shown(get, 'pricing')); }
+});
+
 console.log(`feed tests: ${passed} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

@@ -182,7 +182,7 @@ struct OnboardingView: View {
         }
         .frame(width: 760, height: 680)
         .background(PN.C.bg)
-        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("onboarding_permissions")); defer { span.end() }
             if m.step == .permissions { m.refreshPermissions() }
         }
         .onAppear { if m.step.rawValue >= OnboardingModel.Step.permissions.rawValue { checkComponents() } }

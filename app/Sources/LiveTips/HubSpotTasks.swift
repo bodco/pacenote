@@ -73,7 +73,7 @@ final class HubSpotTasks: ObservableObject {
 
     private func startTimer() {
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("hubspot_tasks")); defer { span.end() }
             MainActor.assumeIsolated {
                 if HomeWindow.window?.isVisible == true || CallEngine.shared.isRunning { HubSpotTasks.shared.refresh() }
             }

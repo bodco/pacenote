@@ -1194,7 +1194,7 @@ private struct SheetWindowBody: View {
                 .padding(20)
         }
         .background(PN.C.bg)
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in doc.reload() }
+        .periodicTick("meeting_sheet", every: 5) { doc.reload() }
     }
         .trackScreen("sheet_view")
         .onAppear { AnalyticsTracker.shared.end("sheet_open") }

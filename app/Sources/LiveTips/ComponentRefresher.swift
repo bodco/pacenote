@@ -71,7 +71,7 @@ final class ComponentRefresher {
 
     func start() {
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in MainActor.assumeIsolated { ComponentRefresher.shared.tick() } }
+        timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("components")); defer { span.end() }; MainActor.assumeIsolated { ComponentRefresher.shared.tick() } }
         NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { _ in
             // PB-262: callEnded can come during the next call (a tail finished); that call's end ticks again
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) { MainActor.assumeIsolated {

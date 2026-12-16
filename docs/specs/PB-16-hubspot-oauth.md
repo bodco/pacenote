@@ -81,7 +81,7 @@ scopes beyond the current ten plus the two Leads ones; Notion changes.
    not signed in). It starts a `LoopbackReceiver` and gets a port.
 2. `POST /v1/integrations/hubspot/start {port, leads}` (new, section 4). The server makes a one-time `state` bound to the
    account and the port, and returns `authorize_url`. The app opens it only when the scheme is `https` and the host is
-   a HubSpot host (`app.hubspot.com` or the regional `app-eu1.hubspot.com`, both **not verified**, P0 question 8; the allow-list lives in a pure helper next to
+   a HubSpot host (`app.hubspot.com`, confirmed from the docs; `app-eu1.hubspot.com` is not documented and EU accounts keep `app.hubspot.com`, see `docs/research/PB-16-p0-hubspot-facts.md`, question 8; the allow-list lives in a pure helper next to
    `NotionOAuthCore.authorizeURL`, with CoreChecks).
 3. The person picks the portal and approves in HubSpot. HubSpot redirects to the **server's** callback
    (`https://<server>/v1/integrations/hubspot/callback`, the one HTTPS redirect URL registered in the app). The server
@@ -282,7 +282,7 @@ key".
 ### 6.3 Required and optional scopes
 
 Authorize with the ten current scopes as **required** (`oauth` and the ten `crm.*`), and the two Leads scopes as
-**optional** (`optional_scope`, per the CRM spec section 4; **not verified**, P0 question 4). A portal whose tier has no
+**optional** (`optional_scope`, per the CRM spec section 4; confirmed from the docs, see `docs/research/PB-16-p0-hubspot-facts.md`, question 4; the granted list for a portal without Leads is still a live test). A portal whose tier has no
 Leads then still installs. Turning on "Propose a Lead" after connecting when `leadsGranted` is false needs a re-consent:
 the toggle shows "Connect again to allow Leads" and runs the same connect flow with `leads: true`; it never silently
 fails on a 403 later. Decision 6 asks whether to keep Leads optional.
@@ -309,8 +309,8 @@ Acceptance: "Disconnect revokes tokens on both sides". Notion's Disconnect only 
 7.1 **Order and what is called:**
 
 1. The app sends `POST /v1/integrations/hubspot/revoke {refresh_token}` through the server (the server holds the client
-   secret that the revoke needs, **not verified**, P0 question 3), which asks HubSpot to revoke the refresh token (and so
-   the access tokens it issued, **not verified**).
+   secret that the revoke needs, **not verified**, P0 question 3), which asks HubSpot to revoke the refresh token. The access tokens it issued stay valid until they expire (up to 30
+   minutes) and the app is not uninstalled (contradicted by the docs, see `docs/research/PB-16-p0-hubspot-facts.md`, question 3).
 2. On success or on "already revoked", the app deletes the Keychain item, clears `needsReconnect`, the portal card and
    `config.crm.account`; the connection health entry is dropped (`IntegrationIssues.dropDisconnected`).
 3. Server side: the server holds nothing to delete (it stores no token), so "both sides" means **HubSpot's token and the
@@ -473,7 +473,7 @@ Proposed UI texts, new keys under `hsauth.*` (same style and wording as the ship
 | `hsauth.leads.again` | Connect again to allow Leads. | Підключіть знову, щоб дозволити Leads. |
 
 The menu and role names in `hsauth.err.admin` and `hsauth.disconnect.local` (Settings > Users & Teams, Connected apps,
-Super Admin) are **not verified** (P0 question 11); fix them before the strings are added. Other changes, each its own later task: `PRIVACY.md` and `PRIVACY.uk.md` (a "HubSpot through OAuth" paragraph in the
+Super Admin) are confirmed from the docs (`docs/research/PB-16-p0-hubspot-facts.md`, question 11), with one fix: HubSpot writes "Integrations > Connected Apps"; the permission may appear as "App Marketplace access". Other changes, each its own later task: `PRIVACY.md` and `PRIVACY.uk.md` (a "HubSpot through OAuth" paragraph in the
 style of the Notion one: the browser consent, the server finishes it with the app's client secret, the sealed two minute
 handoff, tokens only in this Mac's Keychain, the server stores nothing and renews and revokes on request, logs no token,
 HubSpot's own settings also remove access; the service key never goes to the server; and the line about the server being

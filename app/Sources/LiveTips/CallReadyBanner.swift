@@ -71,7 +71,7 @@ struct CallReadyBanner: View {
         }
         .onAppear { state.refresh() }
         .onChange(of: setup.busy) { state.refresh() }
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in state.refresh() }
+        .periodicTick("call_ready_banner", every: 5) { state.refresh() }
     }
 
     func names(_ ids: [String]) -> String { ids.compactMap { setup.step($0)?.title }.joined(separator: ", ") }

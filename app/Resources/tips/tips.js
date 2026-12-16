@@ -77,6 +77,11 @@
       menu: { pause: 'Pause listening', resume: 'Resume listening', mute: 'Turn mic off', unmute: 'Turn mic on',
         present: 'Presentation mode', stopPresent: 'Stop presenting', presentNeedDeck: 'Attach a deck in Start call',
         heroHide: 'Hide the main card', heroShow: 'Show the main card',
+        // PB-250: the call type sets the mode; a pick is kept for the meeting series
+        callKind: 'Call type', modeReset: 'Reset to the type from the calendar',
+        kinds: { client_call: 'Client call', client_standup: 'Client stand-up', internal_daily: 'Internal daily',
+          pm_standup: 'PM stand-up', one_on_one: '1:1', rehearsal: 'Rehearsal' },
+        modes: { full: 'all tips', listener: 'only when you are asked', quiet: 'notes only' },
         transcript: 'Transcript', brief: 'Brief', openSheet: 'Open Meeting Sheet in a window', settings: 'Call settings…', switchCall: 'Switch to next call…', clearSpeakers: 'Forget speaker names' },
       recap: 'Recap:',
       after: { window: 'Call ended', meta: (o) => [o.when, o.dur, o.people].filter(Boolean).join(' · ') + (o.notion ? ' · summary saved to Notion' : ''),
@@ -188,6 +193,10 @@
       menu: { pause: 'Призупинити', resume: 'Продовжити', mute: 'Вимкнути мікрофон', unmute: 'Увімкнути мікрофон',
         present: 'Режим презентації', stopPresent: 'Завершити презентацію', presentNeedDeck: 'Додайте презентацію в Start call',
         heroHide: 'Сховати основну картку', heroShow: 'Показати основну картку',
+        callKind: 'Тип дзвінка', modeReset: 'Повернути тип з календаря',
+        kinds: { client_call: 'Дзвінок з клієнтом', client_standup: 'Стендап з клієнтом', internal_daily: 'Внутрішній дейлі',
+          pm_standup: 'Стендап ПМів', one_on_one: '1:1', rehearsal: 'Репетиція' },
+        modes: { full: 'усі підказки', listener: 'лише коли питають вас', quiet: 'тільки нотатки' },
         transcript: 'Транскрипт', brief: 'Бриф', openSheet: 'Відкрити Meeting Sheet у вікні', settings: 'Налаштування дзвінка…', switchCall: 'Перейти до наступного дзвінка…', clearSpeakers: 'Забути імена спікерів' },
       recap: 'Підсумок:',
       doneQ: 'Зроблено?', markDone: 'Позначити зробленим', onThemKind: 'На них', closed: 'Закрито',
@@ -1771,6 +1780,20 @@
     render();
   }
 
+  /** PB-250: "Call type" in the menu: the six types with the mode each gives, a tick on the current one, and the reset
+   *  when the type was picked for this series. Nothing until the engine has said which type the call has. */
+  const CALL_KINDS = ['client_call', 'client_standup', 'internal_daily', 'pm_standup', 'one_on_one', 'rehearsal'];
+  const MODE_OF = { client_call: 'full', rehearsal: 'full', client_standup: 'listener', internal_daily: 'listener', pm_standup: 'listener', one_on_one: 'quiet' };
+  function callKindItems(t) {
+    const cm = S.call && S.call.callMode;
+    if (!cm || !t.kinds) return [];
+    const out = [['kind-head', t.callKind + ' · ' + (t.modes[cm.mode] || t.modes.full), '']];
+    for (const k of CALL_KINDS) out.push(['kind:' + k, (cm.kind === k ? '✓ ' : '') + t.kinds[k] + ' · ' + t.modes[MODE_OF[k]], '']);
+    if (cm.source === 'series') out.push(['kind-reset', t.modeReset, '']);
+    out.push('-');
+    return out;
+  }
+
   function renderMenu() {
     const m = $('menu'), t = T().menu, k = S.keys;
     m.hidden = !S.ui.menuOpen;
@@ -1782,10 +1805,13 @@
       ['hero', heroOffNow() ? t.heroShow : t.heroHide, ''],
       ['transcript', t.transcript, ''], ['brief', t.brief, ''], ['open-sheet', t.openSheet, ''],
       '-',
+      // PB-250: the call type (and its mode) as the engine reported it; a pick is kept for the series
+      ...callKindItems(t),
       ['clear-speakers', t.clearSpeakers, ''],
       ['switch-call', t.switchCall, ''], ['settings', t.settings, '⌘,']
     ].filter(Boolean);
-    m.innerHTML = items.map((i) => i === '-' ? '<div class="sep"></div>' : i[3]
+    m.innerHTML = items.map((i) => i === '-' ? '<div class="sep"></div>' : i[0] === 'kind-head'
+      ? `<div class="sep-label" role="presentation">${esc(i[1])}</div>` : i[3]
       ? `<button type="button" role="menuitem" class="off" aria-disabled="true" title="${esc(i[3])}" data-act="menu" data-item="${i[0]}"><span>${esc(i[1])}<small>${esc(i[3])}</small></span><kbd>${esc(i[2])}</kbd></button>`
       : `<button type="button" role="menuitem" data-act="menu" data-item="${i[0]}"><span>${esc(i[1])}</span><kbd>${esc(i[2])}</kbd></button>`).join('');
   }
@@ -2259,6 +2285,8 @@
         else if (item === 'transcript' || item === 'brief') { openTab(item); return; }
         else if (item === 'pause') { togglePause(); return; }
         else if (item === 'mute') { toggleMute(); return; }
+        else if (item && item.startsWith('kind:')) post('setting', { key: 'call_kind', value: item.slice(5) });   // PB-250
+        else if (item === 'kind-reset') post('setting', { key: 'call_kind', value: 'auto' });
         else post('menu', { item });
         break;
       }

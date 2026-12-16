@@ -104,10 +104,14 @@ class Translator:
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _LoopbackOnly)
         self._up_until = 0.0
         self._up = False
+        # PB-274 (battery mode): the power state at the call's start (transcriber.py sets cfg on_battery). On battery a
+        # model that Ollama says it does not have is not asked for again during this call; the route still runs.
+        self.on_battery = bool(cfg.get("on_battery"))
+        self._missing = False
 
     def _ollama_up(self) -> bool:
-        """Ollama answers and has the model; asked at most once a minute."""
-        if not self.ollama_allowed:
+        """Ollama answers and has the model; asked at most once a minute (on battery a missing model: once a call)."""
+        if not self.ollama_allowed or self._missing:
             return False
         if time.monotonic() < self._up_until:
             return self._up
@@ -116,7 +120,8 @@ class Translator:
                 names = {m.get("name") for m in json.load(r).get("models", [])}
             self._up = self.model in names or f"{self.model}:latest" in names
             if not self._up:
-                self.log("translate: local: model not found")
+                self.log("translate: local: model not found" + (", not asked again this call (battery)" if self.on_battery else ""))
+                self._missing = self.on_battery
         except Exception as e:  # noqa: BLE001
             self.log(f"translate: local: not reachable ({type(e).__name__})")
             self._up = False

@@ -22,7 +22,7 @@ final class AIUsageProbe {
         DispatchQueue.main.asyncAfter(deadline: .now() + AIUsageProbePlan.firstDelay) {
             MainActor.assumeIsolated { AIUsageProbe.shared.tick() }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: AIUsageProbePlan.every, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: AIUsageProbePlan.every, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("ai_usage")); defer { span.end() }
             MainActor.assumeIsolated { AIUsageProbe.shared.tick() }
         }
     }
