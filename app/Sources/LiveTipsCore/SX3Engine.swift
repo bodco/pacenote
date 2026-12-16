@@ -23,6 +23,9 @@ import Security
 //     {"event":"need_token"}
 //     {"event":"needs_fetch","ref":"<file ref>"}       a file listed with a Drive id but gone locally (engine-T8)
 //     {"event":"error","code":"...","message":"..."}   {"event":"log","message":"..."}
+// PB-122-int adds ops and events without changing v (docs/specs/PB-122-int-integration.md section 3): every new op
+// carries an `id` and its answering event carries the same `id`; a `state` or an `error` line with that `id` ends or
+// refuses the op. `mode{project,mode}` is answered with `mode_ack{project,mode,ok}`. Modes on the wire are m1, m2, m3.
 
 public enum SX3Engine {
     public static let protocolVersion = 1
@@ -82,6 +85,81 @@ public enum SX3Engine {
         case pause(PauseReason)
         case resume
         case stop
+        // PB-122-int (docs/specs/PB-122-int-integration.md section 3): additive ops; `project` is the server project id
+        /// The extended `start`: a dry run answers `dry_run`, a real move ends with `state done|failed`. `target` is M2 or M3.
+        case migrate(id: String, project: String, root: String, slug: String, target: StorageMode, dryRun: Bool, exclusions: SyncExclusions?)
+        /// The answer to `needs_fetch` (no answering event).
+        case fetched(id: String, ref: String, path: String)
+        case deletePlan(id: String, project: String, root: String)
+        case deleteApply(id: String, project: String, root: String, planID: String)
+        case switchPlan(id: String, project: String, root: String, from: StorageMode, to: StorageMode)
+        case switchMode(id: String, project: String, root: String, from: StorageMode, to: StorageMode, planID: String)
+        case uploadPending(id: String, project: String, workspace: String)
+        case fetch(id: String, project: String, items: [FetchItem], dest: String, purpose: String, call: String)
+        case mirrorCheck(id: String, project: String, root: String)
+        case mirrorSweep(id: String, project: String, root: String)
+        /// D4: the app's answer to a `mode` event; `mode` is the wire word read back from projects.json.
+        case modeAck(project: String, mode: String, ok: Bool)
+
+        /// The id an answering event carries; nil for the ops of protocol v1 and for `mode_ack`.
+        public var id: String? {
+            switch self {
+            case .migrate(let i, _, _, _, _, _, _), .fetched(let i, _, _), .deletePlan(let i, _, _), .deleteApply(let i, _, _, _),
+                 .switchPlan(let i, _, _, _, _), .switchMode(let i, _, _, _, _, _), .uploadPending(let i, _, _),
+                 .fetch(let i, _, _, _, _, _), .mirrorCheck(let i, _, _), .mirrorSweep(let i, _, _):
+                return i
+            case .token, .start, .pause, .resume, .stop, .modeAck: return nil
+            }
+        }
+
+        /// A real move or a switch: it runs until `state done|failed` (hours, paused during a call), so no default timeout.
+        public var longRunning: Bool {
+            switch self {
+            case .migrate(_, _, _, _, _, let dry, _): return !dry
+            case .switchMode: return true
+            default: return false
+            }
+        }
+
+        /// True when an event with the same id answers this op (`fetched` and `mode_ack` are one way).
+        public var answered: Bool {
+            guard id != nil else { return false }
+            if case .fetched = self { return false }
+            return true
+        }
+    }
+
+    /// One file of a `fetch` op.
+    public struct FetchItem: Equatable {
+        public var objectID: String
+        public var rel: String
+        public init(objectID: String, rel: String) { self.objectID = objectID; self.rel = rel }
+    }
+
+    /// The mode names on the wire (lowercase `m1|m2|m3`, section 1); `StorageMode` keeps the server names on disk.
+    public static func wire(_ m: StorageMode) -> String {
+        switch m {
+        case .local: return "m1"
+        case .server: return "m2"
+        case .serverCopy: return "m3"
+        }
+    }
+
+    /// nil for a word that is not `m1`, `m2` or `m3`.
+    public static func mode(wire s: String) -> StorageMode? {
+        switch s {
+        case "m1": return .local
+        case "m2": return .server
+        case "m3": return .serverCopy
+        default: return nil
+        }
+    }
+
+    /// The exclusions as `Exclusions.from_dict` reads them: an explicit null switches a size limit off.
+    static func exclusionsObject(_ e: SyncExclusions) -> [String: Any] {
+        ["patterns": e.patterns, "archive_exts": e.archiveExts,
+         "exclude_archive_mb": e.excludeArchiveMB.map { $0 as Any } ?? NSNull(),
+         "exclude_file_mb": e.excludeFileMB.map { $0 as Any } ?? NSNull()]
     }
 
     static func line(_ o: [String: Any]) -> Data {
@@ -103,6 +181,24 @@ public enum SX3Engine {
         case .pause(let r): return line(["op": "pause", "reason": r.rawValue])
         case .resume: return line(["op": "resume"])
         case .stop: return line(["op": "stop"])
+        case let .migrate(id, p, root, slug, target, dry, excl):
+            var o: [String: Any] = ["op": "start", "id": id, "project": p, "root": root, "slug": slug, "target": wire(target), "dry_run": dry]
+            if let excl { o["exclusions"] = exclusionsObject(excl) }
+            return line(o)
+        case let .fetched(id, ref, path): return line(["op": "fetched", "id": id, "ref": ref, "path": path])
+        case let .deletePlan(id, p, root): return line(["op": "delete_plan", "id": id, "project": p, "root": root])
+        case let .deleteApply(id, p, root, plan): return line(["op": "delete_apply", "id": id, "project": p, "root": root, "plan_id": plan])
+        case let .switchPlan(id, p, root, from, to):
+            return line(["op": "switch_plan", "id": id, "project": p, "root": root, "from": wire(from), "to": wire(to)])
+        case let .switchMode(id, p, root, from, to, plan):
+            return line(["op": "switch", "id": id, "project": p, "root": root, "from": wire(from), "to": wire(to), "plan_id": plan])
+        case let .uploadPending(id, p, ws): return line(["op": "upload_pending", "id": id, "project": p, "workspace": ws])
+        case let .fetch(id, p, items, dest, purpose, call):
+            return line(["op": "fetch", "id": id, "project": p, "items": items.map { ["object_id": $0.objectID, "rel": $0.rel] },
+                         "dest": dest, "purpose": purpose, "call": call])
+        case let .mirrorCheck(id, p, root): return line(["op": "mirror_check", "id": id, "project": p, "root": root])
+        case let .mirrorSweep(id, p, root): return line(["op": "mirror_sweep", "id": id, "project": p, "root": root])
+        case let .modeAck(p, m, ok): return line(["op": "mode_ack", "project": p, "mode": m, "ok": ok])
         }
     }
 
@@ -122,6 +218,56 @@ public enum SX3Engine {
         }
     }
 
+    // PB-122-int section 3: what the new events carry. Every count reads 0 when missing or not a number.
+    public struct Excluded: Equatable {
+        public var rule: String, files: Int, bytes: Int64
+        public init(rule: String, files: Int, bytes: Int64) { self.rule = rule; self.files = files; self.bytes = bytes }
+    }
+    public struct DryRun: Equatable {
+        public var id = "", files = 0, bytes: Int64 = 0, recordingBytes: Int64 = 0
+        public var excluded: [Excluded] = []
+        public var removeFiles = 0, removeBytes: Int64 = 0
+        public var syncedFolders: [String] = []
+        public init() {}
+    }
+    public struct DeletePlan: Equatable {
+        public var id = "", planID = "", files = 0, bytes: Int64 = 0, blockers: [String] = []
+        public init() {}
+    }
+    public struct Deleted: Equatable {
+        public var id = "", files = 0, bytes: Int64 = 0
+        public init() {}
+    }
+    public struct SwitchPlan: Equatable {
+        public var id = "", planID = "", files = 0, bytes: Int64 = 0
+        /// Counts; a worker that sends lists is read by their length.
+        public var expired = 0, changed = 0
+        public var blockers: [String] = []
+        public init() {}
+    }
+    public struct Pending: Equatable {
+        public var id = "", project = "", files = 0, calls = 0, confirmed = 0
+        /// ISO 8601 time of the oldest waiting file; nil when nothing waits.
+        public var oldest: String?
+        public init() {}
+    }
+    public struct FailedItem: Equatable {
+        public var rel: String, code: String
+        public init(rel: String, code: String) { self.rel = rel; self.code = code }
+    }
+    public struct FetchedItems: Equatable {
+        public var id = "", done: [String] = [], failed: [FailedItem] = []
+        public init() {}
+    }
+    public struct Overwritten: Equatable {
+        public var rel: String, aside: String
+        public init(rel: String, aside: String) { self.rel = rel; self.aside = aside }
+    }
+    public struct MirrorReport: Equatable {
+        public var id = "", restored: [String] = [], overwritten: [Overwritten] = [], ownNew: [String] = [], ownRemoved: [String] = []
+        public init() {}
+    }
+
     public enum Event: Equatable {
         case ready(version: Int)
         case progress(Progress)
@@ -130,6 +276,24 @@ public enum SX3Engine {
         case needsFetch(ref: String)
         case error(code: String, message: String)
         case log(String)
+        // PB-122-int section 3
+        case dryRun(DryRun)
+        case deletePlan(DeletePlan)
+        case deleted(Deleted)
+        case switchPlan(SwitchPlan)
+        /// D4: the worker set the mode on the server and waits for `mode_ack`. `mode` is the wire word as sent (an
+        /// unknown word is kept so the app can still answer `ok: false`).
+        case mode(project: String, mode: String)
+        case pending(Pending)
+        case fetchedItems(FetchedItems)
+        case mirror(MirrorReport)
+    }
+
+    /// One stdout line with the id of the op it answers (nil when the line has none).
+    public struct Message: Equatable {
+        public var id: String?
+        public var event: Event
+        public init(id: String?, event: Event) { self.id = id; self.event = event }
     }
 
     static func int64(_ v: Any?) -> Int64 {
@@ -137,9 +301,67 @@ public enum SX3Engine {
         return 0
     }
 
+    /// A count, or the length of a list.
+    static func count(_ v: Any?) -> Int { (v as? [Any]).map(\.count) ?? Int(int64(v)) }
+
+    static func strings(_ v: Any?) -> [String] { ((v as? [Any]) ?? []).compactMap { $0 as? String } }
+
+    static func objects(_ v: Any?) -> [[String: Any]] { ((v as? [Any]) ?? []).compactMap { $0 as? [String: Any] } }
+
     /// One stdout line; nil for an empty, broken or unknown line (ignored, so a newer worker does not stop an older app).
-    public static func event(_ data: Data) -> Event? {
-        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let e = o["event"] as? String else { return nil }
+    public static func event(_ data: Data) -> Event? { message(data)?.event }
+
+    /// One stdout line with its `id`; nil as `event(_:)`.
+    public static func message(_ data: Data) -> Message? {
+        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let e = o["event"] as? String,
+              let ev = event(e, o) else { return nil }
+        let id = (o["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return Message(id: id, event: ev)
+    }
+
+    static func event(_ e: String, _ o: [String: Any]) -> Event? {
+        let id = (o["id"] as? String) ?? ""
+        switch e {
+        case "dry_run":
+            var d = DryRun(); d.id = id
+            d.files = count(o["files"]); d.bytes = int64(o["bytes"]); d.recordingBytes = int64(o["recording_bytes"])
+            d.excluded = objects(o["excluded"]).map { Excluded(rule: ($0["rule"] as? String) ?? "", files: count($0["files"]), bytes: int64($0["bytes"])) }
+            d.removeFiles = count(o["remove_files"]); d.removeBytes = int64(o["remove_bytes"]); d.syncedFolders = strings(o["synced_folders"])
+            return .dryRun(d)
+        case "delete_plan":
+            var d = DeletePlan(); d.id = id; d.planID = (o["plan_id"] as? String) ?? ""
+            d.files = count(o["files"]); d.bytes = int64(o["bytes"]); d.blockers = strings(o["blockers"])
+            return .deletePlan(d)
+        case "deleted":
+            var d = Deleted(); d.id = id; d.files = count(o["files"]); d.bytes = int64(o["bytes"])
+            return .deleted(d)
+        case "switch_plan":
+            var s = SwitchPlan(); s.id = id; s.planID = (o["plan_id"] as? String) ?? ""
+            s.files = count(o["files"]); s.bytes = int64(o["bytes"]); s.expired = count(o["expired"]); s.changed = count(o["changed"])
+            s.blockers = strings(o["blockers"])
+            return .switchPlan(s)
+        case "mode":
+            guard let p = o["project"] as? String, !p.isEmpty, let m = o["mode"] as? String else { return nil }
+            return .mode(project: p, mode: m)
+        case "pending":
+            var p = Pending(); p.id = id; p.project = (o["project"] as? String) ?? ""
+            p.files = count(o["files"]); p.calls = count(o["calls"]); p.confirmed = count(o["confirmed"])
+            p.oldest = (o["oldest"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            return .pending(p)
+        case "fetched_items":
+            var f = FetchedItems(); f.id = id; f.done = strings(o["done"])
+            f.failed = objects(o["failed"]).map { FailedItem(rel: ($0["rel"] as? String) ?? "", code: ($0["code"] as? String) ?? "") }
+            return .fetchedItems(f)
+        case "mirror":
+            var m = MirrorReport(); m.id = id; m.restored = strings(o["restored"]); m.ownNew = strings(o["own_new"])
+            m.ownRemoved = strings(o["own_removed"])
+            m.overwritten = objects(o["overwritten"]).map { Overwritten(rel: ($0["rel"] as? String) ?? "", aside: ($0["aside"] as? String) ?? "") }
+            return .mirror(m)
+        default: return v1Event(e, o)
+        }
+    }
+
+    static func v1Event(_ e: String, _ o: [String: Any]) -> Event? {
         switch e {
         case "ready": return .ready(version: Int(int64(o["v"])))
         case "progress":
@@ -197,6 +419,7 @@ public enum SX3Engine {
             case .error(let code, _): lastError = code.isEmpty ? "error" : code
             case .needsFetch(let ref): if !needsFetch.contains(ref) { needsFetch.append(ref) }
             case .needToken, .log: break
+            case .dryRun, .deletePlan, .deleted, .switchPlan, .mode, .pending, .fetchedItems, .mirror: break
             }
         }
 
@@ -298,6 +521,10 @@ public final class SX3Worker {
     private let dedupKey: String
     private let log: (String) -> Void
     private let onStatus: (SX3Engine.Status) -> Void
+    /// PB-122-int: every event with the id of the op it answers, in the order read, on `queue` (after its status).
+    private let onEvent: ((String?, SX3Engine.Event) -> Void)?
+    /// PB-122-int: the process ended (the code), on `queue` after the last event and status.
+    private let onExit: ((Int32) -> Void)?
     private let queue: DispatchQueue
     private let lock = NSLock()
     private var process: Process?
@@ -307,9 +534,10 @@ public final class SX3Worker {
     private var pausedFor: SX3Engine.PauseReason?
 
     public init(spawn: SX3Engine.Spawn, api: String, dedupKey: String, token: @escaping () async -> String?,
-                queue: DispatchQueue = .main, log: @escaping (String) -> Void, onStatus: @escaping (SX3Engine.Status) -> Void) {
+                queue: DispatchQueue = .main, log: @escaping (String) -> Void, onStatus: @escaping (SX3Engine.Status) -> Void,
+                onEvent: ((String?, SX3Engine.Event) -> Void)? = nil, onExit: ((Int32) -> Void)? = nil) {
         self.spawn = spawn; self.api = api; self.dedupKey = dedupKey; self.token = token
-        self.queue = queue; self.log = log; self.onStatus = onStatus
+        self.queue = queue; self.log = log; self.onStatus = onStatus; self.onEvent = onEvent; self.onExit = onExit
         self.secrets = [dedupKey]
     }
 
@@ -324,11 +552,12 @@ public final class SX3Worker {
     private func remember(_ t: String) { lock.lock(); if !secrets.contains(t) { secrets.append(t) }; lock.unlock() }
 
     /// Applies an event and queues the new status while the lock is held, so the statuses arrive in the order applied.
-    private func emit(_ e: SX3Engine.Event) {
+    private func emit(_ e: SX3Engine.Event, id: String? = nil) {
         lock.lock(); defer { lock.unlock() }
         status.apply(e)
         let s = status
-        queue.async { self.onStatus(s) }
+        let each = onEvent
+        queue.async { self.onStatus(s); each?(id, e) }
     }
 
     /// The worker's own words (a failure reason, an error code) go to the UI redacted too.
@@ -377,7 +606,8 @@ public final class SX3Worker {
         status.exited(status: code)
         process = nil; stdin = nil       // pausedFor stays: a restart sends the pause again (start)
         let s = status
-        queue.async { self.onStatus(s) }
+        let end = onExit
+        queue.async { self.onStatus(s); end?(code) }
         lock.unlock()
         say("sx3 worker: exited \(code)")
     }
@@ -413,8 +643,8 @@ public final class SX3Worker {
     }
 
     private func handle(_ l: Data) {
-        guard let raw = SX3Engine.event(l) else { return }
-        let e = cleaned(raw)
+        guard let msg = SX3Engine.message(l) else { return }
+        let e = cleaned(msg.event)
         switch e {
         case .needToken:
             Task {
@@ -424,7 +654,7 @@ public final class SX3Worker {
         case .error(let code, let m): say("sx3 worker: error \(code) " + m)
         default: break
         }
-        emit(e)
+        emit(e, id: msg.id)
     }
 
     private func readLines(_ fh: FileHandle, each: @escaping (Data) -> Void, end: (() -> Void)? = nil) {
@@ -443,5 +673,173 @@ public final class SX3Worker {
             if !buf.isEmpty { each(buf) }
             end?()
         }
+    }
+}
+
+/// PB-122-int (D1, D4): what the app's holder (`SX3Service`) does with the one long-running worker, kept here so a check
+/// can drive it without the app. It matches the answer of an op by its `id` (a timeout, an `error` with the id or the
+/// worker's exit ends the wait, each exactly once), passes the progress, state, mode, pending and mirror events on, and
+/// answers every `mode` event with `mode_ack`: the mode is written through `ModePorts.write` (the registry, on the main
+/// actor in the app), read back through `ModePorts.read` (projects.json, off the main thread) and the value read is what
+/// the ack says. An unknown project, an unknown word or a read-back that differs is acked `ok: false`, never left
+/// unanswered (the worker waits 60 s and then fails the switch).
+public final class SX3Hub: @unchecked Sendable {
+    public enum Failure: Error, Equatable {
+        case timeout, notRunning, exited, duplicateID
+        /// The op has no answering event (`fetched`, `mode_ack`, the ops of protocol v1): use `send`.
+        case noAnswer
+        /// The worker answered the op with an `error` event.
+        case refused(code: String, message: String)
+    }
+
+    public struct ModePorts {
+        /// The local project slug of a server project id; nil when this Mac does not know it.
+        public var slug: (String) async -> String?
+        /// Writes `Project.storageMode` of the slug; false when the project is not in the registry.
+        public var write: (String, StorageMode) async -> Bool
+        /// The slug's mode as projects.json holds it now; nil when it cannot be read.
+        public var read: (String) async -> StorageMode?
+        public init(slug: @escaping (String) async -> String?, write: @escaping (String, StorageMode) async -> Bool,
+                    read: @escaping (String) async -> StorageMode?) {
+            self.slug = slug; self.write = write; self.read = read
+        }
+    }
+
+    /// The events a screen follows (the published stream of the holder).
+    public static func streamed(_ e: SX3Engine.Event) -> Bool {
+        switch e {
+        case .progress, .state, .mode, .pending, .mirror: return true
+        default: return false
+        }
+    }
+
+    private let send: (SX3Engine.Command) -> Bool
+    private let modePorts: ModePorts
+    private let onUpdate: (SX3Engine.Event) -> Void
+    private let lock = NSLock()
+    private var waiting: [String: CheckedContinuation<SX3Engine.Event, Error>] = [:]
+    /// The waiting ops that end with a `state` line (a real move, a switch).
+    private var long = Set<String>()
+    private var next = 0
+    private let prefix: String
+
+    /// `send` writes one op to the worker's stdin and says false when no worker runs.
+    public init(idPrefix: String = String(UUID().uuidString.prefix(8)).lowercased(), send: @escaping (SX3Engine.Command) -> Bool,
+                mode: ModePorts, onUpdate: @escaping (SX3Engine.Event) -> Void = { _ in }) {
+        self.prefix = idPrefix; self.send = send; self.modePorts = mode; self.onUpdate = onUpdate
+    }
+
+    /// A new op id, unique in this app run.
+    public func newID() -> String {
+        lock.lock(); defer { lock.unlock() }
+        next += 1
+        return "\(prefix)-\(next)"
+    }
+
+    /// How many ops wait for their answer.
+    public var waitingCount: Int { lock.lock(); defer { lock.unlock() }; return waiting.count }
+
+    /// Sends the op and waits for the event with its id. `timeout` nil waits until the answer or the worker's exit (a
+    /// move or a switch can take hours and pauses during a call).
+    public func request(_ c: SX3Engine.Command, timeout: Double?) async throws -> SX3Engine.Event {
+        guard let id = c.id, c.answered else { throw Failure.noAnswer }
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<SX3Engine.Event, Error>) in
+            lock.lock()
+            if waiting[id] != nil { lock.unlock(); cont.resume(throwing: Failure.duplicateID); return }
+            waiting[id] = cont
+            if c.longRunning { long.insert(id) }
+            lock.unlock()
+            guard send(c) else { finish(id, .failure(Failure.notRunning)); return }
+            if let timeout {
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in self?.finish(id, .failure(Failure.timeout)) }
+            }
+        }
+    }
+
+    /// Ends one wait; false when it already ended (answered, timed out or failed).
+    @discardableResult
+    private func finish(_ id: String, _ r: Result<SX3Engine.Event, Error>) -> Bool {
+        lock.lock()
+        let cont = waiting.removeValue(forKey: id)
+        long.remove(id)
+        lock.unlock()
+        guard let cont else { return false }
+        cont.resume(with: r)
+        return true
+    }
+
+    /// One event from the worker, with the id of its line.
+    public func receive(id: String?, event e: SX3Engine.Event) {
+        if case let .mode(p, m) = e {
+            let ports = modePorts, send = self.send
+            Task { _ = send(await SX3Hub.modeAck(project: p, mode: m, ports: ports)) }
+        }
+        if Self.streamed(e) { onUpdate(e) }
+        // a worker that ends a move without the id: the one long op that waits is the one it ended
+        if id == nil, case .state(let s, _) = e, s == "done" || s == "failed" {
+            lock.lock(); let only = long.count == 1 ? long.first : nil; lock.unlock()
+            if let only { finish(only, .success(e)) }
+            return
+        }
+        guard let id else { return }
+        switch e {
+        case .error(let code, let message): finish(id, .failure(Failure.refused(code: code, message: message)))
+        case .state(let s, _): if s == "done" || s == "failed" { finish(id, .success(e)) }
+        case .progress, .log, .needToken, .needsFetch, .ready, .mode: break
+        case .dryRun, .deletePlan, .deleted, .switchPlan, .pending, .fetchedItems, .mirror: finish(id, .success(e))
+        }
+    }
+
+    /// The worker ended: every wait fails (a restarted worker never answers an op it did not get).
+    public func exited() {
+        lock.lock()
+        let all = waiting
+        waiting = [:]
+        long = []
+        lock.unlock()
+        for c in all.values { c.resume(throwing: Failure.exited) }
+    }
+
+    /// D4: the answer to `mode{project, mode}`.
+    public static func modeAck(project: String, mode wireMode: String, ports: ModePorts) async -> SX3Engine.Command {
+        guard let slug = await ports.slug(project) else { return .modeAck(project: project, mode: wireMode, ok: false) }
+        var wrote = false
+        let want = SX3Engine.mode(wire: wireMode)
+        if let want { wrote = await ports.write(slug, want) }
+        let now = await ports.read(slug)
+        return .modeAck(project: project, mode: now.map(SX3Engine.wire) ?? wireMode, ok: wrote && now != nil && now == want)
+    }
+}
+
+/// PB-122-int D5: the server project id of each local project (from `POST /v1/projects`), both ways. The app's resolver
+/// (`SX3Service.serverProjectID(for:)`) fills it; `ServerPrep` may read it synchronously; a sign-out clears it.
+public final class SX3ProjectIDs: @unchecked Sendable {
+    public static let shared = SX3ProjectIDs()
+    private let lock = NSLock()
+    private var bySlug: [String: String] = [:]
+    public init() {}
+
+    public func remember(slug: String, id: String) {
+        guard !slug.isEmpty, !id.isEmpty else { return }
+        lock.lock(); defer { lock.unlock() }
+        for (s, v) in bySlug where v == id && s != slug { bySlug[s] = nil }
+        bySlug[slug] = id
+    }
+
+    public func id(slug: String) -> String? { lock.lock(); defer { lock.unlock() }; return bySlug[slug] }
+
+    public func slug(id: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return bySlug.first { $0.value == id }?.key
+    }
+
+    public func clear() { lock.lock(); bySlug = [:]; lock.unlock() }
+
+    /// The cached id, else `register()` once and remember its answer.
+    public func resolve(slug: String, register: () async throws -> String) async throws -> String {
+        if let id = id(slug: slug) { return id }
+        let id = try await register()
+        remember(slug: slug, id: id)
+        return id
     }
 }
