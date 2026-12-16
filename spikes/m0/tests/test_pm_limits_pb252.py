@@ -658,7 +658,8 @@ def test_r5_a_delivery_date_still_fires_through_the_card(T, tmp_path):
 def test_r6_only_the_closed_think_or_talk_class_keeps_the_dates_point(T):
     """Review r6: the closed lists are the answer acts and the "think, plan, prepare the questions, tell, ask" class.
     Any other act with a promise and a date is delivery, also one on no list ("sort out the invite")."""
-    for verb in ("think about it", "ping Emily", "bring it up", "mention it", "plan it", "prepare the questions"):
+    for verb in ("think about it", "ping Emily", "bring it up", "mention it", "plan it", "prepare the questions",
+                 "look into it"):
         for when in ("by Friday", "next week", "tomorrow"):
             text = f"Sure, we'll {verb} {when}."
             assert not T.pm_rule_hit("date", text), text
@@ -709,7 +710,11 @@ R6_QUIET = ("We'll send you an update by Friday.", "I'll ask the team tomorrow."
             "We'll need the credentials from you by Friday.", "We'll see next week.", "I'll be back on Monday.",
             "We'll wait until Monday.", "We'll have more details by Friday.", "The team will be there on Friday.",
             "On Friday we'll have a call.", "We'll double-check it on Friday.", "Let's align on Monday.",
-            "Давайте уточнимо в понеділок.")
+            "Давайте уточнимо в понеділок.",
+            # tech lead rescope (16.12): "look into it" and "check and come back" stay quiet
+            "We'll look into it by Friday.", "I'll look into it next week.", "We'll look into the issue by Friday.",
+            "Побачимо в понеділок.", "Знатимемо більше до п'ятниці.",
+            "We'll check and come back to you by Friday.", "I'll check it and get back to you tomorrow.")
 
 
 def test_r6_a_promise_with_a_date_and_any_act_spends_the_dates_point(T, tmp_path):

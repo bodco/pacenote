@@ -3199,7 +3199,9 @@ PM_ANSWER_ACT = re.compile(
     r"\bneed\b[^.?!]*?\bfrom (?:you|them|your|their)\b|\b(?:agree|align)\b(?!\s+to\b)|\bdouble-check\b|"
     r"\brun (?:it |this |that |them )?(?:by|past|through)\b|"
     r"\bsend (?:you |them |us )?(?:an?|the) (?:update|status)\b|"
-    r"(?<!\w)(?:подума\w*|погугл\w*|сплану\w*|спита\w*|скаж(?:у|емо)|на зв['’ʼ]язку|погод\w*|уточн\w*|почека\w*)(?!\w)",
+    r"(?<!\w)(?:подума\w*|погугл\w*|сплану\w*|спита\w*|скаж(?:у|емо)|на зв['’ʼ]язку|погод\w*|уточн\w*|почека\w*|"
+    # rescope 16.12: the Ukrainian "we'll see" and "we'll know more", as in English
+    r"побачимо|знатимемо)(?!\w)",
     re.I | re.U)
 # what makes a delivery word after an answer act a new act of its own
 _PM_NEW_ACT = re.compile(r"\b(?:and|then|we|i)\b|(?<!\w)(?:і|й|та|потім|тоді|ми|я)(?!\w)", re.I | re.U)
