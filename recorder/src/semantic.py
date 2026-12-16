@@ -62,8 +62,10 @@ BUILTIN_PORT = 11435
 
 # PB-166 (owner, 02.12): `lt index` runs gently. A copy of rules/index.yaml > gentle > pass and > yield (this module
 # reads no yaml; spikes/m0/tests/test_gentle_pb166.py pins the copy). Core config.json `index_gentle` overrides a key.
+# PB-273: cpu_pct is gentle > budget > indexer_cpu_pct; settle_s and settle_max_wait_s are gentle > pass.
 GENTLE = {"batch": 8, "pause_s": 1.0, "nice": 10, "background": True, "io_throttle": True,
-          "load_per_core": 0.6, "resume_load_per_core": 0.4, "check_s": 5, "max_wait_s": 1800}
+          "load_per_core": 0.6, "resume_load_per_core": 0.4, "check_s": 5, "max_wait_s": 1800,
+          "cpu_pct": 15, "settle_s": 120, "settle_max_wait_s": 600}
 
 
 def gentle_settings(cfg: "dict | None" = None) -> dict:
@@ -128,6 +130,122 @@ def load_yield(g: dict, loadavg=None, cores: "int | None" = None, clock=time.mon
             return False
         return True
     return should_yield
+
+
+class CpuBudget:
+    """PB-273: the indexer's CPU budget for lt index (rules/index.yaml > gentle > budget > indexer_cpu_pct, percent of
+    one core). meter() is the CPU seconds the embedding server and this process used so far (None: unknown, then no
+    budget). after_batch() sleeps until the stretch since the previous batch used at most that share of the time, so a
+    pass at 200-400 % CPU per batch averages the budget. (The owner's 4157 "budget 15% OVER" lines are the app's own
+    CPU, "gentle: app cpu", not this budget.) CoreML work on the Neural Engine or the GPU is not CPU time: there the
+    pass seldom sleeps. pace() (review r1) says whether to sleep: lt index paces only while an accelerated backend
+    answers; on the CPU model a batch of 8 costs 80-160 CPU seconds and the budget would make indexing about 12 times
+    slower than the PB-166 pacing, so there it is measured and logged only. Once every log_every_s log() gets one line:
+    "gentle: indexer cpu 9.8% (budget 15%), slept 41 s, backend coreml"."""
+
+    def __init__(self, pct: float, meter, clock=time.monotonic, sleep=time.sleep, log=None, log_every_s: float = 60.0,
+                 backend=None, max_sleep_s: float = 1800.0, pace=None):
+        self.frac = max(0.0, float(pct)) / 100.0
+        self.pct = float(pct)
+        self.meter, self.clock, self.sleep, self.log = meter, clock, sleep, log
+        self.log_every_s, self.backend, self.max_sleep_s = float(log_every_s), backend, float(max_sleep_s)
+        self.pace = pace
+        self.mark = None                 # (cpu, clock) where the current stretch started
+        self.win = None                  # (start clock, cpu seconds, seconds slept) of the log window
+
+    def _read(self):
+        try:
+            v = self.meter()
+        except Exception:  # noqa: BLE001
+            return None
+        return None if v is None else float(v)
+
+    def after_batch(self) -> float:
+        """Sleeps what the last stretch owes; returns the seconds slept."""
+        cpu = self._read()
+        if cpu is None or self.frac <= 0:
+            return 0.0
+        t = self.clock()
+        if self.mark is None or cpu < self.mark[0]:        # the first batch, or the server started again
+            self.mark = (cpu, t)
+            if self.win is None:
+                self.win = (t, 0.0, 0.0)
+            return 0.0
+        spent = cpu - self.mark[0]
+        need = min(spent / self.frac - (t - self.mark[1]), self.max_sleep_s)
+        paced = True
+        if self.pace is not None:
+            try:
+                paced = bool(self.pace())
+            except Exception:  # noqa: BLE001
+                paced = False
+        slept = 0.0
+        if need > 0 and paced:
+            self.sleep(need)
+            slept = need
+            t = self.clock()
+        self.mark = (cpu, t)
+        w0, wc, ws = self.win or (t, 0.0, 0.0)
+        self.win = (w0, wc + spent, ws + slept)
+        if self.log is not None and t - w0 >= self.log_every_s:
+            share = self.win[1] / (t - w0) * 100
+            if paced:
+                note = f"budget {self.pct:.0f}%" + (" OVER" if share > self.pct + 0.05 else "")
+            else:
+                note = f"budget {self.pct:.0f}% not paced on the cpu model"
+            be = self.backend() if callable(self.backend) else self.backend
+            self.log(f"gentle: indexer cpu {share:.1f}% ({note}), slept {self.win[2]:.0f} s"
+                     + (f", backend {be}" if be else ""))
+            self.win = (t, 0.0, 0.0)
+        return slept
+
+
+def accelerated(backend) -> bool:
+    """Review r1: the indexer CPU budget paces only while the server answers on the Neural Engine or the GPU."""
+    return bool(backend) and str(backend) != "cpu"
+
+
+def sliced_sleep(stop=None, slice_s: float = 5.0, on_wait=None, clock=time.monotonic, wait=None):
+    """A sleep for lt index's budget and settle waits: in slices of slice_s, so SIGTERM (`stop`: battery, quit) ends it
+    within a slice, and on_wait() (a throttled keepalive) runs every slice, so the embedding server does not quit and
+    load the model again for every batch."""
+    def nap(seconds: float) -> None:
+        end = clock() + float(seconds)
+        while True:
+            left = end - clock()
+            if left <= 0 or (stop is not None and stop.is_set()):
+                return
+            if on_wait is not None:
+                on_wait()
+            (wait or (stop.wait if stop is not None else time.sleep))(min(float(slice_s), left))
+    return nap
+
+
+def indexer_meter(client, own=time.process_time):
+    """CPU seconds of the indexer: the embedding server's (from its last reply, OllamaClient.server_cpu_s; Ollama and
+    older servers send none) plus this process."""
+    def meter():
+        s = getattr(client, "server_cpu_s", None)
+        return own() + (float(s) if s is not None else 0.0)
+    return meter
+
+
+def update_settled(run, settle_max_wait_s: float = 600.0, sleep=time.sleep, clock=time.monotonic, stop=None) -> dict:
+    """PB-273: lt index runs update() (`run`) and, while a file is still being written (summary "unsettled"), waits
+    until it settles and runs once more, up to settle_max_wait_s. The app clears its change mark when lt index starts,
+    so without this wait a skipped file would wait for the next unrelated change. `stop` (SIGTERM, battery) ends the
+    wait at once."""
+    res = run()
+    t0 = clock()
+    while res.get("unsettled") and not (stop is not None and stop.is_set()):
+        wait = float(res.get("settle_in_s") or 0) + 1.0
+        if wait > settle_max_wait_s - (clock() - t0):
+            break
+        sleep(wait)
+        if stop is not None and stop.is_set():
+            break
+        res = run()
+    return res
 
 
 def keepalive(url: str, every_s: float = 60.0, clock=time.monotonic, get=None):
@@ -328,6 +446,8 @@ class OllamaClient:
         self.legacy = False
         self.dim: int | None = None
         self._health: tuple[float, bool, str] | None = None
+        self.server_cpu_s: float | None = None   # PB-273: from the built-in server's replies (Ollama sends none)
+        self.server_backend: str | None = None   # PB-273: "coreml" or "cpu"
         self._lock = threading.Lock()
         # Never route localhost through HTTP(S)_PROXY from the environment.
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -499,6 +619,10 @@ class OllamaClient:
                     r = self._req("/api/embed", payload, timeout)
                     self.calls += 1
                     vecs = r.get("embeddings")
+                    if isinstance(r.get("cpu_s"), (int, float)):     # PB-273: the built-in server's CPU so far
+                        self.server_cpu_s = float(r["cpu_s"])
+                    if isinstance(r.get("backend"), str):
+                        self.server_backend = r["backend"]
                 except SemanticError as e:
                     if e.status == 404 and not self._model_missing(e):
                         self.legacy = True       # an older Ollama without /api/embed
@@ -1063,15 +1187,21 @@ class ProjectIndex:
     def update(self, rebuild: bool = False, batch: int = 16, should_yield=None, yield_sleep: float = 0.5,
                pause_s: float = 0.0, max_chunks: int | None = None, stop=None, progress=None,
                lock_wait: float = 0.0, exclude: set[str] | None = None, timeout: float = 60.0,
-               checkpoint_s: float = 0.0) -> dict:
+               checkpoint_s: float = 0.0, settle_s: float = 0.0, now=None, after_batch=None) -> dict:
         """Index new and changed files (by mtime + size), drop removed ones, commit atomically.
         Files are processed newest first. Returns a summary dict; raises IndexBusy or SemanticError
         (work done before an embedding error is committed). When `stop` is set the loop ends after the
         current file and the work done so far is committed. checkpoint_s > 0 (0.9.6) also commits every
-        so many seconds, so a long first build killed halfway does not start over."""
+        so many seconds, so a long first build killed halfway does not start over.
+        PB-273: settle_s > 0 skips a file changed less than settle_s ago (still being written: a brief, a
+        transcript); it keeps its old rows, counts in "unsettled" (not in remaining_files, so a caller that loops
+        on remaining_files does not spin) and "settle_in_s" says when the first of them settles (update_settled
+        waits for it). now() is the wall clock for that rule. after_batch() runs after every embedding request
+        (lt index: CpuBudget.after_batch)."""
         t0 = time.time()
         summary = {"new": 0, "changed": 0, "removed": 0, "chunks_added": 0, "files": 0, "chunks": 0,
-                   "remaining_files": 0, "seconds": 0.0, "committed": False, "chunks_reused": 0}
+                   "remaining_files": 0, "seconds": 0.0, "committed": False, "chunks_reused": 0,
+                   "unsettled": 0, "settle_in_s": 0.0}
         with IndexLock(self.dir, wait=lock_wait):
             self.load(force=True)
             m = self.manifest if not rebuild else {}
@@ -1102,11 +1232,19 @@ class ProjectIndex:
                 files_now[ap] = (rel, st)
             removed = [p for p in old_files if p not in files_now]
             todo = []
+            wall = (now or time.time)()
+            settle_in = []
             for ap, (rel, st) in files_now.items():
                 o = old_files.get(ap)
                 if o and o.get("mtime") == st.st_mtime and o.get("size") == st.st_size:
                     continue
+                age = wall - st.st_mtime
+                if settle_s and -2.0 <= age < settle_s:      # still being written (a future mtime counts as settled)
+                    settle_in.append(settle_s - max(0.0, age))
+                    continue
                 todo.append((st.st_mtime, ap, rel, st, bool(o)))
+            summary["unsettled"] = len(settle_in)
+            summary["settle_in_s"] = round(min(settle_in), 1) if settle_in else 0.0
             todo.sort(key=lambda x: -x[0])
             for p in removed:
                 old_files.pop(p, None)
@@ -1155,6 +1293,8 @@ class ProjectIndex:
                                                            use_cache=False))
                         if pause_s:
                             time.sleep(pause_s)
+                        if after_batch is not None:
+                            after_batch()
                 except SemanticError:
                     if dirty or added:
                         self._commit(old_files, rows, dim)

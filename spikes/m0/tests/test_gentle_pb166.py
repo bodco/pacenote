@@ -72,8 +72,10 @@ def test_rules_table_is_the_source_and_the_copies_match():
     g = rules_gentle()
     assert G.load() == G.DEFAULTS == g, "livetips_m0.gentle.DEFAULTS is a copy of rules/index.yaml > gentle"
     S = semantic()
-    want = {**{k: g["pass"][k] for k in ("batch", "pause_s", "nice", "background", "io_throttle")},
-            **{k: g["yield"][k] for k in ("load_per_core", "resume_load_per_core", "check_s", "max_wait_s")}}
+    want = {**{k: g["pass"][k] for k in ("batch", "pause_s", "nice", "background", "io_throttle",
+                                         "settle_s", "settle_max_wait_s")},
+            **{k: g["yield"][k] for k in ("load_per_core", "resume_load_per_core", "check_s", "max_wait_s")},
+            "cpu_pct": g["budget"]["indexer_cpu_pct"]}                     # PB-273
     assert S.GENTLE == want, "recorder/src/semantic.py GENTLE is a copy of rules/index.yaml > gentle"
     assert g["embed_server"]["threads"] == 2 and g["embed_server"]["spinning"] is False
     assert g["pass"]["batch"] < 16 and g["pass"]["pause_s"] > 0

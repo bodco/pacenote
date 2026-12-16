@@ -6,6 +6,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **Speaker names stay stable for the whole call.** Two speakers whose closest saved voice is the same person become one speaker (also at the end of the call, so the notes show no extra "Speaker N"); with exactly one external participant in the invitation, a new voice that sounds like no saved person is named after them without asking (taken back if a second unknown voice speaks before you confirm, or if the voice later turns out to sound like a saved voice of another person); any other unnamed voice is "the client" or "a colleague" in tips, answers and notes, never another person's name (PB-254).
+- **Project search indexing keeps to its CPU budget and can use the Neural Engine or the GPU.** On Apple Silicon the meaning model (bge-m3) moves from the CPU to CoreML when its half precision copy `model_fp16.onnx` is in the model folder (Components does not install it yet) and gives the same vectors for short lines and chunk-sized texts alike, so existing indexes stay valid; while CoreML answers, the indexer (the model server and the pass together) sleeps after each batch to stay within 15% of one core (on the CPU model it keeps the earlier pacing, so indexing does not get slower); it writes `gentle: indexer cpu` to `logs/index.log` once a minute; a brief or a transcript still being written is indexed once it has settled for 2 minutes, not on every change (PB-273).
 
 ## 0.33.0 (2026-12-16)
 
