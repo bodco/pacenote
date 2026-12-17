@@ -3264,6 +3264,7 @@
  "sheet.ui.you": "You",
  "sheet.st.sources": "Checking the sources",
  "sheet.st.memory": "Reading the documents for this meeting",
+ "sheet.st.project_memory": "Reading project memory",
  "sheet.st.size": "Counting the size",
  "sheet.st.reading": "Reading the sources",
  "sheet.st.summarize": "Summarizing the biggest sources",

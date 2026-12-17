@@ -573,6 +573,7 @@ final class SheetRunner: ObservableObject {
             let name: String
             switch st {
             case "sources": name = L("sheet.st.sources")
+            case "memory": name = L("sheet.st.project_memory")      // PB-289: the related evidence block is selected
             case "size": name = L("sheet.st.size")
             case "reading": name = L("sheet.st.reading")
             case "summarize": name = L("sheet.st.summarize")
