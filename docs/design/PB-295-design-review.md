@@ -26,24 +26,24 @@ Product code is not changed by this review.
 - Example names are American (Mike). No em dash in the changed texts.
 - Start, Save, Install and End call are blue primary or neutral. "Remove" for the key is neutral.
 
+## Re-check after fix round 2 (commit a83b4744)
+
+1. Red "Remove the speech engine" button: fixed. No `danger` class remains in `screens.tsx` or `app.css`; opener and confirm buttons are neutral,
+   the inline `alertdialog` row carries the weight. Red stays for error text and the banner only.
+2. Developer-facing error banner: fixed. `report(what, e)` takes an i18n lead line (`problem.*`, EN and UK), the raw text sits under a
+   "Details" disclosure (`ProblemText`), the close button reads "Close" (`app.close`). The call screen and notes use the same component.
+3. Also fixed from the old non-blocking list: `.note` is `--text` on `--accent-soft`, the call state line is `aria-live="polite"`,
+   `h1` has `overflow-wrap: anywhere`.
+
 ## Blocking
 
-1. **Red "Remove the speech engine" button** (`screens.tsx` EngineCard, `className="danger"` on both the opener and the confirm button).
-   Owner rule: no red for actions. The key's Remove is neutral, so this is also inconsistent. Fix: neutral buttons (or primary on the confirm row);
-   the inline confirmation text already carries the weight. Keep red for error text only.
-2. **Error banner is developer-facing** (`App.tsx` `report = (e) => setErr(String(e))`, banner at line 232).
-   It prints the raw Rust/Tauri string, in English even for a Ukrainian user, and the close button reads `x` with `aria-label` "Cancel" (wrong word: it dismisses).
-   The same raw strings sit on the main path: `ov.coreError` (Home, first-run), `call.errors` (call screen), `c.notes.error` (after call), `err` in `NotesBody`.
-   Fix: a localized plain lead line per situation ("Could not start the call", "Could not install the speech engine", "Could not open the notes"),
-   raw text only under a "Details" disclosure or in the log; close button label "Close" (new `app.close` key, EN and UK).
+None.
 
 ## Non-blocking (follow-up tasks)
 
 - Disabled "Start call" with an empty title gives no reason; add a short hint or focus the field when Home opens.
-- `firstrun.engine.none` ("development run without a bundled engine") and `firstrun.engine.todo` with raw `{items}` are developer wording; show only in dev lines or map items to names.
-- `.note` link button: `--brand` `#0A6CFF` on `--accent-soft` `#E5F0FF` is about 4:1, below 4.5:1 for 14 px text; darken it.
-- Call screen: the state line has `aria-live="off"`, so "Recording" to "Finishing the transcript" is not announced; make it polite.
-- Long call titles: add `overflow-wrap: anywhere` to `h1` (only `dd` has it).
+- `firstrun.engine.none` ("development run without a bundled engine") is developer wording and also shows in Settings when `ov.setup` is absent;
+  show it only in dev lines. `firstrun.engine.todo` prints raw `{items}`; map items to plain names.
 - UK: "HELP NOW" stays in English on purpose (product term).
 - `settings.about.server` shows the raw API URL: fine in About, keep it off the main path.
 
@@ -56,6 +56,6 @@ Release screenshots (light and dark, EN and UK, 100% and 150% scale) must show:
 4. Call: recording with the lag line and the "can't hear the other side" warning (amber, readable on both themes); error state.
 5. After call: summary line, writing notes, notes rendered, no-key message.
 6. Narrow window (about 480 px): rows wrap, nothing clipped; focus ring visible on every control (Tab through the window).
-7. The error banner after fix 2, in UK.
+7. The error banner with "Details" open, in UK, light and dark.
 
-Verdict: CHANGES
+Verdict: PASS
