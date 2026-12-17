@@ -368,11 +368,12 @@ pub fn resolve_proxy() -> Option<String> {
     proxy_from(&|k| std::env::var(k).ok(), system_proxy())
 }
 
-/// "host" or "host:port" of a URL, without a user name or password.
+/// "host" or "host:port" of a URL, without a user name or password. The login ends at the last '@', as ureq's
+/// Proxy::new reads it, so a password with a '/' in it is never shown in part.
 fn host_of(url: &str) -> String {
     let rest = url.split("://").last().unwrap_or(url);
-    let auth = rest.split('/').next().unwrap_or(rest);
-    auth.rsplit('@').next().unwrap_or(auth).to_string()
+    let host = rest.rsplit('@').next().unwrap_or(rest);
+    host.split('/').next().unwrap_or(host).to_string()
 }
 
 /// One sentence for a download that did not work: the host, and where to look. No trace, no proxy password.
@@ -1220,6 +1221,9 @@ mod lifecycle {
         assert!(s.contains("github.com") && s.contains("check the connection or the proxy"), "{s}");
         assert!(s.contains("proxy.corp") && !s.contains("pw") && !s.contains("user"), "{s}");
         assert!(!s.contains('\n'));
+        // a password with a slash: ureq takes everything up to the last '@' as the login, so the message does too
+        let s = plain_net_error("github.com", Some("http://mike:s3/cret@proxy.corp:3128"));
+        assert!(s.contains("proxy proxy.corp:3128:") && !s.contains("s3") && !s.contains("mike"), "{s}");
         let pip = "WARNING: Retrying (Retry(total=1)) after connection broken by 'ProxyError('Cannot connect to proxy.', \
                    NewConnectionError(\"HTTPSConnection(host='files.pythonhosted.org', port=443): Failed\"))'\n\
                    ERROR: Could not install packages due to an OSError: HTTPSConnectionPool(host='files.pythonhosted.org', port=443): Max retries exceeded";
