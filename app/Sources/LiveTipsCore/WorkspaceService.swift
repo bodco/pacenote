@@ -37,13 +37,13 @@ public enum WorkspaceService {
     }
 
     /// PB-122-int-C: the project whose folder is `dir` (the folder that holds `live/`): its own root first, then its
-    /// folder in the workspace (`<support>/workspace/<projectID>`, an M2 or M3 call). String compares only, so the call
-    /// page can ask from its body.
+    /// folder in the workspace (`<support>/workspace/<projectID>`, an M2 or M3 call). String compares only (`URL.standardized`
+    /// removes `.` and `..` without reading the disk, unlike `standardizingPath`), so the call page can ask from its body.
     public static func project(ofDir dir: String, projects: [Project], support: String) -> Project? {
-        let d = (dir as NSString).standardizingPath
-        guard !d.isEmpty else { return nil }
+        guard !dir.isEmpty else { return nil }
+        let d = URL(fileURLWithPath: dir, isDirectory: true).standardized.path       // isDirectory given: no stat
         if let p = projects.first(where: { !$0.root.isEmpty && $0.root == dir }) { return p }
-        let ws = (root(support: support) as NSString).standardizingPath
+        let ws = URL(fileURLWithPath: root(support: support), isDirectory: true).standardized.path
         guard (d as NSString).deletingLastPathComponent == ws else { return nil }
         let name = (d as NSString).lastPathComponent
         return projects.first { projectID($0) == name }
@@ -78,7 +78,13 @@ public enum WorkspaceService {
         callFilesAll(transcript: transcript, fm: fm).filter {
             let n = ($0 as NSString).lastPathComponent
             return !n.hasSuffix(".lock") && n != ".DS_Store" && !n.hasPrefix("._")    // service files nothing ever confirms
-        }
+        }.filter { !isVoicePrint($0) }     // PB-122-int-C: a voice print never leaves the Mac, so it is never pending
+    }
+
+    /// A voice print by name (`.voices.json`, `.app.voices.json`), as the core's `is_voice_print`: it never goes to the
+    /// server, is never confirmed and never counts as waiting.
+    public static func isVoicePrint(_ path: String) -> Bool {
+        (path as NSString).lastPathComponent.lowercased().hasSuffix(".voices.json")
     }
 
     private static func callFilesAll(transcript: String, fm: FileManager) -> [String] {
@@ -283,7 +289,13 @@ print(json.dumps(out))
 
     /// The workspace folders (`projectID`) that hold a pending file: the projects an upload pass asks for.
     public static func pendingFolders(_ entries: [String: Entry]) -> [String] {
-        Array(Set(entries.compactMap { k, e in e.state == "pending" ? k.split(separator: "/").first.map(String.init) : nil })).sorted()
+        Array(Set(waitingEntries(entries).compactMap { k, _ in k.split(separator: "/").first.map(String.init) })).sorted()
+    }
+
+    /// The entries that wait for the server: pending, and not a voice print (one registered by an earlier build stays
+    /// pending forever, as the worker's `pending_summary` it is never counted). Every count of D6 and D7 uses this.
+    public static func waitingEntries(_ entries: [String: Entry]) -> [String: Entry] {
+        entries.filter { $0.value.state == "pending" && !isVoicePrint($0.key) }
     }
 
     /// The calls whose every file is confirmed (none pending, none in an unknown state, at least one confirmed): the
@@ -303,7 +315,7 @@ print(json.dumps(out))
     /// pending again after a rewrite) waits from when the entry last changed. Key and arguments; nil = no banner.
     public static func pendingBanner(_ entries: [String: Entry], endedAt: [String: Double], active: Set<String>,
                                      serverReachable: Bool, now: Date) -> (key: String, args: [String: String])? {
-        let pending = entries.filter { $0.value.state == "pending" }
+        let pending = waitingEntries(entries)
         guard !pending.isEmpty else { return nil }
         let args = ["n": String(pending.count)]
         if !serverReachable { return ("storage.pending.now", args) }
@@ -321,8 +333,7 @@ print(json.dumps(out))
     /// When the banner rule can turn true next without a new event (a call's 2 minutes run out); nil = never by itself.
     public static func nextBannerCheck(_ entries: [String: Entry], endedAt: [String: Double], active: Set<String>, now: Date) -> Date? {
         let t = now.timeIntervalSince1970
-        let due = entries.values.compactMap { e -> Double? in
-            guard e.state == "pending" else { return nil }
+        let due = waitingEntries(entries).values.compactMap { e -> Double? in
             if let c = e.call, active.contains(c) { return nil }
             let since = [e.call.flatMap { endedAt[$0] }, e.updatedAt ?? e.preparedAt].compactMap { $0 }.max() ?? t
             let at = since + pendingBannerAfter
@@ -338,7 +349,7 @@ print(json.dumps(out))
 
     /// The pending files of one call (the call page's line in M2 and M3).
     public static func pendingFiles(of call: String, _ entries: [String: Entry]) -> Int {
-        entries.values.filter { $0.state == "pending" && $0.call == call }.count
+        waitingEntries(entries).values.filter { $0.call == call }.count
     }
 
     /// The call key the manifest stores: the transcript's workspace path. nil = the call is not in the workspace (M1).
@@ -383,7 +394,7 @@ print(json.dumps(out))
     }
 
     public static func waiting(_ entries: [String: Entry]) -> Waiting {
-        let pending = entries.values.filter { $0.state == "pending" }
+        let pending = waitingEntries(entries).map(\.value)
         let calls = Set(pending.compactMap(\.call))
         return Waiting(files: pending.count, calls: calls.count, oldest: pending.compactMap(\.preparedAt).min())
     }

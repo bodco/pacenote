@@ -238,8 +238,10 @@ struct CallPageView: View {
             // a call still on disk is read as it is (the check runs off the main thread)
             guard await Task.detached(operation: { !FileManager.default.fileExists(atPath: shown) }).value else { return }
             // PB-122-int-C (D5): the objects are kept under the server project id (POST /v1/projects), not the store id
-            let sid = (try? await SX3Service.shared.serverProjectID(for: p)) ?? p.evidenceUid
-            guard let uid = sid, !uid.isEmpty, remoteSession == session else { return }
+            // no fallback to the store id: those objects are not there, so a failed lookup says the server is down
+            let sid = try? await SX3Service.shared.serverProjectID(for: p)
+            guard remoteSession == session else { return }
+            guard let uid = sid, !uid.isEmpty else { RemoteOpen.serverDown(session: session, env: env); remoteDown = true; return }
             let target = RemoteOpen.Target.own(projectID: uid, folder: folder, prefixes: prefixes)
             switch await RemoteOpen.list(target, env: env) {
             case .offline:

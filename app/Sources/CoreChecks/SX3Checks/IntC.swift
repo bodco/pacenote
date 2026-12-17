@@ -10,6 +10,7 @@ func sx3CheckIntC() async {
     sx3IntCLookup()
     sx3IntCBanner()
     sx3IntCWipeRule()
+    sx3IntCVoicePrintCounts()
     sx3IntCSources()
     let module = intcRepo.appendingPathComponent("spikes/m0/livetips_m0/sx3/workspace.py").path
     guard FileManager.default.fileExists(atPath: module) else {
@@ -22,6 +23,70 @@ func sx3CheckIntC() async {
     }
     sx3IntCRepending(bridge)
     sx3IntCWipeOnlyConfirmed(bridge)
+    sx3IntCVoicePrintCall(bridge)
+}
+
+/// Fix round 1: a voice print (`.voices.json`) never leaves the Mac, so it is never confirmed. Counted as waiting it
+/// kept the Home banner up forever, Settings never said 0 and the 5-minute pass never stopped.
+func sx3IntCVoicePrintCounts() {
+    let t0 = 1_800_000_000.0
+    let call = "orbit/live/2026-12-16-sync/sync.app.md"
+    let e: [String: WorkspaceService.Entry] = [
+        call: .init(state: "confirmed", call: call, preparedAt: t0, updatedAt: t0),
+        "orbit/live/2026-12-16-sync/.work/sync.app.voices.json": .init(state: "pending", call: call, preparedAt: t0, updatedAt: t0),
+        "orbit/live/2026-12-16-sync/.work/sync.VOICES.JSON": .init(state: "pending", call: call, preparedAt: t0, updatedAt: t0),
+    ]
+    let w = WorkspaceService.waiting(e)
+    expect(w.files == 0 && w.calls == 0 && w.oldest == nil, "SX3 IntC: a pending voice print is not waiting for the server (\(w))")
+    expect(WorkspaceService.pendingBanner(e, endedAt: [call: t0], active: [], serverReachable: true, now: Date(timeIntervalSince1970: t0 + 9000)) == nil
+           && WorkspaceService.pendingBanner(e, endedAt: [:], active: [], serverReachable: false, now: Date(timeIntervalSince1970: t0)) == nil,
+           "SX3 IntC: a voice print never shows the Home banner")
+    expect(WorkspaceService.pendingLine(w).key == "storage.pending.zero", "SX3 IntC: Settings says Waiting for the server: 0 with only a voice print")
+    expect(WorkspaceService.pendingFolders(e).isEmpty && WorkspaceService.pendingFiles(of: call, e) == 0
+           && WorkspaceService.nextBannerCheck(e, endedAt: [call: t0], active: [], now: Date(timeIntervalSince1970: t0)) == nil,
+           "SX3 IntC: no pass, no call page count and no banner timer for a voice print")
+    expect(WorkspaceService.isVoicePrint("a/b/x.app.voices.json") && WorkspaceService.isVoicePrint("x.voices.json")
+           && !WorkspaceService.isVoicePrint("x.speakers.json") && !WorkspaceService.isVoicePrint("voices.json.md"),
+           "SX3 IntC: a voice print is told by its name, as the core's is_voice_print")
+}
+
+/// Fix round 1, through the core: a call with a voice print on disk registers without it, is wiped once its other files
+/// are confirmed, and the voice print stays on the Mac.
+func sx3IntCVoicePrintCall(_ bridge: WorkspaceService.Bridge) {
+    let fm = FileManager.default
+    let support = intcTemp("voices")
+    defer { try? fm.removeItem(at: support) }
+    let root = WorkspaceService.root(support: support.path)
+    let dir = (root as NSString).appendingPathComponent("orbit/live/2026-12-16-sync")
+    let md = (dir as NSString).appendingPathComponent("sync.app.md")
+    let tips = (dir as NSString).appendingPathComponent(".work/sync.app.tips.jsonl")
+    let voices = [(dir as NSString).appendingPathComponent(".work/sync.app.voices.json"), (dir as NSString).appendingPathComponent(".work/sync.voices.json")]
+    for f in [md, tips] + voices {
+        try? fm.createDirectory(atPath: (f as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        fm.createFile(atPath: f, contents: Data("Mike and Emily, \((f as NSString).lastPathComponent)\n".utf8))
+    }
+    let files = WorkspaceService.callFiles(transcript: md)
+    expect(Set(files) == Set([md, tips]), "SX3 IntC: a call's voice prints are not among its files (\(files.map { ($0 as NSString).lastPathComponent }))")
+    let key = WorkspaceService.callKey(transcript: md, root: root) ?? ""
+    let reg = WorkspaceService.register(files: files, call: key, root: root, bridge: bridge)
+    expect(reg.error == nil && reg.entries.keys.allSatisfy { !WorkspaceService.isVoicePrint($0) }, "SX3 IntC: no voice print is registered (\(reg.error ?? ""))")
+    // the worker confirmed the other files: the same manifest with them confirmed
+    var doc: [String: Any] = ["version": 1]
+    var ents: [String: Any] = [:]
+    for f in files {
+        let rel = WorkspaceService.relative(f, root: root) ?? f
+        let size = ((try? fm.attributesOfItem(atPath: f))?[.size] as? NSNumber)?.intValue ?? 0
+        ents[rel] = ["state": "confirmed", "hmac_plain": "h", "object_id": "o-1", "call": key, "prepared_at": Date().timeIntervalSince1970,
+                     "updated_at": Date().timeIntervalSince1970, "rev": 1, "size": size, "mtime_ns": NSNull()] as [String: Any]
+    }
+    doc["entries"] = ents
+    try? JSONSerialization.data(withJSONObject: doc).write(to: URL(fileURLWithPath: (root as NSString).appendingPathComponent("manifest.json")))
+    let known = WorkspaceService.entries(root: root, bridge: bridge)
+    expect(known.error == nil && WorkspaceService.confirmedCalls(known.entries) == [key] && WorkspaceService.waiting(known.entries).files == 0,
+           "SX3 IntC: with its other files confirmed the call is fully confirmed and nothing waits")
+    _ = WorkspaceService.wipeCall(key, root: root, bridge: bridge)
+    expect(!fm.fileExists(atPath: md) && !fm.fileExists(atPath: tips), "SX3 IntC: the confirmed call is wiped")
+    expect(voices.allSatisfy { fm.fileExists(atPath: $0) }, "SX3 IntC: the voice prints stay on the Mac")
 }
 
 private let intcRepo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
