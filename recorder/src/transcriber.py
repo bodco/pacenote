@@ -2142,6 +2142,11 @@ class Cards:
         self.sheet_key = None
         self.file_cards: list[dict] = []
         self.last_ask = 0.0
+        self.t0: float | None = None        # PB-252: the time of the call's first line (the best outcome card waits)
+
+    def too_early(self, line: "Line") -> bool:
+        """PB-252 (08.12: the best outcome card fired 4 minutes in and was gone at T-5): not in the first 10 minutes."""
+        return self.t0 is not None and line.t - self.t0 < BEST_HOLD_S
 
     def _load(self) -> None:
         try:
@@ -2208,6 +2213,8 @@ class Cards:
                 return
             low = line.text.lower()
             plain = " " + norm(line.text) + " "
+            if self.t0 is None:
+                self.t0 = line.t
             for c in self.cards:
                 if c.get("off"):
                     continue
@@ -2217,11 +2224,21 @@ class Cards:
                 if on == "them" and self.our_side(line):
                     continue                   # 0.9.7: a colleague on the call audio is not "them"
                 cid = self.cid(c)
+                if c.get("once") and cid in self.last:
+                    continue                   # PB-252: a red line or a limit is one card per point a call
                 if now() - self.last.get(cid, 0) < float(c.get("cooldown_s", 300)):
                     continue
+                if c.get("best") and self.too_early(line):
+                    continue                   # PB-252: the best outcome card waits for the end of the call
                 hit = any(self._hit(t, low, plain) for t in c.get("triggers", []))
-                if not hit and c.get("kw"):     # 0.10.0 (Meeting Sheet, phase 7): content words of a sheet card
-                    hit = kw_hits(c["kw"], line.text) >= int(c.get("kw_min", 2))
+                if not hit and c.get("promise"):
+                    # PB-252 review r1: a red line's topic counts only with a promise in the same clause, never in a
+                    # negated clause or a question ("I can't promise a timeline" took the once-a-call point)
+                    hit = any(PROMISE_CUE.search(cl) and self._topic_hit(c, cl) for cl in pm_clauses(line.text))
+                elif not hit:
+                    hit = self._topic_hit(c, line.text)
+                if not hit and c.get("pm_rule"):    # PB-252: the value or the act the PM must not promise
+                    hit = pm_rule_hit(c["pm_rule"], line.text)
                 if not hit or not self.sheet_ok(c, cid, line):
                     continue
                 self.last[cid] = now()
@@ -2232,11 +2249,22 @@ class Cards:
 
     ASK_GAP_S = 90.0
 
+    @staticmethod
+    def _topic_hit(c: dict, text: str) -> bool:
+        """A sheet card's content words (kw, kw_min of them) or one of its Sheet keywords (kw_any) in the text."""
+        if c.get("kw") and kw_hits(c["kw"], text) >= int(c.get("kw_min", 2)):   # 0.10.0 (Meeting Sheet, phase 7)
+            return True
+        plain = " " + norm(text) + " "
+        return any((" " + norm(k) + " ") in plain or kw_hits([k], text) >= 1   # PB-252: in the Sheet's own language
+                   for k in c.get("kw_any") or [])
+
     def sheet_ok(self, c: dict, cid: str, line: "Line") -> bool:
-        """0.10.0 (Meeting Sheet, phase 7): a red line warns only when the PM's line sounds like a promise; an "ask now"
-        never shows for a question already asked, and never two within ASK_GAP_S (one at a time, not all at once)."""
-        if c.get("promise") and not PROMISE_CUE.search(line.text or ""):
-            return False
+        """0.10.0 (Meeting Sheet, phase 7): a red line warns only when the PM's line sounds like a promise (PB-252: in a
+        clause that is not negated and not a question, also for a card found by meaning); an "ask now" never shows for
+        a question already asked, and never two within ASK_GAP_S (one at a time, not all at once)."""
+        if c.get("promise") and not any(PROMISE_CUE.search(cl) for cl in pm_clauses(line.text)) \
+                and not (c.get("pm_rule") and pm_rule_hit(c["pm_rule"], line.text)):
+            return False               # review r3: the rule's own cue counts too ("It will cost 5k dollars")
         if c.get("ask"):
             if self.sheet is not None and cid in self.sheet.asked:
                 return False
@@ -2275,6 +2303,11 @@ class Cards:
 
     def _emit(self, c: dict, cid: str, line: "Line", sem: float | None = None) -> None:
         tip = {k: c[k] for k in ("level", "gist", "phrase", "items", "note") if c.get(k)}
+        if isinstance(c.get("phrases"), dict) and not tip.get("phrase"):
+            # PB-252: a limit's ready phrase in the language the PM spoke the line in
+            lg = "uk" if str(line.lang or "").lower().startswith("uk") else "en"
+            if c["phrases"].get(lg) or c["phrases"].get("en"):
+                tip["phrase"] = c["phrases"].get(lg) or c["phrases"]["en"]
         tip.update(t=hhmmss(line.t), src=hhmmss(line.t), at=hhmmss(now()), kind="card", card=cid)
         fired = {"id": cid, "t": hhmmss(line.t), "ch": line.channel, "line": line.text[:160]}
         if sem is not None:
@@ -2308,8 +2341,15 @@ class Cards:
                 return "our side"
             if c.get("on") == "me" and line.channel != "me":
                 return "not the PM"             # 0.10.0: a red line is about the PM's own promise
-            if cid not in self.last and not self.sheet_ok(c, cid, line):
-                return "sheet"
+            if c.get("best") and (self.t0 is None or self.too_early(line)):
+                return "too early"              # PB-252: never spent by meaning in the first 10 minutes
+            if cid not in self.last and (not self.sheet_ok(c, cid, line) or c.get("promise") and pm_refuses(line.text)):
+                return "sheet"                  # PB-252 review r1: a refusal never spends a red line by meaning
+            if cid not in self.last and (c.get("promise") or c.get("pm_rule")) and pm_defers(line.text):
+                return "sheet"                  # PB-252 review r2: nor does putting the answer off (our own ready phrase)
+            if cid not in self.last and c.get("pm_rule") and not c.get("promise") \
+                    and not pm_rule_hit(c["pm_rule"], line.text):
+                return "sheet"                  # PB-252 review r2: a limit point by meaning only when its rule holds
             # 2026-11-02 (a client monthly review): the same card came back 5 and 15 min later. 0.9.2 (audit 04.11: the
             # HubSpot card again after 21 min): by meaning a card shows once per call; again only by its trigger.
             if cid in self.last:
@@ -3089,6 +3129,409 @@ WRAP_CUE = ["anything else", "wrap up", "wrap this up", "to sum up", "let's sum 
             "що далі", "підсумуємо", "наступні кроки", "до наступного", "на цьому все", "перед тим як закінчити",
             "ще щось", "останнє питання", "час закінчувати"]
 
+# PB-252 (owner 15.12, the client sync of 08.12): the PM's own words against the general limits and the Sheet's red
+# lines, one card per point, once a call. The red line's words were Ukrainian and the call English, so it never matched;
+# its kinds (numbers, hours, dates) are points of their own now, matched by the value the PM names in any language.
+# Text matching only, no model call; the card shows the Sheet's words or a fixed text, never the PM's.
+BEST_HOLD_S = 600.0               # the best outcome card is not spent in the first 10 minutes of the call
+PM_NEG = re.compile(r"\b\w+n['’]t\b|\b(?:cannot|can not|will not|do not|not|never|no way|unable)\b|"
+                    r"(?<!\w)(?:не|ніколи|жодн\w*)(?!\w)", re.I | re.U)
+PM_ASKED = re.compile(r"\?\s*$")
+# a negation that refuses nothing ("Don't worry, we'll have it by Friday"), or that bounds a promise ("no later than")
+PM_NEG_IDIOM = re.compile(r"\b(?:don['’]?t|do not) worry\b|\bno worries\b|\bnot a problem\b|\bnot only\b|\bwhy not\b|"
+                          r"\bif not\b|\b\w+n['’]t take (?:more|longer) than\b|\b(?:no|not) (?:more|later|longer) than\b|"
+                          r"не хвилюйте?с[ья]|не переживайте|не проблема|чом би й ні|не пізніше|не більше|не довше",
+                          re.I | re.U)
+# sentences (a dot inside "5.5" or "11.12" is no end) and their clauses (a comma inside "5,000" splits nothing)
+_PM_SENT = re.compile(r"(?:[^.;!?]|[.;!?](?=\S))+[.;!?]*")
+_PM_CLAUSE = re.compile(r"(,\s+|\s+(?:but|although|though|але|проте|однак)\s+)", re.I | re.U)
+
+
+def _pm_negated(clause: str) -> bool:
+    return bool(PM_NEG.search(PM_NEG_IDIOM.sub(" ", clause)))
+
+
+def _pm_sentences(text: str) -> list[str]:
+    return [m.group(0) for m in _PM_SENT.finditer(text or "") if not PM_ASKED.search(m.group(0))]
+
+
+# PB-252 review r2: a clause that puts the answer off is no promise ("Let me check with the team, and I will come back with
+# a date", Pacenote's own ready phrases); it names no price or hours of its own
+PM_DEFER = re.compile(
+    r"\b(?:come|get|circle) back (?:to (?:you|us) )?with\b|\bget back to (?:you|us)\b|\bcheck (?:it |this |that )?with "
+    r"(?:the|my|our) team\b|\bestimate (?:it |this |that |them )?(?:separately|first)\b|"
+    r"\bsend (?:you |over )?(?:an?|the) (?:estimate|quote)\b|\b(?:an?|the) estimate first\b|"
+    r"(?<!\w)(?:повернус[яь]|повернемос[яь]|повернутис[яь]|повернусь)\s+з|звір\w*\s+з\s+командою|"
+    r"оцінимо(?:\s+це)?\s+окремо|надішлемо\s+оцінку", re.I | re.U)
+# weaker cues put the answer off only when the clause names no value or act of its own ("Sure, we'll take a look at it
+# and have it ready by Friday" is a date promise)
+PM_DEFER_SOFT = re.compile(
+    r"\b(?:look|have a look|take a look) (?:at|into) (?:it|this|that)\b|"
+    r"\b(?:let['’]s|let me|we will|we['’]ll|i will|i['’]ll)\s+(?:first\s+)?(?:agree|confirm|align|double-check)\b|"
+    r"\b(?:after|before|until|once) (?:the|an|our|we (?:have|do) the) estimate\b|\blater\b|"
+    r"\b(?:walk (?:you |them )?through|go (?:through|over)|talk (?:about|through)|discuss)\b|"
+    r"(?<!\w)(?:пізніше|обговоримо|обговорити|пройдемося)(?!\w)|"
+    r"(?<!\w)(?:після|до) оцінки|(?<!\w)оцінимо(?!\w)|подивитис[яь]|подивимос[яь]|"
+    r"давайте\s+(?:спершу\s+)?(?:погодимо|підтвердимо|звіримо|уточнимо)", re.I | re.U)
+
+
+def pm_defers(text: str) -> bool:
+    """Any clause of the line that puts the answer off (a card by meaning cannot tell which clause it matched)."""
+    return bool(PM_DEFER.search(text or "") or PM_DEFER_SOFT.search(text or ""))
+
+
+_PM_AND_SUBJ = re.compile(r"\s+(?:and|і|й|та)\s+(?:then\s+|тоді\s+|потім\s+)?(?=(?:we|i|ми|я)(?:['’]ll|['’]d)?(?!\w)|"
+                          r"(?:зробимо|зроблю|здамо|здам|доставимо|передамо|запустимо)(?!\w))", re.I | re.U)
+
+
+def _pm_put_off(cl: str) -> bool:
+    if PM_MONEY.search(cl) or PM_HOURS.search(cl):
+        return False                           # "I'll come back with an estimate of 5,000 dollars" names the price
+    if PM_DEFER.search(cl):
+        return True
+    acts_of_its_own = any(rx.search(cl) for rx in (PM_ADD, PM_PROD_ACT, PM_LONG))
+    if PM_ANSWER_VERB.search(cl) and not any(d for _, d in pm_acts(cl)) and not acts_of_its_own:
+        return True                            # review r5: "We'll come back to you on the timeline next week"
+    return bool(PM_DEFER_SOFT.search(cl)) and not (pm_date_delivery(cl) or acts_of_its_own)
+
+
+def pm_clauses(text: str) -> list[str]:
+    """PB-252 review r1: the clauses of a PM line that may hold a promise: never a question sentence, never a clause with a
+    negation ("Sorry, I can't promise a timeline yet" refuses; "Don't worry, we'll have it by Friday" promises). A
+    negation carries over the comma pieces after it ("I can't promise Friday, January 15") until a "but" or a piece with
+    a promise of its own. Review r2: never a clause that puts the answer off, unless it names a price or hours itself."""
+    out = []
+    for s in _pm_sentences(text):
+        parts, neg = _PM_CLAUSE.split(s), False
+        for i in range(0, len(parts), 2):
+            cl = parts[i]
+            if i and "," not in parts[i - 1]:
+                neg = False                    # "..., but we'll have it by Friday"
+            if _pm_negated(cl):
+                neg = True
+                continue
+            if neg and not PROMISE_CUE.search(cl):
+                continue
+            neg = False
+            # review r3: "I'll check with the team and we'll deliver it by Friday" promises Friday; a hard deferral
+            # drops only its own part, up to an "and" with a new subject
+            for sub in (_PM_AND_SUBJ.split(cl) if PM_DEFER.search(cl) else [cl]):
+                if sub.strip() and not _pm_put_off(sub):     # "I will come back with a date"
+                    out.append(sub)
+    return out
+
+
+def pm_refuses(text: str) -> bool:
+    """Any negated clause in the line: a card found by meaning cannot tell which clause it matched, so a red line by
+    meaning never fires on a line that refuses something ("Of course, we won't add anything new in Phase 2")."""
+    return any(_pm_negated(cl) for s in _pm_sentences(text) for cl in _PM_CLAUSE.split(s)[::2])
+_CUR = r"(?:usd|dollars?|bucks|euros?|eur|pounds?|грн|гривень|гривні|гривня|долар\w*|євро)"
+_NUMW = r"(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|a couple of|a few|" \
+        r"один|одна|дві|два|три|чотири|п['’ʼ]?ять|десять|кілька|пару)"
+# PB-252 review r4: a bare number ("by 11.12", "by the 15") is a date only when the clause ends after it or a time word
+# follows (an allow-list, never a list of excluded units: "by 1.5 seconds", "by 1.5 GB", "by the 3 of us" are no dates)
+_DATE_END = (r"(?=\s*(?:[,;:!?)]|\.(?!\d)|$)|\s+(?:at the latest|latest|eod|cob|end of (?:the )?day|in the (?:morning|"
+             r"afternoon|evening)|tonight|for sure|as (?:agreed|planned|promised)|this year|next year|"
+             r"at \d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)|о \d{1,2}[:.]\d{2}|максимум|найпізніше|включно|"
+             r"вранці|зранку|ввечері|до вечора|цього року|наступного року|як домовлял\w*)(?!\w))")
+PM_DATE = re.compile(
+    r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|tonight|"
+    r"january|february|march|april|june|july|august|september|october|november|december|"
+    r"next (?:week|month)|this (?:week|month)|end of (?:the )?(?:day|week|month|year|sprint)|"
+    r"(?:within|in) " + _NUMW + r" (?:days?|weeks?|months?)|by the \d{1,2}(?:st|nd|rd|th)|by the \d{1,2}(?!\d)" + _DATE_END + r"|\d{1,2}(?:st|nd|rd|th) of|"
+    r"понеділ\w*|вівтор\w*|серед[ауиі]|четвер\w*|п['’ʼ]?ятниц\w*|субот\w*|неділ\w*|завтра|"
+    r"наступного (?:тижня|місяця)|цього (?:тижня|місяця)|до кінця (?:дня|тижня|місяця|року|спринту)|"
+    r"(?:за|через) " + _NUMW + r" (?:дн\w*|тиж\w*|місяц\w*)|"
+    # review r3: real month forms only ("червона", "жовтий" are colours)
+    r"(?:січ|берез|квіт|трав|черв|лип|серп|верес|жовт|груд)(?:ень|ня|ні|нем)|лют(?:ий|ого|ому|им)|листопад(?:а|і|ом)?)\b|"
+    # review r3: a number with a dot or a slash is a date only after a time word and when it can be a day and a month
+    # ("by 11.12", "до 11.12", "on 12/25"); "24/7 support", "version 2.5", "50/50", "by 2.5x" are no dates
+    r"(?<!\w)(?:by|on|until|till|before|due|до|на|по)\s+(?:the\s+)?(?!24/7)"
+    r"(?:(?:0?[1-9]|[12]\d|3[01])[./](?:0?[1-9]|1[0-2])|(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01]))"
+    r"(?:[./](?:\d{4}|\d{2})(?!\d))?"          # "by 15.01.2027", "by 12/25/2026"
+    r"(?![\d/]|\.\d|\w)" + _DATE_END, re.I | re.U)
+# an amount needs its currency ("ten thousand users" is no price)
+PM_MONEY = re.compile(r"[$€£]\s?\d|\b\d[\d,.]*\s?(?:k\s+)?" + _CUR + r"(?!\w)|\b(?:" + _NUMW + r"|\d+)\s+(?:thousand|hundred|"
+                      r"тисяч\w*|сот\w*)\s+" + _CUR + r"(?!\w)", re.I | re.U)
+# PB-252 review r5, r6: a date spends the dates point unless the act it belongs to only answers or thinks. The closed
+# class is the answer acts (reply, confirm, review, discuss, a quote or an estimate, our own recap, the next meeting,
+# think, plan it, prepare the questions, tell, ask, be away); any other promised act with a date delivers, also one on
+# no list ("We'll add SSO by Friday"). PM_DELIVER below only tells a delivery word that starts a new act from the object
+# of an answer act ("review it and fix it" against "review the fix"). One pass over the clause gives each act its
+# class: a delivery word right after an answer
+# act is that act's object ("review the fix", "a call about the launch"), unless "and", "then" or a new subject comes
+# between ("We'll review it and fix it by Friday"); a state ("ready", "done", "готово") takes the class of the act
+# before it ("have the roadmap ready" delivers, "have the estimate ready" answers). The act nearest before the date
+# decides ("We'll fix it and get back to you by Friday" is a reply date); with none before it, the first one after it
+# ("Tomorrow we'll fix it"), both within the part of the clause the date is in ("check it and add SSO by Friday"). A
+# part with no listed act delivers when its clause promises (see pm_date_delivery).
+PM_DELIVER = re.compile(
+    r"\b(?:deliver\w*|ship|ships|shipped|shipping|fix|fixed|fixing|finish\w*|complet\w*|releas\w*|launch\w*|deploy\w*|"
+    r"run(?!\s+(?:it|this|that|them)\s+(?:by|past)\b)(?!\s+through\b)|running|migrat\w*|build|built|building|"
+    r"implement\w*|roll(?:ed|ing)? (?:it |this |that )?out|hand(?:ed)? (?:it |this |that )?over|"
+    r"wrap (?:it |this |that )?up|go live|do (?:it|this|that|them|everything|all of it|the rest|the work)|"
+    r"get (?:it|this|that|them|everything) (?:done|ready|finished|fixed)|"
+    r"have (?:it|this|that|them|everything|all of it))\b|(?<!the )\bstart(?:s|ing)?\b(?!\s+of\b)|"
+    r"(?<!\w)(?:зроб\w*|здам\w*|здати|здаємо|здасте|доставим\w*|доставлю|передам\w*|запуст\w*|випуст\w*|виправ\w*|"
+    r"пофікс\w*|закінч\w*|заверш\w*|реаліз\w*|задепло\w*|розгорн\w*|почн\w*|почати|мігру\w*|налашту\w*)(?!\w)",
+    re.I | re.U)
+PM_DELIVER_STATE = re.compile(r"\b(?:ready|done|in place)\b|(?<!\w)готов\w*(?!\w)", re.I | re.U)
+# the answer verbs: a clause whose only acts are these answers and promises nothing (a red line's topic named in it,
+# "We'll come back to you on the timeline next week", spends no point either)
+_ANSWER_VERB = (
+    r"\b(?:come|get|circle) back\b|\blet (?:you|them|us|everyone) know\b|\bconfirm(?:s|ed|ing)?\b|"
+    r"\breview(?:s|ed|ing)?\b|\bgo (?:over|through)\b|\bwalk (?:you |them )?through\b|\bdiscuss(?:es|ed|ing)?\b|"
+    r"\blook (?:at|into)\b|\b(?:take|have) a look\b|\brepl(?:y|ies|ied)\b|\brespond\w*|\b(?:update|ping) (?:you|us|them)\b|"
+    r"(?<!\w)(?:поверн\w*|підтверд\w*|переглян\w*|обговор\w*|подивим\w*|подивитис\w*|да(?:м|мо) знати|повідом\w*)(?!\w)")
+PM_ANSWER_VERB = re.compile(_ANSWER_VERB, re.I | re.U)
+PM_ANSWER_ACT = re.compile(
+    _ANSWER_VERB + r"|\bcheck(?:s|ed|ing)?\b|\btalk(?:s|ed|ing)?\b|\banswers?\b|\bresponse\b|\bfeedback\b|"
+    r"\bestimat\w*|\bquot(?:e|es|ed)\b|\bproposal\b|\bcalls?\b|\bmeeting\b|\bmeet\b(?!\s+(?:the|this|that|our|your)\b)|"
+    r"\bsync\b|\bspeak\b|\bchat\b|\bcatch up\b|\breconnect\b|"
+    # our own follow-up material counts only after the verb that sends it ("fix the invite link" is work)
+    r"\b(?:send|share|email|mail|forward|drop)\b[^.?!]*?\b(?:recap|notes|summary|e-?mail|deck|slides|agenda|invite|"
+    r"invitation|link|minutes|follow-?up)\b|"
+    r"(?<!\w)(?:надішлю|надішлемо|скину|скинемо)[^.?!]*?(?:підсум|нотатк|лист|посилан|запрошен|агенд)|"
+    r"(?<!\w)(?:відпові\w*|оцін\w*|зідзвон\w*|зустр\w*|поговор\w*|созвон\w*|синк\w*|пройдемос\w*|звір\w*)(?!\w)|"
+    # review r6: the material named first and sent after ("fix the agenda and send it tomorrow")
+    r"\b(?:recap|notes|summary|deck|slides|agenda|invite|invitation|minutes|follow-?up)\b[^.?!]*?"
+    r"\b(?:send|share|email|mail|forward|drop)\s+(?:it|them|this|that)\b|"
+    # review r6: the closed "think, plan, prepare the questions, tell, ask, be away" class
+    r"\bthink (?:about|it over|over|it through)\b|\bplan (?:it|this|that|them|for)\b|\bprepare\b[^.?!]*?\bquestions\b|"
+    r"\bping\b|\bmention (?:it|this|that)\b|\bbring (?:it |this |that )?up\b|"
+    r"\bask (?:the|them|him|her|around|internally|our|my|your)\b|\btell (?:you|them|us|everyone)\b|\bbe in touch\b|"
+    r"\bsee you\b|\b(?:i|we)(?:['’]ll| will) (?:be (?:back|out|away|off|on (?:vacation|holiday|leave))|see|wait)\b|"
+    r"\bwait(?:s|ed|ing)?\b|\bknow more\b|\b(?:have|get) more (?:details|info\w*|news|clarity)\b|"
+    r"\bneed\b[^.?!]*?\bfrom (?:you|them|your|their)\b|\b(?:agree|align)\b(?!\s+to\b)|\bdouble-check\b|"
+    r"\brun (?:it |this |that |them )?(?:by|past|through)\b|"
+    r"\bsend (?:you |them |us )?(?:an?|the) (?:update|status)\b|"
+    r"(?<!\w)(?:подума\w*|погугл\w*|сплану\w*|спита\w*|скаж(?:у|емо)|на зв['’ʼ]язку|погод\w*|уточн\w*|почека\w*|"
+    # rescope 16.12: the Ukrainian "we'll see" and "we'll know more", as in English
+    r"побачимо|знатимемо)(?!\w)",
+    re.I | re.U)
+# what makes a delivery word after an answer act a new act of its own
+_PM_NEW_ACT = re.compile(r"\b(?:and|then|we|i)\b|(?<!\w)(?:і|й|та|потім|тоді|ми|я)(?!\w)", re.I | re.U)
+
+
+def pm_acts(cl: str) -> list[tuple[int, bool]]:
+    """Review r5: the acts of a clause in order, each (position, delivers). An answer act stands where it ends ("send
+    the release notes" ends on "notes", after "release")."""
+    toks = sorted([(m.start(), m.end(), "D") for m in PM_DELIVER.finditer(cl)]
+                  + [(m.start(), m.end(), "A") for m in PM_ANSWER_ACT.finditer(cl)]
+                  + [(m.start(), m.end(), "S") for m in PM_DELIVER_STATE.finditer(cl)])
+    out, last, last_end = [], None, 0
+    for s, e, k in toks:
+        if k == "A":
+            cls, pos = False, e - 1
+        elif k == "D":
+            cls, pos = not (last is False and not _PM_NEW_ACT.search(cl[last_end:s])), s
+        else:
+            cls, pos = (True if last is None else last), s
+        out.append((pos, cls))
+        last, last_end = cls, max(last_end, e)
+    return sorted(out)
+
+
+# review r6: "and" or "then" before a new verb starts a new act ("We'll check it and add SSO by Friday"), never before
+# an object ("review the fix and the release")
+_PM_ACT_SPLIT = re.compile(
+    r"\b(?:and(?:\s+then)?|then)\s+(?!(?:the|a|an|our|your|their|its|this|that|these|those|my|his|her|some|all|any|"
+    r"more|other|\d+)\b)(?=[a-z])|"
+    r"(?<!\w)(?:і|й|та|потім|тоді)\s+(?:ми\s+|я\s+)?(?=[\w'’ʼ]+(?:мо|ю|ам)(?!\w))", re.I | re.U)
+def _pm_promises(s: str) -> bool:
+    """Review r6: a first person promise in this text itself ("Sure. The office is closed on Friday" promises nothing)."""
+    return bool(PROMISE_CUE.search(s) or PM_VALUE_CUE.search(s) or PM_DATE_CUE.search(s))
+
+
+def pm_date_delivery(cl: str) -> bool:
+    """Review r6: a date in this clause spends the dates point unless the act it belongs to is an answer or a "think,
+    tell, ask, wait" act. The act is the listed one nearest before the date in its part of the clause; with none before
+    it, a promise before the date is an act of its own ("We'll add SSO by Friday for the sync" delivers), else the first
+    listed act after the date decides ("Tomorrow we'll fix it", "On Friday we'll have a call"). A part with no listed act
+    delivers when the clause promises."""
+    acts = pm_acts(cl)
+    cuts = [0] + [m.start() for m in _PM_ACT_SPLIT.finditer(cl)] + [len(cl) + 1]
+    for d in PM_DATE.finditer(cl):
+        lo = max(c for c in cuts if c <= d.start())
+        hi = min(c for c in cuts if c > d.start())
+        part = [a for a in acts if lo <= a[0] < hi]
+        before = [a for a in part if a[0] < d.start()]
+        after = [a for a in part if a[0] >= d.end()]
+        if before:
+            act = before[-1]
+        elif _pm_promises(cl[lo:d.start()]):
+            act = (d.start(), True)
+        else:
+            act = after[0] if after else None
+        if act is not None:
+            if act[1]:
+                return True
+        elif _pm_promises(cl):
+            return True
+    return False
+PM_HOURS = re.compile(r"\b" + _NUMW + r"\s*(?:-\s*\d+\s*)?(?:hours?|hrs?|годин\w*)\b", re.I | re.U)
+# more than about 2 hours of work: 3+ hours, two or more days, a week, a full day (never "once a day", "one day")
+PM_LONG = re.compile(r"\b(?:\d*[2-9]|1\d|two|three|four|five|six|seven|eight|nine|ten|a couple of|a few|several)\s+"
+                     r"(?:days?|weeks?|sprints?)\b|(?<!once )(?<!twice )(?<!per )(?<!times )\ba (?:full |whole )?week\b|"
+                     r"\b(?:a|one) (?:full|whole) day\b|\b(?:[3-9]|[1-9]\d+)\s*(?:hours?|hrs?)\b|"
+                     r"(?:^|\s)(?:два дні|три дні|кілька днів|пару днів|цілий день|тиждень|тижні|[2-9]\s*дн\w*)(?!\w)|"
+                     r"\b(?:[3-9]|[1-9]\d+)\s*годин\w*", re.I | re.U)
+PM_PAID = re.compile(r"\b(?:price|pricing|cost|costs|paid|pay|invoice|bill|billed|charge|charged|rate|quote|estimate\w*|"
+                     r"change request|\bcr\b|budget)\b|ціна|ціну|вартіст\w*|оплат\w*|рахун\w*|інвойс\w*|оцін\w*|бюджет\w*",
+                     re.I | re.U)
+PM_ADD = re.compile(r"\b(?:we|i)(?:'ll| will| can| could| would)?\s+(?:also\s+|just\s+)?(?:add|include|throw in|squeeze in|"
+                    r"build|cover)\b[^.?!]*\b(?:too|as well|also|for you|extra)\b|"
+                    r"\b(?:sure|yes|of course|no problem)[, ]+(?:we|i)(?:'ll| will| can)\s+(?:also\s+)?(?:add|include|do that too)\b|"
+                    r"\blet'?s (?:also )?(?:add|include) (?:it|that|this)\b|(?:^|\s)(?:додамо|додам|включимо|теж зробимо|"
+                    r"зробимо і це|зробимо й це|зробимо також)(?!\w)", re.I | re.U)
+PM_HEDGE = re.compile(r"\bestimat\w*|\bseparate\w*|\bchange request\b|\bcr\b|\bquote\b|\bextra cost\b|\bpaid\b|"
+                      r"оцін\w*|окремо|окрем\w*|запит на зміну", re.I | re.U)
+# PB-252 review r1: the act must be done on their production (its object or its place), not near the word: "I'll update you
+# on the production incident" is a status line. Ukrainian "на проді" is inflected, never the bare "прод".
+_ACT_EN = r"(?:change|delete|remove|drop|run|deploy|migrate|restart|update|patch|fix|truncate|wipe|reset|clean|edit|modify|" \
+          r"push|rerun|re-run)\w*"
+_ACT_UK = r"(?:змін\w*|видал\w*|запуст\w*|задепло\w*|перезапуст\w*|онов\w*|почист\w*|прожен\w*|прогон\w*|виправ\w*)"
+_PROD_EN = r"(?:prod|production|live (?:db|database|server|system|environment|data))\b" \
+           r"(?!\s+(?:incident|issue|outage|bug|problem|status|logs?|metrics|dashboards?)\b)"
+_PROD_UK = r"(?:прод|проді|проду|продакшн\w*|продакшен\w*|бойов\w*)(?!\w)"
+# an English act is a verb only after a subject or a modal ("we can delete", "I'll run"), never "the fix is in production"
+_ACT_BY = r"\b(?:i|we|i['’]ll|we['’]ll|can|could|will|would|let['’]s|let me|to|gonna|just|also)\s+(?:\w+\s+)?" + _ACT_EN
+PM_PROD_ACT = re.compile(
+    _ACT_BY + r"(?:\s+\S+){0,6}?\s+(?:on|in|to|from|at|against|into)\s+(?:the\s+|your\s+|their\s+|our\s+)?" + _PROD_EN
+    + r"|" + _ACT_BY + r"(?:\s+(?:up|out|over|down))?\s+(?:the\s+|your\s+|their\s+|those\s+|these\s+|that\s+|this\s+)?"
+    + _PROD_EN
+    + r"|(?<!\w)" + _ACT_UK + r"(?:\s+\S+){0,5}?\s+(?:на|в|у)\s+(?:\S+\s+)?" + _PROD_UK
+    + r"|(?<!\w)(?:на|в|у)\s+" + _PROD_UK + r"(?:\s+\S+){0,3}?\s+" + _ACT_UK, re.I | re.U)
+PM_STATUS = re.compile(r"\b(?:update|keep|ping)\s+(?:you|us|them|everyone|everybody|the team|you all)\b|"
+                       r"(?:оновлю|оновимо|інформуватиму|інформуватимемо)\s+(?:вас|тебе)", re.I | re.U)
+# a negation right before the blame takes nothing ("it isn't our fault"); elsewhere in the line it does not cancel it
+PM_BLAME_NOT = re.compile(r"(?:\bnot|n['’]t|\bnever|(?<!\w)не)\s+(?:\S+\s+){0,2}$", re.I | re.U)
+PM_AGREED = re.compile(r"\bas (?:agreed|planned)\b|\b(?:per|by|in) the (?:agreed )?plan\b|за планом|як домовил\w*", re.I | re.U)
+PM_BLAME = re.compile(r"\b(?:my|our) (?:fault|mistake|bad|bug|screw-?up)\b|\bthat'?s on (?:us|me)\b|"
+                      r"\bwe (?:messed|screwed) (?:it )?up\b|\bwe (?:broke|caused) (?:it|that|this)\b|"
+                      r"\b(?:i|we) (?:take|accept) (?:the |full )?(?:blame|responsibility)\b|\bwe(?:'re| are) to blame\b|"
+                      r"(?:моя|наша) (?:вина|помилка)|ми (?:винні|зламали|накосячили)|я (?:винен|винна)|це на нас", re.I | re.U)
+PM_IFRCA = re.compile(r"\b(?:if|whether)\b|(?:^|\s)(?:якщо|чи)(?!\w)", re.I | re.U)
+PM_RCA = re.compile(r"\b(?:rca|root cause)\b", re.I | re.U)    # review r2: "no need for an RCA" holds nothing
+# the kinds of a red line, from its label, text and keywords (both languages)
+RED_KINDS = (("money", re.compile(r"\b(?:prices?|pricing|costs?|budgets?|money|figures|numbers|rates?|amounts?|discounts?)\b|"
+                                  r"цін\w*|цифр\w*|бюджет\w*|грош\w*|вартіст\w*|ставк\w*|сум[аиу]\b|знижк\w*", re.I | re.U)),
+             ("hours", re.compile(r"\bhours?\b|годин\w*", re.I | re.U)),
+             ("date", re.compile(r"\b(?:dates?|deadlines?|timelines?|eta)\b|(?<!\w)дат[аиуі]?(?!\w)|термін\w*|строк\w*|"
+                                 r"дедлайн\w*", re.I | re.U)))
+
+
+# PB-252 review r2: a hedge right after a negation is the violation itself ("no charge", "free of charge", "without a CR",
+# "we won't bill you", "not in the plan", "no need for an RCA", "без оплати"), never a hedge
+PM_HEDGE_NOT = re.compile(r"(?:\bno|\bnot|n['’]t|\bnever|\bwithout|\bfree of|(?<!\w)без|(?<!\w)не|(?<!\w)ні)\s+(?:\S+\s+){0,2}$|"
+                          r"\bno need (?:for|of)\s+(?:\S+\s+)?$", re.I | re.U)
+# a value named without "we will" ("It will cost 5k dollars", "We should be able to deliver by the 15th")
+PM_VALUE_CUE = re.compile(r"\b(?:it|that|this)(?:['’]ll| will| would| should)\s+(?:cost|come to|take|be ready)\b|"
+                          r"\bshould be able to\b|\b(?:we|i) should (?:have|deliver|ship|finish|be done)\b", re.I | re.U)
+# review r6, the dates point only: "It will be live by Friday", "You will get it by Friday", "Let's say we deliver it",
+# the Ukrainian "we will" forms ("Додамо це до п'ятниці")
+PM_DATE_CUE = re.compile(r"\b(?:it|that|this|the \w+)(?:['’]ll| will) be (?:live|ready|done|out|deployed|shipped|released|"
+                         r"on (?:staging|production|prod))\b|"
+                         r"\byou(?:['’]ll| will) (?:get|have|see|receive) (?:it|them|this|that|the \w+)\b|"
+                         r"\blet['’]?s say (?:we|i)\b|(?<!\w)[а-яіїєґ'’ʼ]{2,}(?:имо|емо|амо)(?!\w)", re.I | re.U)
+
+
+def _pm_hedged(rx: "re.Pattern", text: str) -> bool:
+    """A hedge (a price, an estimate, the plan, an RCA) that is not negated right before it."""
+    return any(not PM_HEDGE_NOT.search(text[:m.start()]) for m in rx.finditer(text))
+
+
+RED_ESTIMATE_WORD = re.compile(r"(?:estimat|оцін)", re.I | re.U)
+
+
+def pm_rule_hit(rule: str, text: str) -> bool:
+    """PB-252: does the PM's line cross this point? Owner 15.12: scope given away = agreeing to something new without
+    "we will estimate" or "separately"; free work = more than about 2 hours with no price, CR or estimate; the client's
+    production = changing, deleting or running something there outside the agreed plan; self-blame = taking the
+    blame before an RCA. Only the clauses that are not negated, not a question and not put off count (review r1, r2: a
+    refusal or a deferral must not take the once-a-call point); the hedges ("separately", a price, "as agreed", "if")
+    count anywhere in the line, but not when negated ("no charge", "without a CR": review r2)."""
+    t = text or ""
+    if rule == "blame":     # a negation only right before the blame cancels it ("our fault that we didn't test it")
+        return not PM_IFRCA.search(t) and not _pm_hedged(PM_RCA, t) and any(not PM_BLAME_NOT.search(s[:m.start()])
+                                                   for s in _pm_sentences(t) for m in PM_BLAME.finditer(s))
+    cls = pm_clauses(t)
+    said = ", ".join(cls)
+    if not said:
+        return False
+    cue = PROMISE_CUE.search(said) or PM_VALUE_CUE.search(said)
+    if rule == "date":
+        return bool((cue or PM_DATE_CUE.search(said)) and any(pm_date_delivery(cl) for cl in cls))
+    if rule in ("money", "hours"):
+        return bool((PM_MONEY if rule == "money" else PM_HOURS).search(said) and cue)
+    if rule == "scope":
+        return bool(PM_ADD.search(said) and not _pm_hedged(PM_HEDGE, t))
+    if rule == "free":
+        return bool(PM_LONG.search(said) and PROMISE_CUE.search(said) and not _pm_hedged(PM_PAID, t))
+    if rule == "prod":
+        return bool(PM_PROD_ACT.search(PM_STATUS.sub(" ", said)) and PROMISE_CUE.search(said)
+                    and not _pm_hedged(PM_AGREED, t))
+    return False
+
+
+LIMIT_PRESETS = ("sales_intro", "upsell", "repeat_call", "client_sync")   # the client calls of rules/meeting-sheet.yaml
+PM_LIMITS = {   # id: (gist en, gist uk, phrase en, phrase uk)
+    "date": ("Limit: no dates before the estimate", "Ліміт: без дат до оцінки",
+             "Let me check with the team, and I will come back with a date.",
+             "Дозвольте звірити з командою, і я повернуся з датою."),
+    "scope": ("Limit: new scope only with an estimate", "Ліміт: новий скоуп лише з оцінкою",
+              "We can look at it; we will estimate it separately.", "Можемо подивитися; оцінимо це окремо."),
+    "free": ("Limit: long work needs a price, a CR or an estimate", "Ліміт: довга робота лише з ціною, CR або оцінкою",
+             "That is a bigger piece of work; we will send an estimate first.",
+             "Це більший обсяг роботи; спершу надішлемо оцінку."),
+    "prod": ("Limit: their production only by the agreed plan", "Ліміт: їхній прод лише за погодженим планом",
+             "Let's agree the plan and the window first, then we do it on production.",
+             "Давайте спершу погодимо план і вікно, тоді зробимо це на проді."),
+    "blame": ("Limit: no blame before the RCA", "Ліміт: без визнання вини до RCA",
+              "Let's confirm the cause in the RCA first, and we will come back with the findings.",
+              "Давайте спершу підтвердимо причину в RCA, і ми повернемося з висновками."),
+}
+LIMIT_PHRASES = {k: {"en": v[2], "uk": v[3]} for k, v in PM_LIMITS.items()}
+LIMIT_PHRASES.update(money={"en": "Let me come back with the numbers after the estimate.",
+                            "uk": "Дозвольте повернутися з цифрами після оцінки."},
+                     hours={"en": "Let me come back with the hours after the estimate.",
+                            "uk": "Дозвольте повернутися з годинами після оцінки."})
+
+
+def red_kinds(f: dict) -> list[str]:
+    """The kinds of value a red line forbids to name (money, hours, date), from its label, text and keywords."""
+    about = " ".join([_s(f.get("label")), _s(f.get("text"))] + [_s(k) for k in f.get("keywords") or []])
+    return [k for k, rx in RED_KINDS if rx.search(about)]
+
+
+def limit_cards(sheet: dict, taken: set) -> list[dict]:
+    """PB-252: the general limits, on the client calls of the Sheet; a kind the Sheet's red lines already watch (taken)
+    is that point, one card, not two."""
+    if _s(sheet.get("preset")) not in LIMIT_PRESETS and _s(sheet.get("audience")) != "client":
+        return []
+    uk = sheet_lang(sheet) == "uk"
+    return [{"id": "pm-" + k, "triggers": [], "pm_rule": k, "on": "me", "level": "red", "once": True, "sheet": True,
+             "sheet_fact": "",
+             "gist": v[1] if uk else v[0], "phrases": LIMIT_PHRASES[k], "note": "Pacenote", "cooldown_s": 1e9}
+            for k, v in PM_LIMITS.items() if k not in taken]
+
+
+def focus_cards(sheet: dict) -> list[dict]:
+    """PB-252: derive.py's My focus cards. With a Sheet the derived copies are dropped (drop_derived) and the recorder
+    made none of its own, so "Phase 2" said by the client three times showed nothing on 08.12. Same triggers, side and
+    cooldown as derive.py. (Overview, Objections and Competitors are dropped the same way; not restored here.)"""
+    out = []
+    for f in sheet_block_facts(sheet, "my_focus"):
+        trig = [_s(k).lower() for k in f.get("keywords") or [] if len(_s(k)) >= 4][:6] \
+            or ([_s(f.get("label")).lower()] if len(_s(f.get("label"))) >= 4 else [])
+        if not trig:
+            continue
+        out.append({"id": "ms-" + _s(f.get("id")), "triggers": trig, "on": "them", "level": "yellow", "sheet": True,
+                    "sheet_fact": _s(f.get("id")),
+                    "gist": (_s(f.get("label")) + ": " if _s(f.get("label")) else "") + _s(f.get("text"))[:140],
+                    "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 300.0})
+    return out
+
 
 def _iso_ts(v) -> float | None:
     try:
@@ -3231,14 +3674,37 @@ def sheet_cards(sheet: dict) -> list[dict]:
                     "gist": "Спитай зараз" if uk else "Ask now",
                     "phrase": q["text"], "cooldown_s": 3600.0})
     names = sheet_names(sheet)
+    taken: set = set()
     for f in sheet_block_facts(sheet, "red_lines"):
+        rid = "ms-red-" + _s(f.get("id"))
+        base = {"triggers": [], "on": "me", "level": "red", "sheet": True, "sheet_fact": _s(f.get("id")), "once": True,
+                "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 1e9,
+                "gist": ("Червона лінія: " if uk else "Red line: ")
+                + short_gist((_s(f.get("label")) + ": " if _s(f.get("label")) else "") + _s(f.get("text")), 80)}
+        # PB-252: each kind of value the red line forbids (money, hours, date) is a point of its own, matched by the
+        # value the PM names (any language), so a price said first never spends the dates point; one card per kind
+        # The topic words (a promise that names them, as before) ride on the first point; a red line of no kind
+        # ("nothing new in Phase 2") is one topic point. Its keywords count in whatever language the Sheet wrote them,
+        # one is enough ("phase 2" said in an English call of a Ukrainian Sheet).
         kw = content_stems(_s(f.get("label")) + " " + _s(f.get("text")), RED_STOP | names, 6)
-        if not kw:
-            continue
-        out.append({"id": "ms-red-" + _s(f.get("id")), "triggers": [], "kw": kw, "kw_min": 1 if len(kw) <= 2 else 2,
-                    "on": "me", "level": "red", "promise": True, "sheet": True, "sheet_fact": _s(f.get("id")),
-                    "gist": ("Червона лінія: " if uk else "Red line: ") + short_gist(_s(f.get("text")), 80),
-                    "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 600.0})
+        phr = [_s(k).lower() for k in f.get("keywords") or [] if len(_s(k)) >= 4
+               and not set(tokens(_s(k))) & names][:6]
+        all_kinds = red_kinds(f)
+        if all_kinds:
+            # review r2: "before the estimate" is the way out of the red line, not its topic ("we will send an estimate
+            # first" took the once-a-call point); the kind words stay ("Sure, I can give you a fixed price")
+            kw = [w for w in kw if not RED_ESTIMATE_WORD.match(w)]
+            phr = [p for p in phr if not any(RED_ESTIMATE_WORD.match(w) for w in tokens(p))]
+        topic = {"kw": kw, "kw_min": 1 if len(kw) <= 2 else 2, "kw_any": phr, "promise": True} if kw or phr else {}
+        kinds = [k for k in all_kinds if k not in taken]
+        for i, k in enumerate(kinds):
+            taken.add(k)
+            out.append(dict(base, id=f"{rid}.{k}", pm_rule=k, phrases=LIMIT_PHRASES.get(k), **(topic if i == 0 else {})))
+        if not kinds and topic:
+            # no kind, or every kind already a point of an earlier red line: this red line keeps its own topic card
+            out.append(dict(base, id=rid, **topic))
+    out += limit_cards(sheet, taken)
+    out += focus_cards(sheet)
     # PB-258 T3: a fact card per agenda point (options, what exists, what to decide); derive.py makes the same card for
     # the cards.json fallback, and drop_derived removes that copy when the sheet is there, so this one is the only one
     for f in sheet_block_facts(sheet, "agenda"):

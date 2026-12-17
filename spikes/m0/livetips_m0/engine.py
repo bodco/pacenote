@@ -1644,6 +1644,7 @@ class Engine:
                 self.last_wrap_at = now
             self.on_request("wrap")
         self._time_card(now)
+        self._closing_card(now)               # PB-252: promises and what is not covered, at T-5 or on a goodbye
         self._maybe_situation(line, sig, now)
         # rules/diet.yaml > stale_after_s: an old line still counts for the agenda, the situation and the brief
         # reload above; it only never starts an automatic tip (no model call for speech nobody waits on now)
@@ -3931,6 +3932,47 @@ class Engine:
             self.tips.append(dict(item, _at=now))
         self.out_tips.write(item)
 
+    def _closing_card(self, now: float) -> None:
+        """PB-252 (owner 15.12): once a call, 5 minutes before the end of a known budget or when both sides say goodbye
+        (the first goodbye when the budget is a guess; never in the first 10 minutes): our promises with their dates, theirs, and the agenda items and best outcome points of
+        the Sheet not covered yet. From the call picture, no model call."""
+        tc = getattr(self, "time_coach", None)
+        if tc is None or getattr(self, "_closing_done", False) or self.paused:
+            return
+        b, elapsed = self.time_budget(now), self._elapsed(now)
+        due = b.known and b.total_s - elapsed <= time_budget.CLOSING_BEFORE_S
+        if b.known:   # review r1: one "see you at the demo" mid-call is no end; with a known end both sides say goodbye
+            bye = tc.both_said_bye(elapsed) and min(tc.bye_at.values()) >= time_budget.CLOSING_MIN_S
+        else:         # a recent goodbye after 10 minutes, never one 4 minutes in
+            bye = any(at >= time_budget.CLOSING_MIN_S and elapsed - at <= time_budget.GOODBYE_RECENT_S
+                      for at in tc.bye_at.values())
+        if not (due or bye) or elapsed < time_budget.CLOSING_MIN_S or self._budget_stops() or self.tips_off():
+            return
+        if meeting_role(self.meta()):         # an interview call (any role) keeps its own cards, as _time_card
+            self._closing_done = True
+            return
+        st = agenda_mod.states(self.agenda_items, self.agenda_done, self.agenda_now, self.agenda_manual, self._raised_idx())
+        full = self.agenda_full or [t for t, _ in self.agenda_items]
+        uk = self._ui_uk()
+        txt = time_budget.closing_texts(self.situation, zip(full, st), tc.sheet(self._sheet, now), uk)
+        t = s_to_hms(now)
+        if not txt["items"]:      # review r1: nothing to list yet, the card waits (logged once), it is not spent
+            if not getattr(self, "_closing_empty_logged", False):
+                self._closing_empty_logged = True
+                self.out_timing.write({"src": t, "outcome": "closing_card_empty", "why": "time" if due else "bye",
+                                       "budget_min": b.minutes, "budget_from": b.source, "emit_at": now})
+            return
+        self._closing_done = True
+        self.out_timing.write({"src": t, "outcome": "closing_card", "n": len(txt["items"]), "why": "time" if due else "bye",
+                               "budget_min": b.minutes, "budget_from": b.source, "emit_at": now})
+        item = {"schema_version": 1, "engine": "app", "kind": "tip", "level": "orange", "trigger": "timer_checkpoint",
+                "uid": time_budget.CLOSING_UID, "src": t, "t": t, "at": t, "gist": txt["gist"], "items": txt["items"],
+                "note": "з картини дзвінка, без перевірки" if uk else "from the call picture, unchecked"}
+        self._contested_answer(item)          # PB-251: an item that restates a contested fact
+        with self.lock:
+            self.tips.append(dict(item, _at=now))
+        self.out_tips.write(item)
+
     def _sales_cards_first(self, kind: str, text: str) -> str:
         """0.8.7 (H4.5, rules/sales.yaml > ask_order): in sales mode an ask or HELP NOW sees the matching answer
         cards before the brief and the project memory; HELP NOW matches the last lines of the call."""
@@ -4480,6 +4522,7 @@ class Engine:
         interval: bench --dense p50 8 s to 13 s; firing only after a pause of a whole interval still cost 9 s / 16 s,
         because a line arrives only once it is said). Same limits: never two rounds at once."""
         self._time_card(self.clock())         # PB-253-C: the owner and date card at 60-70 % of the budget
+        self._closing_card(self.clock())      # PB-252: the closing card 5 minutes before the end
         if not self.sit_enabled or not self.sit_waiting or self.sit_busy or not self.cfg.get("situation_tick", True):
             return
         if self.paused or self._budget_stops() or self.tips_off():
