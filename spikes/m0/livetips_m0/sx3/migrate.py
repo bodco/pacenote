@@ -178,6 +178,8 @@ class UploadItem:
 # Uploader reasons that hold for every file of the account, not for one file: the run stops at once (engine-T6 codes).
 STOP_REASONS = frozenset(("quota", "unauthorized", "forbidden", "upgrade_required", "uploads_paused", "rate_limited",
                           "offline", "not_enabled"))
+# PB-122-int-F: a call file whose call has no server row yet (the call sync never ran for it). Per file, never a stop.
+CALL_NOT_SYNCED = "call_not_synced"
 
 
 @dataclass
@@ -190,6 +192,7 @@ class RunResult:
     flagged: List[str] = field(default_factory=list)
     refused: List[str] = field(default_factory=list)   # unusable inventory paths and unreadable Pacenote metadata
                                                         # ("<rel> (unreadable metadata)"); never `done` with any
+    call_not_synced: List[str] = field(default_factory=list)   # pending call files whose call has no server row
     passes: int = 0
 
 
@@ -232,6 +235,12 @@ def is_work_path(rel: str) -> bool:
     """A file that goes only inside a built `.work` object, never raw: a `.work` folder in its path or a speakers file."""
     parts = rel.split("/")
     return any(p.lower() == WORK_DIR for p in parts[:-1]) or parts[-1].lower().endswith(SPLIT_SUFFIX)
+
+
+def is_work_lock(rel: str) -> bool:
+    """PB-122-int-F: a writer's lock file in a call's `.work/` (`<name>.lock`): a service file with no data, never sent
+    and never pending. A `.lock` file elsewhere (a person's `yarn.lock`) is the person's own file and goes as one."""
+    return rel.rsplit("/", 1)[-1].lower().endswith(".lock") and work_unit(rel) is not None
 
 
 def _never_raw(rel: str) -> bool:
@@ -436,6 +445,8 @@ class Migration:
                     r.needs_fetch.append(key)
                 if e.get("flagged"):
                     r.flagged.append(key)
+                if e.get("last_reason") == CALL_NOT_SYNCED:
+                    r.call_not_synced.append(key)
         if status is None and not r.pending and not r.refused:
             r.status = "done"
         return r
@@ -518,7 +529,7 @@ class Migration:
             if _safe_rel(_attr(e, "rel")) is None:
                 self._refused.add(repr(_attr(e, "rel")))   # reported, and the run is never `done` with it
                 continue
-            if is_voice_print(_attr(e, "rel")):
+            if is_voice_print(_attr(e, "rel")) or is_work_lock(_attr(e, "rel")):
                 continue                                # by name too: T4 calls an unknown one `project_file`
             listed.append(e)
         rels = [_attr(e, "rel") for e in listed]
@@ -533,7 +544,7 @@ class Migration:
         notices = []
         with self.manifest.txn() as doc:
             ents = doc["entries"]
-            for key in [k for k, v in ents.items() if is_voice_print(k)
+            for key in [k for k, v in ents.items() if (is_voice_print(k) or is_work_lock(k))
                         and not (isinstance(v, dict) and v.get("state") == CONFIRMED)]:
                 del ents[key]                           # listed by an older run: never uploaded, never pending
                 changed += 1
