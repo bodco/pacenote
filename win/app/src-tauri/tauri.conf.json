@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Pacenote",
-  "version": "0.1.0",
   "identifier": "io.github.example.livetips",
   "build": {
     "beforeDevCommand": "npm run dev",

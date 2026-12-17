@@ -26,6 +26,17 @@ per platform is in [docs/parity.md](../parity.md).
 
 Prod and Dev install side by side and never share data, keys or updates.
 
+The installer's version is the Mac app's version (the latest release in the changelog); Windows stays a preview. The
+data the app saves is `%APPDATA%\LiveTips` (Dev: `LiveTips-dev`), the Claude key in Credential Manager and the calls
+in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`). The installer and the uninstaller never write to these places,
+and the uninstaller says where they are; delete them yourself if you want them gone.
+
+### SmartScreen on an unsigned download
+
+A file downloaded in a browser carries a Mark of the Web (a `Zone.Identifier` stream with `ZoneId=3`). The installer is
+not signed with a purchased certificate, so SmartScreen may say "Windows protected your PC": choose More info, then Run
+anyway. Nothing else should be turned off.
+
 ## A call
 
 1. In the main window, type the call's title, choose your language and press Start call (the tray menu has Start call

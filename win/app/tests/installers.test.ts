@@ -1,0 +1,94 @@
+// PB-290 (W6-A): the Prod and Dev installers come from one version source and carry no secret.
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { REPO, appVersion, installerHooks, loadLine, readJson, shellValues, tauriOverlay, writeLine } from "../scripts/line-config.mjs";
+
+const lines = [loadLine("prod"), loadLine("dev")];
+
+describe("installer version", () => {
+  it("comes from the latest released heading of CHANGELOG.md, the version the Mac ships", () => {
+    const head = /^## (\d+\.\d+\.\d+) \(/m.exec(readFileSync(join(REPO, "CHANGELOG.md"), "utf8"));
+    expect(head).not.toBeNull();
+    expect(appVersion()).toBe(head![1]);
+  });
+
+  it("both lines get that version, and the base config no longer pins its own", () => {
+    for (const l of lines) expect(tauriOverlay(l).version).toBe(appVersion());
+    const base = readJson(join(REPO, "win", "app", "src-tauri", "tauri.conf.json"));
+    expect(base.version).toBeUndefined();
+  });
+
+  it("a CHANGELOG without a release heading is refused", () => {
+    expect(() => appVersion("## Unreleased\n- x\n")).toThrow();
+  });
+});
+
+describe("written line files", () => {
+  it("writeLine puts the line's own values and its hook on disk", () => {
+    for (const l of lines) {
+      const dir = mkdtempSync(join(tmpdir(), "pb290-"));
+      writeLine(l.line.id, dir);
+      const conf = JSON.parse(readFileSync(join(dir, "line.gen.conf.json"), "utf8"));
+      const gen = JSON.parse(readFileSync(join(dir, "line.gen.json"), "utf8"));
+      const hook = readFileSync(join(dir, "gen", "hooks.gen.nsh"), "utf8");
+      expect(conf.identifier).toBe(l.line.identifier);
+      expect(conf.productName).toBe(l.line.productName);
+      expect(conf.version).toBe(appVersion());
+      expect(gen.dataFolder).toBe(l.line.dataFolder);
+      expect(hook).toContain(`$APPDATA\\${l.line.dataFolder}`);
+      expect(JSON.stringify([conf, gen])).not.toMatch(/PRIVATE KEY|-----BEGIN/);
+    }
+  });
+});
+
+describe("generated line configs", () => {
+  it("name the identifier, product name, data folder and version of their own line", () => {
+    for (const l of lines) {
+      const o = tauriOverlay(l);
+      const s = shellValues(l);
+      expect(o.identifier).toBe(l.line.identifier);
+      expect(o.productName).toBe(l.line.productName);
+      expect(s.dataFolder).toBe(l.line.dataFolder);
+      expect(o.version).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(o.bundle.windows.nsis.installMode).toBe("currentUser");
+      expect(o.bundle.windows.nsis.installerHooks).toBe("gen/hooks.gen.nsh");
+      expect(o.bundle.shortDescription).toContain("preview");
+    }
+  });
+
+  it("hold no secret value: key variables are names, the updater key is the public half", () => {
+    for (const l of lines) {
+      const all = { ...l.line, ...shellValues(l), ...tauriOverlay(l).bundle };
+      for (const [k, v] of Object.entries(all)) {
+        if (typeof v !== "string" || k === "updaterPubkey") continue;
+        expect(v, k).not.toMatch(/-----BEGIN|PRIVATE KEY/);
+        expect(v, k).not.toMatch(/^[A-Za-z0-9+/=_-]{40,}$/);
+      }
+      expect(l.line.signingKeyVar).toMatch(/^[A-Z][A-Z0-9_]+$/);
+    }
+  });
+});
+
+describe("uninstaller hook", () => {
+  it("says where the data stays, per line, and never deletes it", () => {
+    for (const l of lines) {
+      const text = installerHooks(l);
+      expect(text).toContain("NSIS_HOOK_POSTUNINSTALL");
+      expect(text).toContain(`$APPDATA\\${l.line.dataFolder}`);
+      expect(text).toContain(`$DOCUMENTS\\${l.line.productName}`);
+      expect(text).toContain(l.line.credentialTarget);
+      expect(text).not.toMatch(/^\s*(RMDir|Delete|RegDelete)\b/im);
+      expect(text).not.toContain("—");
+      expect(text).not.toContain("{{");
+    }
+  });
+
+  it("is silent for an update and a silent uninstall", () => {
+    const text = installerHooks(lines[0]);
+    expect(text).toContain("$UpdateMode");
+    expect(text).toContain("/SD IDOK");
+  });
+});

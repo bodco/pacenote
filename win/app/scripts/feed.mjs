@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP, loadLine } from "./line-config.mjs";
+import { APP, appVersion, loadLine } from "./line-config.mjs";
 
 /// The installer's address: the folder of the feed address plus the installer's name.
 export function installerUrl(updates, file) {
@@ -33,7 +33,7 @@ export function findInstaller(dir, productName, version) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const { line } = loadLine(process.argv[2] || "");
-  const version = JSON.parse(readFileSync(join(APP, "package.json"), "utf8")).version;
+  const version = appVersion(); // PB-290: the installer's version, same source as line-config
   const dir = join(APP, "src-tauri", "target", "release", "bundle", "nsis");
   const { file, signature } = findInstaller(dir, line.productName, version);
   const feed = feedJson({ version, notes: process.argv[3] || "", pubDate: new Date().toISOString(), updates: line.updates, file, signature });
