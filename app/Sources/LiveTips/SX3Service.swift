@@ -195,8 +195,9 @@ final class SX3Service: ObservableObject {
         },
         write: { slug, mode in
             await MainActor.run {
-                SettingsWindow.model.registry.update(slug: slug) { $0.storageMode = mode }
+                let ok = SettingsWindow.model.registry.update(slug: slug) { $0.storageMode = mode }
                 CallHistory.shared.scan()      // PB-122-int-I (BUG M): the call files moved with the switch, so the history paths follow
+                return ok
             }
         },
         read: { slug in

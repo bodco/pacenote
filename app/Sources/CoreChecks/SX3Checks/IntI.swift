@@ -119,7 +119,7 @@ func sx3IntIRestoreNotice() {
            "SX3 IntI: several restores in a batch are one notice with the count, Open on the folder")
     expect(M3Copy.restoredSummary([.syncedFolder], overwritten: over.path) == nil && M3Copy.restoredSummary([], overwritten: over.path) == nil, "SX3 IntI: nothing restored, no notice")
     let host = srcI("LiveTips/M3Host.swift"), center = srcI("LiveTips/NoticeCenter.swift")
-    expect(!host.contains("UNUserNotificationCenter") && host.contains("NoticeCenter.post(") && host.contains("action: .open(s.openPath)")
+    expect(!host.contains("UNUserNotificationCenter") && host.contains("NoticeCenter.post(") && host.contains(".open(s.openPath) : .finder(s.openPath)")
            && host.contains("M3Copy.restoredSummary(batches.take(project)"), "SX3 IntI: the restore is the app's own notice (not a system notification that needs permission), with Open")
     expect(center.contains("case open(String)") && center.contains("L(\"notice.open\")") && center.contains("NSWorkspace.shared.open(URL(fileURLWithPath: p))"), "SX3 IntI: the notice action Open opens the file")
     for key in ["storage.m3.restored.several", "storage.overwritten.openFolder", "notice.open"] {
@@ -136,7 +136,7 @@ func sx3IntISmall() {
            && SheetJobFailureText.line(failure: nil, result: "Stopped.") == "Stopped."
            && SheetJobFailureText.line(failure: "", result: "") == nil, "SX3 IntI: the failed server step's own reason is the job's failure")
     let job = srcI("LiveTips/MeetingSheetService.swift"), setup = srcI("LiveTips/CallSetup.swift")
-    expect(job.contains("PrepRunner.shared.objectWillChange.sink") && job.contains("sawPrepRunning") && job.contains("Self.serverStepFailure(failure: pr.failure, result: pr.result)"),
+    expect(job.contains("PrepRunner.shared.objectWillChange.sink") && job.contains("sawPrepRunning") && job.contains("Self.serverStepFailure(failure: f, result: pr.result)"),
            "SX3 IntI: the Get ready job follows the server step and ends with its reason")
     expect(setup.contains("if prepared == nil, let m = freshCall") && setup.contains("SheetPrepWindow.opening[m.id] != nil"), "SX3 IntI: a second click on New call brings the first window forward")
 }

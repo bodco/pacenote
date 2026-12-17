@@ -574,10 +574,13 @@ final class SheetJob: ObservableObject, Identifiable {
                 stage = pr.stage
             } else if sawPrepRunning {
                 sawPrepRunning = false
-                sink = nil; prepSink = nil
-                failed = Self.serverStepFailure(failure: pr.failure, result: pr.result)
-                SheetJobs.shared.finished(self)
-                return
+                // only an explicit failure of the step ends the job: a step that ended well hands over to the build
+                if let f = pr.failure, !f.isEmpty {
+                    sink = nil; prepSink = nil
+                    failed = Self.serverStepFailure(failure: f, result: pr.result)
+                    SheetJobs.shared.finished(self)
+                    return
+                }
             }
         }
         if r.running && r.callID == id {

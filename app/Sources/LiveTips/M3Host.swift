@@ -165,7 +165,8 @@ final class M3Host {
         guard batches.add(n, project: project) else { return }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
             guard let s = M3Copy.restoredSummary(batches.take(project), overwritten: overwritten) else { return }
-            NoticeCenter.post(project + ". " + L(s.key, s.args), level: .info, action: .open(s.openPath))
+            // the kept version is named "<file>.<hash>", which no app opens: one file is shown in Finder, the folder is opened
+            NoticeCenter.post(project + ". " + L(s.key, s.args), level: .info, action: s.openPath == overwritten ? .open(s.openPath) : .finder(s.openPath))
         }
     }
 }
