@@ -93,15 +93,18 @@ public enum ServerPrep {
         if !c.companies.isEmpty { ctx["companies"] = c.companies }
         if !c.terms.isEmpty { ctx["terms"] = c.terms }
         ctx["window"] = ["from": iso(c.date.addingTimeInterval(-Double(max(0, c.windowDays)) * 86_400)), "to": iso(c.date)]
-        var o: [String: Any] = ["project_id": projectID, "mode": "prep", "as_of": iso(c.date), "context": ctx]
+        var o: [String: Any] = ["project_id": projectID, "mode": wireMode, "as_of": iso(c.date), "context": ctx]
         if let call, UUID(uuidString: call) != nil { o["call_id"] = call.lowercased() }
         return o
     }
 
     // MARK: the server route's shape (PB-122-int-M)
 
-    /// The route's mode word for a preparation (`RetrieveIn.mode`: `prepare | live`; the contract draft says `prep`).
+    /// The route's mode words (`RetrieveIn.mode`: `prepare | live`). One name everywhere: the contract, the body, the
+    /// Python live fallback (`sx3/live_retrieve.py`); `tools/tests/test_sx3_retrieve_mode.py` fails when they drift.
     public static let wireMode = "prepare"
+    /// PB-280: the mode of the in-call question the prepared material does not cover (spec 5.3).
+    public static let liveMode = "live"
     /// The route's limits (`search_api.py`: MAX_TERMS, MAX_NAME_CHARS, MAX_TERM_CHARS, MAX_TITLE_CHARS).
     static let wireMaxItems = 30, wireMaxName = 100, wireMaxTerm = 200, wireMaxTitle = 300
 

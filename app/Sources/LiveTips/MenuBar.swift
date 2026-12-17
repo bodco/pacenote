@@ -1374,6 +1374,7 @@ extension AppDelegate {
                     // own choice
                     let prepBefore = model.chosenPrep
                     model.adopt(found)
+                    LiveRetrieveSnapshot.shared.refresh(slug: model.project?.slug)    // PB-280: ready before the tips engine starts
                     guard let req = model.requestJSON(participants: found.participants, found: found) else {
                         model.chosenPrep = prepBefore
                         finish(model.note.isEmpty ? L("call.cannotStart") : model.note)

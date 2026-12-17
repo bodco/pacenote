@@ -1689,8 +1689,10 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   - **Kept on the Pacenote server:** the graph is extracted on this Mac with your own AI and then stored on the server,
     encrypted; the server searches it without an AI. The search for a preparation runs on the server and the Mac
     downloads only what it found; during a call a question the prepared material does not cover makes the app ask the
-    server. The Mac keeps no permanent store, only the part a call needs, in a temporary folder that is wiped after
-    the call. Where this section says memory is searched on this Mac, that is a project kept on this Mac only.
+    server. The question goes with no wait: the tip is never held for it, the answer is used only if it comes within 0.8
+    seconds, and when the server is slow, unreachable or its access has run out, the tip uses the local material and
+    the call goes on with no message. The Mac keeps no permanent store, only the part a call needs, in a temporary folder
+    that is wiped after the call. Where this section says memory is searched on this Mac, that is a project kept on this Mac only.
   - **Kept on the server with a read-only copy in the project folder:** as above, plus your own part of the graph as a
     read-only file in the copy (`live/graph/evidence.sqlite`).
   - **Moving a project from this Mac to the server:** the local store is added to the project's graph on the server

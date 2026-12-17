@@ -5,6 +5,7 @@ compared with the recorder's seg_end. Monotonic time is used for durations of mo
 """
 import functools
 import json
+import os
 import re
 import threading
 import time
@@ -3207,14 +3208,73 @@ class Engine:
         finished background search of the same question. Nothing matched: the store is searched in a background
         thread (an unexpected topic); its items reach the deep lookup and a repeat of the question."""
         mem = self._memory()
-        if mem is None or not (q or "").strip():
+        live = self._server_live()
+        if (mem is None and live is None) or not (q or "").strip():
             return []
-        got = mem.passages(q) or mem.cached(q)
-        if not got:
+        got = (mem.passages(q) or mem.cached(q)) if mem is not None else []
+        if not got and mem is not None:
             self._memory_search_later(mem, q)
+        if not got and live is not None:
+            got = self._server_live_cached(q)     # PB-280: an earlier uncovered question, answered in time
+            if not got:
+                self._server_live_later(live, q)
         if span is not None:
             span["memory_items"] = len(got)
         return got
+
+    # ---------- PB-280 (SX3 F2): the uncovered question asks the server (spec 5.3, mode live, 800 ms) ----------
+    def _server_live(self):
+        """livetips_m0.sx3.live_retrieve.LiveRetrieve, or None. The app gives the child the server address, the
+        organization, the project and the token by environment only when the flag is on, the project is M2 or M3 and the
+        person is signed in; without them nothing of the sx3 package is imported and no request is made."""
+        with self._MEM_LOCK:
+            if "_srv_live" in self.__dict__:
+                return self._srv_live
+            self._srv_live, self._srv_cache = None, {}
+            if not os.environ.get("PACENOTE_LIVE_TOKEN"):
+                return None
+            try:
+                from .sx3.live_retrieve import LiveRetrieve
+                self._srv_live = LiveRetrieve.from_env()       # the timing log folder comes from PACENOTE_LIVE_LOG
+            except Exception:  # noqa: BLE001  (the call runs on the local material)
+                self._srv_live = None
+            return self._srv_live
+
+    @staticmethod
+    def _srv_key(q: str) -> str:
+        return " ".join((q or "").lower().split())[:300]
+
+    def _server_live_cached(self, q: str) -> List[dict]:
+        with self._MEM_LOCK:
+            return list(getattr(self, "_srv_cache", {}).get(self._srv_key(q)) or [])
+
+    def _server_live_now(self, live, q: str) -> List[dict]:
+        """One bounded request (never raises); the answer is kept for a repeat of the question."""
+        try:
+            items = live.query(q)
+        except Exception:  # noqa: BLE001
+            items = []
+        if items:
+            with self._MEM_LOCK:
+                cache = self._srv_cache
+                if len(cache) >= 32:
+                    cache.pop(next(iter(cache)))
+                cache[self._srv_key(q)] = items
+        return items
+
+    def _server_live_later(self, live, q: str) -> None:
+        with self._MEM_LOCK:
+            if getattr(self, "_srv_busy", 0) >= 1:
+                return
+            self._srv_busy = 1
+
+        def run():
+            try:
+                self._server_live_now(live, q)
+            finally:
+                with self._MEM_LOCK:
+                    self._srv_busy = 0
+        threading.Thread(target=run, name="pacenote-server-live", daemon=True).start()
 
     def _memory_search_later(self, mem, q: str) -> None:
         with self._MEM_LOCK:
@@ -3239,12 +3299,15 @@ class Engine:
         it is on (the snapshot, else the store's search(mode="live"), which takes as long as its queries here)."""
         snips = self._project_snippets(question, budget_chars=36000, k=10, max_s=3.0)
         mem = self._memory()
-        if mem is None:
+        live = self._server_live()
+        if mem is None and live is None:
             return snips
         try:
-            extra = mem.passages(question) or mem.cached(question) or mem.search(question)
+            extra = (mem.passages(question) or mem.cached(question) or mem.search(question)) if mem is not None else []
         except Exception:  # noqa: BLE001
             extra = []
+        if not extra and not snips and live is not None:     # PB-280: nothing local covers it: the server, 800 ms at most
+            extra = self._server_live_cached(question) or self._server_live_now(live, question)
         extra = self._no_contested(extra)     # PB-251 r1: project memory may hold the contested claim too
         seen = {(x.get("src"), (x.get("text") or "")[:60]) for x in snips}
         return [x for x in extra if (x.get("src"), (x.get("text") or "")[:60]) not in seen] + snips
