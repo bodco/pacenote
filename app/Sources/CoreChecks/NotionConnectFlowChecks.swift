@@ -114,7 +114,11 @@ func notionConnectFlowPB297() {
         .appendingPathComponent("LiveTips/NotionAuth.swift"), encoding: .utf8)) ?? ""
     expect(!src.isEmpty, "PB-297: NotionAuth.swift is read")
     let view = src.components(separatedBy: "struct NotionConnectSection").dropFirst().first ?? ""
-    expect(!view.isEmpty && !view.contains(".accessibilityLabel(L(\"home.more\"))\n                        .disabled(auth.busy)"),
+    // the modifiers chained on the menu (the lines starting with "." right after its label), whatever the indent
+    let menuTail = view.components(separatedBy: "label: { Image(systemName: \"ellipsis.circle\") }").dropFirst().first ?? ""
+    let menuModifiers = menuTail.split(whereSeparator: \.isNewline)
+        .prefix { $0.trimmingCharacters(in: .whitespaces).hasPrefix(".") }
+    expect(!view.isEmpty && !menuModifiers.isEmpty && !menuModifiers.contains { $0.contains(".disabled(") },
            "PB-297: the row's menu is not disabled while busy")
     expect(!view.contains("Menu {") || view.contains("can(.disconnect)"), "PB-297: the menu's Disconnect follows the flow's actions")
     expect(view.components(separatedBy: "can(.cancel)").count >= 3, "PB-297: Cancel shows in both the connected and the new row")
