@@ -10,6 +10,7 @@ per platform is in [docs/parity.md](../parity.md).
 - Windows 10 (2004 or newer) or Windows 11, 64-bit, with the WebView2 runtime (part of Windows 11 and of current
   Windows 10).
 - About 1 GB free disk for the speech engine (Python, its packages and the Small speech model), more for longer models.
+  An install or an update checks for about 1.5 GB free first, because the new packages are built beside the old ones.
 - No administrator rights: Pacenote installs for the signed-in user only.
 - A Claude API key for tips and notes. Without it a call is transcribed only.
 
@@ -19,7 +20,15 @@ per platform is in [docs/parity.md](../parity.md).
    with a paid certificate yet, so SmartScreen may say "Windows protected your PC": choose More info, then Run anyway.
 2. On the first start the window offers to install the speech engine: Python 3.13 from python-build-standalone and the
    packages, each checked against a pinned SHA-256, into `%APPDATA%\LiveTips` (Dev: `%APPDATA%\LiveTips-dev`). It
-   takes a few minutes and shows its progress. A new Pacenote version with new pins offers to update it.
+   takes a few minutes and shows its progress. A new Pacenote version with new pins offers to update it: the packages
+   are rebuilt from the new list in a side folder and swapped in whole, so nothing old is left behind, and if any step
+   fails the engine that worked before stays in place. Downloads follow `HTTPS_PROXY` / `HTTP_PROXY` or the proxy set
+   in Windows (a proxy auto-config script is not read: set `HTTPS_PROXY` then), time out instead of hanging, and a
+   network failure says which host could not be reached and to check the connection or the proxy. The free disk is
+   checked first, and the message names the MB needed and free. The shell can report the installed engine
+   (`pn_engine_info`: Python version, a fingerprint of the package list, size, downloaded models) and remove it
+   (`pn_engine_remove`: Python, packages and models; your settings, calls and logs stay; refused while a call runs).
+   Settings screens for these are not on Windows yet.
 3. Run the speed test once: it picks the speech model this computer keeps up with (calls stay on Small on Windows).
 4. Paste your Claude API key into "Claude API key". It is kept in Windows Credential Manager for this computer and
    reaches only the tips engine and the notes, never a file or a log.

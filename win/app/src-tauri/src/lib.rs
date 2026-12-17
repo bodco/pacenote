@@ -117,6 +117,53 @@ fn pn_setup(app: AppHandle, bundled: State<'_, Bundled>, running: State<'_, Runn
     Ok(())
 }
 
+/// The installed speech engine for the page: Python, lock, disk taken, downloaded models (PB-291, contract with PB-295).
+#[tauri::command]
+async fn pn_engine_info() -> Result<setup::EngineInfo, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let data = line::data_dir(&line::current(), line::appdata())?;
+        Ok(setup::engine_info(&data))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Removes the speech engine and its models (setup::remove); never while a call, an install or a speed test runs.
+#[tauri::command]
+async fn pn_engine_remove(call: State<'_, Call>, running: State<'_, Running>, installing: State<'_, Installing>) -> Result<(), String> {
+    // the flag first: it also keeps a call from starting while the engine is being taken away
+    let flag = installing.0.clone();
+    if flag.swap(true, Ordering::SeqCst) {
+        return Err("The speech engine is being installed or removed already".into());
+    }
+    let call_running = match call.0.lock() {
+        Ok(mut g) => match g.as_mut() {
+            Some(c) => c.try_wait().map(|s| s.is_none()).unwrap_or(true),
+            None => false,
+        },
+        Err(_) => true,
+    };
+    let test_running = match running.0.lock() {
+        Ok(mut g) => match g.as_mut() {
+            Some(c) => c.try_wait().map(|s| s.is_none()).unwrap_or(false),
+            None => false,
+        },
+        Err(_) => false,
+    };
+    let r = if test_running && !call_running {
+        Err("Wait for the speed test to finish".to_string())
+    } else {
+        match line::data_dir(&line::current(), line::appdata()) {
+            Ok(d) => tauri::async_runtime::spawn_blocking(move || setup::remove(&d, call_running))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string())),
+            Err(e) => Err(e),
+        }
+    };
+    flag.store(false, Ordering::SeqCst);
+    r
+}
+
 /// The model the core would use for a call now (asr_choice show), as its JSON.
 #[tauri::command]
 async fn pn_speech_model(bundled: State<'_, Bundled>) -> Result<serde_json::Value, String> {
@@ -808,7 +855,7 @@ pub fn run() {
         .manage(Installing::default())
         .manage(Call::default())
         .manage(TipsPage::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;
