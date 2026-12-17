@@ -514,7 +514,7 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
     await test('windows prefs: a shown control still works (End call)', async () => {
       await b.evaluate(`window.__posts = []; document.querySelector('[data-act="end-call"]').click(); true`); await sleep(80);
       const p = await b.evaluate(`window.__posts.filter((m) => m.action === 'menu').map((m) => m.item)`);
-      assert.ok(p.length === 0 || p[0] === 'end-call', JSON.stringify(p));
+      assert.deepStrictEqual(p, ['end-call']);
     });
     await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   } finally {
