@@ -12,6 +12,12 @@ Reviewer role: Design. Branch `team/PB-294-win-tips-window`, commit 6fea36d9.
 - Rules checked: tokens (`app/Resources/tips/tokens.css`), square buttons, no native alert, no red for actions, US
   example names, plain short EN and UK texts, no developer-facing text on the main path.
 
+## Re-review after review r1 (commit ce6eece7)
+The r1 fix changed only a stricter End call check in `tips-window.test.js` and the parity rows B4 and B5 (now honest
+that the `tips.rs` tests and a live Windows call have not run). No UI, token, text or state changed, so the findings
+below stand. The gate screenshot folder was not readable from this session either; the verdict rests on code, texts and
+the owner rules, and the release pass list below covers what screenshots must show.
+
 ## Findings
 
 ### Reads as Pacenote - OK
@@ -38,8 +44,8 @@ Reviewer role: Design. Branch `team/PB-294-win-tips-window`, commit 6fea36d9.
 ### Keyboard focus and contrast
 - Hiding with `display:none` removes the controls from the tab order, so focus never lands on an invisible control. Good.
 - No colors changed, so the token contrast (white on `#0A6CFF` 4.6:1) stands.
-- The toast is shown for a short time. Check it is announced (the page's toast should have a live region) and stays long
-  enough to read the longer UK line. To confirm in the release pass.
+- The toast is announced: `index.html` has `<div class="toast" id="toast" role="status" aria-live="polite">` (checked
+  in the re-review after r1). Still to confirm in the release pass: it stays long enough to read the longer UK line.
 
 ### Texts and copy
 - EN and UK docs (`docs/en/windows.md`, `docs/uk/windows.md`) are changed together and match. The UK sentence is long but
