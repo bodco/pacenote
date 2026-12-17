@@ -192,6 +192,20 @@ public final class M3Registry: @unchecked Sendable {
     public var slugs: [String] { lock.withLock { bySlug.keys.sorted() } }
     public func service(slug: String) -> M3CopyService? { lock.withLock { bySlug[slug] } }
 
+    /// D4: the projects one `reconcile` may see. They come from the registry the app read back (projects.json), never
+    /// from a wire word; `leaving` (a `mode` event out of M3) only drops early. Without `build` (a registry change in
+    /// the middle of a switch) only projects that already have a service are passed, so nothing new is built.
+    public func candidates(_ registryProjects: [Project], leaving: Set<String>, build: Bool) -> [Project] {
+        let have = Set(slugs)
+        return registryProjects.filter { !leaving.contains($0.slug) && (build || have.contains($0.slug)) }
+    }
+
+    /// D4: a project is M3 for the copy only when projects.json read back says so too (the in-memory registry may hold
+    /// a mode whose save failed, the `mode_ack ok:false` case). Other projects pass as they are.
+    public static func readBack(_ projects: [Project], disk: ProjectRegistry) -> [Project] {
+        projects.filter { $0.storageMode != .serverCopy || disk.project(slug: $0.slug)?.storageMode == .serverCopy }
+    }
+
     @discardableResult
     public func reconcile(_ projects: [Project], flagOn: Bool, make: (Project) -> M3CopyService) -> Change {
         let want = flagOn ? projects.filter { $0.storageMode == .serverCopy && !$0.slug.isEmpty && !$0.root.isEmpty } : []

@@ -4,9 +4,9 @@ import Foundation
 import LiveTipsCore
 import UserNotifications
 
-/// PB-122-int-M (D9, docs/specs/PB-122-int-integration.md): the host of every M3 copy on this Mac. At app start and after
-/// each mode the worker sets (the `mode` event), it keeps one `M3CopyService` per M3 project (`M3Registry`, CoreChecks
-/// IntM), its ports bound to the worker ops `mirror_check` and `mirror_sweep`, the folder watcher on, and the first pass
+/// PB-122-int-M (D9, docs/specs/PB-122-int-integration.md): the host of every M3 copy on this Mac. At app start and at
+/// the end of each start or switch (`state done/failed`), it keeps one `M3CopyService` per project the read-back registry
+/// calls M3 (D4; a `mode` event out of M3 only drops early) (`M3Registry`, CoreChecks IntM), its ports bound to the worker ops `mirror_check` and `mirror_sweep`, the folder watcher on, and the first pass
 /// run. A restore is told twice: a user notification (`storage.m3.restored.notice`) and a line on the project's copy page
 /// (`OwnFilesModel`). The preparation asks for one more pass first (`beforePreparation`).
 ///
@@ -19,18 +19,36 @@ final class M3Host {
     private let registry = M3Registry()
     private var models: [String: OwnFilesModel] = [:]
     private var modeWatch: AnyCancellable?
-    /// D4: the `mode` event reaches the app before the registry write lands, so the worker's word wins for that slug
-    /// until the registry says the same.
-    private var reported: [String: StorageMode] = [:]
+    private var registryWatch: AnyCancellable?
+    /// D4: a service is built only from the registry the app wrote and read back (projects.json), never from the wire
+    /// word. A `mode` event that leaves M3 may stop the copy early (the safe side); this set holds those slugs until the
+    /// registry changes again.
+    private var leaving: Set<String> = []
+    private var lastPass: Task<Void, Never>?
 
     /// One start line in `applicationDidFinishLaunching`.
     func start() {
         guard modeWatch == nil else { return }
         modeWatch = SX3Service.shared.updates.sink { [weak self] e in
-            guard case let .mode(project, word) = e, let m = SX3Engine.mode(wire: word) else { return }
-            MainActor.assumeIsolated { self?.modeChanged(serverID: project, mode: m) }
+            MainActor.assumeIsolated {
+                if case let .mode(project, word) = e, let m = SX3Engine.mode(wire: word) {
+                    self?.modeChanged(serverID: project, mode: m)
+                } else if case let .state(s, _) = e, s == "done" || s == "failed" {
+                    // a start or a switch ended (the copy adopted or not): the registry now says what is true, also
+                    // for a switch away that failed (its early drop is undone)
+                    self?.leaving = []
+                    self?.refresh(build: true)
+                }
+            }
         }
-        refresh()
+        // the registry write of a `mode_ack` (or any edit): drops only; a new copy waits for the end of the switch
+        registryWatch = SettingsWindow.model.$registry.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.leaving = []
+                self?.refresh(build: false)
+            }
+        }
+        refresh(build: true)
     }
 
     /// The view state of one project's copy (the same object the services' ports feed).
@@ -52,36 +70,46 @@ final class M3Host {
     }
 
     private func modeChanged(serverID: String, mode: StorageMode) {
+        guard mode != .serverCopy else { return }    // into M3: built after the switch ends, from the registry
         let slug = SX3ProjectIDs.shared.slug(id: serverID)
             ?? SettingsWindow.model.registry.projects.first { ServerPrep.serverProjectID($0) == serverID }?.slug
-        guard let slug else { return }
-        reported[slug] = mode
-        refresh()
+        guard let slug, registry.service(slug: slug) != nil else { return }
+        leaving.insert(slug)
+        refresh(build: false)
     }
 
-    /// Builds the services of new M3 projects and drops the ones that left M3 (or the flag went off).
-    func refresh() {
-        var projects = SettingsWindow.model.registry.projects
-        for i in projects.indices {
-            guard let m = reported[projects[i].slug] else { continue }
-            if projects[i].storageMode == m { reported[projects[i].slug] = nil } else { projects[i].storageMode = m }
-        }
+    /// Builds the services of new M3 projects (only when `build`) and drops the ones that left M3 (or the flag went
+    /// off). The projects come from the registry the app read back, never from a wire word (D4).
+    func refresh(build: Bool) {
+        let all = SettingsWindow.model.registry.projects, leaving = self.leaving
         let flag = SX3Flag.on(SettingsWindow.model.config)
-        for p in projects where flag && p.storageMode == .serverCopy && models[p.slug] == nil { models[p.slug] = OwnFilesModel() }
+        for p in all where flag && p.storageMode == .serverCopy && !leaving.contains(p.slug) && models[p.slug] == nil {
+            models[p.slug] = OwnFilesModel()
+        }
         let feeds = models
         let registry = self.registry
-        Task.detached(priority: .utility) {
+        let prev = lastPass
+        // the passes run one after another: a drop-only pass never sees the registry before an earlier build landed
+        lastPass = Task.detached(priority: .utility) {
+            await prev?.value
+            let projects = M3Registry.readBack(registry.candidates(all, leaving: leaving, build: build),
+                                               disk: ProjectRegistry.load(from: AppPaths.projects))
             let support = AppPaths.support
             let overwritten = StorageLocalStores.overwritten(in: support).path
             let change = registry.reconcile(projects, flagOn: flag) { p in
                 M3Host.makeService(p, model: feeds[p.slug], overwritten: overwritten, support: support)
             }
-            for s in change.added {
-                s.startWatching()
-                _ = await s.appStarted()
-            }
             if !change.added.isEmpty || !change.dropped.isEmpty {
                 await MainActor.run { M3Host.shared.attached(change) }
+            }
+            guard !change.added.isEmpty else { return }
+            // the first passes go to the server: they do not hold up the next reconcile
+            let added = change.added
+            Task.detached(priority: .utility) {
+                for s in added {
+                    s.startWatching()
+                    _ = await s.appStarted()
+                }
             }
         }
     }

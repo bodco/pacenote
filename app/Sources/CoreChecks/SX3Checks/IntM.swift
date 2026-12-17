@@ -255,6 +255,35 @@ private func intmHost() async {
     let c5 = reg.reconcile(moved, flagOn: false, make: make)
     expect(reg.slugs.isEmpty && c5.dropped == ["intm-copy-a", "intm-copy-b"], "SX3 IntM: the flag off drops every copy")
 
+    // D4 (fix round 1): only the read-back registry builds a copy. A `mode` m3 event whose ack failed leaves the
+    // registry at M2: nothing is built, neither mid-switch nor at its end
+    let d4 = M3Registry()
+    var m2 = [proj("intm-d4", .server)]
+    let n0 = built.count
+    _ = d4.reconcile(d4.candidates(m2, leaving: [], build: false), flagOn: true, make: make)
+    _ = d4.reconcile(d4.candidates(m2, leaving: [], build: true), flagOn: true, make: make)
+    expect(d4.slugs.isEmpty && built.count == n0, "SX3 IntM: a mode event with a failed ack builds no copy")
+    // the registry says M3 while the switch still runs (before adopt_copy): still nothing; at its end: the copy
+    m2[0].storageMode = .serverCopy
+    _ = d4.reconcile(d4.candidates(m2, leaving: [], build: false), flagOn: true, make: make)
+    expect(d4.slugs.isEmpty && built.count == n0, "SX3 IntM: no copy is built in the middle of a switch")
+    _ = d4.reconcile(d4.candidates(m2, leaving: [], build: true), flagOn: true, make: make)
+    expect(d4.slugs == ["intm-d4"] && built.count == n0 + 1, "SX3 IntM: the copy appears once the registry says M3 and the switch ended")
+    // a `mode` event out of M3 drops it early, even before the registry write lands, and does not rebuild it
+    let early = d4.reconcile(d4.candidates(m2, leaving: ["intm-d4"], build: false), flagOn: true, make: make)
+    _ = d4.reconcile(d4.candidates(m2, leaving: ["intm-d4"], build: true), flagOn: true, make: make)
+    expect(early.dropped == ["intm-d4"] && d4.slugs.isEmpty && built.count == n0 + 1, "SX3 IntM: leaving M3 drops the copy early")
+    // the switch away failed (ack ok:false, registry still M3, `state failed`): the early drop is undone (leaving cleared)
+    _ = d4.reconcile(d4.candidates(m2, leaving: [], build: true), flagOn: true, make: make)
+    expect(d4.slugs == ["intm-d4"] && built.count == n0 + 2, "SX3 IntM: a failed switch away gets its copy back")
+    // memory says M3 but projects.json read back says M2 (the save failed, ack ok:false): no copy, the one there drops
+    var disk = ProjectRegistry(); disk.projects = [proj("intm-d4", .server)]
+    let rb = d4.reconcile(M3Registry.readBack(d4.candidates(m2, leaving: [], build: true), disk: disk), flagOn: true, make: make)
+    expect(rb.dropped == ["intm-d4"] && d4.slugs.isEmpty && built.count == n0 + 2, "SX3 IntM: only the read-back projects.json builds a copy")
+    disk.projects = [proj("intm-d4", .serverCopy)]
+    _ = d4.reconcile(M3Registry.readBack(d4.candidates(m2, leaving: [], build: true), disk: disk), flagOn: true, make: make)
+    expect(d4.slugs == ["intm-d4"], "SX3 IntM: the read-back M3 builds it")
+
     // the ports: mirror_check (and the sweep at app start), the event as one pass, the notice
     var m = SX3Engine.MirrorReport()
     m.restored = ["notes.md", "gone.md", "../bad"]
@@ -303,7 +332,10 @@ private func intmSources() {
     expect(menu.components(separatedBy: "M3Host.shared.start()").count == 2, "SX3 IntM: one start line in the app delegate")
     expect(host.contains("SX3Service.shared.updates.sink") && host.contains("case let .mode(project, word) = e")
            && host.contains("registry.reconcile(projects, flagOn: flag)") && host.contains("Task.detached(priority: .utility)"),
-           "SX3 IntM: M3Host rebuilds after each mode event, off the main thread")
+           "SX3 IntM: M3Host follows the worker's events, off the main thread")
+    expect(host.contains("registry.candidates(all, leaving: leaving, build: build)") && host.contains("await prev?.value")
+           && host.contains("SettingsWindow.model.$registry") && host.contains("self?.refresh(build: true)") && !host.contains("reported["),
+           "SX3 IntM: M3Host builds from the read-back registry only, one pass after another (D4)")
     expect(host.contains("s.startWatching()") && host.contains("await s.appStarted()") && host.contains("try await SX3Service.shared.request(c)")
            && host.contains("L(M3Copy.restoredNoticeKey, args)"), "SX3 IntM: watcher, first pass, the worker ops and the user notification")
     expect(prep.contains("ServerPrep.workerFetch(ServerPrep.WorkerFetch(") && prep.contains("ServerPrep.liveRetrieveWire(")
