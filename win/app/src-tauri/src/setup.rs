@@ -387,7 +387,27 @@ pub fn plain_net_error(host: &str, proxy: Option<&str>) -> String {
 /// mismatch, a missing wheel keep pip's words).
 pub fn plain_pip_error(raw: &str, proxy: Option<&str>) -> Option<String> {
     let low = raw.to_lowercase();
-    let net = ["connection", "proxy", "timed out", "max retries", "could not fetch url", "name resolution", "ssl", "getaddrinfo"];
+    // pip's and urllib3's own phrases only: a bare "ssl" or "proxy" also matches package names (pyopenssl)
+    let net = [
+        "max retries exceeded",
+        "proxyerror",
+        "cannot connect to proxy",
+        "tunnel connection failed",
+        "proxy authentication required",
+        "newconnectionerror",
+        "connection broken",
+        "connection refused",
+        "connection reset",
+        "connection aborted",
+        "connecttimeout",
+        "readtimeout",
+        "timed out",
+        "could not fetch url",
+        "name resolution",
+        "getaddrinfo",
+        "sslerror",
+        "certificate verify failed",
+    ];
     if !net.iter().any(|k| low.contains(k)) || low.contains("do not match the hashes") {
         return None;
     }
@@ -398,6 +418,26 @@ pub fn plain_pip_error(raw: &str, proxy: Option<&str>) -> Option<String> {
         .filter(|h| !h.is_empty() && h.len() < 80 && !h.contains(' '))
         .unwrap_or("files.pythonhosted.org");
     Some(plain_net_error(host, proxy))
+}
+
+/// Text with every "scheme://user:password@" turned into "scheme://": pip's own words are shown as they are, a
+/// proxy password never is.
+pub fn strip_userinfo(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find("://") {
+        let (head, tail) = rest.split_at(i + 3);
+        out.push_str(head);
+        let end = tail.find(|c: char| c.is_whitespace() || matches!(c, '/' | '\'' | '"' | ')' | '>')).unwrap_or(tail.len());
+        let auth = &tail[..end];
+        match auth.rfind('@') {
+            Some(at) => out.push_str(&auth[at + 1..]),
+            None => out.push_str(auth),
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 // ---- disk ----------------------------------------------------------------------------------------------------------
@@ -663,7 +703,7 @@ fn build_venv(data: &Path, venv: &Path, lock_path: &Path, say: Say) -> Result<()
             }
         },
     )
-    .map_err(|e| plain_pip_error(&e, proxy.as_deref()).unwrap_or_else(|| format!("packages: {e}")))
+    .map_err(|e| plain_pip_error(&e, proxy.as_deref()).unwrap_or_else(|| format!("packages: {}", strip_userinfo(&e))))
 }
 
 /// The venv's Python starts and imports nothing but itself (run after the swap, where it will run).
@@ -1188,6 +1228,19 @@ mod lifecycle {
         assert!(!p.contains("Traceback") && !p.contains("NewConnectionError"));
         // a hash mismatch is not a network problem: it keeps pip's own words
         assert_eq!(plain_pip_error("ERROR: THESE PACKAGES DO NOT MATCH THE HASHES", None), None);
+        // a package name or a word that only looks like the network is not a network problem
+        assert_eq!(plain_pip_error("ERROR: No matching distribution found for pyopenssl==24.0", None), None);
+        assert_eq!(plain_pip_error("ERROR: Could not find a version that satisfies the requirement proxy-tools", None), None);
+        assert!(plain_pip_error("ERROR: Could not fetch URL https://pypi.org/simple/: connection refused", None).is_some());
+    }
+
+    #[test]
+    fn pip_text_that_is_shown_as_it_is_never_carries_a_proxy_password() {
+        let s = strip_userinfo("ERROR: bad proxy http://mike:s3cret@proxy.corp:3128/x and https://emily@ü.corp ok");
+        assert!(!s.contains("s3cret") && !s.contains("mike") && !s.contains("emily@"), "{s}");
+        assert!(s.contains("http://proxy.corp:3128/x") && s.contains("https://ü.corp ok"), "{s}");
+        assert_eq!(strip_userinfo("no url, a@b here"), "no url, a@b here");
+        assert_eq!(strip_userinfo("https://pypi.org/simple/x@1"), "https://pypi.org/simple/x@1");
     }
 
     #[test]
