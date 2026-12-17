@@ -150,8 +150,12 @@ pub fn json_str(s: &str) -> String {
 /// 3: Windows blocks the microphone (privacy settings, E_ACCESSDENIED); 2: any other capture failure.
 pub const EXIT_BLOCKED: u8 = 3;
 
-pub fn exit_code(error: &str) -> ExitCode {
-    ExitCode::from(if device::is_blocked(error) { EXIT_BLOCKED } else { 2 })
+pub fn exit_code(error: &str) -> u8 {
+    if device::is_blocked(error) {
+        EXIT_BLOCKED
+    } else {
+        2
+    }
 }
 
 fn main() -> ExitCode {
@@ -183,7 +187,7 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     log(&format!("stopped: {e}"));
-                    exit_code(&e)
+                    ExitCode::from(exit_code(&e))
                 }
             }
         }
@@ -255,8 +259,8 @@ mod tests {
     #[test]
     fn a_blocked_microphone_exits_with_its_own_code() {
         let blocked = device::open_error(false, "audio client", "Access is denied. (0x80070005)");
-        assert_eq!(format!("{:?}", exit_code(&blocked)), format!("{:?}", ExitCode::from(EXIT_BLOCKED)));
-        assert_ne!(format!("{:?}", exit_code("read: gone")), format!("{:?}", ExitCode::from(EXIT_BLOCKED)));
+        assert_eq!(exit_code(&blocked), EXIT_BLOCKED);
+        assert_eq!(exit_code("read: gone"), 2);
     }
 
     #[test]

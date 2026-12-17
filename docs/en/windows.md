@@ -42,13 +42,25 @@ Prod and Dev install side by side and never share data, keys or updates.
    says which).
 5. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
    transcript lags. "Can't hear the other side" means the call's sound gave only silence for 45 s while an app was
-   playing: check which output the call app uses.
+   playing: check which output the call app uses. "Windows blocks the microphone" and "The microphone gives no sound
+   at all" are about your side, see below. A quiet room is never a warning.
 6. End call writes the end of the transcript. The main window then says how long the call was, how many lines and tips
    it had and how often HELP NOW was pressed (counted on the PC, nothing is sent), and offers Open notes and Open folder;
    with a key, the notes of the call follow within a minute. The tray's Open last call folder does the same.
 
 The transcript and its notes are in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
+
+## When the microphone is blocked or silent
+
+- **"Windows blocks the microphone"**: the Windows privacy setting does not let Pacenote use the microphone. Open
+  Settings > Privacy & security > Microphone, turn on Microphone access and Let desktop apps access your microphone.
+  You do not need to restart the call: Pacenote tries the microphone again within a minute and the warning goes away
+  once it hears you. The other side is still recorded meanwhile.
+- **"The microphone gives no sound at all"**: the microphone has given only digital silence (exact zeros, not a quiet
+  room) for a minute. Check that the microphone is on (a hardware switch or a headset's mute), that it is not disabled
+  in Settings > System > Sound, and which input is the default there.
+- `logs\audiocap-mic.log` has the reason in its own words: a blocked microphone is a `mic-blocked:` line.
 
 ## Updates
 

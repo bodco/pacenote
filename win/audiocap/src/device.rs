@@ -17,20 +17,15 @@ fn err<E: std::fmt::Display>(what: &str) -> impl Fn(E) -> String + '_ {
     move |e| format!("{what}: {e}")
 }
 
-/// E_ACCESSDENIED: what Windows answers when the microphone privacy setting (or a policy) blocks the app.
-pub const E_ACCESSDENIED: u32 = 0x8007_0005;
-
-/// The start of the one error line for a blocked microphone (the shell reads the capture log for it).
+/// The start of the one error line for a blocked microphone. main.rs turns it into exit code 3; the recorder maps that
+/// exit to status.json mic_audio = "blocked" (transcriber.capture_exit_error), which the shell shows during a call.
 pub const BLOCKED: &str = "mic-blocked";
 
-/// True when a Windows error text carries E_ACCESSDENIED (windows::core::Error prints "<message> (0x80070005)").
+/// True when a Windows error text carries E_ACCESSDENIED, what Windows answers when the microphone privacy setting (or
+/// a policy) blocks the app. wasapi's error prints windows::core::Error as "<message> (0x80070005)"; the message is
+/// localized, so only the code is matched.
 pub fn is_access_denied(text: &str) -> bool {
     text.to_ascii_lowercase().contains("0x80070005")
-}
-
-/// The same for a raw HRESULT.
-pub fn hresult_is_access_denied(hr: i32) -> bool {
-    hr as u32 == E_ACCESSDENIED
 }
 
 /// An error while opening a device. A microphone refused with E_ACCESSDENIED becomes its own line, never silence.
@@ -133,8 +128,8 @@ fn run<W: Write>(en: &DeviceEnumerator, system: bool, mic: &Mic, out: &mut Out<W
     let fmt = WaveFormat::new(32, 32, SampleType::Float, SR, 1, None);
     let mode = StreamMode::PollingShared { autoconvert: true, buffer_duration_hns: 2_000_000 }; // 200 ms buffer
     client.initialize_client(&fmt, Direction::Capture, mode, None).map_err(|e| open_error(system, "start capture", e))?;
-    let cap = client.get_audiocaptureclient().map_err(err("capture client"))?;
-    client.start_stream().map_err(err("start stream"))?;
+    let cap = client.get_audiocaptureclient().map_err(|e| open_error(system, "capture client", e))?;
+    client.start_stream().map_err(|e| open_error(system, "start stream", e))?;
     log(&format!("{} {}{}", if system { "loopback of" } else { "mic" }, label, if follows_default { " (default)" } else { "" }));
     let mut buf = vec![0u8; SR * 4]; // 1 s, more than one packet ever holds
     let mut zeros = Vec::new();
@@ -260,8 +255,6 @@ mod tests {
 
     #[test]
     fn an_access_denied_microphone_is_its_own_error() {
-        assert!(hresult_is_access_denied(0x8007_0005u32 as i32));
-        assert!(!hresult_is_access_denied(0x8889_0004u32 as i32)); // AUDCLNT_E_DEVICE_INVALIDATED
         let e = open_error(false, "audio client", Mock("Access is denied. (0x80070005)"));
         assert!(is_blocked(&e) && e.contains("E_ACCESSDENIED") && e.contains("Microphone"), "{e}");
         let upper = open_error(false, "start capture", Mock("Zugriff verweigert. (0X80070005)"));

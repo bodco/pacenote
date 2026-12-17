@@ -3,7 +3,7 @@ import { audioWarning, elapsed, lagLine, qualityLine, stateLabel, type CallView 
 
 const v = (o: Partial<CallView>): CallView => ({
   state: "recording", title: "Weekly sync", file: "", startedAt: "", lines: 0, mic: "ok", systemAudio: "ok",
-  queueS: 0, behind: false, callAudio: null, errors: [], ...o,
+  queueS: 0, behind: false, callAudio: null, micAudio: null, errors: [], ...o,
 });
 
 describe("call view", () => {
@@ -33,6 +33,19 @@ describe("call view", () => {
     expect(audioWarning(v({}))).toBeNull();
     expect(audioWarning(v({ callAudio: "ok" }))).toBeNull();
     expect(audioWarning(v({ callAudio: "zeros" }))).toContain("Can't hear the other side");
+  });
+
+  it("says when Windows blocks the microphone, first of all", () => {
+    const w = audioWarning(v({ micAudio: "blocked", callAudio: "zeros", mic: "stalled" }));
+    expect(w).toContain("Windows blocks the microphone");
+    expect(w).toContain("Privacy & security > Microphone");
+  });
+
+  it("warns on a minute of digital zeros from the mic, never on a quiet room", () => {
+    expect(audioWarning(v({ micAudio: "zeros" }))).toContain("The microphone gives no sound at all");
+    // a quiet room: the level is under "silent", yet the samples are not exact zeros
+    expect(audioWarning(v({ mic: "silent", micAudio: "ok" }))).toBeNull();
+    expect(audioWarning(v({ mic: "muted", micAudio: "ok" }))).toBeNull();
   });
 });
 
