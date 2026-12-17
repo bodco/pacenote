@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { audioWarning, elapsed, lagLine, stateLabel, type CallView } from "../src/call";
+import { audioWarning, elapsed, lagLine, qualityLine, stateLabel, type CallView } from "../src/call";
 
 const v = (o: Partial<CallView>): CallView => ({
   state: "recording", title: "Weekly sync", file: "", startedAt: "", lines: 0, mic: "ok", systemAudio: "ok",
@@ -33,5 +33,13 @@ describe("call view", () => {
     expect(audioWarning(v({}))).toBeNull();
     expect(audioWarning(v({ callAudio: "ok" }))).toBeNull();
     expect(audioWarning(v({ callAudio: "zeros" }))).toContain("Can't hear the other side");
+  });
+});
+
+describe("qualityLine", () => {
+  it("names minutes, lines and tips, and HELP NOW only when used", () => {
+    expect(qualityLine({ minutes: 12, lines: 34, tips: 5, help_now: 0 })).toBe("Call ended: 12 minutes, 34 lines, 5 tips");
+    expect(qualityLine({ minutes: 1, lines: 1, tips: 1, help_now: 2 })).toBe("Call ended: 1 minute, 1 line, 1 tip, HELP NOW 2");
+    expect(qualityLine({ minutes: 0, lines: 3, tips: 0, help_now: 0 })).toBe("Call ended: under a minute, 3 lines, 0 tips");
   });
 });
