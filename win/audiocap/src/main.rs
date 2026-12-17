@@ -16,6 +16,8 @@
 //!
 //! Loopback gives no data while nothing plays, so the system source fills those gaps with zeros: the stream stays at
 //! real time like the Mac tap, and the recorder's stall watchdog sees a live device.
+//! A microphone that Windows blocks (privacy settings, E_ACCESSDENIED) is its own line on stderr, "mic-blocked: ...",
+//! and exit code 3, never silence.
 //! Diagnostics go to stderr. A closed stdout ends the process quietly.
 
 mod device;
@@ -145,6 +147,13 @@ pub fn json_str(s: &str) -> String {
     o
 }
 
+/// 3: Windows blocks the microphone (privacy settings, E_ACCESSDENIED); 2: any other capture failure.
+pub const EXIT_BLOCKED: u8 = 3;
+
+pub fn exit_code(error: &str) -> ExitCode {
+    ExitCode::from(if device::is_blocked(error) { EXIT_BLOCKED } else { 2 })
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = match parse(&args, |k| std::env::var(k).ok()) {
@@ -174,7 +183,7 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     log(&format!("stopped: {e}"));
-                    ExitCode::from(2)
+                    exit_code(&e)
                 }
             }
         }
@@ -241,6 +250,13 @@ mod tests {
             }
         }
         assert!(!Out::new(Gone, None).push(&[0.0]));
+    }
+
+    #[test]
+    fn a_blocked_microphone_exits_with_its_own_code() {
+        let blocked = device::open_error(false, "audio client", "Access is denied. (0x80070005)");
+        assert_eq!(format!("{:?}", exit_code(&blocked)), format!("{:?}", ExitCode::from(EXIT_BLOCKED)));
+        assert_ne!(format!("{:?}", exit_code("read: gone")), format!("{:?}", ExitCode::from(EXIT_BLOCKED)));
     }
 
     #[test]
