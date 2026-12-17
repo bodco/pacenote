@@ -33,14 +33,17 @@ struct RecordingRow: View {
                            value: problem.map { _ in L("rec.line.notUploaded") } ?? summary(meta),
                            sub: problem ?? (drive.progress[file] ?? "")) {
                 PageLineLink(L("rec.page.play")) {
+                    // PB-122-int-H (BUG J): played inside Pacenote (AVPlayer), never by the default app: Music kept a copy of it
                     let candidates = paths
                     BackgroundIO.workQueue.async {
-                        if let p = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) {
-                            DispatchQueue.main.async { NSWorkspace.shared.open(URL(fileURLWithPath: p)) }
+                        if let p = RecordingPlayback.firstPlayable(candidates, exists: { FileManager.default.fileExists(atPath: $0) }) {
+                            DispatchQueue.main.async { RecordingPlayerWindow.show(path: p) }
                         }
                     }
                 }
-                PageLineLink(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) }) }
+                if RecordingPlayback.showsFinder(onServer: CallSyncService.shared.onServer(file), onDisk: page.recordingOnDisk) {
+                    PageLineLink(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) }) }
+                }
                 if let l = link { PageLineLink(L("rec.page.openDrive")) { MeetingLauncher.shared.openGoogle(l, account: linkAccount) } }
                 if let l = drive.transcriptLink(file) { PageLineLink(L("rec.page.openTranscript")) { MeetingLauncher.shared.openGoogle(l, account: drive.transcriptAccount(file)) } }
                 if gone && !uploading && !(rec.isActive && rec.transcript == file) {

@@ -1020,6 +1020,7 @@
  "followup.again": "Write again",
  "followup.confirmRewrite": "Replace the current draft?",
  "followup.copy": "Copy",
+ "followup.wiped": "This call is on the Pacenote server and its transcript is no longer on this Mac. Open the call page to bring it back, then write the draft.",
  "followup.failed": "The draft could not be written: {err}",
  "followup.mail": "Open in Mail",
  "followup.note": "Edit the draft, then copy it or open it in Mail.",
