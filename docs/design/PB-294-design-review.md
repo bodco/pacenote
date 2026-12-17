@@ -1,0 +1,76 @@
+# PB-294 design review: Windows tips window (no dead controls)
+
+Reviewer role: Design. Branch `team/PB-294-win-tips-window`, commit 6fea36d9.
+
+## What was reviewed
+
+- No screenshots exist for this task: `~/work/Bodco/Pacenote/qa/win-1712/` is missing and `private/team/shots/` holds no
+  PNG for it. Native and tips-window screens render only in the pre-release pass (L37). A missing screenshot is not a
+  blocker; see "Release pass: look at".
+- Code: `app/Resources/tips/tips.js` (`platformLimits`), `win/app/src-tauri/src/tips.rs` (prefs, hide lists, no-key
+  line, geometry), `CHANGELOG.md`, `docs/en/windows.md`, `docs/uk/windows.md`.
+- Rules checked: tokens (`app/Resources/tips/tokens.css`), square buttons, no native alert, no red for actions, US
+  example names, plain short EN and UK texts, no developer-facing text on the main path.
+
+## Findings
+
+### Reads as Pacenote - OK
+- The change adds no new visual styling. The window stays the Mac page with the same `tokens.css`, so Blue
+  `--accent-fill`, ink and surface tokens, and light/dark behavior are unchanged. The only new DOM is a `<style>` that
+  sets `display:none` on unsupported controls. No new colors, radii or buttons.
+- Hidden controls are hidden by CSS and also swallowed in the capture phase, so a script-reached click does nothing.
+  The Mac path is untouched (`LT_PREFS.unsupported` absent means nothing runs).
+
+### States
+- **Empty / nothing to show:** the whole boxes that only hold unsupported controls (`#homeBtn`, `#recCtl`,
+  `#briefBar`, `#projBar`) are hidden, so no empty strip or orphan divider is left. Verify on a real screenshot.
+- **Error (no Claude key):** HELP NOW and a typed question show one line through the page's own toast
+  (`toastMsg`, kind `warn`, so a warning style, not red and not a native alert):
+  - EN: "Tips need a Claude API key. Add it in the main Pacenote window."
+  - UK: "Для підказок потрібен ключ Claude API. Додайте його в головному вікні Pacenote."
+  Short, plain, says what to do and where. The two texts say the same. Good.
+- **Busy:** unchanged (the page's own states).
+- **Language offer (PB-267) still works:** its buttons use `lang-*` actions, not hidden ones. `meetend-*`, `notice-*` and
+  `ask-b` are hidden, but the Windows shell never sends a meeting-end, notice or ask state, so nothing the user must
+  answer is hidden. Keep it that way: if a later task makes the shell send one of these, it must remove it from
+  `UNSUPPORTED_ACTS` in the same change.
+
+### Keyboard focus and contrast
+- Hiding with `display:none` removes the controls from the tab order, so focus never lands on an invisible control. Good.
+- No colors changed, so the token contrast (white on `#0A6CFF` 4.6:1) stands.
+- The toast is shown for a short time. Check it is announced (the page's toast should have a live region) and stays long
+  enough to read the longer UK line. To confirm in the release pass.
+
+### Texts and copy
+- EN and UK docs (`docs/en/windows.md`, `docs/uk/windows.md`) are changed together and match. The UK sentence is long but
+  clear. UI labels the user sees (HELP NOW, End call) stay in the Mac wording, as before.
+- The CHANGELOG entry mentions "tips engine" and PB id; fine for a changelog, nothing developer-facing is in the UI.
+- Example names in tests and docs: Mike, Emily. OK. No em dash found in the diff texts reviewed.
+
+### Developer-facing on the main path
+- `Not on Windows yet: rec` style lines go to the log only (`Action::Log`), not to the window. OK.
+- `data-platform` attribute is set on `<html>`; invisible to users.
+
+### Non-blocking notes (follow-ups, not for this task)
+1. `App.tsx` still sends `uiLang` "en" (PB-295 owns it). Until it lands the window's language will not follow the
+   call's interface language, so the UK no-key line and UK page texts will not show. This contradicts the UK doc
+   sentence "The window follows the interface language" until PB-295 merges; make sure both ship together.
+2. The hidden-control list is long and hand-kept. A test that every name in the lists exists in `tips.js` would stop
+   drift (a typo leaves a visible dead button). Suggest as a chore.
+
+## Release pass: look at
+Screenshots the release pass must show (Windows, light and dark, EN and UK, narrow window width):
+1. Tips window during a call: top bar with no Home, no record controls, no brief or project strip, and no empty gap
+   where they were.
+2. The More menu: no Present, Sheet, Switch call, Settings or Home items; no stray divider at the top or bottom.
+3. HELP NOW and a typed question without a Claude key: the warning line, readable, EN and UK (long UK text wraps, not cut).
+4. Tab through the window: focus ring visible on every control, none on hidden ones.
+5. Window moved and resized, call ended, next call: same size and place; and with the saved monitor unplugged: back at
+   the top right, fully visible.
+6. The language-offer card ("Sounds like Ukrainian.") still shows with its three buttons, square, no red.
+
+## Owner rules check
+Square buttons: no new buttons. No native alert: the no-key line is an in-page toast. No red for actions: warning style
+only. US names only: yes.
+
+Verdict: PASS
