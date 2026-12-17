@@ -144,6 +144,34 @@ test('PB-268: after 30 s of the PM speaking in standby the window asks to start'
   assert.strictEqual(get().call.meSpeaking, false);
 });
 
+test('PB-267: the recorder\'s language offer reaches the window while the call records, codes only', () => {
+  const { f, get } = make();
+  f.setStatus({ state: 'recording', langs: ['en'], lang_offer: { id: 1, lang: 'uk', add: 'en+uk', switch: 'uk', heard_s: 21 } });
+  assert.deepStrictEqual(get().call.langOffer, { id: 1, lang: 'uk', add: 'en+uk', switch: 'uk' });
+  f.setStatus({ state: 'recording', lang_offer: { id: 2, lang: 'pl', add: null, switch: 'pl' } });     // five languages: no Add
+  assert.strictEqual(get().call.langOffer.add, null);
+  f.setStatus({ state: 'recording', lang_offer: { id: 3, lang: '<b>x</b>', add: 'en+uk' } });
+  assert.strictEqual(get().call.langOffer, null);
+  f.setStatus({ state: 'stopped', lang_offer: { id: 1, lang: 'uk', add: 'en+uk', switch: 'uk' } });
+  assert.strictEqual(get().call.langOffer, null);
+  f.setStatus({ state: 'recording' });
+  assert.strictEqual(get().call.langOffer, null);
+});
+
+test('PB-267: a redone row is written as spoken, also over a translated row, and no longer says translated', () => {
+  const { f, get } = make();
+  f.addTranscript(['[10:31:02] Other (en): Dobryi den (← ?)']);
+  f.updateTranscript([{ event: 'row', t: '10:31:02', ch: 'them', seq: 1, text: 'Dobryi den' }]);
+  f.updateTranscript([{ event: 'translated', seq: 1, t: '10:31:02', ch: 'them', translated_from: 'und', original: 'Dobryi den', text: 'Good day' }]);
+  assert.strictEqual(get().transcript[0].text, 'Good day');
+  f.updateTranscript([{ event: 'translated', redo: true, lang: 'uk', seq: 1, t: '10:31:02', ch: 'them', translated_from: null, original: 'Good day', text: 'Добрий день' }]);
+  const row = get().transcript[0];
+  assert.strictEqual(row.text, 'Добрий день');
+  assert.strictEqual(row.translatedFrom, undefined);
+  f.updateTranscript([{ event: 'translated', redo: true, seq: 1, t: '10:31:02', ch: 'them', original: 'x', text: 'again' }]);
+  assert.strictEqual(get().transcript[0].text, 'Добрий день');      // a row is redone once
+});
+
 test('0.26.0 (C): a cold standby start is Ready with "Getting ready", Start pressed then is Starting', () => {
   const { f, get } = make();
   f.setStatus({ state: 'loading_model', standby: true, started_at: '2026-10-28T10:00:00+02:00' });

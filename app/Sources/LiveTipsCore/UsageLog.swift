@@ -59,7 +59,7 @@ public enum UsageLog {
         "plans_opened": ["from"], "console_platform": ["google"], "plan_chosen": ["plan", "from"], "org_team_started": ["plan"],
         // 0.10.1 (A6 audit): events the app already logged but this list did not have, so they were never written
         "rec_started": ["kind", "source"], "rec_paused": [], "rec_saved": ["kind", "minutes"], "rec_uploaded": ["minutes", "auto"],
-        "call_reassign": ["when", "files"], "call_reassign_notion": ["kind"], "meeting_end": ["action"], "google_picker_copy": [],
+        "call_reassign": ["when", "files"], "call_reassign_notion": ["kind"], "meeting_end": ["action"], "language_offer": ["action"], "google_picker_copy": [],
         "calendar_refresh": ["from", "new"],   // 2026-11-17 (owner): Refresh calendars by hand
         // 2026-11-17 (S1 finding, spec 13): logged by the app since 0.15-0.18 but missing here, so they were never written
         "addons_chosen": ["n", "where"], "component_removed": ["id", "freed_mb"], "provider_limit_alert": ["provider"],
