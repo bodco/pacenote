@@ -8,17 +8,17 @@ import LiveTipsCore
 func sx3CheckPB280() async {
     expect(ServerPrep.wireMode == "prepare" && ServerPrep.liveMode == "live", "SX3 PB-280: the route's two mode words")
     let ctx = ServerPrep.Context(title: "Weekly sync", date: Date(timeIntervalSince1970: 1_800_000_000), series: "", attendees: [], companies: [])
-    let contract = ServerPrep.retrieveBody(projectID: "11111111-1111-4111-8111-111111111111", call: nil, context: ctx)
+    let contract = ServerPrep.retrieveBody(projectID: "11111111-1111-1111-1111-111111111111", call: nil, context: ctx)
     let wire = ServerPrep.wireBody(contract, seriesKey: nil)
     expect(contract["mode"] as? String == ServerPrep.wireMode && wire["mode"] as? String == ServerPrep.wireMode,
            "SX3 PB-280: the contract body and the wire body say the same mode word")
 
     var m1 = Project(name: "Orbit", slug: "orbit", root: "/Users/example/Projects/Orbit")
-    m1.orgProjectID = "11111111-1111-4111-8111-111111111111"
+    m1.orgProjectID = "11111111-1111-1111-1111-111111111111"
     var m2 = m1; m2.storageMode = .server
     var m3 = m1; m3.storageMode = .serverCopy
     let base = URL(string: "https://server.invalid")!
-    let org = "22222222-2222-4222-8222-222222222222", sid = "33333333-3333-4333-8333-333333333333"
+    let org = "22222222-2222-2222-2222-222222222222", sid = "33333333-3333-3333-3333-333333333333"
     let now = Date(timeIntervalSince1970: 1_800_000_000), later = now.addingTimeInterval(900)
     func make(_ p: Project?, flag: Bool = true, tok: String? = "pna_TEST-ONLY", exp: Date? = later, sid s: String? = sid, org o: String = org,
               base b: URL = base) -> [String: String] {

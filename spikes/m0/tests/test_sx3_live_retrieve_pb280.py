@@ -11,8 +11,8 @@ import pytest
 from livetips_m0.sx3 import live_retrieve as LR
 from livetips_m0.sx3.api import NetworkError, Response
 
-ORG = "11111111-1111-4111-8111-111111111111"
-PROJ = "22222222-2222-4222-8222-222222222222"
+ORG = "11111111-1111-1111-1111-111111111111"
+PROJ = "22222222-2222-2222-2222-222222222222"
 ENV = {LR.ENV_BASE: "https://server.invalid", LR.ENV_ORG: ORG, LR.ENV_PROJECT: PROJ, LR.ENV_TOKEN: "pna_TEST-ONLY"}
 
 
