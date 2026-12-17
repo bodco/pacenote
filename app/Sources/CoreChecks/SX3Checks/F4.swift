@@ -108,4 +108,30 @@ func sx3F4Sources() {
     expect(wiz.contains("didSet { if sx3 { fixModeForPolicy() } }") && wiz.contains(".onAppear { m.fixModeForPolicy() }"), "SX3 F4: the wizard re-checks the mode when the organization changes and when the storage step opens")
     expect(svc.contains("defaultSyncedKey") && svc.contains("!d.bool(forKey: defaultSyncedKey)") && svc.contains("StorageSwitchWindow.changed"), "SX3 F4: an unsynced default is sent first, a switch here updates the agreement")
     expect(first.contains("policyFor: StorageServerSyncService.policy(for:)") && !first.contains("showOrgNoLocalNote"), "SX3 F4: the first-start list gets the policy per project")
+    sx3F4OwnFiles(page: page, own: src("OwnFilesView.swift"), shots: src("SheetShotsProjectStorage.swift"))
+}
+
+/// PB-285 fix round 1: "Removed from your folder, still on the server" was a view nobody opened. The page of an M3
+/// project now carries the copy row (with the count of removed own files) and opens the copy page from it.
+func sx3F4OwnFiles(page: String, own: String, shots: String) {
+    expect(ProjectModeChoice.showsCopy(mode: .serverCopy) && !ProjectModeChoice.showsCopy(mode: .server) && !ProjectModeChoice.showsCopy(mode: .local),
+           "SX3 F4: only a project already in M3 has the copy row")
+    expect(ProjectModeChoice.removedLine(count: 0) == nil, "SX3 F4: no removed own files, no line")
+    let line = ProjectModeChoice.removedLine(count: 2)
+    expect(line?.key == "storage.ownRemoved.waiting" && line?.args == ["n": "2"], "SX3 F4: the removed own files are counted on the page")
+    // the copy row texts in en and uk (the repo root is above app/Sources/CoreChecks/SX3Checks)
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    for lang in ["en", "uk"] {
+        let f = repo.appendingPathComponent("app/Resources/i18n/\(lang).json")
+        let o = ((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: f)) ?? Data())) as? [String: Any]) ?? [:]
+        expect((o["storage.ownRemoved.waiting"] as? String)?.contains("{n}") == true && !((o["storage.copy.open"] as? String) ?? "").isEmpty,
+               "SX3 F4: the copy row texts are in \(lang).json")
+    }
+    // the live wiring: the page holds M3Host's model and its button opens the copy window; the window is rebuilt per show
+    expect(page.contains("OwnFilesWindow.show(slug: data.slug, name: data.name)") && page.contains("M3Host.shared.model(slug: slug)")
+           && page.contains("ProjectCopyRow(model: copy)") && page.contains("data.copy = Self.copyModel(slug: data.slug, mode: m)"),
+           "SX3 F4: the project's Storage page opens the own-files window of an M3 project")
+    expect(own.contains("w.contentViewController = host"), "SX3 F4: a reopened own-files window shows the current model")
+    expect(shots.contains("storage-project-copy-removed"), "SX3 F4: the appshots draw the page with removed own files")
 }

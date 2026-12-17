@@ -8,7 +8,8 @@ import LiveTipsCore
 // request and opens the switch window (StorageSwitchWindow.swift, PB-122-int-S), which runs the move only after the
 // person confirms it there; the page then follows the mode the window reports. PB-282: the organization policy comes
 // from /v1/me, so This Mac only is shown disabled with the reason and the grace days, and a project in M1 whose
-// organization forbids it carries the banner (the server's own end date wins over this Mac's count). What the engine counts (the dry run's "N files are not uploaded" and how many
+// organization forbids it carries the banner (the server's own end date wins over this Mac's count). PB-285: an M3 project has the copy row (ProjectCopyRow), which
+// counts the own files removed from the folder and opens the copy page (OwnFilesWindow). What the engine counts (the dry run's "N files are not uploaded" and how many
 // uploaded files a new exclusion matches) is not wired yet: the count line stays hidden, and a change in M2 or M3 then
 // applies without removing anything from the server (never read as "0 matches"). The appshots give fixed counts.
 
@@ -25,6 +26,8 @@ struct ProjectStoragePageData {
     /// PB-282: the end of the grace period the server reports, and the day this Mac first saw the ban (the fallback count).
     var graceEnds: Date?
     var since: Date?
+    /// PB-285: the M3 copy's view state (M3Host's model in the app, demo data in the appshots); nil outside M3.
+    var copy: OwnFilesModel?
     /// How many files on the server the new list excludes and the old one did not; nil = not known.
     var uploadedMatches: (SyncExclusions, SyncExclusions) -> Int? = { _, _ in nil }
 }
@@ -72,7 +75,13 @@ struct ProjectStoragePage: View {
         return ProjectStoragePageData(slug: p.slug, name: p.name, root: p.root, mode: p.storageMode, policy: policy,
                                       exclusions: store.list(for: p.slug),
                                       pending: ProjectModeChoice.pending(requests, slug: p.slug, current: p.storageMode),
-                                      graceEnds: StorageServerSyncService.graceEnds[p.slug], since: since(p, policy))
+                                      graceEnds: StorageServerSyncService.graceEnds[p.slug], since: since(p, policy),
+                                      copy: copyModel(slug: p.slug, mode: p.storageMode))
+    }
+
+    /// The model M3Host feeds (the same object the copy service's notices go to); never built for a project outside M3.
+    static func copyModel(slug: String, mode: StorageMode) -> OwnFilesModel? {
+        ProjectModeChoice.showsCopy(mode: mode) ? M3Host.shared.model(slug: slug) : nil
     }
 
     /// The first day this Mac saw the organization forbid M1 for a project still in M1: kept, so the period ends. Cleared
@@ -113,6 +122,14 @@ struct ProjectStoragePage: View {
                                       selection: Binding(get: { data.pending ?? data.mode }, set: { choose($0) }),
                                       policy: data.policy, graceDays: graceDays)
                 }
+                if let copy = data.copy {
+                    Section {
+                        ProjectCopyRow(model: copy) {
+                            guard !preview else { return }
+                            OwnFilesWindow.show(slug: data.slug, name: data.name)
+                        }
+                    }
+                }
                 exclusionSection
             }
             .formStyle(.grouped).toggleStyle(.pnSwitch)
@@ -123,6 +140,7 @@ struct ProjectStoragePage: View {
             guard !preview, n.userInfo?["slug"] as? String == data.slug,
                   let raw = n.userInfo?["mode"] as? String, let m = StorageMode(rawValue: raw) else { return }
             data.mode = m
+            data.copy = Self.copyModel(slug: data.slug, mode: m)
             data.pending = ProjectModeChoice.pending(Self.requests, slug: data.slug, current: m)
         }
         .alert(L("excl.title"), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { c in
@@ -235,5 +253,27 @@ struct ProjectStoragePage: View {
         let next = ProjectModeChoice.requests(Self.requests, slug: data.slug, current: data.mode, chosen: m)
         UserDefaults.standard.set(next, forKey: ProjectModeChoice.requestsKey)
         AppLog.app("sx3 project storage: \(data.slug) requested \(m.rawValue) (now \(data.mode.rawValue))")
+    }
+}
+
+/// PB-285 (spec 1A.6): the M3 part of the Storage page. The read-only line and, while own files removed from the folder
+/// wait for Delete from server or Keep, how many; the button opens the copy page (`OwnFilesWindow`, the same model).
+struct ProjectCopyRow: View {
+    @ObservedObject var model: OwnFilesModel
+    let open: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L("storage.copy.readOnly")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let line = ProjectModeChoice.removedLine(count: model.removed.count) {
+                    Text(L(line.key, line.args)).font(PN.sys(13, .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            Button(L("storage.copy.open"), action: open).buttonStyle(.pnSecondary).fixedSize()
+        }
     }
 }
