@@ -203,6 +203,121 @@ public enum NotionBlueprint {
     }
 }
 
+// MARK: - PB-297
+
+/// One "Connect with Notion" (or Reconnect, or "Create Pacenote's databases") attempt as a state machine. Before PB-297
+/// an attempt whose browser never came back (a closed tab, a consent left open, a server that did not answer) stayed in
+/// `waiting` forever, the spinner never stopped and the row's menu was disabled while busy, so Disconnect did nothing.
+/// Now every attempt ends on its own: the callback, Cancel, or `timeout` in the browser or claim phase. Each attempt has
+/// a number, and an answer that belongs to an older (cancelled, timed out, replaced) attempt changes nothing.
+public struct NotionConnectFlow: Equatable {
+    public enum Phase: Equatable { case idle, waiting, claiming, settingUp, failed(String) }
+    public enum Kind: Equatable { case connect, setup }
+    /// What the Notion row offers. The menu items Reconnect and Disconnect are there in every phase.
+    public enum Action: Hashable { case connect, cancel, tryAgain, reconnect, disconnect, createDatabases, manage }
+
+    /// The longest a connect waits for the browser, and then for the claim (acceptance criterion: at most 2 minutes).
+    public static let timeout: TimeInterval = 120
+    /// What Disconnect removes from the Keychain: the OAuth pair and the pasted key, so the row shows Connect again.
+    public static let disconnectKeys: [SecretStore.Key] = [.notionOAuth, .notionToken]
+
+    public private(set) var phase: Phase = .idle
+    public private(set) var attempt = 0
+    public private(set) var kind: Kind = .connect
+    /// When the current waiting or claiming phase gives up (nil outside those phases).
+    public private(set) var deadline: Date?
+
+    public init() {}
+
+    public var busy: Bool { phase == .waiting || phase == .claiming || phase == .settingUp }
+    public var failed: Bool { if case .failed = phase { return true }; return false }
+    public var error: String? { if case .failed(let e) = phase { return e }; return nil }
+
+    /// A new attempt: any older one is replaced (its answers are ignored from now on). Returns its number.
+    @discardableResult
+    public mutating func start(_ kind: Kind = .connect, now: Date = Date()) -> Int {
+        attempt += 1
+        self.kind = kind
+        if kind == .connect { phase = .waiting; deadline = now.addingTimeInterval(Self.timeout) }
+        else { phase = .settingUp; deadline = nil }
+        return attempt
+    }
+
+    /// The answer of attempt `a` still counts (not cancelled, not replaced, not timed out).
+    public func current(_ a: Int) -> Bool { a == attempt && busy }
+
+    /// The browser came back with a handoff: the claim starts and gets its own `timeout`.
+    @discardableResult
+    public mutating func claiming(_ a: Int, now: Date = Date()) -> Bool {
+        guard a == attempt, phase == .waiting else { return false }
+        phase = .claiming; deadline = now.addingTimeInterval(Self.timeout)
+        return true
+    }
+
+    /// The pair is kept, Pacenote's page and databases are being made (no deadline: the token is already saved). From
+    /// here Try again runs the setup again, not a new consent.
+    @discardableResult
+    public mutating func settingUp(_ a: Int) -> Bool {
+        guard current(a) else { return false }
+        phase = .settingUp; deadline = nil; kind = .setup
+        return true
+    }
+
+    /// Attempt `a` ended: nil is success (idle), a text is the error the row shows with Try again.
+    @discardableResult
+    public mutating func finish(_ a: Int, error: String? = nil) -> Bool {
+        guard current(a) else { return false }
+        if let e = error { phase = .failed(e) } else { phase = .idle }
+        deadline = nil
+        return true
+    }
+
+    /// The browser tab was closed without an answer (the receiver stopped): back to idle, nothing to report.
+    @discardableResult
+    public mutating func abandoned(_ a: Int) -> Bool {
+        guard a == attempt, phase == .waiting else { return false }
+        phase = .idle; deadline = nil
+        return true
+    }
+
+    /// Ends attempt `a` with `message` once its deadline has passed. A timer of an older phase or attempt does nothing.
+    @discardableResult
+    public mutating func expire(_ a: Int, now: Date = Date(), message: String) -> Bool {
+        guard a == attempt, phase == .waiting || phase == .claiming, let d = deadline, now >= d else { return false }
+        phase = .failed(message); deadline = nil
+        attempt += 1      // a late callback or claim of the timed-out attempt is ignored
+        return true
+    }
+
+    /// Cancel (the button, Disconnect, a new Reconnect): stops the attempt at once, whatever phase it is in.
+    public mutating func cancel() {
+        if busy { attempt += 1 }
+        if busy || failed { phase = .idle }
+        deadline = nil
+    }
+
+    /// A failure outside an attempt (Notion refused the refresh token, the person is not signed in).
+    public mutating func fail(_ message: String) {
+        if busy { attempt += 1 }
+        kind = .connect
+        phase = .failed(message); deadline = nil
+    }
+
+    /// What the Notion row shows. `connected`: a workspace is connected through OAuth; `signedIn`: a Pacenote account.
+    public func actions(connected: Bool, signedIn: Bool) -> Set<Action> {
+        var out: Set<Action> = []
+        if busy { out.insert(.cancel) }
+        if failed { out.insert(.tryAgain) }
+        if connected {
+            out.formUnion([.reconnect, .disconnect, .manage])
+            if !busy { out.insert(.createDatabases) }
+        } else if !busy && signedIn {
+            out.insert(.connect)
+        }
+        return out
+    }
+}
+
 // MARK: - INT S3
 
 /// Before a Python tool gets NOTION_TOKEN (after-call pages, the mirror, the risk register): one cheap Notion call through

@@ -14,8 +14,10 @@ import SwiftUI
 final class NotionAuth: ObservableObject {
     static let shared = NotionAuth()
 
-    enum State: Equatable { case idle, waiting, claiming, settingUp, failed(String) }
-    @Published private(set) var state: State = .idle
+    typealias State = NotionConnectFlow.Phase
+    /// PB-297: the connect attempt (numbered, with a deadline); `state` is its phase.
+    @Published private(set) var flow = NotionConnectFlow()
+    var state: State { flow.phase }
     /// The connected workspace (nil: not connected through OAuth). Read off the main thread at start.
     @Published private(set) var record: NotionOAuthRecord?
     /// Notion refused the refresh token: the person connects again (Reconnect).
@@ -28,6 +30,8 @@ final class NotionAuth: ObservableObject {
 
     private var receiver: LoopbackReceiver?
     private var refreshing: Task<String?, Never>?
+    /// PB-297: the network work of the current attempt (/start, /claim, the setup), cancelled by Cancel and Disconnect.
+    private var work: Task<Void, Never>?
 
     nonisolated static var store: SecretStore { SecretStore(service: BuildVariant.appBundleID) }
 
@@ -54,7 +58,17 @@ final class NotionAuth: ObservableObject {
     nonisolated static var connected: Bool { store.has(.notionOAuth) || store.has(.notionToken) }
     nonisolated static var viaOAuth: Bool { store.has(.notionOAuth) }
 
-    var busy: Bool { [.waiting, .claiming, .settingUp].contains(state) }
+    var busy: Bool { flow.busy }
+
+    /// PB-297: what the Notion row offers now (Reconnect and Disconnect in every state of a connected workspace).
+    func can(_ a: NotionConnectFlow.Action) -> Bool {
+        flow.actions(connected: record != nil, signedIn: PacenoteAccount.shared.signedIn).contains(a)
+    }
+
+    /// Try again after an error: the setup again when the setup failed, else a new connect.
+    func retry() {
+        if flow.kind == .setup, record != nil { Task { await setUp() } } else { connect() }
+    }
 
     // MARK: before a Python tool (INT S3)
 
@@ -78,56 +92,95 @@ final class NotionAuth: ObservableObject {
 
     // MARK: connect
 
+    /// Connect with Notion, also Reconnect (another account replaces the pair). PB-297: an older attempt is stopped
+    /// first, and this one ends on its own: the callback, Cancel, or NotionConnectFlow.timeout without an answer.
     func connect() {
         let account = PacenoteAccount.shared
-        guard account.signedIn else { state = .failed(L("ntauth.err.signIn")); return }
-        receiver?.cancel()
+        stopAttempt()
+        guard account.signedIn else { flow.fail(L("ntauth.err.signIn")); return }
+        let a = flow.start(.connect)
+        note = ""
         let r = LoopbackReceiver(); receiver = r
         r.okTitle = "Pacenote is connected to Notion"
         r.okMarker = "handoff="
         r.failTitle = "Notion did not connect"
-        state = .waiting; note = ""
+        watchDeadline(a)
         r.start({ [weak self] port in
-            guard let self else { return }
-            guard let port else { self.state = .failed(L("google.err.loopback")); return }
-            Task { @MainActor in
+            guard let self, self.flow.current(a) else { return }
+            guard let port else { self.end(a, L("google.err.loopback")); return }
+            self.work = Task { @MainActor in
                 do {
                     let (d, c) = try await account.api("POST", NotionOAuthCore.startPath, body: NotionOAuthCore.startBody(port: port))
+                    guard self.flow.current(a), self.flow.phase == .waiting else { return }
                     guard c == 200, let url = NotionOAuthCore.authorizeURL(d) else {
-                        self.receiver?.cancel()
-                        self.state = .failed(c == 503 ? L("ntauth.err.server") : PacenoteServer.problem(d, status: c))
+                        self.end(a, c == 503 ? L("ntauth.err.server") : PacenoteServer.problem(d, status: c))
                         return
                     }
                     NSWorkspace.shared.open(url)
                 } catch {
-                    self.receiver?.cancel()
-                    self.state = .failed(error.localizedDescription)
+                    guard self.flow.current(a) else { return }
+                    self.end(a, error.localizedDescription)
                 }
             }
         }, received: { [weak self] target in
-            guard let self else { return }
+            guard let self, self.flow.current(a) else { return }
             NSApp?.activate(ignoringOtherApps: true)
-            guard let target else { if self.state == .waiting { self.state = .idle }; return }
+            self.receiver = nil
+            guard let target else { self.flow.abandoned(a); return }
             switch NotionOAuthCore.loopback(target) {
-            case .handoff(let h): Task { await self.claim(h) }
-            case .denied: self.state = .failed(L("ntauth.err.denied"))
-            case .failed: self.state = .failed(L("ntauth.err.exchange"))
-            case .bad: self.state = .failed(L("ntauth.err.exchange"))
+            case .handoff(let h):
+                guard self.flow.claiming(a) else { return }
+                self.work = Task { @MainActor in await self.claim(h, attempt: a) }
+            case .denied: self.end(a, L("ntauth.err.denied"))
+            case .failed, .bad: self.end(a, L("ntauth.err.exchange"))
             }
         })
     }
 
-    func cancel() { receiver?.cancel(); receiver = nil; if state == .waiting { state = .idle } }
+    /// Cancel: stops the attempt at once in any phase (the browser wait, the claim, the setup).
+    func cancel() { stopAttempt() }
 
-    private func claim(_ handoff: String) async {
-        state = .claiming
+    /// PB-297: the attempt is over for the app: its answers are ignored, its requests and its receiver stopped.
+    private func stopAttempt() {
+        flow.cancel()
+        work?.cancel(); work = nil
+        receiver?.cancel(); receiver = nil
+    }
+
+    /// Attempt `a` ends with an error (shown with Try again).
+    private func end(_ a: Int, _ error: String) {
+        guard flow.finish(a, error: error) else { return }
+        receiver?.cancel(); receiver = nil
+        AppLog.app("notion: connect did not finish")
+    }
+
+    /// PB-297: one timer per attempt. It follows the deadline of the browser wait and then of the claim, and gives up
+    /// once the attempt is over or reaches the setup (no deadline there: the token is already saved).
+    private func watchDeadline(_ a: Int) {
+        Task { @MainActor [weak self] in
+            while let self, self.flow.current(a), let d = self.flow.deadline {
+                let wait = max(0.05, d.timeIntervalSinceNow + 0.05)
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                if self.flow.expire(a, message: L("ntauth.err.timeout")) {
+                    self.work?.cancel(); self.work = nil
+                    self.receiver?.cancel(); self.receiver = nil
+                    AppLog.app("notion: connect timed out")
+                    return
+                }
+            }
+        }
+    }
+
+    private func claim(_ handoff: String, attempt a: Int) async {
         do {
             let (d, c) = try await PacenoteAccount.shared.api("POST", NotionOAuthCore.claimPath, body: NotionOAuthCore.claimBody(handoff: handoff))
+            guard flow.current(a) else { return }
             let o = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any]) ?? [:]
             guard c == 200, let r = NotionOAuthRecord.from(pair: o, keeping: record) else {
-                state = .failed(c == 200 ? L("ntauth.err.exchange") : PacenoteServer.problem(d, status: c)); return
+                end(a, c == 200 ? L("ntauth.err.exchange") : PacenoteServer.problem(d, status: c)); return
             }
-            guard keep(r) else { state = .failed(L("keys.err.keychain")); return }
+            guard keep(r) else { end(a, L("keys.err.keychain")); return }
+            flow.settingUp(a)        // the pair is saved: no "did not answer" from here on
             needsReconnect = false
             let m = SettingsWindow.model
             let missing = !NotionBlueprint.toCreate(chosen: ["meetings": m.config.notionMeetingsDB, "tasks": m.config.notionTasks.database,
@@ -136,14 +189,18 @@ final class NotionAuth: ObservableObject {
             // PB-218: pages that are not databases count too (not the Pacenote page itself), so they are offered
             let shared = NotionDestinationOffer.choiceCount(((try? await NotionAPI.search(r.accessToken)) ?? [])
                 .map { NotionOfferItem(id: $0.id, kind: $0.kind, title: $0.title) }, rootPage: r.rootPageID)
+            guard flow.current(a) else { return }
             if missing && shared > 0 {
-                offerChoice = true; state = .idle
+                offerChoice = true; flow.finish(a)
                 note = L("ntauth.choice.note", ["n": "\(shared)", "ws": r.workspaceName])
                 NotionDestinationModel.shared.find()
             } else {
-                await setUp()
+                await runSetup(a)
             }
-        } catch { state = .failed(error.localizedDescription) }
+        } catch {
+            guard flow.current(a) else { return }
+            end(a, error.localizedDescription)
+        }
     }
 
     @discardableResult
@@ -158,27 +215,38 @@ final class NotionAuth: ObservableObject {
 
     /// Makes (or finds) the "Pacenote" page and the databases still missing. Also from Settings ("Create them for me").
     func setUp() async {
-        guard let r = record else { return }
+        guard record != nil else { return }
+        stopAttempt()
+        let a = flow.start(.setup)
+        let t = Task { @MainActor in await self.runSetup(a) }
+        work = t
+        await t.value
+    }
+
+    private func runSetup(_ a: Int) async {
+        guard let r = record, flow.settingUp(a) else { return }
         offerChoice = false
-        state = .settingUp
-        let m = SettingsWindow.model
-        let out = await NotionWorkspaceSetup.run(record: r, model: m)
-        if let root = out.root, root != r.rootPageID { var n = r; n.rootPageID = root; keep(n) }
-        if let e = out.error { state = .failed(e) } else { state = .idle }
+        let out = await NotionWorkspaceSetup.run(record: r, model: SettingsWindow.model)
+        guard flow.current(a) else { return }      // cancelled, disconnected or replaced meanwhile
+        // the record as it is now: a refresh during the setup may have rotated the pair
+        if let root = out.root, var n = record, n.workspaceID == r.workspaceID, root != n.rootPageID { n.rootPageID = root; keep(n) }
+        flow.finish(a, error: out.error)
         note = out.note
         NotionDestinationModel.shared.find()
     }
 
     // MARK: disconnect
 
-    /// Forgets the pair on this Mac. Pacenote's access in Notion itself is removed by the person (manageURL).
+    /// Forgets Notion on this Mac in any state (also while connecting): the OAuth pair and the pasted key leave the
+    /// Keychain, so the row shows Connect. Pacenote's access in Notion itself is removed by the person (manageURL).
     func disconnect() {
-        cancel()
-        _ = Self.store.remove(.notionOAuth)
-        record = nil; needsReconnect = false; offerChoice = false; state = .idle; note = ""
+        stopAttempt()
         let m = SettingsWindow.model
-        m.keyState[.notionOAuth] = .notSet
+        for k in NotionConnectFlow.disconnectKeys { _ = Self.store.remove(k); m.keyState[k] = .notSet }
+        record = nil; needsReconnect = false; offerChoice = false; note = ""
+        Self.checkLock.lock(); Self.lastCheckOK = nil; Self.checkLock.unlock()
         m.objectWillChange.send()
+        AppLog.app("notion: disconnected")
     }
 
     // MARK: refresh
@@ -202,13 +270,15 @@ final class NotionAuth: ObservableObject {
             do {
                 let (d, c) = try await PacenoteAccount.shared.api("POST", NotionOAuthCore.refreshPath,
                                                                   body: NotionOAuthCore.refreshBody(refreshToken: r.refreshToken))
+                // PB-297: a Disconnect or a Reconnect with another account meanwhile wins over this refresh
+                guard self.record?.accessToken == r.accessToken else { return nil }
                 if c == 200, let n = NotionOAuthRecord.from(pair: ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any]) ?? [:], keeping: r) {
                     self.keep(n)
                     return n.accessToken
                 }
                 if NotionOAuthCore.reconnectNeeded(d, status: c) {
                     self.needsReconnect = true
-                    self.state = .failed(L("ntauth.reconnect"))
+                    if !self.flow.busy { self.flow.fail(L("ntauth.reconnect")) }     // a running Reconnect goes on
                     SettingsWindow.model.keyState[.notionOAuth] = .failed(L("ntauth.reconnect"))
                 }
                 return nil
@@ -304,18 +374,23 @@ struct NotionConnectSection: View {
         if let r = auth.record {
             LabeledContent {
                 HStack(spacing: 8) {
-                    if auth.busy { PNSpinner(size: 16) }
-                    status
-                    Menu {
-                        Button(L("ntauth.reconnect.button")) { auth.connect() }
-                        Button(L("ntauth.createDbs")) { Task { await auth.setUp() } }
-                        Button(L("ntauth.manage")) { if let u = URL(string: NotionOAuthCore.manageURL) { NSWorkspace.shared.open(u) } }
-                        Divider()
-                        Button(L("ntauth.disconnect"), role: .destructive) { auth.disconnect() }
-                    } label: { Image(systemName: "ellipsis.circle") }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                        .accessibilityLabel(L("home.more"))
-                        .disabled(auth.busy)
+                VStack(alignment: .trailing, spacing: 4) {
+                    HStack(spacing: 8) {
+                        if auth.busy { PNSpinner(size: 16) }
+                        status
+                        // PB-297: a Reconnect that hangs can always be stopped, and the menu works in every state
+                        if auth.can(.cancel) { Button(L("common.cancel")) { auth.cancel() }.buttonStyle(.pnTertiary) }
+                        Menu {
+                            if auth.can(.reconnect) { Button(L("ntauth.reconnect.button")) { auth.connect() } }
+                            Button(L("ntauth.createDbs")) { Task { await auth.setUp() } }.disabled(!auth.can(.createDatabases))
+                            Button(L("ntauth.manage")) { if let u = URL(string: NotionOAuthCore.manageURL) { NSWorkspace.shared.open(u) } }
+                            Divider()
+                            if auth.can(.disconnect) { Button(L("ntauth.disconnect"), role: .destructive) { auth.disconnect() } }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .accessibilityLabel(L("home.more"))
+                    }
+                    if auth.state == .waiting { Text(L("ntauth.waiting")).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
@@ -339,9 +414,9 @@ struct NotionConnectSection: View {
                 VStack(alignment: .trailing, spacing: 4) {
                     HStack(spacing: 8) {
                         if auth.busy { PNSpinner(size: 16) }
-                        if auth.state == .waiting { Button(L("common.cancel")) { auth.cancel() }.buttonStyle(.pnTertiary) }
+                        if auth.can(.cancel) { Button(L("common.cancel")) { auth.cancel() }.buttonStyle(.pnTertiary) }
                         Button(L("ntauth.connect")) { auth.connect() }.buttonStyle(.pnPrimary)
-                            .disabled(auth.busy || !account.signedIn)
+                            .disabled(!auth.can(.connect))
                     }
                     if auth.state == .waiting { Text(L("ntauth.waiting")).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
                 }
@@ -377,7 +452,14 @@ struct NotionConnectSection: View {
 
     @ViewBuilder private var line: some View {
         if case .failed(let e) = auth.state {
-            Text(e).font(PN.Font.caption).foregroundStyle(PN.C.danger).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline) {
+                Text(e).font(PN.Font.caption).foregroundStyle(PN.C.danger).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                // PB-297: an attempt that failed or timed out says so and offers to try again (Reconnect has its own row)
+                if auth.can(.tryAgain) && !auth.needsReconnect && account.signedIn {
+                    Button(L("ntauth.tryAgain")) { auth.retry() }.buttonStyle(.pnSecondary)
+                }
+            }
         } else if !auth.note.isEmpty {
             Text(auth.note).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         }
