@@ -5400,6 +5400,8 @@
  "storage.firstRun.title": "Where should your projects be kept?",
  "storage.firstRun.sub": "Until you choose, every project stays on this Mac as before. You can change it for each project later.",
  "storage.orgNoLocal": "Your organization keeps its projects on the Pacenote server, so This Mac only is not available here.",
+ "storage.orgNoLocal.row": "Not available: your organization keeps its projects on the Pacenote server. A project already kept here has {days} days to move.",
+ "storage.orgNoLocal.firstRun": "Projects of an organization that does not allow This Mac only stay as they are if you choose it.",
  "storage.orgNoLocal.banner": "Your organization no longer allows This Mac only for {project}. Choose where to keep it within {days} days; until then it works on this Mac as before.",
  "storage.toServer.m": "Pacenote uploads {n} files ({size}) and checks each one on the server. Calls, transcripts and other files Pacenote made are removed from this Mac only after the server confirms them. Your own files stay where they are.",
  "storage.toCopy.m": "Pacenote uploads {n} files ({size}) and checks each one on the server. Nothing is removed from this Mac: Pacenote's files stay in the folder as a read-only copy.",

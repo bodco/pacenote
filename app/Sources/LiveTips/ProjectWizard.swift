@@ -14,7 +14,7 @@ final class ProjectWizardModel: ObservableObject {
     let settings: SettingsModel
     @Published var step: ProjectWizardCore.Step = .name
     @Published var name = ""
-    @Published var orgID = ""                 // "" = where new calls go now
+    @Published var orgID = "" { didSet { if sx3 { fixModeForPolicy() } } }   // "" = where new calls go now
     @Published var orgMode: OrgMode = .none
     @Published var orgProjectID = ""
     @Published var folderMode: FolderMode = .new
@@ -33,18 +33,19 @@ final class ProjectWizardModel: ObservableObject {
     @Published var busy = false
     @Published var error = ""
     /// PB-122 app-T4 (SX3, 1A.2): where the new project is kept. Only with the flag `sx3`. The default is the one the
-    /// first-start screen confirmed on this Mac (M1 before that, the app-T1 rule); the organization policy is not fed yet
-    /// (server tasks), so every mode is offered. `sx3` and `storagePolicy` are given by the appshots only.
+    /// first-start screen confirmed on this Mac (M1 before that, the app-T1 rule). PB-282: the organization policy comes
+    /// from `/v1/me` for the organization the project is made in (`storagePolicy`); M1 is then shown disabled with the
+    /// reason and the grace days. `sx3` and `policyOverride` are given by the appshots only.
     @Published var storageMode: StorageMode = .local
     let sx3: Bool
-    let storagePolicy: OrgStoragePolicy
+    private let policyOverride: OrgStoragePolicy?
 
-    init(settings: SettingsModel, orgID: String = "", sx3: Bool? = nil, storagePolicy: OrgStoragePolicy = OrgStoragePolicy()) {
+    init(settings: SettingsModel, orgID: String = "", sx3: Bool? = nil, storagePolicy: OrgStoragePolicy? = nil) {
         self.settings = settings
         self.sx3 = sx3 ?? SX3Flag.on(settings.config)
-        self.storagePolicy = storagePolicy
-        storageMode = StorageWizardDefault.mode(accountDefault: StorageFirstRunWindow.savedDefault, policy: storagePolicy)
+        policyOverride = storagePolicy
         self.orgID = orgID                    // 0.17.0 (5.3): from the organization setup, already there
+        storageMode = StorageWizardDefault.mode(accountDefault: StorageFirstRunWindow.savedDefault, policy: self.storagePolicy)
         parent = ProjectWizardCore.parent(workRoot: settings.config.workRoot, workspaces: settings.registry.workspaces.map(\.root))
         language = settings.config.uiLanguage.isEmpty ? "en" : settings.config.uiLanguage
     }
@@ -62,6 +63,12 @@ final class ProjectWizardModel: ObservableObject {
     var acct: PacenoteAccount { PacenoteAccount.shared }
     var teamOrgs: [PacenoteServer.Org] { acct.me?.orgs.filter { !$0.isPersonal } ?? [] }
     var org: PacenoteServer.Org? { acct.me?.org(orgID) }
+    /// The organization the project is made in: the one chosen, else where new calls go now.
+    var storagePolicy: OrgStoragePolicy {
+        policyOverride ?? (acct.me?.org(orgID) ?? acct.me?.defaultOrg)?.storagePolicy ?? OrgStoragePolicy()
+    }
+    /// The organization changed: a mode its policy forbids is replaced (never M1 where the organization forbids it).
+    func fixModeForPolicy() { storageMode = StorageWizardDefault.mode(accountDefault: storageMode, policy: storagePolicy) }
     var isTeam: Bool { org.map { !$0.isPersonal } ?? false }
     var canCreate: Bool { (org?.orgProjects ?? false) && (org?.canManage ?? false) }
     var steps: [ProjectWizardCore.Step] { ProjectWizardCore.steps(newOrgProject: isTeam && orgMode == .create, canManage: canCreate) }
@@ -153,7 +160,7 @@ final class ProjectWizardModel: ObservableObject {
         p.about = String(about.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
         p.client = client.trimmingCharacters(in: .whitespacesAndNewlines)
         p.goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
-        if sx3 && folderMode == .new { p.storageMode = storageMode }   // PB-122 app-T4: only a folder the wizard made (empty); an existing one needs the migration (1A.3, app-T7)
+        if sx3 && folderMode == .new { p.storageMode = storagePolicy.allows(storageMode) ? storageMode : .server }   // PB-122 app-T4: only a folder the wizard made (empty); an existing one needs the migration (1A.3, app-T7)
         p.defaultLanguage = language; p.clientLanguage = clientLanguage
         p.glossary = ProjectWizardCore.glossary(glossary)
         p.links = ProjectWizardCore.links(linksText)
@@ -164,6 +171,7 @@ final class ProjectWizardModel: ObservableObject {
             p.orgID = orgID                                         // new calls of this project go there
         }
         settings.registry.projects[i] = p
+        if sx3 && folderMode == .new { StorageServerSyncService.projectCreated(p) }      // PB-282: the server keeps the mode
         settings.note = L("set.added", ["name": p.name])
         IndexService.shared.configure(projects: settings.registry.projects, appRoot: CallEngine.shared.appRoot,
                                       python: settings.config.engine.python, enabled: settings.config.localAI.enabled)
@@ -292,7 +300,8 @@ struct ProjectWizardView: View {
         if m.sx3 && m.folderMode == .new {
             Text(L("storage.title")).font(PN.sys(13, .semibold)).padding(.top, 6)
             StorageModePicker(offered: StorageWizardDefault.offered(policy: m.storagePolicy), suggested: nil, selection: $m.storageMode,
-                              showOrgNoLocalNote: !m.storagePolicy.allowLocalOnly)
+                              policy: m.storagePolicy)
+                .onAppear { m.fixModeForPolicy() }
         }
     }
 

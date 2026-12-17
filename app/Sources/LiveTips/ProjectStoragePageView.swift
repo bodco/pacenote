@@ -6,7 +6,9 @@ import LiveTipsCore
 // ("Not uploaded"). The logic is in LiveTipsCore/ProjectStoragePage.swift (checked by CoreChecks). Shown only with the
 // flag `sx3` on (the section link in SettingsSearchUI.swift). Nothing here moves a project: a mode choice is kept as a
 // request and opens the switch window (StorageSwitchWindow.swift, PB-122-int-S), which runs the move only after the
-// person confirms it there; the page then follows the mode the window reports. What the engine counts (the dry run's "N files are not uploaded" and how many
+// person confirms it there; the page then follows the mode the window reports. PB-282: the organization policy comes
+// from /v1/me, so This Mac only is shown disabled with the reason and the grace days, and a project in M1 whose
+// organization forbids it carries the banner (the server's own end date wins over this Mac's count). What the engine counts (the dry run's "N files are not uploaded" and how many
 // uploaded files a new exclusion matches) is not wired yet: the count line stays hidden, and a change in M2 or M3 then
 // applies without removing anything from the server (never read as "0 matches"). The appshots give fixed counts.
 
@@ -20,6 +22,9 @@ struct ProjectStoragePageData {
     var exclusions = SyncExclusions.defaults
     var pending: StorageMode?
     var count: ExclusionCount?
+    /// PB-282: the end of the grace period the server reports, and the day this Mac first saw the ban (the fallback count).
+    var graceEnds: Date?
+    var since: Date?
     /// How many files on the server the new list excludes and the old one did not; nil = not known.
     var uploadedMatches: (SyncExclusions, SyncExclusions) -> Int? = { _, _ in nil }
 }
@@ -60,13 +65,35 @@ struct ProjectStoragePage: View {
     static var store: ProjectExclusionStore { ProjectExclusionStore(file: ProjectExclusionStore.file(in: AppPaths.support)) }
     static var requests: [String: String] { UserDefaults.standard.dictionary(forKey: ProjectModeChoice.requestsKey) as? [String: String] ?? [:] }
 
+    static let sinceKey = "pn.sx3.orgNoLocalSince"
+
     static func load(_ p: Project) -> ProjectStoragePageData {
-        ProjectStoragePageData(slug: p.slug, name: p.name, root: p.root, mode: p.storageMode,
-                               exclusions: store.list(for: p.slug),
-                               pending: ProjectModeChoice.pending(requests, slug: p.slug, current: p.storageMode))
+        let policy = StorageServerSyncService.policy(for: p)
+        return ProjectStoragePageData(slug: p.slug, name: p.name, root: p.root, mode: p.storageMode, policy: policy,
+                                      exclusions: store.list(for: p.slug),
+                                      pending: ProjectModeChoice.pending(requests, slug: p.slug, current: p.storageMode),
+                                      graceEnds: StorageServerSyncService.graceEnds[p.slug], since: since(p, policy))
+    }
+
+    /// The first day this Mac saw the organization forbid M1 for a project still in M1: kept, so the period ends. Cleared
+    /// when there is nothing to count, so a later ban starts a fresh period.
+    private static func since(_ p: Project, _ policy: OrgStoragePolicy) -> Date? {
+        let d = UserDefaults.standard
+        var all = d.dictionary(forKey: sinceKey) as? [String: Double] ?? [:]
+        let kept = OrgNoLocalGrace.since(stored: all[p.slug].map { Date(timeIntervalSince1970: $0) }, mode: p.storageMode, policy: policy)
+        all[p.slug] = kept?.timeIntervalSince1970
+        d.set(all, forKey: sinceKey)
+        return kept
     }
 
     private var offered: [StorageMode] { ProjectModeChoice.offered(data.policy) }
+    /// The banner state of a project in M1 while its organization forbids M1 (PB-282); `.none` for everything else.
+    private var grace: OrgNoLocalGrace {
+        OrgNoLocalGrace.state(mode: data.mode, policy: data.policy, serverGraceEnds: data.graceEnds, since: data.since)
+    }
+    private var graceDays: Int? {
+        switch grace { case .banner(let d): return d; case .mustChoose: return 0; case .none: return nil }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -81,9 +108,10 @@ struct ProjectStoragePage: View {
             .padding(.horizontal, 20).padding(.top, 16)
             Form {
                 Section {
+                    if grace != .none { OrgNoLocalBanner(project: data.name, state: grace) }
                     StorageModePicker(offered: offered, suggested: nil,
                                       selection: Binding(get: { data.pending ?? data.mode }, set: { choose($0) }),
-                                      showOrgNoLocalNote: !data.policy.allowLocalOnly)
+                                      policy: data.policy, graceDays: graceDays)
                 }
                 exclusionSection
             }

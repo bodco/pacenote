@@ -22,12 +22,12 @@ extension SheetShots {
         }, still: true))
         // the wizard's folder step with the flag on (a new folder, so the storage choice shows)
         s.append(Scene(name: "storage-wizard-folder", size: NSSize(width: 520, height: 640), make: {
-            let m = ProjectWizardModel(settings: SettingsWindow.model, sx3: true)
+            let m = ProjectWizardModel(settings: SettingsWindow.model, sx3: true, storagePolicy: OrgStoragePolicy())
             m.name = "Northwind Sales"; m.step = .folder; m.folderMode = .new
             m.storageMode = StorageWizardDefault.mode(accountDefault: nil)    // fixed: not the default saved on this Mac
             return AnyView(ProjectWizardView(model: m, done: { _ in }).background(Color(nsColor: .windowBackgroundColor)))
         }, still: true))
-        // the same step for an organization that forbids M1: M1 is not offered and the note says why
+        // the same step for an organization that forbids M1: M1 is shown disabled with the reason and the grace days
         s.append(Scene(name: "storage-wizard-org-forbids", size: NSSize(width: 520, height: 640), make: {
             let m = ProjectWizardModel(settings: SettingsWindow.model, sx3: true, storagePolicy: forbids)
             m.name = "Northwind Sales"; m.step = .folder; m.folderMode = .new

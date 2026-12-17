@@ -24,6 +24,13 @@ extension SheetShots {
         s.append(Scene(name: "storage-project-org", size: NSSize(width: 560, height: 720), make: {
             AnyView(ProjectStoragePage(data: noLocal, preview: true) {}.background(Color(nsColor: .windowBackgroundColor)))
         }, still: true))
+        // PB-282: still in M1 while the organization forbids it: the banner with the days left, This Mac only disabled with the reason
+        var grace = demo
+        grace.policy = OrgStoragePolicy(["allow_local_only": false, "org_local_grace_days": 14])
+        grace.mode = .local; grace.pending = nil; grace.graceEnds = Calendar.current.date(byAdding: .day, value: 9, to: Calendar.current.startOfDay(for: Date()))
+        s.append(Scene(name: "storage-project-org-grace", size: NSSize(width: 560, height: 720), make: {
+            AnyView(ProjectStoragePage(data: grace, preview: true) {}.background(Color(nsColor: .windowBackgroundColor)))
+        }, still: true))
         // the question before removing uploaded files (the alert's text, as the all-projects dialog scene of app-T5a)
         s.append(Scene(name: "storage-project-confirm", size: NSSize(width: 520, height: 150), make: {
             AnyView(VStack(alignment: .leading, spacing: 8) {
