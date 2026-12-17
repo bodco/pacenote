@@ -2,6 +2,7 @@
 //! The call logic stays in the shared Python core; this crate only does OS work.
 
 pub mod call;
+pub mod hotkeys;
 pub mod job;
 pub mod line;
 pub mod setup;
@@ -258,6 +259,7 @@ fn pn_call_start(
     *guard = Some(child);
     drop(guard);
     set_call_menu(&app, true);
+    set_call_keys(&app, &data, true);
     let python = core.python.clone();
     let core_root = core.root.clone();
     let identifier = l.credential_target.clone();
@@ -301,10 +303,12 @@ fn pn_call_start(
         }
         live.end();
         set_call_menu(&app, false);
+        set_call_keys(&app, &data, false);
         let file = call::read_status(&data).map(|s| call::view(&s).file).or(last.map(|v| v.file)).unwrap_or_default();
         let error = (!ok).then(|| recorder_tail(&data));
         let _ = app.emit("pn://call-done", CallDone { ok, file: file.clone(), error });
         if ok && !file.is_empty() {
+            write_quality(&app, &python, &core_root, &data, std::path::Path::new(&file));
             write_notes(&app, &python, &core_root, &data, &identifier2, PathBuf::from(file));
         }
     });
@@ -467,6 +471,62 @@ struct NotesDone {
     error: Option<String>,
 }
 
+/// After a call: its local numbers (livetips_m0.quality, <stem>.quality.json). `pn://call-quality` with the summary.
+fn write_quality(app: &AppHandle, python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, md: &std::path::Path) {
+    let core_cfg: serde_json::Value = std::fs::read(data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let me = core_cfg.get("me_label").and_then(|v| v.as_str()).unwrap_or("Me").to_string();
+    let version = app.package_info().version.to_string();
+    let r = tips::quality(python, core, data, md, &me, &version).and_then(|mut c| {
+        let child = c.spawn().map_err(|e| e.to_string())?;
+        let _ = job::adopt(&child);
+        child.wait_with_output().map_err(|e| e.to_string())
+    });
+    match r {
+        Ok(o) if o.status.success() => {
+            if let Some(q) = tips::quality_summary(&String::from_utf8_lossy(&o.stdout)) {
+                let _ = app.emit("pn://call-quality", q);
+            }
+        }
+        Ok(o) => tips::log_window(data, &format!("quality: exit {:?} (see logs/quality.log)", o.status.code())),
+        Err(e) => tips::log_window(data, &format!("quality: {e}")),
+    }
+}
+
+/// The last call's transcript, from state/status.json (the same file the call view shows).
+fn last_call_file() -> Option<PathBuf> {
+    let data = line::data_dir(&line::current(), line::appdata()).ok()?;
+    let f = call::read_status(&data).map(|s| call::view(&s).file).filter(|f| !f.is_empty())?;
+    Some(PathBuf::from(f)).filter(|p| p.exists())
+}
+
+/// Opens the last call's notes in the default app, or its folder in Explorer with the transcript selected. Only these
+/// two files are ever opened: the window names what, never a path.
+#[tauri::command]
+fn pn_open_call(what: String) -> Result<(), String> {
+    let md = last_call_file().ok_or("No call has been recorded yet")?;
+    open_call(&md, &what)
+}
+
+fn open_call(md: &std::path::Path, what: &str) -> Result<(), String> {
+    let mut c = std::process::Command::new("explorer.exe");
+    match what {
+        "notes" => c.arg(tips::find_notes(md).ok_or("The notes of this call are not written yet")?),
+        "folder" => {
+            // Explorer wants `/select,"<path>"`: a quoted whole argument (what `arg` makes of a path with a space)
+            // opens the parent's parent instead.
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                c.raw_arg(tips::select_arg(md))
+            }
+            #[cfg(not(windows))]
+            c.arg(tips::select_arg(md))
+        }
+        _ => return Err("Unknown target".into()),
+    };
+    c.spawn().map(|_| ()).map_err(|e| format!("explorer: {e}"))
+}
+
 /// After a call: its notes (livetips_m0.callnotes), when the line has a Claude key. `pn://call-notes` when done.
 fn write_notes(app: &AppHandle, python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, identifier: &str, md: PathBuf) {
     let Ok(Some(key)) = secret::get(&secret::target(identifier)) else { return };
@@ -493,20 +553,59 @@ fn write_notes(app: &AppHandle, python: &std::path::Path, core: &std::path::Path
 fn open_tips(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("tips") {
         let _ = w.eval("location.reload()");
-        let _ = w.show();
+        show_quietly(&w);
         return;
     }
+    let (x, y) = app.primary_monitor().ok().flatten().map(|m| tips::panel_spot(m.work_area(), m.scale_factor(), 440.0 + 16.0)).unwrap_or((40.0, 40.0));
     let r = WebviewWindowBuilder::new(app, "tips", WebviewUrl::App("tips/index.html".into()))
         .title("Pacenote tips")
         .inner_size(440.0, 680.0)
+        .position(x, y)
         .min_inner_size(320.0, 360.0)
         .always_on_top(true)
         .skip_taskbar(true)
         .content_protected(true)
+        .focused(false)
         .initialization_script(tips::BRIDGE)
+        .initialization_script(&tips::prefs_script(&ui_lang()))
         .build();
     if let Err(e) = r {
         eprintln!("tips window: {e}");
+    }
+}
+
+/// Shows the tips panel without taking the focus from the meeting (SW_SHOWNOACTIVATE; the Mac's nonactivatingPanel).
+/// A click into the panel still gives it the focus, so a question can be typed.
+fn show_quietly(w: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+        unsafe { ShowWindow(h.0 as _, SW_SHOWNOACTIVATE) };
+        return;
+    }
+    let _ = w.show();
+}
+
+/// The interface language of the main window's last call request (the tips page follows it).
+fn ui_lang() -> String {
+    let data = line::data_dir(&line::current(), line::appdata()).ok();
+    let req = data.and_then(|d| std::fs::read(d.join("control").join("start.json")).ok()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    match req.as_ref().and_then(|r| r.get("ui_lang")).and_then(|v| v.as_str()) {
+        Some("uk") => "uk".into(),
+        _ => "en".into(),
+    }
+}
+
+/// The call's global shortcuts (hotkeys.rs): on with the call, off after it. A combination another app holds is
+/// written to logs/window.log and the call goes on without it.
+fn set_call_keys(app: &AppHandle, data: &std::path::Path, on: bool) {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let gs = app.global_shortcut();
+    for k in hotkeys::KEYS {
+        let r = if on { gs.register(k.accel) } else { gs.unregister(k.accel) };
+        if let Err(e) = r {
+            tips::log_window(data, &format!("shortcut {} {}: {e}", k.accel, if on { "not registered" } else { "not released" }));
+        }
     }
 }
 
@@ -521,6 +620,13 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
             let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
             match inbox {
                 Some(p) => tips::append_line(&p, &tips::inbox_line(&tips::hms(), &text)),
+                None => Err("No call is running".into()),
+            }
+        }
+        tips::Action::Setting(key, value) => {
+            let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
+            match inbox {
+                Some(p) => tips::append_line(&p, &tips::setting_line(&tips::hms(), &key, &value)),
                 None => Err("No call is running".into()),
             }
         }
@@ -675,7 +781,25 @@ fn show_main(app: &AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let l = line::current();
-    let mut builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)));
+    let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        let name = shortcut.into_string();
+                        let js = hotkeys::js_for(&name);
+                        if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
+                            let shown = app.get_webview_window("tips").is_some();
+                            tips::log_window(&data, &format!("shortcut {name} pressed (tips window {})", if shown { "open" } else { "not open" }));
+                        }
+                        if let Some(js) = js {
+                            app.state::<TipsPage>().push(app, js.to_string());
+                        }
+                    }
+                })
+                .build(),
+        );
     if !l.updater_pubkey.is_empty() {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
@@ -684,14 +808,15 @@ pub fn run() {
         .manage(Installing::default())
         .manage(Call::default())
         .manage(TipsPage::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_update_check, pn_update_install])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;
             let start = MenuItem::with_id(app, "start", "Start call...", true, None::<&str>)?;
             let end = MenuItem::with_id(app, "end", "End call", false, None::<&str>)?;
+            let folder = MenuItem::with_id(app, "folder", "Open last call folder", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &start, &end, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &start, &end, &folder, &quit])?;
             app.manage(CallMenu { start: start.clone(), end: end.clone() });
             let mut tray = TrayIconBuilder::with_id("pn-tray").tooltip(&l.product_name).menu(&menu);
             if let Some(icon) = app.default_window_icon() {
@@ -704,6 +829,12 @@ pub fn run() {
                         let _ = end_call(c.0.clone(), call::STOP_GRACE);
                     }
                 }
+                "folder" => match last_call_file() {
+                    Some(md) => {
+                        let _ = open_call(&md, "folder");
+                    }
+                    None => show_main(app),
+                },
                 "quit" => {
                     stop_core(app);
                     app.exit(0);

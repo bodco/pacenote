@@ -684,12 +684,15 @@
     let changed = false;
     for (let i = 0; i < pending.length;) {
       const e = pending[i], ch = e.ch === 'me' ? 'me' : 'them';
+      // PB-267: a redo (the line decoded again in a language just allowed) also replaces a translated row, never twice
+      const open = (x) => (e.redo ? !x.redone : !x.translated);
       const item = e.seq != null
-        ? this.transcript.find((x) => x.seq === +e.seq && x.t === e.t && x.ch === ch && !x.translated)
-        : this.transcript.find((x) => x.t === e.t && x.ch === ch && x.text === e.original && !x.translated);
+        ? this.transcript.find((x) => x.seq === +e.seq && x.t === e.t && x.ch === ch && open(x))
+        : this.transcript.find((x) => x.t === e.t && x.ch === ch && x.text === e.original && open(x));
       if (!item) { i++; continue; }
       item.text = String(e.text);
-      item.translatedFrom = String(e.translated_from || item.translatedFrom || 'und');
+      if (e.redo) { item.translatedFrom = undefined; item.translated = true; item.redone = true; }   // written as spoken: no "translated" label
+      else item.translatedFrom = String(e.translated_from || item.translatedFrom || 'und');
       item.translated = true;
       pending.splice(i, 1);
       changed = true;
@@ -830,6 +833,17 @@
 
   // ---------- state ----------
 
+  /** PB-267: the recorder's open offer (status lang_offer {id, lang, add, switch}) while the call records, else null.
+   *  `add` is null when the call already has five languages. Only language codes pass. */
+  const LANG_SET_RX = /^[a-z]{2,3}(\+[a-z]{2,3}){0,4}$/;
+  function langOffer(s) {
+    const o = s.lang_offer;
+    if (!o || typeof o !== 'object' || s.state !== 'recording' || !/^[a-z]{2,3}$/.test(String(o.lang || ''))) return null;
+    const sw = String(o.switch || o.lang);
+    return { id: +o.id || 0, lang: String(o.lang), add: LANG_SET_RX.test(String(o.add || '')) ? String(o.add) : null,
+             switch: LANG_SET_RX.test(sw) ? sw : String(o.lang) };
+  }
+
   Feed.prototype.state = function () {
     const s = this.status, st = s.state || '';
     const ready = (st === 'standby' || st === 'loading_model' && s.standby === true) && !this.starting;
@@ -842,6 +856,7 @@
       call: {
         title: this.title || clean(s.title), state: ready ? 'ready' : st === 'stopped' ? 'ended' : 'live',
         meSpeaking: ready && (+s.standby_me_s || 0) >= 30,     // PB-268: the PM spoke 30 s in standby: ask to start
+        langOffer: langOffer(s),                                // PB-267: "Sounds like Ukrainian": add or switch
         ending: st !== 'stopped' && (this.ending || st === 'stopping'),   // 0.27.2: End call confirmed, the recorder is finishing
         // PB-130: a continued call's timer counts from part 2 (resumed_at); started_at stays the call's original start
         startedAt: (s.resumed_at || s.started_at) ? Date.parse(s.resumed_at || s.started_at) : null, startsAt: '',

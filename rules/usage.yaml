@@ -70,6 +70,7 @@ events:
   call_reassign: [when, files]             # 0.10.1: a call moved to another project (when: live or after)
   call_reassign_notion: [kind]             # 0.10.1: its Notion pages followed (kind: meetings or new_page)
   meeting_end: [action]                    # 2026-11-10: the meeting seemed to end (keep, stop or ask)
+  language_offer: [action]                 # PB-267: "Sounds like ...": add, switch or not_now in the tips window
   google_picker_copy: []                   # a Google file copied through the Picker
   calendar_refresh: [from, new]            # 2026-11-17 (owner): Refresh calendars by hand (from: home or menu_bar; new: calls that appeared)
   # 2026-11-17 (S1 finding, spec 13): logged by the app since 0.15-0.18 but missing here, so never written until now

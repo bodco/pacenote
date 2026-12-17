@@ -32,12 +32,20 @@ Prod and Dev install side by side and never share data, keys or updates.
    and End call too).
 2. Pacenote records two channels: your microphone (the Windows default input, followed when you plug in a headset) and
    what the computer plays (the other side of the call, captured from the sound output, no virtual driver).
-3. The tips window opens on top of other windows and is hidden from screen sharing and screenshots. It is the Mac's
-   tips window: the transcript, the tips, HELP NOW and typed questions, mute and End call.
-4. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
+3. The tips window opens at the top right of the screen, on top of other windows, and is hidden from screen sharing
+   and screenshots. It is the Mac's tips window: the transcript, the tips, HELP NOW and typed questions, pause, mute
+   and End call. It does not take the focus from the meeting when it opens or when a tip arrives; click into it to
+   type a question.
+4. While a call runs, three shortcuts work from any app: Ctrl+Alt+H for HELP NOW, Ctrl+Alt+P to pause or resume the
+   tips and the transcript, Ctrl+Alt+M to turn your microphone off or on (the Mac's Control-Option-H, P and M). They
+   are free again after the call. If another app already holds one, the call goes on without it (`logs\window.log`
+   says which).
+5. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
    transcript lags. "Can't hear the other side" means the call's sound gave only silence for 45 s while an app was
    playing: check which output the call app uses.
-5. End call writes the end of the transcript; with a key, the notes of the call follow within a minute.
+6. End call writes the end of the transcript. The main window then says how long the call was, how many lines and tips
+   it had and how often HELP NOW was pressed (counted on the PC, nothing is sent), and offers Open notes and Open folder;
+   with a key, the notes of the call follow within a minute. The tray's Open last call folder does the same.
 
 The transcript and its notes are in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
@@ -56,5 +64,5 @@ ratings and edits (they are logged), and the menu's other items. See docs/parity
 ## Files and logs
 
 `%APPDATA%\LiveTips` (Dev: `LiveTips-dev`): `logs\recorder.log`, `logs\tips-engine.log`, `logs\notes.log`,
-`logs\window.log` (the tips window's messages), `state\status.json` (the running call), `config.json` (your recorder
-settings, kept across updates).
+`logs\quality.log`, `logs\window.log` (the tips window's messages), `state\status.json` (the running call),
+`config.json` (your recorder settings, kept across updates).

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { describeChoice, lagsBehind, type Choice } from "./choice";
-import { audioWarning, elapsed, lagLine, stateLabel, type CallView } from "./call";
+import { audioWarning, elapsed, lagLine, qualityLine, stateLabel, type CallView, type Quality } from "./call";
 import { describeTodo, parseProgress, progressLabel, type Progress, type Status } from "./setup";
 
 type Line = { line: string; productName: string; identifier: string; api: string };
@@ -27,6 +27,7 @@ export function App() {
   const [inCall, setInCall] = useState(false);
   const [ending, setEnding] = useState(false);
   const [lastFile, setLastFile] = useState<string | null>(null);
+  const [quality, setQuality] = useState<Quality | null>(null);
   const [notes, setNotes] = useState<{ ok: boolean; path: string | null; error: string | null } | null>(null);
   const [now, setNow] = useState(Date.now());
   const [hasKey, setHasKey] = useState<boolean | null>(null);
@@ -68,6 +69,7 @@ export function App() {
       if (!e.payload.ok) setErr(e.payload.error || "The recorder stopped");
     });
     const un7 = listen<{ ok: boolean; path: string | null; error: string | null }>("pn://call-notes", (e) => setNotes(e.payload));
+    const un8 = listen<Quality>("pn://call-quality", (e) => setQuality(e.payload));
     const un3 = listen<{ text: string }>("pn://setup-line", (e) => {
       const p = parseProgress(e.payload.text);
       if (p) setProgress(p);
@@ -96,6 +98,7 @@ export function App() {
       un5.then((f) => f());
       un6.then((f) => f());
       un7.then((f) => f());
+      un8.then((f) => f());
       clearInterval(tick);
     };
   }, []);
@@ -126,11 +129,16 @@ export function App() {
     setErr(null);
     setLastFile(null);
     setNotes(null);
+    setQuality(null);
     setInCall(true);
     invoke("pn_call_start", { args: { title, meLang, uiLang: "en" } }).catch((e) => {
       setInCall(false);
       setErr(String(e));
     });
+  };
+
+  const openCall = (what: "notes" | "folder") => {
+    invoke("pn_open_call", { what }).catch((e) => setErr(String(e)));
   };
 
   const endCall = () => {
@@ -216,7 +224,14 @@ export function App() {
             <button disabled={ending} onClick={endCall}>{ending ? "Ending..." : "End call"}</button>
           </div>
         )}
+        {quality && !inCall && <p data-testid="quality"><b>{qualityLine(quality)}</b></p>}
         {lastFile && <p data-testid="last-file">Transcript: {lastFile}</p>}
+        {lastFile && !inCall && (
+          <p>
+            <button disabled={!notes?.ok} onClick={() => openCall("notes")}>Open notes</button>{" "}
+            <button onClick={() => openCall("folder")}>Open folder</button>
+          </p>
+        )}
         {notes && !notes.ok && !notes.error && <p>Writing the notes of the call...</p>}
         {notes?.ok && notes.path && <p data-testid="notes">Notes: {notes.path}</p>}
         {notes?.error && <p style={{ color: "#B42318" }}>{notes.error}</p>}
