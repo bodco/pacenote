@@ -6,6 +6,8 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+// A cycle (line-config imports this file too); appVersion is only called inside stageCore, after both have loaded.
+import { appVersion } from "./line-config.mjs";
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO = join(APP, "..", "..");
@@ -32,7 +34,7 @@ export function stageCore(out = join(APP, "src-tauri", "core"), repo = REPO) {
   }
   for (const f of ["core.lock", "python.json"]) copyFileSync(join(repo, "win", "component", f), join(out, f));
   stageAudiocap(out, repo);
-  const version = JSON.parse(readFileSync(join(APP, "package.json"), "utf8")).version;
+  const version = appVersion(readFileSync(join(repo, "CHANGELOG.md"), "utf8")); // PB-290: the installer's version
   const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
   writeFileSync(join(out, "VERSION"), `${version}-${commit}\n`);
   return files.length;

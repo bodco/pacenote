@@ -79,16 +79,24 @@ describe("uninstaller hook", () => {
       expect(text).toContain("NSIS_HOOK_POSTUNINSTALL");
       expect(text).toContain(`$APPDATA\\${l.line.dataFolder}`);
       expect(text).toContain(`$DOCUMENTS\\${l.line.productName}`);
-      expect(text).toContain(l.line.credentialTarget);
+      expect(text).toContain(`entry ${l.line.credentialTarget}/claude_api`); // the name secret.rs writes
       expect(text).not.toMatch(/^\s*(RMDir|Delete|RegDelete)\b/im);
       expect(text).not.toContain("\u2014");
       expect(text).not.toContain("{{");
     }
   });
 
-  it("is silent for an update and a silent uninstall", () => {
+  it("is silent for an update, a passive and a silent uninstall", () => {
     const text = installerHooks(lines[0]);
-    expect(text).toContain("$UpdateMode");
+    expect(text).toContain("${If} $UpdateMode <> 1");
+    expect(text).toContain("${AndIf} $PassiveMode <> 1");
     expect(text).toContain("/SD IDOK");
+  });
+
+  it("reads right when a manual upgrade runs the old uninstaller (no /UPDATE)", () => {
+    const text = installerHooks(lines[0]);
+    expect(text).toContain("program files were removed");
+    expect(text).toContain("If you are installing a newer Pacenote, it uses this data again.");
+    expect(text).not.toMatch(/Pacenote was removed/);
   });
 });

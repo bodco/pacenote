@@ -28,14 +28,16 @@ Prod and Dev install side by side and never share data, keys or updates.
 
 The installer's version is the Mac app's version (the latest release in the changelog); Windows stays a preview. The
 data the app saves is `%APPDATA%\LiveTips` (Dev: `LiveTips-dev`), the Claude key in Credential Manager and the calls
-in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`). The installer and the uninstaller never write to these places,
-and the uninstaller says where they are; delete them yourself if you want them gone.
+in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`). The installer and the uninstaller never delete these places,
+and the uninstaller lists them when it finishes; delete them yourself if you want them gone. Installing a newer version
+over an older one may run the old uninstaller first: it shows the same list, and the new version uses the data again.
 
 ### SmartScreen on an unsigned download
 
 A file downloaded in a browser carries a Mark of the Web (a `Zone.Identifier` stream with `ZoneId=3`). The installer is
-not signed with a purchased certificate, so SmartScreen may say "Windows protected your PC": choose More info, then Run
-anyway. Nothing else should be turned off.
+not signed with a purchased certificate, so Windows may show "Windows protected your PC": choose More info, then Run
+anyway. Nothing else should be turned off. This is the standard Windows prompt for an unsigned download; the exact
+screen on a Pacenote installer has not been checked yet.
 
 ## A call
 
