@@ -17,6 +17,27 @@ pub const BRIDGE: &str = r#"(function () {
   window.webkit.messageHandlers.liveTips = { postMessage: send };
 })();"#;
 
+/// The page's remembered settings before its own script runs (`window.LT_PREFS`, as Prompter.swift sets them): the
+/// interface language and the Windows shortcuts, so the page names Ctrl+Alt+H and not the Mac's Control-Option-H.
+pub fn prefs_script(ui_lang: &str) -> String {
+    let prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": crate::hotkeys::display_json()});
+    format!("window.LT_PREFS = {prefs};")
+}
+
+/// Where the panel opens: the top right corner of the screen's work area (above the taskbar), 16 px in, in logical
+/// pixels, as the Mac panel sits at the screen's right edge. It never covers the main window's top left corner.
+pub fn panel_spot(work: &tauri::PhysicalRect<i32, u32>, scale: f64, width: f64) -> (f64, f64) {
+    let s = if scale > 0.0 { scale } else { 1.0 };
+    let right = (work.position.x as f64 + work.size.width as f64) / s;
+    let top = work.position.y as f64 / s;
+    ((right - width - 16.0).max(work.position.x as f64 / s), top + 16.0)
+}
+
+/// Explorer's argument that opens a file's folder with the file selected: `/select,"<path>"`.
+pub fn select_arg(p: &Path) -> String {
+    format!("/select,\"{}\"", p.display())
+}
+
 /// New whole lines of a growing file. A file that got shorter was replaced (the end-of-call rewrite): read anew.
 #[derive(Debug, Default)]
 pub struct Tail {
@@ -156,6 +177,43 @@ pub fn notes(python: &Path, core: &Path, data: &Path, md: &Path, key: &str) -> R
     Ok(c)
 }
 
+/// The call's local numbers after the call (CallEngine.runQuality on the Mac): `python -m livetips_m0.quality --write`,
+/// <stem>.quality.json next to the call. Files in, numbers out: no key and nothing sent (the Mac's --said needs the
+/// built-in bge-m3 server, which Windows has not yet). Errors go to logs/quality.log, the JSON is on stdout.
+pub fn quality(python: &Path, core: &Path, data: &Path, md: &Path, me_label: &str, version: &str) -> Result<Command, String> {
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("logs").join("quality.log"))
+        .map_err(|e| format!("quality.log: {e}"))?;
+    let mut c = Command::new(python);
+    c.args(["-m", "livetips_m0.quality", "--md"]).arg(md).args(["--write", "--me-label", me_label]);
+    if !version.is_empty() {
+        c.args(["--app-version", version]);
+    }
+    c.current_dir(core.join("spikes").join("m0"));
+    crate::sidecar::core_env(&mut c, data);
+    c.env_remove("CLAUDE_API").env_remove("ANTHROPIC_API_KEY").env("PYTHONDONTWRITEBYTECODE", "1");
+    c.stdout(std::process::Stdio::piped()).stderr(log);
+    Ok(c)
+}
+
+/// The few numbers the "call ended" view shows, from quality's JSON (the rest stays in <stem>.quality.json).
+#[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
+pub struct Quality {
+    pub minutes: i64,
+    pub lines: i64,
+    pub tips: i64,
+    pub help_now: i64,
+}
+
+pub fn quality_summary(out: &str) -> Option<Quality> {
+    let v: Value = out.lines().rev().find_map(|l| serde_json::from_str(l).ok())?;
+    let n = |sec: &str, k: &str| v.get(sec).and_then(|x| x.get(k)).and_then(|x| x.as_i64()).unwrap_or(0);
+    v.get("call")?;
+    Some(Quality { minutes: n("call", "minutes"), lines: n("call", "lines"), tips: n("local", "tips_shown"), help_now: n("local", "help_now") })
+}
+
 /// The notes file of a transcript: <stem>.notes.md next to it or in the call folder's work folder (call_layout).
 pub fn find_notes(md: &Path) -> Option<PathBuf> {
     let name = md.file_name()?.to_string_lossy().into_owned();
@@ -172,6 +230,8 @@ pub enum Action {
     Mute(bool),
     /// A line for the engine's inbox: HELP NOW ("sos") or a typed question.
     Ask(String),
+    /// A window setting for the recorder and the engine (pause, languages, who is who), as the Mac writes it.
+    Setting(String, Value),
     Ready,
     Log(String),
     Ignore,
@@ -186,6 +246,12 @@ pub fn action(m: &Value) -> Action {
         "help" => Action::Ask("sos".into()),
         "ask" => match m.get("text").and_then(|v| v.as_str()).map(str::trim) {
             Some(t) if !t.is_empty() => Action::Ask(t.chars().take(2000).collect()),
+            _ => Action::Ignore,
+        },
+        "setting" => match (m.get("key").and_then(|v| v.as_str()), m.get("value")) {
+            (Some(k), v) if !k.is_empty() && k.len() <= 40 && v.is_none_or(|v| !v.is_object() && !v.is_array()) => {
+                Action::Setting(k.to_string(), v.cloned().unwrap_or(Value::Null))
+            }
             _ => Action::Ignore,
         },
         "ready" => Action::Ready,
@@ -211,6 +277,11 @@ pub fn hms() -> String {
 /// One inbox line, as the Mac window writes it: {"t": "HH:MM:SS", "text": ...}.
 pub fn inbox_line(t: &str, text: &str) -> String {
     json!({"t": t, "text": text}).to_string()
+}
+
+/// One setting line of the inbox, as Prompter.swift writes it: {"t", "kind": "setting", "key", "value"}.
+pub fn setting_line(t: &str, key: &str, value: &Value) -> String {
+    json!({"t": t, "kind": "setting", "key": key, "value": value}).to_string()
 }
 
 pub fn append_line(path: &Path, line: &str) -> Result<(), String> {
@@ -291,6 +362,16 @@ mod tests {
         assert_eq!(action(&json!({"action": "menu", "item": "end-call"})), Action::EndCall);
         assert_eq!(action(&json!({"action": "mute", "on": true})), Action::Mute(true));
         assert_eq!(action(&json!({"action": "help"})), Action::Ask("sos".into()));
+        assert_eq!(
+            action(&json!({"action": "setting", "key": "tips_paused", "value": "on"})),
+            Action::Setting("tips_paused".into(), json!("on"))
+        );
+        assert_eq!(action(&json!({"action": "setting", "key": "x", "value": {"a": 1}})), Action::Ignore);
+        assert_eq!(action(&json!({"action": "setting", "value": "on"})), Action::Ignore);
+        assert_eq!(
+            setting_line("10:31:40", "tips_paused", &json!("on")),
+            "{\"key\":\"tips_paused\",\"kind\":\"setting\",\"t\":\"10:31:40\",\"value\":\"on\"}"
+        );
         assert_eq!(action(&json!({"action": "ask", "text": "  What did we agree on pricing? "})), Action::Ask("What did we agree on pricing?".into()));
         assert_eq!(action(&json!({"action": "ask", "text": " "})), Action::Ignore);
         assert_eq!(action(&json!({"action": "ready"})), Action::Ready);
@@ -310,6 +391,37 @@ mod tests {
         fs::write(d.join("2026-12-16-call.app.notes.md"), "n").unwrap();
         assert_eq!(find_notes(&md), Some(d.join("2026-12-16-call.app.notes.md")));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn quality_numbers_from_the_last_json_line() {
+        let out = "warning: something\n{\"call\": {\"lines\": 34, \"minutes\": 12}, \"local\": {\"tips_shown\": 5, \"help_now\": 1}}\n";
+        assert_eq!(quality_summary(out), Some(Quality { minutes: 12, lines: 34, tips: 5, help_now: 1 }));
+        assert_eq!(quality_summary("{\"local\": {}}"), None);
+        assert_eq!(quality_summary("Traceback"), None);
+    }
+
+    #[test]
+    fn the_panel_opens_at_the_right_edge_of_the_work_area() {
+        let r = |x, y, w, h| tauri::PhysicalRect { position: tauri::PhysicalPosition::new(x, y), size: tauri::PhysicalSize::new(w, h) };
+        assert_eq!(panel_spot(&r(0, 0, 1920, 1040), 1.0, 440.0), (1464.0, 16.0));
+        assert_eq!(panel_spot(&r(0, 0, 1080, 1872), 1.25, 440.0), (408.0, 16.0));
+        assert_eq!(panel_spot(&r(-1920, 0, 1920, 1040), 1.0, 440.0), (-456.0, 16.0));
+        assert_eq!(panel_spot(&r(0, 0, 300, 600), 1.0, 440.0), (0.0, 16.0)); // a screen narrower than the panel
+    }
+
+    #[test]
+    fn explorer_selects_a_file_in_a_folder_with_spaces() {
+        let p = Path::new(r"C:\Users\Mike\Documents\Pacenote Dev\live\call\a b.app.md");
+        assert_eq!(select_arg(p), r#"/select,"C:\Users\Mike\Documents\Pacenote Dev\live\call\a b.app.md""#);
+    }
+
+    #[test]
+    fn prefs_name_the_windows_keys() {
+        let s = prefs_script("uk");
+        assert!(s.starts_with("window.LT_PREFS = {") && s.ends_with("};"));
+        assert!(s.contains("\"ui_lang\":\"uk\"") && s.contains("\"help\":\"Ctrl+Alt+H\""));
+        assert!(prefs_script("de").contains("\"ui_lang\":\"en\""));
     }
 
     #[test]

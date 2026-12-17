@@ -52,3 +52,14 @@ export function audioWarning(v: CallView): string | null {
   if (v.callAudio && v.callAudio !== "ok") return "Can't hear the other side: check the sound output of the call app";
   return null;
 }
+
+/// The numbers of the "call ended" line (livetips_m0.quality, row C2); the rest stays in <stem>.quality.json.
+export type Quality = { minutes: number; lines: number; tips: number; help_now: number };
+
+const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
+
+export function qualityLine(q: Quality): string {
+  const parts = [q.minutes < 1 ? "under a minute" : many(q.minutes, "minute", "minutes"), many(q.lines, "line", "lines"), many(q.tips, "tip", "tips")];
+  if (q.help_now > 0) parts.push(`HELP NOW ${q.help_now}`);
+  return `Call ended: ${parts.join(", ")}`;
+}
