@@ -13,9 +13,9 @@ private let intmPid = "44444444-4444-4444-4444-444444444444"
 private let intmOrg = "55555555-5555-5555-5555-555555555555"
 private let intmMe = "66666666-6666-6666-6666-666666666666"
 private let intmOther = "77777777-7777-7777-7777-777777777777"
-private let intmA = "aaaaaaaa-0000-0000-0000-000000000001"
-private let intmB = "bbbbbbbb-0000-0000-0000-000000000002"
-private let intmCall = "cccccccc-0000-0000-0000-000000000003"
+private let intmA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+private let intmB = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+private let intmCall = "cccccccc-cccc-cccc-cccc-cccccccccccc"
 
 private final class IntMWorker: @unchecked Sendable {
     private let lock = NSLock()
