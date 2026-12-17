@@ -310,6 +310,7 @@ final class StorageSwitchHost: ObservableObject {
         feedConditions()
         callTimer?.invalidate()
         callTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            let span = ActionTrail.span(UITimerPolicy.tickName("storage_switch_conditions")); defer { span.end() }
             MainActor.assumeIsolated { self?.feedConditions() }
         }
     }
@@ -321,6 +322,7 @@ final class StorageSwitchHost: ObservableObject {
         callTimer?.invalidate(); callTimer = nil
         guard CallEngine.shared.isRunning else { SX3Service.shared.update(SX3Engine.Conditions()); return }
         callTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] t in
+            let span = ActionTrail.span(UITimerPolicy.tickName("storage_switch_call_end")); defer { span.end() }
             MainActor.assumeIsolated {
                 guard !CallEngine.shared.isRunning else { return }
                 SX3Service.shared.update(SX3Engine.Conditions())

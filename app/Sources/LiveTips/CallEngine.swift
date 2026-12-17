@@ -2310,13 +2310,14 @@ final class WorkspacePending: ObservableObject {
 
     var banner: (key: String, args: [String: String])? {
         _ = tick
-        return WorkspaceService.pendingBanner(entries, endedAt: endedAt, active: active, serverReachable: reachable, now: Date())
+        return WorkspaceService.pendingBanner(entries, endedAt: endedAt, active: active, serverReachable: reachable, now: ShotDemo.now)
     }
 
     private func schedule() {
         timer?.invalidate(); timer = nil
-        guard let at = WorkspaceService.nextBannerCheck(entries, endedAt: endedAt, active: active, now: Date()) else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: max(1, at.timeIntervalSinceNow), repeats: false) { [weak self] _ in
+        let now = ShotDemo.now
+        guard let at = WorkspaceService.nextBannerCheck(entries, endedAt: endedAt, active: active, now: now) else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: max(1, at.timeIntervalSince(now)), repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick += 1; self?.schedule() }
         }
     }
