@@ -61,6 +61,7 @@ struct ServerSyncRow: View {
     private func text(_ s: CallSync.Status) -> String {
         switch s {
         case .synced(let d):
+            if d == .distantPast { return L("sync.line.syncedNoTime") }     // PB-122-int-G: files wiped, the time was never kept
             let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US")
             f.setLocalizedDateFormatFromTemplate(ShotDemo.isToday(d) ? "HHmm" : "dMMMHHmm")
             return L("sync.line.synced", ["when": f.string(from: d)])

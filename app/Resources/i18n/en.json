@@ -2297,6 +2297,8 @@
  "page.empty.risks.body": "Risks raised on the call show up here. Add one if it was missed.",
  "transcript.everyone": "Everyone",
  "transcript.empty": "The transcript has no lines yet.",
+ "transcript.fromServer": "Opening the transcript of this call...",
+ "sync.line.syncedNoTime": "Synced",
  "transcript.spk.menuHelp": "Rename this speaker, merge, remember the voice",
  "transcript.spk.rename": "Rename",
  "transcript.spk.soundsLike": "Sounds like {name}",

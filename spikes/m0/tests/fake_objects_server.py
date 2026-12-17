@@ -26,6 +26,10 @@ INIT_REQUIRED = ("object_id", "project_id", "kind", "bytes", "chunk_log2", "hmac
 KINDS = {"transcript", "transcript_app", "notes", "notes_app", "brief", "brief_app", "sheet_md", "work_archive",
          "web_pages", "google_copy", "register", "lessons", "recording", "recording_meta", "project_file",
          "text_extract"}
+# PB-122-int-F: server v0.22.0 objects_api.py CALL_KINDS and FILE_KINDS. A call kind needs `call_id` naming a call row
+# of this owner in this project (422 `call_id` without one, 404 for an unknown call); a file kind never has one.
+CALL_KINDS = {"transcript", "transcript_app", "notes", "notes_app", "recording", "recording_meta"}
+FILE_KINDS = {"project_file", "text_extract"}
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -36,8 +40,11 @@ def _problem(status, type_, code, message="", headers=None, **extra):
 
 
 class FakeObjectsServer(A.Transport):
-    def __init__(self, single_put_max=1 << 20):
+    def __init__(self, single_put_max=1 << 20, strict_calls=False):
         self.single_put_max = single_put_max
+        # PB-122-int-F: True = the call rules of server v0.22.0 (CALL_KINDS, FILE_KINDS, the call row). Off only for the
+        # older transfer suites, whose specs upload a call kind with no call (they test the transfer, not the host).
+        self.strict_calls = strict_calls
         self.api = API               # PB-122-int-E: instance hosts, so a loopback HTTP wrapper can serve the same fake
         self.storage = STORAGE
         self.me_id = str(uuid.UUID(int=0xA11C))
@@ -51,6 +58,7 @@ class FakeObjectsServer(A.Transport):
         self.backup_on_confirm = False   # the bucket copy job ran at once (backup_verified_at with verified_at)
         self.token = TOKEN           # the session token the server accepts (a test rotates it to expire the old one)
         self.verify_later = False    # the read-back job has not run yet: confirmed objects have no verified_at
+        self.call_rows = {}          # PB-122-int-F: call_id -> (owner_id, project_id), the server's calls table
         self.objects = {}            # object_id -> dict
         self.bucket = {}             # object_id -> bytes actually PUT
         self.calls = []              # (method, kind, has_auth, has_pacenote_header)
@@ -222,6 +230,10 @@ class FakeObjectsServer(A.Transport):
                 or not 6 <= p["chunk_log2"] <= 26 or not isinstance(p["bytes"], int) or p["bytes"] < 44 \
                 or p["origin"] not in ("pacenote", "own") or "org_id" in p or "owner_id" in p:
             return _problem(422, "invalid", "malformed")
+        if self.strict_calls and p["kind"] in CALL_KINDS and p.get("call_id") is None:
+            return _problem(422, "invalid", "invalid_fields", "call_id")
+        if self.strict_calls and p["kind"] in FILE_KINDS and (p.get("call_id") is not None or not p.get("rel_path")):
+            return _problem(422, "invalid", "invalid_fields", "call_id" if p.get("call_id") is not None else "rel_path")
         oid = p["object_id"]
         if oid in self.sessions:
             if self.sessions[oid] != p:
@@ -233,6 +245,8 @@ class FakeObjectsServer(A.Transport):
         if self.quota_blocked:
             return _problem(402, "quota", "quota_exceeded", quota="storage_mb", limit=500, used=500.5,
                             used_mb=500.5, resets_at=None)
+        if self.strict_calls and p.get("call_id") is not None and self.call_rows.get(p["call_id"]) != (self.me_id, p["project_id"]):
+            return _problem(404, "not_found", "not_found")      # v0.22.0: the call row of this owner and project
         cur = self.current.get((p["project_id"], p.get("call_id"), p["kind"], p.get("rel_path")))
         if p.get("replaces") != cur and (p.get("replaces") or cur):
             return _problem(409, "conflict", "replaces_stale")
@@ -417,6 +431,12 @@ class FakeObjectsServer(A.Transport):
                                    "confirm_failures": 0, "flagged": False}
         self.bucket[object_id] = bytes(object_bytes)
         self.current[(project_id, call_id, kind, rel_path)] = object_id
+
+    def add_call(self, project_id, call_id=None, owner_id=None):
+        """A call row (what the call sync made with POST /v1/calls): call kinds may name it in `init`."""
+        cid = call_id or str(uuid.uuid4())
+        self.call_rows[cid] = (owner_id or self.me_id, project_id)
+        return cid
 
 
 class FakeHTTP:
