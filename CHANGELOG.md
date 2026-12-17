@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Choosing where each project is kept (this Mac only, the Pacenote server, or the server with a read-only copy) is coming, not in this release (PB-122, SX3, PB-284).** The code is built but off (`features.sx3`) until the follow-ups F1 to F5 (PB-279 to PB-283) land and the release matrix is green, so today there are no storage settings and every project stays on this Mac; README and the user docs say so in English and Ukrainian.
 - **A language the call does not allow is offered in the tips window.** When about 20 s of recent speech is in another language (Ukrainian on an English-only call), the window says "Sounds like Ukrainian." with Add Ukrainian, Switch to Ukrainian and Not now; Add and Switch apply at once like the language menu (and are kept for the project's next call), the lines heard in it since then are transcribed again in that language, and each language is asked at most once per call (PB-267).
 - **Pacenote for Windows (preview, not released yet).** A Windows client over the same core: it installs per user without administrator rights, installs and updates its speech engine (Python and packages checked against pinned SHA-256), picks the speech model by a speed test, records the microphone and the call's sound without a virtual driver (`audiocap.exe`, WASAPI), shows the Mac's tips window on top and hidden from screen sharing, runs the tips engine and the notes after the call with the Claude key kept in Windows Credential Manager, and updates itself from a signed feed per line once the line has an update key. Prod and Dev install side by side. See docs/en/windows.md; what is not on Windows yet is in docs/parity.md (W4).
 - **Windows: shortcuts, pause and the end of a call (preview).** While a call runs, Ctrl+Alt+H asks HELP NOW, Ctrl+Alt+P pauses or resumes the tips and the transcript and Ctrl+Alt+M turns the microphone off or on, from any app; the tips window names these keys and opens at the top right of the screen without taking the focus from the meeting; Pause in the tips window now works. After the call the main window shows its length, lines, tips and HELP NOW count (counted on the PC, written to `<call>.quality.json` as on the Mac) with Open notes and Open folder, and the tray has Open last call folder.
@@ -86,16 +87,6 @@ Pacenote. Earlier versions are described in the commit messages and in
   counts as used when the PM said something close to it within 60 s (checked on this Mac only), and a weekly summary
   per call type is written to `state/quality-weekly.json` (PB-257).
 - **An app that is too old for the server now says "Update Pacenote".** When the server refuses an old version (HTTP 426), sync stops cleanly and the account and sync lines show "Update Pacenote" (Ukrainian: "Оновіть Pacenote") instead of "HTTP 426" (PB-122, SX3 prerequisite).
-- **Choose where each project is kept: on this Mac only, on the Pacenote server, or on the server with a read-only copy
-  in the project folder (PB-122, SX3).** For a project kept on the server, calls, notes, the Meeting Sheet with its
-  Verbatim block, the call's working files (the text of the live tips and the researched web pages), the recording and
-  your project files are stored there encrypted, and the server is the single source of truth: audio is still never
-  sent to an AI, a recording is kept 90 days by default (your organization can set another period) and, once the server
-  confirms it, removed from the Mac (or kept as part of the read-only copy, if the project has one), files you exclude never leave the Mac, there is no Sync setting and no "Don't sync
-  this call", and there is no offline mode (a call still records and its files wait on the Mac). Voice prints never
-  leave the Mac. Your organization decides whether leads open transcripts and recordings and whether project members can
-  search each other's transcripts, notes and files. Existing projects stay on this Mac until you choose, and nothing
-  moves until you confirm. README, the user docs and the team docs say so, in English and Ukrainian.
 - **An app that is too old for the server now says "Update Pacenote".** When the server refuses an old version (HTTP 426), sync stops cleanly and the account and sync lines show "Update Pacenote" (Ukrainian: "Оновіть Pacenote") instead of "HTTP 426" (PB-122, SX3 prerequisite).
 - **A new Pacenote account no longer reuses the previous account's keys.** Notion, HubSpot and AI keys are now kept per
   account; a different account signing in is asked "Use them / Start clean" (default Start clean), sign-out keeps keys
