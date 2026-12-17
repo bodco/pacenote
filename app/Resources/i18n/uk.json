@@ -2297,6 +2297,8 @@
  "page.empty.risks.body": "Тут з'являються ризики, названі на дзвінку. Додайте, якщо щось пропущено.",
  "transcript.everyone": "Усі",
  "transcript.empty": "У транскрипті ще немає рядків.",
+ "transcript.fromServer": "Відкриваю транскрипт цього дзвінка...",
+ "sync.line.syncedNoTime": "Синхронізовано",
  "transcript.spk.menuHelp": "Перейменувати мовця, обʼєднати, запамʼятати голос",
  "transcript.spk.rename": "Перейменувати",
  "transcript.spk.soundsLike": "Схоже на {name}",
