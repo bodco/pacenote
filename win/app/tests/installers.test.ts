@@ -81,7 +81,7 @@ describe("uninstaller hook", () => {
       expect(text).toContain(`$DOCUMENTS\\${l.line.productName}`);
       expect(text).toContain(l.line.credentialTarget);
       expect(text).not.toMatch(/^\s*(RMDir|Delete|RegDelete)\b/im);
-      expect(text).not.toContain("—");
+      expect(text).not.toContain("\u2014");
       expect(text).not.toContain("{{");
     }
   });
