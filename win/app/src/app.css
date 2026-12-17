@@ -1,0 +1,43 @@
+/* The window's look (PB-295). Colors, radii and spacing come only from the Mac app's tokens (/tips/tokens.css,
+   copied at build time by stage-core.mjs, never edited): light and dark follow the system. */
+html, body { margin: 0; background: var(--bg); color: var(--text); font: var(--fs-body, 14px)/1.5 var(--font); }
+*, *::before, *::after { box-sizing: border-box; }
+.shell { max-width: 720px; margin: 0 auto; padding: var(--space-4) var(--space-5) var(--space-6); }
+.top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding-bottom: var(--space-3); border-bottom: 1px solid var(--separator); margin-bottom: var(--space-4); }
+.brand { font-weight: 700; font-size: 16px; }
+nav { display: flex; gap: var(--space-1); }
+nav button { border-color: transparent; background: transparent; }
+nav button[aria-current="page"] { background: var(--accent-soft); color: var(--brand); font-weight: 600; }
+h1 { font-size: var(--fs-hero, 22px); margin: 0 0 var(--space-3); outline: none; }
+h2 { font-size: 15px; margin: var(--space-4) 0 var(--space-2); }
+.card h2 { margin-top: 0; }
+p { margin: 0 0 var(--space-3); }
+.muted { color: var(--text-2); font-size: var(--fs-caption, 12px); }
+.note { color: var(--text); background: var(--accent-soft); padding: var(--space-2) var(--space-3); border-radius: var(--radius-s); }
+.card { background: var(--surface); border-radius: var(--radius-m); box-shadow: var(--shadow-card); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-3); }
+.row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; margin-bottom: var(--space-2); }
+.actions { margin-top: var(--space-4); }
+input, select, button { font: inherit; color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface); padding: 6px 10px; }
+input { flex: 1 1 220px; min-width: 0; }
+button { cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; font-weight: 600; }
+button.danger { color: var(--danger-text); border-color: var(--danger-text); background: transparent; }
+button.link { border: 0; background: none; color: var(--brand); text-decoration: underline; padding: 0; }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.bad { color: var(--danger-text); }
+.warn { color: var(--k-onme); }
+.banner { background: var(--danger-soft); padding: var(--space-2) var(--space-3); border-radius: var(--radius-s); }
+.big { font-size: 20px; }
+.bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--accent-fill); }
+.calls { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.callrow { display: flex; width: 100%; gap: var(--space-3); align-items: baseline; justify-content: space-between; text-align: left; background: var(--surface); box-shadow: var(--shadow-card); border: 0; border-radius: var(--radius-m); padding: var(--space-3) var(--space-4); flex-wrap: wrap; }
+.callrow .ctitle { font-weight: 600; flex: 1 1 200px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-4); margin: 0; }
+dt { color: var(--text-2); }
+dd { margin: 0; overflow-wrap: anywhere; }
+.md h3, .md h4, .md h5 { margin: var(--space-3) 0 var(--space-1); }
+.md ul, .md ol { margin: 0 0 var(--space-3); padding-left: var(--space-5); }
+.md code { font-family: var(--font-mono); background: var(--surface-2); padding: 0 4px; border-radius: 4px; }
+@media (prefers-reduced-motion: no-preference) { button { transition: background-color .12s; } }
