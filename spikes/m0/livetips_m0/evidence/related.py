@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 import time
 import unicodedata
@@ -183,11 +184,67 @@ def _when(iso: str) -> str:
         return str(iso)
 
 
+# PB-289: PRAGMA quick_check reads the whole store file (about 120 s on an 11 GB store). It runs in the background
+# pass (check_integrity, at most once per INTEGRITY_MAX_AGE_H or again after a failure); a preparation only reads the
+# record it leaves in meta.
+INTEGRITY_KEY = "integrity_check"
+INTEGRITY_MAX_AGE_H = 24
+
+
+def integrity(store: IF.EvidenceStore) -> Optional[dict]:
+    """The last background check {"ok", "result", "ms", "at"}, or None (never checked, or an unreadable record)."""
+    try:
+        rec = json.loads(store.meta(INTEGRITY_KEY) or "null")
+    except ValueError:
+        return None
+    return rec if isinstance(rec, dict) and isinstance(rec.get("ok"), bool) else None
+
+
+def write_integrity(store: IF.EvidenceStore, rec: dict) -> None:
+    with store.conn:
+        store.set_meta(INTEGRITY_KEY, json.dumps(rec, sort_keys=True))
+
+
+def integrity_due(store: IF.EvidenceStore, now: Optional[_dt.datetime] = None) -> bool:
+    rec = integrity(store)
+    if not rec or not rec["ok"]:
+        return True
+    try:
+        at = _dt.datetime.fromisoformat(str(rec.get("at")).replace("Z", "+00:00"))
+        return (now or _dt.datetime.now(_dt.timezone.utc)) - at >= _dt.timedelta(hours=INTEGRITY_MAX_AGE_H)
+    except (TypeError, ValueError):
+        return True
+
+
+def check_integrity(store: IF.EvidenceStore) -> dict:
+    """PRAGMA quick_check, timed: {"ok", "result" (the first line, short), "ms", "at"}. Read only; the caller writes.
+    A locked or busy store (OperationalError) is raised, never recorded as a damaged one."""
+    t0 = time.monotonic()
+    try:
+        row = store.one("PRAGMA quick_check")
+        result = str(row[0]) if row else ""
+    except sqlite3.OperationalError:
+        raise
+    except sqlite3.DatabaseError as e:
+        result = "{}: {}".format(type(e).__name__, e)
+    return {"ok": result.lower() == "ok", "result": result[:200], "ms": int((time.monotonic() - t0) * 1000),
+            "at": S.now_utc()}
+
+
 def readiness(store: IF.EvidenceStore, taken_paths: Iterable[str] = (), now: Optional[_dt.datetime] = None, prep=None) -> dict:
-    """Class (empty, links_only, partial, stale, ready; partial and stale can both hold) and the parent row's lines."""
+    """Class (empty, links_only, partial, stale, ready; partial and stale can both hold) and the parent row's lines.
+    No whole-store scan (PB-289): the integrity result is the background pass's record; a store that cannot be read
+    is Unavailable."""
+    try:
+        return _readiness(store, taken_paths, now, prep)
+    except sqlite3.DatabaseError as e:
+        raise Unavailable("the store could not be read ({})".format(type(e).__name__))
+
+
+def _readiness(store: IF.EvidenceStore, taken_paths: Iterable[str], now: Optional[_dt.datetime], prep) -> dict:
     P = prep or load_prep()
-    ok = store.one("PRAGMA quick_check")
-    if not ok or str(ok[0]).lower() != "ok":
+    rec = integrity(store)
+    if rec is not None and not rec["ok"]:
         raise Unavailable("the store failed its check")
     last_pass = store.meta("last_pass") or None
     active = store.one("SELECT count(*) FROM source WHERE state='active'")[0]
@@ -606,7 +663,11 @@ def select(store: Optional[IF.EvidenceStore], *, meeting: dict, scope: Optional[
     P = dict(prep or load_prep())
     t0 = time.monotonic()
     ms = int(P["ms"] or 0)
-    deadline = (lambda: (time.monotonic() - t0) * 1000 > ms) if ms > 0 else None
+    # PB-289: `ms` is the time of the ranked part (seeds, walk, search, topics) and starts once the store is ready
+    # (readiness, the source map, prepared). prepared() cannot stop half way, and on a big store it took most of the
+    # 3 s (2.8 s on a cold 3 GB store), so a clock started before it found 0 items. setup_ms tells the setup's time.
+    t1 = [t0]
+    deadline = (lambda: (time.monotonic() - t1[0]) * 1000 > ms) if ms > 0 else None
     taken = taken or {}
     block = {"items": [], "vectors": False, "truncated": False, "counts": {}, "readiness": {"class": "ready"},
              "scope_stale": False}
@@ -634,6 +695,8 @@ def select(store: Optional[IF.EvidenceStore], *, meeting: dict, scope: Optional[
                            excluded_sources=len(excl_ids))
     ctx = SE.prepared(store, scope, as_of, sorted(excl_ids), topics=not tuple(parts or ()) == ("text",))
     block["counts"]["prepared"] = 1
+    t1[0] = time.monotonic()
+    block["counts"]["setup_ms"] = round((t1[0] - t0) * 1000, 1)
     block["scope_stale"] = ctx["stale"]
     keep0 = taken_test(taken_ids, set(taken.get("tasks") or ()), ctx["fold"])
     dropped: Dict[str, List[int]] = {}
@@ -688,7 +751,7 @@ def select(store: Optional[IF.EvidenceStore], *, meeting: dict, scope: Optional[
     if vectors and query.strip():
         qvec = query_vector(query, embed_port, float(P["embed_timeout_s"]))
     block["vectors"] = qvec is not None
-    left = max(1, int(ms - (time.monotonic() - t0) * 1000)) if ms > 0 else 0
+    left = max(1, int(ms - (time.monotonic() - t1[0]) * 1000)) if ms > 0 else 0
     res = SE.search(store, query, kinds=("snippet",) if text_only else ("snippet", "claim", "edge"), mode="prep",
                     budget=SE.Budget(k=int(P["k"]), chars=0, ms=left), keep=keep, query_vec=qvec, ctx=ctx)
     block["counts"]["hits_taken"] = res.get("taken_dropped", 0)
