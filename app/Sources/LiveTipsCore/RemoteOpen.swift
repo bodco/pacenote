@@ -88,6 +88,17 @@ public enum RemoteOpen {
         return (items, next)
     }
 
+    /// PB-122-int-M: `GET /v1/objects/{id}` (one object's metadata, `ObjectMeta`); nil = not a safe id.
+    public static func metaPath(_ objectID: String) -> String? {
+        safeID(objectID) ? "/v1/objects/" + objectID : nil
+    }
+
+    /// One `ObjectMeta` body; nil for a body that is not one. `rel_path` may be null (the server could not open it).
+    public static func meta(_ d: Data) -> Item? {
+        guard let e = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let id = e["object_id"] as? String, safeID(id) else { return nil }
+        return Item(objectID: id, kind: (e["kind"] as? String) ?? "", relPath: e["rel_path"] as? String, callID: e["call_id"] as? String)
+    }
+
     /// A server path never trusted as it is: relative, POSIX, no `.` or `..`, no `:` or backslash.
     public static func safeRel(_ s: String?) -> String? {
         guard let s = s, !s.isEmpty, !s.hasPrefix("/"), !s.contains("\\"), !s.contains(":"), !s.contains("\u{0}") else { return nil }

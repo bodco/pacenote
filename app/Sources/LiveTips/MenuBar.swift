@@ -139,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { SheetReminder.shared.start() }   // 0.10.0 (Meeting Sheet, phase 5): N minutes before a call with gaps
         UpdateService.shared.start()      // 0.16.0 (D3): Sparkle 2, at launch and twice a day, never during a call
         MainActor.assumeIsolated { AppFolderMover.recoverStranded() }   // PB-187: parts left in the old app folder follow the settings
+        MainActor.assumeIsolated { M3Host.shared.start() }   // PB-122-int-M (D9): one M3 copy service per M3 project, after each switch too
         updateCoreIfNeeded()
         MainActor.assumeIsolated { ComponentRefresher.shared.start() }   // PB-131: own Python and packages after an update
         // Up next (2026-10-27): the switch goes on when the old call's recorder has stopped.
