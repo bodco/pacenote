@@ -31,6 +31,8 @@ data the app saves is `%APPDATA%\LiveTips` (Dev: `LiveTips-dev`), the Claude key
 in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`). The installer and the uninstaller never delete these places,
 and the uninstaller lists them when it finishes; delete them yourself if you want them gone. Installing a newer version
 over an older one may run the old uninstaller first: it shows the same list, and the new version uses the data again.
+The uninstaller's "Delete the application data" box removes only the folders named after the app id,
+`%APPDATA%\<app id>` and `%LOCALAPPDATA%\<app id>`, not the places above.
 
 ### SmartScreen on an unsigned download
 

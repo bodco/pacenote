@@ -40,6 +40,19 @@ describe("written line files", () => {
       expect(gen.dataFolder).toBe(l.line.dataFolder);
       expect(hook).toContain(`$APPDATA\\${l.line.dataFolder}`);
       expect(JSON.stringify([conf, gen])).not.toMatch(/PRIVATE KEY|-----BEGIN/);
+      // the hook path in the config (relative to src-tauri) is the file writeLine wrote
+      expect(readFileSync(join(dir, conf.bundle.windows.nsis.installerHooks), "utf8")).toBe(hook);
+    }
+  });
+});
+
+describe("the uninstaller's Delete the application data box", () => {
+  // Tauri's uninstaller removes only $APPDATA\<identifier> and $LOCALAPPDATA\<identifier> for that box
+  // (installer.nsi, Section Uninstall); the user's data must never sit in a folder of that name.
+  it("never removes the data folder or the calls folder of a line", () => {
+    for (const l of lines) {
+      expect(l.line.identifier.toLowerCase()).not.toBe(l.line.dataFolder.toLowerCase());
+      expect(l.line.identifier.toLowerCase()).not.toBe(l.line.productName.toLowerCase());
     }
   });
 });
