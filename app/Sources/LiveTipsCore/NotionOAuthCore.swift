@@ -273,8 +273,9 @@ public struct NotionConnectFlow: Equatable {
     }
 
     /// The browser tab was closed without an answer (the receiver stopped): back to idle, nothing to report.
+    /// (Not named `abandoned`: CallDeleteServerPlaceChecks keeps that name free of app functions.)
     @discardableResult
-    public mutating func abandoned(_ a: Int) -> Bool {
+    public mutating func browserClosed(_ a: Int) -> Bool {
         guard a == attempt, phase == .waiting else { return false }
         phase = .idle; deadline = nil
         return true

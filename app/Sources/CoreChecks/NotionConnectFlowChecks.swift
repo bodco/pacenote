@@ -55,7 +55,7 @@ func notionConnectFlowPB297() {
     expect(denied.finish(d, error: "denied") && denied.error == "denied", "PB-297: a consent cancelled in the browser shows its error")
     var closed = F()
     let e = closed.start(now: t0)
-    expect(closed.abandoned(e) && closed.phase == .idle, "PB-297: the receiver stopping without an answer ends the wait")
+    expect(closed.browserClosed(e) && closed.phase == .idle, "PB-297: the receiver stopping without an answer ends the wait")
     var claimHang = F()
     let h = claimHang.start(now: t0)
     claimHang.claiming(h, now: t0)

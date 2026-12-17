@@ -126,7 +126,7 @@ final class NotionAuth: ObservableObject {
             guard let self, self.flow.current(a) else { return }
             NSApp?.activate(ignoringOtherApps: true)
             self.receiver = nil
-            guard let target else { self.flow.abandoned(a); return }
+            guard let target else { self.flow.browserClosed(a); return }
             switch NotionOAuthCore.loopback(target) {
             case .handoff(let h):
                 guard self.flow.claiming(a) else { return }
@@ -159,7 +159,7 @@ final class NotionAuth: ObservableObject {
     private func watchDeadline(_ a: Int) {
         Task { @MainActor [weak self] in
             while let self, self.flow.current(a), let d = self.flow.deadline {
-                let wait = max(0.05, d.timeIntervalSinceNow + 0.05)
+                let wait = max(0.05, d.timeIntervalSince(Date()) + 0.05)   // a real wait, never in a shot run
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 if self.flow.expire(a, message: L("ntauth.err.timeout")) {
                     self.work?.cancel(); self.work = nil
@@ -373,7 +373,6 @@ struct NotionConnectSection: View {
     var body: some View {
         if let r = auth.record {
             LabeledContent {
-                HStack(spacing: 8) {
                 VStack(alignment: .trailing, spacing: 4) {
                     HStack(spacing: 8) {
                         if auth.busy { PNSpinner(size: 16) }
