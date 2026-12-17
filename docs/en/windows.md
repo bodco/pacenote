@@ -21,9 +21,10 @@ per platform is in [docs/parity.md](../parity.md).
 2. On the first start the window offers to install the speech engine: Python 3.13 from python-build-standalone and the
    packages, each checked against a pinned SHA-256, into `%APPDATA%\LiveTips` (Dev: `%APPDATA%\LiveTips-dev`). It
    takes a few minutes and shows its progress. A new Pacenote version with new pins offers to update it: the packages
-   are rebuilt from the new list in a side folder and swapped in whole, so nothing old is left behind, and if any step
-   fails the engine that worked before stays in place. Downloads follow `HTTPS_PROXY` / `HTTP_PROXY` or the proxy set
-   in Windows (a proxy auto-config script is not read: set `HTTPS_PROXY` then), time out instead of hanging, and a
+   are rebuilt from the new list in a side folder and swapped in whole, so nothing old is left behind. If any step
+   fails, or Pacenote is closed half way, the Python and packages that worked before are put back untouched; calls
+   start again once the update has finished, so try it again when the connection is back. Downloads follow `HTTPS_PROXY` / `HTTP_PROXY` or the proxy set
+   in Windows (a proxy auto-config script is not read: set `HTTPS_PROXY` then), time out instead of hanging, a proxy setting that cannot be used is named, and a
    network failure says which host could not be reached and to check the connection or the proxy. The free disk is
    checked first, and the message names the MB needed and free. The shell can report the installed engine
    (`pn_engine_info`: Python version, a fingerprint of the package list, size, downloaded models) and remove it

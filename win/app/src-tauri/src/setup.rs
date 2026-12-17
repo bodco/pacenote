@@ -183,7 +183,8 @@ pub fn swap_in(new: &Path, target: &Path) -> Result<(), String> {
 }
 
 /// The venv is rebuilt from the lock in a stage folder and then swapped in whole, so a package that the new lock no
-/// longer names is gone with the old venv. When `build` fails the old venv is not touched.
+/// longer names is gone with the old venv. The old venv is kept as `venv.old` until the update is committed
+/// (`update_engine`). When `build` fails the old venv is not touched.
 pub fn replace_venv(data: &Path, stage_venv: &Path, build: &mut dyn FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
     let _ = fs::remove_dir_all(stage_venv);
     if let Some(dir) = stage_venv.parent() {
@@ -193,25 +194,100 @@ pub fn replace_venv(data: &Path, stage_venv: &Path, build: &mut dyn FnMut(&Path)
         let _ = fs::remove_dir_all(stage_venv);
         return Err(e);
     }
-    swap_in(stage_venv, &data.join("venv"))
+    swap_keep(stage_venv, &data.join("venv")).map(|_| ())
 }
 
-/// Leftovers of an install that was killed: stage folders go; an `.old` folder goes when its folder is there, and
-/// comes back when the swap was cut in the middle and the folder is missing.
+/// The folders an update moves aside as `<name>.old` until it is committed.
+const SWAPPED: [&str; 2] = ["python", "venv"];
+
+/// The stage folders of an install or a removal (`.install-<pid>`, `.remove-<pid>`).
+fn is_stage(name: &str) -> bool {
+    name.starts_with(".install-") || name.starts_with(".remove-")
+}
+
+/// Puts every `.old` folder of an update that did not finish back over its folder, so the Python and the venv that
+/// component.json describes are a pair again. A restore that fails now (a file in use) is tried again by the next
+/// install, because the `.old` folder stays.
+pub fn rollback(data: &Path) -> Result<(), String> {
+    let mut errs = vec![];
+    for name in SWAPPED {
+        let target = data.join(name);
+        let old = target.with_extension("old");
+        if old.exists() {
+            if let Err(e) = restore_kept(&target, Some(&old)) {
+                errs.push(e);
+            }
+        }
+    }
+    if errs.is_empty() {
+        return Ok(());
+    }
+    Err(format!("The speech engine that worked before is not back in place yet, the next try puts it back ({})", errs.join("; ")))
+}
+
+/// The pins an update is bringing in, written before its first swap: what settles its `.old` folders later, even when
+/// a newer or an older build does it.
+const NEXT: &str = "component.next.json";
+
+/// What a killed update left behind: component.json is the commit record. When it names the pins of that update
+/// (component.next.json; `want` when there is none) the update was committed and the `.old` folders go; otherwise the
+/// update did not finish and they come back. The marker goes once no `.old` folder is left.
+pub fn settle_swaps(data: &Path, want: &Installed) -> Result<(), String> {
+    let next = fs::read_to_string(data.join(NEXT)).ok().and_then(|t| serde_json::from_str::<Installed>(&t).ok());
+    if read_installed(data) == next.unwrap_or_else(|| want.clone()) {
+        for name in SWAPPED {
+            let _ = fs::remove_dir_all(data.join(name).with_extension("old"));
+        }
+    } else {
+        rollback(data)?;
+    }
+    if SWAPPED.iter().all(|n| !data.join(n).with_extension("old").exists()) {
+        let _ = fs::remove_file(data.join(NEXT));
+    }
+    Ok(())
+}
+
+/// The swap of an update, its steps passed in so a test can fail each one. The new Python (when there is one) and a
+/// venv built in `stage_venv` replace the old ones, which stay as `.old` until the swapped venv starts and
+/// component.json names `want`. Any failure puts both old folders back and leaves component.json as it was.
+pub fn update_engine(
+    data: &Path,
+    want: &Installed,
+    new_python: Option<&Path>,
+    stage_venv: &Path,
+    build: &mut dyn FnMut(&Path) -> Result<(), String>,
+    starts: &mut dyn FnMut(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    write_record(&data.join(NEXT), want)?;
+    let mut steps = || -> Result<(), String> {
+        if let Some(new) = new_python {
+            swap_keep(new, &data.join("python"))?;
+        }
+        replace_venv(data, stage_venv, &mut *build)?;
+        // the venv is tried where it will run, after the move
+        (*starts)(&venv_python(data)).map_err(|e| format!("the new environment does not start: {e}"))?;
+        write_installed(data, want)
+    };
+    match steps() {
+        Ok(()) => settle_swaps(data, want),
+        Err(e) => match rollback(data) {
+            Ok(()) => {
+                let _ = fs::remove_file(data.join(NEXT));
+                Err(e)
+            }
+            // the marker stays: the next install finishes the restore
+            Err(r) => Err(format!("{e} {r}")),
+        },
+    }
+}
+
+/// Leftovers of an install or a removal that was killed: the stage folders go. The `.old` folders of an update are
+/// settled by `install` (`settle_swaps`), which knows the pins.
 pub fn sweep_leftovers(data: &Path) {
     let Ok(rd) = fs::read_dir(data) else { return };
     for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let path = e.path();
-        if name.starts_with(".install-") || name.starts_with(".remove-") {
-            let _ = fs::remove_dir_all(&path);
-        } else if name == "python.old" || name == "venv.old" {
-            let target = data.join(name.trim_end_matches(".old"));
-            if target.exists() {
-                let _ = fs::remove_dir_all(&path);
-            } else {
-                let _ = fs::rename(&path, &target);
-            }
+        if is_stage(&e.file_name().to_string_lossy()) {
+            let _ = fs::remove_dir_all(e.path());
         }
     }
 }
@@ -282,7 +358,9 @@ fn system_proxy() -> Option<String> {
         parse_proxy_server(&reg_value(&q("ProxyServer")?, "ProxyServer")?)
     }
     #[cfg(not(windows))]
-    None
+    {
+        None
+    }
 }
 
 /// The proxy the downloads use now.
@@ -391,8 +469,7 @@ fn engine_paths(data: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = ["python", "venv", "models", "python.old", "venv.old"].iter().map(|n| data.join(n)).collect();
     if let Ok(rd) = fs::read_dir(data) {
         for e in rd.flatten() {
-            let n = e.file_name().to_string_lossy().into_owned();
-            if n.starts_with(".install-") || n.starts_with(".remove-") {
+            if is_stage(&e.file_name().to_string_lossy()) {
                 v.push(e.path());
             }
         }
@@ -442,6 +519,7 @@ pub fn remove(data: &Path, call_running: bool) -> Result<(), String> {
         moved.push((from, to));
     }
     let _ = fs::remove_file(data.join("component.json"));
+    let _ = fs::remove_file(data.join(NEXT));
     let _ = fs::remove_dir_all(&trash);
     Ok(())
 }
@@ -492,21 +570,25 @@ fn run_lines(c: &mut Command, on_line: &mut dyn FnMut(&str)) -> Result<(), Strin
 }
 
 /// The download agent: the system or environment proxy (ureq does not read Windows' own setting), timeouts on
-/// connect, read and write so a dead network ends in a message and never hangs.
-fn agent(proxy: Option<&str>) -> ureq::Agent {
+/// connect, read and write so a dead network ends in a message and never hangs. A proxy setting it cannot use is
+/// refused with a plain sentence, never skipped in silence.
+fn agent(proxy: Option<&str>) -> Result<ureq::Agent, String> {
     let mut b = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(60))
         .timeout_write(Duration::from_secs(30));
-    if let Some(p) = proxy.and_then(|p| ureq::Proxy::new(p).ok()) {
-        b = b.proxy(p);
+    if let Some(p) = proxy {
+        let px = ureq::Proxy::new(p).map_err(|_| {
+            format!("The proxy setting {} cannot be used (write it as http://host:port): check the connection or the proxy.", host_of(p))
+        })?;
+        b = b.proxy(px);
     }
-    b.build()
+    Ok(b.build())
 }
 
 fn download(pin: &Pin, out: &Path, say: Say) -> Result<(), String> {
     let proxy = resolve_proxy();
-    let agent = agent(proxy.as_deref());
+    let agent = agent(proxy.as_deref())?;
     let host = host_of(&pin.url);
     for attempt in 0..3 {
         match agent.get(&pin.url).call() {
@@ -581,21 +663,26 @@ fn build_venv(data: &Path, venv: &Path, lock_path: &Path, say: Say) -> Result<()
             }
         },
     )
-    .map_err(|e| plain_pip_error(&e, proxy.as_deref()).unwrap_or_else(|| format!("packages: {e}")))?;
-    // the new venv must start before it replaces the old one
-    run_lines(Command::new(&vpy).args(["-c", "import sys; print(sys.version_info[0])"]), &mut |_| {})
-        .map_err(|e| format!("the new environment does not start: {e}"))
+    .map_err(|e| plain_pip_error(&e, proxy.as_deref()).unwrap_or_else(|| format!("packages: {e}")))
+}
+
+/// The venv's Python starts and imports nothing but itself (run after the swap, where it will run).
+fn venv_starts(vpy: &Path) -> Result<(), String> {
+    run_lines(Command::new(vpy).args(["-c", "import sys; print(sys.version_info[0])"]), &mut |_| {})
 }
 
 /// Brings the component in line with the pins. A new Python or a new lock rebuilds the venv in a stage folder from
 /// the lock alone (so a package the lock dropped is gone) and swaps it in whole; when any step fails, the Python and
-/// the venv that worked before are back and `component.json` still describes them.
+/// the venv that worked before are back and `component.json` still describes them (also after a killed install: the
+/// next one settles its `.old` folders first).
 pub fn install(data: &Path, core: &Path, say: Say) -> Result<(), String> {
     let pin = read_pin(core)?;
     let lock_path = core.join("core.lock");
     let lock = sha256_hex(&fs::read(&lock_path).map_err(|e| format!("core.lock: {e}"))?);
+    let want = Installed { python: pin.version.clone(), lock: lock.clone() };
     fs::create_dir_all(data).map_err(|e| e.to_string())?;
     sweep_leftovers(data);
+    settle_swaps(data, &want)?;
     let have = read_installed(data);
     let need_py = have.python != pin.version || !python_exe(data).exists();
     let need_pk = need_py || have.lock != lock || !venv_python(data).exists();
@@ -607,23 +694,15 @@ pub fn install(data: &Path, core: &Path, say: Say) -> Result<(), String> {
             if let Some(free) = free_mb(data) {
                 disk_check(needed_mb(&pin, need_py, need_pk), free)?;
             }
-            let kept = if need_py {
-                let new = prepare_python(&pin, &stage, say)?;
-                swap_keep(&new, &data.join("python"))?
-            } else {
-                None
-            };
-            let built = replace_venv(data, &stage.join("venv"), &mut |v| build_venv(data, v, &lock_path, say));
-            if let Err(e) = built {
-                if need_py {
-                    let _ = restore_kept(&data.join("python"), kept.as_deref());
-                }
-                return Err(e);
-            }
-            if let Some(old) = kept {
-                let _ = fs::remove_dir_all(old);
-            }
-            write_installed(data, &Installed { python: pin.version.clone(), lock: lock.clone() })?;
+            let new_python = if need_py { Some(prepare_python(&pin, &stage, say)?) } else { None };
+            update_engine(
+                data,
+                &want,
+                new_python.as_deref(),
+                &stage.join("venv"),
+                &mut |v| build_venv(data, v, &lock_path, say),
+                &mut |vpy| venv_starts(vpy),
+            )?;
             say(format!("Python {} and {} packages are installed", pin.version, lock_pins(&fs::read_to_string(&lock_path).unwrap_or_default()).len()));
         }
         let put = verify_core(core, data)?;
@@ -692,8 +771,15 @@ pub fn verify_core(core: &Path, data: &Path) -> Result<Vec<String>, String> {
 }
 
 fn write_installed(data: &Path, have: &Installed) -> Result<(), String> {
+    write_record(&data.join("component.json"), have)
+}
+
+/// Writes an install record through a temporary file, so a killed write never leaves half a record.
+fn write_record(p: &Path, have: &Installed) -> Result<(), String> {
     let t = serde_json::to_string_pretty(have).map_err(|e| e.to_string())?;
-    fs::write(data.join("component.json"), t + "\n").map_err(|e| e.to_string())
+    let tmp = p.with_extension("tmp");
+    fs::write(&tmp, t + "\n").map_err(|e| format!("{}: {e}", tmp.display()))?;
+    fs::rename(&tmp, p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 #[cfg(test)]
@@ -833,36 +919,213 @@ mod lifecycle {
         fs::write(p, text).unwrap();
     }
 
+    fn rec(python: &str, lock: &str) -> Installed {
+        Installed { python: python.into(), lock: lock.into() }
+    }
+
+    /// An engine that works: Python and a venv with one old and one kept package, described by component.json.
+    fn old_engine(d: &Path) {
+        put(&d.join("python").join("v"), "old");
+        put(&venv_python(d), "old");
+        put(&d.join("venv").join("Lib").join("site-packages").join("old_pkg").join("a.py"), "x");
+        put(&d.join("venv").join("Lib").join("site-packages").join("kept").join("a.py"), "x");
+        write_installed(d, &rec("3.13.17", "lock1")).unwrap();
+    }
+
+    fn read(p: &Path) -> String {
+        fs::read_to_string(p).unwrap()
+    }
+
     #[test]
     fn a_rebuilt_venv_leaves_no_package_that_the_new_lock_dropped() {
         let d = tmp("prune");
-        put(&d.join("venv").join("Lib").join("site-packages").join("old_pkg").join("a.py"), "x");
-        put(&d.join("venv").join("Lib").join("site-packages").join("kept").join("a.py"), "x");
-        replace_venv(&d, &d.join(".stage").join("venv"), &mut |v| {
-            put(&v.join("Lib").join("site-packages").join("kept").join("a.py"), "x2");
-            Ok(())
-        })
+        old_engine(&d);
+        put(&d.join(".stage").join("python").join("v"), "new");
+        update_engine(
+            &d,
+            &rec("3.13.18", "lock2"),
+            Some(&d.join(".stage").join("python")),
+            &d.join(".stage").join("venv"),
+            &mut |v| {
+                put(&v.join("Scripts").join("python.exe"), "new");
+                put(&v.join("Lib").join("site-packages").join("kept").join("a.py"), "x2");
+                Ok(())
+            },
+            &mut |vpy| if read(vpy) == "new" { Ok(()) } else { Err("not the new venv".into()) },
+        )
         .unwrap();
         let sp = d.join("venv").join("Lib").join("site-packages");
         assert!(!sp.join("old_pkg").exists(), "a package that is not in the new lock is gone");
-        assert_eq!(fs::read_to_string(sp.join("kept").join("a.py")).unwrap(), "x2");
-        assert!(!d.join("venv.old").exists());
+        assert_eq!(read(&sp.join("kept").join("a.py")), "x2");
+        assert_eq!(read(&d.join("python").join("v")), "new");
+        assert_eq!(read_installed(&d), rec("3.13.18", "lock2"));
+        assert!(!d.join("venv.old").exists() && !d.join("python.old").exists(), "committed: no old copy is left");
+        assert!(!d.join(NEXT).exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// After any failed step: the old Python and the old venv are back as a pair and component.json is unchanged.
+    fn assert_old_engine_back(d: &Path) {
+        assert_eq!(read(&d.join("python").join("v")), "old");
+        assert_eq!(read(&venv_python(d)), "old");
+        assert!(d.join("venv").join("Lib").join("site-packages").join("old_pkg").exists());
+        assert_eq!(read_installed(d), rec("3.13.17", "lock1"));
+        assert!(!d.join("venv.old").exists() && !d.join("python.old").exists());
+    }
+
+    #[test]
+    fn a_failed_build_puts_the_old_python_and_venv_back() {
+        let d = tmp("keep");
+        old_engine(&d);
+        put(&d.join(".stage").join("python").join("v"), "new");
+        let e = update_engine(
+            &d,
+            &rec("3.13.18", "lock2"),
+            Some(&d.join(".stage").join("python")),
+            &d.join(".stage").join("venv"),
+            &mut |v| {
+                put(&v.join("half"), "x");
+                Err("pip failed".into())
+            },
+            &mut |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(e, "pip failed");
+        assert_old_engine_back(&d);
+        assert!(!d.join("venv").join("half").exists());
         let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn a_failed_build_keeps_the_old_venv_working() {
-        let d = tmp("keep");
-        put(&d.join("venv").join("marker"), "old");
-        let e = replace_venv(&d, &d.join(".stage").join("venv"), &mut |v| {
-            put(&v.join("half"), "x");
-            Err("pip failed".into())
-        })
+    fn a_swapped_venv_that_does_not_start_is_rolled_back() {
+        let d = tmp("nostart");
+        old_engine(&d);
+        put(&d.join(".stage").join("python").join("v"), "new");
+        let e = update_engine(
+            &d,
+            &rec("3.13.18", "lock2"),
+            Some(&d.join(".stage").join("python")),
+            &d.join(".stage").join("venv"),
+            &mut |v| {
+                put(&v.join("Scripts").join("python.exe"), "new");
+                Ok(())
+            },
+            &mut |vpy| {
+                // it is tried at its final place, after the move
+                assert_eq!(vpy, venv_python(&d).as_path());
+                Err("no module named encodings".into())
+            },
+        )
         .unwrap_err();
-        assert_eq!(e, "pip failed");
-        assert_eq!(fs::read_to_string(d.join("venv").join("marker")).unwrap(), "old");
-        assert!(!d.join("venv").join("half").exists());
+        assert!(e.contains("does not start"), "{e}");
+        assert_old_engine_back(&d);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_install_killed_at_pip_gets_the_old_python_back_on_the_next_try() {
+        // killed after the new Python was swapped in, before the venv: python is new, python.old is the only way back
+        let d = tmp("killpip");
+        old_engine(&d);
+        fs::rename(d.join("python"), d.join("python.old")).unwrap();
+        put(&d.join("python").join("v"), "new");
+        settle_swaps(&d, &rec("3.13.18", "lock2")).unwrap();
+        assert_old_engine_back(&d);
+        // a second interrupted try finds nothing to undo and loses nothing
+        settle_swaps(&d, &rec("3.13.18", "lock2")).unwrap();
+        assert_old_engine_back(&d);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_install_killed_after_the_venv_swap_gets_both_old_folders_back() {
+        let d = tmp("killvenv");
+        old_engine(&d);
+        fs::rename(d.join("python"), d.join("python.old")).unwrap();
+        fs::rename(d.join("venv"), d.join("venv.old")).unwrap();
+        put(&d.join("python").join("v"), "new");
+        put(&venv_python(&d), "new");
+        settle_swaps(&d, &rec("3.13.18", "lock2")).unwrap();
+        assert_old_engine_back(&d);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_install_killed_after_the_commit_keeps_the_new_engine() {
+        let d = tmp("killcommit");
+        old_engine(&d);
+        fs::rename(d.join("python"), d.join("python.old")).unwrap();
+        fs::rename(d.join("venv"), d.join("venv.old")).unwrap();
+        put(&d.join("python").join("v"), "new");
+        put(&venv_python(&d), "new");
+        write_installed(&d, &rec("3.13.18", "lock2")).unwrap();
+        settle_swaps(&d, &rec("3.13.18", "lock2")).unwrap();
+        assert_eq!(read(&d.join("python").join("v")), "new");
+        assert_eq!(read(&venv_python(&d)), "new");
+        assert!(!d.join("venv.old").exists() && !d.join("python.old").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// The state of an update to `to` that was killed with both folders swapped (`committed`: after component.json).
+    fn killed_update(d: &Path, to: &Installed, committed: bool) {
+        old_engine(d);
+        fs::rename(d.join("python"), d.join("python.old")).unwrap();
+        fs::rename(d.join("venv"), d.join("venv.old")).unwrap();
+        put(&d.join("python").join("v"), "new");
+        put(&venv_python(d), "new");
+        write_record(&d.join(NEXT), to).unwrap();
+        if committed {
+            write_installed(d, to).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_committed_update_is_kept_when_a_newer_build_settles_it() {
+        let d = tmp("settle-newer");
+        killed_update(&d, &rec("3.13.18", "lock2"), true);
+        settle_swaps(&d, &rec("3.13.19", "lock3")).unwrap();
+        assert_eq!(read(&d.join("python").join("v")), "new");
+        assert_eq!(read(&venv_python(&d)), "new");
+        assert!(!d.join("venv.old").exists() && !d.join("python.old").exists() && !d.join(NEXT).exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_unfinished_update_is_undone_even_by_a_build_with_the_old_pins() {
+        let d = tmp("settle-older");
+        killed_update(&d, &rec("3.13.18", "lock2"), false);
+        settle_swaps(&d, &rec("3.13.17", "lock1")).unwrap();
+        assert_old_engine_back(&d);
+        assert!(!d.join(NEXT).exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_failed_update_leaves_the_engine_not_ready_with_the_old_files_on_disk() {
+        // a call needs the update to finish (pn_call_start checks status); the old engine is intact for the next try
+        let d = tmp("failstatus");
+        let core = tmp("failstatus-core");
+        old_engine(&d);
+        put(&d.join("src").join("transcriber.py"), "");
+        put(&core.join("python.json"), r#"{"version":"3.13.18","url":"u","sha256":"s","size":22000000}"#);
+        put(&core.join("core.lock"), "numpy==2.5.4 \\\n    --hash=sha256:aa\n");
+        let want = rec("3.13.18", &sha256_hex(&fs::read(core.join("core.lock")).unwrap()));
+        put(&d.join(".stage").join("python").join("v"), "new");
+        let r = update_engine(&d, &want, Some(&d.join(".stage").join("python")), &d.join(".stage").join("venv"), &mut |_| {
+            Err("Cannot reach files.pythonhosted.org: check the connection or the proxy.".into())
+        }, &mut |_| Ok(()));
+        assert!(r.is_err());
+        assert!(!status(&d, &core).unwrap().ready);
+        assert_old_engine_back(&d);
+        let _ = (fs::remove_dir_all(&d), fs::remove_dir_all(&core));
+    }
+
+    #[test]
+    fn a_proxy_setting_that_cannot_be_used_is_a_plain_sentence() {
+        assert!(agent(Some("http://proxy.corp:3128")).is_ok());
+        assert!(agent(None).is_ok());
+        let e = agent(Some("ftp://user:pw@proxy.corp:21")).err().unwrap();
+        assert!(e.contains("proxy.corp:21") && e.contains("check the connection or the proxy") && !e.contains("pw"), "{e}");
     }
 
     #[test]
@@ -992,13 +1255,13 @@ mod lifecycle {
     fn a_leftover_of_a_crashed_install_is_swept() {
         let d = tmp("sweep");
         put(&d.join(".install-1").join("x"), "x");
-        put(&d.join("venv.old").join("x"), "x");
+        put(&d.join(".remove-2").join("x"), "x");
         put(&d.join("python.old").join("x"), "x");
         put(&d.join("venv").join("keep"), "x");
         sweep_leftovers(&d);
-        assert!(!d.join(".install-1").exists() && !d.join("venv.old").exists());
+        assert!(!d.join(".install-1").exists() && !d.join(".remove-2").exists());
         assert!(d.join("venv").join("keep").exists());
-        assert!(d.join("python").join("x").exists(), "a python.old is the only Python left: it comes back");
+        assert!(d.join("python.old").join("x").exists(), "an .old folder is settled by install, which knows the pins");
         let _ = fs::remove_dir_all(&d);
     }
 }
