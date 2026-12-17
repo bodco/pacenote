@@ -844,7 +844,8 @@ final class CallSyncService: ObservableObject {
     /// The server id of a project: registered once per account, organization and link (POST /v1/projects is keyed by
     /// the organization and the local slug, a repeat changes nothing). 0.17.0 (D38): in a team organization the link
     /// to an organization project is always sent (the Mac is the source of truth); in the personal one never.
-    private func projectID(_ p: Project, orgID: String, personal: Bool) async throws -> String {
+    /// PB-122-int D5: internal so `SX3Service.serverProjectID(for:)` uses this one registration.
+    func projectID(_ p: Project, orgID: String, personal: Bool) async throws -> String {
         let slug = CallSync.localSlug(p.slug)
         let link: String? = personal ? nil : (p.linkedToOrgProject && p.orgProjectOrg == orgID ? p.orgProjectID : "")
         let key = CallSync.projectKey(email: PacenoteAccount.shared.session?.email ?? "", orgID: orgID, personal: personal, slug: slug,
