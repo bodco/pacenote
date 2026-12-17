@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const calls: { cmd: string; args: unknown }[] = [];
 let answers: Record<string, unknown> = {};
@@ -12,7 +12,14 @@ const invoke = vi.fn(async (cmd: string, args?: unknown) => {
   return a;
 });
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: unknown) => invoke(c, a) }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+const handlers: Record<string, (e: { payload: unknown }) => void> = {};
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (name: string, h: (e: { payload: unknown }) => void) => {
+    handlers[name] = h;
+    return () => {};
+  },
+}));
+const emit = (name: string, payload: unknown) => act(() => handlers[name]?.({ payload }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
@@ -113,9 +120,82 @@ describe("Home and Settings", () => {
     render(<App />);
     fireEvent.click(await screen.findByText("Settings", { selector: "nav button" }));
     expect(await screen.findByText(/Installed\. Version 1\.2\. 640 MB on disk\./)).toBeTruthy();
+    expect(document.querySelector(".danger")).toBeNull(); // no red for actions: the opener
     fireEvent.click(screen.getByText("Remove the speech engine"));
-    fireEvent.click(screen.getByText("Remove", { selector: ".danger" }));
+    expect(document.querySelector(".danger")).toBeNull(); // and the confirm row
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByText("Remove"));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_engine_remove")).toBe(true));
     expect(await screen.findByText("The speech engine was removed.")).toBeTruthy();
+  });
+});
+
+describe("problems speak the window's language, raw text only under Details", () => {
+  beforeEach(() => localStorage.setItem("pn.firstrun.done", "1"));
+
+  const rawOnlyInDetails = (box: HTMLElement, raw: string) => {
+    const details = box.querySelector("details");
+    expect(details?.textContent).toContain(raw);
+    const outside = Array.from(box.childNodes).filter((n) => n !== details).map((n) => n.textContent).join(" ");
+    expect(outside).not.toContain(raw);
+  };
+
+  it("a failed start shows a Ukrainian lead, the raw error under Details and a Close button", async () => {
+    localStorage.setItem("pn.lang", "uk");
+    answers.pn_call_start = new Error("recorder: spawn failed (os error 2)");
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Назва дзвінка"), { target: { value: "Weekly sync with Mike" } });
+    fireEvent.click(screen.getByText("Почати дзвінок", { selector: "button" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Не вдалося почати дзвінок");
+    expect(within(alert).getByText("Подробиці")).toBeTruthy();
+    rawOnlyInDetails(alert.querySelector("[data-testid=problem-banner]") as HTMLElement, "recorder: spawn failed (os error 2)");
+    fireEvent.click(within(alert).getByRole("button", { name: "Закрити" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("the banner follows a language change made after the problem", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    emit("pn://setup-done", { ok: false, error: "pip exit 1" });
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not install the speech engine");
+    fireEvent.click(screen.getByText("Settings", { selector: "nav button" }));
+    fireEvent.change(await screen.findByLabelText("Language of the window"), { target: { value: "uk" } });
+    expect((await screen.findByRole("alert")).textContent).toContain("Не вдалося встановити рушій мовлення");
+  });
+
+  it("a speech engine that cannot start says so plainly on Home", async () => {
+    answers.pn_overview = { ...overview, core: null, coreError: "python.exe: No such file" };
+    render(<App />);
+    const box = await screen.findByTestId("problem-core");
+    expect(box.textContent).toContain("The speech engine could not start.");
+    rawOnlyInDetails(box, "python.exe: No such file");
+  });
+
+  it("call errors get one plain lead with the details folded", async () => {
+    answers.pn_call_state = { state: "recording", title: "Weekly sync with Mike", file: "f", startedAt: "", lines: 3, mic: "ok", systemAudio: "ok", queueS: 0, behind: false, callAudio: null, errors: ["audiocap: device lost"] };
+    render(<App />);
+    const box = await screen.findByTestId("problem-call");
+    expect(box.textContent).toContain("Something went wrong in the call.");
+    rawOnlyInDetails(box, "audiocap: device lost");
+  });
+
+  it("notes that cannot be opened get a plain lead", async () => {
+    answers.pn_calls_list = [{ id: "2026-12-16-2121-weekly.app.md", title: "Weekly sync with Mike", date: "2026-12-16", time: "21:21", minutes: 34, hasNotes: true }];
+    answers.pn_call_notes = new Error("Access is denied. (os error 5)");
+    render(<App />);
+    fireEvent.click(await screen.findByLabelText("Open the notes of Weekly sync with Mike"));
+    const box = await screen.findByTestId("notes-error");
+    expect(box.textContent).toContain("Could not open the notes.");
+    rawOnlyInDetails(box, "Access is denied. (os error 5)");
+  });
+
+  it("notes that cannot be written get a plain lead", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    emit("pn://call-done", { ok: true, file: "C:\\Docs\\2026-12-16-2121-weekly.app.md", error: null });
+    emit("pn://call-notes", { ok: false, path: null, error: "claude: 401 invalid x-api-key" });
+    const box = await screen.findByTestId("problem-notes");
+    expect(box.textContent).toContain("Could not write the notes of the call.");
+    rawOnlyInDetails(box, "claude: 401 invalid x-api-key");
   });
 });

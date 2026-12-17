@@ -1,7 +1,7 @@
 // The window's screens (PB-295): the first-run guide, Home, Settings, the call, and the notes after it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { LANGS, type Lang } from "./i18n";
+import { LANGS, type Lang, type T } from "./i18n";
 import type { Ctx } from "./ctx";
 import { elapsed } from "./call";
 import { lagsBehind } from "./choice";
@@ -15,6 +15,22 @@ function Title({ children, id }: { children: ReactNode; id?: string }) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => ref.current?.focus(), []);
   return <h1 ref={ref} tabIndex={-1} id={id}>{children}</h1>;
+}
+
+/** A problem in plain words of the window's language; the raw text (a shell or core error, English) only under Details. */
+export function ProblemText({ t, what, detail, testId }: { t: T; what: string; detail: string | string[] | null; testId?: string }) {
+  const lines = (detail == null ? [] : Array.isArray(detail) ? detail : [detail]).map((l) => l.trim()).filter(Boolean);
+  return (
+    <div className="problem" data-testid={testId}>
+      <p className="bad">{t(what)}</p>
+      {lines.length > 0 && (
+        <details>
+          <summary>{t("app.details")}</summary>
+          {lines.map((l, i) => <pre key={i}>{l}</pre>)}
+        </details>
+      )}
+    </div>
+  );
 }
 
 function Progress({ label, percent, text }: { label: string; percent: number; text: string }) {
@@ -51,7 +67,7 @@ function EngineInstall({ c }: { c: Ctx }) {
   return (
     <div>
       {ov?.setup && <p>{ov.setup.ready ? t("firstrun.engine.ready") : t("firstrun.engine.todo", { items: ov.setup.todo.join(", ") })}</p>}
-      {ov && !ov.core && ov.setup?.ready !== false && ov.coreError && <p className="bad">{ov.coreError}</p>}
+      {ov && !ov.core && ov.setup?.ready !== false && ov.coreError && <ProblemText t={t} what="problem.core" detail={ov.coreError} testId="problem-core" />}
       {!ov?.setup && <p>{t("firstrun.engine.none")}</p>}
       {ov?.setup && !ov.setup.ready && (
         <button className="primary" disabled={install.running} onClick={c.installEngine}>
@@ -101,11 +117,11 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
     setMicBusy(true);
     optional<unknown>("pn_mic_check").then(
       (r) => setMic(r.available ? { available: true, mic: micResult(r.value) } : { available: false }),
-      (e) => { c.report(e); },
+      (e) => { c.report("problem.mic", e); },
     ).finally(() => setMicBusy(false));
   };
   const openPrivacy = () => {
-    optional("pn_open_privacy_settings").then((r) => setPriv(r.available), (e) => c.report(e));
+    optional("pn_open_privacy_settings").then((r) => setPriv(r.available), (e) => c.report("problem.privacy", e));
   };
 
   return (
@@ -142,7 +158,8 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
           </div>
           <div aria-live="polite">
             {mic && !mic.available && <p className="muted" data-testid="mic-unavailable">{t("app.unavailable")}</p>}
-            {mic?.available && <p data-testid="mic-result">{mic.mic.ok ? t("firstrun.mic.ok") : `${t("firstrun.mic.fail")} ${mic.mic.detail ?? ""}`.trim()}</p>}
+            {mic?.available && mic.mic.ok && <p data-testid="mic-result">{t("firstrun.mic.ok")}</p>}
+            {mic?.available && !mic.mic.ok && <ProblemText t={t} what="firstrun.mic.fail" detail={mic.mic.detail ?? null} testId="mic-result" />}
             {priv === false && <p className="muted">{t("app.unavailable")}</p>}
           </div>
         </section>
@@ -189,7 +206,7 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
           <button type="submit" className="primary" disabled={!canStart}>{t("home.call.start")}</button>
         </div>
         {needsEngine && <p className="note">{t("home.call.needsEngine")} <button type="button" className="link" onClick={goSettings}>{t("nav.settings")}</button></p>}
-        {!c.ov?.core && c.ov?.coreError && !needsEngine && <p className="bad">{c.ov.coreError}</p>}
+        {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
         {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
       </form>
       <h2>{t("home.recent.title")}</h2>
@@ -228,7 +245,7 @@ function EngineCard({ c }: { c: Ctx }) {
       setMsg(r.available ? t("settings.engine.removed") : t("app.unavailable"));
       c.reload();
       load();
-    }, (e) => c.report(e));
+    }, (e) => c.report("problem.engineRemove", e));
   };
   return (
     <section className="card" aria-labelledby="h-engine">
@@ -254,11 +271,11 @@ function EngineCard({ c }: { c: Ctx }) {
       ) : confirm ? (
         <div className="row" role="alertdialog" aria-label={t("settings.engine.remove")}>
           <span>{t("settings.engine.confirm")}</span>
-          <button className="danger" onClick={remove}>{t("app.remove")}</button>
+          <button onClick={remove}>{t("app.remove")}</button>
           <button onClick={() => setConfirm(false)}>{t("app.cancel")}</button>
         </div>
       ) : (
-        info?.info?.installed !== false && info && <button className="danger" onClick={() => setConfirm(true)}>{t("settings.engine.remove")}</button>
+        info?.info?.installed !== false && info && <button onClick={() => setConfirm(true)}>{t("settings.engine.remove")}</button>
       )}
       {msg && <p aria-live="polite">{msg}</p>}
     </section>
@@ -325,15 +342,15 @@ export function CallScreen({ c }: { c: Ctx }) {
   return (
     <main className="screen" aria-labelledby="h" data-testid="call">
       <Title id="h">{call?.title || t("call.title")}</Title>
-      <p className="big" aria-live="off">
-        <b>{call ? stateText(t, call) : t("call.starting")}</b>
+      <p className="big">
+        <b aria-live="polite">{call ? stateText(t, call) : t("call.starting")}</b>
         {call?.startedAt && call.state === "recording" ? ` ${elapsed(call.startedAt, c.now)}` : ""}
         {call ? `, ${linesText(t, call.lines)}` : ""}
       </p>
       <div aria-live="polite">
         {lag && <p>{lag}</p>}
         {warn && <p className="warn">{warn}</p>}
-        {call?.errors.map((e) => <p key={e} className="bad">{e}</p>)}
+        {call && call.errors.length > 0 && <ProblemText t={t} what="problem.call" detail={call.errors} testId="problem-call" />}
       </div>
       <button className="primary" disabled={c.ending} onClick={c.endCall}>{c.ending ? t("call.ending") : t("call.end")}</button>
     </main>
@@ -349,10 +366,10 @@ export function NotesBody({ c, id }: { c: Ctx; id: string | null }) {
     setText(null);
     setErr(null);
     if (!id) return;
-    invoke<string>("pn_call_notes", { id }).then(setText, (e) => setErr(String(e)));
+    invoke<string>("pn_call_notes", { id }).then(setText, (e) => setErr(e == null ? "" : String(e)));
   }, [id, c.notes?.ok]);
   if (!id) return <p className="muted">{t("notes.empty")}</p>;
-  if (err) return <p className="muted" data-testid="notes-error">{err}</p>;
+  if (err !== null) return <ProblemText t={t} what="problem.notesOpen" detail={err} testId="notes-error" />;
   if (text === null) return <p className="muted" aria-live="polite">{t("notes.loading")}</p>;
   return text.trim() ? <article data-testid="notes-body"><Markdown text={text} /></article> : <p className="muted">{t("notes.empty")}</p>;
 }
@@ -366,7 +383,7 @@ export function AfterCall({ c, home }: { c: Ctx; home: () => void }) {
       <Title id="h">{t("after.title")}</Title>
       {c.quality && <p data-testid="quality"><b>{summaryText(t, c.quality)}</b></p>}
       {writing && <p aria-live="polite">{t("after.writing")}</p>}
-      {c.notes?.error && <p className="bad">{c.notes.error}</p>}
+      {c.notes?.error && <ProblemText t={t} what="problem.notesWrite" detail={c.notes.error} testId="problem-notes" />}
       {c.hasKey === false && !c.notes && <p className="muted">{t("after.noKey")}</p>}
       {c.notes?.ok && <section className="card"><h2>{t("notes.title")}</h2><NotesBody c={c} id={id} /></section>}
       <div className="row actions">

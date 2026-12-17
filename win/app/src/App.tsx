@@ -6,11 +6,11 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import type { CallView, Quality } from "./call";
 import type { Choice } from "./choice";
-import type { CallRow, Ctx, NotesState, Overview, Update } from "./ctx";
+import { problemOf, type CallRow, type Ctx, type NotesState, type Overview, type Problem, type Update } from "./ctx";
 import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
-import { AfterCall, CallScreen, FirstRun, Home, NotesScreen, Settings } from "./screens";
+import { AfterCall, CallScreen, FirstRun, Home, NotesScreen, ProblemText, Settings } from "./screens";
 import { parseProgress, type Progress } from "./setup";
 
 type Screen = "home" | "settings";
@@ -23,7 +23,7 @@ export function App() {
   const [notesId, setNotesId] = useState<string | null>(null);
   const [afterCall, setAfterCall] = useState(false);
   const [ov, setOv] = useState<Overview | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Problem | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
   const [benchLines, setBenchLines] = useState<string[]>([]);
   const [benchBusy, setBenchBusy] = useState(false);
@@ -45,7 +45,8 @@ export function App() {
   const [upd, setUpd] = useState<Update | null>(null);
   const [updBusy, setUpdBusy] = useState(false);
 
-  const report = (e: unknown) => setErr(String(e));
+  // A problem keeps its i18n key, not words: the banner is translated when drawn, so it follows a language change.
+  const report = (what: string, e: unknown) => setErr(problemOf(what, e));
 
   const setLang = (l: Lang) => {
     saveLang(l);
@@ -58,7 +59,7 @@ export function App() {
     optional("pn_set_lang", { lang }).catch(() => {});
   }, [lang]);
 
-  const refreshChoice = () => invoke<Choice>("pn_speech_model").then(setChoice, report);
+  const refreshChoice = () => invoke<Choice>("pn_speech_model").then(setChoice, (e) => report("problem.overview", e));
   const loadRecent = () => {
     optional<CallRow[]>("pn_calls_list").then((r) => setRecent(r.available ? r.value : []), () => setRecent([]));
   };
@@ -66,7 +67,7 @@ export function App() {
     invoke<Overview>("pn_overview").then((o) => {
       setOv(o);
       if (o.core && o.setup?.ready !== false) refreshChoice();
-    }, report);
+    }, (e) => report("problem.overview", e));
 
   useEffect(() => {
     load();
@@ -92,7 +93,7 @@ export function App() {
         setLastFile(e.payload.file || null);
         setAfterCall(!!e.payload.file);
         loadRecent();
-        if (!e.payload.ok) setErr(e.payload.error || t("call.state.error"));
+        if (!e.payload.ok) report("problem.callDone", e.payload.error);
       }),
       listen<NotesState>("pn://call-notes", (e) => {
         setNotes(e.payload);
@@ -110,13 +111,13 @@ export function App() {
       listen<{ ok: boolean; error: string | null }>("pn://setup-done", (e) => {
         setInstalling(false);
         setProgress(null);
-        if (!e.payload.ok) setErr(e.payload.error || t("firstrun.engine.install"));
+        if (!e.payload.ok) report("problem.install", e.payload.error);
         load();
       }),
       listen<{ text: string }>("pn://bench-line", (e) => setBenchLines((l) => [...l, e.payload.text])),
       listen<{ ok: boolean; error: string | null }>("pn://bench-done", (e) => {
         setBenchBusy(false);
-        if (!e.payload.ok) setErr(e.payload.error || t("firstrun.speed.title"));
+        if (!e.payload.ok) report("problem.speed", e.payload.error);
         refreshChoice();
       }),
     ];
@@ -133,11 +134,11 @@ export function App() {
       invoke("pn_key_set", { key }).then(
         () => setHasKey(true),
         (e) => {
-          report(e);
+          report("problem.keySave", e);
           throw e;
         },
       ),
-    clearKey: () => invoke("pn_key_clear").then(() => setHasKey(false), report),
+    clearKey: () => invoke("pn_key_clear").then(() => setHasKey(false), (e) => report("problem.keyClear", e)),
     choice,
     bench: { busy: benchBusy, lines: benchLines },
     measure: () => {
@@ -146,7 +147,7 @@ export function App() {
       setBenchBusy(true);
       invoke("pn_bench").catch((e) => {
         setBenchBusy(false);
-        report(e);
+        report("problem.speed", e);
       });
     },
     install: { running: installing, step, progress },
@@ -156,7 +157,7 @@ export function App() {
       setInstalling(true);
       invoke("pn_setup").catch((e) => {
         setInstalling(false);
-        report(e);
+        report("problem.install", e);
       });
     },
     reload: load,
@@ -170,16 +171,16 @@ export function App() {
       setInCall(true);
       invoke("pn_call_start", { args: { title, meLang, uiLang: lang } }).catch((e) => {
         setInCall(false);
-        report(e);
+        report("problem.start", e);
       });
     },
-    openCall: (what) => invoke("pn_open_call", { what }).catch(report),
+    openCall: (what) => invoke("pn_open_call", { what }).catch((e) => report("problem.folder", e)),
     call, now, ending,
     endCall: () => {
       setEnding(true);
       invoke("pn_call_stop").catch((e) => {
         setEnding(false);
-        report(e);
+        report("problem.stop", e);
       });
     },
     inCall, lastFile, quality, notes, version,
@@ -191,12 +192,12 @@ export function App() {
         setUpdBusy(true);
         invoke<Update>("pn_update_check").then(
           (u) => { setUpd(u); setUpdBusy(false); },
-          (e) => { report(e); setUpdBusy(false); },
+          (e) => { report("problem.updateCheck", e); setUpdBusy(false); },
         );
       },
       install: () => {
         setUpdBusy(true);
-        invoke("pn_update_install").catch((e) => { report(e); setUpdBusy(false); });
+        invoke("pn_update_install").catch((e) => { report("problem.updateInstall", e); setUpdBusy(false); });
       },
     },
     report,
@@ -229,7 +230,12 @@ export function App() {
           </nav>
         )}
       </header>
-      {err && <p className="banner bad" role="alert">{err} <button onClick={() => setErr(null)} aria-label={t("app.cancel")}>x</button></p>}
+      {err && (
+        <div className="banner" role="alert">
+          <ProblemText t={t} what={err.what} detail={err.detail} testId="problem-banner" />
+          <button onClick={() => setErr(null)}>{t("app.close")}</button>
+        </div>
+      )}
       {body}
     </div>
   );

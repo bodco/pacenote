@@ -42,5 +42,14 @@ export type Ctx = {
   notes: NotesState | null;
   version: string | null;
   update: { info: Update | null; busy: boolean; check: () => void; install: () => void };
-  report: (e: unknown) => void;
+  /** Shows a problem: `what` is the i18n key of a plain lead line, `e` the raw error, shown only under Details. */
+  report: (what: string, e: unknown) => void;
 };
+
+/** A problem the window shows: a translated lead (i18n key, translated at render) and the raw text for Details. */
+export type Problem = { what: string; detail: string | null };
+
+export function problemOf(what: string, e: unknown): Problem {
+  const raw = e instanceof Error ? e.message : e == null ? "" : String(e);
+  return { what, detail: raw.trim() ? raw.trim() : null };
+}
