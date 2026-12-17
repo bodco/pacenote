@@ -3,5 +3,5 @@ pyyaml>=6
 jsonschema>=4.20
 pytest>=8
 numpy>=1.24
-cryptography>=47   # PB-162 T1: the reference client crypto (HPKE, HKDF, HMAC, Ed25519), tests only
+cryptography>=47   # runtime: the SX3 worker seals and opens objects (AES-GCM, sx3/crypto.py); PB-162 T1 tests too
 tzdata; sys_platform == "win32"   # W3: zoneinfo has no system time zone database on Windows
