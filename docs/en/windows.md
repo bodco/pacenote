@@ -59,7 +59,9 @@ same layout as on the Mac.
   once it hears you. The other side is still recorded meanwhile.
 - **"The microphone gives no sound at all"**: for a minute the microphone has given only digital silence (exact zeros,
   not a quiet room) or no audio at all. Check that the microphone is on (a hardware switch or a headset's mute), that
-  it is not disabled in Settings > System > Sound, and which input is the default there. A headset whose noise
+  it is not disabled in Settings > System > Sound, and which input is the default there. Windows may give silence
+  instead of an error when the privacy setting blocks the microphone, so check Settings > Privacy & security >
+  Microphone too (see the entry above). A headset whose noise
   suppression cuts to exact silence may show it while you only listen; it goes away as soon as you speak.
 - `logs\audiocap-mic.log` has the reason in its own words: a blocked microphone is a `mic-blocked:` line.
 
