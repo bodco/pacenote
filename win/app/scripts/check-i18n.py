@@ -7,7 +7,7 @@ ph = lambda s: sorted(re.findall(r"\{(\w+)\}", s))
 print("placeholder mismatch", [k for k in en if ph(en[k]) != ph(uk[k])])
 for f in glob.glob(base + "src/**/*", recursive=True) + glob.glob(base + "tests/*") + [base + "src-tauri/src/calls.rs"]:
     try:
-        if "—" in open(f, encoding="utf-8").read():
+        if "\u2014" in open(f, encoding="utf-8").read():
             print("EMDASH", f)
     except Exception:
         pass
