@@ -228,16 +228,21 @@ struct CallPageView: View {
     private func remoteOpenOwn() {
         remoteDown = false
         guard let env = RemoteOpen.appEnv(), let rel = WorkspaceService.relative(file, root: env.root), let folder = rel.split(separator: "/").first.map(String.init),
-              let p = ProjectRegistryStore.shared.registry.projects.first(where: { $0.storageMode.onServer && WorkspaceService.projectID($0) == folder }),
-              let uid = p.evidenceUid else { return }
+              let p = ProjectRegistryStore.shared.registry.projects.first(where: { $0.storageMode.onServer && WorkspaceService.projectID($0) == folder })
+        else { return }
         let prefixes = RemoteOpen.ownPrefixes(transcript: file, projectDir: (env.root as NSString).appendingPathComponent(folder))
-        let target = RemoteOpen.Target.own(projectID: uid, folder: folder, prefixes: prefixes)
         remoteSession = RemoteOpen.newSession()
         let session = remoteSession, shown = file
         RemoteOpen.activate(session)
         Task {
             // a call still on disk is read as it is (the check runs off the main thread)
             guard await Task.detached(operation: { !FileManager.default.fileExists(atPath: shown) }).value else { return }
+            // PB-122-int-C (D5): the objects are kept under the server project id (POST /v1/projects), not the store id
+            // no fallback to the store id: those objects are not there, so a failed lookup says the server is down
+            let sid = try? await SX3Service.shared.serverProjectID(for: p)
+            guard remoteSession == session else { return }
+            guard let uid = sid, !uid.isEmpty else { RemoteOpen.serverDown(session: session, env: env); remoteDown = true; return }
+            let target = RemoteOpen.Target.own(projectID: uid, folder: folder, prefixes: prefixes)
             switch await RemoteOpen.list(target, env: env) {
             case .offline:
                 RemoteOpen.serverDown(session: session, env: env)

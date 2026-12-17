@@ -414,6 +414,7 @@ struct HomeView: View {
             TeamCalendarHomeLine()   // PB-115: once, "Your team lead sees your calendar"
             EvidenceNoticeHomeLine() // PB-15 A16: "Your organization now shares the evidence..." until Got it
             AnalysisAvailableHomeLine() // PB-15 A19: "Call analysis is available. Set it up" for the owner
+            SX3PendingBanner()       // PB-122-int-C (D7): "Files waiting for the server: N"
             if !note.isEmpty { Text(note).font(t.homeText(14)).foregroundStyle(PN.C.notreadyText) }
             if SystemProbe.isHelperError(note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
         }

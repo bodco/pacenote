@@ -1,5 +1,6 @@
 import AppKit
 import LiveTipsCore
+import Network
 import PacenoteCallsCore
 
 /// Runs a call: the recorder core (transcriber, MLX Whisper, local layer) and the model-tips
@@ -1189,8 +1190,11 @@ final class CallEngine {
     /// known with its uid; [] otherwise.
     nonisolated static func evidenceArgs(file: String, config c: AppConfig) -> [String] {
         guard EvidenceFlag.on(c) else { return [] }
-        let root = (CallLayout.liveFolder(of: file) as NSString).deletingLastPathComponent      // as PyTool.project(of:)
-        return EvidenceLive.notesArgs(flagOn: true, registry: ProjectRegistry.load(from: AppPaths.projects), root: root)
+        let dir = (CallLayout.liveFolder(of: file) as NSString).deletingLastPathComponent      // as PyTool.project(of:)
+        let registry = ProjectRegistry.load(from: AppPaths.projects)
+        // PB-122-int-C: a workspace call (M2, M3) reads the memory of the project the workspace folder belongs to
+        let root = WorkspaceService.project(ofDir: dir, projects: registry.projects, support: AppPaths.support.path).flatMap { $0.root.isEmpty ? nil : $0.root } ?? dir
+        return EvidenceLive.notesArgs(flagOn: true, registry: registry, root: root)
     }
 
     /// 0.26.0 (review 2): the .notes.md files being written now (the termination handler runs off the main thread).
@@ -2092,11 +2096,16 @@ extension CallEngine {
 
     private func workspaceNote(_ what: String, _ r: WorkspaceService.Report) {
         if let e = r.error { AppLog.app("workspace: \(what) failed (\(e)), nothing wiped") }
-        else if !r.wiped.isEmpty || !r.blocked.isEmpty || !r.added.isEmpty {
-            AppLog.app("workspace: \(what) added=\(r.added.count) wiped=\(r.wiped.count) kept=\(r.blocked.count)")
+        else if !r.wiped.isEmpty || !r.blocked.isEmpty || !r.added.isEmpty || !r.reclaimed.isEmpty {
+            AppLog.app("workspace: \(what) added=\(r.added.count) again=\(r.reclaimed.count) wiped=\(r.wiped.count) kept=\(r.blocked.count)")
         }
-        let w = WorkspaceService.waiting(r.entries)
-        if r.error == nil { DispatchQueue.main.async { CallEngine.workspaceWaiting = w } }
+        let w = WorkspaceService.waiting(r.entries), entries = r.entries
+        if r.error == nil {
+            DispatchQueue.main.async {
+                CallEngine.workspaceWaiting = w
+                MainActor.assumeIsolated { WorkspacePending.shared.update(entries) }    // PB-122-int-C: the banner and Settings follow it
+            }
+        }
     }
 
     func workspaceRegister(file: String) {
@@ -2108,19 +2117,23 @@ extension CallEngine {
         Self.workspaceQueue.async {
             self.workspaceNote("register", WorkspaceService.register(files: WorkspaceService.callFiles(transcript: file), call: call, root: root, bridge: bridge))
         }
+        workspaceKick("register", after: 20)       // PB-122-int-C: the notes or the page written; the pass waits until all is done
     }
 
     func workspaceAfterCall(file: String) {
         let c = config
         guard SX3Flag.on(c) else { return }
         let root = WorkspaceService.root(support: AppPaths.support.path)
-        guard WorkspaceService.callKey(transcript: file, root: root) != nil else { return }
+        guard let key = WorkspaceService.callKey(transcript: file, root: root) else { return }
         let bridge = workspaceBridge(c)
+        let ended = Date().timeIntervalSince1970
+        DispatchQueue.main.async { MainActor.assumeIsolated { WorkspacePending.shared.ended(key, at: ended) } }    // D7 counts from here
         Self.workspaceQueue.async {
             guard let r = WorkspaceService.afterCall(transcript: file, root: root, bridge: bridge) else { return }
             self.workspaceNote("after call register", r.registered)
             self.workspaceNote("after call wipe", r.wipe)
         }
+        workspaceKick("after call", after: 30)
     }
 
     func workspaceAppStart() {
@@ -2129,6 +2142,183 @@ extension CallEngine {
         let root = WorkspaceService.root(support: AppPaths.support.path)
         let bridge = workspaceBridge(c)
         Self.workspaceQueue.async { self.workspaceNote("app start", WorkspaceService.appStart(root: root, bridge: bridge)) }
+        workspaceWatchNetwork()
+        workspaceKick("app start", after: 20)
+    }
+
+    // MARK: PB-122-int-C: the per-call upload (D6)
+
+    /// A call records or finishes, or its tail, notes or Notion page are being written: no pass now. The worker wipes a
+    /// call once every file of it is confirmed, so a pass in this time could remove files the after-call work still reads.
+    func workspaceAfterCallWork() -> Bool {
+        isRunning || isFinalizing || !Self.tailsRunning.isEmpty || !Self.notesInWork.isEmpty || !Self.notionWrites.isEmpty
+    }
+
+    /// The calls still recording or finishing (the banner waits for them while the server answers).
+    private var workspaceActiveCalls: Set<String> {
+        guard isRunning || isFinalizing, let f = lastFile,
+              let k = WorkspaceService.callKey(transcript: f, root: WorkspaceService.root(support: AppPaths.support.path)) else { return [] }
+        return [k]
+    }
+
+    /// One pass `after` seconds from now; a newer ask replaces an older one (one pass for a burst of events).
+    func workspaceKick(_ why: String, after: TimeInterval) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                let u = WorkspaceUploads.shared
+                u.generation += 1
+                let gen = u.generation
+                DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+                    MainActor.assumeIsolated {
+                        guard gen == WorkspaceUploads.shared.generation else { return }
+                        Task { @MainActor in await self.workspaceUploadPass(why) }
+                    }
+                }
+            }
+        }
+    }
+
+
+    /// Errors that say nothing about the server: the worker could not start or ended, signed out, an answer that is
+    /// not `offline` (a refusal of this Mac's state). A timeout and a failed project registration count as unreachable.
+    private static func workspaceNotNetwork(_ e: Error) -> Bool {
+        if e is SX3Worker.StartError || e is PacenoteAccountError { return true }
+        if let f = e as? SX3Hub.Failure {
+            switch f {
+            case .refused(let code, _): return code != "offline"
+            case .timeout: return false
+            default: return true
+            }
+        }
+        return false
+    }
+
+    /// D6: refresh (a rewritten confirmed file is pending again), `upload_pending` for every project with a pending file,
+    /// then `wipe_call` for the calls fully confirmed. One pass at a time; again every 5 minutes while anything waits.
+    @MainActor func workspaceUploadPass(_ why: String) async {
+        let c = config, u = WorkspaceUploads.shared, state = WorkspacePending.shared
+        state.active = workspaceActiveCalls
+        guard SX3Flag.on(c) else { return }
+        guard PacenoteAccount.shared.signedIn else { workspaceKick("signed out", after: WorkspaceService.uploadEvery); return }
+        if u.running { u.again = true; return }
+        if workspaceAfterCallWork() { workspaceKick(why, after: 30); return }
+        u.running = true
+        let support = AppPaths.support.path, root = WorkspaceService.root(support: support), bridge = workspaceBridge(c)
+        let known = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.refresh(root: root, bridge: bridge)) } }
+        workspaceNote("refresh", known)
+        var reachable = u.pathUp, stoppedEarly = false
+        if known.error == nil {
+            let projects = ProjectRegistryStore.shared.registry.projects
+            for folder in WorkspaceService.pendingFolders(known.entries) {
+                guard let p = projects.first(where: { $0.storageMode.onServer && WorkspaceService.projectID($0) == folder }) else { continue }
+                if workspaceAfterCallWork() { stoppedEarly = true; break }       // a call started meanwhile
+                do {
+                    let svc = SX3Service.shared
+                    let sid = try await svc.serverProjectID(for: p)
+                    let ev = try await svc.request(.uploadPending(id: svc.newID(), project: sid, workspace: WorkspaceService.projectDir(p, support: support)),
+                                                   timeout: WorkspaceUploads.passTimeout)
+                    if case let .pending(r) = ev { AppLog.app("workspace: upload pass (\(why)) confirmed=\(r.confirmed) waiting=\(r.files)") }
+                } catch {
+                    // only the kind of error goes to the log: a message could carry a server answer
+                    AppLog.app("workspace: upload pass (\(why)) stopped (\(type(of: error)))")
+                    if !Self.workspaceNotNetwork(error) { reachable = false }
+                    break
+                }
+            }
+            if !stoppedEarly && !workspaceAfterCallWork() {
+                let after = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.entries(root: root, bridge: bridge)) } }
+                if after.error == nil {
+                    for call in WorkspaceService.confirmedCalls(after.entries) {
+                        workspaceNote("wipe after upload", await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.wipeCall(call, root: root, bridge: bridge)) } })
+                    }
+                    workspaceNote("after upload", await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.entries(root: root, bridge: bridge)) } })
+                }
+            }
+        }
+        state.reachable = reachable
+        u.running = false
+        if u.again { u.again = false; workspaceKick("again", after: 5) }
+        else if stoppedEarly { workspaceKick(why, after: 30) }
+        else if state.waiting.files > 0 || known.error != nil { workspaceKick("every 5 minutes", after: WorkspaceService.uploadEvery) }
+    }
+
+    /// D6: a pass when the network comes back (NWPathMonitor); the path state also feeds the banner (D7).
+    func workspaceWatchNetwork() {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                let u = WorkspaceUploads.shared
+                guard u.monitor == nil else { return }
+                let m = NWPathMonitor()
+                m.pathUpdateHandler = { path in
+                    let up = path.status == .satisfied
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            let u = WorkspaceUploads.shared, was = u.pathUp
+                            u.pathUp = up
+                            if !up { WorkspacePending.shared.reachable = false }
+                            if up && !was { CallEngine.shared.workspaceKick("network back", after: 5) }
+                        }
+                    }
+                }
+                m.start(queue: DispatchQueue(label: "pacenote.sx3.network", qos: .utility))
+                u.monitor = m
+            }
+        }
+    }
+}
+
+/// PB-122-int-C: the state of the upload passes (main thread only).
+@MainActor
+final class WorkspaceUploads {
+    static let shared = WorkspaceUploads()
+    /// A pass may upload a long recording; a worker that never answers still frees the pass after this.
+    static let passTimeout: Double = 7200
+    var running = false
+    var again = false
+    var generation = 0
+    var pathUp = true
+    var monitor: NWPathMonitor?
+}
+
+/// PB-122-int-C (D7): what waits for the server, for the Home banner, Settings > Storage and the call page line.
+@MainActor
+final class WorkspacePending: ObservableObject {
+    static let shared = WorkspacePending()
+    @Published private(set) var entries: [String: WorkspaceService.Entry] = [:]
+    @Published private(set) var waiting = WorkspaceService.Waiting()
+    /// False after a pass could not reach the server or while the Mac has no network.
+    @Published var reachable = true
+    /// When each call ended in this app run (call key -> seconds since 1970).
+    @Published private(set) var endedAt: [String: Double] = [:]
+    /// The calls still recording or finishing.
+    @Published var active: Set<String> = [] { didSet { if active != oldValue { schedule() } } }
+    /// Bumped when the banner rule turns true by time alone (a call's 2 minutes ran out).
+    @Published private(set) var tick = 0
+    private var timer: Timer?
+
+    func update(_ e: [String: WorkspaceService.Entry]) {
+        entries = e
+        waiting = WorkspaceService.waiting(e)
+        schedule()
+    }
+
+    func ended(_ call: String, at t: Double) {
+        endedAt[call] = t
+        active.remove(call)
+        schedule()
+    }
+
+    var banner: (key: String, args: [String: String])? {
+        _ = tick
+        return WorkspaceService.pendingBanner(entries, endedAt: endedAt, active: active, serverReachable: reachable, now: Date())
+    }
+
+    private func schedule() {
+        timer?.invalidate(); timer = nil
+        guard let at = WorkspaceService.nextBannerCheck(entries, endedAt: endedAt, active: active, now: Date()) else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: max(1, at.timeIntervalSinceNow), repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick += 1; self?.schedule() }
+        }
     }
 }
 
@@ -2139,6 +2329,7 @@ final class LockedSet: @unchecked Sendable {
     func contains(_ s: String) -> Bool { lock.lock(); defer { lock.unlock() }; return items.contains(s) }
     func insert(_ s: String) { lock.lock(); items.insert(s); lock.unlock() }
     func remove(_ s: String) { lock.lock(); items.remove(s); lock.unlock() }
+    var isEmpty: Bool { lock.lock(); defer { lock.unlock() }; return items.isEmpty }
 }
 
 /// PB-164 (fix round 8): what one call's status poll remembers between its ticks (main thread only).
