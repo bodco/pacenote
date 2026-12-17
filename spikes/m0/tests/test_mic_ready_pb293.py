@@ -54,6 +54,23 @@ def test_muted_and_just_unmuted_never_warn_and_blocked_wins(T):
                              blocked=True) == "blocked"
 
 
+def test_a_capture_that_cannot_start_drops_a_stale_blocked_flag(T, monkeypatch, tmp_path):
+    """A blocked mic, then audiocap fails to start at all: the new error is not reported as "blocked"."""
+    import threading
+    monkeypatch.setattr(T, "LOGS", tmp_path)
+    monkeypatch.setattr(T, "log", lambda msg: None)
+
+    def no_start(*a, **k):
+        raise OSError("not found")
+    monkeypatch.setattr(T.subprocess, "Popen", no_start)
+    stop = threading.Event()
+    cap = T.Capture("mic", None, stop)
+    cap.blocked = True
+    monkeypatch.setattr(stop, "wait", lambda t=None: stop.set())   # one pass, no backoff sleep
+    cap.run()
+    assert cap.error.startswith("cannot start audiocap") and cap.blocked is False
+
+
 def test_a_quiet_room_never_warns(T, monkeypatch):
     """Two minutes of room noise far below the speech level, through the real Segmenter: never "zeros"."""
     clock = [T0]

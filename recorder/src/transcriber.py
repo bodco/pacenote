@@ -7038,6 +7038,7 @@ class Capture(threading.Thread):
                 # Never give up for good: retry with a backoff capped at 60 s.
                 self.restarts += 1
                 self.error = f"cannot start audiocap: {e}"
+                self.blocked = False   # PB-293: a new error, not the old "blocked" one
                 log(self.error)
                 errlog.close()
                 self.stop_ev.wait(min(60.0, 1.5 * 2 ** min(self.restarts - 1, 6)))

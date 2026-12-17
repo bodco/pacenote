@@ -57,9 +57,10 @@ same layout as on the Mac.
   Settings > Privacy & security > Microphone, turn on Microphone access and Let desktop apps access your microphone.
   You do not need to restart the call: Pacenote tries the microphone again within a minute and the warning goes away
   once it hears you. The other side is still recorded meanwhile.
-- **"The microphone gives no sound at all"**: the microphone has given only digital silence (exact zeros, not a quiet
-  room) for a minute. Check that the microphone is on (a hardware switch or a headset's mute), that it is not disabled
-  in Settings > System > Sound, and which input is the default there.
+- **"The microphone gives no sound at all"**: for a minute the microphone has given only digital silence (exact zeros,
+  not a quiet room) or no audio at all. Check that the microphone is on (a hardware switch or a headset's mute), that
+  it is not disabled in Settings > System > Sound, and which input is the default there. A headset whose noise
+  suppression cuts to exact silence may show it while you only listen; it goes away as soon as you speak.
 - `logs\audiocap-mic.log` has the reason in its own words: a blocked microphone is a `mic-blocked:` line.
 
 ## Updates
