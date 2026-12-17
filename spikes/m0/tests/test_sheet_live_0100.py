@@ -130,6 +130,8 @@ def test_best_outcome_on_a_wrap_cue_and_by_time(T, tmp_path):
     stem, tips = _call(tmp_path, _with_extra(_sheet()))
     sl, c, f, s = _wire(T, stem, tips)
     c.check(T.Line(channel="them", t=1.0, lang="en", text="Okay, anything else before we finish?"))
+    assert not [r for r in _rows(tips) if r.get("card") == "ms-best"]     # PB-252: not in the first 10 minutes
+    c.check(T.Line(channel="them", t=601.0, lang="en", text="Okay, anything else before we finish?"))
     assert [r for r in _rows(tips) if r.get("card") == "ms-best"]
     (tmp_path / "x").mkdir()
     stem2, tips2 = _call(tmp_path / "x", _with_extra(_sheet()))
