@@ -20,9 +20,133 @@ pub const BRIDGE: &str = r#"(function () {
 /// The page's remembered settings before its own script runs (`window.LT_PREFS`, as Prompter.swift sets them): the
 /// interface language and the Windows shortcuts, so the page names Ctrl+Alt+H and not the Mac's Control-Option-H.
 pub fn prefs_script(ui_lang: &str) -> String {
-    let prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": crate::hotkeys::display_json()});
+    let prefs = json!({
+        "ui_lang": if ui_lang == "uk" { "uk" } else { "en" },
+        "keys": crate::hotkeys::display_json(),
+        "platform": "windows",
+        "unsupported": {"acts": UNSUPPORTED_ACTS, "menu": UNSUPPORTED_MENU, "hide": UNSUPPORTED_HIDE},
+    });
     format!("window.LT_PREFS = {prefs};")
 }
+
+/// Controls of the shared page that the Windows shell has nothing behind yet (PB-294). The page hides them and ignores
+/// a click on them when `LT_PREFS.platform` is "windows"; without these prefs (the Mac) it behaves as before. Each name
+/// is a `data-act` of tips.js; a test keeps the list and the page in step.
+pub const UNSUPPORTED_ACTS: &[&str] = &[
+    "liveprep", "liveprep-cancel", "correct-context", "after", "commit-done", "home", "project-change", "start", "open-brief",
+    "brief-edit", "brief-save", "brief-cancel", "prepare-next", "open-next", "rec-menu", "rec-start", "rec-pause", "rec-resume", "rec-stop", "rec-source",
+    "rec-settings", "rec-arm", "rec-arm-pick", "dk-auto", "dk-close", "dk-comp", "dk-next", "dk-prev", "dk-reset", "dk-seg",
+    "dk-snd", "dk-split", "dk-start", "dk-swap", "dk-take", "stop-follow", "sys-restart", "sys-check", "attach-deck", "lang-more", "card-expand",
+    "ask-b", "notice-act", "notice-close", "meetend-keep", "meetend-stop", "open-source", "ext-remove", "ext-toggle",
+];
+
+/// Items of the page's More menu (`data-act="menu" data-item=...`) that are not on Windows yet.
+pub const UNSUPPORTED_MENU: &[&str] = &["present", "present-off", "open-sheet", "switch-call", "settings", "home"];
+
+/// Page boxes that only hold unsupported controls, hidden as a whole so no empty row is left.
+pub const UNSUPPORTED_HIDE: &[&str] = &["#homeBtn", "#recCtl", "#briefBar", "#projBar"];
+
+/// Messages the page posts that need nothing from the shell: layout notes of the Mac window, the page's own state, the
+/// usage log. Not controls, so nothing is hidden for them.
+pub const IGNORED_POSTS: &[&str] = &["usage", "pref", "size", "hide", "pin", "edit", "presenting", "transcript", "split", "expand", "zoom"];
+
+/// Posts whose only controls are in UNSUPPORTED_ACTS / UNSUPPORTED_MENU (logged if one still arrives).
+pub const UNSUPPORTED_POSTS: &[&str] = &[
+    "after", "ask-answer", "attach-deck", "commitment-done", "correct-context", "ext-tick", "liveprep", "meetend",
+    "notice", "onme-remove", "open-next", "open-source", "prepare-next", "prepdoc", "rec", "start", "stop-follow", "sys",
+];
+
+/// The line the tips window shows when HELP NOW or a typed question has no engine to answer it (no Claude key).
+pub fn no_key_line(ui_lang: &str) -> &'static str {
+    if ui_lang == "uk" {
+        "Для підказок потрібен ключ Claude API. Додайте його в головному вікні Pacenote."
+    } else {
+        "Tips need a Claude API key. Add it in the main Pacenote window."
+    }
+}
+
+/// JS that shows a line in the page (its warning toast, as the Mac uses for its own notes).
+pub fn toast_js(text: &str) -> String {
+    format!("window.toastMsg && window.toastMsg({})", serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()))
+}
+
+/// The engine's thread events file next to the tips file (ThreadInbox.threadsFile): `<stem>.threads.jsonl`.
+pub fn threads_file(tips: &str) -> Option<String> {
+    tips.strip_suffix(".tips.jsonl").map(|s| format!("{s}.threads.jsonl"))
+}
+
+/// {"t","kind":"thread","id","text","parent"} on one line, "" without an id or a text (ThreadInbox.line).
+pub fn thread_line(t: &str, id: &str, text: &str, parent: Option<&str>) -> String {
+    let (id, text) = (id.trim(), text.trim());
+    if id.is_empty() || text.is_empty() {
+        return String::new();
+    }
+    let mut m = serde_json::Map::new();
+    m.insert("t".into(), t.into());
+    m.insert("kind".into(), "thread".into());
+    m.insert("id".into(), id.into());
+    m.insert("text".into(), text.chars().take(2000).collect::<String>().into());
+    if let Some(p) = parent.map(str::trim).filter(|p| !p.is_empty()) {
+        m.insert("parent".into(), p.into());
+    }
+    Value::Object(m).to_string()
+}
+
+/// Where the tips window sits, in logical pixels, as it was left (remembered per line in state/tips-window.json).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Geometry {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// A saved window, kept on a visible monitor: any part of the title strip must be on some work area, else the
+/// window goes back to `fallback`. Size is limited to 320x360 at least and to the monitor it lands on.
+pub fn visible_geometry(saved: Geometry, areas: &[(f64, f64, f64, f64)], fallback: Geometry) -> Geometry {
+    let (min_w, min_h) = (320.0, 360.0);
+    let (w, h) = (saved.w.max(min_w), saved.h.max(min_h));
+    let strip = (saved.x, saved.y, saved.x + w, saved.y + 40.0);
+    let on = areas.iter().find(|(ax, ay, aw, ah)| {
+        let (l, t, r, b) = (strip.0.max(*ax), strip.1.max(*ay), strip.2.min(ax + aw), strip.3.min(ay + ah));
+        r - l >= 60.0 && b - t >= 20.0
+    });
+    match on {
+        Some((ax, ay, aw, ah)) => Geometry {
+            x: saved.x.min(ax + aw - 60.0).max(ax - w + 60.0),
+            y: saved.y.max(*ay).min(ay + ah - 40.0),
+            w: w.min(*aw),
+            h: h.min(*ah),
+        },
+        None => fallback,
+    }
+}
+
+pub fn geometry_path(data: &Path) -> PathBuf {
+    data.join("state").join("tips-window.json")
+}
+
+pub fn load_geometry(data: &Path) -> Option<Geometry> {
+    let g: Geometry = serde_json::from_slice(&fs::read(geometry_path(data)).ok()?).ok()?;
+    [g.x, g.y, g.w, g.h].iter().all(|v| v.is_finite()).then_some(g)
+}
+
+pub fn save_geometry(data: &Path, g: Geometry) {
+    if let Ok(b) = serde_json::to_vec(&g) {
+        let _ = fs::create_dir_all(data.join("state"));
+        let _ = fs::write(geometry_path(data), b);
+    }
+}
+
+/// How the panel is built (Prompter.swift's NSPanel): on top, out of the taskbar, hidden from screen capture
+/// (WDA_EXCLUDEFROMCAPTURE) and never shown with the focus. A test pins them so a refactor cannot drop one.
+pub struct Spec {
+    pub always_on_top: bool,
+    pub skip_taskbar: bool,
+    pub content_protected: bool,
+    pub focused: bool,
+}
+pub const SPEC: Spec = Spec { always_on_top: true, skip_taskbar: true, content_protected: true, focused: false };
 
 /// Where the panel opens: the top right corner of the screen's work area (above the taskbar), 16 px in, in logical
 /// pixels, as the Mac panel sits at the screen's right edge. It never covers the main window's top left corner.
@@ -223,7 +347,7 @@ pub fn find_notes(md: &Path) -> Option<PathBuf> {
     [dir.join(&want), dir.join(".work").join(&want)].into_iter().find(|p| p.exists())
 }
 
-/// What a message of the page asks the shell to do. Slice 1 acts on the call itself; the rest is logged.
+/// What a message of the page asks the shell to do: the call itself, a line for the engine's inbox, or nothing.
 #[derive(Debug, PartialEq)]
 pub enum Action {
     EndCall,
@@ -232,22 +356,113 @@ pub enum Action {
     Ask(String),
     /// A window setting for the recorder and the engine (pause, languages, who is who), as the Mac writes it.
     Setting(String, Value),
+    /// Several settings of one message, in order (a speaker's name and side).
+    Settings(Vec<(String, Value)>),
+    /// An ask thread line: a question typed in the window, or a follow-up (id, text, parent).
+    Thread(String, String, Option<String>),
     Ready,
     Log(String),
     Ignore,
 }
 
+fn s<'a>(m: &'a Value, k: &str) -> &'a str {
+    m.get(k).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+fn setting(key: &str, v: String) -> Action {
+    Action::Setting(key.to_string(), Value::String(v))
+}
+
+/// The tip_feedback value of a rating, as Prompter.swift writes it: `<verdict>|<key>[|r=a,b][|c=<comment>]`.
+fn rate_value(m: &Value) -> Option<String> {
+    let (v, key) = (s(m, "verdict"), s(m, "key"));
+    if !["used", "partly", "not_useful"].contains(&v) || key.is_empty() {
+        return None;
+    }
+    let reasons: Vec<&str> = m
+        .get("reasons")
+        .and_then(|r| r.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str()).filter(|x| ["wrong_fact", "late", "too_long", "off_topic", "not_for_client"].contains(x)).collect())
+        .unwrap_or_default();
+    let comment: String = s(m, "comment").replace('|', "/").trim().chars().take(300).collect();
+    let mut out = format!("{v}|{key}");
+    if !reasons.is_empty() {
+        out += &format!("|r={}", reasons.join(","));
+    }
+    if !comment.is_empty() {
+        out += &format!("|c={comment}");
+    }
+    Some(out)
+}
+
 pub fn action(m: &Value) -> Action {
-    let a = m.get("action").and_then(|v| v.as_str()).unwrap_or("");
-    let item = m.get("item").and_then(|v| v.as_str()).unwrap_or("");
+    let a = s(m, "action");
+    let item = s(m, "item");
     match a {
         "menu" if item == "end-call" => Action::EndCall,
+        "menu" if item == "clear-speakers" => Action::Setting("speakers_clear".into(), Value::Bool(true)),
+        "name-speaker" => {
+            // as Prompter.swift: S<n> and a name; the side only when given (the recorder reads both from the inbox)
+            let (sid, name, side) = (s(m, "speakerId"), s(m, "name").trim(), s(m, "side"));
+            let ok = sid.len() > 1 && sid.starts_with('S') && sid[1..].chars().all(|c| c.is_ascii_digit());
+            if !ok || name.is_empty() {
+                return Action::Ignore;
+            }
+            let mut v = vec![("speaker_name".to_string(), Value::String(format!("{sid}|{name}")))];
+            if !side.is_empty() {
+                v.push(("speaker_side".to_string(), Value::String(format!("{sid}|{side}"))));
+            }
+            Action::Settings(v)
+        }
         "mute" => Action::Mute(m.get("on").and_then(|v| v.as_bool()).unwrap_or(false)),
         "help" => Action::Ask("sos".into()),
         "ask" => match m.get("text").and_then(|v| v.as_str()).map(str::trim) {
             Some(t) if !t.is_empty() => Action::Ask(t.chars().take(2000).collect()),
             _ => Action::Ignore,
         },
+        "thread" => {
+            let (id, text) = (s(m, "id").trim(), s(m, "text").trim());
+            if id.is_empty() || text.is_empty() {
+                Action::Ignore
+            } else {
+                Action::Thread(id.into(), text.into(), Some(s(m, "parent").trim().to_string()).filter(|p| !p.is_empty()))
+            }
+        }
+        "shorter" => match s(m, "say") {
+            "" => Action::Ignore,
+            say => Action::Ask(format!("shorter: one sentence I can say now, same facts: {say}").chars().take(2000).collect()),
+        },
+        "said" => match s(m, "key") {
+            "" => Action::Ignore,
+            k => setting("tip_feedback", format!("used|{k}")),
+        },
+        "rate" => rate_value(m).map(|v| setting("tip_feedback", v)).unwrap_or(Action::Ignore),
+        "agenda" => match (s(m, "id"), s(m, "state")) {
+            ("", _) | (_, "") => Action::Ignore,
+            (id, st) => setting("agenda_state", format!("{id}|{st}")),
+        },
+        "agenda-undo" => setting("agenda_undo", "1".into()),
+        "onme-toggle" => {
+            let (id, text) = (s(m, "id"), s(m, "text"));
+            if id.starts_with("m:") && !text.is_empty() {
+                let done = m.get("done").and_then(|v| v.as_bool()).unwrap_or(false);
+                setting("onme_state", format!("{text}|{}", if done { "done" } else { "open" }))
+            } else {
+                Action::Ignore
+            }
+        }
+        "onme-fix" => match s(m, "text") {
+            "" => Action::Ignore,
+            text => setting("onme_fix", format!("{text}|{}", s(m, "newText").trim())),
+        },
+        "onme-mine" => {
+            let text = s(m, "text").replace('|', " ");
+            if text.trim().is_empty() {
+                return Action::Ignore;
+            }
+            let tail = if m.get("typed").and_then(|v| v.as_bool()) == Some(true) { "@typed".to_string() } else { s(m, "fromText").replace('|', " ") };
+            setting("onme_mine", format!("{text}|{}|{tail}", s(m, "fromId")))
+        }
         "setting" => match (m.get("key").and_then(|v| v.as_str()), m.get("value")) {
             (Some(k), v) if !k.is_empty() && k.len() <= 40 && v.is_none_or(|v| !v.is_object() && !v.is_array()) => {
                 Action::Setting(k.to_string(), v.cloned().unwrap_or(Value::Null))
@@ -255,12 +470,8 @@ pub fn action(m: &Value) -> Action {
             _ => Action::Ignore,
         },
         "ready" => Action::Ready,
-        "usage" | "size" | "pref" => Action::Ignore,
-        "jserror" => Action::Log(format!(
-            "page error in {}: {}",
-            m.get("where").and_then(|v| v.as_str()).unwrap_or("?"),
-            m.get("msg").and_then(|v| v.as_str()).unwrap_or("")
-        )),
+        x if IGNORED_POSTS.contains(&x) => Action::Ignore,
+        "jserror" => Action::Log(format!("page error in {}: {}", s(m, "where"), s(m, "msg"))),
         other => Action::Log(format!("not on Windows yet: {other} {item}").trim_end().to_string()),
     }
 }
@@ -376,8 +587,160 @@ mod tests {
         assert_eq!(action(&json!({"action": "ask", "text": " "})), Action::Ignore);
         assert_eq!(action(&json!({"action": "ready"})), Action::Ready);
         assert_eq!(action(&json!({"action": "usage", "e": "x"})), Action::Ignore);
-        assert_eq!(action(&json!({"action": "rate", "id": 3})), Action::Log("not on Windows yet: rate".into()));
+        assert_eq!(action(&json!({"action": "rate", "id": 3})), Action::Ignore, "a rating without verdict and key is dropped, as on the Mac");
+        assert_eq!(action(&json!({"action": "rec", "a": "start"})), Action::Log("not on Windows yet: rec".into()));
         assert!(matches!(action(&json!({"action": "jserror", "where": "feed", "msg": "boom"})), Action::Log(s) if s.contains("boom")));
+    }
+
+    fn st(k: &str, v: &str) -> Action {
+        Action::Setting(k.into(), json!(v))
+    }
+
+    #[test]
+    fn rate_said_agenda_and_on_me_write_the_values_the_mac_writes() {
+        assert_eq!(action(&json!({"action": "said", "id": "c1", "key": "k1"})), st("tip_feedback", "used|k1"));
+        let r = json!({"action": "rate", "verdict": "not_useful", "key": "k1", "reasons": ["late", "bogus", "too_long"], "comment": " a|b "});
+        assert_eq!(action(&r), st("tip_feedback", "not_useful|k1|r=late,too_long|c=a/b"));
+        assert_eq!(action(&json!({"action": "rate", "verdict": "great", "key": "k1"})), Action::Ignore);
+        assert_eq!(action(&json!({"action": "rate", "verdict": "used", "key": ""})), Action::Ignore);
+        assert_eq!(action(&json!({"action": "agenda", "id": "a2", "title": "Pricing", "state": "done"})), st("agenda_state", "a2|done"));
+        assert_eq!(action(&json!({"action": "agenda", "id": "a2"})), Action::Ignore);
+        assert_eq!(action(&json!({"action": "agenda-undo"})), st("agenda_undo", "1"));
+        assert_eq!(action(&json!({"action": "onme-toggle", "id": "m:7", "done": true, "text": "Send Mike the quote"})), st("onme_state", "Send Mike the quote|done"));
+        assert_eq!(action(&json!({"action": "onme-toggle", "id": "c-7", "done": true, "text": "x"})), Action::Ignore, "only the call's own items");
+        assert_eq!(action(&json!({"action": "onme-fix", "text": "Send quote", "newText": " Send Emily the quote "})), st("onme_fix", "Send quote|Send Emily the quote"));
+        assert_eq!(action(&json!({"action": "onme-fix", "text": "Send quote", "newText": ""})), st("onme_fix", "Send quote|"));
+        assert_eq!(action(&json!({"action": "onme-mine", "text": "Call Emily|now", "fromId": "t3", "fromText": "a|b"})), st("onme_mine", "Call Emily now|t3|a b"));
+        assert_eq!(action(&json!({"action": "onme-mine", "text": "Call Emily", "typed": true})), st("onme_mine", "Call Emily||@typed"));
+        assert_eq!(
+            action(&json!({"action": "shorter", "id": "c1", "say": "We can start in May."})),
+            Action::Ask("shorter: one sentence I can say now, same facts: We can start in May.".into())
+        );
+        assert_eq!(action(&json!({"action": "shorter", "say": ""})), Action::Ignore);
+    }
+
+    #[test]
+    fn speakers_are_named_and_cleared_as_on_the_mac() {
+        assert_eq!(
+            action(&json!({"action": "name-speaker", "speakerId": "S2", "name": " Emily ", "side": "them"})),
+            Action::Settings(vec![("speaker_name".into(), json!("S2|Emily")), ("speaker_side".into(), json!("S2|them"))])
+        );
+        assert_eq!(action(&json!({"action": "name-speaker", "speakerId": "S2", "name": "Mike"})), Action::Settings(vec![("speaker_name".into(), json!("S2|Mike"))]));
+        assert_eq!(action(&json!({"action": "name-speaker", "speakerId": "x2", "name": "Mike"})), Action::Ignore);
+        assert_eq!(action(&json!({"action": "name-speaker", "speakerId": "S2", "name": " "})), Action::Ignore);
+        assert_eq!(action(&json!({"action": "menu", "item": "clear-speakers"})), Action::Setting("speakers_clear".into(), json!(true)));
+    }
+
+    #[test]
+    fn a_typed_question_is_a_thread_line_the_engine_reads() {
+        assert_eq!(
+            action(&json!({"action": "thread", "id": " q1 ", "text": " What did Mike say? "})),
+            Action::Thread("q1".into(), "What did Mike say?".into(), None)
+        );
+        assert_eq!(action(&json!({"action": "thread", "id": "q2", "text": "More", "parent": "q1"})), Action::Thread("q2".into(), "More".into(), Some("q1".into())));
+        assert_eq!(action(&json!({"action": "thread", "id": "", "text": "x"})), Action::Ignore);
+        assert_eq!(thread_line("10:31:40", "q1", "Hi", None), "{\"id\":\"q1\",\"kind\":\"thread\",\"t\":\"10:31:40\",\"text\":\"Hi\"}");
+        assert_eq!(thread_line("10:31:40", "q2", "Hi", Some("q1")), "{\"id\":\"q2\",\"kind\":\"thread\",\"parent\":\"q1\",\"t\":\"10:31:40\",\"text\":\"Hi\"}");
+        assert_eq!(thread_line("t", "", "Hi", None), "");
+        assert_eq!(threads_file("C:/c/a.app.tips.jsonl").as_deref(), Some("C:/c/a.app.threads.jsonl"));
+        assert_eq!(threads_file("C:/c/a.jsonl"), None);
+    }
+
+    /// Every message the shared page can post is wired, deliberately ignored, or its controls are hidden on Windows:
+    /// no control is left that does nothing. Reads the page itself, so a new `post('x'` fails here until it is placed.
+    #[test]
+    fn every_post_of_the_page_is_wired_ignored_or_hidden() {
+        let page = include_str!("../../../../app/Resources/tips/tips.js");
+        let mut names = std::collections::BTreeSet::new();
+        for part in page.split("post('").skip(1) {
+            if let Some(n) = part.split('\'').next().filter(|n| n.chars().all(|c| c.is_ascii_lowercase() || c == '-')) {
+                names.insert(n.to_string());
+            }
+        }
+        assert!(names.len() > 30, "found only {names:?}");
+        let wired = ["name-speaker", "menu", "mute", "help", "ask", "setting", "ready", "jserror", "said", "rate", "shorter", "thread", "agenda", "agenda-undo", "onme-toggle", "onme-fix", "onme-mine"];
+        let mut unplaced = vec![];
+        for n in &names {
+            let (w, i, u) = (wired.contains(&n.as_str()), IGNORED_POSTS.contains(&n.as_str()), UNSUPPORTED_POSTS.contains(&n.as_str()));
+            if !(w || i || u) {
+                unplaced.push(n.clone());
+            }
+            let a = action(&json!({"action": n, "id": "x", "key": "k", "text": "t", "say": "s", "verdict": "used", "state": "open", "on": true}));
+            assert!(!(u && !matches!(a, Action::Log(_))), "{n} is listed unsupported but acts");
+            assert!(!(i && a != Action::Ignore), "{n} is listed ignored but acts");
+        }
+        assert!(unplaced.is_empty(), "posts nobody handles: {unplaced:?}");
+        // the other way round: every hidden control and box exists in the page (a typo would hide nothing)
+        for a in UNSUPPORTED_ACTS {
+            assert!(page.contains(&format!("'{a}'")) || page.contains(&format!("\"{a}\"")) || page.contains(&format!("data-act=\"{a}\"")), "no control {a} in the page");
+        }
+        for m in UNSUPPORTED_MENU {
+            assert!(page.contains(&format!("'{m}'")), "no menu item {m} in the page");
+        }
+        let html = include_str!("../../../../app/Resources/tips/index.html");
+        for h in UNSUPPORTED_HIDE {
+            assert!(html.contains(&format!("id=\"{}\"", &h[1..])) || page.contains(&format!("id=\"{}\"", &h[1..])), "no box {h}");
+        }
+    }
+
+    #[test]
+    fn the_prefs_tell_the_page_it_is_on_windows() {
+        let s = prefs_script("en");
+        assert!(s.contains("\"platform\":\"windows\"") && s.contains("\"unsupported\":{"));
+        assert!(s.contains("\"liveprep\"") && s.contains("\"present\"") && s.contains("#recCtl"));
+        assert!(!s.contains('\u{2014}'));
+    }
+
+    #[test]
+    fn the_no_key_line_speaks_the_window_language() {
+        assert!(no_key_line("en").contains("Claude API key"));
+        assert!(no_key_line("uk").contains("ключ Claude API"));
+        assert_eq!(no_key_line("de"), no_key_line("en"));
+        assert_eq!(toast_js("a \"b\""), "window.toastMsg && window.toastMsg(\"a \\\"b\\\"\")");
+    }
+
+    fn g(x: f64, y: f64, w: f64, h: f64) -> Geometry {
+        Geometry { x, y, w, h }
+    }
+
+    #[test]
+    fn a_remembered_window_stays_on_a_visible_monitor() {
+        let one = [(0.0, 0.0, 1920.0, 1040.0)];
+        let fb = g(1464.0, 16.0, 440.0, 680.0);
+        assert_eq!(visible_geometry(g(100.0, 100.0, 500.0, 600.0), &one, fb), g(100.0, 100.0, 500.0, 600.0));
+        // the monitor it was on is gone (second monitor to the right, unplugged): the default spot
+        assert_eq!(visible_geometry(g(2300.0, 100.0, 440.0, 680.0), &one, fb), fb);
+        // a second monitor to the left (negative origin) is a valid place
+        let two = [(-1920.0, 0.0, 1920.0, 1040.0), (0.0, 0.0, 1920.0, 1040.0)];
+        assert_eq!(visible_geometry(g(-1800.0, 50.0, 440.0, 680.0), &two, fb), g(-1800.0, 50.0, 440.0, 680.0));
+        // mostly off the right edge but 120 px still on it: kept
+        let r = visible_geometry(g(1800.0, 100.0, 440.0, 680.0), &one, fb);
+        assert_eq!((r.x, r.y), (1800.0, 100.0));
+        // only 20 px on the monitor: not reachable, back to the default spot
+        assert_eq!(visible_geometry(g(1900.0, 100.0, 440.0, 680.0), &one, fb), fb);
+        // under the taskbar: the title strip comes back to the work area
+        assert_eq!(visible_geometry(g(100.0, 5000.0, 440.0, 680.0), &one, fb), fb);
+        assert_eq!(visible_geometry(g(100.0, 1010.0, 440.0, 680.0), &one, fb).y, 1000.0);
+        // a size below the page's minimum, or bigger than the screen, is brought to a usable one
+        assert_eq!(visible_geometry(g(0.0, 0.0, 100.0, 100.0), &one, fb), g(0.0, 0.0, 320.0, 360.0));
+        assert_eq!(visible_geometry(g(0.0, 0.0, 5000.0, 5000.0), &one, fb), g(0.0, 0.0, 1920.0, 1040.0));
+    }
+
+    #[test]
+    fn the_geometry_is_kept_per_line_in_its_data_folder() {
+        let d = tmp("geo");
+        assert_eq!(load_geometry(&d), None);
+        save_geometry(&d, g(10.0, 20.0, 450.0, 640.0));
+        assert_eq!(load_geometry(&d), Some(g(10.0, 20.0, 450.0, 640.0)));
+        fs::write(geometry_path(&d), "not json").unwrap();
+        assert_eq!(load_geometry(&d), None);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_panel_is_on_top_quiet_and_hidden_from_capture() {
+        assert!(SPEC.always_on_top && SPEC.skip_taskbar && SPEC.content_protected);
+        assert!(!SPEC.focused, "the panel never takes the focus from the meeting");
     }
 
     #[test]

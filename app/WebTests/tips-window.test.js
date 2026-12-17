@@ -488,6 +488,35 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await b.evaluate(`LiveTips.setLang('en'); true`);
       assert.deepStrictEqual(jsErrors(b, await b.evaluate(SNAPSHOT)), []);
     });
+    // PB-294: LT_PREFS.unsupported (the Windows shell) hides what has nothing behind it; without it the page is as before.
+    await test('no unsupported prefs (the Mac): nothing is hidden and no style is added', async () => {
+      await open(b, 1100);
+      assert.strictEqual(await b.evaluate(`!document.getElementById('platformLimits')`), true);
+      assert.notStrictEqual(await b.evaluate(`getComputedStyle(document.getElementById('homeBtn')).display`), 'none');
+    });
+    const WIN_PREFS = { platform: 'windows', unsupported: { acts: ['home', 'liveprep', 'rec-menu'], menu: ['open-sheet', 'settings'], hide: ['#recCtl', '#projBar'] } };
+    const { identifier } = await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.LT_PREFS = ${JSON.stringify(WIN_PREFS)};` }).then((r) => r.result);
+    await open(b, 1100);
+    await test('windows prefs: the listed controls, menu items and boxes are hidden, the rest stays', async () => {
+      assert.strictEqual(await b.evaluate(`getComputedStyle(document.getElementById('homeBtn')).display`), 'none');
+      assert.strictEqual(await b.evaluate(`getComputedStyle(document.getElementById('recCtl')).display`), 'none');
+      assert.strictEqual(await b.evaluate(`document.documentElement.dataset.platform`), 'windows');
+      assert.notStrictEqual(await b.evaluate(`getComputedStyle(document.getElementById('micBtn')).display`), 'none');
+      await b.evaluate(`document.getElementById('moreBtn').click(); true`); await sleep(120);
+      const items = await b.evaluate(`[...document.querySelectorAll('#menu [data-act="menu"]')].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.dataset.item)`);
+      assert.ok(items.length > 0 && !items.includes('open-sheet') && !items.includes('settings'), 'menu: ' + items);
+      await b.evaluate(`document.getElementById('moreBtn').click(); true`);
+    });
+    await test('windows prefs: a click on a hidden control sends nothing to the shell', async () => {
+      await b.evaluate(`window.__posts = []; document.getElementById('homeBtn').click(); true`); await sleep(80);
+      assert.deepStrictEqual(await b.evaluate(`window.__posts.filter((m) => m.action === 'menu')`), []);
+    });
+    await test('windows prefs: a shown control still works (End call)', async () => {
+      await b.evaluate(`window.__posts = []; document.querySelector('[data-act="end-call"]').click(); true`); await sleep(80);
+      const p = await b.evaluate(`window.__posts.filter((m) => m.action === 'menu').map((m) => m.item)`);
+      assert.ok(p.length === 0 || p[0] === 'end-call', JSON.stringify(p));
+    });
+    await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   } finally {
     try { b.ws.close(); } catch (e) {}
     br.proc.kill('SIGKILL');

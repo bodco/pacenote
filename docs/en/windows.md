@@ -35,7 +35,11 @@ Prod and Dev install side by side and never share data, keys or updates.
 3. The tips window opens at the top right of the screen, on top of other windows, and is hidden from screen sharing
    and screenshots. It is the Mac's tips window: the transcript, the tips, HELP NOW and typed questions, pause, mute
    and End call. It does not take the focus from the meeting when it opens or when a tip arrives; click into it to
-   type a question.
+   type a question. Controls that need something Windows does not have yet (recording the call, presentation mode,
+   the preparation strip, Home and Settings from the window, the Meeting Sheet) are not shown there.
+   Without a Claude API key, HELP NOW and a typed question show a line that tips need the key (add it in the main
+   window). The window follows the interface language chosen for the call, and remembers its size and place between
+   calls (it comes back to the top right if that monitor is gone).
 4. While a call runs, three shortcuts work from any app: Ctrl+Alt+H for HELP NOW, Ctrl+Alt+P to pause or resume the
    tips and the transcript, Ctrl+Alt+M to turn your microphone off or on (the Mac's Control-Option-H, P and M). They
    are free again after the call. If another app already holds one, the call goes on without it (`logs\window.log`

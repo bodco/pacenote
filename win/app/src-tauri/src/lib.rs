@@ -33,6 +33,8 @@ struct Call(Arc<Mutex<Option<Child>>>);
 struct TipsPage {
     ready: AtomicBool,
     pending: Mutex<Vec<String>>,
+    /// True while the call has no tips engine (no Claude key): HELP NOW and typed questions answer with a line.
+    no_engine: AtomicBool,
 }
 
 impl TipsPage {
@@ -324,12 +326,13 @@ struct Live {
     engine: Option<Child>,
     tips: Option<tips::Tail>,
     transcript: Option<tips::Tail>,
+    threads: Option<tips::Tail>,
     last_status: String,
 }
 
 impl Live {
     fn new(_app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, last_status: String::new() }
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, threads: None, last_status: String::new() }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -353,6 +356,8 @@ impl Live {
             self.tips = Some(tips::Tail::new(tips_file));
             self.transcript = Some(tips::Tail::new(file));
             self.engine = self.start_engine(python, core, file, tips_file, s, &ui);
+            page.no_engine.store(self.engine.is_none(), Ordering::SeqCst);
+            self.threads = tips::threads_file(tips_file).map(tips::Tail::new);
         }
         let raw = s.to_string();
         if raw != self.last_status {
@@ -363,6 +368,12 @@ impl Live {
             let lines = tips::json_objects(t.lines());
             if !lines.is_empty() {
                 page.push(app, format!("window.addItems([{}])", lines.join(",")));
+            }
+        }
+        if let Some(t) = self.threads.as_mut() {
+            let lines = tips::json_objects(t.lines());
+            if !lines.is_empty() {
+                page.push(app, format!("window.addThreadEvents && window.addThreadEvents([{}])", lines.join(",")));
             }
         }
         if let Some(t) = self.transcript.as_mut() {
@@ -557,21 +568,51 @@ fn open_tips(app: &AppHandle) {
         return;
     }
     let (x, y) = app.primary_monitor().ok().flatten().map(|m| tips::panel_spot(m.work_area(), m.scale_factor(), 440.0 + 16.0)).unwrap_or((40.0, 40.0));
+    let data = line::data_dir(&line::current(), line::appdata()).ok();
+    // where the panel was left on this line, if that is still on a monitor (logical pixels)
+    let fallback = tips::Geometry { x, y, w: 440.0, h: 680.0 };
+    let areas: Vec<(f64, f64, f64, f64)> = app
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let (a, sc) = (m.work_area(), if m.scale_factor() > 0.0 { m.scale_factor() } else { 1.0 });
+            (a.position.x as f64 / sc, a.position.y as f64 / sc, a.size.width as f64 / sc, a.size.height as f64 / sc)
+        })
+        .collect();
+    let geo = data.as_deref().and_then(tips::load_geometry).map(|g| tips::visible_geometry(g, &areas, fallback)).unwrap_or(fallback);
     let r = WebviewWindowBuilder::new(app, "tips", WebviewUrl::App("tips/index.html".into()))
         .title("Pacenote tips")
-        .inner_size(440.0, 680.0)
-        .position(x, y)
+        .inner_size(geo.w, geo.h)
+        .position(geo.x, geo.y)
         .min_inner_size(320.0, 360.0)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .content_protected(true)
-        .focused(false)
+        .always_on_top(tips::SPEC.always_on_top)
+        .skip_taskbar(tips::SPEC.skip_taskbar)
+        .content_protected(tips::SPEC.content_protected)
+        .focused(tips::SPEC.focused)
         .initialization_script(tips::BRIDGE)
         .initialization_script(&tips::prefs_script(&ui_lang()))
         .build();
-    if let Err(e) = r {
-        eprintln!("tips window: {e}");
+    match r {
+        Ok(w) => {
+            let w2 = w.clone();
+            w.on_window_event(move |ev| {
+                if matches!(ev, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
+                    save_tips_geometry(&w2);
+                }
+            });
+        }
+        Err(e) => eprintln!("tips window: {e}"),
     }
+}
+
+/// Remembers where the panel is (logical pixels) in the line's data folder, for the next call.
+fn save_tips_geometry(w: &tauri::WebviewWindow) {
+    let (Ok(p), Ok(sz), Ok(sc), Ok(data)) = (w.outer_position(), w.inner_size(), w.scale_factor(), line::data_dir(&line::current(), line::appdata())) else { return };
+    if sz.width == 0 || sz.height == 0 || p.x <= -30000 {
+        return; // minimized or not yet laid out
+    }
+    tips::save_geometry(&data, tips::Geometry { x: p.x as f64 / sc, y: p.y as f64 / sc, w: sz.width as f64 / sc, h: sz.height as f64 / sc });
 }
 
 /// Shows the tips panel without taking the focus from the meeting (SW_SHOWNOACTIVATE; the Mac's nonactivatingPanel).
@@ -609,6 +650,15 @@ fn set_call_keys(app: &AppHandle, data: &std::path::Path, on: bool) {
     }
 }
 
+/// Without a tips engine (no Claude key) HELP NOW and a typed question get a line in the tips window; true = shown.
+fn no_engine_line(app: &AppHandle, page: &TipsPage) -> bool {
+    if !page.no_engine.load(Ordering::SeqCst) {
+        return false;
+    }
+    page.push(app, tips::toast_js(tips::no_key_line(&ui_lang())));
+    true
+}
+
 /// A message of the tips page (webkit.messageHandlers.liveTips.postMessage on the Mac).
 #[tauri::command]
 fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>, page: State<'_, TipsPage>) -> Result<(), String> {
@@ -617,9 +667,22 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
         tips::Action::EndCall => end_call(call.0.clone(), call::STOP_GRACE),
         tips::Action::Mute(on) => tips::set_muted(&data, on),
         tips::Action::Ask(text) => {
+            if no_engine_line(&app, &page) {
+                return Ok(());
+            }
             let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
             match inbox {
                 Some(p) => tips::append_line(&p, &tips::inbox_line(&tips::hms(), &text)),
+                None => Err("No call is running".into()),
+            }
+        }
+        tips::Action::Thread(id, text, parent) => {
+            if no_engine_line(&app, &page) {
+                return Ok(());
+            }
+            let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
+            match inbox {
+                Some(p) => tips::append_line(&p, &tips::thread_line(&tips::hms(), &id, &text, parent.as_deref())),
                 None => Err("No call is running".into()),
             }
         }
@@ -627,6 +690,13 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
             let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
             match inbox {
                 Some(p) => tips::append_line(&p, &tips::setting_line(&tips::hms(), &key, &value)),
+                None => Err("No call is running".into()),
+            }
+        }
+        tips::Action::Settings(list) => {
+            let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
+            match inbox {
+                Some(p) => list.iter().try_for_each(|(k, v)| tips::append_line(&p, &tips::setting_line(&tips::hms(), k, v))),
                 None => Err("No call is running".into()),
             }
         }
