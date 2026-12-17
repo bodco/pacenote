@@ -3,6 +3,7 @@ sections by Markdown heading), never through the model, checked against the sour
 the block visibly), several per call, kept in order and through Refresh (a changed file gives the new text), and sent
 to the tips window by the recorder. Every fixture is invented here (Orbit, Mike Carter, Emily Parker)."""
 import importlib
+import os
 import json
 import sys
 from pathlib import Path
@@ -456,7 +457,7 @@ def test_a_sheet_in_a_call_folder_finds_its_json_in_work(tmp_path):
     req["base"] = B.base_of({"project": {"root": str(root)}, "meeting": req["meeting"]})
     res = B.build(req, emit=quiet, responder=lambda s, u: json.dumps(ANSWER))
     assert res.get("done"), res
-    assert "/.work/" in res["sheet"]
+    assert os.sep + ".work" + os.sep in res["sheet"]
     md = str(B.CL.sidecar(req["base"], ".sheet.md"))
     assert "/.work/" not in md
     assert PRIVATE in Path(md).read_text(encoding="utf-8")

@@ -2,6 +2,7 @@
 Whisper's prompt before the brief's terms; the "heard as" variants are replaced by whole words, any case, in live lines
 and in recordings transcribed after the call. Invented example: "Lumenfield" heard as "Lumen field"."""
 import json
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -50,8 +51,9 @@ def test_dictionary_words_go_first_in_whisper_prompt(T):
 def test_recording_after_the_call_uses_the_dictionary(T, F, tmp_path, monkeypatch):
     root = tmp_path / "root"
     root.mkdir()
-    (root / "config.json").write_text(json.dumps({"dictionary": [{"word": "Lumenfield", "heard": ["Lumen field"]}]}))
+    (root / "config.json").write_text(json.dumps({"dictionary": [{"word": "Lumenfield", "heard": ["Lumen field"]}]}), encoding="utf-8")
     monkeypatch.setattr(T, "ROOT", root)
+    monkeypatch.setitem(sys.modules, "webrtcvad", None)     # the energy VAD: webrtcvad hears no speech in a tone
     prompts = []
 
     def fake(self, audio, language, prompt):

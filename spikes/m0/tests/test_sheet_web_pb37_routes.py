@@ -117,7 +117,7 @@ def test_claude_routes_get_read_lines_and_no_webfetch(site, tmp_path, monkeypatc
     assert set(files) == {s["id"] for s in web}
     prompt = PR.agent_prompt({}, "- overview", usable, files, texts, "en", ["en"])
     for s in web:
-        assert f"- {s['id']} (web_page" in prompt and f"Read {s['path']}" in prompt and s["uri"] in prompt
+        assert f"- {s['id']} (web_page" in prompt and f"Read {PR.posix(s['path'])}" in prompt and s["uri"] in prompt
         assert f"WebFetch {s['uri']} " not in prompt
     assert f"WebFetch {old['uri']} (this page only)" in prompt          # an old source keeps its line
     # criterion 8: the host allowlist is made from fetch sources only: researched pages add nothing
@@ -143,7 +143,7 @@ def test_build_on_a_claude_route_has_no_web_host_for_stored_pages(site, tmp_path
     res = B.build(req, emit=quiet)
     assert res.get("done"), res
     assert seen["hosts"] == [] and "WebFetch" not in seen["prompt"]
-    assert all(f"Read {s['path']}" in seen["prompt"] for s in web)
+    assert all(f"Read {PR.posix(s['path'])}" in seen["prompt"] for s in web)
     assert h.hits == []
 
 

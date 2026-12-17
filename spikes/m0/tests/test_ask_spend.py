@@ -243,7 +243,7 @@ def test_a_reservation_from_a_killed_process_still_counts(tmp_path):
             "hold, why = b.reserve('api', 'answer', sys.argv[3], [], sys.argv[4], 800)\n"
             "assert hold and why is None\nprint('reserved', flush=True)\ntime.sleep(60)\n")
     p = subprocess.Popen([sys.executable, "-c", code, str(tmp_path), repr(cap), MODEL, QUESTION],
-                         stdout=subprocess.PIPE, text=True, env=env())
+                         stdout=subprocess.PIPE, text=True, env=env(), encoding="utf-8")
     try:
         assert p.stdout.readline().strip() == "reserved"
     finally:

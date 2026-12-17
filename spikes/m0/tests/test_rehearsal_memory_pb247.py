@@ -110,7 +110,7 @@ def test_rehearsal_notes_write_no_decisions_and_no_what_changed(project, monkeyp
     assert json.loads(callnotes.register_path(reh).read_text(encoding="utf-8")) == []
     reg = (project / "live" / "commitments.jsonl").read_bytes()
     store = tmp_path / "store.db"
-    store.write_text("x")
+    store.write_text("x", encoding="utf-8")
     from livetips_m0.evidence import after as G5
     monkeypatch.setattr(G5, "store_file", lambda cfg: str(store))          # a store exists: the old code went on
     monkeypatch.setattr(callnotes, "_carry_register", lambda *a: pytest.fail("a rehearsal carried its register"))

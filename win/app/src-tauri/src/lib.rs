@@ -1,0 +1,730 @@
+//! Pacenote for Windows: the shell. Tray, one window, the line's folder and the Python core as a sidecar.
+//! The call logic stays in the shared Python core; this crate only does OS work.
+
+pub mod call;
+pub mod job;
+pub mod line;
+pub mod setup;
+pub mod tips;
+pub mod secret;
+pub mod sidecar;
+
+use serde::Serialize;
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::Child;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+/// The running core step, so Quit and a second Measure never leave a Python behind.
+#[derive(Default)]
+struct Running(Arc<Mutex<Option<Child>>>);
+
+/// The recorder of the call in progress (W4 step 5). One call at a time, as on the Mac.
+#[derive(Default)]
+struct Call(Arc<Mutex<Option<Child>>>);
+
+/// The tips page of the call: its pushes wait until the page says it is ready (W4 step 6).
+#[derive(Default)]
+struct TipsPage {
+    ready: AtomicBool,
+    pending: Mutex<Vec<String>>,
+}
+
+impl TipsPage {
+    fn push(&self, app: &AppHandle, js: String) {
+        if self.ready.load(Ordering::SeqCst) {
+            if let Some(w) = app.get_webview_window("tips") {
+                let _ = w.eval(&js);
+                return;
+            }
+        }
+        if let Ok(mut q) = self.pending.lock() {
+            q.push(js);
+        }
+    }
+    fn flush(&self, app: &AppHandle) {
+        self.ready.store(true, Ordering::SeqCst);
+        let q: Vec<String> = self.pending.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
+        if let Some(w) = app.get_webview_window("tips") {
+            for js in q {
+                let _ = w.eval(&js);
+            }
+        }
+    }
+}
+
+/// The core the installer carries (resources/core), found once at start.
+struct Bundled(Option<PathBuf>);
+
+/// True while the speech engine is being installed (no speed test meanwhile: the venv may be swapped).
+#[derive(Default)]
+struct Installing(Arc<AtomicBool>);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Overview {
+    line: line::Line,
+    data_dir: String,
+    core: Option<sidecar::Core>,
+    core_error: Option<String>,
+    /// The installed speech engine against this build's pins; None when this build carries no core (a dev run).
+    setup: Option<setup::Status>,
+}
+
+#[tauri::command]
+fn pn_overview(bundled: State<'_, Bundled>) -> Result<Overview, String> {
+    let l = line::current();
+    let data = line::data_dir(&l, line::appdata())?;
+    let (core, core_error) = match sidecar::probe_here(bundled.0.clone()) {
+        Ok(c) => (Some(c), None),
+        Err(e) => (None, Some(e)),
+    };
+    let setup = match &bundled.0 {
+        Some(b) => Some(setup::status(&data, b)?),
+        None => None,
+    };
+    Ok(Overview { line: l, data_dir: data.display().to_string(), core, core_error, setup })
+}
+
+/// Installs or updates the speech engine (setup.rs): lines stream as `pn://setup-line`, then `pn://setup-done`.
+#[tauri::command]
+fn pn_setup(app: AppHandle, bundled: State<'_, Bundled>, running: State<'_, Running>, installing: State<'_, Installing>) -> Result<(), String> {
+    let core = bundled.0.clone().ok_or("This build carries no speech engine")?;
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    if let Ok(mut g) = running.0.lock() {
+        if let Some(c) = g.as_mut() {
+            if c.try_wait().map_err(|e| e.to_string())?.is_none() {
+                return Err("Wait for the speed test to finish".into());
+            }
+        }
+    }
+    let flag = installing.0.clone();
+    if flag.swap(true, Ordering::SeqCst) {
+        return Err("The speech engine is being installed already".into());
+    }
+    std::thread::spawn(move || {
+        let r = setup::install(&data, &core, &mut |l| {
+            let _ = app.emit("pn://setup-line", BenchLine { text: l });
+        });
+        flag.store(false, Ordering::SeqCst);
+        let _ = app.emit("pn://setup-done", BenchDone { ok: r.is_ok(), error: r.err() });
+    });
+    Ok(())
+}
+
+/// The model the core would use for a call now (asr_choice show), as its JSON.
+#[tauri::command]
+async fn pn_speech_model(bundled: State<'_, Bundled>) -> Result<serde_json::Value, String> {
+    let bundled = bundled.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = sidecar::probe_here(bundled)?;
+        let data = line::data_dir(&line::current(), line::appdata())?;
+        std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+        let out = sidecar::asr_choice(&core, &data, "show").output().map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        serde_json::from_slice(&out.stdout).map_err(|e| format!("asr_choice show: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Clone, Serialize)]
+struct BenchLine {
+    text: String,
+}
+
+#[derive(Clone, Serialize)]
+struct BenchDone {
+    ok: bool,
+    error: Option<String>,
+}
+
+/// First-run benchmark: `asr_choice bench`, its lines stream to the page as `pn://bench-line`, then `pn://bench-done`.
+#[tauri::command]
+fn pn_bench(app: AppHandle, running: State<'_, Running>, bundled: State<'_, Bundled>, installing: State<'_, Installing>) -> Result<(), String> {
+    if installing.0.load(Ordering::SeqCst) {
+        return Err("Wait for the speech engine to finish installing".into());
+    }
+    let core = sidecar::probe_here(bundled.0.clone())?;
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+    let slot = running.0.clone();
+    let mut guard = slot.lock().map_err(|_| "busy")?;
+    if let Some(c) = guard.as_mut() {
+        if c.try_wait().map_err(|e| e.to_string())?.is_none() {
+            return Err("The speech model is being measured already".into());
+        }
+    }
+    let mut child = sidecar::asr_choice(&core, &data, "bench").spawn().map_err(|e| e.to_string())?;
+    let _ = job::adopt(&child);
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    *guard = Some(child);
+    drop(guard);
+    let err_tail = Arc::new(Mutex::new(Vec::<String>::new()));
+    if let Some(e) = stderr {
+        let tail = err_tail.clone();
+        std::thread::spawn(move || {
+            for l in BufReader::new(e).lines().map_while(Result::ok) {
+                let mut t = tail.lock().unwrap();
+                t.push(l);
+                if t.len() > 20 {
+                    t.remove(0);
+                }
+            }
+        });
+    }
+    std::thread::spawn(move || {
+        if let Some(o) = stdout {
+            for l in BufReader::new(o).lines().map_while(Result::ok) {
+                let _ = app.emit("pn://bench-line", BenchLine { text: l });
+            }
+        }
+        // Poll with the lock released between looks, so Quit (stop_core) is never held up by a long benchmark.
+        let ok = loop {
+            let look = match slot.lock() {
+                Ok(mut g) => match g.as_mut() {
+                    None => Some(false), // stopped by Quit
+                    Some(c) => match c.try_wait() {
+                        Ok(Some(s)) => Some(s.success()),
+                        Ok(None) => None,
+                        Err(_) => Some(false),
+                    },
+                },
+                Err(_) => Some(false),
+            };
+            if let Some(ok) = look {
+                break ok;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let error = (!ok).then(|| err_tail.lock().map(|t| t.join("\n")).unwrap_or_default());
+        let _ = app.emit("pn://bench-done", BenchDone { ok, error });
+    });
+    Ok(())
+}
+
+/// Starts a call: control/start.json, then the recorder from the line's folder. Its state streams as
+/// `pn://call-status` once a second; `pn://call-done` when the recorder has exited.
+#[tauri::command]
+fn pn_call_start(
+    app: AppHandle,
+    args: call::StartArgs,
+    call: State<'_, Call>,
+    running: State<'_, Running>,
+    bundled: State<'_, Bundled>,
+    installing: State<'_, Installing>,
+) -> Result<(), String> {
+    if installing.0.load(Ordering::SeqCst) {
+        return Err("Wait for the speech engine to finish installing".into());
+    }
+    if let Ok(mut g) = running.0.lock() {
+        if let Some(c) = g.as_mut() {
+            if c.try_wait().map_err(|e| e.to_string())?.is_none() {
+                return Err("Wait for the speed test to finish".into());
+            }
+        }
+    }
+    let l = line::current();
+    let data = line::data_dir(&l, line::appdata())?;
+    if let Some(b) = &bundled.0 {
+        let st = setup::status(&data, b)?;
+        if !st.ready {
+            return Err("Install the speech engine first".into());
+        }
+    }
+    let core = sidecar::probe_here(bundled.0.clone())?;
+    let slot = call.0.clone();
+    let mut guard = slot.lock().map_err(|_| "busy")?;
+    if let Some(c) = guard.as_mut() {
+        if c.try_wait().map_err(|e| e.to_string())?.is_none() {
+            return Err("A call is already running".into());
+        }
+    }
+    // As the Mac's CallEngine does before every call: the recorder in the line's folder matches the installed build
+    // (an update brings new modules; a file changed by hand comes back). Byte compare, cheap when nothing changed.
+    setup::verify_core(&core.root, &data)?;
+    let docs = app.path().document_dir().map_err(|e| e.to_string())?;
+    let req = call::start_request(&args, &call::default_project_dir(&docs, &l.product_name))?;
+    call::prepare(&data, &req)?;
+    let child = call::recorder(&core.python, &data)?.spawn().map_err(|e| format!("cannot start the recorder: {e}"))?;
+    let _ = job::adopt(&child);
+    *guard = Some(child);
+    drop(guard);
+    set_call_menu(&app, true);
+    let python = core.python.clone();
+    let core_root = core.root.clone();
+    let identifier = l.credential_target.clone();
+    let identifier2 = l.credential_target.clone();
+    std::thread::spawn(move || {
+        let mut last: Option<call::CallView> = None;
+        let mut live = Live::new(&app, &data, req, identifier);
+        let mut tick = 0u64;
+        let ok = loop {
+            tick += 1;
+            if let Some(s) = call::read_status(&data) {
+                let v = call::view(&s);
+                if last.as_ref() != Some(&v) {
+                    let _ = app.emit("pn://call-status", v.clone());
+                    last = Some(v);
+                }
+                live.feed(&app, &s, &python, &core_root);
+            }
+            let look = match slot.lock() {
+                Ok(mut g) => match g.as_mut() {
+                    None => Some(false),
+                    Some(c) => match c.try_wait() {
+                        Ok(Some(s)) => Some(s.success()),
+                        Ok(None) => None,
+                        Err(_) => Some(false),
+                    },
+                },
+                Err(_) => Some(false),
+            };
+            if let Some(ok) = look {
+                break ok;
+            }
+            let _ = tick;
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        };
+        if let Ok(mut g) = slot.lock() {
+            *g = None;
+        }
+        if let Some(s) = call::read_status(&data) {
+            live.feed(&app, &s, &python, &core_root); // the last lines and the stopped status
+        }
+        live.end();
+        set_call_menu(&app, false);
+        let file = call::read_status(&data).map(|s| call::view(&s).file).or(last.map(|v| v.file)).unwrap_or_default();
+        let error = (!ok).then(|| recorder_tail(&data));
+        let _ = app.emit("pn://call-done", CallDone { ok, file: file.clone(), error });
+        if ok && !file.is_empty() {
+            write_notes(&app, &python, &core_root, &data, &identifier2, PathBuf::from(file));
+        }
+    });
+    Ok(())
+}
+
+/// The live part of a call: the tips engine and the panel's feed from the call's files (Prompter.swift's tick).
+struct Live {
+    data: PathBuf,
+    req: serde_json::Value,
+    identifier: String,
+    started: bool,
+    engine: Option<Child>,
+    tips: Option<tips::Tail>,
+    transcript: Option<tips::Tail>,
+    last_status: String,
+}
+
+impl Live {
+    fn new(_app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, last_status: String::new() }
+    }
+
+    /// The first status that names the call's files opens the panel and starts the tips engine; every status after
+    /// that pushes what is new.
+    fn feed(&mut self, app: &AppHandle, s: &serde_json::Value, python: &std::path::Path, core: &std::path::Path) {
+        let file = s.get("file").and_then(|v| v.as_str()).unwrap_or("");
+        let tips_file = s.get("tips_file").and_then(|v| v.as_str()).unwrap_or("");
+        if file.is_empty() || tips_file.is_empty() {
+            return;
+        }
+        let page = app.state::<TipsPage>();
+        if !self.started {
+            self.started = true;
+            page.ready.store(false, Ordering::SeqCst);
+            if let Ok(mut q) = page.pending.lock() {
+                q.clear();
+            }
+            open_tips(app);
+            let ui = self.req.get("ui_lang").and_then(|v| v.as_str()).unwrap_or("en").to_string();
+            page.push(app, format!("window.LiveTips && LiveTips.setLang('{}')", if ui == "uk" { "uk" } else { "en" }));
+            self.tips = Some(tips::Tail::new(tips_file));
+            self.transcript = Some(tips::Tail::new(file));
+            self.engine = self.start_engine(python, core, file, tips_file, s, &ui);
+        }
+        let raw = s.to_string();
+        if raw != self.last_status {
+            page.push(app, format!("window.setStatus({raw})"));
+            self.last_status = raw;
+        }
+        if let Some(t) = self.tips.as_mut() {
+            let lines = tips::json_objects(t.lines());
+            if !lines.is_empty() {
+                page.push(app, format!("window.addItems([{}])", lines.join(",")));
+            }
+        }
+        if let Some(t) = self.transcript.as_mut() {
+            let lines = t.lines();
+            let replaced = t.replaced;
+            if !lines.is_empty() || replaced {
+                let js = serde_json::to_string(&lines).unwrap_or_else(|_| "[]".into());
+                page.push(app, if replaced { format!("window.setTranscript && window.setTranscript({js})") } else { format!("window.addTranscript && window.addTranscript({js})") });
+            }
+        }
+    }
+
+    fn start_engine(&self, python: &std::path::Path, core: &std::path::Path, file: &str, tips_file: &str, s: &serde_json::Value, ui: &str) -> Option<Child> {
+        let key = match secret::get(&secret::target(&self.identifier)) {
+            Ok(Some(k)) => k,
+            Ok(None) => {
+                tips::log_window(&self.data, "tips engine not started: no Claude key (Settings in the main window)");
+                return None;
+            }
+            Err(e) => {
+                tips::log_window(&self.data, &format!("tips engine not started: {e}"));
+                return None;
+            }
+        };
+        let state = self.data.join("state");
+        let core_cfg: serde_json::Value = std::fs::read(self.data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let cfg = tips::sidecar_config(&self.req, &core_cfg, &self.data, &tips::tips_lang(&self.req, ui));
+        let cfg_path = state.join("sidecar-config.json");
+        std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).unwrap_or_default()).ok()?;
+        let inbox = s.get("inbox_file").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let md = PathBuf::from(file);
+        let stem = md.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        let out = self.data.join("runs").join(stem);
+        let status = state.join("status.json");
+        let (tips_out, inbox_p) = (PathBuf::from(tips_file), PathBuf::from(&inbox));
+        let files = tips::EngineFiles { config: &cfg_path, md: &md, status: &status, tips_out: &tips_out, inbox: &inbox_p, out: &out, state: &state };
+        match tips::engine(python, core, &self.data, &files, &key).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
+            Ok(child) => {
+                let _ = job::adopt(&child);
+                tips::log_window(&self.data, "tips engine started");
+                Some(child)
+            }
+            Err(e) => {
+                tips::log_window(&self.data, &format!("tips engine not started: {e}"));
+                None
+            }
+        }
+    }
+
+    /// After the recorder: the engine gets a moment to write its last tips, then it stops.
+    fn end(&mut self) {
+        if let Some(mut c) = self.engine.take() {
+            let t = std::time::Instant::now();
+            while t.elapsed() < std::time::Duration::from_secs(20) {
+                if !matches!(c.try_wait(), Ok(None)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfo {
+    /// False when this build has no updater key (a local build): nothing to check.
+    enabled: bool,
+    current: String,
+    available: Option<String>,
+    notes: Option<String>,
+}
+
+/// Is there a newer signed build at the line's feed? (Tauri updater, the signature is checked on install.)
+#[tauri::command]
+async fn pn_update_check(app: AppHandle) -> Result<UpdateInfo, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let current = app.package_info().version.to_string();
+    if line::current().updater_pubkey.is_empty() {
+        return Ok(UpdateInfo { enabled: false, current, available: None, notes: None });
+    }
+    let u = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| format!("update check: {e}"))?;
+    Ok(UpdateInfo { enabled: true, current, available: u.as_ref().map(|u| u.version.clone()), notes: u.and_then(|u| u.body) })
+}
+
+/// Downloads, checks and installs the update, then restarts. Never during a call.
+#[tauri::command]
+async fn pn_update_install(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let busy = app.try_state::<Call>().map(|c| c.0.lock().map(|g| g.is_some()).unwrap_or(true)).unwrap_or(false);
+    if busy {
+        return Err("End the call first".into());
+    }
+    let u = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?.ok_or("No update")?;
+    u.download_and_install(|_, _| {}, || {}).await.map_err(|e| format!("update: {e}"))?;
+    stop_core(&app);
+    app.restart();
+}
+
+#[derive(Clone, Serialize)]
+struct NotesDone {
+    ok: bool,
+    path: Option<String>,
+    error: Option<String>,
+}
+
+/// After a call: its notes (livetips_m0.callnotes), when the line has a Claude key. `pn://call-notes` when done.
+fn write_notes(app: &AppHandle, python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, identifier: &str, md: PathBuf) {
+    let Ok(Some(key)) = secret::get(&secret::target(identifier)) else { return };
+    if tips::find_notes(&md).is_some() {
+        return;
+    }
+    let _ = app.emit("pn://call-notes", NotesDone { ok: false, path: None, error: None }); // started
+    let r = tips::notes(python, core, data, &md, &key).and_then(|mut c| {
+        let mut child = c.spawn().map_err(|e| e.to_string())?;
+        let _ = job::adopt(&child);
+        child.wait().map_err(|e| e.to_string())
+    });
+    let path = tips::find_notes(&md).map(|p| p.display().to_string());
+    let ok = matches!(&r, Ok(s) if s.success()) && path.is_some();
+    let error = (!ok).then(|| match r {
+        Err(e) => e,
+        Ok(_) => "The notes were not written (see logs/notes.log)".into(),
+    });
+    let _ = app.emit("pn://call-notes", NotesDone { ok, path, error });
+}
+
+/// The tips panel: on top, out of the taskbar, hidden from screen capture (WDA_EXCLUDEFROMCAPTURE, as the Mac panel's
+/// sharingType none), the Mac page with the bridge for its messages.
+fn open_tips(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("tips") {
+        let _ = w.eval("location.reload()");
+        let _ = w.show();
+        return;
+    }
+    let r = WebviewWindowBuilder::new(app, "tips", WebviewUrl::App("tips/index.html".into()))
+        .title("Pacenote tips")
+        .inner_size(440.0, 680.0)
+        .min_inner_size(320.0, 360.0)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .content_protected(true)
+        .initialization_script(tips::BRIDGE)
+        .build();
+    if let Err(e) = r {
+        eprintln!("tips window: {e}");
+    }
+}
+
+/// A message of the tips page (webkit.messageHandlers.liveTips.postMessage on the Mac).
+#[tauri::command]
+fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>, page: State<'_, TipsPage>) -> Result<(), String> {
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    match tips::action(&msg) {
+        tips::Action::EndCall => end_call(call.0.clone(), call::STOP_GRACE),
+        tips::Action::Mute(on) => tips::set_muted(&data, on),
+        tips::Action::Ask(text) => {
+            let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
+            match inbox {
+                Some(p) => tips::append_line(&p, &tips::inbox_line(&tips::hms(), &text)),
+                None => Err("No call is running".into()),
+            }
+        }
+        tips::Action::Ready => {
+            page.flush(&app);
+            Ok(())
+        }
+        tips::Action::Log(s) => {
+            tips::log_window(&data, &s);
+            Ok(())
+        }
+        tips::Action::Ignore => Ok(()),
+    }
+}
+
+/// Whether this line has a Claude key in Credential Manager (the key itself never leaves the shell).
+#[tauri::command]
+fn pn_key_status() -> Result<bool, String> {
+    Ok(secret::get(&secret::target(&line::current().credential_target))?.is_some())
+}
+
+#[tauri::command]
+fn pn_key_set(key: String) -> Result<(), String> {
+    let k = secret::clean_key(&key)?;
+    let l = line::current();
+    secret::set(&secret::target(&l.credential_target), &l.product_name, &k)
+}
+
+#[tauri::command]
+fn pn_key_clear() -> Result<(), String> {
+    secret::delete(&secret::target(&line::current().credential_target))
+}
+
+#[derive(Clone, Serialize)]
+struct CallDone {
+    ok: bool,
+    file: String,
+    error: Option<String>,
+}
+
+/// The last lines of logs/recorder.log, for a call that stopped by itself.
+fn recorder_tail(data: &std::path::Path) -> String {
+    let t = std::fs::read_to_string(data.join("logs").join("recorder.log")).unwrap_or_default();
+    let lines: Vec<&str> = t.lines().collect();
+    lines[lines.len().saturating_sub(8)..].join("\n")
+}
+
+/// Ends the call: control/stop, and a kill if the recorder has not finished after call::STOP_GRACE.
+#[tauri::command]
+fn pn_call_stop(call: State<'_, Call>) -> Result<(), String> {
+    end_call(call.0.clone(), call::STOP_GRACE)
+}
+
+fn end_call(slot: Arc<Mutex<Option<Child>>>, grace: std::time::Duration) -> Result<(), String> {
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    if slot.lock().map(|g| g.is_none()).unwrap_or(true) {
+        return Err("No call is running".into());
+    }
+    call::request_stop(&data)?;
+    std::thread::spawn(move || {
+        let t = std::time::Instant::now();
+        while t.elapsed() < grace {
+            match slot.lock() {
+                Ok(mut g) => match g.as_mut() {
+                    None => return,
+                    Some(c) => {
+                        if !matches!(c.try_wait(), Ok(None)) {
+                            return;
+                        }
+                    }
+                },
+                Err(_) => return,
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        if let Ok(mut g) = slot.lock() {
+            if let Some(c) = g.as_mut() {
+                let _ = c.kill();
+            }
+        }
+    });
+    Ok(())
+}
+
+/// The call in progress, for a window that opens during a call.
+#[tauri::command]
+fn pn_call_state(call: State<'_, Call>) -> Option<call::CallView> {
+    let running = call.0.lock().map(|g| g.is_some()).unwrap_or(false);
+    let data = line::data_dir(&line::current(), line::appdata()).ok()?;
+    running.then(|| call::read_status(&data).map(|s| call::view(&s)).unwrap_or_default())
+}
+
+fn set_call_menu(app: &AppHandle, on: bool) {
+    if let Some(m) = app.try_state::<CallMenu>() {
+        let _ = m.start.set_enabled(!on);
+        let _ = m.end.set_enabled(on);
+    }
+}
+
+struct CallMenu {
+    start: MenuItem<tauri::Wry>,
+    end: MenuItem<tauri::Wry>,
+}
+
+/// Quit during a call: the recorder gets control/stop and a few seconds to write the transcript's end.
+fn stop_call_for_quit(app: &AppHandle) {
+    let Some(c) = app.try_state::<Call>() else { return };
+    let slot = c.0.clone();
+    let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { return };
+    if slot.lock().map(|g| g.is_none()).unwrap_or(true) {
+        return;
+    }
+    let _ = call::request_stop(&data);
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_secs(20) {
+        let done = match slot.lock() {
+            Ok(mut g) => g.as_mut().map(|c| !matches!(c.try_wait(), Ok(None))).unwrap_or(true),
+            Err(_) => true,
+        };
+        if done {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let left = slot.lock().ok().and_then(|mut g| g.take());
+    if let Some(mut c) = left {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+fn stop_core(app: &AppHandle) {
+    stop_call_for_quit(app);
+    if let Some(r) = app.try_state::<Running>() {
+        if let Ok(mut g) = r.0.lock() {
+            if let Some(mut c) = g.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let l = line::current();
+    let mut builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)));
+    if !l.updater_pubkey.is_empty() {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    builder
+        .manage(Running::default())
+        .manage(Installing::default())
+        .manage(Call::default())
+        .manage(TipsPage::default())
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_update_check, pn_update_install])
+        .setup(move |app| {
+            app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
+            let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;
+            let start = MenuItem::with_id(app, "start", "Start call...", true, None::<&str>)?;
+            let end = MenuItem::with_id(app, "end", "End call", false, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &start, &end, &quit])?;
+            app.manage(CallMenu { start: start.clone(), end: end.clone() });
+            let mut tray = TrayIconBuilder::with_id("pn-tray").tooltip(&l.product_name).menu(&menu);
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.on_menu_event(|app, e| match e.id().as_ref() {
+                "open" | "start" => show_main(app),
+                "end" => {
+                    if let Some(c) = app.try_state::<Call>() {
+                        let _ = end_call(c.0.clone(), call::STOP_GRACE);
+                    }
+                }
+                "quit" => {
+                    stop_core(app);
+                    app.exit(0);
+                }
+                _ => {}
+            })
+            .build(app)?;
+            Ok(())
+        })
+        .on_window_event(|w, e| {
+            // Closing the window keeps Pacenote in the tray, like the menu bar app on the Mac.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                api.prevent_close();
+                let _ = w.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("build the Pacenote shell")
+        .run(|app, e| {
+            if let tauri::RunEvent::Exit = e {
+                stop_core(app);
+            }
+        });
+}

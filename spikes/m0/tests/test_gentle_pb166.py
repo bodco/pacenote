@@ -102,7 +102,7 @@ def test_core_config_overrides_lt_index():
 def test_priority_background_band_and_io_throttle(monkeypatch):
     lc = FakeLibc()
     niced = []
-    monkeypatch.setattr(os, "nice", lambda n: niced.append(n) or (0 if n == 0 else n))
+    monkeypatch.setattr(os, "nice", lambda n: niced.append(n) or (0 if n == 0 else n), raising=False)
     done = G.apply_priority(10, True, True, libc=lc)
     assert ("setpriority", G.PRIO_DARWIN_PROCESS, 0, G.PRIO_DARWIN_BG) in lc.calls
     assert ("setiopolicy_np", G.IOPOL_TYPE_DISK, G.IOPOL_SCOPE_PROCESS, G.IOPOL_THROTTLE) in lc.calls
@@ -115,15 +115,27 @@ def test_priority_background_band_and_io_throttle(monkeypatch):
 
 def test_nice_is_not_applied_twice(monkeypatch):
     niced = []
-    monkeypatch.setattr(os, "nice", lambda n: niced.append(n) or 10)     # already at 10 (`nice -n 10` from the app)
+    monkeypatch.setattr(os, "nice", lambda n: niced.append(n) or 10, raising=False)     # already at 10 (`nice -n 10` from the app)
     G.apply_priority(10, False, False, libc=FakeLibc())
     assert niced == [0]
+
+
+@pytest.mark.skipif(not hasattr(os, "add_dll_directory"), reason="Windows only: the priority class stands for nice")
+def test_windows_priority_class_stands_for_nice_and_the_band():
+    import subprocess
+    import sys
+    code = ("from livetips_m0 import gentle as G; import json; "
+            "a = G.apply_priority(10, True, True); b = G.set_band(False); print(json.dumps([a, b]))")
+    out = subprocess.run([sys.executable, "-c", code], cwd=str(Path(G.__file__).parents[1]), capture_output=True,
+                         text=True, encoding="utf-8", timeout=60)
+    a, b = json.loads(out.stdout)
+    assert a == {"nice": 10, "background": True, "io_throttle": True} and b["background"] is True
 
 
 def test_lt_index_lowers_itself(monkeypatch):
     S = semantic()
     lc = FakeLibc()
-    monkeypatch.setattr(os, "nice", lambda n: 0 if n == 0 else n)
+    monkeypatch.setattr(os, "nice", lambda n: 0 if n == 0 else n, raising=False)
     done = S.lower_priority(S.GENTLE, libc=lc)
     assert done == {"nice": 10, "background": True, "io_throttle": True}
     assert ("setpriority", 4, 0, 0x1000) in lc.calls and ("setiopolicy_np", 0, 0, 3) in lc.calls

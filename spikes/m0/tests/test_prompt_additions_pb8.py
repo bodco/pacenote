@@ -49,10 +49,10 @@ def test_without_additions_every_prompt_is_unchanged(tmp_path, monkeypatch):
     assert PA.append("X {LANG}", "notes") == "X {LANG}" and PA.block("tips") == ""
     monkeypatch.setenv(PA.ENV, str(tmp_path / "missing.json"))
     assert PA.load() == {} and PA.stamp("brief") == {"version": "default"}
-    (tmp_path / "bad.json").write_text("{not json")
+    (tmp_path / "bad.json").write_text("{not json", encoding="utf-8")
     monkeypatch.setenv(PA.ENV, str(tmp_path / "bad.json"))
     assert PA.load() == {}
-    (tmp_path / "blank.json").write_text(json.dumps({"prompts": {"notes": {"text": "  \n ", "updated": "x"}}}))
+    (tmp_path / "blank.json").write_text(json.dumps({"prompts": {"notes": {"text": "  \n ", "updated": "x"}}}), encoding="utf-8")
     monkeypatch.setenv(PA.ENV, str(tmp_path / "blank.json"))
     assert PA.load() == {} and PA.append("A", "notes") == "A"
 
@@ -68,11 +68,11 @@ def test_append_is_last_and_keeps_braces(store):
 
 def test_the_file_is_read_again_when_it_changes(store):
     assert PA.text("notes").endswith("(notes)")
-    store.write_text(json.dumps({"prompts": {"notes": {"text": "Shorter please", "updated": "2026-11-26T08:00:00Z"}}}))
+    store.write_text(json.dumps({"prompts": {"notes": {"text": "Shorter please", "updated": "2026-11-26T08:00:00Z"}}}), encoding="utf-8")
     import os
     os.utime(store, (1, 1))
     assert PA.text("notes") == "Shorter please" and PA.text("tips") == ""
-    store.write_text(json.dumps({"prompts": {"notes": {"text": "x" * 5000, "updated": "d"}}}))
+    store.write_text(json.dumps({"prompts": {"notes": {"text": "x" * 5000, "updated": "d"}}}), encoding="utf-8")
     os.utime(store, (2, 2))
     assert len(PA.text("notes")) == PA.MAX_CHARS
 
@@ -90,7 +90,7 @@ class Prov:
 def test_notes_summary_and_recap_get_their_additions_last_and_a_stamp(tmp_path, store):
     from livetips_m0 import callnotes as CN
     md = tmp_path / "2026-11-25-1000-sync.md"
-    md.write_text("# Live transcript: Sync\n[10:00:01] Me (en): We ship on Friday, 3 tickets left.\n")
+    md.write_text("# Live transcript: Sync\n[10:00:01] Me (en): We ship on Friday, 3 tickets left.\n", encoding="utf-8")
     prov = Prov()
     assert CN.make_notes(md, "m", "en", provider=prov)["ok"]
     part, merge, *rest = prov.systems
@@ -109,7 +109,7 @@ def test_notes_without_additions_send_the_old_prompts_and_stamp_default(tmp_path
     from livetips_m0 import callnotes as CN
     monkeypatch.delenv(PA.ENV, raising=False)
     md = tmp_path / "2026-11-25-1000-sync.md"
-    md.write_text("# Live transcript: Sync\n[10:00:01] Me (en): Friday.\n")
+    md.write_text("# Live transcript: Sync\n[10:00:01] Me (en): Friday.\n", encoding="utf-8")
     prov = Prov()
     CN.make_notes(md, "m", "en", provider=prov)
     assert not any("THE PM'S ADDITIONS" in s for s in prov.systems)
@@ -125,7 +125,7 @@ def test_followup_draft_and_revise(tmp_path, store, monkeypatch, capsys):
     monkeypatch.setattr(followup, "ask_json", lambda system, *a: (seen.append(system), ({"subject": "S", "body": "B"}, None))[1])
     assert followup.main(["--md", str(md), "--lang", "en"]) == 0
     d = tmp_path / "d.json"
-    d.write_text(json.dumps({"subject": "S", "body": "B"}))
+    d.write_text(json.dumps({"subject": "S", "body": "B"}), encoding="utf-8")
     assert followup.main(["--md", str(md), "--lang", "en", "--draft", str(d), "--instruction", "Shorter"]) == 0
     assert all(s.endswith(block("followup")) and s.index("English") < s.index("THE PM'S ADDITIONS") for s in seen)
     assert PA.read_stamps(md) == {"followup": {"version": "additions", "date": "2026-11-25T10:00:00Z"}}
@@ -136,7 +136,7 @@ def test_an_edit_during_a_notes_run_changes_neither_its_prompts_nor_its_stamp(tm
     date while the prompts had the old text. Now one snapshot at the start feeds the prompts and the stamp."""
     from livetips_m0 import callnotes as CN
     md = tmp_path / "2026-11-25-1000-sync.md"
-    md.write_text("# Live transcript: Sync\n[10:00:01] Me (en): We ship on Friday, 3 tickets left.\n")
+    md.write_text("# Live transcript: Sync\n[10:00:01] Me (en): We ship on Friday, 3 tickets left.\n", encoding="utf-8")
 
     class Editing(Prov):
         def complete(self, *a, **k):
@@ -174,7 +174,7 @@ def test_a_followup_revise_stamps_the_additions_it_used(tmp_path, store, monkeyp
     assert followup.main(["--md", str(md), "--lang", "en"]) == 0
     store.write_text(json.dumps({"prompts": {"followup": {"text": "Shorter please", "updated": "2026-11-26T09:00:00Z"}}}), "utf-8")
     d = tmp_path / "d.json"
-    d.write_text(json.dumps({"subject": "S", "body": "B"}))
+    d.write_text(json.dumps({"subject": "S", "body": "B"}), encoding="utf-8")
     assert followup.main(["--md", str(md), "--lang", "en", "--draft", str(d), "--instruction", "Shorter"]) == 0
     assert PA.read_stamps(md) == {"followup": {"version": "additions", "date": "2026-11-26T09:00:00Z"}}
 
@@ -243,7 +243,7 @@ def test_stamps_merge_and_keep_other_ids(tmp_path, store):
     base.parent.mkdir(parents=True)
     PA.write_stamps(str(base) + ".md", ("sheet",), store={})
     PA.write_stamps(str(base) + ".md", ("brief",))
-    got = json.loads(PA.stamp_path(str(base) + ".md").read_text())
+    got = json.loads(PA.stamp_path(str(base) + ".md").read_text(encoding="utf-8"))
     assert got == {"schema_version": 1, "prompts": {"sheet": {"version": "default"},
                                                      "brief": {"version": "additions", "date": "2026-11-25T10:00:00Z"}}}
     assert PA.stamp_path(str(base) + ".md").parent.name == ".work"      # a call folder: service files in .work/
@@ -276,7 +276,7 @@ def test_no_stray_stamp_files_are_tracked():
     import subprocess
     try:
         out = subprocess.run(["git", "ls-files", "*.prompts.json", "*.prompts.json.lock"], cwd=ROOT,
-                             capture_output=True, text=True, timeout=20).stdout
+                             capture_output=True, text=True, timeout=20, encoding="utf-8").stdout
     except (OSError, subprocess.SubprocessError):
         pytest.skip("git not available")
     assert out.strip() == ""

@@ -243,7 +243,7 @@ def test_a_crash_after_started_gives_outcome_unknown(tmp_path):
             "rec.ask(req, go)\n")
     body = json.dumps(A.dump_request(request(n=1)))
     p = subprocess.Popen([sys.executable, "-c", code, str(tmp_path), body], stdout=subprocess.PIPE, text=True,
-                         env=env())
+                         env=env(), encoding="utf-8")
     try:
         assert p.stdout.readline().strip() == "calling"
     finally:

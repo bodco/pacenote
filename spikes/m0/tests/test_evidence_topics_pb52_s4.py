@@ -440,7 +440,7 @@ def test_pass_summarises_on_the_summary_model_inside_the_same_run(env):
     assert len(summ) == 2 and {q["model"] for q in summ} == {W.models("api")["summary"]}
     assert all(q["max_tokens"] == RULES["summary_output_tokens"] for q in summ)
     assert st.one("SELECT count(*) FROM run WHERE kind='extract'")[0] == 1 and r["usd"] > 0
-    led = [json.loads(x) for x in W.ledger_path().read_text().splitlines()]
+    led = [json.loads(x) for x in W.ledger_path().read_text(encoding="utf-8").splitlines()]
     assert {x["model"] for x in led if x["job"] == "evidence"} >= {W.models("api")["summary"]}
 
 

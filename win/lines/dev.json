@@ -1,0 +1,11 @@
+{
+  "_doc": "W4: the Dev line on Windows (owner, pacenote-volya-api). Its identifier is the Mac Dev bundle id from PB-278, so the two lines install side by side and never share data. Only the Windows fields live here; the rest comes from app/variants/<variant>.json.",
+  "id": "dev",
+  "variant": "volya",
+  "identifier": "io.github.bodco.pacenote.dev",
+  "productName": "Pacenote Dev",
+  "dataFolder": "LiveTips-dev",
+  "credentialTarget": "Pacenote Dev",
+  "updates": "https://pacenote-volya-api.bodco.pm/updates/win/latest.json",
+  "signingKeyVar": "TAURI_SIGNING_PRIVATE_KEY_DEV"
+}

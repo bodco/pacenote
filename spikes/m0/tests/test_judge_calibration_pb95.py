@@ -55,7 +55,7 @@ def _owner_call(tmp_path):
             {"kind": "agenda", "uid": "a3", "src": "10:00:00", "at": "10:00:01", "gist": "Agenda: status, budget."},
             {"kind": "tip", "uid": "a4", "src": "10:00:00", "at": "10:00:02", "gist": "Retracted tip."},
             {"kind": "retract", "uid": "a4"}]
-    (tmp_path / "2026-11-26-1000-weekly.app.tips.jsonl").write_text("".join(json.dumps(t) + "\n" for t in tips))
+    (tmp_path / "2026-11-26-1000-weekly.app.tips.jsonl").write_text("".join(json.dumps(t) + "\n" for t in tips), encoding="utf-8")
     return md
 
 
@@ -71,10 +71,10 @@ def test_owner_ratings_and_manual_labels_join_the_golden_set(tmp_path):
             {"kind": "tip_rating", "file": stem, "verdict": "used", "key": "c4|10:00:01|Agenda: status, budget."},
             {"kind": "tip_rating", "file": stem, "verdict": "not_useful", "key": "c5|10:00:02|Retracted tip."},
             {"kind": "brief_edit", "file": stem}]
-    edits.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    edits.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     labels = tmp_path / "labels.jsonl"
     labels.write_text(json.dumps({"md": str(md), "uid": "a1", "useful": 5, "timely": True}) + "\n" +
-                      json.dumps({"md": str(tmp_path / "gone.md"), "uid": "x", "useful": 2}) + "\n")
+                      json.dumps({"md": str(tmp_path / "gone.md"), "uid": "x", "useful": 2}) + "\n", encoding="utf-8")
     items, missing = jc.owner_items(edits, labels)
     assert missing == 4              # the unknown tip, the agenda card, the retracted tip, the unknown call
     assert len(items) == 2
@@ -205,8 +205,8 @@ def test_binary_labels_never_make_a_correction():
 def test_cli_binary(tmp_path, capsys):
     labels, key = _binary_set()
     lp, kp = tmp_path / "labels.json", tmp_path / "key.json"
-    lp.write_text(json.dumps(labels))
-    kp.write_text(json.dumps(key))
+    lp.write_text(json.dumps(labels), encoding="utf-8")
+    kp.write_text(json.dumps(key), encoding="utf-8")
     assert jc.main(["binary", "--labels", str(lp), "--key", str(kp), "--exclude", "5"]) == 0
     out = capsys.readouterr().out
     assert "| 2026-01-05 | 2 | 2 | 0 | 0 | 50.0% (n=2) |" in out and "1 excluded" in out
@@ -272,7 +272,7 @@ def test_cli_run_pins_one_route(tmp_path, monkeypatch):
     monkeypatch.setattr("livetips_m0.routing.provider_from_env", fake_from_env)
     assert jc.main(["run", "--golden", str(out), "--source", "g0", "--model", "m", "--out", str(tmp_path / "r.json")]) == 0
     assert seen == {"LT_AI_AUTO": "0", "LT_LOCAL_FALLBACK": "0", "LT_AI_CHAIN": "api", "job": "after"}
-    assert json.loads((tmp_path / "r.json").read_text())["meta"]["route"] == "api"
+    assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["meta"]["route"] == "api"
 
 
 def test_an_answer_from_another_route_is_an_error_row():

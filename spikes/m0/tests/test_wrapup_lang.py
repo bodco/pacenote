@@ -8,7 +8,7 @@ from test_wrapup_main import call, out  # noqa: F401  (the fixture and the helpe
 
 def _retag(call, tag, header="Me = en, allowed = en"):
     call.md.write_text("# Live transcript: Weekly sync\n- Start: 2026-10-01 10:00:00\n- Languages: " + header + "\n\n"
-                       + "".join("[10:00:0%d] Me (%s): line\n" % (i, tag) for i in range(5)))
+                       + "".join("[10:00:0%d] Me (%s): line\n" % (i, tag) for i in range(5)), encoding="utf-8")
 
 
 def _heads(call, kind="heading_2"):

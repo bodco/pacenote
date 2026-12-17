@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "tips",
+  "description": "The tips panel (the Mac page in WebView2): the shell's pn_tips_action command only, no plugin or core permission.",
+  "windows": ["tips"],
+  "permissions": []
+}

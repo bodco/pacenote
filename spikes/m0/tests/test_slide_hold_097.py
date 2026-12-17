@@ -9,9 +9,9 @@ from test_presentation_rules import Clock, T, items, outline  # noqa: F401  (T i
 def rich(T, tmp_path):
     """The shared fixture with more words for the colleague's slide 5, so its section can win on their words."""
     o, tips = outline(T, tmp_path)
-    secs = json.loads((tmp_path / "call.outline.json").read_text())["sections"]
+    secs = json.loads((tmp_path / "call.outline.json").read_text(encoding="utf-8"))["sections"]
     secs[4]["keywords"] += ["regions", "waves", "onboarding", "training"]
-    (tmp_path / "call.outline.json").write_text(json.dumps({"sections": secs}))
+    (tmp_path / "call.outline.json").write_text(json.dumps({"sections": secs}), encoding="utf-8")
     o.mtime = None
     o.refresh()
     return o, tips

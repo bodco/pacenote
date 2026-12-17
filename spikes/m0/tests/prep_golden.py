@@ -119,7 +119,8 @@ class _Prov:
 
 
 def norm(text: str, root: Path) -> str:
-    for p in sorted({str(root), os.path.realpath(str(root))}, key=len, reverse=True):
+    real = os.path.realpath(str(root))
+    for p in sorted({str(root), real, Path(root).as_posix(), Path(real).as_posix()}, key=len, reverse=True):
         text = text.replace(p, "<ROOT>")
     return text
 

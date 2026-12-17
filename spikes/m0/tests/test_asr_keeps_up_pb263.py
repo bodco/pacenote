@@ -35,6 +35,7 @@ def small_offered(request, monkeypatch):
     for m in r["models"]:
         m["wer"] = {"uk": 9.0, "en": 5.0, "mixed": 8.0}
     monkeypatch.setattr(AC, "RULES", r)
+    monkeypatch.setattr(AC, "rules_for", lambda platform=None: r)   # W4: these are the Mac's rules on every platform
 
 
 @pytest.fixture(scope="module")

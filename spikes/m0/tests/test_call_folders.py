@@ -14,27 +14,27 @@ REAL = [".brief.md", ".cards.json", ".clean.md", ".facts.json", ".inbox.jsonl", 
 
 
 def _touch(p: Path, age: float = 3600):
-    p.write_text("x")
+    p.write_text("x", encoding="utf-8")
     t = time.time() - age
     os.utime(p, (t, t))
 
 
 def test_copies_identical_and_match_swift():
-    assert (APP / "recorder/src/call_layout.py").read_text() == (APP / "spikes/m0/livetips_m0/call_layout.py").read_text()
-    sw = (APP / "app/Sources/LiveTipsCore/CallLayout.swift").read_text()
+    assert (APP / "recorder/src/call_layout.py").read_text(encoding="utf-8") == (APP / "spikes/m0/livetips_m0/call_layout.py").read_text(encoding="utf-8")
+    sw = (APP / "app/Sources/LiveTipsCore/CallLayout.swift").read_text(encoding="utf-8")
     sets = re.findall(r"\[([^\]]*)\]", sw.split("visibleCall: Set<String> = ")[1].split("\n")[0])[0]
     assert set(re.findall(r'"([^"]+)"', sets)) == L.VISIBLE_CALL
-    rules = (APP / "rules/call_layout.yaml").read_text()
+    rules = (APP / "rules/call_layout.yaml").read_text(encoding="utf-8")
     for s in L.VISIBLE_CALL | L.VISIBLE_PREP:
         assert f'"{s}"' in rules
 
 
 def test_paths():
     call = "/p/live/2026-11-18-pacenote-sync/2026-11-18-1512-pacenote-sync.app.md"
-    assert str(L.sidecar_of(call, ".tips.jsonl")) == "/p/live/2026-11-18-pacenote-sync/.work/2026-11-18-1512-pacenote-sync.app.tips.jsonl"
-    assert str(L.sidecar_of(call, ".notes.md")) == "/p/live/2026-11-18-pacenote-sync/2026-11-18-1512-pacenote-sync.app.notes.md"
-    assert str(L.sidecar_of("/p/live/2026-11-18-1512-x.app.md", ".tips.jsonl")) == "/p/live/2026-11-18-1512-x.app.tips.jsonl"
-    assert str(L.live_folder(call)) == "/p/live"
+    assert L.sidecar_of(call, ".tips.jsonl").as_posix() == "/p/live/2026-11-18-pacenote-sync/.work/2026-11-18-1512-pacenote-sync.app.tips.jsonl"
+    assert L.sidecar_of(call, ".notes.md").as_posix() == "/p/live/2026-11-18-pacenote-sync/2026-11-18-1512-pacenote-sync.app.notes.md"
+    assert L.sidecar_of("/p/live/2026-11-18-1512-x.app.md", ".tips.jsonl").as_posix() == "/p/live/2026-11-18-1512-x.app.tips.jsonl"
+    assert L.live_folder(call).as_posix() == "/p/live"
 
 
 def test_migrate(tmp_path):
@@ -45,7 +45,7 @@ def test_migrate(tmp_path):
     _touch(live / "prep-2026-11-18-1515-pacenote-sync.sheet.md")
     _touch(live / "prep-2026-11-18-1515-pacenote-sync.brief.md")
     _touch(live / "commitments.jsonl")
-    (live / "2026-11-19-0900-standup.app.md").write_text("now")
+    (live / "2026-11-19-0900-standup.app.md").write_text("now", encoding="utf-8")
     rep = L.migrate(live)
     d = live / "2026-11-18-pacenote-sync"
     assert sorted(p.name for p in d.iterdir() if not p.name.startswith(".")) == sorted(
@@ -114,14 +114,14 @@ def test_engine_sidecars_go_to_work(tmp_path):
     assert str(L.sidecar(base, ".sheet.json")) == str(d / ".work" / "prep-2026-11-18-1512-pacenote-sync.sheet.json")
     assert str(L.sidecar(base, ".sheet.md")) == str(d / "prep-2026-11-18-1512-pacenote-sync.sheet.md")
     (d / ".work").mkdir(parents=True)
-    (d / ".work" / "prep-2026-11-18-1512-pacenote-sync.sheet.v1.json").write_text("{}")
+    (d / ".work" / "prep-2026-11-18-1512-pacenote-sync.sheet.v1.json").write_text("{}", encoding="utf-8")
     assert B.next_version(base) == 2
-    (d / ".work" / "prep-2026-11-18-1512-pacenote-sync.sheet.json").write_text("{}")
+    (d / ".work" / "prep-2026-11-18-1512-pacenote-sync.sheet.json").write_text("{}", encoding="utf-8")
     assert SRC.previous_sheets(str(live), "Pacenote sync") == [str(d / ".work" / "prep-2026-11-18-1512-pacenote-sync.sheet.json")]
     md = d / "2026-11-18-1612-pacenote-sync.app.md"
-    md.write_text("x")
+    md.write_text("x", encoding="utf-8")
     assert AC.sheet_for(md) is None
-    (d / ".work" / "2026-11-18-1612-pacenote-sync.app.sheet.json").write_text("{}")
+    (d / ".work" / "2026-11-18-1612-pacenote-sync.app.sheet.json").write_text("{}", encoding="utf-8")
     assert AC.sheet_for(md) == d / ".work" / "2026-11-18-1612-pacenote-sync.app.sheet.json"
 
 

@@ -159,7 +159,7 @@ def test_context_prior_no_tips_on_part1(tmp_path):
     eng._situation_round()
     _wait(eng)
     tips = [r for r in call.tip_lines()[n0:] if r.get("kind") == "tip"]
-    outcomes = [json.loads(l) for l in eng.out_timing.path.read_text().splitlines()] if eng.out_timing.path.exists() else []
+    outcomes = [json.loads(l) for l in eng.out_timing.path.read_text(encoding="utf-8").splitlines()] if eng.out_timing.path.exists() else []
     assert len({t["uid"] for t in tips}) == 1 and tips[0]["src"] == RYAN[1], (   # a streamed head and the full tip share a uid
         tips, [(o.get("line_id"), o.get("route"), o.get("outcome")) for o in outcomes])
     assert eng.history[-1].seq == s

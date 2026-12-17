@@ -7,17 +7,18 @@ import time
 from pathlib import Path
 
 import pytest
+from fake_cli import shell_cli
 
 
 def _folder(tmp_path):
     (tmp_path / "_notion").mkdir()
-    (tmp_path / "_notion" / "current-state.md").write_text("# Budget\n\n81 of 120 pilot hours used, 39 hours left.\n")
+    (tmp_path / "_notion" / "current-state.md").write_text("# Budget\n\n81 of 120 pilot hours used, 39 hours left.\n", encoding="utf-8")
     (tmp_path / "live").mkdir()
-    (tmp_path / "live" / "2026-11-12-1000-orbit.app.md").write_text("[10:00:01] Me: pilot hours left, the current call itself\n")
-    (tmp_path / "live" / "2026-11-12-1000-orbit.brief.md").write_text("# Brief\n\npilot hours left 12 (generated)\n")
-    (tmp_path / "live" / "2026-11-05-1000-orbit.brief.md").write_text("# Brief\n\npilot hours left 50 (older generated brief)\n")
-    (tmp_path / "live" / "2026-11-05-1000-orbit.sheet.v2.json").write_text('{"x": "pilot hours left 60"}')
-    (tmp_path / "live" / "2026-11-05-1000-orbit.app.md").write_text("[10:00:01] Mike Carter: pilot hours, we have 45 left last week\n")
+    (tmp_path / "live" / "2026-11-12-1000-orbit.app.md").write_text("[10:00:01] Me: pilot hours left, the current call itself\n", encoding="utf-8")
+    (tmp_path / "live" / "2026-11-12-1000-orbit.brief.md").write_text("# Brief\n\npilot hours left 12 (generated)\n", encoding="utf-8")
+    (tmp_path / "live" / "2026-11-05-1000-orbit.brief.md").write_text("# Brief\n\npilot hours left 50 (older generated brief)\n", encoding="utf-8")
+    (tmp_path / "live" / "2026-11-05-1000-orbit.sheet.v2.json").write_text('{"x": "pilot hours left 60"}', encoding="utf-8")
+    (tmp_path / "live" / "2026-11-05-1000-orbit.app.md").write_text("[10:00:01] Mike Carter: pilot hours, we have 45 left last week\n", encoding="utf-8")
     return tmp_path
 
 
@@ -25,7 +26,7 @@ def test_h1_index_answers_fast_and_skips_the_call_and_generated_files(tmp_path):
     from livetips_m0.sheet import lookup
     root = _folder(tmp_path)
     for i in range(300):                                  # a bigger folder: the index, not the walk, answers
-        (root / f"note-{i:03d}.md").write_text(f"# Note {i}\n\nRandom planning text about sprint {i} and retro items.\n")
+        (root / f"note-{i:03d}.md").write_text(f"# Note {i}\n\nRandom planning text about sprint {i} and retro items.\n", encoding="utf-8")
     idx = lookup.FolderIndex([root], exclude_prefix="2026-11-12-1000-orbit.").build()
     assert idx.ready.is_set() and idx.files >= 300
     t = time.time()
@@ -42,10 +43,10 @@ def test_h1_index_keeps_newest_files_when_capped(tmp_path):
     from livetips_m0.sheet import lookup
     import os
     old = tmp_path / "old.md"
-    old.write_text("# Old\n\nrelease date November 17\n")
+    old.write_text("# Old\n\nrelease date November 17\n", encoding="utf-8")
     os.utime(old, (time.time() - 86400 * 30, time.time() - 86400 * 30))
     new = tmp_path / "new.md"
-    new.write_text("# New\n\nrelease date November 19\n")
+    new.write_text("# New\n\nrelease date November 19\n", encoding="utf-8")
     idx = lookup.FolderIndex([tmp_path], max_files=1).build()
     assert idx.files == 1 and all(d["path"].endswith("new.md") for d in idx.docs)
 
@@ -61,7 +62,7 @@ def test_h1_rank_stops_at_the_deadline():
 
 def test_h1_collect_caps_passages(tmp_path):
     from livetips_m0.sheet import lookup
-    (tmp_path / "big.md").write_text("\n\n".join("# H{}\n\npilot hours line {}".format(i, i) for i in range(3000)))
+    (tmp_path / "big.md").write_text("\n\n".join("# H{}\n\npilot hours line {}".format(i, i) for i in range(3000)), encoding="utf-8")
     assert len(lookup.collect("pilot", roots=[tmp_path], max_docs=500)) <= 600
 
 
@@ -185,9 +186,7 @@ def test_pb37_quick_build_fetch_refuses_private_addresses(monkeypatch):
 
 def test_h6_silent_claude_is_stopped_with_a_clear_error(tmp_path):
     from livetips_m0.sheet import build as B
-    fake = tmp_path / "claude"
-    fake.write_text("#!/bin/sh\nsleep 30\n")
-    fake.chmod(0o755)
+    fake = shell_cli(tmp_path / "claude", "#!/bin/sh\nsleep 30\n", "import time\ntime.sleep(30)\n")
     t = time.time()
     with pytest.raises(RuntimeError) as e:
         B.run_claude({"claude": str(fake), "route": "code", "inactivity_s": 1}, "prompt", {}, [], lambda **kw: None, [])

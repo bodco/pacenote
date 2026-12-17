@@ -17,6 +17,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from fake_cli import shell_cli
 import yaml
 
 HERE = Path(__file__).resolve().parent
@@ -393,7 +394,7 @@ def test_cut_answer_is_split_and_cached_under_the_parent(env):
 
 def call_file():
     p = Path(os.environ["LT_AI_STATE"]).with_name("call-active.json")
-    p.write_text(json.dumps({"started_at": "2026-11-24T10:00:00Z", "pid": os.getpid()}))
+    p.write_text(json.dumps({"started_at": "2026-11-24T10:00:00Z", "pid": os.getpid()}), encoding="utf-8")
     return p
 
 
@@ -407,7 +408,7 @@ def test_call_active_present_sends_nothing(env):
     res = run_pass(st, root, tr)
     assert tr.requests == [] and res["status"] == "paused_call"
     # stale: a dead pid
-    Path(os.environ["LT_AI_STATE"]).with_name("call-active.json").write_text(json.dumps({"pid": 999999}))
+    Path(os.environ["LT_AI_STATE"]).with_name("call-active.json").write_text(json.dumps({"pid": 999999}), encoding="utf-8")
     assert W.call_active() is False
 
 
@@ -425,7 +426,7 @@ def test_call_starting_during_a_slow_request_cancels_it(env):
     assert len(tr.requests) == 1 and res["status"] == "paused_call"
     assert st.one("SELECT count(*) FROM revision WHERE extract_state='pending'")[0] >= 1
     assert res["in_tokens"] > 0                 # the aborted request's input is counted as spent
-    ledger = [json.loads(x) for x in W.ledger_path().read_text().splitlines()]
+    ledger = [json.loads(x) for x in W.ledger_path().read_text(encoding="utf-8").splitlines()]
     assert ledger and all(x["job"] == "evidence" for x in ledger)
 
 
@@ -443,7 +444,7 @@ def call_file_when(ready, timeout=30.0):
                 return
             time.sleep(0.02)
         fired.append(time.monotonic())
-        target.write_text(json.dumps({"started_at": "2026-11-24T10:00:00Z", "pid": os.getpid()}))
+        target.write_text(json.dumps({"started_at": "2026-11-24T10:00:00Z", "pid": os.getpid()}), encoding="utf-8")
     threading.Thread(target=go, daemon=True).start()
     return fired
 
@@ -497,22 +498,24 @@ def test_abort_closes_the_connection_of_a_real_child_request(env, monkeypatch):
 
 def test_abort_kills_the_cli_process_group(env, tmp_path, monkeypatch):
     pidfile = tmp_path / "codex.pid"
-    cli = tmp_path / "codex"
-    cli.write_text("#!/bin/sh\ncase \"$*\" in *\"login status\"*) echo 'Logged in using ChatGPT'; exit 0;; esac\n"
-                   "echo $$ > {}\nexec sleep 30\n".format(pidfile))
-    cli.chmod(0o755)
-    monkeypatch.setenv("LT_CODEX_CLI", str(cli))
+    cli = shell_cli(tmp_path / "codex",
+                    "#!/bin/sh\ncase \"$*\" in *\"login status\"*) echo 'Logged in using ChatGPT'; exit 0;; esac\n"
+                    "echo $$ > {}\nexec sleep 30\n".format(pidfile),
+                    "import os, sys, time\nif 'login' in sys.argv and 'status' in sys.argv:\n"
+                    "    print('Logged in using ChatGPT')\n    sys.exit(0)\n"
+                    "open({!r}, 'w').write(str(os.getpid()))\ntime.sleep(30)\n".format(str(pidfile)))
+    monkeypatch.setenv("LT_CODEX_CLI", cli)
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
     root = env
     put(root, "docs/a.md", "# A\nAlpha line one is here.\n")
     st = open_store(root)
     ingest(st, root)
-    fired = call_file_when(lambda: pidfile.exists() and pidfile.read_text().strip().isdigit())
+    fired = call_file_when(lambda: pidfile.exists() and pidfile.read_text(encoding="utf-8").strip().isdigit())
     res = run_pass(st, root, None, route="codex")
     errs = [dict(r) for r in st.q("SELECT status, error FROM run_item")]
     assert pidfile.exists() and fired, ("the fake codex never started", res, errs)
     assert res["status"] == "paused_call" and time.monotonic() - fired[0] < 2.5, (res, errs)
-    pid = int(pidfile.read_text().strip())
+    pid = int(pidfile.read_text(encoding="utf-8").strip())
     from livetips_m0.filelock import pid_alive          # os.kill(pid, 0) would itself end it on Windows
     for _ in range(40):
         if not pid_alive(pid):
@@ -545,7 +548,7 @@ def test_ceiling_never_exceeded_with_answers_at_the_cap(env):
     assert res["status"] == "ceiling" and res["usd"] <= ceiling + 1e-9
     assert res["est_usd"] is not None and res["usd"] is not None and res["ceiling_kind"] == "usd"
     assert all(r["max_tokens"] == 2000 for r in tr.requests)
-    ledger = [json.loads(x) for x in W.ledger_path().read_text().splitlines()]
+    ledger = [json.loads(x) for x in W.ledger_path().read_text(encoding="utf-8").splitlines()]
     assert len(ledger) == len(tr.requests) and {x["job"] for x in ledger} == {"evidence"}
 
 
@@ -754,7 +757,7 @@ def test_fixture_records_the_gold_hash_and_a_changed_gold_fails(tmp_path, monkey
     gold_sha = __import__("hashlib").sha256(bench.GOLD2.read_bytes()).hexdigest()
     assert m["gold_sha256"] == gold_sha and m["calibration"]["segments_recorded"] > 0
     files = [p for p in out.glob("*.json") if p.name != "manifest.json"]
-    assert files and all("answers" in json.loads(p.read_text()) for p in files)
+    assert files and all("answers" in json.loads(p.read_text(encoding="utf-8")) for p in files)
     gold, gold2 = bench.load_gold(), bench.load_gold(bench.GOLD2)
     with bench.store_env(tmp_path / "replay"):
         ctx = bench.build_v2(tmp_path / "replay" / "v2", gold, gold2, False)
@@ -767,15 +770,15 @@ def test_fixture_records_the_gold_hash_and_a_changed_gold_fails(tmp_path, monkey
         ctx["store"].close()
     # review round 2: a recorded answer that does not parse fails the run, it never becomes an empty answer
     bad = files[0]
-    data = json.loads(bad.read_text())
-    bad.write_text(json.dumps(dict(data, answers=["not json at all"])))
+    data = json.loads(bad.read_text(encoding="utf-8"))
+    bad.write_text(json.dumps(dict(data, answers=["not json at all"])), encoding="utf-8")
     with bench.store_env(tmp_path / "replay2"):
         ctx = bench.build_v2(tmp_path / "replay2" / "v2", gold, gold2, False)
         ctx["gold_sha256"] = gold_sha
         with pytest.raises(SystemExit, match="fixture answer invalid"):
             bench.replay_fixture(ctx, out, True)
         # answers with no manifest.json: the gold hash cannot be checked, the run fails
-        bad.write_text(json.dumps(data))
+        bad.write_text(json.dumps(data), encoding="utf-8")
         (out / "manifest.json").unlink()
         with pytest.raises(SystemExit, match="gold unverifiable"):
             bench.replay_fixture(ctx, out, True)

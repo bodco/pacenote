@@ -276,7 +276,7 @@ def test_archive_changes_when_a_file_changes_and_not_when_only_mtime_does(tmp_pa
 def test_a_call_without_upload_files_has_no_archive(tmp_path):
     work = tmp_path / CALL_REL / ".work"
     work.mkdir(parents=True)
-    (work / f"{CALL}.voices.json").write_text("{}")
+    (work / f"{CALL}.voices.json").write_text("{}", encoding="utf-8")
     r = A.build_work_archive(tmp_path, CALL_REL)
     assert r.data is None and r.entries == () and r.stripped is False
     assert A.build_work_archive(tmp_path, "live/2026-01-01-none").data is None
@@ -360,7 +360,7 @@ def test_merge_back_skips_what_the_file_no_longer_has_and_keeps_newer_values():
 
 
 def test_speakers_module_has_no_unsafe_imports():
-    src = (Path(S.__file__).read_text() + Path(A.__file__).read_text())
+    src = (Path(S.__file__).read_text(encoding="utf-8") + Path(A.__file__).read_text(encoding="utf-8"))
     for banned in ("import fcntl", "import resource", "import termios", "import pwd", "os.kill"):
         assert banned not in src
 

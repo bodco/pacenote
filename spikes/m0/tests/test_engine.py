@@ -59,8 +59,8 @@ def run(tmp_path, cfg=CFG, prov=None):
             pool.run_all()
         eng.drain(1)
     tf = tmp_path / "out" / "demo-call.app.timing.jsonl"
-    timing = [json.loads(l) for l in tf.read_text().splitlines()] if tf.exists() else []
-    tips = [json.loads(l) for l in (tmp_path / "out" / "demo-call.app.tips.jsonl").read_text().splitlines()] \
+    timing = [json.loads(l) for l in tf.read_text(encoding="utf-8").splitlines()] if tf.exists() else []
+    tips = [json.loads(l) for l in (tmp_path / "out" / "demo-call.app.tips.jsonl").read_text(encoding="utf-8").splitlines()] \
         if (tmp_path / "out" / "demo-call.app.tips.jsonl").exists() else []
     return eng, timing, tips, prov
 
@@ -238,13 +238,13 @@ def test_replay_writes_its_files_and_starts_clean(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     for kind in ("tips", "timing"):
-        (out / ("demo-call.app." + kind + ".jsonl")).write_text('{"left": "from an older run"}\n')
+        (out / ("demo-call.app." + kind + ".jsonl")).write_text('{"left": "from an older run"}\n', encoding="utf-8")
     eng = replay(cfg, FIX / "demo-call.md", out, speed=10000, provider=FakeProvider(responder, 0.0, 0.0), verbose=False)
-    summary = json.loads((out / "demo-call.app.summary.json").read_text())
+    summary = json.loads((out / "demo-call.app.summary.json").read_text(encoding="utf-8"))
     assert summary["lines"] == len(lines) and summary["tips"] == len(eng.tips)
-    assert json.loads((out / "demo-call.app.run.json").read_text())["lines"] == len(lines)
+    assert json.loads((out / "demo-call.app.run.json").read_text(encoding="utf-8"))["lines"] == len(lines)
     for kind in ("tips", "timing"):
-        assert "from an older run" not in (out / ("demo-call.app." + kind + ".jsonl")).read_text()
+        assert "from an older run" not in (out / ("demo-call.app." + kind + ".jsonl")).read_text(encoding="utf-8")
 
 
 def test_partial_head_needs_gist_level_and_topic():
@@ -318,7 +318,7 @@ def _feed(eng, clock, raw, n, at):
 def _out(tmp_path):
     def rd(name):
         p = tmp_path / "o" / ("demo-call.app." + name + ".jsonl")
-        return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+        return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
     return rd("tips"), rd("timing")
 
 
@@ -500,7 +500,7 @@ def test_workspace_current_states(tmp_path):
     ws = tmp_path / "Acme"
     for name in ("Alpha", "Beta"):
         (ws / name / "_notion").mkdir(parents=True)
-        (ws / name / "_notion" / "current-state.md").write_text("# " + name + " state\nrelease Tuesday")
+        (ws / name / "_notion" / "current-state.md").write_text("# " + name + " state\nrelease Tuesday", encoding="utf-8")
     (ws / "Acme General").mkdir()
     for root in (ws, ws / "Acme General"):
         out = build("", str(root))
@@ -526,7 +526,7 @@ def test_find_searches_the_project_folder_and_answers_with_sources(tmp_path, mon
     from livetips_m0 import context
     proj = tmp_path / "proj"
     proj.mkdir()
-    (proj / "estimate.md").write_text("# Estimate\n\nPhase 2 pricing: 420 hours, Reports first, owner Dana.\n")
+    (proj / "estimate.md").write_text("# Estimate\n\nPhase 2 pricing: 420 hours, Reports first, owner Dana.\n", encoding="utf-8")
     calls = []
 
     def fake_snippets(lt, root, query, k=8, timeout=25.0):
@@ -625,7 +625,7 @@ def test_typed_question_uses_the_prep_model_and_searches_added_folders(tmp_path,
     from livetips_m0 import context
     proj, extra = tmp_path / "proj", tmp_path / "added"
     proj.mkdir(); extra.mkdir()
-    (extra / "plan.md").write_text("Export: production on Tuesday after the review.\n")
+    (extra / "plan.md").write_text("Export: production on Tuesday after the review.\n", encoding="utf-8")
     roots = []
 
     def fake_snippets(lt, root, query, k=8, timeout=25.0):
@@ -699,7 +699,7 @@ class _FakeAgent:
 
 def _llm(tmp_path):
     p = tmp_path / "o" / "demo-call.app.llm.jsonl"
-    return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+    return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
 
 
 def test_the_call_agent_answers_the_deep_lookup(tmp_path):
@@ -744,7 +744,7 @@ def test_the_call_agent_gates(tmp_path, monkeypatch):
     eng._agent_key = lambda: "sk-test"
     a = eng._call_agent()
     assert a is not None and eng.agent_fast()
-    eco.write_text("on")
+    eco.write_text("on", encoding="utf-8")
     assert eng._call_agent() is a and a.a["model"] == "claude-haiku-5-5"   # 0.9.6 Б1: economy = Haiku, also mid-call
     assert any(r.get("role") == "call_agent_profile" and r.get("economy") for r in _llm(tmp_path))
     eco.unlink()
@@ -839,7 +839,7 @@ def test_economy_stops_background_searches(tmp_path):
     proj = tmp_path / "proj"
     proj.mkdir()
     eco = tmp_path / "economy"
-    eco.write_text("on")
+    eco.write_text("on", encoding="utf-8")
     eng, clock = _meeting_engine(tmp_path, lambda m, u: "{}", project_root=str(proj), deep_lookup=True,
                                  agent={"enabled": True, "proactive": True, "economy_file": str(eco)})
     eng.prompt._brief = "Export goes live on Tuesday."
@@ -855,7 +855,7 @@ def test_economy_lookup_uses_the_account_then_the_tips_model(tmp_path, monkeypat
     proj = tmp_path / "proj"
     proj.mkdir()
     eco = tmp_path / "economy"
-    eco.write_text("on")
+    eco.write_text("on", encoding="utf-8")
     # 0.10.0 (Meeting Sheet, phase 7): Claude Code reads the folders only when deep_claude_code is on
     eng, clock = _meeting_engine(tmp_path, lambda m, u: "{}", project_root=str(proj), deep_lookup=True, deep_claude_code=True,
                                  agent={"economy_file": str(eco)}, ai={"routes": {"prep": "api", "tips": "api"}})

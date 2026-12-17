@@ -11,12 +11,12 @@ ROOT = Path(__file__).absolute().parents[2]
 APP = ROOT / "app"
 SRC = APP / "Sources" / "LiveTips"
 VOLYA = SRC / "Volya"
-EN = json.loads((APP / "Resources" / "i18n" / "en.json").read_text())
-UK = json.loads((APP / "Resources" / "i18n" / "uk.json").read_text())
+EN = json.loads((APP / "Resources" / "i18n" / "en.json").read_text(encoding="utf-8"))
+UK = json.loads((APP / "Resources" / "i18n" / "uk.json").read_text(encoding="utf-8"))
 
 
 def read(p):
-    return (SRC / p).read_text()
+    return (SRC / p).read_text(encoding="utf-8")
 
 
 def code(p):
@@ -152,7 +152,7 @@ def test_the_old_chrome_is_gone():
 
 def test_each_piece_branches_to_its_volya_half():
     layout = code("ServiceLayout.swift")
-    volya = (VOLYA / "VolyaService.swift").read_text()
+    volya = (VOLYA / "VolyaService.swift").read_text(encoding="utf-8")
     for p in PIECES:
         m = re.search(r"^struct " + p + r"\b.*?(?=^struct |^extension |\Z)", layout, re.S | re.M)
         assert m and "if t.style == .volya { volyaBody }" in m.group(0), p
@@ -173,7 +173,7 @@ def test_the_board_halves_reuse_the_r3_pieces():
 
 
 def test_the_volya_half_is_built_from_the_volya_components_and_tokens():
-    v = re.sub(r"//.*", "", (VOLYA / "VolyaService.swift").read_text())
+    v = re.sub(r"//.*", "", (VOLYA / "VolyaService.swift").read_text(encoding="utf-8"))
     for c in ("VCard {", "VTitle(text: title, size: .s)", "VProgress(value: value)", "VChip(text: label, kind: .state("):
         assert c in v, c
     assert not re.search(r"\.padding\(\d|spacing: [1-9]|\.frame\([^)]*\b\d{2,}\b|size: \d|height: \d|width: \d", v)
@@ -183,7 +183,7 @@ def test_the_volya_half_is_built_from_the_volya_components_and_tokens():
 
 
 def test_four_styles_light_and_dark():
-    theme = (ROOT / "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme.swift").read_text()
+    theme = (ROOT / "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme.swift").read_text(encoding="utf-8")
     assert "case classic, roadbook, broadsheet, volya" in theme
     # the board half serves every style but Volya, Classic included (one layout per style family, as R2 and R3)
     layout = code("ServiceLayout.swift")
@@ -297,7 +297,7 @@ def test_long_texts_wrap_or_scroll_instead_of_clipping():
     layout = code("ServiceLayout.swift")
     head = layout[layout.index("struct ServiceHead"):layout.index("struct ServiceCard")]
     assert head.count(".fixedSize(horizontal: false, vertical: true)") == 2      # the title and the line wrap
-    assert "VStack(alignment: .leading, spacing: 0) { content() }" in (VOLYA / "VolyaService.swift").read_text()   # no extra gaps
+    assert "VStack(alignment: .leading, spacing: 0) { content() }" in (VOLYA / "VolyaService.swift").read_text(encoding="utf-8")   # no extra gaps
     assert ".fixedSize().frame(minWidth: 100, alignment: .trailing)" in read("ComponentsChecklist.swift")      # a long state word grows
     onb = code("Onboarding.swift")
     assert "ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }" in onb
@@ -342,9 +342,9 @@ def test_the_gate_run_pictures_each_pb9_scene():
                   ".prefix(ShotRotation.gateCap)", "L10n.set(lang)", "PNThemeModel.shared.style = style",
                   "pb9Scenes(style)[p.scene]", 'shoot(sc, suffix: "-" + t + (p.uk ? "-uk" : ""))'):
         assert piece in shots, piece
-    core = (APP / "Sources" / "LiveTipsCore" / "ShotRotation.swift").read_text()
+    core = (APP / "Sources" / "LiveTipsCore" / "ShotRotation.swift").read_text(encoding="utf-8")
     assert "public static let gateCap = 24" in core
-    assert "shotRotationPB9()" in (APP / "Sources" / "CoreChecks" / "main.swift").read_text()
+    assert "shotRotationPB9()" in (APP / "Sources" / "CoreChecks" / "main.swift").read_text(encoding="utf-8")
 
 
 # --- fix round 7 (owner session 04.12) ---
@@ -397,13 +397,13 @@ def test_required_heading_follows_the_state():
     assert "ServiceLayoutRules.requiredHeadKey(busy: setup.busy, anyFailed: states.contains(.failed)," in head
     assert 'L("cl.req.head2", ["size":' in head and '"min": ComponentCatalog.installMinutes' in head
     assert "Text(requiredHead).pnLabel()" in cl and 'L("cl.req.head")' not in cl
-    core = (APP / "Sources" / "LiveTipsCore" / "ServiceLayoutRules.swift").read_text()
+    core = (APP / "Sources" / "LiveTipsCore" / "ServiceLayoutRules.swift").read_text(encoding="utf-8")
     assert 'busy || anyFailed || anyPending ? "cl.req.head2" : "cmp.required"' in core
     for k in ("cl.req.head2", "cmp.required"):
         assert k in EN and k in UK, k
     for t in (EN["cl.req.head2"], UK["cl.req.head2"], EN["cmp.required"], UK["cmp.required"]):
         assert "install" not in t.lower() and "встановлю" not in t.lower(), t
-    assert "serviceLayoutRulesPB9()" in (APP / "Sources" / "CoreChecks" / "main.swift").read_text()
+    assert "serviceLayoutRulesPB9()" in (APP / "Sources" / "CoreChecks" / "main.swift").read_text(encoding="utf-8")
 
 
 def test_onboarding_error_is_a_banner_above_the_footer():
@@ -442,7 +442,7 @@ def test_sign_in_footer_row_fits_in_every_language():
 
 def test_folder_step_fixture_is_neutral():
     """Item 5: the shot modes show a neutral example folder on the folder step, never the rendering Mac's path."""
-    core = (APP / "Sources" / "LiveTipsCore" / "ServiceLayoutRules.swift").read_text()
+    core = (APP / "Sources" / "LiveTipsCore" / "ServiceLayoutRules.swift").read_text(encoding="utf-8")
     # /Users/example: the neutral home the anonymization lint allows (tools/check_anonymized.py)
     assert 'public static let shotFolder = "/Users/example/Documents/Projects"' in core
     assert "ServiceLayoutRules.shownFolder(settings.config.workRoot, shot: ShotDemo.active)" in code("Onboarding.swift")
@@ -455,7 +455,7 @@ def test_no_user_paths_in_pb9_files():
                                           APP / "Sources" / "LiveTipsCore" / "ServiceLayoutRules.swift",
                                           ROOT / "docs" / "design" / "PB-9-design-review.md"]
     for p in files:
-        for m in re.findall(r"/Users/([A-Za-z0-9._-]+)", p.read_text()):
+        for m in re.findall(r"/Users/([A-Za-z0-9._-]+)", p.read_text(encoding="utf-8")):
             assert m in ("example", "Shared"), (p.name, m)
 
 
@@ -463,7 +463,7 @@ def test_no_user_paths_in_pb9_files():
 
 def test_no_long_dash_and_american_names():
     for p in [SRC / "ServiceLayout.swift", VOLYA / "VolyaService.swift", SRC / "SheetShotsPB9.swift", Path(__file__)] + [SRC / f for f in SCREENS]:
-        assert chr(0x2014) not in p.read_text(), p
+        assert chr(0x2014) not in p.read_text(encoding="utf-8"), p
     shots = read("SheetShotsPB9.swift")
     assert "emily@example.com" in shots
     # every person in the pictured fixtures is an American example name on example.com (owner rule)

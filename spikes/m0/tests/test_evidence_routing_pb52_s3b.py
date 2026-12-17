@@ -330,7 +330,7 @@ def test_local_overflow_goes_on_with_the_model_on_this_mac_only_when_turned_on(e
     assert on["status"] == "done" and on["route"] == "local" and on["fallback_from"] == "api"
     assert set(routes) == {"api", "local"} and routes.index("local") == routes.count("api")   # never back to the cloud
     assert on["usd"] is not None and 0 < on["usd"] <= lim["usd"]["pass"] + 1e-9           # the cloud part stays counted
-    ledger = [json.loads(x) for x in W.ledger_path().read_text().splitlines()]
+    ledger = [json.loads(x) for x in W.ledger_path().read_text(encoding="utf-8").splitlines()]
     assert {x["route"] for x in ledger} == {"api", "local"} and {x["job"] for x in ledger} == {"evidence"}
     # the project day still sees the cloud spend of the run that ended on local
     assert W.project_today(st, "api", "usd") >= off["usd"] + on["usd"] - 1e-9
@@ -375,7 +375,7 @@ def test_a_stale_plan_reading_still_counts_every_request(env):
                                                                   "all_projects_day": 100}})
     assert res["status"] == "ceiling" and len(tr.requests) == 4
     assert res["pct_after"] - res["pct_before"] == pytest.approx(4 * assumed)
-    ledger = [json.loads(x) for x in W.ledger_path().read_text().splitlines()]
+    ledger = [json.loads(x) for x in W.ledger_path().read_text(encoding="utf-8").splitlines()]
     assert [x["pct"] for x in ledger] == [assumed] * 4                 # the all-projects day cap sums these
     assert W.project_today(st, "codex", "pct") == pytest.approx(4 * assumed)
 
@@ -445,13 +445,13 @@ def test_extract_calibration_reports_quality_size_and_cost(tmp_path, monkeypatch
     assert cal["out_tokens_per_segment"] == 400.0 and cal["usd"] > 0
     assert 0 < cal["precision"] <= 100 and 0 < cal["recall"] <= 100
     assert cal["hop_answer_rate"]["n"] == 5 and cal["hop_answer_rate"]["of"] == 6    # as the authored fixture
-    assert json.loads((out / "manifest.json").read_text())["calibration"]["precision"] == cal["precision"]
+    assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["calibration"]["precision"] == cal["precision"]
 
 
 # ---------------------------------------------------------------- unpriced and swapped models (PB-103 review round 1)
 
 def ledger_rows():
-    return [json.loads(x) for x in W.ledger_path().read_text().splitlines()]
+    return [json.loads(x) for x in W.ledger_path().read_text(encoding="utf-8").splitlines()]
 
 
 @pytest.mark.parametrize("via", ["settings", "map"])
@@ -726,7 +726,7 @@ def test_a_complete_extract_run_with_a_repair_and_a_cut_answer_replaces_the_fixt
     (tmp_path / "state").mkdir()
     out = tmp_path / "extract"
     shutil.copytree(G0.EXTRACT, out)
-    (out / "stale-authored.json").write_text("{}")   # a file no new run writes: must be gone after the swap
+    (out / "stale-authored.json").write_text("{}", encoding="utf-8")   # a file no new run writes: must be gone after the swap
     authored = G0.EXTRACT
     n = {"sent": 0}
 
@@ -742,5 +742,5 @@ def test_a_complete_extract_run_with_a_repair_and_a_cut_answer_replaces_the_fixt
             return {"text": data["answers"][0], "in_tokens": 1500, "out_tokens": 400, "model": req["model"]}
     m = G0.record_extract("api", out_dir=out, transport=Replay(), settings={"backoff0_s": 0})
     assert m["calibration"]["measured"] is True and m["calibration"]["fixture_misses"] == 0
-    assert not (out / "stale-authored.json").exists() and json.loads((out / "manifest.json").read_text())["route"] == "api"
+    assert not (out / "stale-authored.json").exists() and json.loads((out / "manifest.json").read_text(encoding="utf-8"))["route"] == "api"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["extract", "state"]

@@ -34,13 +34,13 @@ def test_recorded_corpus_requires_unambiguous_fact_match(tmp_path):
     tips = [{"kind": "fact", "gist": "📌 Limit", "src": "10:00:00", "sem": .56},
             {"kind": "fact", "gist": "📌 Duplicate", "src": "10:00:00", "sem": .60}]
     tips.append(tips[-1])
-    stem.with_suffix(".tips.jsonl").write_text("\n".join(map(json.dumps, tips)))
+    stem.with_suffix(".tips.jsonl").write_text("\n".join(map(json.dumps, tips)), encoding="utf-8")
     folder = tmp_path / (stem.name + ".judge")
     folder.mkdir()
     judges = [{"gist": "📌 Limit", "src_s": 36000, "score": 4},
               {"gist": "📌 Duplicate", "src_s": 36000, "score": 2},
               {"gist": "Ordinary hint", "src_s": 36000, "score": 3}]
-    (folder / "judge.jsonl").write_text("\n".join(map(json.dumps, judges)))
+    (folder / "judge.jsonl").write_text("\n".join(map(json.dumps, judges)), encoding="utf-8")
     rows = recorded_corpus([stem])
     assert len(rows) == 2
     assert rows[0]["tip"]["sem"] == .56
@@ -58,8 +58,8 @@ def test_cli_reports_without_modifying_corpus(tmp_path, monkeypatch, capsys):
     import json
     from livetips_m0.fact_quality import main
     path = tmp_path / "corpus.json"
-    path.write_text("[]")
+    path.write_text("[]", encoding="utf-8")
     monkeypatch.setattr("sys.argv", ["audit", "--corpus", str(path), "--holdout-date", "2026-11-03"])
     main()
     assert json.loads(capsys.readouterr().out)["semantic_rows"] == 0
-    assert path.read_text() == "[]"
+    assert path.read_text(encoding="utf-8") == "[]"

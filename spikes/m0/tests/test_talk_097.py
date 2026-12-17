@@ -10,10 +10,10 @@ def test_the_talk_module_is_in_the_slides_prompt(tmp_path):
     root = project(tmp_path)
     refs = tmp_path / "skill" / "references"
     refs.mkdir(parents=True)
-    (refs / "sweep.md").write_text("rules")
-    (refs / "talk.md").write_text("# talk\nNever describe the slide: no 'this slide shows'.")
+    (refs / "sweep.md").write_text("rules", encoding="utf-8")
+    (refs / "talk.md").write_text("# talk\nNever describe the slide: no 'this slide shows'.", encoding="utf-8")
     deck = tmp_path / "prep.deck.json"
-    deck.write_text(json.dumps({"slides": [{"n": 1, "title": "Intro", "text": "Hi", "notes": "Say the 216 calls"}]}))
+    deck.write_text(json.dumps({"slides": [{"n": 1, "title": "Intro", "text": "Hi", "notes": "Say the 216 calls"}]}), encoding="utf-8")
     talk = json.dumps({"slides": [{"n": 1, "title": "Intro", "who": "me", "sec": 30, "body": [{"k": "p", "t": "Hi all."}]}]})
     r = req(tmp_path, root, deck=str(deck), deck_lines="slides 1: who me", base=str(tmp_path / "prep"),
             skill=str(tmp_path / "skill"), languages=["en"], folders=[])
@@ -38,7 +38,7 @@ def test_the_real_talk_module_exists():
 
 def test_deck_text_carries_the_notes(tmp_path):
     d = tmp_path / "d.json"
-    d.write_text(json.dumps({"slides": [{"n": 1, "title": "A", "text": "x"}, {"n": 2, "title": "B", "text": "y", "notes": "z"}]}))
+    d.write_text(json.dumps({"slides": [{"n": 1, "title": "A", "text": "x"}, {"n": 2, "title": "B", "text": "y", "notes": "z"}]}), encoding="utf-8")
     t = pc.deck_text(str(d))
     assert "Slide 1: A\nx" in t and "Slide 2: B\ny\nSpeaker notes: z" in t and t.count("Speaker notes") == 1
 
@@ -48,10 +48,10 @@ def test_a_folder_only_talk_takes_up_to_eight_speech_documents(tmp_path):
     files = []
     for i in range(10):
         f = tmp_path / f"speech-part{i}.md"
-        f.write_text(f"part {i}")
+        f.write_text(f"part {i}", encoding="utf-8")
         files.append({"path": str(f), "kind": "folder_file", "status": "full"})
     deck = tmp_path / "deck.json"
-    deck.write_text(json.dumps({"slides": [{"n": 1, "title": "A", "text": "x"}]}))
+    deck.write_text(json.dumps({"slides": [{"n": 1, "title": "A", "text": "x"}]}), encoding="utf-8")
     run.request = {"deck": str(deck), "deck_lines": ""}
     run.manifest = files
     m = run.slides_material("brief")

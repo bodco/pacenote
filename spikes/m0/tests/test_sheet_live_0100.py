@@ -38,13 +38,13 @@ def _with_extra(sheet):
 def _call(tmp_path, sheet=None, cards=None, facts=None):
     stem = tmp_path / "2026-11-13-1600-lumenfield.app.md"
     tips = tmp_path / "2026-11-13-1600-lumenfield.app.tips.jsonl"
-    tips.write_text("")
+    tips.write_text("", encoding="utf-8")
     if sheet is not None:
-        (tmp_path / (stem.stem + ".sheet.json")).write_text(json.dumps(sheet))
+        (tmp_path / (stem.stem + ".sheet.json")).write_text(json.dumps(sheet), encoding="utf-8")
     if cards is not None:
-        (tmp_path / (stem.stem + ".cards.json")).write_text(json.dumps(cards))
+        (tmp_path / (stem.stem + ".cards.json")).write_text(json.dumps(cards), encoding="utf-8")
     if facts is not None:
-        (tmp_path / (stem.stem + ".facts.json")).write_text(json.dumps(facts))
+        (tmp_path / (stem.stem + ".facts.json")).write_text(json.dumps(facts), encoding="utf-8")
     return stem, tips
 
 
@@ -60,7 +60,7 @@ def _wire(T, stem, tips):
 
 
 def _rows(tips):
-    return [json.loads(x) for x in tips.read_text().splitlines() if x.strip()]
+    return [json.loads(x) for x in tips.read_text(encoding="utf-8").splitlines() if x.strip()]
 
 
 # ---------------------------------------------------------------- mapping
@@ -157,7 +157,7 @@ def test_agenda_and_slides_and_facts_reach_the_window(T, tmp_path):
 
 def test_slides_json_wins_over_the_sheet_structure(T, tmp_path):
     stem, tips = _call(tmp_path, _with_extra(_sheet()))
-    (tmp_path / (stem.stem + ".slides.json")).write_text(json.dumps({"slides": [{"n": 1, "title": "Own deck", "body": ["x"]}]}))
+    (tmp_path / (stem.stem + ".slides.json")).write_text(json.dumps({"slides": [{"n": 1, "title": "Own deck", "body": ["x"]}]}), encoding="utf-8")
     sl, c, f, s = _wire(T, stem, tips)
     assert [x["title"] for x in s.slides] == ["Own deck"]
 
@@ -197,13 +197,13 @@ def test_no_sheet_is_exactly_the_old_behaviour(T, tmp_path):
     old_f.refresh()
     line = T.Line(channel="them", t=1.0, lang="en", text="So how much does it cost?")
     old_c.check(line)
-    before = tips.read_text()
-    tips.write_text("")
+    before = tips.read_text(encoding="utf-8")
+    tips.write_text("", encoding="utf-8")
     sl, c, f, s = _wire(T, stem, tips)
     c.check(line)
     assert not sl.active() and sl.cards == [] and sl.questions == []
     strip = lambda txt: [{k: v for k, v in json.loads(x).items() if k not in ("at",)} for x in txt.splitlines()]
-    assert strip(tips.read_text()) == strip(before)
+    assert strip(tips.read_text(encoding="utf-8")) == strip(before)
     assert c.snapshot() == old_c.snapshot() and f.facts == old_f.facts
     sl.tick(9e9, c.emit_direct)
     sl.save_state(stem)
@@ -215,7 +215,7 @@ def test_a_half_written_sheet_keeps_the_last_good_one(T, tmp_path):
     sl, c, f, s = _wire(T, stem, tips)
     n = len(sl.cards)
     p = tmp_path / (stem.stem + ".sheet.json")
-    p.write_text('{"schema": "pacenote.sheet/1", "blocks": [')
+    p.write_text('{"schema": "pacenote.sheet/1", "blocks": [', encoding="utf-8")
     import os
     os.utime(p, (1, 1))
     assert sl.refresh() is False and len(sl.cards) == n
@@ -226,7 +226,7 @@ def test_state_saved_for_the_after_call(T, tmp_path):
     sl, c, f, s = _wire(T, stem, tips)
     sl.note_line(T.Line(channel="me", t=1.0, lang="en", text="Which reports hurt the most today?"))
     sl.save_state(stem)
-    st = json.loads((tmp_path / (stem.stem + ".sheet-live.json")).read_text())
+    st = json.loads((tmp_path / (stem.stem + ".sheet-live.json")).read_text(encoding="utf-8"))
     assert st["asked"] == ["ms-q-q-reports"] and len(st["questions"]) == 2
 
 
@@ -236,14 +236,14 @@ def test_lookup_ranks_the_file_with_the_answer_first(tmp_path):
     from livetips_m0.sheet import lookup
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "orbit-config.md").write_text("# Working rules\n\nAbove ten hours the director approves a change.\n\n"
-                                                      "# Team\n\nMike Carter leads the backend.\n")
+                                                      "# Team\n\nMike Carter leads the backend.\n", encoding="utf-8")
     (tmp_path / "_notion").mkdir()
-    (tmp_path / "_notion" / "current-state.md").write_text("# Budget\n\n81 of 120 pilot hours used, 39 hours left.\n")
+    (tmp_path / "_notion" / "current-state.md").write_text("# Budget\n\n81 of 120 pilot hours used, 39 hours left.\n", encoding="utf-8")
     (tmp_path / "live").mkdir()
-    (tmp_path / "live" / "2026-11-04-1000-orbit.app.md").write_text("[10:00:01] Me: the current call itself\n")
-    (tmp_path / "live" / "2026-11-04-1000-orbit.app.tips.jsonl").write_text('{"gist": "pilot hours left 39"}\n')
+    (tmp_path / "live" / "2026-11-04-1000-orbit.app.md").write_text("[10:00:01] Me: the current call itself\n", encoding="utf-8")
+    (tmp_path / "live" / "2026-11-04-1000-orbit.app.tips.jsonl").write_text('{"gist": "pilot hours left 39"}\n', encoding="utf-8")
     (tmp_path / ".livetips-index").mkdir()
-    (tmp_path / ".livetips-index" / "chunks.json").write_text('["pilot hours left"]')
+    (tmp_path / ".livetips-index" / "chunks.json").write_text('["pilot hours left"]', encoding="utf-8")
     hits = lookup.snippets("How many pilot hours are left?", roots=[tmp_path], k=3, exclude_prefix="2026-11-04-1000-orbit.app")
     assert hits[0]["src"] == "_notion/current-state.md" and "39 hours left" in hits[0]["text"]
     assert not any(".livetips-index" in h["path"] or h["path"].endswith(".tips.jsonl") or "current call" in h["text"] for h in hits)
@@ -264,7 +264,7 @@ def test_lookup_reads_the_sheet_sources_on_disk(tmp_path):
     from livetips_m0.sheet import lookup
     s = _sheet()
     case = tmp_path / "northwind.md"
-    case.write_text("# Northwind Studio\n\nReporting automation cut monthly reports from 3 days to 2 hours.\n")
+    case.write_text("# Northwind Studio\n\nReporting automation cut monthly reports from 3 days to 2 hours.\n", encoding="utf-8")
     for src in s["sources"]:
         if src["id"] == "s4":
             src["path"] = str(case)
@@ -278,11 +278,11 @@ def test_engine_lookup_is_local_on_every_way_and_sees_the_sheet(tmp_path, monkey
     from livetips_m0 import deep
     proj = tmp_path / "proj"
     proj.mkdir()
-    (proj / "notes.md").write_text("# Pricing\n\nPhase 2 is 420 hours, Reports first.\n")
+    (proj / "notes.md").write_text("# Pricing\n\nPhase 2 is 420 hours, Reports first.\n", encoding="utf-8")
     eng, clock = _meeting_engine(tmp_path, lambda m, u: '{"queries": ["phase 2 hours"]}' if "Question:" in u else "{}",
                                  project_root=str(proj), deep_lookup=True, ai={"routes": {"prep": "code", "tips": "code"}})
     eng._call_agent = lambda: None
-    (tmp_path / "x.sheet.json").write_text(json.dumps(_sheet()))
+    (tmp_path / "x.sheet.json").write_text(json.dumps(_sheet()), encoding="utf-8")
     eng.prompt._brief_path = tmp_path / "x.brief.md"
     monkeypatch.setattr(deep, "claude_path", lambda cfg: "/usr/bin/claude")
     monkeypatch.setattr(deep, "lookup", lambda *a, **k: pytest.fail("Claude Code must not run unless switched on"))
@@ -306,9 +306,9 @@ def test_after_call_check_marks_questions_and_outcome_and_feeds_the_followup(tmp
     from livetips_m0 import followup
     md = tmp_path / "2026-11-13-1600-lumenfield.app.md"
     md.write_text("# Lumenfield intro\n\n[16:04:10] Me: Which reports hurt the most today?\n"
-                  "[16:04:20] Emily Parker: The monthly ops report, two people for three days.\n")
-    (tmp_path / "2026-11-13-1600-lumenfield.app.sheet.json").write_text(json.dumps(_with_extra(_sheet())))
-    (tmp_path / "2026-11-13-1600-lumenfield.app.sheet-live.json").write_text(json.dumps({"asked": ["ms-q-q-reports"]}))
+                  "[16:04:20] Emily Parker: The monthly ops report, two people for three days.\n", encoding="utf-8")
+    (tmp_path / "2026-11-13-1600-lumenfield.app.sheet.json").write_text(json.dumps(_with_extra(_sheet())), encoding="utf-8")
+    (tmp_path / "2026-11-13-1600-lumenfield.app.sheet-live.json").write_text(json.dumps({"asked": ["ms-q-q-reports"]}), encoding="utf-8")
     seen = {}
 
     def ask(system, user, n):
@@ -319,9 +319,9 @@ def test_after_call_check_marks_questions_and_outcome_and_feeds_the_followup(tmp
                            "outcome": [{"id": "f-outcome", "status": "partly", "t": "", "said": "",
                                         "follow_up": "Propose two workshop dates"}]})
     notes = "# Notes\n\n## Meeting notes\n### TL;DR\nIntro call.\n\n## Summary\nText.\n\nCoverage: numbers 1/1.\n"
-    out = aftercheck.add_to_notes(md, notes, md.read_text(), "en", ask)
+    out = aftercheck.add_to_notes(md, notes, md.read_text(encoding="utf-8"), "en", ask)
     assert "q-reports | Which reports hurt the most today? (the PM asked it during the call)" in seen["user"]
-    res = json.loads((tmp_path / "2026-11-13-1600-lumenfield.app.sheet-check.json").read_text())
+    res = json.loads((tmp_path / "2026-11-13-1600-lumenfield.app.sheet-check.json").read_text(encoding="utf-8"))
     assert [q["status"] for q in res["questions"]] == ["answered", "not"]          # unknown status -> not
     assert res["questions"][1]["t"] == "" and res["outcome"][0]["status"] == "partly"
     assert out.index("## Meeting notes") < out.index("## Meeting Sheet check") < out.index("## Summary")
@@ -337,7 +337,7 @@ def test_after_call_check_marks_questions_and_outcome_and_feeds_the_followup(tmp
 def test_after_call_check_does_nothing_without_a_sheet(tmp_path):
     from livetips_m0.sheet import aftercheck
     md = tmp_path / "call.app.md"
-    md.write_text("[10:00:00] Me: hi\n")
+    md.write_text("[10:00:00] Me: hi\n", encoding="utf-8")
     notes = "## Meeting notes\nx\n"
     assert aftercheck.add_to_notes(md, notes, "x", "en", lambda *a: pytest.fail("no model call without a sheet")) == notes
     assert aftercheck.followup_lines(md) == []

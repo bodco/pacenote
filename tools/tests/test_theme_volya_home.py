@@ -6,11 +6,11 @@ from pathlib import Path
 ROOT = Path(__file__).absolute().parents[2]
 APP = ROOT / "app"
 SRC = APP / "Sources" / "LiveTips"
-VOLYA_HOME = (SRC / "Volya" / "VolyaHome.swift").read_text()
-HOME = (SRC / "HomeWindow.swift").read_text()
-HOME_LAYOUT = (SRC / "HomeLayout.swift").read_text()
-EN = json.loads((APP / "Resources" / "i18n" / "en.json").read_text())
-UK = json.loads((APP / "Resources" / "i18n" / "uk.json").read_text())
+VOLYA_HOME = (SRC / "Volya" / "VolyaHome.swift").read_text(encoding="utf-8")
+HOME = (SRC / "HomeWindow.swift").read_text(encoding="utf-8")
+HOME_LAYOUT = (SRC / "HomeLayout.swift").read_text(encoding="utf-8")
+EN = json.loads((APP / "Resources" / "i18n" / "en.json").read_text(encoding="utf-8"))
+UK = json.loads((APP / "Resources" / "i18n" / "uk.json").read_text(encoding="utf-8"))
 
 COMPONENTS = ["VTitle", "VPanel", "VCard", "VChip", "VButton", "VSegmented", "VToggle", "VCheckbox", "VField", "VTile",
               "VRow", "VStepBar", "VProgress", "VBanner", "VSidebar", "VSectionHead"]
@@ -171,7 +171,7 @@ def test_the_header_reflows_at_the_window_minimum():
 
 
 def test_the_gate_shoots_volya_home_at_its_minimum_in_en_and_uk():
-    shots = (SRC / "ShotMode.swift").read_text()
+    shots = (SRC / "ShotMode.swift").read_text(encoding="utf-8")
     assert 'if lang == "en" || theme == "light" { volyaGroup1(theme, uk: lang == "uk") }' in shots
     fn = shots[shots.index("func volyaGroup1("):]
     fn = fn[:fn.index("\n    }\n")]
@@ -243,14 +243,14 @@ def test_old_view_pieces_only_lost_private():
 
 def test_no_long_dash_in_the_new_files_and_no_stray_files():
     for p in (SRC / "Volya" / "VolyaHome.swift", Path(__file__)):
-        assert chr(0x2014) not in p.read_text(), p
+        assert chr(0x2014) not in p.read_text(encoding="utf-8"), p
     assert all(p.suffix == ".swift" for p in (SRC / "Volya").glob("*"))
     assert "VolyaHome.swift" in {p.name for p in (SRC / "Volya").glob("*")}
 
 
 def test_docs_and_changelog_mention_the_home_layout_in_en_and_uk():
-    ch = (ROOT / "CHANGELOG.md").read_text()
+    ch = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "PB-77" in ch
     for lang in ("en", "uk"):
-        d = (ROOT / "docs" / lang / "live-tips.md").read_text()
+        d = (ROOT / "docs" / lang / "live-tips.md").read_text(encoding="utf-8")
         assert "PB-77" in d, lang

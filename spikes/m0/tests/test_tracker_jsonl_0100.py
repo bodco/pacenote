@@ -23,7 +23,7 @@ def test_tracker_empty_is_pending_not_unsupported(monkeypatch):
 def test_jsonl_is_read():
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "log.jsonl")
-        open(p, "w").write('{"a": 1}\n{"b": 2}\n')
+        open(p, "w", encoding="utf-8").write('{"a": 1}\n{"b": 2}\n')
         r = readers.read(p)
         assert not r.get("error") and '"b": 2' in r["text"]
         assert readers.is_supported(p) if hasattr(readers, "is_supported") else True

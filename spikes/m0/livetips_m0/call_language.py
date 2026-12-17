@@ -197,7 +197,7 @@ def write_sidecar(transcript, output_language=None, artifact=None, written_in=No
     chose it (the owner's language rule), not the PM."""
     p = sidecar_path(transcript)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p.with_name(p.name + ".lock"), "a") as lk:     # one lock for the whole read-merge-replace (the app takes the same flock)
+    with open(p.with_name(p.name + ".lock"), "a", encoding="utf-8") as lk:     # one lock for the whole read-merge-replace (the app takes the same flock)
         filelock.lock(lk)
         cur = read_sidecar(transcript)
         if output_language is not None:

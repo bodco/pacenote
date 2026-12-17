@@ -192,7 +192,7 @@ def test_mcp_server_as_a_process_answers_line_by_line(tmp_path):
     root = orbit(tmp_path)
     here = str(Path(__file__).resolve().parents[1])
     p = subprocess.Popen([sys.executable, "-m", "livetips_m0.pn_mcp", "--root", str(root)], cwd=here,
-                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
     try:
         def ask(m):
             p.stdin.write(json.dumps(m) + "\n")

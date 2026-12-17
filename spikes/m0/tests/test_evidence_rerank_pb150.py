@@ -218,5 +218,5 @@ def test_the_live_path_never_reranks():
         assert "rerank" not in src and "REL.select(" not in src, name
     # the whole package: only related.py (select, for_build) and rerank.py itself know the rerank, so a new caller
     # elsewhere (a live module importing rerank or passing rerank=) fails here
-    knows = sorted(str(p.relative_to(m0)) for p in m0.rglob("*.py") if "rerank" in p.read_text(encoding="utf-8"))
+    knows = sorted(p.relative_to(m0).as_posix() for p in m0.rglob("*.py") if "rerank" in p.read_text(encoding="utf-8"))
     assert knows == ["evidence/related.py", "evidence/rerank.py"], knows

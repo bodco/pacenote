@@ -88,7 +88,16 @@ def run_file(T, F, tmp_path, wav, langs="en", ui_lang="en"):
                            title="Orbit review", prompt=None, ui_lang=ui_lang, fake_whisper=True, no_speakers=True,
                            speakers=0, source="link", source_ref="https://example.com/v", when="2026-10-30 10:00:00",
                            workspace="")
-    assert F.run(args, T) == 0
+    # the energy VAD on every machine: webrtcvad, where it happens to be installed, hears no speech in a pure tone
+    saved = sys.modules.get("webrtcvad", "absent")
+    sys.modules["webrtcvad"] = None
+    try:
+        assert F.run(args, T) == 0
+    finally:
+        if saved == "absent":
+            sys.modules.pop("webrtcvad", None)
+        else:
+            sys.modules["webrtcvad"] = saved
     return out
 
 
@@ -104,9 +113,9 @@ def test_run_writes_call_format(T, F, tmp_path, capsys):
     assert rows and all(T.TAGGED_LINE.match(r) for r in rows)
     events = [json.loads(l) for l in capsys.readouterr().out.splitlines() if l.startswith("{")]
     assert events[-1]["stage"] == "done" and any(e.get("stage") == "transcribe" for e in events)
-    snap = json.loads(out.with_name(out.stem + ".speakers.json").read_text())
+    snap = json.loads(out.with_name(out.stem + ".speakers.json").read_text(encoding="utf-8"))
     assert "S1" in snap["clusters"]
-    assert "Speaker 1" in out.with_name(out.stem + ".named.md").read_text()
+    assert "Speaker 1" in out.with_name(out.stem + ".named.md").read_text(encoding="utf-8")
 
 
 def test_edit_renames_merges_and_fixes(T, F, tmp_path, monkeypatch):
@@ -116,15 +125,15 @@ def test_edit_renames_merges_and_fixes(T, F, tmp_path, monkeypatch):
     write_wav(wav, np.concatenate([tone, np.zeros(sr, dtype=np.float32), tone]))
     out = run_file(T, F, tmp_path, wav)
     sp = out.with_name(out.stem + ".speakers.json")
-    snap = json.loads(sp.read_text())
+    snap = json.loads(sp.read_text(encoding="utf-8"))
     snap["clusters"]["S2"] = dict(snap["clusters"]["S1"], name=None)
-    sp.write_text(json.dumps(snap))
+    sp.write_text(json.dumps(snap), encoding="utf-8")
     monkeypatch.setattr(T, "ROOT", tmp_path)
     assert F.edit(["--md", str(out), "--name", "S1=Emily Clark", "--merge", "S2=S1", "--fix", "00:00:00=S1"], T) == 0
-    snap = json.loads(sp.read_text())
+    snap = json.loads(sp.read_text(encoding="utf-8"))
     assert snap["clusters"]["S1"]["name"] == "Emily Clark" and snap["clusters"]["S1"]["how"] == "you"
     assert snap["merged"] == {"S2": "S1"}
-    named = out.with_name(out.stem + ".named.md").read_text()
+    named = out.with_name(out.stem + ".named.md").read_text(encoding="utf-8")
     assert "Emily Clark (" in named and "Speaker 1" not in named
 
 
@@ -135,7 +144,7 @@ def test_say_audio_runs(T, F, tmp_path):
     subprocess.run(["say", "-o", str(aiff), "Hello Emily. The Orbit launch moves to Friday."], check=True)
     subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(aiff), str(wav)], check=True)
     out = run_file(T, F, tmp_path, wav)
-    assert len([l for l in out.read_text().splitlines() if l.startswith("[")]) >= 1
+    assert len([l for l in out.read_text(encoding="utf-8").splitlines() if l.startswith("[")]) >= 1
 
 
 def test_link_sources():
