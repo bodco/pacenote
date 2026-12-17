@@ -194,7 +194,10 @@ final class SX3Service: ObservableObject {
             return await MainActor.run { SettingsWindow.model.registry.projects.first { ServerPrep.serverProjectID($0) == id }?.slug }
         },
         write: { slug, mode in
-            await MainActor.run { SettingsWindow.model.registry.update(slug: slug) { $0.storageMode = mode } }
+            await MainActor.run {
+                SettingsWindow.model.registry.update(slug: slug) { $0.storageMode = mode }
+                CallHistory.shared.scan()      // PB-122-int-I (BUG M): the call files moved with the switch, so the history paths follow
+            }
         },
         read: { slug in
             await Task.detached(priority: .utility) { () -> StorageMode? in
