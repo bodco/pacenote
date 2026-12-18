@@ -76,6 +76,7 @@ REQUIRED_FILES = [
     "Contents/Resources/core/src/asr_choice.py",
     "Contents/Resources/core/src/heard_variants.py",       # PB-255: the transcriber imports it
     "Contents/Resources/core/src/language_offer.py",       # PB-267: the transcriber imports it
+    "Contents/Resources/core/src/meeting_end.py",          # D10: the transcriber imports it (inactive on the Mac)
     "Contents/Resources/core/bin/read_delta.py",
     "Contents/Resources/engine/VERSION",
     "Contents/Resources/engine/rules",
