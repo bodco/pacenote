@@ -355,6 +355,7 @@ final class PacenoteAccount: ObservableObject {
         AnalyticsTracker.shared.track("sign_out")      // 0.19.0 (S4)
         await AnalyticsTracker.shared.signingOut()       // review 17.11: this account's events go now or never
         await TeamCalendarSync.shared.signingOut()       // PB-115: the lead stops seeing this account's shared events
+        await PhoneCalendarSync.shared.signingOut()      // PB-29: the phone stops showing this account's events
         var reached = false
         if signedIn {
             let body = try? JSONSerialization.data(withJSONObject: ["everywhere": everywhere])
