@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -45,29 +46,55 @@ def clean_question(text) -> str:
     return " ".join(s.split())[:MAX_QUESTION_CHARS].strip()
 
 
+# A hand copy of the route's `TITLE_STOP` (pacenote-server search_api.py, team/server-next): title words it drops. If the
+# server's list changes, update this one too (a stale copy means a few questions skipped or refused with 422, never a broken tip). A question with no other word of 3+ characters is
+# refused there ("a live fetch needs a question", 422), so it is not sent.
+TITLE_STOP = frozenset("""the and for with from that this these those you your are was were will would about into over under
+    our out has have had not but can could should may might who what when where how why call meeting sync review""".split())
+
+
+def has_title_word(question: str) -> bool:
+    return any(len(w) >= 3 and w not in TITLE_STOP for w in re.findall(r"\w+", question.casefold()))
+
+
 def body_for(project_id: str, question: str, now_iso: str) -> dict:
-    """The live request in the route's flat shape: the mode, the project, the time and the question as `query`.
-    No context lists, no `call_id`: the route refuses extra fields and a live query needs only the question."""
-    return {"mode": MODE_LIVE, "project_id": project_id, "as_of": now_iso, "query": question}
+    """The live request in the route's shape (`RetrieveIn`, extra fields refused): the question goes in `title`, whose
+    words the route matches one by one (OR), not in `terms`, where a phrase needs all its words. `limit` keeps the
+    answer small (live allows 1..10). No `query`, no context lists, no `call_id`: the route has no such fields."""
+    return {"mode": MODE_LIVE, "project_id": project_id, "as_of": now_iso, "title": question, "limit": MAX_ITEMS}
+
+
+def _one_line(v) -> str:
+    return " ".join(str(v or "").split())[:MAX_TEXT_CHARS] if isinstance(v, str) else ""
 
 
 def passages_of(answer: dict) -> List[dict]:
-    """The route's `items` as the engine's passages {"src", "date", "text"}, each flagged `server` (PB-56 6.1: the
-    window can tell it came from the server). Items without text are dropped; the list is capped."""
+    """The route's answer as the engine's passages {"src", "date", "text"}, each flagged `server` (PB-56 6.1: the window
+    can tell it came from the server). Full-text matches come first (`selection[].snippet`, null when the server could
+    not open the object), then graph claims and edges in the server's order. For those the passage is `quote` (the
+    sentence that was said; `text` is only the claim's value or "src rel dst"), `text` when there is no quote. Entities
+    are left out: their `text` is a bare name, not material for a tip. Empty and repeated texts are dropped; the list is
+    capped. Shape: pacenote-server `search_api.py` (`retrieve_answer`, `graph_items`) on team/server-next."""
     out: List[dict] = []
-    items = answer.get("items") if isinstance(answer, dict) else None
-    if not isinstance(items, list):
+    if not isinstance(answer, dict):
         return out
+    seen = set()
+
+    def add(text: str, date: str) -> None:
+        if text and text not in seen and len(out) < MAX_ITEMS:
+            seen.add(text)
+            out.append({"src": "server", "date": date, "text": text, "source": "server"})
+
+    sel = answer.get("selection")
+    for it in sel if isinstance(sel, list) else []:
+        if isinstance(it, dict):
+            add(_one_line(it.get("snippet")), "")
+    items = [it for it in (answer.get("items") if isinstance(answer.get("items"), list) else []) if isinstance(it, dict)]
     for it in items:
-        if not isinstance(it, dict):
-            continue
-        text = " ".join(str(it.get("text") or it.get("quote") or "").split())[:MAX_TEXT_CHARS]
-        if not text:
+        if it.get("kind") == "entity":
             continue
         frm = it.get("from") if isinstance(it.get("from"), dict) else {}
-        out.append({"src": "server", "date": str(frm.get("said_at") or "")[:10], "text": text, "source": "server"})
-        if len(out) == MAX_ITEMS:
-            break
+        add(_one_line(it.get("quote")) or _one_line(it.get("text")), str(frm.get("said_at") or "")[:10])
     return out
 
 
@@ -109,8 +136,8 @@ class LiveRetrieve:
     def query(self, question: str, now_iso: Optional[str] = None) -> List[dict]:
         """The server's passages for an uncovered question, or [] (any failure). At most `timeout_ms` of wall time."""
         q = clean_question(question)
-        if not q:
-            return []
+        if not q or not has_title_word(q):
+            return []                            # the route would refuse it (422): no request, no log row
         t0 = self._clock()
         outcome, items = "error", []
         if self._expires is not None and time.time() >= self._expires:
@@ -164,10 +191,15 @@ def quantile(values: List[float], q: float) -> Optional[float]:
     return s[min(len(s) - 1, max(0, int(-(-q * len(s) // 1)) - 1))]
 
 
+TIMED_OUTCOMES = ("ok", "empty", "late", "timeout")
+
+
 def latency_report(log_path) -> Dict[str, object]:
-    """p50 and p95 of the time from question to answer over every request that went out (answered, refused, late or
-    timed out: a request that ran into the 800 ms limit counts at its full time, so the p95 cannot hide behind the
-    limit), the count of each outcome, and how many fell back to the local material (everything but `ok`)."""
+    """p50 and p95 of the time from question to server answer over the requests the server answered (`ok`, `empty`) or
+    that ran into the 800 ms limit (`late`, `timeout`: counted at their full time, so the p95 cannot hide behind the
+    limit). Fast refusals (4xx, 5xx), `offline` and `error` are not answers and would make the p95 look better than it
+    is; they are in `outcomes` and `fallback`. Also the count of each outcome and how many fell back to the local
+    material (everything but `ok`)."""
     rows: List[dict] = []
     try:
         for line in Path(log_path).read_text(encoding="utf-8").splitlines():
@@ -179,7 +211,7 @@ def latency_report(log_path) -> Dict[str, object]:
                 rows.append(r)
     except OSError:
         pass
-    answered = [float(r["ms"]) for r in rows if r.get("outcome") != "expired" and isinstance(r.get("ms"), (int, float))]
+    answered = [float(r["ms"]) for r in rows if r.get("outcome") in TIMED_OUTCOMES and isinstance(r.get("ms"), (int, float))]
     outcomes: Dict[str, int] = {}
     for r in rows:
         k = str(r.get("outcome"))

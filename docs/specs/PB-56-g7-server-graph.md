@@ -857,6 +857,10 @@ POST /v1/retrieve
      "truncated": false, "seq": 1234, "ms": 0 }
 ```
 
+- As built (PB-280, server `RetrieveIn` on team/server-next): the request is flat and refuses extra fields. There is no
+  `context` object, no `query` and no `budget`. The live question goes in `title` (its words are matched one by one),
+  the context lists are top-level `attendees` and `terms`, and the size is `limit` (live 1..10). Full-text matches come
+  back in `selection[]` with `snippet` (live only), graph rows in `items[]` (`entity`, `claim`, `edge`; no `snippet` kind yet).
 - `mode=prepare` returns the graph items **and** the object selection of SX3 5.2 (ranked objects with a reason), so G3's
   `auto_sources` becomes one retrieval rule. The Mac downloads only the selection (cap `prep_max_mb`).
 - `mode=live` returns at most a few graph items and snippets, no object selection, no `ask_global`, no hops above 1, and
