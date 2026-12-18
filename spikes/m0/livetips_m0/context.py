@@ -60,7 +60,7 @@ def index_snippets(lt_cmd: List[str], project_root: Path, query: str, k: int = 8
         return []
     try:
         out = subprocess.run(lt_cmd + ["search", query, "--root", str(project_root), "-k", str(k), "--json"],
-                             capture_output=True, text=True, timeout=timeout).stdout
+                             capture_output=True, text=True, timeout=timeout, encoding="utf-8").stdout
         i = out.find("{")
         data = json.loads(out[i:]) if i >= 0 else {}
         hits = data.get("hits", []) if isinstance(data, dict) else data
@@ -77,7 +77,7 @@ def recent_calls(lt_cmd: List[str], project_root: Path, days: int = 7, max_chars
         return ""
     try:
         r = subprocess.run(lt_cmd + ["digest", str(project_root), "--days", str(days), "--max-chars", str(max_chars)],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout, encoding="utf-8")
         if r.returncode != 0:
             return ""
         out = (r.stdout or "").strip()

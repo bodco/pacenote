@@ -40,7 +40,7 @@ final class MeetingEndWatch {
             UNUserNotificationCenter.current().setNotificationCategories(have.filter { $0.identifier != MeetingEndWatch.category }.union([cat]))
         }
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: Self.step, repeats: true) { _ in MainActor.assumeIsolated { MeetingEndWatch.shared.tick() } }
+        timer = Timer.scheduledTimer(withTimeInterval: Self.step, repeats: true) { _ in let s = ActionTrail.span(UITimerPolicy.tickName("meeting_end")); MainActor.assumeIsolated { MeetingEndWatch.shared.tick() }; s.end() }
     }
 
     func tick() {
@@ -192,7 +192,7 @@ final class MeetingEndWatch {
         var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return false }
         let path = String(cString: buf)
-        return path.contains("/Pacenote.app/") || path.contains("/LiveTips.app/") || path.contains("/Tools/LiveTips/")
+        return path.contains("/Pacenote.app/") || path.contains("/LiveTips.app/") || path.contains("/Tools/LiveTips/") || path.contains("/Tools/LiveTips-")
             || path.contains("/live-transcriber/")
     }
 }

@@ -6,7 +6,6 @@ data only (Mike, Sarah, David, Emily; Acme, Globex, Initech)."""
 import json
 import os
 import shutil
-import signal
 import socket
 import sqlite3
 import subprocess
@@ -132,12 +131,31 @@ def test_store_only_under_support_and_nothing_under_the_project(tmp_path, monkey
         S.Store.open(path=root / "x.sqlite", root=str(root))
 
 
+def test_the_cli_closes_every_store_it_opened(tmp_path, monkeypatch):
+    """W3: a command run in process leaves no database open (Windows cannot move or delete an open file)."""
+    root = tmp_path / "proj"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "a.md").write_text("# A\nAlpha line one is here.\n", encoding="utf-8")
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(tmp_path / "support"))
+    monkeypatch.setenv("LT_EVIDENCE", "1")
+    opened = []
+    real = S.Store.open.__func__
+    monkeypatch.setattr(S.Store, "open", classmethod(lambda cls, *a, **k: opened.append(real(cls, *a, **k)) or opened[-1]))
+    assert CLI.main(["ingest", "--project-uid", "np-2", "--root", str(root), "--no-embed", "--quiet-seconds", "0"]) == 0
+    assert opened
+    for st in opened:
+        with pytest.raises(sqlite3.ProgrammingError):
+            st.conn.execute("SELECT 1")
+    db = tmp_path / "support" / "evidence" / "np-2.sqlite"
+    db.rename(db.with_suffix(".moved"))                  # an open file could not be renamed on Windows
+
+
 def test_flag_from_config(tmp_path, monkeypatch):
     from livetips_m0 import evidence as EV
     monkeypatch.delenv("LT_EVIDENCE", raising=False)
     assert not EV.enabled() and not EV.enabled({"features": {}})
     cfg = tmp_path / "c.json"
-    cfg.write_text(json.dumps({"features": {"evidence_store": True}}))
+    cfg.write_text(json.dumps({"features": {"evidence_store": True}}), encoding="utf-8")
     assert EV.enabled(str(cfg))
 
 
@@ -515,7 +533,7 @@ def test_a_request_applied_during_a_pass_is_not_undone_by_its_lists(env):
 def test_partial_log_line_is_skipped(env):
     st = open_store("p-l", env)
     st.append_request("hidden_calls", {"hidden_calls": ["a.md"]}, "r-a")
-    with open(st.log_path, "a") as f:
+    with open(st.log_path, "a", encoding="utf-8") as f:
         f.write('{"request_id": "r-b", "kind": "hidden')
     assert [r["request_id"] for r in st.read_log()] == ["r-a"]
 
@@ -528,12 +546,12 @@ def test_sigkill_leaves_lines_for_the_next_writer(env):
     code = ("import sys, time; sys.path.insert(0, {m0!r}); from livetips_m0.evidence import store as S;"
             "st = S.Store.open(path={p!r}); lk = st.project_lock(0); print('locked', flush=True); time.sleep(60)").format(
         m0=str(M0), p=str(st.path))
-    proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, encoding="utf-8")
     assert proc.stdout.readline().strip() == "locked"
     assert st.project_lock(0) is None
     assert CLI.main(["exclude", "--hidden-calls", HIDDEN + ".md", "--request-id", "r-k", "--project-uid", "p-k"]) == 0
     assert st.pending_requests()
-    proc.send_signal(signal.SIGKILL)
+    proc.kill()          # SIGKILL on POSIX, TerminateProcess on Windows
     proc.wait()
     lk = st.project_lock(1)
     assert lk
@@ -1305,7 +1323,7 @@ def test_reader_during_a_write_sees_the_previous_revision(env):
             "r = S.Store.open(path={p!r}, readonly=True);"
             "print(' '.join(i['text'] for i in SE.search(r, 'puffin count', mode='live')['items']))").format(
         m0=str(M0), p=str(w.path))
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, encoding="utf-8")
     w.conn.rollback()
     assert "count is 10" in out.stdout, out.stderr
 

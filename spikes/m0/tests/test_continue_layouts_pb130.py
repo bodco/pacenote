@@ -26,7 +26,7 @@ def owns(text: str, type_name: str) -> bool:
 def check_menu_bar(src):
     found = 0
     for f in swift_files(src):
-        text = f.read_text()
+        text = f.read_text(encoding="utf-8")
         if not owns(text, "MenuBarPanel"):
             continue
         lines = text.splitlines()
@@ -46,7 +46,7 @@ def test_every_menu_bar_layout_has_continue_under_start():
 def test_every_call_page_header_has_continue():
     found = 0
     for f in swift_files():
-        text = f.read_text()
+        text = f.read_text(encoding="utf-8")
         if not owns(text, "CallPageView"):
             continue
         lines = text.splitlines()
@@ -62,12 +62,12 @@ def test_every_call_page_header_has_continue():
 def test_the_check_catches_a_layout_without_continue(tmp_path):
     """The check itself fails on a Volya-like layout that has the start row and no Continue (the round 6 state)."""
     (tmp_path / "Volya").mkdir()
-    (tmp_path / "MenuBarPanel.swift").write_text((SRC / "MenuBarPanel.swift").read_text())
+    (tmp_path / "MenuBarPanel.swift").write_text((SRC / "MenuBarPanel.swift").read_text(encoding="utf-8"), encoding="utf-8")
     (tmp_path / "Volya" / "VolyaMenuBar.swift").write_text(
         'extension MenuBarPanel {\n    var volyaBody: some View {\n'
         '        volyaRow(L("menubar.startCall"), "⌘N", icon: "play") { $0.startCall() }.keyboardShortcut("n")\n'
         '        volyaRow(L("menubar.home"), "⌘0", icon: "house") { $0.openHome() }.keyboardShortcut("0")\n'
-        '    }\n}\n')
+        '    }\n}\n', encoding="utf-8")
     try:
         check_menu_bar(tmp_path)
     except AssertionError as e:

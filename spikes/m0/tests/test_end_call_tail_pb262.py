@@ -237,6 +237,6 @@ def test_the_engine_waits_for_the_tail_and_ignores_the_next_calls_status(tmp_pat
     assert LV.tail_done(state / "tails", md) is False
     status.write_text(json.dumps({"state": "recording", "file": str(tmp_path / "next.app.md"), "call_type": "sales"}),
                       encoding="utf-8")
-    assert LV.status_is_foreign(json.loads(status.read_text()), md) is True
+    assert LV.status_is_foreign(json.loads(status.read_text(encoding="utf-8")), md) is True
     rec.write_text(json.dumps({"file": str(md), "state": "done"}), encoding="utf-8")
     assert LV.tail_done(state / "tails", md) is True

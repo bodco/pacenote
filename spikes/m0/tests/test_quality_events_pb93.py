@@ -106,7 +106,9 @@ def test_app_sends_from_quality_json():
     # the call is never the moment (the old hook there read the file before CQ2 had written it)
     assert "CallQualityEvents.recentFiles(" in tracker
     for why in ("hour", "launch"):
-        assert f'AnalyticsTracker.shared.sweepQuality(); await AnalyticsTracker.shared.flush(why: "{why}")' in tracker, why
+        # PB-274: the hourly tick may end its trail span between the sweep and the flush (the span never covers the await)
+        assert re.search(r'AnalyticsTracker\.shared\.sweepQuality\(\); (span\.end\(\); )?await AnalyticsTracker\.shared'
+                         rf'\.flush\(why: "{why}"\)', tracker), why
     assert "callQuality(" not in engine
     assert "beforeWrite()" in core and "fm.contents(atPath: path) == d" in core   # sent only over the bytes read
     assert '".quality.json"' in core and '"reason_code"' in core

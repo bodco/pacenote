@@ -104,10 +104,14 @@ class Translator:
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _LoopbackOnly)
         self._up_until = 0.0
         self._up = False
+        # PB-274 (battery mode): the power state at the call's start (transcriber.py sets cfg on_battery). On battery a
+        # model that Ollama says it does not have is not asked for again during this call; the route still runs.
+        self.on_battery = bool(cfg.get("on_battery"))
+        self._missing = False
 
     def _ollama_up(self) -> bool:
-        """Ollama answers and has the model; asked at most once a minute."""
-        if not self.ollama_allowed:
+        """Ollama answers and has the model; asked at most once a minute (on battery a missing model: once a call)."""
+        if not self.ollama_allowed or self._missing:
             return False
         if time.monotonic() < self._up_until:
             return self._up
@@ -116,7 +120,8 @@ class Translator:
                 names = {m.get("name") for m in json.load(r).get("models", [])}
             self._up = self.model in names or f"{self.model}:latest" in names
             if not self._up:
-                self.log("translate: local: model not found")
+                self.log("translate: local: model not found" + (", not asked again this call (battery)" if self.on_battery else ""))
+                self._missing = self.on_battery
         except Exception as e:  # noqa: BLE001
             self.log(f"translate: local: not reachable ({type(e).__name__})")
             self._up = False
@@ -136,7 +141,7 @@ class Translator:
         if self.cmd_dir:
             env["PYTHONPATH"] = self.cmd_dir + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         p = subprocess.run(self.cmd, input=json.dumps({"text": text, "src": src, "dst": dst}), capture_output=True,
-                           text=True, timeout=self.timeout, env=env, cwd=self.cmd_dir or None)
+                           text=True, timeout=self.timeout, env=env, cwd=self.cmd_dir or None, encoding="utf-8")
         if p.returncode != 0:
             raise RouteFailed(f"exit {p.returncode}")
         return str(json.loads(p.stdout.strip().splitlines()[-1]).get("text", "")).strip() or None
@@ -192,9 +197,13 @@ class TranslateWorker(threading.Thread):
     dst)` says whether a translation is good enough (it must not be Russian or in a wrong script)."""
 
     def __init__(self, translate: Callable[[str, str, str], "str | None"], apply: Callable[[dict, str], None],
-                 accept: Callable[[str, str], bool], maxlen: int = 16, log: Callable[[str], None] = lambda m: None):
+                 accept: Callable[[str, str], bool], maxlen: int = 16, log: Callable[[str], None] = lambda m: None,
+                 hold: Callable[[], bool] = lambda: False):
         super().__init__(daemon=True, name="translate")
         self.translate, self.apply, self.accept, self.log = translate, apply, accept, log
+        # PB-271: true while transcription is far behind (asr_choice.BEHIND): queued lines wait, End call still drains
+        self.hold = hold
+        self.draining = False
         self.jobs: collections.deque = collections.deque()
         self.maxlen = maxlen
         self.cv = threading.Condition()
@@ -214,7 +223,7 @@ class TranslateWorker(threading.Thread):
     def run(self) -> None:
         while True:
             with self.cv:
-                while not self.jobs and not self.stopping:
+                while (not self.jobs or (self.hold() and not self.draining)) and not self.stopping:
                     self.cv.wait(0.5)
                 if not self.jobs:
                     return
@@ -240,6 +249,8 @@ class TranslateWorker(threading.Thread):
         """Wait up to `drain_s` for the queued lines, then leave the rest marked."""
         end = time.monotonic() + max(0.0, drain_s)
         with self.cv:
+            self.draining = True          # PB-271: held lines are translated now
+            self.cv.notify_all()
             while (self.jobs or self.busy) and time.monotonic() < end:
                 self.cv.wait(0.2)
             self.stopping = True

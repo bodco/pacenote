@@ -84,7 +84,7 @@ final class CalendarService: ObservableObject {
         NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: store, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in let span = ActionTrail.span(UITimerPolicy.tickName("calendar")); defer { span.end() }
             MainActor.assumeIsolated { self?.refresh(); self?.checkReminders() }
         }
         refresh()

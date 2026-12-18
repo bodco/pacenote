@@ -22,7 +22,7 @@ class Provider:
 def call_request(tmp_path):
     skill = tmp_path / "skill"
     (skill / "references").mkdir(parents=True)
-    (skill / "references/sweep.md").write_text("Use facts only")
+    (skill / "references/sweep.md").write_text("Use facts only", encoding="utf-8")
     return {"title": "Review", "when": "2026-11-03 12:00", "base": str(tmp_path / "prep"), "skill": str(skill),
             "root": str(tmp_path), "live": str(tmp_path), "languages": ["en"], "context": "We ship Friday",
             "use_project_folder": False}
@@ -37,23 +37,23 @@ def test_preparation_uses_pack_and_writes_only_results(call_request):
     assert all(call["model"] == "codex/default" for call in provider.calls)
     assert run.tokens == {"input": 480, "output": 120}
     from pathlib import Path
-    assert "We ship Friday" in Path(call_request["base"] + ".brief.md").read_text()
-    assert json.loads(Path(call_request["base"] + ".facts.json").read_text())[0]["id"] == "F1"
+    assert "We ship Friday" in Path(call_request["base"] + ".brief.md").read_text(encoding="utf-8")
+    assert json.loads(Path(call_request["base"] + ".facts.json").read_text(encoding="utf-8"))[0]["id"] == "F1"
 
 
 @pytest.mark.parametrize("provider", [Provider(facts="[]"), Provider(error="Codex: usage limit reached")])
 def test_failed_preparation_keeps_previous_files(call_request, provider):
     from pathlib import Path
     brief = Path(call_request["base"] + ".brief.md")
-    brief.write_text("previous")
+    brief.write_text("previous", encoding="utf-8")
     with pytest.raises(RuntimeError):
         codexprep.Preparation(call_request, provider).run()
-    assert brief.read_text() == "previous"
+    assert brief.read_text(encoding="utf-8") == "previous"
 
 
 def test_missing_cli_reports_an_actionable_error(call_request, monkeypatch, tmp_path, capsys):
     path = tmp_path / "call_request.json"
-    path.write_text(json.dumps(call_request))
+    path.write_text(json.dumps(call_request), encoding="utf-8")
     monkeypatch.setattr(codexprep, "find_codex_cli", lambda: None)
     assert codexprep.main(["--request", str(path)]) == 1
     assert "not installed" in json.loads(capsys.readouterr().out)["error"]
@@ -85,7 +85,7 @@ def test_packed_routes_name_the_new_call_languages(call_request, code, name):
 @pytest.mark.parametrize("error", [None, "Codex: usage limit reached"])
 def test_cli_reports_success_and_failure(call_request, monkeypatch, tmp_path, capsys, error):
     path = tmp_path / "request.json"
-    path.write_text(json.dumps(call_request))
+    path.write_text(json.dumps(call_request), encoding="utf-8")
     ticks = iter([100.0, 103.0])
     monkeypatch.setattr(codexprep.time, "monotonic", lambda: next(ticks))
     monkeypatch.setattr(codexprep, "find_codex_cli", lambda: "fake-codex")

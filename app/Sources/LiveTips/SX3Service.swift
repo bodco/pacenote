@@ -1,0 +1,218 @@
+import Combine
+import Foundation
+import LiveTipsCore
+
+/// PB-122-int (D1, D4, D5; docs/specs/PB-122-int-integration.md): the one SX3 engine worker of this app run. It starts
+/// lazily on the first op, only while the flag `sx3` is on and the person is signed in; it is started again once after an
+/// exit nobody asked for (a later op starts it again too). The matching of answers by id, the timeouts and the
+/// `mode` -> `mode_ack` answer live in `SX3Hub` (LiveTipsCore, CoreChecks IntP); this holder binds them to the app:
+/// the engine program (as project memory resolves it), the Keychain dedup key, the session token, the registry.
+///
+/// Secrets: the token and the dedup key go to the worker over stdin only (`SX3Worker`); nothing here logs them. The
+/// Keychain read and every file check run off the main thread.
+@MainActor
+final class SX3Service: ObservableObject {
+    static let shared = SX3Service()
+
+    /// What the migration screens show (phase, progress, the last error).
+    @Published private(set) var status = SX3Engine.Status()
+    /// The last progress, state, mode, pending or mirror event.
+    @Published private(set) var lastUpdate: SX3Engine.Event?
+    /// Every progress, state, mode, pending and mirror event, in order.
+    let updates = PassthroughSubject<SX3Engine.Event, Never>()
+
+    /// Why the worker could not start the last time (nil when it runs or was never asked to).
+    @Published private(set) var startError: String?
+
+    private let current = WorkerRef()
+    private var hub: SX3Hub!
+    private var starting: Task<Void, Error>?
+    private var restarted = false
+    private var stopping = false
+    /// Bumped by each start: the exit of an older worker (stopped, then replaced) changes nothing.
+    private var generation = 0
+    private var sessionWatch: AnyCancellable?
+    private var conditions: SX3Engine.Conditions?
+
+    private init() {
+        let current = self.current
+        hub = SX3Hub(send: { c in
+            guard let w = current.worker, w.running else { return false }
+            w.send(c)
+            return true
+        }, mode: Self.modePorts, onUpdate: { [weak self] e in
+            // the hub calls this on the worker's queue (main)
+            MainActor.assumeIsolated {
+                self?.lastUpdate = e
+                self?.updates.send(e)
+            }
+        })
+        // another person or a sign-out: the worker holds the old token and dedup key, so it stops; the ids are theirs
+        sessionWatch = PacenoteAccount.shared.$session.map { $0?.email }.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    SX3ProjectIDs.shared.clear()
+                    self?.stop()
+                }
+            }
+    }
+
+    /// The flag `sx3` (config.json features), from the settings already in memory.
+    var flagOn: Bool { SX3Flag.on(SettingsWindow.model.config) }
+
+    var running: Bool { current.worker?.running == true }
+
+    // MARK: ops
+
+    /// A new op id.
+    func newID() -> String { hub.newID() }
+
+    /// Starts the worker if needed, sends the op and waits for its answering event: 120 s, or until the end for a real
+    /// move or a switch (`Command.longRunning`). Throws `SX3Hub.Failure` or `SX3Worker.StartError`.
+    func request(_ c: SX3Engine.Command) async throws -> SX3Engine.Event {
+        try await request(c, timeout: c.longRunning ? nil : 120)
+    }
+
+    /// As `request(_:)` with the caller's timeout; nil waits until the answer or the worker's exit.
+    func request(_ c: SX3Engine.Command, timeout: Double?) async throws -> SX3Engine.Event {
+        try await ensureStarted()
+        return try await hub.request(c, timeout: timeout)
+    }
+
+    /// An op with no answer (`fetched`, `pause`, `resume`).
+    func send(_ c: SX3Engine.Command) async throws {
+        try await ensureStarted()
+        guard let w = current.worker, w.running else { throw SX3Hub.Failure.notRunning }
+        w.send(c)
+    }
+
+    /// Pause or resume from the Mac's state (a call, the battery, a metered network); nothing when no worker runs.
+    /// Kept, so a worker started later (lazily, or the restart) pauses at once during a call.
+    func update(_ c: SX3Engine.Conditions) {
+        conditions = c
+        current.worker?.update(c)
+    }
+
+    /// Stops the worker (sign-out, quit); the next op starts it again.
+    func stop() {
+        guard let w = current.worker else { return }
+        stopping = true
+        w.stop()
+    }
+
+    // MARK: D5: the server project id
+
+    /// The project's server id from the call sync's registration (`POST /v1/projects`, the same organization rule as a
+    /// call of the project). The registration keeps its own cache per account and organization and forgets an id after
+    /// an organization move or a 422, so it is asked every time; `SX3ProjectIDs` keeps the answer for the synchronous
+    /// readers (the `mode` event, ServerPrep).
+    func serverProjectID(for p: Project) async throws -> String {
+        guard let me = await PacenoteAccount.shared.meNow() else { throw PacenoteAccountError.notSignedIn }
+        let org = PacenoteServer.orgForCall(stored: "", onServer: false, linkedOrg: p.homeOrg, me: me)
+        let bodyOrg = (me.org(org)?.isPersonal ?? true) ? "" : org
+        let id = try await CallSyncService.shared.projectID(p, orgID: bodyOrg, personal: bodyOrg.isEmpty)
+        SX3ProjectIDs.shared.remember(slug: p.slug, id: id)
+        return id
+    }
+
+    // MARK: the worker
+
+    func ensureStarted() async throws {
+        if running { return }
+        if let starting { return try await starting.value }
+        let t = Task { @MainActor in try await self.launch() }
+        starting = t
+        do { try await t.value; starting = nil } catch { starting = nil; throw error }
+    }
+
+    private struct Prepared { let plan: EvidenceEngine.Plan; let key: SX3Engine.DedupKey }
+
+    private func launch() async throws {
+        guard flagOn else { throw SX3Worker.StartError.flagOff }
+        guard PacenoteAccount.shared.signedIn else { throw SX3Worker.StartError.noToken }
+        let config = SettingsWindow.model.config
+        let saved = config.engine, support = AppPaths.support.path
+        let appRoot = config.effectiveAppRoot(appSupport: support)
+        let bundleEngine = ((Bundle.main.resourcePath ?? "") as NSString).appendingPathComponent("engine/spikes/m0")
+        // the engine's files and the Keychain (it can prompt) are read off the main thread
+        let prepared = await Task.detached(priority: .utility) { () -> Prepared in
+            let fm = FileManager.default
+            let plan = EvidenceEngine.plan(saved: saved, appRoot: appRoot, bundleEngine: bundleEngine,
+                                           exists: { fm.fileExists(atPath: $0) }, isExecutable: { fm.isExecutableFile(atPath: $0) })
+            return Prepared(plan: plan, key: SX3Engine.dedupKey(store: SecretStore(service: BuildVariant.appBundleID)))
+        }.value
+        guard case let .ready(engine, _) = prepared.plan else {
+            startError = "engine missing"
+            throw SX3Worker.StartError.launch("the engine program is missing")
+        }
+        guard case let .key(key) = prepared.key else {
+            startError = "dedup key"
+            throw SX3Worker.StartError.noDedupKey(prepared.key)
+        }
+        let spawn = SX3Engine.spawn(python: engine.sidecarPython, coreDir: engine.sidecarDir, support: support,
+                                    base: ProcessInfo.processInfo.environment, secrets: [key])
+        let hub = self.hub!
+        generation += 1
+        stopping = false
+        let gen = generation
+        let w = SX3Worker(
+            spawn: spawn, api: PacenoteAccount.shared.base.absoluteString, dedupKey: key,
+            token: { @MainActor in try? await PacenoteAccount.shared.accessToken() },
+            queue: .main, log: { AppLog.app($0) },
+            onStatus: { [weak self] s in MainActor.assumeIsolated { self?.status = s } },
+            onEvent: { id, e in hub.receive(id: id, event: e) },
+            onExit: { [weak self] code in MainActor.assumeIsolated { self?.exited(code, generation: gen) } })
+        current.worker = w
+        if let conditions { w.update(conditions) }        // sent right after the hello
+        do {
+            try await w.start(flagOn: flagOn)
+            startError = nil
+        } catch {
+            startError = "\(error)"
+            throw error
+        }
+    }
+
+    private func exited(_ code: Int32, generation gen: Int) {
+        guard gen == generation else { return }
+        hub.exited()
+        // the next start builds a worker from the engine and the key as they are then
+        current.worker = nil
+        if stopping { stopping = false; return }
+        guard !restarted, flagOn, PacenoteAccount.shared.signedIn else { return }
+        restarted = true
+        AppLog.app("sx3 worker: ended by itself (\(code)), starting it again once")
+        Task { @MainActor in try? await self.ensureStarted() }
+    }
+
+    // MARK: D4: the mode the worker set on the server
+
+    private static let modePorts = SX3Hub.ModePorts(
+        slug: { id in
+            if let s = SX3ProjectIDs.shared.slug(id: id) { return s }
+            // an organization project's id is known without the cache (ServerPrep's best guess)
+            return await MainActor.run { SettingsWindow.model.registry.projects.first { ServerPrep.serverProjectID($0) == id }?.slug }
+        },
+        write: { slug, mode in
+            await MainActor.run {
+                let ok = SettingsWindow.model.registry.update(slug: slug) { $0.storageMode = mode }
+                CallHistory.shared.scan()      // PB-122-int-I (BUG M): the call files moved with the switch, so the history paths follow
+                return ok
+            }
+        },
+        read: { slug in
+            await Task.detached(priority: .utility) { () -> StorageMode? in
+                ProjectRegistry.load(from: AppPaths.projects).project(slug: slug)?.storageMode
+            }.value
+        })
+}
+
+/// The worker the hub writes to, read from the worker's queue as well as the main actor.
+private final class WorkerRef: @unchecked Sendable {
+    private let lock = NSLock()
+    private var w: SX3Worker?
+    var worker: SX3Worker? {
+        get { lock.lock(); defer { lock.unlock() }; return w }
+        set { lock.lock(); w = newValue; lock.unlock() }
+    }
+}

@@ -29,7 +29,7 @@ def test_parity_with_live_transcriber():
     from pathlib import Path
     cfg = Path(os.environ["LIVETIPS_LT_SRC"]).parent / "config.json"
     if cfg.exists():
-        c = json.loads(cfg.read_text())
+        c = json.loads(cfg.read_text(encoding="utf-8"))
         t = r.semantic["thresholds"]
         assert c.get("semantic_margin", t["fact_margin"]) == t["fact_margin"]
         assert c.get("semantic_fact_min", t["fact_min"]) == t["fact_min"]

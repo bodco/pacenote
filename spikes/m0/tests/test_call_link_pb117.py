@@ -40,7 +40,7 @@ def test_pacenote_section_has_the_link_in_both_languages(tmp_path):
 
 def test_meeting_and_wrapup_pages_carry_the_link(tmp_path):
     md = tmp_path / "2026-11-25-1455-acme-demo.md"
-    md.write_text("# Live transcript: Demo\n")
+    md.write_text("# Live transcript: Demo\n", encoding="utf-8")
     url = "pacenote://call/2026-11-25-1455-acme-demo"
     m = {"tldr": "Mike and Emily agreed on the pilot."}
     assert any(url in t for t in _texts(W.meeting_blocks(m, md, {}, False, "en")))

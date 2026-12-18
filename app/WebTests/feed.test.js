@@ -144,6 +144,34 @@ test('PB-268: after 30 s of the PM speaking in standby the window asks to start'
   assert.strictEqual(get().call.meSpeaking, false);
 });
 
+test('PB-267: the recorder\'s language offer reaches the window while the call records, codes only', () => {
+  const { f, get } = make();
+  f.setStatus({ state: 'recording', langs: ['en'], lang_offer: { id: 1, lang: 'uk', add: 'en+uk', switch: 'uk', heard_s: 21 } });
+  assert.deepStrictEqual(get().call.langOffer, { id: 1, lang: 'uk', add: 'en+uk', switch: 'uk' });
+  f.setStatus({ state: 'recording', lang_offer: { id: 2, lang: 'pl', add: null, switch: 'pl' } });     // five languages: no Add
+  assert.strictEqual(get().call.langOffer.add, null);
+  f.setStatus({ state: 'recording', lang_offer: { id: 3, lang: '<b>x</b>', add: 'en+uk' } });
+  assert.strictEqual(get().call.langOffer, null);
+  f.setStatus({ state: 'stopped', lang_offer: { id: 1, lang: 'uk', add: 'en+uk', switch: 'uk' } });
+  assert.strictEqual(get().call.langOffer, null);
+  f.setStatus({ state: 'recording' });
+  assert.strictEqual(get().call.langOffer, null);
+});
+
+test('PB-267: a redone row is written as spoken, also over a translated row, and no longer says translated', () => {
+  const { f, get } = make();
+  f.addTranscript(['[10:31:02] Other (en): Dobryi den (← ?)']);
+  f.updateTranscript([{ event: 'row', t: '10:31:02', ch: 'them', seq: 1, text: 'Dobryi den' }]);
+  f.updateTranscript([{ event: 'translated', seq: 1, t: '10:31:02', ch: 'them', translated_from: 'und', original: 'Dobryi den', text: 'Good day' }]);
+  assert.strictEqual(get().transcript[0].text, 'Good day');
+  f.updateTranscript([{ event: 'translated', redo: true, lang: 'uk', seq: 1, t: '10:31:02', ch: 'them', translated_from: null, original: 'Good day', text: 'Добрий день' }]);
+  const row = get().transcript[0];
+  assert.strictEqual(row.text, 'Добрий день');
+  assert.strictEqual(row.translatedFrom, undefined);
+  f.updateTranscript([{ event: 'translated', redo: true, seq: 1, t: '10:31:02', ch: 'them', original: 'x', text: 'again' }]);
+  assert.strictEqual(get().transcript[0].text, 'Добрий день');      // a row is redone once
+});
+
 test('0.26.0 (C): a cold standby start is Ready with "Getting ready", Start pressed then is Starting', () => {
   const { f, get } = make();
   f.setStatus({ state: 'loading_model', standby: true, started_at: '2026-10-28T10:00:00+02:00' });
@@ -1362,6 +1390,40 @@ test('PB-253-D the opened agenda: "k of n" and the points with a covered mark, n
   assert.ok(html.includes('covered&quot;') === false && html.includes('Accounts, not covered yet'));
   const plain = row({ id: 'g2', title: 'Pricing', state: 'todo', k: 0, n: 0, points: [] }, en);
   assert.ok(!plain.includes('kn') && !plain.includes('pts'));
+});
+
+test('PB-250: the call type and mode reach the window state', () => {
+  const { f, get } = make();
+  f.addItems([DEMO[2]]);
+  assert.strictEqual(get().call.callMode, null);                                  // no call type given: as before
+  f.addItems([{ t: '10:30:00', kind: 'call_mode', call_kind: 'internal_daily', tips_mode: 'listener', source: 'calendar' }]);
+  assert.deepStrictEqual(get().call.callMode, { kind: 'internal_daily', mode: 'listener', source: 'calendar' });
+  assert.strictEqual(get().cards.length, 1);                                      // the row is no card
+  f.addItems([{ t: '10:32:00', kind: 'call_mode', call_kind: 'client_call', tips_mode: 'full', source: 'series' }]);
+  assert.strictEqual(get().call.callMode.source, 'series');
+});
+
+test('PB-250 r2: the recorder\'s own cards (prepared, Meeting Sheet) follow the mode; HELP NOW and engine cards stay', () => {
+  const mode = (m) => ({ t: '10:30:00', kind: 'call_mode', call_kind: m === 'quiet' ? 'one_on_one' : 'internal_daily', tips_mode: m, source: 'calendar' });
+  const rec = (id, extra) => Object.assign({ t: '10:31:00', at: '10:31:00', kind: 'card', card: id, level: 'orange', gist: 'Ask about the ' + id }, extra || {});
+  const shown = (get, id) => get().cards.some((c) => c.card === id && c.state !== 'hidden');
+  // no call_mode row, or full: as before
+  { const { f, get } = make(); f.addItems([rec('pricing')]); assert.ok(shown(get, 'pricing')); }
+  { const { f, get } = make(); f.addItems([mode('full'), rec('pricing')]); assert.ok(shown(get, 'pricing')); }
+  for (const m of ['quiet', 'listener']) {
+    const { f, get } = make();
+    f.addItems([mode(m), rec('pricing')]);
+    assert.ok(!shown(get, 'pricing'), m + ': a recorder card is held');
+    f.addItems([rec('sos-1', { level: 'red', gist: '\u{1F198} Pricing', sos: true })]);
+    assert.ok(shown(get, 'sos-1'), m + ': HELP NOW the PM asked for stays');
+    f.addItems([rec('brief-goal-1', { engine: 'app', schema_version: 1 })]);
+    assert.ok(shown(get, 'brief-goal-1'), m + ': an engine card was already checked by the engine');
+  }
+  // the PM's turn in a presentation is the PM's turn: listener keeps it, quiet does not
+  { const { f, get } = make(); f.addItems([mode('listener'), rec('handoff-3', { level: 'red' })]); assert.ok(shown(get, 'handoff-3')); }
+  { const { f, get } = make(); f.addItems([mode('quiet'), rec('handoff-3', { level: 'red' })]); assert.ok(!shown(get, 'handoff-3')); }
+  // a card held in quiet is not counted as seen: back to full, the same card shows
+  { const { f, get } = make(); f.addItems([mode('quiet'), rec('pricing'), mode('full'), rec('pricing')]); assert.ok(shown(get, 'pricing')); }
 });
 
 console.log(`feed tests: ${passed} passed, ${failures} failed`);

@@ -34,6 +34,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
+from .filelock import is_program, kill_tree
 from .providers import AnthropicProvider, Completion, Provider, gist_closed, user_text
 
 ROUTES = ("api", "code", "local", "openai", "codex", "gemini")   # 0.8.5: "local" = a model on this Mac (rules/ai.yaml)
@@ -118,7 +119,7 @@ def find_claude_cli(hint: Optional[str] = None) -> Optional[str]:
     home = os.path.expanduser("~")
     for p in [hint, os.environ.get("LT_CLAUDE_CLI", ""), home + "/.local/bin/claude", home + "/.claude/local/claude",
               "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]:
-        if p and os.path.isfile(p) and os.access(p, os.X_OK):
+        if is_program(p):
             return p
     return shutil.which("claude")
 
@@ -626,8 +627,8 @@ class ClaudeCodeProvider(Provider):
 
     def _run(self, c: Completion, args: list, prompt: str, on_text) -> Completion:
         p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=True, cwd=self.cwd, env=cc_env(os.environ))
-        timer = threading.Timer(self.timeout, p.kill)
+                             text=True, cwd=self.cwd, env=cc_env(os.environ), encoding="utf-8")
+        timer = threading.Timer(self.timeout, kill_tree, (p,))      # Windows: claude.cmd is a shim over the real CLI
         timer.start()
         try:
             p.stdin.write(prompt)

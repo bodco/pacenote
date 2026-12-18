@@ -148,14 +148,14 @@ def cmd_embed(a):
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
         (out / (stem + ".entries.json")).write_text(json.dumps(
             {"cards": {cid: {"texts": [t for t, o in zip(ctexts, owner) if o == k], "on": cons[k]} for k, cid in enumerate(cids)},
-             "facts": {f["id"]: f["text"] for f in facts}, "md": str(md)}, ensure_ascii=False, indent=1))
+             "facts": {f["id"]: f["text"] for f in facts}, "md": str(md)}, ensure_ascii=False, indent=1), encoding="utf-8")
         print("embedded", stem, len(rows), "lines", len(cids), "cards", len(facts), "pseudo-facts", flush=True)
     lat.sort()
     mem = client.model_memory() if hasattr(client, "model_memory") else None
     stats = {"lines": len(lat), "latency_ms_p50": round(lat[len(lat) // 2], 1) if lat else None,
              "latency_ms_p90": round(lat[int(len(lat) * 0.9)], 1) if lat else None,
              "latency_ms_max": round(lat[-1], 1) if lat else None, "ollama_model_memory": mem}
-    (out / "embed_stats.json").write_text(json.dumps(stats, indent=1))
+    (out / "embed_stats.json").write_text(json.dumps(stats, indent=1), encoding="utf-8")
     print(json.dumps(stats))
 
 
@@ -237,7 +237,7 @@ def cmd_analyze(a):
     out = Path(a.out)
     labs = [json.loads(l) for l in (out / "labels.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
     cands = [json.loads(l) for l in (out / "candidates.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
-    stats = json.loads((out / "embed_stats.json").read_text())
+    stats = json.loads((out / "embed_stats.json").read_text(encoding="utf-8"))
     calls = {}
     for c in cands:
         if "error" not in c:
@@ -272,7 +272,7 @@ def cmd_analyze(a):
             if b:
                 bins.append({"bin": lo, "n": len(b), "relevant_share": round(sum(1 for x in b if x["relevant"]) / len(b), 2)})
         report["kinds"][kind] = {"labeled": len(L), "bins": bins, "grid": grid}
-    (out / "analysis.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
+    (out / "analysis.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False)[:4000])
 
 

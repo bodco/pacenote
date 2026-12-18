@@ -49,7 +49,7 @@ def test_the_recorder_imports_from_the_staged_bundle_file_list(tmp_path):
         (staged / name).write_bytes((RECORDER / name).read_bytes())
     # a clean interpreter, so a module another test already imported cannot hide a missing file
     p = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import transcriber; "
-                        "print(transcriber.TR.__file__)", str(staged)], capture_output=True, text=True, timeout=120)
+                        "print(transcriber.TR.__file__)", str(staged)], capture_output=True, text=True, timeout=120, encoding="utf-8")
     assert p.returncode == 0, p.stderr[-800:]
     assert p.stdout.strip() == str(staged / "translate.py")
 
@@ -68,11 +68,11 @@ def test_with_ollama_down_the_configured_route_translates_and_gets_the_apps_rout
     import translate as TR
     pkg = tmp_path / "engine" / "livetips_m0"
     pkg.mkdir(parents=True)
-    (pkg / "__init__.py").write_text("")
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
     (pkg / "translate_text.py").write_text(
         "import json, os, sys\n"
         "req = json.loads(sys.stdin.read())\n"
-        "print(json.dumps({'text': 'UK:' + req['text'] + ':' + os.environ.get('LT_AI_ROUTE', '') + ':' + os.environ.get('CLAUDE_API', '')}))\n")
+        "print(json.dumps({'text': 'UK:' + req['text'] + ':' + os.environ.get('LT_AI_ROUTE', '') + ':' + os.environ.get('CLAUDE_API', '')}))\n", encoding="utf-8")
     monkeypatch.setenv("LT_TRANSLATE_ROUTE", "1")              # the app's permission for this launch
     monkeypatch.setenv("LT_AI_ROUTE", "api")                     # what the app puts in the recorder's environment
     monkeypatch.setenv("CLAUDE_API", "KEY-VALUE")                # the value is not logged here; it reaches the command only

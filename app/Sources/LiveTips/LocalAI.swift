@@ -125,7 +125,7 @@ final class LocalAIService: @unchecked Sendable {
     func holdForCall(_ on: Bool) {
         keepAlive?.invalidate(); keepAlive = nil
         guard on, embedded else { return }
-        keepAlive = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        keepAlive = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in let span = ActionTrail.span(UITimerPolicy.tickName("local_ai_keepalive")); defer { span.end() }
             guard let self else { return }
             DispatchQueue.global(qos: .utility).async {
                 if !Self.get(Self.builtinURL + "/api/keepalive") { self.ensureInBackground() }     // PB-164: started off the main thread, as at a call start

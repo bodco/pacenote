@@ -8,6 +8,9 @@
 
 Exit 0 only when every app row passes (and, with --staging, every staging variant), and the server release check
 `sx3.missing()` answers an empty list. A row whose test does not exist, fails or is skipped is MISSING / FAIL, never a pass.
+Follow-up rows F1 to F5 (PB-284: the Notion follow-ups PB-279 to PB-283) have no test until the follow-up registers its
+end-to-end test in ROWS; while there is none, or it is absent, the row is OPEN, and while it fails the row is FAIL: the
+switch release is blocked either way.
 Server rows (proved by the PB-241-SRV pipeline) and owner rows (PB-26 section 10 on production, the dry run on a copy
 of the owner's folders, the owner's first run) are listed, never run here and never counted as green.
 
@@ -46,7 +49,7 @@ STAGING_ENV = ("PN_STAGING_URL", "PN_STAGING_TOKEN", "PN_STAGING_PROJECT_ID")  #
 QUOTA_ENV = "PN_STAGING_QUOTA_TOKEN"
 SERVER_SRC_ENV = "PN_SERVER_SRC"
 
-APP, SERVER, OWNER = "app", "server", "owner"
+APP, SERVER, OWNER, FOLLOWUP = "app", "server", "owner", "followup"
 LOCAL = "local"                # the app half of the row sends no request: no staging variant is needed
 # Why M06, M08, M09 and M11 have no staging variant: their modules take ports, not SX3Api, and nothing in the engine
 # connects the two (only sx3/export.py builds a Transfer). Their requests are the upload and download of M02/M03.
@@ -61,7 +64,7 @@ class Row(NamedTuple):
     id: str
     spec: str                      # section of research/pacenote-server-sot-spec-2026-11-25.md
     item: str                      # the item of 8.5, in words
-    kind: str                      # app | server | owner
+    kind: str                      # app | server | owner | followup
     tests: Tuple[str, ...]         # app rows: path::name relative to the repo root
     where: str                     # fake server | staging | PB-241-SRV | owner
     status: str                    # static note for the doc: covered | new in PB-241 | server | owner | staging open
@@ -176,6 +179,18 @@ ROWS: Tuple[Row, ...] = (
     Row("M16", "8.5", "Owner: dry run on a copy of the owner's folders (only with the owner's OK)", OWNER, (),
         "owner", "owner"),
     Row("M17", "8.5", "Owner: the owner's own first run is the release", OWNER, (), "owner", "owner"),
+    # PB-284 (SX3 F6): one end-to-end row per follow-up. A row has no test until its follow-up registers the proof here
+    # (in the same change as the follow-up): then it passes only while that test passes. No row passes on its own.
+    Row("F1", "PB-122-int-E", "F1 PB-279: end-to-end, the worker runs M1, M2, M3, M1 and a per-call upload", FOLLOWUP,
+        (), "fake server", "open: blocks the release"),
+    Row("F2", "PB-122-int-M", "F2 PB-280: end-to-end, prep in M2 and M3 downloads what the call needs", FOLLOWUP,
+        (), "fake server", "open: blocks the release"),
+    Row("F3", "PB-122-contract", "F3 PB-281: end-to-end, every server route is out of PROVISIONAL and answers as the contract says",
+        FOLLOWUP, (), "server; staging", "open: blocks the release"),
+    Row("F4", "PB-122-int-S", "F4 PB-282: end-to-end, choosing a mode on the real screens moves the project", FOLLOWUP,
+        (), "CoreChecks; GUI steps 1-7", "open: blocks the release"),
+    Row("F5", "PB-122-graph", "F5 PB-283: end-to-end, the graph is uploaded and the counts match", FOLLOWUP,
+        (), "fake server", "open: blocks the release"),
 )
 
 # The items of spec 8.5 (plus the acceptance criterion PB-26 section 10), and the rows that carry each.
@@ -216,7 +231,7 @@ def missing_tests(rows: Sequence[Row] = ROWS, root: Path = ROOT) -> Dict[str, Li
     out: Dict[str, List[str]] = {}
     cache: Dict[str, Optional[set]] = {}
     for r in rows:
-        if r.kind != APP:
+        if r.kind != APP:                      # a follow-up row names a test that may not exist yet: it is OPEN, see run_rows
             continue
         gone = [] if r.tests else ["(no test listed)"]
         for tid in r.tests + r.staging_tests:
@@ -281,9 +296,15 @@ def pytest_runner(ids: Sequence[str], python: str = sys.executable, engine: Path
 
 
 def run_rows(rows: Sequence[Row] = ROWS, runner: Optional[Runner] = None, root: Path = ROOT) -> Dict[str, dict]:
-    """row id -> {status: PASS | FAIL | MISSING | SERVER | OWNER, detail: str}. Server and owner rows are never run."""
+    """row id -> {status: PASS | FAIL | MISSING | OPEN | SERVER | OWNER, detail: str}. Server and owner rows are never run."""
     gone = missing_tests(rows, root)
-    runnable = [tid for r in rows if r.kind == APP and r.id not in gone for tid in r.tests]
+    for r in rows:
+        if r.kind == FOLLOWUP:
+            absent = [tid for tid in r.tests if tid.split("::")[-1] not in (
+                _defined_names(root / tid.partition("::")[0]) or set())] or ([] if r.tests else ["(no test registered yet)"])
+            if absent:
+                gone[r.id] = absent
+    runnable = [tid for r in rows if r.kind in (APP, FOLLOWUP) and r.id not in gone for tid in r.tests]
     outcomes: Dict[str, str] = {}
     if runnable:
         outcomes = (runner or pytest_runner)(sorted(set(runnable)))
@@ -293,6 +314,8 @@ def run_rows(rows: Sequence[Row] = ROWS, runner: Optional[Runner] = None, root: 
             res[r.id] = {"status": "SERVER", "detail": "proved by PB-241-SRV"}
         elif r.kind == OWNER:
             res[r.id] = {"status": "OWNER", "detail": "owner step, never automated"}
+        elif r.id in gone and r.kind == FOLLOWUP:
+            res[r.id] = {"status": "OPEN", "detail": "follow-up not done: " + "; ".join(gone[r.id])}
         elif r.id in gone:
             res[r.id] = {"status": "MISSING", "detail": "; ".join(gone[r.id])}
         else:
@@ -393,7 +416,8 @@ def markdown(rows: Sequence[Row] = ROWS) -> str:
             "|---|---|---|---|---|---|---|"]
     for r in rows:
         tests = "<br>".join("`{}`".format(x) for x in r.tests) if r.tests else (
-            "PB-241-SRV pipeline" if r.kind == SERVER else "none (owner step)")
+            "PB-241-SRV pipeline" if r.kind == SERVER else
+            "none yet (the follow-up registers it)" if r.kind == FOLLOWUP else "none (owner step)")
         extra = ""
         if r.server:
             extra += " Server half: " + r.server
@@ -411,7 +435,7 @@ def markdown(rows: Sequence[Row] = ROWS) -> str:
 def verdict(res: Dict[str, dict], missing_ok: bool, missing_list: Sequence[str],
             staging: Optional[Dict[str, dict]] = None) -> int:
     """0 only when every app row passes, sx3.missing() is callable and empty, and no staging variant is open."""
-    if any(x["status"] in ("FAIL", "MISSING") for x in res.values()):
+    if any(x["status"] in ("FAIL", "MISSING", "OPEN") for x in res.values()):
         return 1
     if not missing_ok or list(missing_list):
         return 1
@@ -447,7 +471,7 @@ def main(argv: Optional[Sequence[str]] = None, runner: Optional[Runner] = None,
         print("sx3.missing(): FAIL not empty: {}".format(", ".join(miss)), file=out)
     else:
         print("sx3.missing(): empty", file=out)
-    n = {k: sum(1 for x in res.values() if x["status"] == k) for k in ("PASS", "FAIL", "MISSING", "SERVER", "OWNER")}
+    n = {k: sum(1 for x in res.values() if x["status"] == k) for k in ("PASS", "FAIL", "MISSING", "OPEN", "SERVER", "OWNER")}
     print("rows: " + ", ".join("{} {}".format(v, k) for k, v in n.items()), file=out)
     rc = verdict(res, ok, miss, stg)
     print("RESULT: {}".format("GREEN" if rc == 0 else "NOT GREEN (exit 1)"), file=out)

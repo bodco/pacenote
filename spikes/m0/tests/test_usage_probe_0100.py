@@ -7,6 +7,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from fake_cli import python_cli
 
 from livetips_m0 import usage_probe as up
 from livetips_m0.codex_provider import exec_args, rollout_files
@@ -39,9 +40,9 @@ def test_claude_probe_is_tiny_and_notes_the_account(tmp_path, monkeypatch):
     assert a[a.index("--tools") + 1] == "" and "stream-json" in a and "--verbose" in a and "--no-session-persistence" in a
     assert seen["input"] == "Reply with OK" and "CLAUDE_API" not in seen["env"]
     assert out["ok"] is True and [w["used_percent"] for w in out["windows"]] == [21.0, 48.0]
-    acc = json.loads((tmp_path / "state" / "ai-accounts.json").read_text())
+    acc = json.loads((tmp_path / "state" / "ai-accounts.json").read_text(encoding="utf-8"))
     assert acc["code"]["windows"][0]["used_percent"] == 21.0
-    row = json.loads((tmp_path / "state" / "spend-ledger.jsonl").read_text().splitlines()[-1])
+    row = json.loads((tmp_path / "state" / "spend-ledger.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert row["job"] == "usage_probe" and row["route"] == "code" and row["usd"] is None
     assert (row["input"], row["output"], row["cache_read"]) == (9, 2, 3)
     assert "OK" not in json.dumps(out)                    # numbers only, never the reply
@@ -66,14 +67,12 @@ def test_claude_probe_reports_a_reached_limit(tmp_path):
                                                                  {"type": "result", "subtype": "success", "is_error": True,
                                                                   "result": "5-hour limit reached"}], rc=1))
     assert out["limited"] is True and out["until"] == 1794300000     # the later window reset (routing.account_usage_claude)
-    assert json.loads((tmp_path / "ai-accounts.json").read_text())["code"]["limited"] is True
+    assert json.loads((tmp_path / "ai-accounts.json").read_text(encoding="utf-8"))["code"]["limited"] is True
 
 
 @pytest.fixture
 def codex_cli(tmp_path, monkeypatch):
-    cli = tmp_path / "codex"
-    cli.write_text("#!" + sys.executable + "\n" + FAKE)      # asserts that the run is NOT --ephemeral
-    cli.chmod(0o700)
+    cli = python_cli(tmp_path / "codex", FAKE)      # asserts that the run is NOT --ephemeral
     home = tmp_path / "home"
     monkeypatch.setenv("CODEX_HOME", str(home))
     monkeypatch.setenv("FAKE_TID", TID)
@@ -90,11 +89,11 @@ def test_codex_probe_keeps_then_removes_only_its_own_log(tmp_path, monkeypatch, 
     state = tmp_path / "state" / "ai-routes.json"
     out = up.probe_codex(cli, str(state), timeout=10)
     assert rollout_files(TID, str(home)) == [] and os.path.exists(keep)
-    acc = json.loads((tmp_path / "state" / "ai-accounts.json").read_text())["codex"]
+    acc = json.loads((tmp_path / "state" / "ai-accounts.json").read_text(encoding="utf-8"))["codex"]
     assert [w["name"] for w in acc["windows"]] == ["five_hour", "seven_day"]
     if mode == "ok":
         assert out["ok"] is True and out["windows"][0]["used_percent"] == 42.0 and acc["limited"] is False
-        row = json.loads((tmp_path / "state" / "spend-ledger.jsonl").read_text().splitlines()[-1])
+        row = json.loads((tmp_path / "state" / "spend-ledger.jsonl").read_text(encoding="utf-8").splitlines()[-1])
         assert row["job"] == "usage_probe" and row["route"] == "codex" and row["usd"] is None and row["output"] == 1
     else:
         assert out["limited"] is True and acc["until"] == 1794000000
@@ -102,9 +101,7 @@ def test_codex_probe_keeps_then_removes_only_its_own_log(tmp_path, monkeypatch, 
 
 
 def test_codex_probe_signed_out(tmp_path):
-    cli = tmp_path / "codex"
-    cli.write_text("#!" + sys.executable + "\nimport sys\nprint('Not logged in', file=sys.stderr)\nsys.exit(1)\n")
-    cli.chmod(0o700)
+    cli = python_cli(tmp_path / "codex", "import sys\nprint('Not logged in', file=sys.stderr)\nsys.exit(1)\n")
     state = tmp_path / "ai-routes.json"
     out = up.probe_codex(str(cli), str(state), timeout=10)
     assert out["ok"] is False and out["error"] == "signed_out"

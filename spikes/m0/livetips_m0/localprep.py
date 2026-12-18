@@ -35,7 +35,7 @@ def say(**kw) -> None:
 def read_text(p: str, cap: int) -> str:
     try:
         if p.lower().endswith((".docx", ".doc", ".rtf", ".odt", ".pages")):
-            r = subprocess.run(["textutil", "-convert", "txt", "-stdout", p], capture_output=True, text=True, timeout=30)
+            r = subprocess.run(["textutil", "-convert", "txt", "-stdout", p], capture_output=True, text=True, timeout=30, encoding="utf-8")
             t = r.stdout
         else:
             t = Path(p).read_text(encoding="utf-8", errors="replace")
@@ -502,7 +502,7 @@ def main(argv=None) -> int:
         if r.get("lt"):
             say(stage="check")
             fix = ["--fix"] if not cards else []
-            chk = subprocess.run(r["lt"] + ["prep-check", base + ".md"] + fix, capture_output=True, text=True, timeout=60)
+            chk = subprocess.run(r["lt"] + ["prep-check", base + ".md"] + fix, capture_output=True, text=True, timeout=60, encoding="utf-8")
             m = re.search(r'"verdict"\s*:\s*"([^"]*)"', chk.stdout)
             res["check"] = m.group(1) if m else chk.stdout.strip()[-200:]
         res["ok"] = True

@@ -46,6 +46,7 @@ from . import sources as SRC
 from . import standup as SU
 from . import verbatim as V
 from . import custom as C
+from . import glossary as GL
 
 PACKED = ("local", "codex", "openai", "gemini", "fake")
 CLAUDE = ("code", "api")
@@ -305,7 +306,7 @@ def digest_text(req: dict) -> str:
         return ""
     try:
         r = subprocess.run(list(lt) + ["digest", os.path.expanduser(root), "--days", "14", "--max-chars", "8000"],
-                           capture_output=True, text=True, timeout=90)
+                           capture_output=True, text=True, timeout=90, encoding="utf-8")
         return r.stdout
     except Exception:  # noqa: BLE001
         return ""
@@ -790,7 +791,8 @@ def claude_too_old(claude: str, minimum: str = MIN_CLAUDE) -> Optional[str]:
     out = _CLAUDE_SEEN.get(key)
     if out is None:
         try:
-            out = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=3).stdout or ""
+            from ..filelock import run_output
+            out = run_output([claude, "--version"], timeout=3)
         except Exception:  # noqa: BLE001
             out = ""
         _CLAUDE_SEEN[key] = out
@@ -836,7 +838,7 @@ def run_claude(req: dict, prompt: str, files: Dict[str, str], hosts: List[str], 
     final = ""
     # 0.10.0 (Meeting Sheet, hardening): its own process group, so the watchdog stops claude and anything it started
     p = subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                         start_new_session=True)
+                         start_new_session=True, encoding="utf-8")
     deadline = time.time() + float(req.get("timeout") or 1500)
     n_src = max(1, len(files))
     # 0.10.0 (Meeting Sheet, hardening): a watchdog, so `claude -p` that prints nothing (signed out, a hung tool, no
@@ -858,10 +860,8 @@ def run_claude(req: dict, prompt: str, files: Dict[str, str], hosts: List[str], 
                     import signal
                     os.killpg(p.pid, signal.SIGKILL)
                 except (OSError, AttributeError):          # AttributeError: no killpg on Windows
-                    try:
-                        p.kill()
-                    except OSError:
-                        pass
+                    from ..filelock import kill_tree
+                    kill_tree(p)                           # Windows: claude.cmd and the real CLI under it
                 return
             time.sleep(min(1.0, quiet_s / 4))
     threading.Thread(target=watchdog, name="pacenote-claude-watchdog", daemon=True).start()
@@ -1369,6 +1369,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     raw = [s for s in raw if not _is_ev_row(s)]
     if EVF.enabled({"features": req["features"]} if isinstance(req.get("features"), dict) else None):
         from ..evidence import related as REL
+        emit(progress=0.03, stage="memory")     # PB-289: "Reading project memory" while the block is selected
         ev = REL.for_build(req, raw, tracker, notes)
         raw += ev["children"]
     srcs = SRC.normalize(raw)
@@ -1815,6 +1816,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     for b in sheet["blocks"]:
         for f in b.get("facts") or []:
             f.pop("pass", None) if not f.get("pass") else None
+    sheet["glossary"] = GL.terms(sheet)       # PB-255: the names the speech recognizer should spell right
     errs = S.validate(sheet, P.method_names(rules))
     if errs:
         return {"error": "the built sheet is invalid", "errors": errs[:20], "code": 1}

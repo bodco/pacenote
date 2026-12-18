@@ -148,7 +148,7 @@ class LocalFiles:
 
     def rel(self, real: Path) -> str:
         root = self._root_of(real)
-        return str(real.relative_to(root)) if root else str(real)
+        return real.relative_to(root).as_posix() if root else str(real)
 
     def _walk(self, start: Optional[Path] = None):
         """Every allowed text-looking file under the folders (or under one allowed folder), sorted."""

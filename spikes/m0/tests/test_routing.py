@@ -5,6 +5,8 @@ import stat
 import sys
 import time
 
+from fake_cli import python_cli
+
 from livetips_m0.providers import Completion, FakeProvider, Provider
 from livetips_m0.routing import (ClaudeCodeProvider, RouteState, RoutedProvider, cc_model, other, out_reason,
                                  provider_from_cfg)
@@ -114,10 +116,12 @@ print(json.dumps({{"type": "result", "subtype": "success", "is_error": False, "r
 def _cli(tmp_path, mode):
     """A stand-in `claude`: a shell script that runs a Python script (a #! line cannot hold a path with
     spaces, and the test interpreter may live in one)."""
+    if os.name == "nt":                                   # Windows: a .cmd shim, like npm's claude.cmd
+        return python_cli(tmp_path / ("claude-" + mode), FAKE_CLI.format(mode=mode))
     script = tmp_path / ("claude-" + mode + ".py")
-    script.write_text(FAKE_CLI.format(mode=mode))
+    script.write_text(FAKE_CLI.format(mode=mode), encoding="utf-8")
     p = tmp_path / ("claude-" + mode)
-    p.write_text('#!/bin/sh\nexec "{}" "{}" "$@"\n'.format(sys.executable, script))
+    p.write_text('#!/bin/sh\nexec "{}" "{}" "$@"\n'.format(sys.executable, script), encoding="utf-8")
     p.chmod(p.stat().st_mode | stat.S_IEXEC)
     return str(p)
 
@@ -222,7 +226,7 @@ def test_a_way_never_checked_is_due_and_a_touch_counts_as_a_check(tmp_path):
 def test_finding_claude_code(tmp_path, monkeypatch):
     from livetips_m0.routing import find_claude_cli
     plain = tmp_path / "claude-plain"
-    plain.write_text("x")
+    plain.write_text("x", encoding="utf-8")
     monkeypatch.setenv("LT_CLAUDE_CLI", "")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path / "nothing"))

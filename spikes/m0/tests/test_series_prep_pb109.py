@@ -14,7 +14,7 @@ def live_folder(tmp_path):
                        ("2026-11-17-1000-weekly-sync.app.md", "Weekly sync of Nov 17: taken out by the PM."),
                        ("2026-11-12-1000-kickoff-with-emily.app.md", "Kickoff with Emily: scope and dates."),
                        ("2026-10-27-1000-weekly-sync.md", "Weekly sync of Oct 27 (skill transcript).")]:
-        (live / name).write_text(text)
+        (live / name).write_text(text, encoding="utf-8")
     return root, live
 
 

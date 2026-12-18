@@ -89,7 +89,7 @@ class BudgetGuard:
 
     def _ledger(self) -> dict:
         try:
-            return json.loads(self.ledger.read_text())
+            return json.loads(self.ledger.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
 
@@ -103,13 +103,13 @@ class BudgetGuard:
     def _add(self, usd: float) -> None:
         self.call_spent += usd or 0.0
         try:                                   # an unreadable ledger stops here rather than being overwritten
-            data = json.loads(self.ledger.read_text()) if self.ledger.exists() else {}
+            data = json.loads(self.ledger.read_text(encoding="utf-8")) if self.ledger.exists() else {}
         except ValueError:
             data = {}
         data[self._month()] = round(float(data.get(self._month(), 0.0)) + (usd or 0.0), 6)
         self.ledger.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.ledger.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data))
+        tmp.write_text(json.dumps(data), encoding="utf-8")
         tmp.replace(self.ledger)
 
     def state(self) -> str:

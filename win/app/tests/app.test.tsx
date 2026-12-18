@@ -1,0 +1,201 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+const calls: { cmd: string; args: unknown }[] = [];
+let answers: Record<string, unknown> = {};
+const invoke = vi.fn(async (cmd: string, args?: unknown) => {
+  calls.push({ cmd, args });
+  if (!(cmd in answers)) throw `Command ${cmd} not found`;
+  const a = answers[cmd];
+  if (a instanceof Error) throw a.message;
+  return a;
+});
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: unknown) => invoke(c, a) }));
+const handlers: Record<string, (e: { payload: unknown }) => void> = {};
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (name: string, h: (e: { payload: unknown }) => void) => {
+    handlers[name] = h;
+    return () => {};
+  },
+}));
+const emit = (name: string, payload: unknown) => act(() => handlers[name]?.({ payload }));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
+
+import { App } from "../src/App";
+
+const overview = {
+  line: { line: "dev", productName: "Pacenote Dev", identifier: "x", api: "" },
+  dataDir: "C:\\data", core: { python: "p", root: "r", source: "s" }, coreError: null, setup: { ready: true, todo: [] },
+};
+
+beforeEach(() => {
+  calls.length = 0;
+  localStorage.clear();
+  answers = { pn_overview: overview, pn_key_status: false, pn_call_state: null, pn_calls_list: [], pn_speech_model: { model: "Systran/faster-whisper-small", source: "default", wanted: null } };
+});
+afterEach(cleanup);
+
+describe("first run", () => {
+  it("opens the guide on a new install and walks to Home, skipping what this build lacks", async () => {
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Welcome to Pacenote" })).toBeTruthy();
+    fireEvent.click(screen.getByText("Next")); // engine
+    await screen.findByRole("heading", { name: "Speech engine" });
+    fireEvent.click(screen.getByText("Next")); // speed
+    fireEvent.click(screen.getByText("Next")); // mic
+    await screen.findByRole("heading", { name: "Microphone" });
+    fireEvent.click(screen.getByText("Check the microphone"));
+    expect((await screen.findByTestId("mic-unavailable")).textContent).toBe("Not available in this build");
+    fireEvent.click(screen.getByText("Open privacy settings"));
+    await waitFor(() => expect(screen.getAllByText("Not available in this build").length).toBe(2));
+    fireEvent.click(screen.getByText("Next")); // key
+    fireEvent.click(screen.getByText("Skip"));
+    fireEvent.click(await screen.findByText("Open Home"));
+    expect(await screen.findByRole("heading", { name: "Start a call" })).toBeTruthy();
+    expect(localStorage.getItem("pn.firstrun.done")).toBe("1");
+  });
+
+  it("uses the mic check when this build has it", async () => {
+    answers.pn_mic_check = { ok: true };
+    localStorage.setItem("pn.firstrun.step", "3");
+    render(<App />);
+    fireEvent.click(await screen.findByText("Check the microphone"));
+    expect((await screen.findByTestId("mic-result")).textContent).toBe("The microphone works.");
+  });
+
+  it("resumes where it stopped, and a finished guide opens Home", async () => {
+    localStorage.setItem("pn.firstrun.step", "4");
+    const first = render(<App />);
+    expect(await screen.findByRole("heading", { name: "Claude API key" })).toBeTruthy();
+    first.unmount();
+    localStorage.setItem("pn.firstrun.done", "1");
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Start a call" })).toBeTruthy();
+  });
+});
+
+describe("Home and Settings", () => {
+  beforeEach(() => localStorage.setItem("pn.firstrun.done", "1"));
+
+  it("starts a call with the chosen interface language", async () => {
+    localStorage.setItem("pn.lang", "uk");
+    render(<App />);
+    const input = await screen.findByLabelText("Назва дзвінка");
+    fireEvent.change(input, { target: { value: "Weekly sync with Mike" } });
+    answers.pn_call_start = null;
+    fireEvent.click(screen.getByText("Почати дзвінок", { selector: "button" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
+    const start = calls.find((c) => c.cmd === "pn_call_start");
+    expect(start?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "uk", uiLang: "uk" } });
+    expect(document.documentElement.lang).toBe("uk");
+    expect(calls.some((c) => c.cmd === "pn_set_lang")).toBe(true);
+  });
+
+  it("lists recent calls and shows the notes as safe text, never as HTML", async () => {
+    answers.pn_calls_list = [{ id: "2026-12-16-2121-weekly.app.md", title: "Weekly sync with Mike", date: "2026-12-16", time: "21:21", minutes: 34, hasNotes: true }];
+    answers.pn_call_notes = "# Notes\n- <script>window.__x=1</script>\n- <img src=x onerror=\"window.__x=1\">\n- [click](javascript:alert(1))\n- **Emily** sends the plan";
+    render(<App />);
+    fireEvent.click(await screen.findByLabelText("Open the notes of Weekly sync with Mike"));
+    const body = await screen.findByTestId("notes-body");
+    expect(body.querySelector("script, img, a")).toBeNull();
+    expect(body.textContent).toContain("<script>window.__x=1</script>");
+    expect(body.textContent).toContain("click (javascript:alert(1))");
+    expect(body.querySelector("strong")?.textContent).toBe("Emily");
+    expect((window as unknown as { __x?: number }).__x).toBeUndefined();
+    expect(calls.find((c) => c.cmd === "pn_call_notes")?.args).toEqual({ id: "2026-12-16-2121-weekly.app.md" });
+  });
+
+  it("settings: engine controls say 'Not available in this build' when the commands are missing, no error", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByText("Settings", { selector: "nav button" }));
+    expect((await screen.findByTestId("engine-unavailable")).textContent).toBe("Not available in this build");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("C:\\data")).toBeTruthy();
+  });
+
+  it("settings: shows the engine and removes it when the commands exist", async () => {
+    answers.pn_engine_info = { installed: true, version: "1.2", sizeBytes: 640_000_000 };
+    answers.pn_engine_remove = null;
+    render(<App />);
+    fireEvent.click(await screen.findByText("Settings", { selector: "nav button" }));
+    expect(await screen.findByText(/Installed\. Version 1\.2\. 640 MB on disk\./)).toBeTruthy();
+    expect(document.querySelector(".danger")).toBeNull(); // no red for actions: the opener
+    fireEvent.click(screen.getByText("Remove the speech engine"));
+    expect(document.querySelector(".danger")).toBeNull(); // and the confirm row
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByText("Remove"));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_engine_remove")).toBe(true));
+    expect(await screen.findByText("The speech engine was removed.")).toBeTruthy();
+  });
+});
+
+describe("problems speak the window's language, raw text only under Details", () => {
+  beforeEach(() => localStorage.setItem("pn.firstrun.done", "1"));
+
+  const rawOnlyInDetails = (box: HTMLElement, raw: string) => {
+    const details = box.querySelector("details");
+    expect(details?.textContent).toContain(raw);
+    const outside = Array.from(box.childNodes).filter((n) => n !== details).map((n) => n.textContent).join(" ");
+    expect(outside).not.toContain(raw);
+  };
+
+  it("a failed start shows a Ukrainian lead, the raw error under Details and a Close button", async () => {
+    localStorage.setItem("pn.lang", "uk");
+    answers.pn_call_start = new Error("recorder: spawn failed (os error 2)");
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Назва дзвінка"), { target: { value: "Weekly sync with Mike" } });
+    fireEvent.click(screen.getByText("Почати дзвінок", { selector: "button" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Не вдалося почати дзвінок");
+    expect(within(alert).getByText("Подробиці")).toBeTruthy();
+    rawOnlyInDetails(alert.querySelector("[data-testid=problem-banner]") as HTMLElement, "recorder: spawn failed (os error 2)");
+    fireEvent.click(within(alert).getByRole("button", { name: "Закрити" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("the banner follows a language change made after the problem", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    emit("pn://setup-done", { ok: false, error: "pip exit 1" });
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not install the speech engine");
+    fireEvent.click(screen.getByText("Settings", { selector: "nav button" }));
+    fireEvent.change(await screen.findByLabelText("Language of the window"), { target: { value: "uk" } });
+    expect((await screen.findByRole("alert")).textContent).toContain("Не вдалося встановити рушій мовлення");
+  });
+
+  it("a speech engine that cannot start says so plainly on Home", async () => {
+    answers.pn_overview = { ...overview, core: null, coreError: "python.exe: No such file" };
+    render(<App />);
+    const box = await screen.findByTestId("problem-core");
+    expect(box.textContent).toContain("The speech engine could not start.");
+    rawOnlyInDetails(box, "python.exe: No such file");
+  });
+
+  it("call errors get one plain lead with the details folded", async () => {
+    answers.pn_call_state = { state: "recording", title: "Weekly sync with Mike", file: "f", startedAt: "", lines: 3, mic: "ok", systemAudio: "ok", queueS: 0, behind: false, callAudio: null, errors: ["audiocap: device lost"] };
+    render(<App />);
+    const box = await screen.findByTestId("problem-call");
+    expect(box.textContent).toContain("Something went wrong in the call.");
+    rawOnlyInDetails(box, "audiocap: device lost");
+  });
+
+  it("notes that cannot be opened get a plain lead", async () => {
+    answers.pn_calls_list = [{ id: "2026-12-16-2121-weekly.app.md", title: "Weekly sync with Mike", date: "2026-12-16", time: "21:21", minutes: 34, hasNotes: true }];
+    answers.pn_call_notes = new Error("Access is denied. (os error 5)");
+    render(<App />);
+    fireEvent.click(await screen.findByLabelText("Open the notes of Weekly sync with Mike"));
+    const box = await screen.findByTestId("notes-error");
+    expect(box.textContent).toContain("Could not open the notes.");
+    rawOnlyInDetails(box, "Access is denied. (os error 5)");
+  });
+
+  it("notes that cannot be written get a plain lead", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    emit("pn://call-done", { ok: true, file: "C:\\Docs\\2026-12-16-2121-weekly.app.md", error: null });
+    emit("pn://call-notes", { ok: false, path: null, error: "claude: 401 invalid x-api-key" });
+    const box = await screen.findByTestId("problem-notes");
+    expect(box.textContent).toContain("Could not write the notes of the call.");
+    rawOnlyInDetails(box, "claude: 401 invalid x-api-key");
+  });
+});

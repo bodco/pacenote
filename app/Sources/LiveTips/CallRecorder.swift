@@ -398,7 +398,7 @@ final class CallRecorder: NSObject, ObservableObject {
                 let ms = Int(Date().timeIntervalSince(t0) * 1000)
                 AnalyticsTracker.onMain { AnalyticsTracker.shared.perf("rec_start", ms: ms, o: AnalyticsTracker.shared.callOrg) }
                 self.ticker?.invalidate()
-                self.ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+                self.ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("recording_clock")); defer { span.end() }
                     self.elapsedSec = Int(ses.mediaNow()); self.publish()
                 }
                 CallEngine.shared.recordingConsent()

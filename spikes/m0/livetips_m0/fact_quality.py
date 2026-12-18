@@ -80,7 +80,7 @@ def main():
     source.add_argument("--calls", nargs="+", type=Path, help="Call stems, without .tips.jsonl")
     ap.add_argument("--holdout-date", required=True)
     args = ap.parse_args()
-    rows = json.loads(args.corpus.read_text()) if args.corpus else recorded_corpus(args.calls)
+    rows = json.loads(args.corpus.read_text(encoding="utf-8")) if args.corpus else recorded_corpus(args.calls)
     print(json.dumps(threshold_audit(rows, args.holdout_date), indent=2))
 
 

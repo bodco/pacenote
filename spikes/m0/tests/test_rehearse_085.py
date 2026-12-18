@@ -4,7 +4,7 @@ from livetips_m0 import rehearse
 
 def test_questions_items_and_scores(monkeypatch, tmp_path):
     base = str(tmp_path / "prep")
-    (tmp_path / "prep.brief.md").write_text("# Brief\nSSO risk")
+    (tmp_path / "prep.brief.md").write_text("# Brief\nSSO risk", encoding="utf-8")
     seen = {}
 
     def fake(system, user, model, max_tokens, provider):

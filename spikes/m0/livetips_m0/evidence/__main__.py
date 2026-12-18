@@ -57,6 +57,15 @@ from . import search as SE
 from . import store as S
 
 
+def _settle_s() -> float:
+    """PB-273: rules/index.yaml > gentle > pass > settle_s (a call file still being written waits for the next pass)."""
+    from .. import gentle as GT
+    try:
+        return float(GT.load()["pass"].get("settle_s") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _list(values) -> list:
     out = []
     for v in values or []:
@@ -80,12 +89,19 @@ def _store(a, create: bool = True, readonly: bool = False) -> S.Store:
     path = a.store or S.store_path(a.project_uid)
     if not create and not Path(path).exists():
         raise S.Refused("no store yet")
-    return S.Store.open(path=path, uid=a.project_uid or "", root=a.root or "", slug=a.slug or "", readonly=readonly)
+    st = S.Store.open(path=path, uid=a.project_uid or "", root=a.root or "", slug=a.slug or "", readonly=readonly)
+    _OPENED.append(st)
+    return st
+
+
+# W3: the stores a command opened, closed when it returns (an in-process caller, such as the G0 bench or a test, then
+# leaves no database file open: Windows cannot move or delete an open file)
+_OPENED: list = []
 
 
 def _scope(a, root: str):
     if a.scope_json:
-        sc = json.loads(Path(a.scope_json[1:]).read_text() if a.scope_json.startswith("@") else a.scope_json)
+        sc = json.loads(Path(a.scope_json[1:]).read_text(encoding="utf-8") if a.scope_json.startswith("@") else a.scope_json)
         return sc or None
     if a.title or a.companies:
         return CS.decide(root, a.title or "", _list(a.companies))
@@ -191,7 +207,7 @@ def cmd_ingest(a) -> dict:
                             valid_from=S.utc(a.valid_from) if a.valid_from else None,
                             embedder=None if a.no_embed else IG.LoopbackEmbedder.gentle(), tracker_path=a.tracker,
                             quiet_s=float(a.quiet_seconds), slug=a.slug or "",
-                            progress=_progress if a.progress else None)
+                            progress=_progress if a.progress else None, settle_s=_settle_s())
             with st.conn:
                 st.conn.execute("UPDATE run SET status='done', ended_at=? WHERE id=?", (S.now_utc(), run))
             ext = None
@@ -211,10 +227,31 @@ def cmd_ingest(a) -> dict:
                     T.detect(st)                # free and deterministic; summaries are not written in this mode
             if IG._reconcile(st):               # PB-53 G3 (7.2): no log line is dropped before the snapshots
                 st.compact_log()                # under both locks (section 13.1)
-    out = {"ok": True, "status": "done", "report": rep}
+    integ = integrity_pass(st)
+    out = {"ok": True, "status": "done", "report": rep, "integrity": integ}
     if ext is not None:
         out.update(extract=ext, status=ext["status"])
     return out
+
+
+def integrity_pass(st: S.Store) -> dict:
+    """PB-289: the store's integrity check moved here from the preparation path (a whole-file read, about 120 s on an
+    11 GB store). After both locks are released: a plain read in WAL, so neither the 2 s waiters on the project lock
+    nor the read before a preparation (`meeting`, which skips its read while the worker lock is held) wait for it.
+    The project lock is taken for the short meta write alone. Runs when the record is missing, failed or older than
+    a day; two passes checking at once only repeat a read."""
+    from . import related as REL
+    try:
+        if not REL.integrity_due(st):
+            return {"ok": True, "ran": False}
+        rec = REL.check_integrity(st)
+        pl = st.project_lock(2.0)
+        if pl:
+            with S.held(pl):
+                REL.write_integrity(st, rec)
+        return {"ok": rec["ok"], "ms": rec["ms"], "ran": True}
+    except Exception as e:  # noqa: BLE001  a store that refuses the write: the pass result stays, the next pass retries
+        return {"ok": False, "ran": False, "error": type(e).__name__}
 
 
 def _progress(done: int, total: int) -> None:
@@ -668,11 +705,18 @@ def main(argv=None) -> int:
     if not enabled(a.config or None):
         print(json.dumps({"ok": False, "error": "evidence_store is off"}))
         return 2
+    mark = len(_OPENED)
     try:
         out = COMMANDS[a.cmd](a)
     except S.Refused as e:
         print(json.dumps({"ok": False, "error": str(e)}))
         return 2
+    finally:
+        while len(_OPENED) > mark:
+            try:
+                _OPENED.pop().close()
+            except Exception:  # noqa: BLE001  already closed by the command
+                pass
     print(json.dumps(out, ensure_ascii=False, default=str))
     return 0 if out.get("ok", True) else 1
 

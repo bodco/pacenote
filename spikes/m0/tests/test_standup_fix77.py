@@ -36,13 +36,13 @@ def _project(tmp_path: Path) -> Path:
                      ("me", "Plan the Q1 roadmap", "", "2026-11-05T09:00:00+02:00"),
                      ("Mike Carter", "Share the staging access", "2026-11-11", "2026-11-09T10:00:00+02:00")])
     # a done item never shows
-    with (live / "commitments.jsonl").open("a") as f:
+    with (live / "commitments.jsonl").open("a", encoding="utf-8") as f:
         f.write(json.dumps({"v": 1, "op": "add", "id": "c-done", "text": "Old thing", "owner": "me", "created": "2026-11-01"}) + "\n")
         f.write(json.dumps({"v": 1, "op": "done", "id": "c-done", "at": "2026-11-02"}) + "\n")
-    (live / "2026-11-10-1000-orbit-stand-up.app.md").write_text("Mike Carter: what did you do?\nMe: finished the export.\n")
-    (live / "2026-11-10-1000-orbit-stand-up.app.notes.md").write_text("# Notes\n- Finished the export screen\n")
-    (live / "2026-11-11-1000-orbit-stand-up.app.md").write_text("Me: fixing the date filter today.\n")
-    (live / "2026-11-12-1000-orbit-stand-up.app.md").write_text("this very call, never its own source\n")
+    (live / "2026-11-10-1000-orbit-stand-up.app.md").write_text("Mike Carter: what did you do?\nMe: finished the export.\n", encoding="utf-8")
+    (live / "2026-11-10-1000-orbit-stand-up.app.notes.md").write_text("# Notes\n- Finished the export screen\n", encoding="utf-8")
+    (live / "2026-11-11-1000-orbit-stand-up.app.md").write_text("Me: fixing the date filter today.\n", encoding="utf-8")
+    (live / "2026-11-12-1000-orbit-stand-up.app.md").write_text("this very call, never its own source\n", encoding="utf-8")
     return root
 
 
@@ -116,7 +116,7 @@ def test_build_adds_auto_sources_guards_meta_and_fills_from_tracker(tmp_path):
         return json.dumps(META_ANSWER)
     res = B.build(_req(root), emit=lambda **k: None, responder=responder)
     assert res.get("done"), res
-    sheet = json.loads(Path(res["sheet"]).read_text())
+    sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
     assert S.validate(sheet) == []
     assert "Stand-up blocks (standup_*)" in seen["prompt"] and "first person" in seen["prompt"]
     by_type = {}
@@ -134,7 +134,7 @@ def test_build_adds_auto_sources_guards_meta_and_fills_from_tracker(tmp_path):
     assert all(f["status"] == "found" and f["source_ids"] == ["s-tracker"] for f in blocks["standup_today"])
     assert blocks["standup_waiting"][0]["value"]["owner"] == "Mike Carter"
     assert sheet["tracker"]["on_me"][0]["text"] == "Send Mike Carter the test accounts"
-    rep = json.loads(Path(_req(root)["base"] + ".sheet.sources.json").read_text())
+    rep = json.loads(Path(_req(root)["base"] + ".sheet.sources.json").read_text(encoding="utf-8"))
     assert any("Sources added by Pacenote" in n for n in rep.get("notes") or []) or "Sources added" in json.dumps(rep)
 
 
@@ -142,7 +142,7 @@ def test_a_tracker_listed_by_the_series_is_replaced_by_todays(tmp_path):
     root = _project(tmp_path)
     req = _req(root, sources=[{"id": "u9", "type": "tracker", "title": "Open commitments (1)", "text": "- stale item"}])
     res = B.build(req, emit=lambda **k: None, responder=lambda s, u: json.dumps(META_ANSWER))
-    sheet = json.loads(Path(res["sheet"]).read_text())
+    sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
     trs = [s for s in sheet["sources"] if s["type"] == "tracker"]
     assert len(trs) == 1 and trs[0]["id"] == "s-tracker"
 
@@ -208,7 +208,7 @@ def test_card_falls_back_to_the_tracker_on_me(T, tmp_path):
 def test_live_card_from_a_meta_only_sheet(T, tmp_path):
     stem = tmp_path / "2026-11-12-1000-orbit-stand-up.app.md"
     tips = tmp_path / "2026-11-12-1000-orbit-stand-up.app.tips.jsonl"
-    tips.write_text("")
+    tips.write_text("", encoding="utf-8")
     sheet = json.loads((Path(__file__).parent / "fixtures" / "sheet" / "standup-orbit.sheet.json").read_text(encoding="utf-8"))
     for b in sheet["blocks"]:
         if b["type"] in SU.BLOCKS:
@@ -218,10 +218,10 @@ def test_live_card_from_a_meta_only_sheet(T, tmp_path):
                            "locator": {}, "checked_at": "2026-11-12T09:00:00+02:00", "status": "needs_check", "origin": "model"}]
     sheet["language"] = "uk"
     sheet["tracker"] = {"on_me": [{"text": "Send Mike Carter the test accounts"}]}
-    (tmp_path / (stem.stem + ".sheet.json")).write_text(json.dumps(sheet))
+    (tmp_path / (stem.stem + ".sheet.json")).write_text(json.dumps(sheet), encoding="utf-8")
     sl = T.SheetLive(stem, tips)
     sl.refresh()
-    rows = [json.loads(x) for x in tips.read_text().splitlines() if x.strip()]
+    rows = [json.loads(x) for x in tips.read_text(encoding="utf-8").splitlines() if x.strip()]
     sp = [r for r in rows if r.get("kind") == "speech"]
     assert sp and sp[0]["items"] == ["На мені: Send Mike Carter the test accounts"]
     assert "згадано" not in json.dumps(rows, ensure_ascii=False)

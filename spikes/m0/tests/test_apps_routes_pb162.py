@@ -25,8 +25,19 @@ REASONS = {None, "auth", "limit", "credit", "quota", "no_key", "missing", "rejec
            "provider_terms"}
 
 
+def _has_tz_database() -> bool:
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo("America/New_York")
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 @pytest.mark.parametrize("case", FIX["cases"], ids=lambda c: c["name"])
 def test_routes_object_matches_the_fixture(case):
+    if case["input"].get("tz") and not _has_tz_database():
+        pytest.skip("no IANA time zone database (on Windows: pip install tzdata)")
     assert AR.build(copy.deepcopy(case["input"])) == case["expected"]
 
 
@@ -86,6 +97,7 @@ def test_windows_executor_plan_routes_follow_the_gate():
     assert (by["codex"]["state"], by["codex"]["reason"], by["codex"]["connected"]) == ("not_offered", "provider_terms", True)
 
 
+@pytest.mark.skipif(not _has_tz_database(), reason="no IANA time zone database (on Windows: pip install tzdata)")
 def test_month_end_is_the_first_instant_of_the_next_local_month():
     kyiv_dec = 1796292930                                       # 2026-12-03T10:15:30Z
     assert AR.iso(AR.month_end(kyiv_dec, "Europe/Kyiv")) == "2026-12-31T22:00:00Z"

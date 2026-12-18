@@ -1,0 +1,13 @@
+# The Python packages of the core on Windows (W4 step 2b). The same caps as app/Resources/python/all.in on the Mac,
+# with faster-whisper (CTranslate2, int8) in place of mlx-whisper. Locked by win/app/scripts/lock-core.mjs into
+# core.lock (exact versions and SHA-256 hashes, wheels only); the shell installs it with --require-hashes.
+faster-whisper>=1.1,<=1.2.1
+numpy>=1.26,<=2.5.4
+webrtcvad-wheels<=2.0.14.post1
+anthropic>=0.70,<=2.1.0
+pyyaml>=6,<=6.0.3
+jsonschema>=4.20,<=4.26.0
+onnxruntime>=1.17,<=1.31.0
+tokenizers>=0.15,<=0.23.3
+sherpa-onnx>=1.10,<=1.13.8
+tzdata

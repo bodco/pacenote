@@ -36,7 +36,7 @@ class Prov:
 
 def _call(tmp_path, text=MOSTLY_EN_TAGS):
     md = tmp_path / "2026-11-21-1300-sync.md"
-    md.write_text(text)
+    md.write_text(text, encoding="utf-8")
     return md
 
 

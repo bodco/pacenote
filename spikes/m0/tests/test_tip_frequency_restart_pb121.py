@@ -20,10 +20,10 @@ def _attach(tmp_path, monkeypatch, level, status, from_start=False):
     from livetips_m0 import live
     tmp_path.mkdir(parents=True, exist_ok=True)
     md = tmp_path / "demo-call.md"
-    md.write_text((FIX / "demo-call.md").read_text())
+    md.write_text((FIX / "demo-call.md").read_text(encoding="utf-8"), encoding="utf-8")
     st = tmp_path / "status.json"
     if status is not None:
-        st.write_text(json.dumps(status))
+        st.write_text(json.dumps(status), encoding="utf-8")
     got = {}
     real = live.build_engine
 

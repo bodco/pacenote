@@ -38,12 +38,26 @@ gentle:
     nice: 0                   # nice cannot be undone without root and the server answers live call lines;
                               # the background band is the stronger, reversible form
     interactive_when: [call, preparation, meeting_sheet]   # the band is lifted while one of these needs the server
+    # PB-273: auto = CoreML (Neural Engine or GPU) on Apple Silicon when models/bge-m3-int8/model_fp16.onnx is there,
+    # else the CPU model. The server starts on the CPU model and moves to CoreML only after the same probe texts give
+    # the same vectors (each cosine at least accel_min_cosine, pair scores within accel_max_pair_diff), so the vectors
+    # already in every index stay valid. A CoreML error at run time goes back to the CPU model. cpu = never CoreML.
+    backend: auto
+    accel_min_cosine: 0.98
+    accel_max_pair_diff: 0.03
   pass:                       # lt index and the evidence pass
     batch: 8                  # chunks per embedding request (16 before PB-166)
     pause_s: 1.0              # sleep after every batch
     nice: 10
     background: true
     io_throttle: true
+    # PB-273: a file changed less than settle_s ago is still being written (a brief, a transcript): it keeps its old
+    # rows and is indexed once it settles. lt index waits for it up to settle_max_wait_s; the evidence pass leaves it
+    # to the next pass.
+    settle_s: 120
+    settle_max_wait_s: 600
+    budget_max_sleep_s: 30    # PB-273: the evidence embedder sleeps at most this long for the CPU budget, then stops
+                              # the source (embed_missing catches up); lt index sleeps as long as the budget needs
   yield:                      # Python side: before every batch
     load_per_core: 0.6        # 1-minute load average / cores above this: lt index waits; the evidence embedder stops
     resume_load_per_core: 0.4 # lt index waits until it falls under this; the evidence embedder goes on from the next
@@ -60,4 +74,10 @@ gentle:
   budget:                     # measured while a pass runs (logs/index.log "gentle:" lines, logs/app.log "stall:" lines)
     main_thread_stall_ms: 250
     app_cpu_pct: 15           # the app's own CPU, averaged per minute
+    # PB-273: the indexer's CPU (the embedding server and the pass, percent of one core). The pass sleeps after every
+    # batch until the CPU spent since the last batch is at most this share of the time; lt index logs it once a minute
+    # ("gentle: indexer cpu"). CoreML work on the Neural Engine or the GPU is not CPU time. It paces only while the
+    # server answers on CoreML: on the CPU model it is measured and logged, and the pass keeps batch, pause_s and the
+    # load yield (a batch costs 80-160 CPU s there; sleeping for the budget would index about 12 times slower).
+    indexer_cpu_pct: 15
     log_every_s: 60

@@ -653,7 +653,7 @@ def meeting_ids(a) -> dict:
 
 def call_material(a):
     """(lt wrapup-data numbers, the clean transcript as plain text, the brief with the PM's corrections first)."""
-    out = subprocess.run(list(a.lt) + ["wrapup-data", str(a.md)], capture_output=True, text=True, timeout=120).stdout
+    out = subprocess.run(list(a.lt) + ["wrapup-data", str(a.md)], capture_output=True, text=True, timeout=120, encoding="utf-8").stdout
     stats = json.loads(out[out.find("{"):])
     clean = Path(stats["transcript"]["clean_file"]).read_text(encoding="utf-8")
     plain = re.sub(r"\\([][<>*_#])", r"\1", clean)

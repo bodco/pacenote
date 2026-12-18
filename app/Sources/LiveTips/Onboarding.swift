@@ -116,6 +116,7 @@ struct OnboardingView: View {
     @ObservedObject var m: OnboardingModel
     @State private var tree: [String] = []      // 0.8.7 (L3): the tree made by "Create the structure for me"
     @State private var provider = "claude"       // 0.9.0 (owner): Claude or ChatGPT, as in Settings > AI
+    @StateObject private var installChoice = ChecklistChoice()      // PB-9 fix round 7: the list and its footer action
     @ObservedObject var settings: SettingsModel
     @ObservedObject var setup: SetupModel
     @ObservedObject var cal = CalendarService.shared
@@ -131,67 +132,64 @@ struct OnboardingView: View {
     var body: some View {
         Group {
         VStack(spacing: 0) {
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(PN.C.surface2)
-                    Rectangle().fill(PN.C.accentFill).frame(width: g.size.width * m.progress)
-                }
-            }
-            .frame(height: 3)
-            .animation(.easeInOut(duration: 0.25), value: m.step)
-            VStack(spacing: m.step == .install ? 8 : 14) {      // What to install: tighter, so it fits 680
+            // PB-9 (R6): the layout of the service windows (ServiceLayout.swift): the progress line, a left-aligned head
+            // in the style's display face with the step as its meta line, flat blocks, the buttons on a footer rule.
+            ServiceProgress(value: m.progress)
+                .animation(.easeInOut(duration: 0.25), value: m.step)
+            VStack(alignment: .leading, spacing: 14) {      // PB-9 fix round 7: one grid; What to install scrolls above the footer
                 HStack {
                     if ![.welcome, .permissions, .done].contains(m.step) {
                         Button { m.back() } label: { Image(systemName: "arrow.left") }.buttonStyle(.borderless).accessibilityLabel(L("onboarding.back"))
                     } else { Color.clear.frame(width: 16, height: 16) }
                     Spacer()
-                    if m.step != .welcome {
-                        Text(L("onb.stepOf", ["n": "\(m.step.rawValue)", "total": "\(OnboardingModel.Step.allCases.count - 1)"]))
-                            .pnLabel().foregroundStyle(PN.C.text3)
-                    }
-                    Spacer()
                     if m.step != .done { Button(L("onb.later")) { close() }.buttonStyle(.pnTertiary) } else { Color.clear.frame(width: 16, height: 16) }
                 }
                 if m.step == .done {
-                    Image(nsImage: Brand.appIcon).resizable().interpolation(.high).frame(width: 96, height: 96).accessibilityHidden(true)
-                } else if m.step == .install {
-                    EmptyView()                     // What to install is the tallest step: no mark, so it fits 680
+                    Image(nsImage: Brand.appIcon).resizable().interpolation(.high).frame(width: 64, height: 64).accessibilityHidden(true)
                 } else if let logo = logo {
                     IconTile(symbol: "sparkles", image: logo)
-                } else {
-                    PacenoteSymbol(height: 44)      // the brand symbol above each step's title
                 }
-                Text(title).font(PN.sys(.title.weight(.semibold), 22, .bold)).multilineTextAlignment(.center).foregroundStyle(PN.C.text)
-                Text(subtitle).font(PN.sys(.body, 13)).foregroundStyle(PN.C.text2).multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 560)
+                ServiceHead(meta: m.step == .welcome ? "" : L("onb.stepOf", ["n": "\(m.step.rawValue)", "total": "\(OnboardingModel.Step.allCases.count - 1)"]),
+                            title: title, sub: subtitle)
                 if m.step == .folder {      // smoke 15.11: What to install scrolls too, so a long language never clips the header
-                    content.frame(maxWidth: 620)
+                    content.frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    ScrollView { content.frame(maxWidth: 620) }.scrollBounceBehavior(.basedOnSize)
+                    ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }.scrollBounceBehavior(.basedOnSize)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 10) {
-                    if m.step == .done {
-                        Button(L("onb.done.home")) { finish(); (NSApp.delegate as? AppDelegate)?.openHome() }.buttonStyle(.pnSecondary)
+                // PB-9 fix round 7 (owner 04.12): an install error or the loader is a banner above the footer, so the
+                // primary button keeps its slot on every step, in every style.
+                footerBanner
+                ServiceFooter {
+                    HStack(spacing: 10) {
+                        if m.step == .install {
+                            // What to install: its summary and button fill the row (its own Spacer), the button in the
+                            // same footer slot as Continue
+                            ComponentsChecklistAction(provider: provider, choice: installChoice) { m.next() }
+                        } else {
+                            Spacer()
+                            if m.step == .done {
+                                Button(L("onb.done.home")) { finish(); (NSApp.delegate as? AppDelegate)?.openHome() }.buttonStyle(.pnSecondary)
+                            }
+                            Button { primary() } label: { Text(primaryLabel).frame(minWidth: 200) }
+                                .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
+                        }
                     }
-                    if m.step != .install {          // What to install has its own "Install N and continue"
-                        Button { primary() } label: { Text(primaryLabel).frame(minWidth: 200) }
-                            .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
-                    }
+                    installFooter
                 }
-                installFooter
             }
             .padding(.horizontal, 32).padding(.vertical, 16)
         }
         .frame(width: 760, height: 680)
         .background(PN.C.bg)
-        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("onboarding_permissions")); defer { span.end() }
             if m.step == .permissions { m.refreshPermissions() }
         }
         .onAppear { if m.step.rawValue >= OnboardingModel.Step.permissions.rawValue { checkComponents() } }
         .onChange(of: m.step) {
             if m.step == .permissions { m.refreshPermissions(); checkComponents() }
             if m.step == .folder { m.defaultWorkFolder() }
+            if m.step == .install { installChoice.reset() }      // PB-9 fix round 7: a fresh choice, as before
         }
     }
         .trackScreen("onboarding", sub: "\(m.step)")
@@ -202,32 +200,47 @@ struct OnboardingView: View {
         Task { await setup.checkAll() }
     }
 
-    /// One line of progress at the bottom; the parts themselves are on step 5 and in Settings > Components.
-    @ViewBuilder var installFooter: some View {
-        let total = setup.steps.filter { !$0.optional }.count
-        let done = setup.steps.filter { !$0.optional && $0.state == .ok }.count
+    /// PB-9 fix round 7: the install error (no Python, a part failed) or the loader, as a banner over the footer rule.
+    /// Not on the welcome step (nothing is checked there yet), as before.
+    @ViewBuilder var footerBanner: some View {
         let failed = setup.steps.contains { $0.state == .failed }
-        if m.step == .install {
+        if m.step == .welcome {
             EmptyView()
-        } else if m.step == .welcome {
-            Text(L("onb.changeLater")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+        } else if m.step == .install {
+            // the loader the list had (Install all, Retry, cancelled), moved out of the list to the same banner place
+            SetupLoader(model: setup, problemBlock: true)
         } else if setup.pythonMissing && !setup.busy {
-            // 0.8.7 (L3.5): without Python nothing else installs; say how to get it
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(PN.C.onMe)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("setup.python.missing")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text)
-                    PythonInstallHint()
-                    Button(L("about.components.check")) { checkComponents() }.buttonStyle(.pnTertiary)
+            // 0.8.7 (L3.5): without Python nothing else installs; say how to get it. PB-9: on the error block.
+            ServiceProblem {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(PN.C.onMe)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("setup.python.missing")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text)
+                        PythonInstallHint()
+                        Button(L("about.components.check")) { checkComponents() }.buttonStyle(.pnTertiary)
+                    }
                 }
             }
-            .frame(maxWidth: 520, alignment: .leading)
         } else if failed || setup.busy {
             // 0.24.1 (F1): the one loader (part, MB, percent, time left; what failed with Retry)
             HStack(alignment: .top, spacing: 8) {
-                SetupLoader(model: setup, showButton: false, compact: true).frame(maxWidth: 460)
+                SetupLoader(model: setup, showButton: false, compact: true, problemBlock: true).frame(maxWidth: .infinity)
                 if failed && !setup.busy { Button(L("onboarding.install.details")) { SetupWindow.show() }.buttonStyle(.pnTertiary) }
             }
+        }
+    }
+
+    /// One line of progress at the bottom, on every step and in every style; the parts themselves are on step 5 and in
+    /// Settings > Components. An error is the banner above (footerBanner), so the footer keeps its height.
+    @ViewBuilder var installFooter: some View {
+        let total = setup.steps.filter { !$0.optional }.count
+        let done = setup.steps.filter { !$0.optional && $0.state == .ok }.count
+        let banner = setup.busy || setup.pythonMissing || setup.steps.contains { $0.state == .failed }
+        if m.step == .welcome {
+            Text(L("onb.changeLater")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+        } else if banner {
+            // the banner above says what is wrong or running; no second progress line under it
+            Text(L("onboarding.changeLater")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
         } else if done < total && done > 0 {
             HStack(spacing: 8) {
                 ProgressView(value: Double(done), total: Double(max(total, 1))).frame(width: 160).tint(PN.C.brand)
@@ -283,16 +296,16 @@ struct OnboardingView: View {
                 // 2026-10-29 (owner): while the beta is not notarized, say why macOS asked for "Open Anyway" and that an
                 // update may ask again. Shown only when this copy is not notarized.
                 if sig.kind == .developer || sig.kind == .unsigned {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "checkmark.shield").foregroundStyle(PN.C.onMe)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(L("onboarding.unsigned.title")).font(PN.Font.body.weight(.semibold))
-                            Text(L("onboarding.unsigned.body")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                    ServiceCard(section: false) {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "checkmark.shield").foregroundStyle(PN.C.onMe)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(L("onboarding.unsigned.title")).font(PN.Font.body.weight(.semibold))
+                                Text(L("onboarding.unsigned.body")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
                     }
-                    .padding(12)
-                    .background(PN.C.onMe.opacity(0.10), in: RoundedRectangle(cornerRadius: PN.Radius.m))
                 }
             }
             .onAppear { sig.check() }
@@ -300,14 +313,17 @@ struct OnboardingView: View {
             PermissionsStep(m: m)      // PB-207: live status per permission and the exact Settings pane
         case .folder:
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Image(systemName: "folder").foregroundStyle(PN.C.text3)
-                    Text(settings.config.workRoot.isEmpty ? L("onboarding.folder.none") : settings.config.workRoot).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button(settings.config.workRoot.isEmpty ? L("onboarding.folder.choose") : L("onboarding.folder.change")) { m.chooseWorkFolder() }
-                        .buttonStyle(.pnSecondary)
+                ServiceCard(section: false) {
+                    HStack {
+                        Image(systemName: "folder").foregroundStyle(PN.C.text3)
+                        // PB-9 fix round 7: the shot modes show a neutral example folder, never the rendering Mac's own
+                        Text(settings.config.workRoot.isEmpty ? L("onboarding.folder.none")
+                             : ServiceLayoutRules.shownFolder(settings.config.workRoot, shot: ShotDemo.active)).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button(settings.config.workRoot.isEmpty ? L("onboarding.folder.choose") : L("onboarding.folder.change")) { m.chooseWorkFolder() }
+                            .buttonStyle(.pnSecondary)
+                    }
                 }
-                .padding(12).background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
                 // PB-208: one sentence on what this folder is; and the reason when it could not be made
                 Text(L("onboarding.folder.why")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -357,14 +373,15 @@ struct OnboardingView: View {
                 OnboardingAIChain(provider: provider)
             }
         case .install:
-            ComponentsChecklist(provider: provider) { m.next() }
+            // PB-9 fix round 7: the action row is in the footer slot and the loader in the banner above it
+            ComponentsChecklistList(provider: provider, choice: installChoice, footerAction: true) { m.next() }
         case .calls:
             OnboardingCallsStep(settings: settings)
         case .tools:
             OnboardingToolsStep(settings: settings)
         case .done:
             VStack(spacing: 10) {
-                VStack(spacing: 0) {
+                ServiceCard(padding: 0) {
                     HStack(spacing: 10) {
                         Image(nsImage: Brand.menuBarImage(recording: false))
                             .padding(6).background(RoundedRectangle(cornerRadius: PN.r(6)).fill(PN.C.surface2))
@@ -379,8 +396,6 @@ struct OnboardingView: View {
                     Divider()
                     OnboardingTelemetryRow().padding(.vertical, 10)          // 0.10.1 (A6, D15): on by default, said here with the switch
                 }
-                .padding(.horizontal, 16)
-                .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
                 Text(L("onb.done.practice")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -405,7 +420,7 @@ struct OnboardingView: View {
             Text(L("onb.claude.keyChoose")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             HStack {
                 SecureField("", text: $m.apiKey, prompt: Text(settings.isSet(.claudeAPIKey) ? L("onboarding.claude.saved") : "sk-ant-…"))
-                    .textFieldStyle(.roundedBorder)
+                    .serviceField()      // PB-9 (R6): the field frame of the service windows
                 Button(L("common.save")) { m.saveKey() }.buttonStyle(.pnSecondary).disabled(m.apiKey.isEmpty)
             }
             keyState(settings.keyState[.claudeAPIKey], fallback: m.keyNote)
@@ -424,16 +439,17 @@ struct OnboardingView: View {
     }
 
     func beat(_ symbol: String, _ id: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Image(systemName: symbol).font(PN.sys(18)).foregroundStyle(PN.C.accent).accessibilityHidden(true)
-            Text(L("onb.beat.\(id).when")).pnLabel().foregroundStyle(PN.C.text3).padding(.top, 4)
-            Text(L("onb.beat.\(id).head")).pnSection().foregroundStyle(PN.C.text)
-            Text(L("onb.beat.\(id).body", ["help": HotKeys.shared.combo(.help).display])).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+        ServiceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Image(systemName: symbol).font(PN.sys(18)).foregroundStyle(PN.C.accent).accessibilityHidden(true)
+                Text(L("onb.beat.\(id).when")).pnLabel().foregroundStyle(PN.C.text3).padding(.top, 4)
+                Text(L("onb.beat.\(id).head")).pnSection().foregroundStyle(PN.C.text)
+                Text(L("onb.beat.\(id).body", ["help": HotKeys.shared.combo(.help).display])).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 130, alignment: .topLeading)
         }
-        .padding(16).frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-        .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.r(14)))
         .accessibilityElement(children: .combine)
     }
 
@@ -494,17 +510,18 @@ struct OnboardingView: View {
     }
 
     func permissionRow(_ icon: String, _ t: String, ok: Bool, button: String, note: String = "", action: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).frame(width: 22).foregroundStyle(PN.C.accent)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(t).foregroundStyle(PN.C.text)
-                if !note.isEmpty { Text(note).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+        ServiceCard(section: false) {      // PB-9 (R6): a row of the list under a rule (a white card in Volya)
+            HStack(spacing: 12) {
+                Image(systemName: icon).frame(width: 22).foregroundStyle(PN.C.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t).foregroundStyle(PN.C.text)
+                    if !note.isEmpty { Text(note).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+                }
+                Spacer()
+                if ok { Image(systemName: "checkmark").foregroundStyle(PN.C.turn).accessibilityLabel(L("common.works")) }
+                else { Button(button, action: action).buttonStyle(.pnSecondary) }
             }
-            Spacer()
-            if ok { Image(systemName: "checkmark").foregroundStyle(PN.C.turn).accessibilityLabel(L("common.works")) }
-            else { Button(button, action: action).buttonStyle(.pnSecondary) }
         }
-        .padding(12).background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
     }
 
     @ViewBuilder func keyState(_ s: KeyState?, fallback: String) -> some View {
@@ -540,6 +557,10 @@ struct OnboardingAIChain: View {
     }
 
     var body: some View {
+        ServiceCard(padding: 14) { chain }      // PB-9 (R6): a flat block (a white card in Volya)
+    }
+
+    var chain: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(L("onb.chain.title")).pnSection().foregroundStyle(PN.C.text)
             Text(L("onb.chain.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
@@ -559,8 +580,7 @@ struct OnboardingAIChain: View {
             }
             Text(L("onb.chain.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -593,7 +613,7 @@ struct OnboardingCallsStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            VStack(spacing: 0) {
+            ServiceCard(padding: 0) {      // PB-9 (R6): a flat block (a white card in Volya)
                 row(L("onb.calls.sheet"), sheetMode.wrappedValue == "quick" ? L("onb.calls.sheet.quick") : L("onb.calls.sheet.expert")) {
                     PNSegmented(selection: sheetMode, options: [("quick", L("sheet.ui.quick")), ("expert", L("sheet.ui.expert"))])
                 }
@@ -634,8 +654,6 @@ struct OnboardingCallsStep: View {
                 }
                 .padding(.vertical, 12)
             }
-            .padding(.horizontal, 16)
-            .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
             Text(L("onb.calls.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
         }
     }

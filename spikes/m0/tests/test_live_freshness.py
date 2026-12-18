@@ -137,12 +137,12 @@ def test_rewritten_transcript_does_not_retrigger_same_lines(tmp_path):
     from livetips_m0.live import LiveRun
     md = tmp_path / "call.md"
     first = "[10:00:00] Other (en): Mike, when is the release?\n"
-    md.write_text(first)
+    md.write_text(first, encoding="utf-8")
     eng, _ = build_engine(CFG, FIX / "demo-call.md", tmp_path / "out", lambda: 36001, FakeProvider(responder))
     live = LiveRun(CFG, eng, md, from_start=True)
     live.read_lines()
     live.t_md.pos = 0  # recorder replaces the file after speaker correction
-    md.write_text(first + "[10:00:01] Me (en): I will check the date.\n")
+    md.write_text(first + "[10:00:01] Me (en): I will check the date.\n", encoding="utf-8")
     live.read_lines()
     assert live.n == 2
     assert len(live.pending) == 2

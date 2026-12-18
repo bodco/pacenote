@@ -135,10 +135,12 @@ def load_gold(path: Path = GOLD) -> dict:
 def tree_sha(*roots: Path, skip=()) -> str:
     h = hashlib.sha256()
     for root in roots:
-        files = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file()
-                                                     and p.relative_to(root).parts[0] not in skip)
+        # the POSIX order and names on every platform (Windows sorts paths without case and writes backslashes)
+        files = [root] if root.is_file() else sorted((p for p in root.rglob("*") if p.is_file()
+                                                      and p.relative_to(root).parts[0] not in skip),
+                                                     key=lambda p: p.relative_to(root).parts)
         for p in files:
-            h.update(str(p.relative_to(root.parent)).encode("utf-8"))
+            h.update(p.relative_to(root.parent).as_posix().encode("utf-8"))
             h.update(p.read_bytes())
     return h.hexdigest()[:16]
 
@@ -161,7 +163,7 @@ def set_dates(root: Path, file_dates: Dict[str, str]) -> None:
     for p in sorted(root.rglob("*")):
         if not p.is_file():
             continue
-        rel = str(p.relative_to(root))
+        rel = p.relative_to(root).as_posix()      # gold file_dates keys are POSIX
         day = file_dates.get(rel)
         if not day:
             m = DATE_RX.search(rel)
@@ -238,7 +240,7 @@ def fresh_copy(tmp: Path, gold: dict) -> Path:
 
 def rel(path: str, root: Path) -> str:
     try:
-        return str(Path(path).resolve().relative_to(root.resolve()))
+        return Path(path).resolve().relative_to(root.resolve()).as_posix()
     except (ValueError, OSError):
         return Path(path).name
 
@@ -459,6 +461,8 @@ def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict], g4: bool
     s = time.perf_counter()
     LK.snippets(t["live_questions"][0]["q"], sheet=sheet, roots=[str(root)], k=6, max_seconds=1.0, exclude_prefix=prefix)
     cold_ms = (time.perf_counter() - s) * 1000
+    if isinstance(index, dict) and index.get("store") is not None:
+        index["store"].close()          # B and C: before the temp folder goes (Windows cannot delete an open file)
     ok = sum(1 for r in rows if r["ok"])
     text_ok = sum(1 for r in rows if r["answer_in_top"])
     return {"answer_rate": pct(ok, len(rows)), "answered": ok, "total": len(rows), "questions": rows,
@@ -621,7 +625,7 @@ def check_v2_invariants(gold2: dict, gold: dict) -> List[str]:
             if not has_phrase(corpus_text, f["any"]):
                 bad.append("{}: no fixture file holds {}".format(r["id"], f["any"]))
     for x in gold2.get("excluded_facts") or []:
-        holders = [str(p) for p, t in texts if has_phrase(t, x["any"])]
+        holders = [p.as_posix() for p, t in texts if has_phrase(t, x["any"])]
         if not holders or any(x["in"] not in h for h in holders):
             bad.append("excluded fact {} must be only in {} (found in {})".format(x["id"], x["in"], holders))
     reg = (PROJECT / "live" / CM.FILE).read_text(encoding="utf-8") + (OVERLAY / "register-extra.jsonl").read_text(encoding="utf-8")
@@ -2388,14 +2392,21 @@ def path_forms(root: Path, rel: str, forms) -> Dict[str, tuple]:
 
 @contextlib.contextmanager
 def home_as(home: Optional[str]):
-    old = os.environ.get("HOME")
+    # W3: on Windows `~` resolves against USERPROFILE, not HOME
+    keys = ("HOME", "USERPROFILE") if os.name == "nt" else ("HOME",)
+    old = {k: os.environ.get(k) for k in keys}
     if home:
-        os.environ["HOME"] = home
+        for k in keys:
+            os.environ[k] = home
     try:
         yield
     finally:
-        if home and old is not None:
-            os.environ["HOME"] = old
+        if home:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
 
 EV_FILTER_NOTE = re.compile(r"Project memory: an item lost (\d+) line\(s\) to the client filter")

@@ -7,6 +7,7 @@ import sys
 import time
 
 import pytest
+from fake_cli import python_cli
 
 from livetips_m0 import codex_provider as cp
 from livetips_m0.codex_provider import CodexProvider, exec_args, forget, rollout_files, rollout_rate_limits, run_usage
@@ -78,9 +79,9 @@ def test_forget_removes_only_that_runs_log(tmp_path):
     mine = write_rollout(home, TID, [token_count(P5, PW)])
     other = write_rollout(home, OTHER, [token_count(P5, PW)])
     fork = os.path.join(os.path.dirname(mine), "rollout-2026-11-12T10-20-00-%s_%s.jsonl" % (TID, OTHER))
-    open(fork, "w").write("{}\n")
+    open(fork, "w", encoding="utf-8").write("{}\n")
     elsewhere = tmp_path / ("rollout-2026-11-12T10-15-00-%s.jsonl" % TID)
-    elsewhere.write_text("{}\n")
+    elsewhere.write_text("{}\n", encoding="utf-8")
     for bad in ("", "*", "../" + TID, TID + "/..", "a b", None):
         assert forget(bad, home) == 0 and rollout_files(bad, home) == []
     assert rollout_files(TID, home) == [mine]
@@ -99,7 +100,7 @@ def test_run_usage_after_a_failed_run(tmp_path, monkeypatch):
     u = run_usage(c, TID, home, now=1793960000)
     assert u["limited"] is True and u["until"] == 1794000000 and c.account_usage == u
     assert not os.path.exists(p)
-    saved = json.loads((tmp_path / "state" / "ai-accounts.json").read_text())
+    saved = json.loads((tmp_path / "state" / "ai-accounts.json").read_text(encoding="utf-8"))
     assert saved["codex"]["until"] == 1794000000 and saved["codex"]["windows"][0]["used_percent"] == 100.0
     # no session log at all (the CLI failed before writing one): the error's own reset time is kept
     c2 = Completion(error=cp.failure_reason("You've hit your usage limit ... try again at 12:48 PM."))
@@ -141,9 +142,7 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'cache
 @pytest.mark.parametrize("mode", ["ok", "limit"])
 def test_provider_reads_and_removes_its_own_log(tmp_path, monkeypatch, mode):
     monkeypatch.setenv("LT_CODEX_EPHEMERAL", "0")      # 2026-11-12: the default is --ephemeral; this path is opt-in
-    cli = tmp_path / "codex"
-    cli.write_text("#!" + sys.executable + "\n" + FAKE)
-    cli.chmod(0o700)
+    cli = python_cli(tmp_path / "codex", FAKE)
     home = tmp_path / "home"
     keep = write_rollout(str(home), OTHER, [token_count(P5, PW)])          # the PM's own session: never touched
     monkeypatch.setenv("CODEX_HOME", str(home))
@@ -185,7 +184,7 @@ def test_lookup_and_checker_note_the_claude_account(tmp_path, monkeypatch):
     deep.note_usage({"ai": {"state": str(st)}}, out, account=False)
     assert not (tmp_path / "s" / "ai-accounts.json").exists()             # an API key run: not the account
     deep.note_usage({"ai": {"state": str(st)}}, out, account=True)
-    assert json.loads((tmp_path / "s" / "ai-accounts.json").read_text())["code"]["windows"][0]["used_percent"] == 30.0
+    assert json.loads((tmp_path / "s" / "ai-accounts.json").read_text(encoding="utf-8"))["code"]["windows"][0]["used_percent"] == 30.0
     assert deep.read_result(out, 0)["answered"] is True
     assert "stream-json" in deep.deep_args({}, "/bin/claude", "q", [], "English")
     assert "stream-json" in pv.command({"claude": "/bin/claude", "root": "", "extra": [], "base": str(tmp_path / "b"),

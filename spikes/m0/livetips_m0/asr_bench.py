@@ -103,7 +103,7 @@ def wer(ref, hyp):
 
 def cmd_gen(a):
     out = Path(a.out)
-    avail = subprocess.run(["say", "-v", "?"], capture_output=True, text=True).stdout
+    avail = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, encoding="utf-8").stdout
     man = []
     for lang, sents in SENTENCES.items():
         d = out / "audio" / lang
@@ -118,9 +118,9 @@ def cmd_gen(a):
                             str(base) + ".wav"], check=True)
             os.remove(str(base) + ".aiff")
             dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
-                                        str(base) + ".wav"], capture_output=True, text=True).stdout.strip() or 0)
+                                        str(base) + ".wav"], capture_output=True, text=True, encoding="utf-8").stdout.strip() or 0)
             man.append({"lang": lang, "voice": v, "text": s, "wav": str(base) + ".wav", "dur": round(dur, 2)})
-    (out / "manifest.jsonl").write_text("\n".join(json.dumps(m, ensure_ascii=False) for m in man) + "\n")
+    (out / "manifest.jsonl").write_text("\n".join(json.dumps(m, ensure_ascii=False) for m in man) + "\n", encoding="utf-8")
     print("generated", len(man))
 
 
@@ -141,17 +141,17 @@ print("peak_rss_mb", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // (1024
 def cmd_mlx(a):
     out = Path(a.out)
     w = out / "mlx_worker.py"
-    w.write_text(MLX_WORKER)
+    w.write_text(MLX_WORKER, encoding="utf-8")
     t0 = time.monotonic()
     p = subprocess.run([os.path.expanduser(a.python), str(w), str(out / "manifest.jsonl"), a.model, str(out / "mlx.jsonl")],
-                       capture_output=True, text=True)
-    (out / "mlx.log").write_text(p.stdout + p.stderr)
+                       capture_output=True, text=True, encoding="utf-8")
+    (out / "mlx.log").write_text(p.stdout + p.stderr, encoding="utf-8")
     print("mlx done in", round(time.monotonic() - t0, 1), "s", p.stdout.strip()[-80:])
 
 
 def cmd_wk(a):
     out = Path(a.out)
-    rows = [json.loads(l) for l in (out / "manifest.jsonl").read_text().splitlines() if l.strip()]
+    rows = [json.loads(l) for l in (out / "manifest.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
     rep = out / "wk_reports"
     rep.mkdir(exist_ok=True)
     res = []
@@ -162,13 +162,13 @@ def cmd_wk(a):
             cmd = ["whisperkit-cli", "transcribe", "--audio-path", r["wav"], "--model", a.model, "--language", lang,
                    "--download-model-path", str(model_dir), "--download-tokenizer-path", str(model_dir),
                    "--report", "--report-path", str(rep), "--without-timestamps", "--skip-special-tokens"]
-            p = subprocess.run(cmd, capture_output=True, text=True)
+            p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
             wall = time.monotonic() - t0
             stem = Path(r["wav"]).stem
             text, pipeline = None, None
             for jf in rep.glob(stem + "*.json"):
                 try:
-                    j = json.loads(jf.read_text())
+                    j = json.loads(jf.read_text(encoding="utf-8"))
                     text = j.get("text") or " ".join(s.get("text", "") for s in j.get("segments", []))
                     tm = j.get("timings") or {}
                     pipeline = tm.get("fullPipeline") or tm.get("pipelineStart")
@@ -179,18 +179,18 @@ def cmd_wk(a):
             res.append({"wav": r["wav"], "text": re.sub(r"<\|[^>]*\|>", "", text or "").strip(), "wall_s": round(wall, 3),
                         "pipeline_s": pipeline, "rc": p.returncode, "err": p.stderr[-300:] if p.returncode else None})
             print(lang, stem, round(wall, 2), flush=True)
-    (out / "wk.jsonl").write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in res) + "\n")
+    (out / "wk.jsonl").write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in res) + "\n", encoding="utf-8")
 
 
 def cmd_score(a):
     out = Path(a.out)
-    man = {json.loads(l)["wav"]: json.loads(l) for l in (out / "manifest.jsonl").read_text().splitlines() if l.strip()}
+    man = {json.loads(l)["wav"]: json.loads(l) for l in (out / "manifest.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()}
     report = {}
     for eng, fn, tkey in (("mlx", "mlx.jsonl", "s"), ("whisperkit", "wk.jsonl", "pipeline_s")):
         p = out / fn
         if not p.exists():
             continue
-        rows = [json.loads(l) for l in p.read_text().splitlines() if l.strip()]
+        rows = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
         for lang in ("uk", "en", "es"):
             e = n = 0
             ts = []
@@ -208,7 +208,7 @@ def cmd_score(a):
             report.setdefault(eng, {})[lang] = {"wer": round(e / n, 4) if n else None, "words": n,
                                                 "sec_p50": ts[len(ts) // 2] if ts else None,
                                                 "sec_p90": ts[int(len(ts) * 0.9)] if ts else None}
-    (out / "asr_score.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
+    (out / "asr_score.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False))
 
 

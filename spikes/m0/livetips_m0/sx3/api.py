@@ -175,6 +175,8 @@ def problem_from_response(resp: Response) -> ApiError:
     if s == 426:
         return UpgradeRequired(s, t or "upgrade", c or "client_too_old", m or "Update Pacenote",
                                min_version=str(body.get("min_version") or ""))
+    if s in (404, 503) and (t == "not_enabled" or c == "sx3_not_enabled"):
+        return NotEnabled(s, t or "not_enabled", c or "sx3_not_enabled", m)   # the feature is off: never "retry later"
     if s == 503 or s == 429:
         after = _int_or_none(body.get("retry_after_s"))
         if after is None:
@@ -212,6 +214,16 @@ class SX3Api:
         self._ua = user_agent
         self._timeout = timeout
         self._allow_insecure_storage = allow_insecure_storage
+        # PB-122-int-E: told about every 401, not-enabled answer and missing answer of an API route, also where an
+        # engine module turns the exception into "unknown" (the worker then asks for a token or reports the error)
+        self.observer: Optional[Callable[[Exception], None]] = None
+
+    def _observe(self, err: Exception) -> None:
+        if self.observer is not None:
+            try:
+                self.observer(err)
+            except Exception:
+                pass
 
     def __repr__(self) -> str:                      # never the token
         return "SX3Api(<base>)"
@@ -225,9 +237,15 @@ class SX3Api:
         if payload is not None:
             data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        resp = self._transport.request(method, self._base + path, headers, data, None, self._timeout)
+        try:
+            resp = self._transport.request(method, self._base + path, headers, data, None, self._timeout)
+        except NetworkError as e:
+            self._observe(e)
+            raise
         if not 200 <= resp.status < 300:
-            raise problem_from_response(resp)
+            err = problem_from_response(resp)
+            self._observe(err)
+            raise err
         if resp.status == 204 or not resp.body:
             return resp.status, {}
         try:
@@ -253,6 +271,70 @@ class SX3Api:
     def download_info(self, object_id: str, purpose: str = "own") -> dict:
         """POST /v1/objects/{id}/download: the presigned GET and the unwrapped object key (never log the answer)."""
         return self._json("POST", "/v1/objects/{}/download".format(object_id), {"purpose": purpose})[1]
+
+    # -- routes of the integration block (PB-122-int-E): listing, delete, the project's storage mode, the pending report
+
+    def me_id(self) -> str:
+        """GET /v1/me: the signed-in person's id (`user.id`). Raises ServerError when the answer has none."""
+        body = self._json("GET", "/v1/me")[1]
+        user = body.get("user") if isinstance(body.get("user"), dict) else {}
+        uid = user.get("id") or body.get("id")
+        if not isinstance(uid, str) or not uid:
+            raise ServerError(200, "", "bad_body", "no user id in the answer")
+        return uid
+
+    def list_objects(self, project_id: str, call_id: Optional[str] = None, kind: Optional[str] = None,
+                     current_only: bool = True, limit: int = 200, max_pages: int = 1000) -> list:
+        """GET /v1/objects for a project, every page (`next_cursor`). An error on any page raises: a partial listing
+        is never returned, since a missing object would look like "nothing to keep"."""
+        items: list = []
+        cursor: Optional[str] = None
+        for _ in range(max_pages):
+            q = {"project_id": project_id, "current_only": "true" if current_only else "false", "limit": str(limit)}
+            if call_id:
+                q["call_id"] = call_id
+            if kind:
+                q["kind"] = kind
+            if cursor:
+                q["cursor"] = cursor
+            body = self._json("GET", "/v1/objects?" + urllib.parse.urlencode(q))[1]
+            page = body.get("items")
+            if not isinstance(page, list):
+                raise ServerError(200, "", "bad_body", "object list has no items")
+            items += [o for o in page if isinstance(o, dict)]
+            nxt = body.get("next_cursor")
+            if not nxt:
+                return items
+            if not isinstance(nxt, str) or nxt == cursor:
+                raise ServerError(200, "", "bad_body", "object list cursor does not advance")
+            cursor = nxt
+        raise ServerError(200, "", "bad_body", "object list has too many pages")
+
+    def delete_object(self, object_id: str) -> bool:
+        """DELETE /v1/objects/{id}. True on 204 and on 410 (already deleted); every other answer raises."""
+        try:
+            self._json("DELETE", "/v1/objects/{}".format(urllib.parse.quote(object_id, safe="")))
+        except ObjectGone:
+            return True
+        return True
+
+    def project_storage(self, project_id: str) -> dict:
+        """GET /v1/projects/{id}/storage: mode, exclusions, allowed_modes, other_mac_pending."""
+        return self._json("GET", "/v1/projects/{}/storage".format(urllib.parse.quote(project_id, safe="")))[1]
+
+    def set_project_storage(self, project_id: str, mode: str, exclusions: Optional[list] = None) -> dict:
+        """PUT /v1/projects/{id}/storage. `mode` is the wire word (`m1`, `m2`, `m3`)."""
+        payload: dict = {"mode": mode}
+        if exclusions is not None:
+            payload["exclusions"] = list(exclusions)
+        return self._json("PUT", "/v1/projects/{}/storage".format(urllib.parse.quote(project_id, safe="")),
+                          payload)[1]
+
+    def report_pending(self, project_id: str, files: int, calls: int, oldest: Optional[str]) -> None:
+        """PUT /v1/projects/{id}/storage/pending: how many files of the project wait on this Mac (feeds the other
+        Macs' `other_mac_pending`). Body shape not verified against the server source (PB-122-int-E note)."""
+        self._json("PUT", "/v1/projects/{}/storage/pending".format(urllib.parse.quote(project_id, safe="")),
+                   {"pending": files > 0, "files": int(files), "calls": int(calls), "oldest": oldest})
 
     # -- presigned storage URLs (no token, no Pacenote header)
 

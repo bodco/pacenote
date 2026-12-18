@@ -26,7 +26,22 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
   - `app/`: the macOS client (SwiftUI, menu bar). Builds and GUI checks only on a Mac.
   - `recorder/`: the Python core (audio, transcription, diarization, tips engine). New logic goes here or to the
     server, not into Swift or the Windows shell.
-  - `win/` (from W2): the Windows client (Tauri 2 shell over the same Python core). `win/spike/` holds spike code.
+  - `win/` (from W2): the Windows client (Tauri 2 shell over the same Python core). The W2 spike code stays in the branches `win/w2-spike` and `win/w3`, never in main
+    (a local `win/spike/.venv` is only a developer's Python for debug builds, ignored by git).
+    `win/app/` is the shell (React + Vite + TS, Rust in `src-tauri/`), `win/lines/{prod,dev}.json` hold only the
+    Windows values of each line; name and server URLs come from `app/variants/`. In `win/app`: `npm test`,
+    `cargo test` in `src-tauri` (after `npm run line:dev`), `npm run build:prod` / `npm run build:dev` (NSIS, per user).
+    `win/component/` pins the speech engine the shell installs on first start (`python.json`: python-build-standalone
+    with SHA-256; `core.lock`: packages with hashes, from `core.in`); update both only with
+    `node win/app/scripts/lock-core.mjs` (`python <version> <tag>` for Python), never by hand.
+    `win/audiocap/` is the Windows `audiocap.exe` (Rust, WASAPI; `cargo test` there, `-- --ignored` for the real
+    devices); `stage-core.mjs` builds it into the installer, the shell copies it to `<data>\bin` with the recorder.
+    In `win/app/src-tauri/src`: `call.rs` starts and stops the recorder (`control/start.json`), `tips.rs` runs the
+    tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
+    and the notes, `secret.rs` keeps the Claude key in Credential Manager, `hotkeys.rs` holds the call's
+    global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs). `npm run build:<line>` signs updates only
+    for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
+    User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.
   - `skill/`: the Cowork skill `live-tips`. `tools/`: build, appcast, screenshot and test tools.
@@ -39,7 +54,7 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
 
 ## Branches
 - Never commit straight to `main`. Work in a feature branch (`feature/...`, `fix/...`, `docs/...`, `win/...`).
-- The Windows spike works in its own branch with code in `win/spike/`; no commits to `main`, no push without the word.
+- The Windows spike works in its own branch with code in `win/spike/`; spike code never goes to `main`.
 - `team/*` branches belong to the agent team (dispatcher, gate, merge scripts). Do not rewrite or delete them.
 
 ## How a change is made
@@ -63,6 +78,10 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
   (`lock`, `try_lock`, `locked`, `pid_alive`); no top-level `fcntl`, `resource`, `termios` or `pwd`; never `os.kill(pid, 0)`
   (on Windows it terminates the process); `os.killpg` only behind `hasattr`; tests signal themselves with
   `signal.raise_signal`. `tests/test_windows_portability.py` guards this.
+- The speech backend comes from `transcriber.new_whisper(cfg)`: MLX on the Mac, faster-whisper on Windows
+  (`recorder/src/whisper_fw.py`, rules `windows` in `rules/asr.yaml`). Never build `Whisper(cfg)` directly. On Windows
+  the shell copies the recorder into the line's folder (`%APPDATA%\<folder>`) like the Mac app does, so `ROOT` is that
+  folder there too.
 
 ## Reply format
 Short: what was done or found, then the changed files or the diff, then risks and questions for Bohdan. If a request

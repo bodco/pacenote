@@ -13,10 +13,10 @@ def setup(tmp_path, monkeypatch, out=None, rc=0, boom=None):
     extra = tmp_path / "extra"
     extra.mkdir()
     cli = tmp_path / "claude"
-    cli.write_text("")
+    cli.write_text("", encoding="utf-8")
     seen = {}
 
-    def run(args, cwd, env, capture_output, text, timeout):
+    def run(args, cwd, env, capture_output, text, timeout, encoding=None):
         seen.update(args=args, cwd=cwd, env=env, timeout=timeout)
         if boom:
             raise boom
@@ -65,7 +65,7 @@ def test_lookup_no_answer_and_timeouts(tmp_path, monkeypatch):
 
 def test_claude_path(tmp_path, monkeypatch):
     cli = tmp_path / "c"
-    cli.write_text("")
+    cli.write_text("", encoding="utf-8")
     assert deep.claude_path({"claude_cli": str(cli)}) == str(cli)
     monkeypatch.setattr(deep.shutil, "which", lambda name, path: "/found/" + name if "/opt/homebrew/bin" in path else None)
     assert deep.claude_path({"claude_cli": str(tmp_path / "missing")}) == "/found/claude"

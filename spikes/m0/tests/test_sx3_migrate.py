@@ -9,6 +9,7 @@ The inventory, archive builder and uploader are fakes with the shapes of engine-
 import hashlib
 import json
 import os
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -107,13 +108,13 @@ def project(tmp_path):
     root = tmp_path / "Orbit"
     (root / CALL / ".work").mkdir(parents=True)
     (root / "video").mkdir()
-    (root / CALL / "2026-11-05-1430-weekly-sync.md").write_text("[00:00:01] Mike (en): hello\n")
-    (root / CALL / "2026-11-05-1430-weekly-sync.notes.md").write_text("notes")
+    (root / CALL / "2026-11-05-1430-weekly-sync.md").write_text("[00:00:01] Mike (en): hello\n", encoding="utf-8")
+    (root / CALL / "2026-11-05-1430-weekly-sync.notes.md").write_text("notes", encoding="utf-8")
     (root / CALL / ".work" / "2026-11-05-1430-weekly-sync.speakers.json").write_text(
-        json.dumps({"names": {"S1": "Mike"}, "vectors": {"S1": [0.1, 0.2]}}))
-    (root / CALL / ".work" / "2026-11-05-1430-weekly-sync.voices.json").write_text(json.dumps({"S1": [0.3]}))
+        json.dumps({"names": {"S1": "Mike"}, "vectors": {"S1": [0.1, 0.2]}}), encoding="utf-8")
+    (root / CALL / ".work" / "2026-11-05-1430-weekly-sync.voices.json").write_text(json.dumps({"S1": [0.3]}), encoding="utf-8")
     (root / "video" / "2026-11-05-1430-weekly-sync.recording.mp4").write_bytes(b"\x00" * 64)
-    (root / "lessons.md").write_text("lessons")
+    (root / "lessons.md").write_text("lessons", encoding="utf-8")
     return root
 
 
@@ -194,7 +195,7 @@ def test_a_file_added_during_the_run_joins_the_manifest_and_is_uploaded(tmp_path
     def add_once(item):
         if not added:
             (root / "sources").mkdir()
-            (root / "sources" / "pricing.md").write_text("added while running")
+            (root / "sources" / "pricing.md").write_text("added while running", encoding="utf-8")
             added.append(1)
     server.on_upload = add_once
     r = mig(tmp_path, root, server).run()
@@ -208,7 +209,7 @@ def test_a_confirmed_file_changed_later_goes_back_to_pending_and_uploads_again(t
     root = project(tmp_path)
     server = FakeServer()
     assert mig(tmp_path, root, server).run().status == "done"
-    (root / "lessons.md").write_text("lessons, longer now")
+    (root / "lessons.md").write_text("lessons, longer now", encoding="utf-8")
     m = mig(tmp_path, root, server)
     r = m.run()
     assert r.status == "done"
@@ -222,7 +223,7 @@ def test_a_file_changed_during_its_upload_stays_pending(tmp_path):
 
     def change(item):
         if item.key == "lessons.md" and not server.objects.get("lessons.md"):
-            (root / "lessons.md").write_text("edited during the upload, longer")
+            (root / "lessons.md").write_text("edited during the upload, longer", encoding="utf-8")
     server.on_upload = change
     m = mig(tmp_path, root, server, max_passes=1)
     r = m.run()
@@ -238,7 +239,7 @@ def test_a_file_changed_during_its_upload_stays_pending(tmp_path):
 def _drive_meta(root, *parts):
     (root / "video" / "2026-11-05-1430-weekly-sync.recording.json").write_text(json.dumps({
         "schema": 1, "title": "Weekly sync", "project": "Orbit",
-        "parts": [dict(file=f, kind="video", started="2026-11-05T14:30:00Z", driveID=d) for f, d in parts]}))
+        "parts": [dict(file=f, kind="video", started="2026-11-05T14:30:00Z", driveID=d) for f, d in parts]}), encoding="utf-8")
 
 
 def test_a_missing_recording_with_a_drive_id_yields_needs_fetch_and_stays_pending(tmp_path):
@@ -285,7 +286,7 @@ def test_the_fetched_file_is_handed_back_and_confirmed(tmp_path):
 
 def test_a_missing_transcript_with_a_drive_copy_yields_needs_fetch(tmp_path):
     root = project(tmp_path)
-    (root / CALL / ".work" / "2026-11-05-1500-retro.drive.json").write_text(json.dumps({"fileID": "drive-t-1"}))
+    (root / CALL / ".work" / "2026-11-05-1500-retro.drive.json").write_text(json.dumps({"fileID": "drive-t-1"}), encoding="utf-8")
     server = FakeServer()
     r = mig(tmp_path, root, server).run()
     assert r.needs_fetch == [CALL + "/2026-11-05-1500-retro.md"]
@@ -293,11 +294,11 @@ def test_a_missing_transcript_with_a_drive_copy_yields_needs_fetch(tmp_path):
 
 def test_malformed_drive_metadata_never_raises_and_a_name_with_a_separator_is_refused(tmp_path):
     root = project(tmp_path)
-    (root / "video" / "a.recording.json").write_text("{not json")
-    (root / "video" / "b.recording.json").write_text(json.dumps({"parts": "x"}))
+    (root / "video" / "a.recording.json").write_text("{not json", encoding="utf-8")
+    (root / "video" / "b.recording.json").write_text(json.dumps({"parts": "x"}), encoding="utf-8")
     (root / "video" / "c.recording.json").write_text(json.dumps({"parts": [
         {"file": "../../etc/passwd", "driveID": "d1"}, {"file": "..", "driveID": "d2"}, 7,
-        {"file": "ok.mp4", "driveID": ""}]}))
+        {"file": "ok.mp4", "driveID": ""}]}), encoding="utf-8")
     (root / "lessons.drive.json").write_bytes(b"\xff\xfe")   # not a Pacenote sidecar (not in .work/): no claim
     r = mig(tmp_path, root, FakeServer()).run()
     assert r.needs_fetch == []
@@ -307,19 +308,19 @@ def test_malformed_drive_metadata_never_raises_and_a_name_with_a_separator_is_re
 def test_an_unreadable_pacenote_recording_json_blocks_done_until_it_is_repaired(tmp_path):
     root = project(tmp_path)
     meta = root / "video" / "2026-11-05-1430-weekly-sync.recording.json"
-    meta.write_text("{not json")
+    meta.write_text("{not json", encoding="utf-8")
     m = mig(tmp_path, root, FakeServer())
     r = m.run()
     # it may name a recording that exists only in Drive: reported, never `done`
     assert r.refused == ["video/2026-11-05-1430-weekly-sync.recording.json (unreadable metadata)"]
     assert r.status == "incomplete"
-    meta.write_text(json.dumps({"parts": []}))
+    meta.write_text(json.dumps({"parts": []}), encoding="utf-8")
     assert m.run().status == "done"                      # repaired: the same Migration no longer refuses it
 
 
 def test_unreadable_drive_metadata_of_a_call_blocks_done_and_is_told(tmp_path):
     root = project(tmp_path)
-    (root / CALL / ".work" / "2026-11-05-1430-weekly-sync.drive.json").write_text("{cut")
+    (root / CALL / ".work" / "2026-11-05-1430-weekly-sync.drive.json").write_text("{cut", encoding="utf-8")
     events = []
     r = mig(tmp_path, root, FakeServer(), events=lambda n, **f: events.append((n, f.get("rel")))).run()
     rel = CALL + "/.work/2026-11-05-1430-weekly-sync.drive.json"
@@ -359,7 +360,7 @@ def _own_under_work(root):
     for rel in OWN_UNDER_WORK:
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps({"names": {"S1": "Emily"}, "vectors": {"S1": [0.5, 0.6]}}))
+        p.write_text(json.dumps({"names": {"S1": "Emily"}, "vectors": {"S1": [0.5, 0.6]}}), encoding="utf-8")
 
     def inv(r):
         out = [e for e in fake_inventory(r) if e.rel not in OWN_UNDER_WORK]
@@ -416,7 +417,7 @@ PAGE = CALL + "/.work/web/example.com/example-com-pricing.txt"
 def _with_page(root):
     p = root / PAGE
     p.parent.mkdir(parents=True)
-    p.write_text("pricing page")
+    p.write_text("pricing page", encoding="utf-8")
 
     def inv(r):                                          # engine-T4: kind web_pages, no sidecar class
         return [SimpleNamespace(rel=e.rel, size=e.size, kind="web_pages", origin="pacenote", sidecar_class=None,
@@ -439,7 +440,7 @@ def test_a_researched_page_goes_as_its_own_built_object_and_again_after_an_edit(
     r = M.Migration("p1", root, man, inventory=inv, uploader=server, build_archives=builder).run()
     assert r.status == "done" and PAGE in r.confirmed
     assert all(i.source is None for i in server.calls if i.key == PAGE)
-    (root / PAGE).write_text("pricing page, updated")
+    (root / PAGE).write_text("pricing page, updated", encoding="utf-8")
     r = M.Migration("p1", root, man, inventory=inv, uploader=server, build_archives=builder).run()
     assert r.status == "done" and PAGE in r.confirmed
     assert server.objects[PAGE] == b"pricing page, updated"
@@ -461,7 +462,7 @@ def test_drive_metadata_never_asks_for_a_voice_print_or_a_work_file(tmp_path):
     _drive_meta(root, ("2026-11-05-1430-weekly-sync.voices.json", "drive-v"))
     web = root / CALL / ".work" / "web" / "example.com"
     web.mkdir(parents=True)
-    (web / "example-com-page.drive.json").write_text(json.dumps({"fileID": "drive-w"}))
+    (web / "example-com-page.drive.json").write_text(json.dumps({"fileID": "drive-w"}), encoding="utf-8")
     events = []
     server = FakeServer()
     m = mig(tmp_path, root, server, events=lambda n, **f: events.append(f.get("rel")))
@@ -497,7 +498,7 @@ def test_text_before_recordings_and_upcoming_calls_first(tmp_path):
     root = project(tmp_path)
     other = "live/2026-12-20-kickoff"
     (root / other).mkdir(parents=True)
-    (root / other / "2026-12-20-0900-kickoff.md").write_text("kickoff")
+    (root / other / "2026-12-20-0900-kickoff.md").write_text("kickoff", encoding="utf-8")
     server = FakeServer()
     mig(tmp_path, root, server, upcoming_calls=[other]).run()
     order = [i.rel for i in server.calls]
@@ -584,10 +585,10 @@ def test_the_manifest_must_live_outside_the_project(tmp_path):
 def test_an_unreadable_manifest_raises_and_is_not_reset(tmp_path):
     p = tmp_path / "state" / "migration-p1.json"
     p.parent.mkdir()
-    p.write_text("{half")
+    p.write_text("{half", encoding="utf-8")
     with pytest.raises(ManifestError):
         mig(tmp_path, project(tmp_path), FakeServer()).run()
-    assert p.read_text() == "{half"
+    assert p.read_text(encoding="utf-8") == "{half"
 
 
 def test_the_manifest_is_the_transfer_manifest_port(tmp_path):
@@ -626,7 +627,7 @@ def test_a_file_changed_while_awaiting_its_read_back_uploads_the_new_bytes(tmp_p
     m = mig(tmp_path, root, FakeServer(), max_passes=1, conditions=lambda: {"call_active": True})
     m.run()
     m.manifest.update("lessons.md", awaiting_object_id="o-old")
-    (root / "lessons.md").write_text("lessons, edited after the 202")
+    (root / "lessons.md").write_text("lessons, edited after the 202", encoding="utf-8")
     server = FakeServer()
     assert mig(tmp_path, root, server).run().status == "done"
     item = [i for i in server.calls if i.key == "lessons.md"][0]
@@ -639,7 +640,7 @@ def test_needs_fetch_is_told_once_per_run(tmp_path):
     _drive_meta(root, ("2026-11-05-1430-weekly-sync.recording-2.mp4", "drive-file-2"))
     server = FakeServer()
     server.on_upload = lambda item: (root / "sources").mkdir(exist_ok=True) or \
-        (root / "sources" / "x.md").write_text("new")    # a second scan in the same run
+        (root / "sources" / "x.md").write_text("new", encoding="utf-8")    # a second scan in the same run
     events = []
     r = mig(tmp_path, root, server, events=lambda n, **f: events.append(n)).run()
     assert r.passes >= 2 and events.count(M.EVENT_NEEDS_FETCH) == 1
@@ -655,16 +656,17 @@ def test_work_units_follow_the_folder_that_holds_work():
 def test_a_work_file_without_a_call_folder_is_pending_with_a_reason(tmp_path):
     root = project(tmp_path)
     (root / ".work").mkdir()
-    (root / ".work" / "stray.facts.json").write_text("{}")
+    (root / ".work" / "stray.facts.json").write_text("{}", encoding="utf-8")
     m = mig(tmp_path, root, FakeServer())
     r = m.run()
     assert r.status == "incomplete" and ".work/stray.facts.json" in r.pending
     assert m.manifest.get(".work/stray.facts.json")["last_reason"] == "no_call_folder"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a file name with a colon: legal on macOS, refused by Windows")
 def test_a_refused_path_is_reported_and_the_run_is_never_done(tmp_path):
     root = project(tmp_path)
-    (root / "a:b.md").write_text("colon is legal on macOS")
+    (root / "a:b.md").write_text("colon is legal on macOS", encoding="utf-8")
 
     def inv(r):
         return fake_inventory(r) + [SimpleNamespace(rel="../outside.md", size=1, kind="transcript",

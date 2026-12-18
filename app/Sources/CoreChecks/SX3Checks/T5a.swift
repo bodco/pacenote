@@ -123,6 +123,6 @@ func sx3CheckT5a() async {
     let setDef = pane.range(of: "private func setDefault(").map { String(pane[$0.lowerBound...].prefix(500)) } ?? ""
     expect(setDef.contains("removeObject(forKey: StorageFirstRunWindow.pendingMoveKey)"),
            "SX3 T5a: a new default drops the saved move list of the old one")
-    expect(StorageLocalStores.overwrittenKeepDays == 30 && StorageLocalStores.voicesFolder == "voices" && StorageLocalStores.overwrittenFolder == "overwritten",
+    expect(StorageLocalStores.overwrittenKeepDays == 30 && StorageLocalStores.voicesFolder == "voices" && StorageLocalStores.overwrittenFolder == "sx3/overwritten",
            "SX3 T5a: the folder names and the 30 days of the spec")
 }

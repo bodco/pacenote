@@ -10,7 +10,7 @@ DEFAULT_RULES = Path(__file__).resolve().parents[3] / "rules"
 class Rules:
     def __init__(self, root: Path = DEFAULT_RULES):
         self.root = Path(root)
-        self.version = (self.root / "VERSION").read_text().strip()
+        self.version = (self.root / "VERSION").read_text(encoding="utf-8").strip()
         self.triggers = self._y("triggers.yaml")
         self.diet = self._y("diet.yaml")
         self.priorities = self._y("priorities.yaml")

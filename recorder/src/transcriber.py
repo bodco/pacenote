@@ -44,8 +44,13 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asr_choice as ASR
 import call_layout
+import heard_variants as HV
 import rehearsal_memory
 import translate as TR
+try:
+    import language_offer as LO     # PB-267; an app folder not set up again since the update has no copy yet: no offer
+except ImportError:
+    LO = None
 try:
     import semantic as SEM
     SEM_ERR = None
@@ -54,7 +59,7 @@ except Exception as _e:  # noqa: BLE001
     SEM_ERR = f"src/semantic.py not loaded ({_e!r})"
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / "bin" / "audiocap"
+BIN = ROOT / "bin" / ("audiocap.exe" if sys.platform == "win32" else "audiocap")   # W4: the shell's Rust capture
 CONTROL = ROOT / "control"
 STATE = ROOT / "state"
 LOGS = ROOT / "logs"
@@ -125,6 +130,10 @@ DEFAULTS = {
     "speaker_auto": 0.72,       # 2026-10-26: a voice this close to a name used on this meeting series is named by itself
                                 # 0.24.1 (owner): ... or to a participant of this call (Start call, the calendar event)
     "speaker_auto_s": 4.0,      # 0.24.1: s of speech before that check runs (the ask still waits for speaker_prompt_s)
+    "speaker_same_top": 0.72,   # PB-254: two speakers whose top library match is one person from this cosine are merged
+    "speaker_same_floor": 0.35, # PB-254: ... only when their own voices are at least this close (one line pair: ~0.5)
+    "speaker_hint": 0.9,        # PB-254: confidence of the invite hint (exactly one external participant, an unknown voice)
+    "speaker_hint_min": 0.85,   # PB-254: a hint this confident names the voice without asking (set above 0.9 to turn it off)
     "speaker_prompt_s": 15.0,   # 2026-10-26 (was 8: short exclamations were asked about); s of speech of an unnamed cluster before the window asks "Who is speaking?"
     "speaker_min_s": 1.0,       # s of speech a segment needs to get an embedding
     "speaker_inherit_s": 1.5,   # a segment without a usable embedding keeps the previous speaker within this gap
@@ -142,8 +151,14 @@ DEFAULTS = {
     "semantic_sos_min": 0.45,   # SOS: semantic picks need at least this cosine to the live topic
     "semantic_index_min": 0.40, # SOS: project index snippets need at least this cosine
     "semantic_min_words": 3,    # shorter lines ("так", "ok") are not embedded
-    "semantic_queue": 6,        # lines waiting for an embedding; when behind, the oldest is dropped
+    "semantic_queue": 6,        # lines waiting for an embedding; when behind, the oldest is dropped (at least 2 batches)
     "semantic_topic_s": 60,     # s of lines in the rolling "live topic" vector
+    # PB-272: lines are embedded in one request every semantic_batch_s (a full batch or a question of theirs goes at
+    # once), and not at all while the call has no fact and no card to match (HELP NOW embeds the recent ones then).
+    "semantic_batch_s": 6.0,
+    "semantic_batch_max": 12,
+    "semantic_batch_timeout_max_s": 12.0,   # a batch gets semantic_timeout_s per 2 texts, at most this
+    "embed_release_s": 40,      # PB-272: after the call the built-in server quits after this many s without use
     # 0.9.2 (audit 04.11, rules/semantic.yaml > fact_window): the other side's argument runs 30-90 s over ~9 s ASR lines,
     # so a fact is also matched against the last semantic_topic_s of their lines joined; two windows in a row above
     # these values hold the topic (like 2 lines do).
@@ -646,6 +661,77 @@ def norm(text: str) -> str:
     return re.sub(r"[^\w\s]", "", text.lower()).strip()
 
 
+# W4 step 3: the IANA zone of a Windows clock (registry TimeZoneKeyName -> CLDR windowsZones, territory 001), for the
+# zones of the people Pacenote is used with; any other zone is None (the skill then asks, as for an older recorder).
+WIN_ZONES = {
+    "FLE Standard Time": "Europe/Kyiv", "GTB Standard Time": "Europe/Bucharest", "E. Europe Standard Time": "Europe/Chisinau",
+    "W. Europe Standard Time": "Europe/Berlin", "Central Europe Standard Time": "Europe/Budapest",
+    "Central European Standard Time": "Europe/Warsaw", "Romance Standard Time": "Europe/Paris",
+    "GMT Standard Time": "Europe/London", "Greenwich Standard Time": "Atlantic/Reykjavik", "UTC": "Etc/UTC",
+    "Turkey Standard Time": "Europe/Istanbul", "Israel Standard Time": "Asia/Jerusalem", "Russian Standard Time": "Europe/Moscow",
+    "Arabian Standard Time": "Asia/Dubai", "India Standard Time": "Asia/Kolkata", "China Standard Time": "Asia/Shanghai",
+    "Tokyo Standard Time": "Asia/Tokyo", "Singapore Standard Time": "Asia/Singapore", "AUS Eastern Standard Time": "Australia/Sydney",
+    "Eastern Standard Time": "America/New_York", "Central Standard Time": "America/Chicago",
+    "Mountain Standard Time": "America/Denver", "US Mountain Standard Time": "America/Phoenix",
+    "Pacific Standard Time": "America/Los_Angeles", "Alaskan Standard Time": "America/Anchorage",
+    "Hawaiian Standard Time": "Pacific/Honolulu", "Atlantic Standard Time": "America/Halifax",
+    "E. South America Standard Time": "America/Sao_Paulo", "SA Pacific Standard Time": "America/Bogota",
+}
+
+
+def windows_timezone(key_name: str | None = None) -> str | None:
+    """IANA zone of a Windows clock, None when unknown (WIN_ZONES)."""
+    if key_name is None:
+        try:
+            import winreg  # type: ignore
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation") as k:
+                key_name = winreg.QueryValueEx(k, "TimeZoneKeyName")[0]
+        except (ImportError, OSError):
+            return None
+    return WIN_ZONES.get(str(key_name).strip())
+
+
+def local_timezone() -> str | None:
+    """status.json timezone: the IANA zone of this computer's clock (macOS /etc/localtime, Windows the registry)."""
+    return windows_timezone() if sys.platform == "win32" else mac_timezone()
+
+
+# PB-292: the microphone words a person reads in the transcript. Windows names Windows inputs; every other platform
+# keeps the Mac text byte for byte (the golden transcripts pin it).
+_HEADER_MIC = {
+    "mac": {("en", "builtin"): "the Mac built-in microphone",
+            ("en", "default"): "system default input (headset or Mac)",
+            ("uk", "builtin"): "вбудований мікрофон Мака",
+            ("uk", "default"): "системний вхід за замовчуванням (навушники або Мак)"},
+    "win": {("en", "builtin"): "the built-in microphone",
+            ("en", "default"): "Windows default input (follows a plugged-in headset)",
+            ("uk", "builtin"): "вбудований мікрофон",
+            ("uk", "default"): "вхід Windows за замовчуванням (перемикається на підключену гарнітуру)"},
+}
+
+
+def _os_key(platform: str | None = None) -> str:
+    return "win" if (platform or sys.platform) == "win32" else "mac"
+
+
+def header_mic(mic_device: str, lang: str, platform: str | None = None) -> str:
+    """The transcript header's Microphone line (any device other than builtin reads as the default input)."""
+    return _HEADER_MIC[_os_key(platform)][("en" if lang == "en" else "uk",
+                                           "builtin" if mic_device == "builtin" else "default")]
+
+
+def builtin_mic_word(platform: str | None = None) -> tuple[str, str]:
+    """(uk, en) word of the "microphone: ..." marker when the mic is set to builtin."""
+    return ("вбудований", "the built-in") if _os_key(platform) == "win" else ("Мак", "the Mac's")
+
+
+def switched_builtin_marker(platform: str | None = None) -> tuple[str, str]:
+    """(uk, en) marker when the watchdog moves a stalled mic to the built-in one."""
+    if _os_key(platform) == "win":
+        return ("мікрофон: перемкнув на вбудований мікрофон", "microphone: switched to the built-in microphone")
+    return ("мікрофон: перемкнув на мікрофон Мака", "microphone: switched to the Mac's microphone")
+
+
 def mac_timezone() -> str | None:
     """IANA zone of the Mac clock, e.g. Europe/Kyiv (from the /etc/localtime symlink)."""
     try:
@@ -697,13 +783,16 @@ def exit_process(rc, _exit=os._exit, join_s: float = 5.0) -> None:
 
 def launch_prompter(title: str, tips: Path, inbox: Path) -> None:
     """Open the tips window. Closes a window left from a previous call first. Never fatal."""
+    if sys.platform == "win32":
+        log("prompter: the Windows shell shows the tips (it reads state/status.json and the tips file)")
+        return
     exe = ROOT / "bin" / "prompter"
     if not exe.exists():
         log("prompter: bin/prompter not built (re-run install.sh), tips stay in the chat")
         return
     pid_file = STATE / "prompter.pid"
     try:
-        os.kill(int(pid_file.read_text().strip()), signal.SIGTERM)
+        os.kill(int(pid_file.read_text(encoding="utf-8").strip()), signal.SIGTERM)
     except (OSError, ValueError):
         pass
     try:
@@ -716,7 +805,7 @@ def launch_prompter(title: str, tips: Path, inbox: Path) -> None:
              "--status", str(STATE / "status.json"), "--html", str(ROOT / "src" / "prompter.html"),
              "--title", f"Суфлер · {title}"],
             stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-        pid_file.write_text(str(proc.pid))
+        pid_file.write_text(str(proc.pid), encoding="utf-8")
         log(f"prompter: window opened (pid {proc.pid})")
     except Exception as e:  # noqa: BLE001
         log(f"prompter: could not start ({e!r}), tips stay in the chat")
@@ -1208,7 +1297,7 @@ class Writer:
             label += f" [{line.sid}]"
         return f"[{hhmmss(line.t)}] {label} ({line.lang}): {line.text}{tr_mark(line.translated_from)}"
 
-    def replace(self, line: Line, text: str, announce=None) -> str | None:
+    def replace(self, line: Line, text: str, announce=None, lang: str | None = None, credit=None) -> str | None:
         """PB-30: a background translation replaces the line text. A line still held is changed in memory; a written
         one is rewritten in close(), so a reader that follows the file by offset never sees an earlier row change.
         -> None when the writer is closed; else the row as it was written ("" when the line is still held), read
@@ -1219,6 +1308,10 @@ class Writer:
                 return None
             old = line.row
             line.text = " ".join(text.split())      # a row is one line; a break would leave an untagged tail
+            if lang:                                # PB-267: decoded again in the language now allowed
+                line.lang, line.translated_from = lang, None
+                if credit is not None and not old:
+                    line.credit = credit            # still held: counted in the new language when written
             if old:
                 self.replaced.append((old, line.row_occ, self._row(line)))
                 if announce is not None:
@@ -1486,6 +1579,16 @@ def merge_waiting(seg: "Segment", q, max_s: float, gap_s: float, heard=(), cut_a
     return merged, len(parts) - 1
 
 
+def queue_audio_s(q) -> float:
+    """W4 (decision 05.12): seconds of speech waiting to be transcribed, for the panel's "the transcript is N s behind".
+    Reads the queue under its own lock and never takes from it; 0.0 for anything that is not a queue of segments."""
+    try:
+        with q.mutex:
+            return round(sum(float(getattr(x, "duration", 0.0)) for x in q.queue), 1)
+    except (AttributeError, TypeError):
+        return 0.0
+
+
 def next_segment(seg: "Segment", q, backlog: "ASR.Backlog | None") -> "tuple[Segment, int]":
     """PB-263: what the worker decodes next: `seg` itself, or with longer chunks on, the merged waiting run. The
     switch follows the queue here (rules/asr.yaml > backlog), never the model (owner rule W3)."""
@@ -1674,7 +1777,7 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
             if holder["w"] is None:
                 wait_asr_free(state_dir, me)
                 try:
-                    holder["w"] = (whisper_factory or (lambda c: Whisper(c)))(cfg)
+                    holder["w"] = (whisper_factory or new_whisper)(cfg)
                 except Exception as e:  # noqa: BLE001
                     raise TailModelError(repr(e)) from e
             return holder["w"]
@@ -1722,11 +1825,11 @@ def run_finish_tails(fake: bool = False) -> int:
         return 0
     pid_file = root / "finisher.pid"
     try:
-        if _pid_alive(int(pid_file.read_text().strip())):
+        if _pid_alive(int(pid_file.read_text(encoding="utf-8").strip())):
             return 0
     except (OSError, ValueError):
         pass
-    pid_file.write_text(str(os.getpid()))
+    pid_file.write_text(str(os.getpid()), encoding="utf-8")
     abort = threading.Event()
     for name in ("SIGTERM", "SIGINT"):
         if hasattr(signal, name):
@@ -1742,8 +1845,53 @@ def run_finish_tails(fake: bool = False) -> int:
     return 0
 
 
+class FWWhisper(Whisper):
+    """W4 step 3: the same Whisper on faster-whisper (Windows, rules/asr.yaml > windows). Only the model setup and the
+    language detector differ; every decode rule is the parent's (whisper_fw.Shim speaks the mlx_whisper call)."""
+
+    def __init__(self, cfg: dict):   # noqa: D401  (replaces the MLX setup only)
+        import whisper_fw as FW
+        r = ASR.rules_for()
+        self.repo = cfg["model"]
+        self.langs = [l for l in cfg["langs"] if l] or ["uk"]
+        self.bias = float(cfg.get("lang_bias") or 1.0)
+        self.foreign_min = float(cfg.get("lang_foreign_min") or 0.5)
+        self.max_no_speech = float(cfg.get("max_no_speech") or 0.85)
+        self.detector = None
+        t0 = time.perf_counter()
+        self.mlx_whisper = FW.Shim(FW.load_model(self.repo, ASR.hub_dir(), r.get("compute", "int8")))
+        FW.warm(self.mlx_whisper, self.langs[0])
+        log(f"faster-whisper {self.repo} ({r.get('compute', 'int8')}) ready in {time.perf_counter() - t0:.1f} s")
+        global _FW_LIVE
+        _FW_LIVE = self
+        self._init_detector()
+
+    def _init_detector(self) -> None:
+        try:
+            self.mlx_whisper.language_probs(np.zeros(SR, dtype=np.float32))
+            self.detector = self.mlx_whisper.language_probs
+            log("language detection: restricted to " + "+".join(self.langs) + " (faster-whisper)")
+        except Exception as e:  # noqa: BLE001
+            self.detector = None
+            log(f"restricted language detection unavailable ({e!r}); using whisper auto + check")
+
+
+_FW_LIVE: "FWWhisper | None" = None   # the loaded faster-whisper model, so release_whisper can free it
+
+
+def new_whisper(cfg: dict) -> Whisper:
+    """The speech backend of this platform (asr_choice.rules_for): MLX on the Mac, faster-whisper on Windows."""
+    if ASR.rules_for().get("backend") == "faster-whisper":
+        return FWWhisper(cfg)
+    return Whisper(cfg)
+
+
 def release_whisper() -> None:
     """Free the speech model's memory (mlx_whisper keeps it in ModelHolder); the next decode loads it again."""
+    global _FW_LIVE
+    if _FW_LIVE is not None:                 # W4: faster-whisper keeps it in the shim's model
+        _FW_LIVE.mlx_whisper.model = None
+        _FW_LIVE = None
     try:
         from mlx_whisper.transcribe import ModelHolder  # type: ignore
         ModelHolder.model = None
@@ -2030,6 +2178,11 @@ class Cards:
         self.sheet_key = None
         self.file_cards: list[dict] = []
         self.last_ask = 0.0
+        self.t0: float | None = None        # PB-252: the time of the call's first line (the best outcome card waits)
+
+    def too_early(self, line: "Line") -> bool:
+        """PB-252 (08.12: the best outcome card fired 4 minutes in and was gone at T-5): not in the first 10 minutes."""
+        return self.t0 is not None and line.t - self.t0 < BEST_HOLD_S
 
     def _load(self) -> None:
         try:
@@ -2096,6 +2249,8 @@ class Cards:
                 return
             low = line.text.lower()
             plain = " " + norm(line.text) + " "
+            if self.t0 is None:
+                self.t0 = line.t
             for c in self.cards:
                 if c.get("off"):
                     continue
@@ -2105,11 +2260,21 @@ class Cards:
                 if on == "them" and self.our_side(line):
                     continue                   # 0.9.7: a colleague on the call audio is not "them"
                 cid = self.cid(c)
+                if c.get("once") and cid in self.last:
+                    continue                   # PB-252: a red line or a limit is one card per point a call
                 if now() - self.last.get(cid, 0) < float(c.get("cooldown_s", 300)):
                     continue
+                if c.get("best") and self.too_early(line):
+                    continue                   # PB-252: the best outcome card waits for the end of the call
                 hit = any(self._hit(t, low, plain) for t in c.get("triggers", []))
-                if not hit and c.get("kw"):     # 0.10.0 (Meeting Sheet, phase 7): content words of a sheet card
-                    hit = kw_hits(c["kw"], line.text) >= int(c.get("kw_min", 2))
+                if not hit and c.get("promise"):
+                    # PB-252 review r1: a red line's topic counts only with a promise in the same clause, never in a
+                    # negated clause or a question ("I can't promise a timeline" took the once-a-call point)
+                    hit = any(PROMISE_CUE.search(cl) and self._topic_hit(c, cl) for cl in pm_clauses(line.text))
+                elif not hit:
+                    hit = self._topic_hit(c, line.text)
+                if not hit and c.get("pm_rule"):    # PB-252: the value or the act the PM must not promise
+                    hit = pm_rule_hit(c["pm_rule"], line.text)
                 if not hit or not self.sheet_ok(c, cid, line):
                     continue
                 self.last[cid] = now()
@@ -2120,11 +2285,22 @@ class Cards:
 
     ASK_GAP_S = 90.0
 
+    @staticmethod
+    def _topic_hit(c: dict, text: str) -> bool:
+        """A sheet card's content words (kw, kw_min of them) or one of its Sheet keywords (kw_any) in the text."""
+        if c.get("kw") and kw_hits(c["kw"], text) >= int(c.get("kw_min", 2)):   # 0.10.0 (Meeting Sheet, phase 7)
+            return True
+        plain = " " + norm(text) + " "
+        return any((" " + norm(k) + " ") in plain or kw_hits([k], text) >= 1   # PB-252: in the Sheet's own language
+                   for k in c.get("kw_any") or [])
+
     def sheet_ok(self, c: dict, cid: str, line: "Line") -> bool:
-        """0.10.0 (Meeting Sheet, phase 7): a red line warns only when the PM's line sounds like a promise; an "ask now"
-        never shows for a question already asked, and never two within ASK_GAP_S (one at a time, not all at once)."""
-        if c.get("promise") and not PROMISE_CUE.search(line.text or ""):
-            return False
+        """0.10.0 (Meeting Sheet, phase 7): a red line warns only when the PM's line sounds like a promise (PB-252: in a
+        clause that is not negated and not a question, also for a card found by meaning); an "ask now" never shows for
+        a question already asked, and never two within ASK_GAP_S (one at a time, not all at once)."""
+        if c.get("promise") and not any(PROMISE_CUE.search(cl) for cl in pm_clauses(line.text)) \
+                and not (c.get("pm_rule") and pm_rule_hit(c["pm_rule"], line.text)):
+            return False               # review r3: the rule's own cue counts too ("It will cost 5k dollars")
         if c.get("ask"):
             if self.sheet is not None and cid in self.sheet.asked:
                 return False
@@ -2163,6 +2339,11 @@ class Cards:
 
     def _emit(self, c: dict, cid: str, line: "Line", sem: float | None = None) -> None:
         tip = {k: c[k] for k in ("level", "gist", "phrase", "items", "note") if c.get(k)}
+        if isinstance(c.get("phrases"), dict) and not tip.get("phrase"):
+            # PB-252: a limit's ready phrase in the language the PM spoke the line in
+            lg = "uk" if str(line.lang or "").lower().startswith("uk") else "en"
+            if c["phrases"].get(lg) or c["phrases"].get("en"):
+                tip["phrase"] = c["phrases"].get(lg) or c["phrases"]["en"]
         tip.update(t=hhmmss(line.t), src=hhmmss(line.t), at=hhmmss(now()), kind="card", card=cid)
         fired = {"id": cid, "t": hhmmss(line.t), "ch": line.channel, "line": line.text[:160]}
         if sem is not None:
@@ -2196,8 +2377,15 @@ class Cards:
                 return "our side"
             if c.get("on") == "me" and line.channel != "me":
                 return "not the PM"             # 0.10.0: a red line is about the PM's own promise
-            if cid not in self.last and not self.sheet_ok(c, cid, line):
-                return "sheet"
+            if c.get("best") and (self.t0 is None or self.too_early(line)):
+                return "too early"              # PB-252: never spent by meaning in the first 10 minutes
+            if cid not in self.last and (not self.sheet_ok(c, cid, line) or c.get("promise") and pm_refuses(line.text)):
+                return "sheet"                  # PB-252 review r1: a refusal never spends a red line by meaning
+            if cid not in self.last and (c.get("promise") or c.get("pm_rule")) and pm_defers(line.text):
+                return "sheet"                  # PB-252 review r2: nor does putting the answer off (our own ready phrase)
+            if cid not in self.last and c.get("pm_rule") and not c.get("promise") \
+                    and not pm_rule_hit(c["pm_rule"], line.text):
+                return "sheet"                  # PB-252 review r2: a limit point by meaning only when its rule holds
             # 2026-11-02 (a client monthly review): the same card came back 5 and 15 min later. 0.9.2 (audit 04.11: the
             # HubSpot card again after 21 min): by meaning a card shows once per call; again only by its trigger.
             if cid in self.last:
@@ -2977,6 +3165,409 @@ WRAP_CUE = ["anything else", "wrap up", "wrap this up", "to sum up", "let's sum 
             "що далі", "підсумуємо", "наступні кроки", "до наступного", "на цьому все", "перед тим як закінчити",
             "ще щось", "останнє питання", "час закінчувати"]
 
+# PB-252 (owner 15.12, the client sync of 08.12): the PM's own words against the general limits and the Sheet's red
+# lines, one card per point, once a call. The red line's words were Ukrainian and the call English, so it never matched;
+# its kinds (numbers, hours, dates) are points of their own now, matched by the value the PM names in any language.
+# Text matching only, no model call; the card shows the Sheet's words or a fixed text, never the PM's.
+BEST_HOLD_S = 600.0               # the best outcome card is not spent in the first 10 minutes of the call
+PM_NEG = re.compile(r"\b\w+n['’]t\b|\b(?:cannot|can not|will not|do not|not|never|no way|unable)\b|"
+                    r"(?<!\w)(?:не|ніколи|жодн\w*)(?!\w)", re.I | re.U)
+PM_ASKED = re.compile(r"\?\s*$")
+# a negation that refuses nothing ("Don't worry, we'll have it by Friday"), or that bounds a promise ("no later than")
+PM_NEG_IDIOM = re.compile(r"\b(?:don['’]?t|do not) worry\b|\bno worries\b|\bnot a problem\b|\bnot only\b|\bwhy not\b|"
+                          r"\bif not\b|\b\w+n['’]t take (?:more|longer) than\b|\b(?:no|not) (?:more|later|longer) than\b|"
+                          r"не хвилюйте?с[ья]|не переживайте|не проблема|чом би й ні|не пізніше|не більше|не довше",
+                          re.I | re.U)
+# sentences (a dot inside "5.5" or "11.12" is no end) and their clauses (a comma inside "5,000" splits nothing)
+_PM_SENT = re.compile(r"(?:[^.;!?]|[.;!?](?=\S))+[.;!?]*")
+_PM_CLAUSE = re.compile(r"(,\s+|\s+(?:but|although|though|але|проте|однак)\s+)", re.I | re.U)
+
+
+def _pm_negated(clause: str) -> bool:
+    return bool(PM_NEG.search(PM_NEG_IDIOM.sub(" ", clause)))
+
+
+def _pm_sentences(text: str) -> list[str]:
+    return [m.group(0) for m in _PM_SENT.finditer(text or "") if not PM_ASKED.search(m.group(0))]
+
+
+# PB-252 review r2: a clause that puts the answer off is no promise ("Let me check with the team, and I will come back with
+# a date", Pacenote's own ready phrases); it names no price or hours of its own
+PM_DEFER = re.compile(
+    r"\b(?:come|get|circle) back (?:to (?:you|us) )?with\b|\bget back to (?:you|us)\b|\bcheck (?:it |this |that )?with "
+    r"(?:the|my|our) team\b|\bestimate (?:it |this |that |them )?(?:separately|first)\b|"
+    r"\bsend (?:you |over )?(?:an?|the) (?:estimate|quote)\b|\b(?:an?|the) estimate first\b|"
+    r"(?<!\w)(?:повернус[яь]|повернемос[яь]|повернутис[яь]|повернусь)\s+з|звір\w*\s+з\s+командою|"
+    r"оцінимо(?:\s+це)?\s+окремо|надішлемо\s+оцінку", re.I | re.U)
+# weaker cues put the answer off only when the clause names no value or act of its own ("Sure, we'll take a look at it
+# and have it ready by Friday" is a date promise)
+PM_DEFER_SOFT = re.compile(
+    r"\b(?:look|have a look|take a look) (?:at|into) (?:it|this|that)\b|"
+    r"\b(?:let['’]s|let me|we will|we['’]ll|i will|i['’]ll)\s+(?:first\s+)?(?:agree|confirm|align|double-check)\b|"
+    r"\b(?:after|before|until|once) (?:the|an|our|we (?:have|do) the) estimate\b|\blater\b|"
+    r"\b(?:walk (?:you |them )?through|go (?:through|over)|talk (?:about|through)|discuss)\b|"
+    r"(?<!\w)(?:пізніше|обговоримо|обговорити|пройдемося)(?!\w)|"
+    r"(?<!\w)(?:після|до) оцінки|(?<!\w)оцінимо(?!\w)|подивитис[яь]|подивимос[яь]|"
+    r"давайте\s+(?:спершу\s+)?(?:погодимо|підтвердимо|звіримо|уточнимо)", re.I | re.U)
+
+
+def pm_defers(text: str) -> bool:
+    """Any clause of the line that puts the answer off (a card by meaning cannot tell which clause it matched)."""
+    return bool(PM_DEFER.search(text or "") or PM_DEFER_SOFT.search(text or ""))
+
+
+_PM_AND_SUBJ = re.compile(r"\s+(?:and|і|й|та)\s+(?:then\s+|тоді\s+|потім\s+)?(?=(?:we|i|ми|я)(?:['’]ll|['’]d)?(?!\w)|"
+                          r"(?:зробимо|зроблю|здамо|здам|доставимо|передамо|запустимо)(?!\w))", re.I | re.U)
+
+
+def _pm_put_off(cl: str) -> bool:
+    if PM_MONEY.search(cl) or PM_HOURS.search(cl):
+        return False                           # "I'll come back with an estimate of 5,000 dollars" names the price
+    if PM_DEFER.search(cl):
+        return True
+    acts_of_its_own = any(rx.search(cl) for rx in (PM_ADD, PM_PROD_ACT, PM_LONG))
+    if PM_ANSWER_VERB.search(cl) and not any(d for _, d in pm_acts(cl)) and not acts_of_its_own:
+        return True                            # review r5: "We'll come back to you on the timeline next week"
+    return bool(PM_DEFER_SOFT.search(cl)) and not (pm_date_delivery(cl) or acts_of_its_own)
+
+
+def pm_clauses(text: str) -> list[str]:
+    """PB-252 review r1: the clauses of a PM line that may hold a promise: never a question sentence, never a clause with a
+    negation ("Sorry, I can't promise a timeline yet" refuses; "Don't worry, we'll have it by Friday" promises). A
+    negation carries over the comma pieces after it ("I can't promise Friday, January 15") until a "but" or a piece with
+    a promise of its own. Review r2: never a clause that puts the answer off, unless it names a price or hours itself."""
+    out = []
+    for s in _pm_sentences(text):
+        parts, neg = _PM_CLAUSE.split(s), False
+        for i in range(0, len(parts), 2):
+            cl = parts[i]
+            if i and "," not in parts[i - 1]:
+                neg = False                    # "..., but we'll have it by Friday"
+            if _pm_negated(cl):
+                neg = True
+                continue
+            if neg and not PROMISE_CUE.search(cl):
+                continue
+            neg = False
+            # review r3: "I'll check with the team and we'll deliver it by Friday" promises Friday; a hard deferral
+            # drops only its own part, up to an "and" with a new subject
+            for sub in (_PM_AND_SUBJ.split(cl) if PM_DEFER.search(cl) else [cl]):
+                if sub.strip() and not _pm_put_off(sub):     # "I will come back with a date"
+                    out.append(sub)
+    return out
+
+
+def pm_refuses(text: str) -> bool:
+    """Any negated clause in the line: a card found by meaning cannot tell which clause it matched, so a red line by
+    meaning never fires on a line that refuses something ("Of course, we won't add anything new in Phase 2")."""
+    return any(_pm_negated(cl) for s in _pm_sentences(text) for cl in _PM_CLAUSE.split(s)[::2])
+_CUR = r"(?:usd|dollars?|bucks|euros?|eur|pounds?|грн|гривень|гривні|гривня|долар\w*|євро)"
+_NUMW = r"(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|a couple of|a few|" \
+        r"один|одна|дві|два|три|чотири|п['’ʼ]?ять|десять|кілька|пару)"
+# PB-252 review r4: a bare number ("by 11.12", "by the 15") is a date only when the clause ends after it or a time word
+# follows (an allow-list, never a list of excluded units: "by 1.5 seconds", "by 1.5 GB", "by the 3 of us" are no dates)
+_DATE_END = (r"(?=\s*(?:[,;:!?)]|\.(?!\d)|$)|\s+(?:at the latest|latest|eod|cob|end of (?:the )?day|in the (?:morning|"
+             r"afternoon|evening)|tonight|for sure|as (?:agreed|planned|promised)|this year|next year|"
+             r"at \d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)|о \d{1,2}[:.]\d{2}|максимум|найпізніше|включно|"
+             r"вранці|зранку|ввечері|до вечора|цього року|наступного року|як домовлял\w*)(?!\w))")
+PM_DATE = re.compile(
+    r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|tonight|"
+    r"january|february|march|april|june|july|august|september|october|november|december|"
+    r"next (?:week|month)|this (?:week|month)|end of (?:the )?(?:day|week|month|year|sprint)|"
+    r"(?:within|in) " + _NUMW + r" (?:days?|weeks?|months?)|by the \d{1,2}(?:st|nd|rd|th)|by the \d{1,2}(?!\d)" + _DATE_END + r"|\d{1,2}(?:st|nd|rd|th) of|"
+    r"понеділ\w*|вівтор\w*|серед[ауиі]|четвер\w*|п['’ʼ]?ятниц\w*|субот\w*|неділ\w*|завтра|"
+    r"наступного (?:тижня|місяця)|цього (?:тижня|місяця)|до кінця (?:дня|тижня|місяця|року|спринту)|"
+    r"(?:за|через) " + _NUMW + r" (?:дн\w*|тиж\w*|місяц\w*)|"
+    # review r3: real month forms only ("червона", "жовтий" are colours)
+    r"(?:січ|берез|квіт|трав|черв|лип|серп|верес|жовт|груд)(?:ень|ня|ні|нем)|лют(?:ий|ого|ому|им)|листопад(?:а|і|ом)?)\b|"
+    # review r3: a number with a dot or a slash is a date only after a time word and when it can be a day and a month
+    # ("by 11.12", "до 11.12", "on 12/25"); "24/7 support", "version 2.5", "50/50", "by 2.5x" are no dates
+    r"(?<!\w)(?:by|on|until|till|before|due|до|на|по)\s+(?:the\s+)?(?!24/7)"
+    r"(?:(?:0?[1-9]|[12]\d|3[01])[./](?:0?[1-9]|1[0-2])|(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01]))"
+    r"(?:[./](?:\d{4}|\d{2})(?!\d))?"          # "by 15.01.2027", "by 12/25/2026"
+    r"(?![\d/]|\.\d|\w)" + _DATE_END, re.I | re.U)
+# an amount needs its currency ("ten thousand users" is no price)
+PM_MONEY = re.compile(r"[$€£]\s?\d|\b\d[\d,.]*\s?(?:k\s+)?" + _CUR + r"(?!\w)|\b(?:" + _NUMW + r"|\d+)\s+(?:thousand|hundred|"
+                      r"тисяч\w*|сот\w*)\s+" + _CUR + r"(?!\w)", re.I | re.U)
+# PB-252 review r5, r6: a date spends the dates point unless the act it belongs to only answers or thinks. The closed
+# class is the answer acts (reply, confirm, review, discuss, a quote or an estimate, our own recap, the next meeting,
+# think, plan it, prepare the questions, tell, ask, be away); any other promised act with a date delivers, also one on
+# no list ("We'll add SSO by Friday"). PM_DELIVER below only tells a delivery word that starts a new act from the object
+# of an answer act ("review it and fix it" against "review the fix"). One pass over the clause gives each act its
+# class: a delivery word right after an answer
+# act is that act's object ("review the fix", "a call about the launch"), unless "and", "then" or a new subject comes
+# between ("We'll review it and fix it by Friday"); a state ("ready", "done", "готово") takes the class of the act
+# before it ("have the roadmap ready" delivers, "have the estimate ready" answers). The act nearest before the date
+# decides ("We'll fix it and get back to you by Friday" is a reply date); with none before it, the first one after it
+# ("Tomorrow we'll fix it"), both within the part of the clause the date is in ("check it and add SSO by Friday"). A
+# part with no listed act delivers when its clause promises (see pm_date_delivery).
+PM_DELIVER = re.compile(
+    r"\b(?:deliver\w*|ship|ships|shipped|shipping|fix|fixed|fixing|finish\w*|complet\w*|releas\w*|launch\w*|deploy\w*|"
+    r"run(?!\s+(?:it|this|that|them)\s+(?:by|past)\b)(?!\s+through\b)|running|migrat\w*|build|built|building|"
+    r"implement\w*|roll(?:ed|ing)? (?:it |this |that )?out|hand(?:ed)? (?:it |this |that )?over|"
+    r"wrap (?:it |this |that )?up|go live|do (?:it|this|that|them|everything|all of it|the rest|the work)|"
+    r"get (?:it|this|that|them|everything) (?:done|ready|finished|fixed)|"
+    r"have (?:it|this|that|them|everything|all of it))\b|(?<!the )\bstart(?:s|ing)?\b(?!\s+of\b)|"
+    r"(?<!\w)(?:зроб\w*|здам\w*|здати|здаємо|здасте|доставим\w*|доставлю|передам\w*|запуст\w*|випуст\w*|виправ\w*|"
+    r"пофікс\w*|закінч\w*|заверш\w*|реаліз\w*|задепло\w*|розгорн\w*|почн\w*|почати|мігру\w*|налашту\w*)(?!\w)",
+    re.I | re.U)
+PM_DELIVER_STATE = re.compile(r"\b(?:ready|done|in place)\b|(?<!\w)готов\w*(?!\w)", re.I | re.U)
+# the answer verbs: a clause whose only acts are these answers and promises nothing (a red line's topic named in it,
+# "We'll come back to you on the timeline next week", spends no point either)
+_ANSWER_VERB = (
+    r"\b(?:come|get|circle) back\b|\blet (?:you|them|us|everyone) know\b|\bconfirm(?:s|ed|ing)?\b|"
+    r"\breview(?:s|ed|ing)?\b|\bgo (?:over|through)\b|\bwalk (?:you |them )?through\b|\bdiscuss(?:es|ed|ing)?\b|"
+    r"\blook (?:at|into)\b|\b(?:take|have) a look\b|\brepl(?:y|ies|ied)\b|\brespond\w*|\b(?:update|ping) (?:you|us|them)\b|"
+    r"(?<!\w)(?:поверн\w*|підтверд\w*|переглян\w*|обговор\w*|подивим\w*|подивитис\w*|да(?:м|мо) знати|повідом\w*)(?!\w)")
+PM_ANSWER_VERB = re.compile(_ANSWER_VERB, re.I | re.U)
+PM_ANSWER_ACT = re.compile(
+    _ANSWER_VERB + r"|\bcheck(?:s|ed|ing)?\b|\btalk(?:s|ed|ing)?\b|\banswers?\b|\bresponse\b|\bfeedback\b|"
+    r"\bestimat\w*|\bquot(?:e|es|ed)\b|\bproposal\b|\bcalls?\b|\bmeeting\b|\bmeet\b(?!\s+(?:the|this|that|our|your)\b)|"
+    r"\bsync\b|\bspeak\b|\bchat\b|\bcatch up\b|\breconnect\b|"
+    # our own follow-up material counts only after the verb that sends it ("fix the invite link" is work)
+    r"\b(?:send|share|email|mail|forward|drop)\b[^.?!]*?\b(?:recap|notes|summary|e-?mail|deck|slides|agenda|invite|"
+    r"invitation|link|minutes|follow-?up)\b|"
+    r"(?<!\w)(?:надішлю|надішлемо|скину|скинемо)[^.?!]*?(?:підсум|нотатк|лист|посилан|запрошен|агенд)|"
+    r"(?<!\w)(?:відпові\w*|оцін\w*|зідзвон\w*|зустр\w*|поговор\w*|созвон\w*|синк\w*|пройдемос\w*|звір\w*)(?!\w)|"
+    # review r6: the material named first and sent after ("fix the agenda and send it tomorrow")
+    r"\b(?:recap|notes|summary|deck|slides|agenda|invite|invitation|minutes|follow-?up)\b[^.?!]*?"
+    r"\b(?:send|share|email|mail|forward|drop)\s+(?:it|them|this|that)\b|"
+    # review r6: the closed "think, plan, prepare the questions, tell, ask, be away" class
+    r"\bthink (?:about|it over|over|it through)\b|\bplan (?:it|this|that|them|for)\b|\bprepare\b[^.?!]*?\bquestions\b|"
+    r"\bping\b|\bmention (?:it|this|that)\b|\bbring (?:it |this |that )?up\b|"
+    r"\bask (?:the|them|him|her|around|internally|our|my|your)\b|\btell (?:you|them|us|everyone)\b|\bbe in touch\b|"
+    r"\bsee you\b|\b(?:i|we)(?:['’]ll| will) (?:be (?:back|out|away|off|on (?:vacation|holiday|leave))|see|wait)\b|"
+    r"\bwait(?:s|ed|ing)?\b|\bknow more\b|\b(?:have|get) more (?:details|info\w*|news|clarity)\b|"
+    r"\bneed\b[^.?!]*?\bfrom (?:you|them|your|their)\b|\b(?:agree|align)\b(?!\s+to\b)|\bdouble-check\b|"
+    r"\brun (?:it |this |that |them )?(?:by|past|through)\b|"
+    r"\bsend (?:you |them |us )?(?:an?|the) (?:update|status)\b|"
+    r"(?<!\w)(?:подума\w*|погугл\w*|сплану\w*|спита\w*|скаж(?:у|емо)|на зв['’ʼ]язку|погод\w*|уточн\w*|почека\w*|"
+    # rescope 16.12: the Ukrainian "we'll see" and "we'll know more", as in English
+    r"побачимо|знатимемо)(?!\w)",
+    re.I | re.U)
+# what makes a delivery word after an answer act a new act of its own
+_PM_NEW_ACT = re.compile(r"\b(?:and|then|we|i)\b|(?<!\w)(?:і|й|та|потім|тоді|ми|я)(?!\w)", re.I | re.U)
+
+
+def pm_acts(cl: str) -> list[tuple[int, bool]]:
+    """Review r5: the acts of a clause in order, each (position, delivers). An answer act stands where it ends ("send
+    the release notes" ends on "notes", after "release")."""
+    toks = sorted([(m.start(), m.end(), "D") for m in PM_DELIVER.finditer(cl)]
+                  + [(m.start(), m.end(), "A") for m in PM_ANSWER_ACT.finditer(cl)]
+                  + [(m.start(), m.end(), "S") for m in PM_DELIVER_STATE.finditer(cl)])
+    out, last, last_end = [], None, 0
+    for s, e, k in toks:
+        if k == "A":
+            cls, pos = False, e - 1
+        elif k == "D":
+            cls, pos = not (last is False and not _PM_NEW_ACT.search(cl[last_end:s])), s
+        else:
+            cls, pos = (True if last is None else last), s
+        out.append((pos, cls))
+        last, last_end = cls, max(last_end, e)
+    return sorted(out)
+
+
+# review r6: "and" or "then" before a new verb starts a new act ("We'll check it and add SSO by Friday"), never before
+# an object ("review the fix and the release")
+_PM_ACT_SPLIT = re.compile(
+    r"\b(?:and(?:\s+then)?|then)\s+(?!(?:the|a|an|our|your|their|its|this|that|these|those|my|his|her|some|all|any|"
+    r"more|other|\d+)\b)(?=[a-z])|"
+    r"(?<!\w)(?:і|й|та|потім|тоді)\s+(?:ми\s+|я\s+)?(?=[\w'’ʼ]+(?:мо|ю|ам)(?!\w))", re.I | re.U)
+def _pm_promises(s: str) -> bool:
+    """Review r6: a first person promise in this text itself ("Sure. The office is closed on Friday" promises nothing)."""
+    return bool(PROMISE_CUE.search(s) or PM_VALUE_CUE.search(s) or PM_DATE_CUE.search(s))
+
+
+def pm_date_delivery(cl: str) -> bool:
+    """Review r6: a date in this clause spends the dates point unless the act it belongs to is an answer or a "think,
+    tell, ask, wait" act. The act is the listed one nearest before the date in its part of the clause; with none before
+    it, a promise before the date is an act of its own ("We'll add SSO by Friday for the sync" delivers), else the first
+    listed act after the date decides ("Tomorrow we'll fix it", "On Friday we'll have a call"). A part with no listed act
+    delivers when the clause promises."""
+    acts = pm_acts(cl)
+    cuts = [0] + [m.start() for m in _PM_ACT_SPLIT.finditer(cl)] + [len(cl) + 1]
+    for d in PM_DATE.finditer(cl):
+        lo = max(c for c in cuts if c <= d.start())
+        hi = min(c for c in cuts if c > d.start())
+        part = [a for a in acts if lo <= a[0] < hi]
+        before = [a for a in part if a[0] < d.start()]
+        after = [a for a in part if a[0] >= d.end()]
+        if before:
+            act = before[-1]
+        elif _pm_promises(cl[lo:d.start()]):
+            act = (d.start(), True)
+        else:
+            act = after[0] if after else None
+        if act is not None:
+            if act[1]:
+                return True
+        elif _pm_promises(cl):
+            return True
+    return False
+PM_HOURS = re.compile(r"\b" + _NUMW + r"\s*(?:-\s*\d+\s*)?(?:hours?|hrs?|годин\w*)\b", re.I | re.U)
+# more than about 2 hours of work: 3+ hours, two or more days, a week, a full day (never "once a day", "one day")
+PM_LONG = re.compile(r"\b(?:\d*[2-9]|1\d|two|three|four|five|six|seven|eight|nine|ten|a couple of|a few|several)\s+"
+                     r"(?:days?|weeks?|sprints?)\b|(?<!once )(?<!twice )(?<!per )(?<!times )\ba (?:full |whole )?week\b|"
+                     r"\b(?:a|one) (?:full|whole) day\b|\b(?:[3-9]|[1-9]\d+)\s*(?:hours?|hrs?)\b|"
+                     r"(?:^|\s)(?:два дні|три дні|кілька днів|пару днів|цілий день|тиждень|тижні|[2-9]\s*дн\w*)(?!\w)|"
+                     r"\b(?:[3-9]|[1-9]\d+)\s*годин\w*", re.I | re.U)
+PM_PAID = re.compile(r"\b(?:price|pricing|cost|costs|paid|pay|invoice|bill|billed|charge|charged|rate|quote|estimate\w*|"
+                     r"change request|\bcr\b|budget)\b|ціна|ціну|вартіст\w*|оплат\w*|рахун\w*|інвойс\w*|оцін\w*|бюджет\w*",
+                     re.I | re.U)
+PM_ADD = re.compile(r"\b(?:we|i)(?:'ll| will| can| could| would)?\s+(?:also\s+|just\s+)?(?:add|include|throw in|squeeze in|"
+                    r"build|cover)\b[^.?!]*\b(?:too|as well|also|for you|extra)\b|"
+                    r"\b(?:sure|yes|of course|no problem)[, ]+(?:we|i)(?:'ll| will| can)\s+(?:also\s+)?(?:add|include|do that too)\b|"
+                    r"\blet'?s (?:also )?(?:add|include) (?:it|that|this)\b|(?:^|\s)(?:додамо|додам|включимо|теж зробимо|"
+                    r"зробимо і це|зробимо й це|зробимо також)(?!\w)", re.I | re.U)
+PM_HEDGE = re.compile(r"\bestimat\w*|\bseparate\w*|\bchange request\b|\bcr\b|\bquote\b|\bextra cost\b|\bpaid\b|"
+                      r"оцін\w*|окремо|окрем\w*|запит на зміну", re.I | re.U)
+# PB-252 review r1: the act must be done on their production (its object or its place), not near the word: "I'll update you
+# on the production incident" is a status line. Ukrainian "на проді" is inflected, never the bare "прод".
+_ACT_EN = r"(?:change|delete|remove|drop|run|deploy|migrate|restart|update|patch|fix|truncate|wipe|reset|clean|edit|modify|" \
+          r"push|rerun|re-run)\w*"
+_ACT_UK = r"(?:змін\w*|видал\w*|запуст\w*|задепло\w*|перезапуст\w*|онов\w*|почист\w*|прожен\w*|прогон\w*|виправ\w*)"
+_PROD_EN = r"(?:prod|production|live (?:db|database|server|system|environment|data))\b" \
+           r"(?!\s+(?:incident|issue|outage|bug|problem|status|logs?|metrics|dashboards?)\b)"
+_PROD_UK = r"(?:прод|проді|проду|продакшн\w*|продакшен\w*|бойов\w*)(?!\w)"
+# an English act is a verb only after a subject or a modal ("we can delete", "I'll run"), never "the fix is in production"
+_ACT_BY = r"\b(?:i|we|i['’]ll|we['’]ll|can|could|will|would|let['’]s|let me|to|gonna|just|also)\s+(?:\w+\s+)?" + _ACT_EN
+PM_PROD_ACT = re.compile(
+    _ACT_BY + r"(?:\s+\S+){0,6}?\s+(?:on|in|to|from|at|against|into)\s+(?:the\s+|your\s+|their\s+|our\s+)?" + _PROD_EN
+    + r"|" + _ACT_BY + r"(?:\s+(?:up|out|over|down))?\s+(?:the\s+|your\s+|their\s+|those\s+|these\s+|that\s+|this\s+)?"
+    + _PROD_EN
+    + r"|(?<!\w)" + _ACT_UK + r"(?:\s+\S+){0,5}?\s+(?:на|в|у)\s+(?:\S+\s+)?" + _PROD_UK
+    + r"|(?<!\w)(?:на|в|у)\s+" + _PROD_UK + r"(?:\s+\S+){0,3}?\s+" + _ACT_UK, re.I | re.U)
+PM_STATUS = re.compile(r"\b(?:update|keep|ping)\s+(?:you|us|them|everyone|everybody|the team|you all)\b|"
+                       r"(?:оновлю|оновимо|інформуватиму|інформуватимемо)\s+(?:вас|тебе)", re.I | re.U)
+# a negation right before the blame takes nothing ("it isn't our fault"); elsewhere in the line it does not cancel it
+PM_BLAME_NOT = re.compile(r"(?:\bnot|n['’]t|\bnever|(?<!\w)не)\s+(?:\S+\s+){0,2}$", re.I | re.U)
+PM_AGREED = re.compile(r"\bas (?:agreed|planned)\b|\b(?:per|by|in) the (?:agreed )?plan\b|за планом|як домовил\w*", re.I | re.U)
+PM_BLAME = re.compile(r"\b(?:my|our) (?:fault|mistake|bad|bug|screw-?up)\b|\bthat'?s on (?:us|me)\b|"
+                      r"\bwe (?:messed|screwed) (?:it )?up\b|\bwe (?:broke|caused) (?:it|that|this)\b|"
+                      r"\b(?:i|we) (?:take|accept) (?:the |full )?(?:blame|responsibility)\b|\bwe(?:'re| are) to blame\b|"
+                      r"(?:моя|наша) (?:вина|помилка)|ми (?:винні|зламали|накосячили)|я (?:винен|винна)|це на нас", re.I | re.U)
+PM_IFRCA = re.compile(r"\b(?:if|whether)\b|(?:^|\s)(?:якщо|чи)(?!\w)", re.I | re.U)
+PM_RCA = re.compile(r"\b(?:rca|root cause)\b", re.I | re.U)    # review r2: "no need for an RCA" holds nothing
+# the kinds of a red line, from its label, text and keywords (both languages)
+RED_KINDS = (("money", re.compile(r"\b(?:prices?|pricing|costs?|budgets?|money|figures|numbers|rates?|amounts?|discounts?)\b|"
+                                  r"цін\w*|цифр\w*|бюджет\w*|грош\w*|вартіст\w*|ставк\w*|сум[аиу]\b|знижк\w*", re.I | re.U)),
+             ("hours", re.compile(r"\bhours?\b|годин\w*", re.I | re.U)),
+             ("date", re.compile(r"\b(?:dates?|deadlines?|timelines?|eta)\b|(?<!\w)дат[аиуі]?(?!\w)|термін\w*|строк\w*|"
+                                 r"дедлайн\w*", re.I | re.U)))
+
+
+# PB-252 review r2: a hedge right after a negation is the violation itself ("no charge", "free of charge", "without a CR",
+# "we won't bill you", "not in the plan", "no need for an RCA", "без оплати"), never a hedge
+PM_HEDGE_NOT = re.compile(r"(?:\bno|\bnot|n['’]t|\bnever|\bwithout|\bfree of|(?<!\w)без|(?<!\w)не|(?<!\w)ні)\s+(?:\S+\s+){0,2}$|"
+                          r"\bno need (?:for|of)\s+(?:\S+\s+)?$", re.I | re.U)
+# a value named without "we will" ("It will cost 5k dollars", "We should be able to deliver by the 15th")
+PM_VALUE_CUE = re.compile(r"\b(?:it|that|this)(?:['’]ll| will| would| should)\s+(?:cost|come to|take|be ready)\b|"
+                          r"\bshould be able to\b|\b(?:we|i) should (?:have|deliver|ship|finish|be done)\b", re.I | re.U)
+# review r6, the dates point only: "It will be live by Friday", "You will get it by Friday", "Let's say we deliver it",
+# the Ukrainian "we will" forms ("Додамо це до п'ятниці")
+PM_DATE_CUE = re.compile(r"\b(?:it|that|this|the \w+)(?:['’]ll| will) be (?:live|ready|done|out|deployed|shipped|released|"
+                         r"on (?:staging|production|prod))\b|"
+                         r"\byou(?:['’]ll| will) (?:get|have|see|receive) (?:it|them|this|that|the \w+)\b|"
+                         r"\blet['’]?s say (?:we|i)\b|(?<!\w)[а-яіїєґ'’ʼ]{2,}(?:имо|емо|амо)(?!\w)", re.I | re.U)
+
+
+def _pm_hedged(rx: "re.Pattern", text: str) -> bool:
+    """A hedge (a price, an estimate, the plan, an RCA) that is not negated right before it."""
+    return any(not PM_HEDGE_NOT.search(text[:m.start()]) for m in rx.finditer(text))
+
+
+RED_ESTIMATE_WORD = re.compile(r"(?:estimat|оцін)", re.I | re.U)
+
+
+def pm_rule_hit(rule: str, text: str) -> bool:
+    """PB-252: does the PM's line cross this point? Owner 15.12: scope given away = agreeing to something new without
+    "we will estimate" or "separately"; free work = more than about 2 hours with no price, CR or estimate; the client's
+    production = changing, deleting or running something there outside the agreed plan; self-blame = taking the
+    blame before an RCA. Only the clauses that are not negated, not a question and not put off count (review r1, r2: a
+    refusal or a deferral must not take the once-a-call point); the hedges ("separately", a price, "as agreed", "if")
+    count anywhere in the line, but not when negated ("no charge", "without a CR": review r2)."""
+    t = text or ""
+    if rule == "blame":     # a negation only right before the blame cancels it ("our fault that we didn't test it")
+        return not PM_IFRCA.search(t) and not _pm_hedged(PM_RCA, t) and any(not PM_BLAME_NOT.search(s[:m.start()])
+                                                   for s in _pm_sentences(t) for m in PM_BLAME.finditer(s))
+    cls = pm_clauses(t)
+    said = ", ".join(cls)
+    if not said:
+        return False
+    cue = PROMISE_CUE.search(said) or PM_VALUE_CUE.search(said)
+    if rule == "date":
+        return bool((cue or PM_DATE_CUE.search(said)) and any(pm_date_delivery(cl) for cl in cls))
+    if rule in ("money", "hours"):
+        return bool((PM_MONEY if rule == "money" else PM_HOURS).search(said) and cue)
+    if rule == "scope":
+        return bool(PM_ADD.search(said) and not _pm_hedged(PM_HEDGE, t))
+    if rule == "free":
+        return bool(PM_LONG.search(said) and PROMISE_CUE.search(said) and not _pm_hedged(PM_PAID, t))
+    if rule == "prod":
+        return bool(PM_PROD_ACT.search(PM_STATUS.sub(" ", said)) and PROMISE_CUE.search(said)
+                    and not _pm_hedged(PM_AGREED, t))
+    return False
+
+
+LIMIT_PRESETS = ("sales_intro", "upsell", "repeat_call", "client_sync")   # the client calls of rules/meeting-sheet.yaml
+PM_LIMITS = {   # id: (gist en, gist uk, phrase en, phrase uk)
+    "date": ("Limit: no dates before the estimate", "Ліміт: без дат до оцінки",
+             "Let me check with the team, and I will come back with a date.",
+             "Дозвольте звірити з командою, і я повернуся з датою."),
+    "scope": ("Limit: new scope only with an estimate", "Ліміт: новий скоуп лише з оцінкою",
+              "We can look at it; we will estimate it separately.", "Можемо подивитися; оцінимо це окремо."),
+    "free": ("Limit: long work needs a price, a CR or an estimate", "Ліміт: довга робота лише з ціною, CR або оцінкою",
+             "That is a bigger piece of work; we will send an estimate first.",
+             "Це більший обсяг роботи; спершу надішлемо оцінку."),
+    "prod": ("Limit: their production only by the agreed plan", "Ліміт: їхній прод лише за погодженим планом",
+             "Let's agree the plan and the window first, then we do it on production.",
+             "Давайте спершу погодимо план і вікно, тоді зробимо це на проді."),
+    "blame": ("Limit: no blame before the RCA", "Ліміт: без визнання вини до RCA",
+              "Let's confirm the cause in the RCA first, and we will come back with the findings.",
+              "Давайте спершу підтвердимо причину в RCA, і ми повернемося з висновками."),
+}
+LIMIT_PHRASES = {k: {"en": v[2], "uk": v[3]} for k, v in PM_LIMITS.items()}
+LIMIT_PHRASES.update(money={"en": "Let me come back with the numbers after the estimate.",
+                            "uk": "Дозвольте повернутися з цифрами після оцінки."},
+                     hours={"en": "Let me come back with the hours after the estimate.",
+                            "uk": "Дозвольте повернутися з годинами після оцінки."})
+
+
+def red_kinds(f: dict) -> list[str]:
+    """The kinds of value a red line forbids to name (money, hours, date), from its label, text and keywords."""
+    about = " ".join([_s(f.get("label")), _s(f.get("text"))] + [_s(k) for k in f.get("keywords") or []])
+    return [k for k, rx in RED_KINDS if rx.search(about)]
+
+
+def limit_cards(sheet: dict, taken: set) -> list[dict]:
+    """PB-252: the general limits, on the client calls of the Sheet; a kind the Sheet's red lines already watch (taken)
+    is that point, one card, not two."""
+    if _s(sheet.get("preset")) not in LIMIT_PRESETS and _s(sheet.get("audience")) != "client":
+        return []
+    uk = sheet_lang(sheet) == "uk"
+    return [{"id": "pm-" + k, "triggers": [], "pm_rule": k, "on": "me", "level": "red", "once": True, "sheet": True,
+             "sheet_fact": "",
+             "gist": v[1] if uk else v[0], "phrases": LIMIT_PHRASES[k], "note": "Pacenote", "cooldown_s": 1e9}
+            for k, v in PM_LIMITS.items() if k not in taken]
+
+
+def focus_cards(sheet: dict) -> list[dict]:
+    """PB-252: derive.py's My focus cards. With a Sheet the derived copies are dropped (drop_derived) and the recorder
+    made none of its own, so "Phase 2" said by the client three times showed nothing on 08.12. Same triggers, side and
+    cooldown as derive.py. (Overview, Objections and Competitors are dropped the same way; not restored here.)"""
+    out = []
+    for f in sheet_block_facts(sheet, "my_focus"):
+        trig = [_s(k).lower() for k in f.get("keywords") or [] if len(_s(k)) >= 4][:6] \
+            or ([_s(f.get("label")).lower()] if len(_s(f.get("label"))) >= 4 else [])
+        if not trig:
+            continue
+        out.append({"id": "ms-" + _s(f.get("id")), "triggers": trig, "on": "them", "level": "yellow", "sheet": True,
+                    "sheet_fact": _s(f.get("id")),
+                    "gist": (_s(f.get("label")) + ": " if _s(f.get("label")) else "") + _s(f.get("text"))[:140],
+                    "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 300.0})
+    return out
+
 
 def _iso_ts(v) -> float | None:
     try:
@@ -3119,14 +3710,37 @@ def sheet_cards(sheet: dict) -> list[dict]:
                     "gist": "Спитай зараз" if uk else "Ask now",
                     "phrase": q["text"], "cooldown_s": 3600.0})
     names = sheet_names(sheet)
+    taken: set = set()
     for f in sheet_block_facts(sheet, "red_lines"):
+        rid = "ms-red-" + _s(f.get("id"))
+        base = {"triggers": [], "on": "me", "level": "red", "sheet": True, "sheet_fact": _s(f.get("id")), "once": True,
+                "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 1e9,
+                "gist": ("Червона лінія: " if uk else "Red line: ")
+                + short_gist((_s(f.get("label")) + ": " if _s(f.get("label")) else "") + _s(f.get("text")), 80)}
+        # PB-252: each kind of value the red line forbids (money, hours, date) is a point of its own, matched by the
+        # value the PM names (any language), so a price said first never spends the dates point; one card per kind
+        # The topic words (a promise that names them, as before) ride on the first point; a red line of no kind
+        # ("nothing new in Phase 2") is one topic point. Its keywords count in whatever language the Sheet wrote them,
+        # one is enough ("phase 2" said in an English call of a Ukrainian Sheet).
         kw = content_stems(_s(f.get("label")) + " " + _s(f.get("text")), RED_STOP | names, 6)
-        if not kw:
-            continue
-        out.append({"id": "ms-red-" + _s(f.get("id")), "triggers": [], "kw": kw, "kw_min": 1 if len(kw) <= 2 else 2,
-                    "on": "me", "level": "red", "promise": True, "sheet": True, "sheet_fact": _s(f.get("id")),
-                    "gist": ("Червона лінія: " if uk else "Red line: ") + short_gist(_s(f.get("text")), 80),
-                    "note": sheet_source_note(sheet, f.get("source_ids")), "cooldown_s": 600.0})
+        phr = [_s(k).lower() for k in f.get("keywords") or [] if len(_s(k)) >= 4
+               and not set(tokens(_s(k))) & names][:6]
+        all_kinds = red_kinds(f)
+        if all_kinds:
+            # review r2: "before the estimate" is the way out of the red line, not its topic ("we will send an estimate
+            # first" took the once-a-call point); the kind words stay ("Sure, I can give you a fixed price")
+            kw = [w for w in kw if not RED_ESTIMATE_WORD.match(w)]
+            phr = [p for p in phr if not any(RED_ESTIMATE_WORD.match(w) for w in tokens(p))]
+        topic = {"kw": kw, "kw_min": 1 if len(kw) <= 2 else 2, "kw_any": phr, "promise": True} if kw or phr else {}
+        kinds = [k for k in all_kinds if k not in taken]
+        for i, k in enumerate(kinds):
+            taken.add(k)
+            out.append(dict(base, id=f"{rid}.{k}", pm_rule=k, phrases=LIMIT_PHRASES.get(k), **(topic if i == 0 else {})))
+        if not kinds and topic:
+            # no kind, or every kind already a point of an earlier red line: this red line keeps its own topic card
+            out.append(dict(base, id=rid, **topic))
+    out += limit_cards(sheet, taken)
+    out += focus_cards(sheet)
     # PB-258 T3: a fact card per agenda point (options, what exists, what to decide); derive.py makes the same card for
     # the cards.json fallback, and drop_derived removes that copy when the sheet is there, so this one is the only one
     for f in sheet_block_facts(sheet, "agenda"):
@@ -3767,13 +4381,31 @@ def word_count(text: str) -> int:
     return len(re.findall(r"\w+", text or ""))
 
 
+def release_embed_server(cfg: dict, client=None) -> bool:
+    """PB-272: at the end of a call the built-in embedding server is told it may quit after embed_release_s s without
+    use (it idled 600 s, ~730 MB, before). Whatever uses it after the call keeps it up while it works; the next call
+    holds it again. Ollama gets nothing; a server that already sleeps is not woken."""
+    if SEM is None:
+        return False
+    c = client or SEM.client_from_cfg(cfg)
+    if not str(getattr(c, "url", "")).rstrip("/").endswith(":%d" % SEM.BUILTIN_PORT):
+        return False
+    after = float(cfg.get("embed_release_s", DEFAULTS["embed_release_s"]))
+    ok = bool(c.release(after))
+    log(f"semantic: embedding server released (quits after {after:g} s without use)" if ok
+        else "semantic: embedding server not released (not running or an older version)")
+    return ok
+
+
 class SemanticLive(threading.Thread):
     """Live semantic matching, in its own thread (never blocks ASR, the writer or the speaker worker).
 
     - Fact book entries (title + text + keywords) and card gists / triggers are embedded when the
       files load or change; vectors are cached in <stem>.semantic.npz by text hash.
-    - Every new transcript line of 3+ words is queued (bounded, the oldest is dropped) and embedded
-      with a 2 s timeout; a decayed mean of the last ~60 s of line vectors is the "live topic".
+    - Every new transcript line of 3+ words is queued (bounded, the oldest is dropped). PB-272: the waiting lines
+      are embedded together every semantic_batch_s (a full batch or a question of theirs at once), and not at all
+      while there is no fact and no card to match (HELP NOW embeds the recent ones then); a decayed mean of the
+      last ~60 s of line vectors is the "live topic".
     - A `them` line close to a fact (cosine >= semantic_fact_min and above the fact's small-talk noise
       floor by semantic_margin) shows a 📌 fact when the line is a question or the topic held for
       2+ lines. Cards fire by meaning with semantic_card_min. Cooldowns are shared with the keyword
@@ -3790,7 +4422,12 @@ class SemanticLive(threading.Thread):
         self.cfg, self.tips, self.facts, self.cards, self.flags, self.client = cfg, tips, facts, cards, flags, client
         self.log_path = call_layout.sidecar_of(out, ".semantic.jsonl")
         self.npz = call_layout.sidecar_of(out, ".semantic.npz")
-        self.q: "collections.deque[tuple]" = collections.deque(maxlen=max(1, int(cfg.get("semantic_queue", 6))))
+        # PB-272: (line, is_question, queued at) waiting for the next batch; room for two full batches
+        self.q: "collections.deque[tuple]" = collections.deque(
+            maxlen=max(1, int(cfg.get("semantic_queue", 6)), 2 * int(self.f("semantic_batch_max"))))
+        self.behind = lambda: False          # PB-271 hook: True while transcription is behind (batches wait longer)
+        self.inflight = False                # a batch request is running
+        self.next_hold = 0.0
         self.ev = threading.Event()
         self.stop_ev = threading.Event()
         self.state, self.reason = "loading", None
@@ -3808,6 +4445,7 @@ class SemanticLive(threading.Thread):
         self.fail_streak = 0
         self.last_timeout = -1e9             # PB-258: when a live line last timed out (the index backs off while recent)
         self.line_ms: "collections.deque[float]" = collections.deque(maxlen=100)
+        self.batch_ms: list[float] = []      # PB-272 fix r1: one figure per batch request (latency_ms stays per line)
         self.next_probe = 0.0
         self.sync_lock = threading.Lock()
         self.enabled = True                  # the window switch
@@ -3864,7 +4502,7 @@ class SemanticLive(threading.Thread):
             self.lat_win = []
             self.calls_win0 = self.client.calls
             self.win_t0 = time.time()
-        log(f"semantic 5m: {self.state}, embed calls {calls}, latency median {self._pct(lat, 0.5)} ms p90 {self._pct(lat, 0.9)} ms, "
+        log(f"semantic 5m: {self.state}, embed calls {calls}, batches {w.get('batches', 0)}, latency median {self._pct(lat, 0.5)} ms p90 {self._pct(lat, 0.9)} ms, "
             f"hits facts {w.get('hits_fact', 0)} cards {w.get('hits_card', 0)} sos {w.get('hits_sos', 0)}, "
             f"near misses {w.get('near', 0)}, timeouts {w.get('timeouts', 0)}, queue drops {w.get('dropped', 0)}, "
             f"index +{w.get('index_chunks', 0)} chunks")
@@ -3903,12 +4541,150 @@ class SemanticLive(threading.Thread):
             return
         if word_count(line.text) < int(self.f("semantic_min_words")):
             self.skipped += 1
+            self.count("skipped_short")
             return
         if len(self.q) == self.q.maxlen:
-            self.dropped += 1
-            self.count("dropped")
-        self.q.append((line, bool(is_question)))
+            if self.has_targets():
+                self.dropped += 1
+                self.count("dropped")
+            else:
+                self.count("unmatched")      # PB-272: never embedded, there was nothing to match it with
+        self.q.append((line, bool(is_question), time.monotonic()))
         self.ev.set()
+
+    # ---- PB-272: batches
+    def has_targets(self) -> bool:
+        """Something to match a line with: fact or card vectors (a card with regex triggers only has none)."""
+        return self.F is not None or self.C is not None
+
+    def batch_due(self, lead: float = 0.0) -> bool:
+        """The waiting lines go now: the interval passed since the oldest one, the batch is full, or a question of
+        theirs waits for a fact. While transcription is behind (PB-271 hook) only a full batch or twice the interval."""
+        if not self.q or not self.has_targets():
+            return False
+        try:
+            behind = bool(self.behind())
+        except Exception:  # noqa: BLE001
+            behind = False
+        items = list(self.q)
+        if len(items) >= int(self.f("semantic_batch_max")):
+            return True
+        if not behind and self.F is not None and any(q and ln.channel == "them" for ln, q, _ in items):
+            return True
+        interval = self.f("semantic_batch_s") * (2.0 if behind else 1.0)
+        return time.monotonic() - items[0][2] >= interval - lead
+
+    def wants_server(self) -> bool:
+        """The project index waits while a batch runs or is about to (it shares the server)."""
+        return self.inflight or (self.state == "on" and self.batch_due(lead=1.5))
+
+    def batch_timeout(self, n: int) -> float:
+        base = self.f("semantic_timeout_s")
+        return min(max(base, self.f("semantic_batch_timeout_max_s")), base * max(1.0, n / 2.0))
+
+    def _trim_unmatched(self) -> None:
+        """Nothing to match: lines older than the topic window leave the queue without an embedding."""
+        win = self.f("semantic_topic_s")
+        t = time.monotonic()
+        while self.q and t - self.q[0][2] > win:
+            try:
+                self.q.popleft()
+            except IndexError:
+                break
+            self.count("unmatched")
+
+    def _wait_s(self) -> float:
+        if not self.q or not self.has_targets():
+            return 1.0
+        try:
+            behind = bool(self.behind())
+        except Exception:  # noqa: BLE001
+            behind = False
+        left = self.f("semantic_batch_s") * (2.0 if behind else 1.0) - (time.monotonic() - self.q[0][2])
+        return max(0.02 if not behind else 0.5, min(1.0, left))
+
+    def _hold_tick(self) -> None:
+        """Every 30 s of the call: the built-in server keeps its normal idle limit (a release of a call that ended
+        just before this one does not apply). Nothing is sent to Ollama, a sleeping server is not woken."""
+        t = time.monotonic()
+        if t < self.next_hold:
+            return
+        self.next_hold = t + 30.0
+        hold = getattr(self.client, "hold", None)
+        if hold is not None:
+            try:
+                hold()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _window_texts(self, lines: list) -> list[str]:
+        """The joined windows _window_facts will ask for while these lines are matched in order, so they are embedded
+        with the batch. A wrong guess only costs one more request in _window_facts, never a different match."""
+        if self.F is None or not len(self.fact_list):
+            return []
+        win = self.f("semantic_topic_s")
+        tw = collections.deque(self.them_win)
+        out: list[str] = []
+        for ln, _q in lines:
+            while tw and ln.t - tw[0][0] > win:
+                tw.popleft()
+            if ln.channel != "them":
+                continue
+            tw.append((ln.t, ln.text))
+            if len(tw) >= 2:
+                w = " ".join(t for _, t in tw)[-2000:]
+                if w not in out:
+                    out.append(w)
+        return out
+
+    def process_batch(self, lines: list) -> None:
+        """[(line, is_question)] in one embedding request and their joined windows in a second one (the engine pads a
+        request to its longest text, so short lines never ride with 2000-character windows), then matched one by one
+        in order exactly as before. Raises SemanticError like _process."""
+        if not lines or not self.enabled:
+            return
+        texts = [ln.text for ln, _ in lines]
+        wins = self._window_texts(lines)
+        self.inflight = True
+        win_failed = False
+        try:
+            t0 = time.time()
+            V = self.client.embed(texts, timeout=self.batch_timeout(len(texts)))
+            W = []
+            if wins:
+                try:
+                    W = self.client.embed(wins, timeout=self.batch_timeout(len(wins)))
+                except SEM.SemanticError as e:
+                    # fix r1: the lines' vectors came back; they are still matched, without the joined window this
+                    # time (asking for each window again on a slow server would only add timeouts)
+                    if not e.timeout:
+                        raise
+                    win_failed = True
+                    self._note_timeout()
+                    self._log({"kind": "error", "t": hhmmss(lines[0][0].t), "windows": len(wins), "why": e.reason})
+            ms = 1000 * (time.time() - t0)
+        finally:
+            self.inflight = False
+        self.count("batches")
+        self.count("batch_lines", len(lines))
+        # fix r1: latency stays per line as before PB-272 (the request time shared by its lines), the batch has its own
+        per_line = ms / len(lines)
+        with self.acct_lock:
+            self.batch_ms.append(ms)
+            for _ in lines:
+                self.line_ms.append(per_line)
+                self.lat_all.append(per_line)
+                self.lat_win.append(per_line)
+        winv = None if win_failed else {w: W[i] for i, w in enumerate(wins)}
+        for i, (ln, is_q) in enumerate(lines):
+            try:
+                self._process(ln, is_q, v=V[i], winv=winv, no_window=win_failed)
+            except SEM.SemanticError as e:
+                if not e.timeout:
+                    raise
+                # fix r1: a window this batch did not guess timed out on its own: only this line misses it
+                self._note_timeout()
+                self._log({"kind": "error", "t": hhmmss(ln.t), "why": e.reason})
 
     def stop(self) -> None:
         self.stop_ev.set()
@@ -3942,8 +4718,9 @@ class SemanticLive(threading.Thread):
                 self.ev.wait(1.0)
                 self.ev.clear()
                 continue
-            self.ev.wait(1.0)
+            self.ev.wait(self._wait_s())
             self.ev.clear()
+            self._hold_tick()
             try:
                 self._sync()
             except SEM.SemanticError as e:
@@ -3954,29 +4731,39 @@ class SemanticLive(threading.Thread):
                     continue
             except Exception as e:  # noqa: BLE001
                 log(f"semantic: sync failed ({e!r})")
-            while self.q and self.state == "on" and not self.stop_ev.is_set():
+            if not self.has_targets():
+                self._trim_unmatched()           # PB-272: nothing to match, nothing embedded (HELP NOW does it)
+                continue
+            if self.state != "on" or self.stop_ev.is_set() or not self.batch_due():
+                continue
+            batch = []
+            while self.q and len(batch) < int(self.f("semantic_batch_max")):
                 try:
-                    line, is_q = self.q.popleft()
+                    line, is_q, _at = self.q.popleft()
                 except IndexError:
                     break
-                try:
-                    self._process(line, is_q)
-                    self.fail_streak = 0
-                except SEM.SemanticError as e:
-                    if e.timeout:
-                        # PB-258: the line is skipped; a slow answer never counts toward the breaker (call 12-02 had
-                        # 83 timeouts and matching went off for good). Down only on a refused connection, a missing
-                        # model or repeated hard errors; the 30 s probe brings it back by itself.
-                        self._note_timeout()
-                        self._log({"kind": "error", "t": hhmmss(line.t), "why": e.reason})
-                        continue
-                    self.fail_streak += 1
-                    self.count("errors")
-                    self._log({"kind": "error", "t": hhmmss(line.t), "why": e.reason})
-                    if e.refused or self.fail_streak >= 3:
-                        self._down(e.reason)
-                except Exception as e:  # noqa: BLE001
-                    log(f"semantic: {e!r}")
+                batch.append((line, is_q))
+            if not batch:
+                continue
+            try:
+                self.process_batch(batch)
+                self.fail_streak = 0
+            except SEM.SemanticError as e:
+                rec = {"kind": "error", "t": hhmmss(batch[0][0].t), "lines": len(batch), "why": e.reason}
+                if e.timeout:
+                    # PB-258: the batch is skipped; a slow answer never counts toward the breaker (call 12-02 had
+                    # 83 timeouts and matching went off for good). Down only on a refused connection, a missing
+                    # model or repeated hard errors; the 30 s probe brings it back by itself.
+                    self._note_timeout()
+                    self._log(rec)
+                    continue
+                self.fail_streak += 1
+                self.count("errors")
+                self._log(rec)
+                if e.refused or self.fail_streak >= 3:
+                    self._down(e.reason)
+            except Exception as e:  # noqa: BLE001
+                log(f"semantic: {e!r}")
 
     def _note_timeout(self) -> None:
         self.count("timeouts")
@@ -4011,14 +4798,17 @@ class SemanticLive(threading.Thread):
             SEM.save_vec_cache(self.npz, model, self.vcache)
         return np.stack([self.vcache[k] for k in keys]).astype(np.float32) if keys else None
 
+    def _anchors(self) -> None:
+        if self.A is None:
+            self.A = self._vecs(SEM.NEUTRAL_ANCHORS)
+
     def _sync(self) -> None:
         """Embed the fact book and the cards when they change (cheap when nothing changed)."""
         with self.sync_lock:
-            if self.A is None:
-                self.A = self._vecs(SEM.NEUTRAL_ANCHORS)
             lst = self.facts.facts
             if lst is not self.fact_ref:
                 if lst:
+                    self._anchors()              # PB-272: the anchors only once there is something to match
                     F = self._vecs([fact_sem_text(x) for x in lst])
                     self.F, self.Ffloor = F, (F @ self.A.T).max(1)
                 else:
@@ -4043,6 +4833,7 @@ class SemanticLive(threading.Thread):
                     texts += tx
                     owner += [k] * len(tx)
                 if texts:
+                    self._anchors()
                     C = self._vecs(texts)
                     owner_a = np.array(owner)
                     floor = (C @ self.A.T).max(1)
@@ -4056,25 +4847,31 @@ class SemanticLive(threading.Thread):
     def _log(self, obj: dict) -> None:
         _append_json(self.log_path, obj | {"at": hhmmss(now())})
 
-    def _process(self, line: "Line", is_q: bool) -> None:
+    def _process(self, line: "Line", is_q: bool, v=None, winv: "dict | None" = None, no_window: bool = False) -> None:
+        """One line. `v` and `winv` (joined window text -> vector) come from a batch request (PB-272); without them
+        the line is embedded on its own as before (tools/replay_local.py). `no_window`: the batch's window request
+        failed, the line is matched without the joined window."""
         if not self.enabled:
             return
         t0 = time.time()
-        v = self.client.embed([line.text], timeout=self.f("semantic_timeout_s"))[0]
+        own = v is None
+        if own:
+            v = self.client.embed([line.text], timeout=self.f("semantic_timeout_s"))[0]
         self.topic.add(line.t, v)
         self.n_lines += 1
         self.count("lines")
         if self.F is not None and len(self.fact_list):
-            self._match_facts(line, is_q, v)
+            self._match_facts(line, is_q, v, winv, no_window)
         if self.C is not None and len(self.card_ids):
             self._match_cards(line, v)
-        ms = 1000 * (time.time() - t0)
-        self.line_ms.append(ms)
-        with self.acct_lock:
-            self.lat_all.append(ms)
-            self.lat_win.append(ms)
+        if own:
+            ms = 1000 * (time.time() - t0)
+            self.line_ms.append(ms)
+            with self.acct_lock:
+                self.lat_all.append(ms)
+                self.lat_win.append(ms)
 
-    def _match_facts(self, line: "Line", is_q: bool, v) -> None:
+    def _match_facts(self, line: "Line", is_q: bool, v, winv: "dict | None" = None, no_window: bool = False) -> None:
         s = self.F @ v
         over = s - self.Ffloor
         fmin, margin = self.f("semantic_fact_min"), self.f("semantic_margin")
@@ -4091,7 +4888,7 @@ class SemanticLive(threading.Thread):
             self.me_scores.append((line.t, s))
             return
         self.them_win.append((line.t, line.text))
-        ws, win_held = self._window_facts()
+        ws, win_held = self._window_facts(winv, no_window)
         order = [int(i) for i in np.argsort(-s)[:4]]
         cands = [i for i in order if s[i] >= fmin and over[i] >= margin][:2]
         for i in sorted(win_held, key=lambda j: -ws[j]):
@@ -4147,14 +4944,17 @@ class SemanticLive(threading.Thread):
                                  "items": items, "sem": round(shown[0][1], 3),
                                  "note": " · ".join(str(f.get("source", "")) for f, _ in shown if f.get("source"))})
 
-    def _window_facts(self):
+    def _window_facts(self, winv: "dict | None" = None, no_window: bool = False):
         """(fact scores of the joined window of their last lines or None, facts above the window bar now and on the
-        previous `them` line). One extra embedding per `them` line once the window has 2+ lines."""
-        if len(self.them_win) < 2:
+        previous `them` line). One extra embedding per `them` line once the window has 2+ lines (PB-272: it comes
+        with the batch request when `winv` has it)."""
+        if len(self.them_win) < 2 or no_window:
             self.win_prev = set()
             return None, set()
         text = " ".join(t for _, t in self.them_win)[-2000:]
-        wv = self.client.embed([text], timeout=self.f("semantic_timeout_s"))[0]
+        wv = (winv or {}).get(text)
+        if wv is None:
+            wv = self.client.embed([text], timeout=self.f("semantic_timeout_s"))[0]
         ws = self.F @ wv
         wo = ws - self.Ffloor
         now_pass = {int(i) for i in np.nonzero((ws >= self.f("semantic_window_min")) & (wo >= self.f("semantic_window_margin")))[0]}
@@ -4206,12 +5006,37 @@ class SemanticLive(threading.Thread):
         try:
             self._sync()
             qs = []
-            tv = self.topic.vector()
+            # PB-272: the joined window first, with the timeout it had (the answer never waits longer for it); then the
+            # lines still waiting for a batch (all recent ones when there is nothing to match) in one request of short
+            # texts, and the live topic is taken as if they were already embedded. That second request may fail: the
+            # answer then uses the window and the topic so far. Fix r1: both share the one semantic_timeout_s the
+            # button waited before (the lines get what the window left, none under 0.2 s), and only the latest lines
+            # that fit one request go, so a slow server never makes HELP NOW wait longer than it did.
+            budget = self.f("semantic_timeout_s")
+            t0 = time.monotonic()
+            joined = " ".join(texts)[-2000:]
+            jv = self.client.embed([joined], timeout=budget)[0] if joined.strip() else None
+            room = max(1, min(int(self.f("semantic_batch_max")), int(getattr(self.client, "batch", 16) or 16)))
+            waiting = [ln for ln, _q, _at in list(self.q)][-room:]
+            V = []
+            left = budget - (time.monotonic() - t0)
+            if waiting and left < 0.2:
+                self._log({"kind": "sos", "why": "recent lines: no time left", "lines": len(waiting)})
+            elif waiting:
+                try:
+                    V = self.client.embed([ln.text for ln in waiting], timeout=left)
+                except SEM.SemanticError as e:
+                    self._log({"kind": "sos", "why": "recent lines: " + e.reason})
+            topic = SEM.LiveTopic(window=self.topic.window, tau=self.topic.tau)
+            with self.topic.lock:
+                topic.items.extend(self.topic.items)
+            for ln, v in zip(waiting, V):
+                topic.add(ln.t, v)
+            tv = topic.vector()
             if tv is not None:
                 qs.append(tv)
-            joined = " ".join(texts)[-2000:]
-            if joined.strip():
-                qs.append(self.client.embed([joined], timeout=self.f("semantic_timeout_s"))[0])
+            if jv is not None:
+                qs.append(jv)
         except SEM.SemanticError as e:
             self._log({"kind": "sos", "why": e.reason})
             return None
@@ -4246,6 +5071,7 @@ class SemanticLive(threading.Thread):
         st = self.client.stats()
         return {"semantic": self.state, "semantic_reason": self.reason, "semantic_switch": "on" if self.enabled else "off",
                 "semantic_stats": {"lines": self.n_lines, "hits": self.hits, "dropped": self.dropped,
+                                   "batches": self.tot.get("batches", 0),
                                    "line_ms_p50": round(ms[len(ms) // 2]) if ms else None,
                                    "calls": st["calls"], "errors": st["errors"]}}
 
@@ -4253,8 +5079,13 @@ class SemanticLive(threading.Thread):
     def summary(self, out: Path, tips_file: Path, them_label: str = "") -> dict:
         """<stem>.semantic-summary.json + one log line: totals, latency, every hit with its PM rating
         and whether a model tip on the same topic followed (or the hit was the only answer)."""
+        if self.q:
+            # PB-272: the call ended with them never embedded (fix r1: also when a batch was still waiting)
+            self.count("unmatched" if not self.has_targets() else "left_at_end", len(self.q))
+            self.q.clear()
         with self.acct_lock:
             tot, lat, hits = dict(self.tot), list(self.lat_all), [dict(h) for h in self.hit_list]
+            blat = list(self.batch_ms)
         fb = dict(self.feedback)
         for r in _read_jsonl(call_layout.sidecar_of(out, ".feedback.jsonl")):
             v = str(r.get("value") or "")
@@ -4317,9 +5148,17 @@ class SemanticLive(threading.Thread):
             "totals": {"lines_embedded": tot.get("lines", 0), "embed_calls": st["calls"], "texts_embedded": st["texts"],
                        "errors": tot.get("errors", 0), "timeouts": tot.get("timeouts", 0), "queue_drops": tot.get("dropped", 0),
                        "near_misses": tot.get("near", 0), "index_chunks_added": tot.get("index_chunks", 0),
-                       "off_events": tot.get("off_events", 0)},
+                       "off_events": tot.get("off_events", 0),
+                       # PB-272: batch requests, the lines in them, lines too short and lines with nothing to match
+                       "batches": tot.get("batches", 0), "batch_lines": tot.get("batch_lines", 0),
+                       "lines_skipped_short": tot.get("skipped_short", 0),
+                       "lines_skipped_nothing_to_match": tot.get("unmatched", 0),
+                       "lines_not_embedded_at_end": tot.get("left_at_end", 0)},
             "latency_ms": {"n": len(lat), "median": self._pct(lat, 0.5), "p90": self._pct(lat, 0.9),
                            "max": round(max(lat)) if lat else None},
+            # PB-272 fix r1: latency_ms stays per line (a batch's time shared by its lines), comparable with earlier calls
+            "batch_latency_ms": {"n": len(blat), "median": self._pct(blat, 0.5), "p90": self._pct(blat, 0.9),
+                                 "max": round(max(blat)) if blat else None},
             "hits": {"facts": tot.get("hits_fact", 0), "cards": tot.get("hits_card", 0), "sos": tot.get("hits_sos", 0),
                      "total": len(hits), "list": hits},
             "rated": {"rated": sum(rated.values()), "used": rated.get("used", 0), "partly": rated.get("partly", 0),
@@ -4330,7 +5169,12 @@ class SemanticLive(threading.Thread):
         }
         write_json_atomic(call_layout.sidecar_of(out, ".semantic-summary.json"), res)
         ram = f", Ollama model RAM {mem['size_mb']} MB" if mem else ""
-        log(f"semantic summary: {res['minutes']} min, {res['totals']['lines_embedded']} lines, {st['calls']} embed calls, "
+        tt = res["totals"]
+        skipped = tt["lines_skipped_short"] + tt["lines_skipped_nothing_to_match"] + tt["lines_not_embedded_at_end"]
+        log(f"semantic summary: {res['minutes']} min, {tt['lines_embedded']} lines, {st['calls']} embed calls, "
+            f"{tt['batches']} batches ({tt['batch_lines']} lines), skipped {skipped} (short {tt['lines_skipped_short']}, "
+            f"nothing to match {tt['lines_skipped_nothing_to_match']}, at the end {tt['lines_not_embedded_at_end']}), "
+            f"batch latency median {res['batch_latency_ms']['median']} ms, "
             f"latency median {res['latency_ms']['median']} ms p90 {res['latency_ms']['p90']} ms, hits {len(hits)} "
             f"(facts {res['hits']['facts']}, cards {res['hits']['cards']}, sos {res['hits']['sos']}), rated used "
             f"{res['rated']['used']} partly {res['rated']['partly']} not useful {res['rated']['not_useful']}, "
@@ -4420,7 +5264,7 @@ def call_audio_state(*, now_t: float, zero_since: float, output_playing, zero_s:
 def output_playing(timeout: float = 3.0) -> bool:
     """The default output device is running (audiocap --output-running prints 1 or 0). False when unknown."""
     try:
-        r = subprocess.run([str(BIN), "--output-running"], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run([str(BIN), "--output-running"], capture_output=True, text=True, timeout=timeout, encoding="utf-8")
         return r.stdout.strip() == "1"
     except (OSError, subprocess.SubprocessError):
         return False
@@ -5171,6 +6015,8 @@ class SpeakerTracker:
         self.people = clean_people(self.participants + self.people)
         self.rosters: Rosters | None = None
         self.auto: set[str] = set()           # sids named by the series roster (not by the PM)
+        self.hinted: set[str] = set()         # PB-254: sids named by the invite hint (also in auto)
+        self.hint_off = False                 # PB-254: a second unknown voice spoke, the hint is not used again
         self.prior_voices: dict = {}          # PB-130: the voice prints of the earlier parts of a continued call
 
     def preload(self, transcript: Path) -> None:
@@ -5382,7 +6228,15 @@ class SpeakerTracker:
             self.last_sid, self.last_end = sid, t_end
             self.now_info = {"sid": sid, "t": t_hms}
             if member:
+                self._hint_recheck()                   # PB-254 r4: a hint name holds only while the voice is no saved one
                 self._automerge(sid)
+                s = self.resolve(sid)
+                if s in self.clusters:
+                    self._same_person(s)
+                self._hint_recheck()                   # merges move centroids
+                s = self.resolve(sid)
+                if s in self.clusters:
+                    self._hint_doubt(s)
             self._save()
             return sid
 
@@ -5417,6 +6271,12 @@ class SpeakerTracker:
         b["quotes"] = sorted(b["quotes"] + a["quotes"])[-6:]
         if not b["name"] and a["name"]:
             b["name"] = a["name"]
+            if src in self.auto:                   # PB-254: a roster or hint name stays unlearned after a merge
+                self.auto.add(dst)
+                if src in self.hinted:
+                    self.hinted.add(dst)
+        self.auto.discard(src)
+        self.hinted.discard(src)
         self.merged[src] = dst
         for k, v in list(self.merged.items()):
             if v == src:
@@ -5452,6 +6312,162 @@ class SpeakerTracker:
                 log(f"speakers: {drop} merged into {keep} (same voice)")
                 self._merge(drop, keep)
                 return
+
+    # ---- PB-254: one person is one speaker; the invite hint
+    def _top(self, sid: str) -> str | None:
+        """The saved person this speaker clearly sounds like: the best of ALL saved voices (any project) from
+        speaker_same_top, at least 0.05 ahead of the next one; None when unsure or there is not enough speech."""
+        c = self.clusters.get(sid) or {}
+        cent = c.get("centroid")
+        if self.lib is None or cent is None or float(c.get("seconds") or 0) < self._f("speaker_auto_s"):
+            return None
+        ranked = sorted((float(np.dot(cent, v)), n) for n, v in self.lib.cents.items() if len(v) == len(cent))
+        if not ranked:
+            return None
+        sc, name = ranked[-1]
+        second = ranked[-2][0] if len(ranked) > 1 else 0.0
+        return name if sc >= self._f("speaker_same_top") and sc - second >= 0.05 else None
+
+    def _same_person(self, sid: str) -> bool:
+        """Two speakers whose top saved voice is the same person with high confidence are one speaker (the older label
+        stays). A speaker the PM named another name is never merged by the library; a roster or hint name the voice
+        contradicts is dropped first (the library decides), so the merged speaker never carries it."""
+        x = self._top(sid)
+        if not x:
+            return False
+        k = x.casefold()
+        for other in sorted(self.clusters, key=lambda s: int(s[1:])):
+            if other == sid or self._top(other) != x:
+                continue
+            # the two voices must also be somewhat alike themselves: a saved print polluted by two people must not
+            # turn two remote speakers into one
+            if float(np.dot(self.clusters[sid]["centroid"], self.clusters[other]["centroid"])) < self._f("speaker_same_floor"):
+                continue
+            pair = (sid, other)
+            wrong = [s for s in pair if self.clusters[s]["name"] and self.lib.canonical(self.clusters[s]["name"]).casefold() != k]
+            if any(s not in self.auto for s in wrong):
+                continue                           # only the PM's word keeps two speakers apart
+            for s in wrong:
+                self._drop_auto(s, f"both it and {[o for o in pair if o != s][0]} are clearly {x}'s voice",
+                                "invite_doubt" if s in self.hinted else "voice_doubt")
+            keep, drop = sorted((sid, other), key=lambda s: int(s[1:]))
+            log(f"speakers: {drop} merged into {keep} (both clearly {x}'s voice)")
+            return self._merge(drop, keep)
+        return False
+
+    def merge_same_people(self) -> int:
+        """The last check at the end of the call (and in tools/replay_speakers.py) that one person is one speaker, so
+        the notes never show a merged "Speaker N". Returns the number of merges."""
+        n = 0
+        with self.lock:
+            self._hint_recheck()
+            while any(self._same_person(s) for s in sorted(self.clusters, key=lambda s: int(s[1:]))):
+                n += 1
+                self._hint_recheck()
+        return n
+
+    def _like_saved(self, vec, exclude: str = "") -> bool:
+        """The voice is similar (speaker_lib_min) to any saved voice, of any project, other than `exclude`'s."""
+        if self.lib is None or vec is None:
+            return False
+        ex = self.lib.canonical(exclude).casefold() if exclude else ""
+        return any(float(np.dot(vec, v)) >= self._f("speaker_lib_min") for n, v in self.lib.cents.items()
+                   if len(v) == len(vec) and n.casefold() != ex)
+
+    def _is_team(self, name: str) -> bool:
+        n = self.lib.canonical(name) if self.lib is not None else name
+        return (self.lib is not None and n in self.lib.people and self.lib.side(n) == "team") \
+            or self._roster_side(name) == "team"
+
+    def _unknown_rival(self, sid: str) -> bool:
+        """Another unnamed speaker with enough speech whose voice is no saved person's: the invite hint cannot tell
+        which of the two is the external participant."""
+        for s, o in self.clusters.items():
+            if s != sid and not o["name"] and o["centroid"] is not None \
+                    and o["seconds"] >= self._f("speaker_auto_s") and not self._like_saved(o["centroid"]):
+                return True
+        return False
+
+    def _invite_hint(self, sid: str) -> bool:
+        """Owner 15.12: with exactly one external participant in the invite, an unknown voice is named after them
+        without asking, only when it is not similar to any saved voice of another person. Also needed: that person has
+        no saved voice (else the library decides), every other invitee but the PM has one (else the voice may be
+        theirs), and no second unknown voice spoke. Otherwise nothing is named ("the client" in the text)."""
+        if self.lib is None or self.hint_off or self._f("speaker_hint") < self._f("speaker_hint_min"):
+            return False
+        c = self.clusters[sid]
+        if c["name"] or c["centroid"] is None:
+            return False
+        ext, seen = [], set()
+        for p in self.participants:
+            k = short_name(p).casefold()
+            if not self._is_pm(p) and not self._is_team(p) and k not in seen:
+                seen.add(k)
+                ext.append(p)
+        if len(ext) != 1:
+            return False
+        name = self.lib.canonical(ext[0])
+        if name in self.lib.cents or self.by_name(name) or self.by_name(short_name(name)):
+            return False
+        for p in self.participants:
+            if p is not ext[0] and not self._is_pm(p) and self.lib.canonical(p) not in self.lib.cents:
+                return False
+        if self._like_saved(c["centroid"], name) or self._unknown_rival(sid):
+            return False
+        c["name"] = name
+        self.auto.add(sid)
+        self.hinted.add(sid)
+        self._recompute(sid)
+        self.rev += 1
+        self._lib_sync()
+        self._save()
+        score = round(self._f("speaker_hint"), 2)
+        self.emit({"kind": "speaker_auto", "sid": sid, "name": name, "score": score, "how": "invite", "at": hhmmss(now())})
+        log(f"speakers: {sid} named {name} by the invite (the one external participant, {score})")
+        return True
+
+    def _hint_doubt(self, sid: str) -> None:
+        """A second unknown voice spoke while a hint name is not confirmed by the PM: which voice is the external
+        participant is no longer known, so the hint name goes (back to "the client") and is not used again."""
+        c = self.clusters.get(sid) or {}
+        if not self.hinted or c.get("name") or c.get("centroid") is None or c["seconds"] < self._f("speaker_auto_s") \
+                or self._like_saved(c["centroid"]):
+            return
+        for h in list(self.hinted):
+            h2 = self.resolve(h)
+            self.hinted.discard(h)
+            if h2 != sid:
+                self._drop_auto(h2, "a second unknown voice spoke")
+        self.hint_off = True
+
+    def _hint_recheck(self) -> None:
+        """PB-254 r4: a hint name is checked again every time its speaker grows (the first line of a colleague is often
+        under the bar): once the voice is similar to a saved voice of another person, the name goes, the hint is not
+        used again on this call, and the library decides (the voice is named by itself or stays "the client")."""
+        for h in list(self.hinted):
+            h2 = self.resolve(h)
+            c = self.clusters.get(h2 or "")
+            if not c or h2 not in self.auto or not c["name"]:
+                self.hinted.discard(h)
+                continue
+            if c["centroid"] is not None and self._like_saved(c["centroid"], c["name"]):
+                self.hinted.discard(h)
+                self._drop_auto(h2, "the voice is like a saved voice of another person")
+                self.hint_off = True
+
+    def _drop_auto(self, sid: str | None, why: str, how: str = "invite_doubt") -> None:
+        """A name the PM did not give (series roster, invite hint) goes: the speaker is unnamed again and may be asked."""
+        c = self.clusters.get(sid or "")
+        if not c or sid not in self.auto or not c["name"]:
+            return
+        log(f"speakers: {sid} loses the name {c['name']}: {why}")
+        c["name"] = None
+        self.auto.discard(sid)
+        self.hinted.discard(sid)
+        self._recompute(sid)
+        self.rev += 1
+        # the window (feed.js) takes the empty name from the same event it took the auto name from
+        self.emit({"kind": "speaker_auto", "sid": sid, "name": "", "score": None, "how": how, "at": hhmmss(now())})
 
     # ---- asks
     def _quote(self, c: dict) -> tuple[str | None, str]:
@@ -5550,7 +6566,7 @@ class SpeakerTracker:
             return
         # 0.24.1 (owner): a known voice of a participant is named as soon as there is enough speech to tell,
         # not after the ask delay; the check runs again as the speaker grows
-        if c["seconds"] >= self._f("speaker_auto_s") and self._auto_name(sid):
+        if c["seconds"] >= self._f("speaker_auto_s") and (self._auto_name(sid) or self._invite_hint(sid)):
             return
         if c["seconds"] < self._f("speaker_prompt_s"):
             return
@@ -5585,6 +6601,24 @@ class SpeakerTracker:
         if (float(top.get("score") or 0) < self._f("speaker_auto") or float(top["score"]) - second < 0.05
                 or self._is_pm(name) or self.by_name(name, exclude=sid)):
             return False
+        # PB-254: suggestions are cut to the participants, so also rank against ALL saved voices: a voice that is as
+        # close (or closer) to someone else, invited or not, of any project, is not named by itself
+        cent = self.clusters[sid]["centroid"]
+        if cent is not None and self.lib is not None:
+            own = self.lib.canonical(name).casefold()
+            rival = max((float(np.dot(cent, v)) for n, v in self.lib.cents.items()
+                         if len(v) == len(cent) and n.casefold() != own), default=-2.0)
+            if float(top["score"]) - rival < 0.05:
+                return False
+            # review r0: another speaker of this call, named someone else, sounds about as much like this saved print:
+            # that print does not tell the two apart here, so it names nobody (the PM's word beats the library)
+            prints = [v for n, v in self.lib.cents.items() if len(v) == len(cent) and n.casefold() == own]
+            for s, o in self.clusters.items():
+                if s == sid or s in self.auto or not o["name"] or o["centroid"] is None \
+                        or self.lib.canonical(o["name"]).casefold() == own:
+                    continue
+                if any(float(np.dot(o["centroid"], v)) >= float(top["score"]) - 0.05 for v in prints):
+                    return False
         self.clusters[sid]["name"] = name
         self.auto.add(sid)
         self._recompute(sid)
@@ -5618,6 +6652,7 @@ class SpeakerTracker:
         self.skipped.clear()
         self.asked.clear()
         self.auto.clear()
+        self.hinted.clear()
         self.ask_open, self.ask_queue = None, []
         if self.rosters is not None:
             self.rosters.forget()
@@ -5685,9 +6720,12 @@ class SpeakerTracker:
                 if other:
                     changed = self._merge(sid, other)      # the name already belongs to a speaker of this call
                     sid = other
+                    self.auto.discard(other)               # PB-254 r4: the PM gave this name: learned, never taken back
+                    self.hinted.discard(other)
                 else:
                     self.clusters[sid]["name"] = name or None
                     self.auto.discard(sid)                 # the PM named it: the library may learn it now
+                    self.hinted.discard(sid)               # PB-254: and a second voice never takes it back
                     self._recompute(sid)
                     if old and name:
                         self._split_on_rename(sid, old, name)
@@ -5862,6 +6900,7 @@ class SpeakerTracker:
     def finalize(self, transcript: Path, them_label: str) -> Path | None:
         """On stop: final library sync, speakers.json, and <stem>.named.md (the md stays untouched)."""
         with self.lock:
+            self.merge_same_people()
             self._lib_sync()
             self._save()
             if self.rosters is not None and self.lib is not None and self.lib.remember:
@@ -5913,7 +6952,7 @@ def mic_inputs_poller(stop: threading.Event) -> None:
     window keeps its two fixed choices."""
     while not stop.is_set():
         try:
-            r = subprocess.run([str(BIN), "--list-inputs"], capture_output=True, text=True, timeout=6)
+            r = subprocess.run([str(BIN), "--list-inputs"], capture_output=True, text=True, timeout=6, encoding="utf-8")
             if r.returncode == 0:
                 data = json.loads(r.stdout.strip() or "[]")
                 if isinstance(data, list):
@@ -5998,7 +7037,7 @@ class Capture(threading.Thread):
     def run(self) -> None:
         LOGS.mkdir(parents=True, exist_ok=True)
         while not self.stop_ev.is_set():
-            errlog = open(LOGS / f"audiocap-{self.source}.log", "a")
+            errlog = open(LOGS / f"audiocap-{self.source}.log", "a", encoding="utf-8")
             try:
                 cmd = [str(BIN), "--source", self.source]
                 if self.source == "mic" and (self.device == "builtin" or self.device.startswith("uid:")):
@@ -6088,7 +7127,8 @@ def record_call_speed(cfg: dict, meter: dict, root: Path | None = None) -> float
     speed = audio / dec
     try:
         p = (root or ROOT) / ASR.STATE_NAME
-        ASR.save_state(p, ASR.record_measure(ASR.load_state(p), cfg["model"], speed, bool(cfg.get("on_battery")), "call"))
+        ASR.save_state(p, ASR.record_measure(ASR.load_state(p), cfg["model"], speed, bool(cfg.get("on_battery")), "call",
+                                             ASR.rules_for()))
         log(f"speech model speed this call: {speed:.1f}x real time over {audio:.0f} s of speech")
     except Exception as e:  # noqa: BLE001
         log(f"speech model speed not saved ({e!r})")
@@ -6101,15 +7141,16 @@ def resolve_model(cfg: dict, requested: str | None = None, live: bool = True) ->
     Settings > Components, else the measured pick for this power state, among the models on this Mac only (a call never
     downloads one). live=False (a file, fix round 2): never the measured pick, there is no real time to keep up with.
     Sets cfg model, asr_model_source, asr_model_wanted and on_battery."""
-    pinned = requested or (cfg.get("model") if cfg.get("model") != ASR.default_repo() else None)
+    rules = ASR.rules_for()                               # W4: the model list of this platform
+    pinned = requested or (cfg.get("model") if cfg.get("model") not in (ASR.default_repo(), ASR.default_repo(rules)) else None)
     batt = ASR.on_battery() if live else False
     try:
         state = ASR.load_state(ROOT / ASR.STATE_NAME)
-        r = (ASR.resolve(pinned, state, batt, ASR.installed) if live
-             else ASR.resolve_file(pinned, state, ASR.installed))
+        r = (ASR.resolve(pinned, state, batt, ASR.installed, rules) if live
+             else ASR.resolve_file(pinned, state, ASR.installed, rules))
     except Exception as e:  # noqa: BLE001
         log(f"speech model choice failed ({e!r}): the default")
-        r = {"model": pinned or ASR.default_repo(), "source": "pinned" if pinned else "default", "wanted": None}
+        r = {"model": pinned or ASR.default_repo(rules), "source": "pinned" if pinned else "default", "wanted": None}
     cfg.update(model=r["model"], asr_model_source=r["source"], asr_model_wanted=r["wanted"], on_battery=batt)
     return r
 
@@ -6197,17 +7238,119 @@ def glossary_terms(brief: str, limit: int = 14) -> list[str]:
     return terms[:limit]
 
 
-def with_glossary(prompt: str | None, terms: list[str]) -> str | None:
-    """The names prompt plus the call's terms, within GLOSSARY_CHARS more characters."""
-    if not terms:
-        return prompt
-    extra, out = "", []
-    for t in terms:
-        if len(extra) + len(t) + 2 > GLOSSARY_CHARS:
+def fitted_terms(terms: list[str]) -> list[str]:
+    """PB-255: the leading terms that fit in GLOSSARY_CHARS, the ones the prompt really holds."""
+    out: list[str] = []
+    n = 0
+    for t in terms or []:
+        if n + len(t) + 2 > GLOSSARY_CHARS:
             break
         out.append(t)
-        extra = ", ".join(out)
+        n = len(", ".join(out))
+    return out
+
+
+def with_glossary(prompt: str | None, terms: list[str]) -> str | None:
+    """The names prompt plus the call's terms, within GLOSSARY_CHARS more characters."""
+    extra = ", ".join(fitted_terms(terms))
     return ((prompt or "").rstrip() + " " + extra + ".").strip() if extra else prompt
+
+
+PENDING_PROMPT_TERMS = 5  # PB-255 review: waiting "heard as" suggestions in the prompt, after every other term
+
+
+def with_pending(terms: list[str], pending, limit: int = PENDING_PROMPT_TERMS) -> list[str]:
+    """PB-255: the call's terms, then at most `limit` waiting suggestions that are not among them. The suggestions go
+    last so that many of them never push the Meeting Sheet's or the brief's names out of the prompt."""
+    have = {t.casefold() for t in terms}
+    tail: list[str] = []
+    for w in pending or []:
+        if len(tail) >= limit:
+            break
+        if w and w.casefold() not in have:
+            have.add(w.casefold()); tail.append(w)
+    return list(terms) + tail
+
+
+SHEET_PROMPT_TERMS = 10  # PB-255: the sheet's share of the prompt, so the brief's "Names and aliases" still fit after it
+
+
+def sheet_glossary(sheet, limit: int = SHEET_PROMPT_TERMS) -> list[str]:
+    """PB-255: the Meeting Sheet's terms for Whisper ("glossary", written by livetips_m0.sheet.glossary, the companies
+    first), at most `limit`; a sheet from before PB-255 gives the repeated names of its fact texts the way a brief does."""
+    if not isinstance(sheet, dict):
+        return []
+    g = sheet.get("glossary")
+    if isinstance(g, list):
+        return [t.strip() for t in g if isinstance(t, str) and t.strip()][:limit]
+    blocks = sheet.get("blocks")
+    if not isinstance(blocks, list):
+        return []
+    texts = [_s(f.get("text")) for b in blocks if isinstance(b, dict) for f in b.get("facts") or []
+             if isinstance(f, dict) and f.get("status") not in SHEET_SKIP_STATUS and f.get("diff") != "gone"]
+    return glossary_terms("\n".join(texts), limit)
+
+
+def recording_terms(transcript: Path) -> list[str]:
+    """PB-255: the terms of a recording transcribed after the call, as a live call has them: the Meeting Sheet's
+    glossary, the brief's terms, then up to PENDING_PROMPT_TERMS of the project's waiting "heard as" suggestions
+    (their correct words only)."""
+    out: list[str] = []
+    pending: list[str] = []
+    try:
+        pending = HV.pending_words(ROOT / HV.FILE, call_layout.live_folder(transcript).parent.name)
+    except Exception as e:  # noqa: BLE001
+        log(f"heard-as suggestions not read ({type(e).__name__})")
+    out += sheet_glossary(load_sheet(call_layout.sidecar_of(transcript, ".sheet.json")))
+    try:
+        bp = call_layout.sidecar_of(transcript, ".brief.md")
+        if bp.exists():
+            out += glossary_terms(bp.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        pass
+    return with_pending(out, pending)
+
+
+class CallGlossary:
+    """PB-255: Whisper's prompt of the call, the names prompt plus the call's terms. The terms come in any order (the
+    PM dictionary at the start, the Meeting Sheet, the brief when it is copied in), each once; the project's waiting
+    "heard as" suggestions always go after them (at most PENDING_PROMPT_TERMS). Every addition rebuilds the prompt. A
+    language switch that drops the prompt (English without its own) keeps it dropped until the next switch, as before."""
+
+    def __init__(self, base: str | None, terms: list[str], pending=()):
+        self.base = base
+        self.muted = False
+        self.terms = terms if isinstance(terms, list) else list(terms)
+        self.pending = list(pending or [])
+
+    def all_terms(self) -> list[str]:
+        return with_pending(self.terms, self.pending)
+
+    def fitted(self) -> list[str]:
+        return fitted_terms(self.all_terms())
+
+    def prompt(self) -> str | None:
+        return None if self.muted else with_glossary(self.base, self.all_terms())
+
+    def add(self, terms) -> list[str]:
+        have = {t.casefold() for t in self.terms}
+        new = []
+        for t in terms or []:
+            if t and t.casefold() not in have:
+                have.add(t.casefold()); new.append(t)
+        self.terms.extend(new)
+        return new
+
+    def switch(self, base: str | None) -> str | None:
+        self.base, self.muted = base, not base
+        return self.prompt()
+
+
+def call_glossary(prompt: str | None, dict_entries: list[dict], glossary, pending) -> CallGlossary:
+    """PB-255: the call's prompt at the start: GLOSSARY = the PM dictionary words and config.json "glossary"; the
+    waiting suggestions stay out of it and only trail the prompt."""
+    GLOSSARY[:] = glossary_with_dictionary(dictionary_words(dict_entries), _strs(glossary))
+    return CallGlossary(prompt, GLOSSARY, pending)
 
 
 def dictionary_entries(v) -> list[dict]:
@@ -6429,7 +7572,7 @@ def main() -> int:
     tips_file = call_layout.sidecar_of(out, ".tips.jsonl")
     inbox_file = call_layout.sidecar_of(out, ".inbox.jsonl")
     STATE.mkdir(parents=True, exist_ok=True)
-    (STATE / "pid").write_text(str(os.getpid()))
+    (STATE / "pid").write_text(str(os.getpid()), encoding="utf-8")
     try:
         (STATE / "listener").unlink()   # a poll from a previous call must not count
     except OSError:
@@ -6452,10 +7595,11 @@ def main() -> int:
 
     status = {"state": "loading_model", "standby": standby["on"], "pid": os.getpid(), "file": str(out), "title": title,
               "slug": cfg.get("slug"), "started_at": dt.datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds"),
-              "timezone": mac_timezone(),
+              "timezone": local_timezone(),
               "langs": cfg["langs"], "me_lang": cfg["me_lang"], "me_langs": cfg["me_langs"],
               "mic_device": cfg["mic_device"],
-              "tips_file": str(tips_file), "inbox_file": str(inbox_file), "lines": 0, "queue": 0,
+              "tips_file": str(tips_file), "inbox_file": str(inbox_file), "lines": 0, "queue": 0, "queue_s": 0.0,
+              "asr_behind": False,
               "system_audio": "starting", "mic": "starting", "errors": [],
               "setup_open": bool(cfg.get("setup")), "call_type": call_type, "audience": audience,
               "proactive": normalize_proactive(cfg.get("proactive")),
@@ -6514,7 +7658,7 @@ def main() -> int:
     # PB-262: an earlier call's tail that still holds its speech model frees it first (it sees this status)
     wait_asr_free(STATE, os.getpid())
     try:
-        whisper = FakeWhisper(cfg) if args.fake_whisper else Whisper(cfg)
+        whisper = FakeWhisper(cfg) if args.fake_whisper else new_whisper(cfg)
     except Exception as e:  # noqa: BLE001
         status.update(state="error", errors=[f"whisper load failed: {e!r}"])
         put_status()
@@ -6529,7 +7673,7 @@ def main() -> int:
                   f"- Languages: {cfg['me_label']} = {'+'.join(cfg['me_langs']) or cfg['me_lang']}, allowed = {'+'.join(cfg['langs'])}\n"
                   f"- Model: {cfg['model']}\n"
                   f"- Channels: {cfg['me_label']} = microphone, {cfg['them_label']} = system audio\n"
-                  f"- Microphone: {'the Mac built-in microphone' if cfg['mic_device'] == 'builtin' else 'system default input (headset or Mac)'}\n\n")
+                  f"- Microphone: {header_mic(cfg['mic_device'], 'en')}\n\n")
     else:
       header = (f"# Live transcript: {title}\n\n"
               f"- Проєкт: {cfg.get('slug') or Path(cfg['project_dir']).name}\n"
@@ -6537,7 +7681,7 @@ def main() -> int:
               f"- Мови: {cfg['me_label']} = {'+'.join(cfg['me_langs']) or cfg['me_lang']}, дозволені = {'+'.join(cfg['langs'])}\n"
               f"- Модель: {cfg['model']}\n"
               f"- Канали: {cfg['me_label']} = мікрофон, {cfg['them_label']} = системний звук\n"
-              f"- Мікрофон: {'вбудований мікрофон Мака' if cfg['mic_device'] == 'builtin' else 'системний вхід за замовчуванням (навушники або Мак)'}\n\n")
+              f"- Мікрофон: {header_mic(cfg['mic_device'], 'uk')}\n\n")
     # Speakers (v37): the model loads in the background; until it is ready lines have no [Sx] tag.
     flags = {"tips_paused": False, "tips_off": call_type == "transcript" or tips_freq_off(cfg)}   # rules/meeting.yaml > tips
     spk: dict = {"worker": None, "ready": False}
@@ -6614,16 +7758,44 @@ def main() -> int:
     # replaced in every line before it is shown, stored or sent to the tips model.
     dict_entries = dictionary_entries(cfg.get("dictionary"))
     DICT_RULES[:] = dictionary_rules(dict_entries)
-    GLOSSARY[:] = glossary_with_dictionary(dictionary_words(dict_entries), _strs(cfg.get("glossary")))
+    # PB-255 (owner 15.12): the waiting "heard as" suggestions of this project put only their correct word into the
+    # prompt; they never reach DICT_RULES, so the transcript text stays as heard until the PM says yes in Settings.
+    project_key = Path(cfg["project_dir"]).name
+    try:
+        pending = HV.pending_words(ROOT / HV.FILE, project_key)
+    except Exception as e:  # noqa: BLE001
+        pending = []
+        log(f"heard-as suggestions not read ({type(e).__name__})")
+    call_terms = call_glossary(cfg.get("prompt"), dict_entries, cfg.get("glossary"), pending)
     if dict_entries:
         log(f"dictionary: {len(dict_entries)} words, {len(DICT_RULES)} heard-as variants")
-    prompt = with_glossary(prompt, GLOSSARY)
-    gloss = {"base": cfg.get("prompt"), "next": 0.0, "done": False}
+    if pending:
+        log(f"whisper prompt: up to {PENDING_PROMPT_TERMS} of {len(pending)} waiting heard-as suggestions, after the "
+            f"other terms")
+    prompt = call_terms.prompt()
+    gloss = {"next": 0.0, "brief": False, "sheet_m": None}
+
+    def add_terms(terms: list[str], what: str) -> None:
+        new = call_terms.add(terms)
+        if new:
+            pcell[0] = call_terms.prompt()
+            log(f"whisper prompt: {len(new)} terms from the {what} ({len(call_terms.fitted())} of "
+                f"{len(call_terms.all_terms())} fit)")
 
     def maybe_glossary() -> None:
-        if gloss["done"] or now() < gloss["next"]:
+        # PB-255: the Meeting Sheet's glossary (whenever the sheet appears or changes) and the brief's terms, in any
+        # order; a call with a sheet and no brief, or a brief without "Names and aliases", still gets the names.
+        if now() < gloss["next"]:
             return
         gloss["next"] = now() + 20
+        m = sheet_live.mtime
+        if m is not None and m != gloss["sheet_m"]:
+            gloss["sheet_m"] = m
+            with sheet_live.lock:
+                sh = sheet_live.sheet
+            add_terms(sheet_glossary(sh), "Meeting Sheet")
+        if gloss["brief"]:
+            return
         bp = call_layout.sidecar_of(out, ".brief.md")
         try:
             if not bp.exists():
@@ -6631,11 +7803,8 @@ def main() -> int:
             terms = glossary_terms(bp.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             return
-        gloss["done"] = True
-        GLOSSARY.extend(t for t in terms if t.casefold() not in {g.casefold() for g in GLOSSARY})
-        if GLOSSARY and pcell[0] == prompt:
-            pcell[0] = with_glossary(gloss["base"], GLOSSARY)
-            log(f"whisper prompt: {len(GLOSSARY)} terms from the brief")
+        gloss["brief"] = True
+        add_terms(terms, "brief")
     # The Whisper prompt biases the language: a Ukrainian prompt makes English speech come out
     # as Ukrainian gibberish. When the window switches the call language, the prompt follows.
     cards = Cards(out, tips_file)
@@ -6674,6 +7843,8 @@ def main() -> int:
 
     def apply_translation(j: dict, new: str) -> None:
         """The translation replaces the line text (the file at the end of the call); the sidecar keeps the original."""
+        if getattr(j["line"], "redone", False):
+            return              # PB-267: decoded again in the language now allowed; a late translation never wins
         new = apply_dictionary(" ".join(new.split()), DICT_RULES)   # one line: a break would split the transcript row
 
         def announce(_row: str) -> None:
@@ -6691,6 +7862,49 @@ def main() -> int:
 
         writer.replace(j["line"], new, announce)   # closed, or a held line: no event, it goes out translated
 
+    # PB-267 (recorder/src/language_offer.py): another language dominates the speech; Add or Switch in the tips window
+    # comes as call_lang, and the lines heard in it since the mismatch are decoded again here (ASR worker only).
+    lang_offer = LO.LanguageOffer(cfg) if LO is not None and cfg.get("language_offer", True) else None
+    if LO is None:
+        log("language offer: off (language_offer.py is not in the app folder yet)")
+
+    def redo_decode(audio, lang: str) -> str:
+        text = clean_text(whisper.decode(audio, lang, pcell[0], lang)[0], pwords[0])
+        if not text or not norm(text) or is_credit(text) or stop_kind(text):
+            return ""           # nothing real, or a Whisper stop-phrase: the old row stays
+        return apply_dictionary(text, DICT_RULES)
+
+    def redo_write(line: Line, text: str, lang: str) -> None:
+        """The row gets the new text and language tag; live readers change it in place (a "translated" event with
+        redo), and its seconds move to the new language in the call totals (PB-72)."""
+        was, secs = getattr(line, "credit", (None, 0.0))
+        orig, line.redone = line.text, True
+        text = " ".join(text.split())
+
+        def announce(_row: str) -> None:
+            if secs > 0 and was != lang:
+                lang_share.uncount(was, secs)
+                lang_share.count(lang, secs)
+            line.credit = (lang, secs)
+            try:
+                with open(call_layout.sidecar_of(out, ".timing.jsonl"), "a", encoding="utf-8") as tf:
+                    tf.write(json.dumps({"event": "translated", "redo": True, "lang": lang, "seq": line.seq,
+                                         "t": hhmmss(line.t), "ch": line.channel, "translated_from": None,
+                                         "original": orig, "text": text}, ensure_ascii=False) + "\n")
+            except OSError as e:
+                log(f"language offer: live event for row {line.seq} not written: {type(e).__name__}")
+
+        writer.replace(line, text, announce, lang=lang, credit=(lang, secs))
+
+    def redo_idle() -> None:
+        """PB-267: one line decoded again, only when no live segment waits (W3: the live transcript comes first)."""
+        if lang_offer is not None and segq.empty() and not behind.flag.is_set():
+            try:
+                if lang_offer.redo_next(redo_decode, redo_write) and not lang_offer.pending():
+                    log("language offer: the lines heard since the mismatch are transcribed again")
+            except Exception as e:  # noqa: BLE001
+                log(f"language offer: redo failed ({type(e).__name__})")
+
     def publish_row(line: Line) -> None:
         """The writer is about to append this row: publish its seq. Readers pair rows with seq by this event (time,
         channel, text), not by the timing entries, which also exist for mic lines the writer drops as echo."""
@@ -6701,9 +7915,10 @@ def main() -> int:
     writer.on_row = publish_row if resume is None else resumed_rows(publish_row, call_layout.sidecar_of(out, ".named.md"))
     line_seq = itertools.count((resume or {}).get("last_seq", 0) + 1)   # PB-130: part 2 seqs follow part 1's
     tr_worker = None
+    behind = ASR.Behind()      # PB-271: far behind, secondary work waits (ASR.BEHIND, rules/asr.yaml > backlog)
     if cfg.get("translate", True):
         tr_worker = TR.TranslateWorker(TR.Translator(cfg, translation_ok, log=log).translate, apply_translation, translation_ok,
-                                       maxlen=int(cfg.get("translate_queue", 16)), log=log)
+                                       maxlen=int(cfg.get("translate_queue", 16)), log=log, hold=behind.flag.is_set)
         tr_worker.start()
 
     asr_empty = collections.Counter()
@@ -6748,6 +7963,14 @@ def main() -> int:
         line_obj = Line(seg.channel, seg.t_start, lang, text, sid=sid, translated_from=translated_from,
                         seq=next(line_seq), credit=getattr(res, "credit", (None, 0.0)))
         writer.add(line_obj)
+        if lang_offer is not None:          # PB-267: is another language dominating? (codes and seconds only)
+            try:
+                o = lang_offer.observe(seg, line_obj, res, cfg, getattr(whisper, "detector", None), behind.flag.is_set())
+                lang_offer.publish(status)
+                if o:
+                    log(f"language offer: {o['lang']} heard {o['heard_s']:.0f} s in a {'+'.join(cfg['langs'])} call")
+            except Exception as e:  # noqa: BLE001
+                log(f"language offer: {type(e).__name__}")
         if tr_worker is not None and needs_translation(text, lang, translated_from, low_conf):
             tr_worker.submit({"text": text, "src": translated_from, "dst": lang, "line": line_obj,
                               "t": hhmmss(seg.t_start), "ch": seg.channel})
@@ -6872,13 +8095,24 @@ def main() -> int:
     inflight = TailInflight()       # PB-262: the segment in hand at End call is spooled too
     backlog = ASR.Backlog(cfg)      # PB-263: longer chunks while segments wait
 
+    def behind_note(ev: str | None) -> None:
+        """PB-271: the 'behind' flag (ASR.BEHIND) changed; secondary work reads it."""
+        if ev == "on":
+            log(f"transcription behind ({segq.qsize()} segments waiting): live translation pauses until it catches up "
+                "(behind flag set)")
+        elif ev == "off":
+            log(f"transcription caught up ({segq.qsize()} segments waiting): live translation resumes (behind flag clear)")
+
     def worker() -> None:
         while not flushed.is_set():
             try:
                 seg = segq.get(timeout=0.5)
             except queue.Empty:
+                behind_note(behind.observe(0))          # PB-271: a merge emptied the queue: the flag goes off here too
+                redo_idle()                             # PB-267: lines to decode again in a language just allowed
                 continue
             extra = 0
+            behind_note(behind.observe(segq.qsize()))   # PB-271: counts only, never text
             if not standby["on"]:
                 seg, extra = next_segment(seg, segq, backlog)
             asr_meter["parts"] = extra + 1
@@ -6965,6 +8199,15 @@ def main() -> int:
                 elif v.strip().isdigit():
                     outline.add30(int(v))
                 continue
+            if key == "lang_offer":
+                # PB-267: the window's answer to "Sounds like ...": add|uk, switch|uk, not_now|uk (the switch is call_lang)
+                ans = LO.parse_answer(val) if lang_offer is not None else None
+                if ans:
+                    lang_offer.answer(*ans)
+                    lang_offer.publish(status)
+                    changed = True
+                    log(f"language offer: {ans[0]} {ans[1]}")
+                continue
             if key == "call_lang" and isinstance(val, str) and val not in LANG_SETS and re.fullmatch(r"[a-z]{2,3}(\+[a-z]{2,3}){0,4}", val):
                 # 2026-10-27: any Whisper language or a set of them ("es", "de+en"); the first is the main one.
                 codes = val.split("+")
@@ -6978,9 +8221,14 @@ def main() -> int:
                 status.update(call_lang=val, me_lang=me, me_langs=me_langs, langs=langs)
                 newp = cfg.get("prompt_" + val) or (None if val == "en" else cfg.get("prompt"))
                 pwords[0] = set(re.findall(r"\w+", (newp or "").lower()))
-                pcell[0] = with_glossary(newp, GLOSSARY) if newp else newp      # 0.9.7
+                pcell[0] = call_terms.switch(newp)      # 0.9.7, PB-255: the call's terms follow the language
                 writer.marker(L("мова: ", "language: ") + '+'.join(langs))
                 log(f"languages switched in the tips window: me={me} allowed={'+'.join(langs)}")
+                if lang_offer is not None:      # PB-267: the lines heard in a language now allowed are done again
+                    n_redo = lang_offer.on_switch(list(langs))
+                    lang_offer.publish(status)
+                    if n_redo:
+                        log(f"language offer: {n_redo} line(s) heard since the mismatch to transcribe again")
             elif key == "mic_device" and (val in ("default", "builtin") or (val.startswith("uid:") and len(val) > 4)):
                 caps[0].switch_device(val)
                 cfg["mic_device"] = val
@@ -6989,7 +8237,7 @@ def main() -> int:
                     nm = next((i.get("name") for i in MIC_INPUTS[0] if "uid:" + str(i.get("uid")) == val), val[4:])
                     writer.marker(L("мікрофон: ", "microphone: ") + str(nm))
                 else:
-                    writer.marker(L("мікрофон: ", "microphone: ") + (L("Мак", "the Mac's") if val == "builtin" else L("за замовчуванням", "system default")))
+                    writer.marker(L("мікрофон: ", "microphone: ") + (L(*builtin_mic_word()) if val == "builtin" else L("за замовчуванням", "system default")))
             elif key == "call_type":
                 # Shown back in the window; the skill reads it as @@SET. Legacy values are mapped.
                 ct, au = normalize_meeting(val, status.get("audience"))
@@ -7119,7 +8367,8 @@ def main() -> int:
                 status.update(index_state="indexing", index_reason=None)
                 try:
                     res = idx.update(batch=int(cfg.get("index_batch", 4) or 4), max_chunks=min(200, budget),
-                                     should_yield=lambda: segq.qsize() > 0 or (sem_live is not None and (len(sem_live.q) > 0 or sem_live.under_pressure())),
+                                     # PB-272: lines wait for their batch now, so only a batch running or due holds it
+                                     should_yield=lambda: segq.qsize() > 0 or (sem_live is not None and (sem_live.wants_server() or sem_live.under_pressure())),
                                      yield_sleep=0.5, pause_s=0.2, stop=_StopOrOff, lock_wait=0, exclude=exclude, timeout=30)
                     budget -= res["chunks_added"]
                     if sem_live is not None and res["chunks_added"]:
@@ -7243,7 +8492,7 @@ def main() -> int:
             mic_cap.auto_switch_builtin(max(mic_silent_s, mic_zero_s))
             cfg["mic_device"] = "builtin"
             status.update(mic_device="builtin", mic_auto_switched=True)
-            writer.marker(L("мікрофон: перемкнув на мікрофон Мака", "microphone: switched to the Mac's microphone"))
+            writer.marker(L(*switched_builtin_marker()))
         elif action == "recovered":
             writer.marker(L(f"мікрофон відновився після {mic_cap.stall_streak} перезапуск(ів)", f"microphone back after {mic_cap.stall_streak} restart(s)"))
             log(f"audiocap mic recovered after {mic_cap.stall_streak} stall restart(s)")
@@ -7312,7 +8561,8 @@ def main() -> int:
                 mute_track["n"] += 1
                 log(f"mic muted for {round(muted_s)} s while the other side talked {round(them_s)} s: warning {mute_track['n']}")
             status.update(mic_muted_s=round(muted_s), muted_them_s=round(them_s), mic_muted_warn=mute_track["n"])
-            status.update(lines=writer.lines, queue=segq.qsize(), errors=errs,
+            status.update(lines=writer.lines, queue=segq.qsize(), queue_s=queue_audio_s(segq),
+                          errors=errs,
                           last_line_at=hhmmss(writer.last_line_at) if writer.last_line_at else None,
                           audio_lost_s={k: round(v.lost) for k, v in segs.items()},
                           mic=("muted" if segs["me"].muted else
@@ -7332,7 +8582,8 @@ def main() -> int:
                                        and now() - talk["mono_end"] < 8 else 0),
                           asr_lag_s=(round(sorted(talk["lags"])[len(talk["lags"]) // 2], 1)
                                      if talk["lags"] else None),
-                          asr_longer_chunks=backlog.on)                       # PB-263
+                          asr_longer_chunks=backlog.on,                       # PB-263
+                          **ASR.call_numbers(asr_meter, behind))              # PB-271: asr_rtf, queue_peak, asr_behind
             if spk["worker"] is not None:
                 w = spk["worker"]
                 status["speaker_embed"] = {"done": w.done_n, "dropped": w.dropped,
@@ -7371,7 +8622,7 @@ def main() -> int:
     def tail_reload() -> None:
         nonlocal whisper
         try:
-            whisper = FakeWhisper(cfg) if args.fake_whisper else Whisper(cfg)
+            whisper = FakeWhisper(cfg) if args.fake_whisper else new_whisper(cfg)
         except Exception as e:  # noqa: BLE001
             log(f"tail: speech model reload failed ({e!r}), the rest waits for the next launch")
             tail_abort.set()
@@ -7406,6 +8657,10 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001
             log(f"semantic: summary failed ({e!r})")
     try:
+        release_embed_server(cfg)            # PB-272: the call's last embedding is done, the server may go soon
+    except Exception as e:  # noqa: BLE001
+        log(f"semantic: release failed ({e!r})")
+    try:
         dropped: list = []
         n_edits = apply_line_edits(out, dropped)
         if n_edits:
@@ -7427,6 +8682,16 @@ def main() -> int:
     # PB-262: the slot files went at the saved moment (tail_begin); now they may be the next call's, so they stay.
     # The record says done: the app runs the notes after the call, the tips engine its wrap-up.
     spool.finish(lines=writer.lines)
+    try:
+        # PB-255: suggested "heard as" variants of this call's terms from the project's transcripts (this one too), for
+        # the PM to accept in Settings > Transcription; only terms and counts are stored or logged, never a line. After
+        # "done", so the notes never wait for it.
+        hv_path = ROOT / HV.FILE
+        rows = HV.mine(cfg["project_dir"], list(GLOSSARY) + pending, HV.known_variants(dict_entries, HV.load(hv_path)))
+        HV.save(hv_path, project_key, rows)
+        log(f"heard-as suggestions: {len(rows)} terms")
+    except Exception as e:  # noqa: BLE001
+        log(f"heard-as suggestions failed ({type(e).__name__})")
     log(f"done: {writer.lines} lines -> {out}")
     return 0
 

@@ -15,7 +15,7 @@ def _call(tmp_path, n_lines=40):
         rows.append("[10:{:02d}:{:02d}] {} (en): line {}".format(i // 60, i % 60 * 1, "Me" if i % 2 else "Other", i))
     md.write_text("\n".join(rows) + "\n", encoding="utf-8")
     cfg = tmp_path / "cfg.json"
-    cfg.write_text(json.dumps({"me_label": "Me", "provider": "fake"}))
+    cfg.write_text(json.dumps({"me_label": "Me", "provider": "fake"}), encoding="utf-8")
     return md, cfg
 
 
@@ -58,7 +58,7 @@ def test_quick_caps_at_25_and_uses_sonnet(tmp_path):
 def test_presentation_rubric_has_plan(tmp_path):
     slides = tmp_path / "slides.json"
     slides.write_text(json.dumps({"slides": [{"n": 1, "title": "Intro", "who": "me", "sec": 40},
-                                             {"n": 2, "title": "Pricing", "who": "colleague", "sec": 90}]}))
+                                             {"n": 2, "title": "Pricing", "who": "colleague", "sec": 90}]}), encoding="utf-8")
     text = judge.system_prompt("presentation", judge.load_slides(slides))
     assert "1 | Intro | me | 40" in text and "2 | Pricing | colleague | 90" in text
     assert "Silence while the PM presents is correct" in text

@@ -3,6 +3,7 @@ when the default runs slower than real time with headroom, never a heavier one o
 Settings > Components, and a growing backlog makes the engine decode longer chunks (merged waiting segments) instead
 of queueing; the model itself never changes during a call (owner W3). MLX is not needed: the decode is a fake with a
 fixed cost per call, which is what Whisper's 30 s window costs whatever the segment length."""
+import copy
 import importlib.util
 import json
 import queue
@@ -21,6 +22,20 @@ import asr_choice as AC  # noqa: E402
 
 TURBO = "mlx-community/whisper-large-v3-turbo"
 SMALL = "mlx-community/whisper-small-mlx"
+
+
+@pytest.fixture(autouse=True)
+def small_offered(request, monkeypatch):
+    """PB-271: a lighter model is picked by itself only once its WER on the reference calls passed (rules offer). These
+    PB-263 tests keep their meaning with Small as an offered model, as if a Mac had measured it within 1 point; the
+    shipped table (nothing measured, nothing offered) is tested in test_asr_model_benchmark_pb271.py."""
+    if request.node.name.startswith("test_rules_"):
+        return
+    r = copy.deepcopy(AC.RULES)
+    for m in r["models"]:
+        m["wer"] = {"uk": 9.0, "en": 5.0, "mixed": 8.0}
+    monkeypatch.setattr(AC, "RULES", r)
+    monkeypatch.setattr(AC, "rules_for", lambda platform=None: r)   # W4: these are the Mac's rules on every platform
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +62,7 @@ def test_rules_are_sane():
     fr, bl = AC.RULES["first_run"], AC.RULES["backlog"]
     assert AC.RULES["models"][0]["repo"] == TURBO          # the default stays the heaviest
     assert fr["mode"] in ("pick", "recommend")
-    assert fr["battery_min_speed_x"] >= fr["min_speed_x"] > 1.0   # headroom over real time, stricter on battery
+    assert 0 < fr["battery_max_rtf"] <= fr["max_rtf"] < 1.0      # headroom over real time, stricter on battery (PB-271)
     assert bl["degrade_at"] < 5 and bl["recover_at"] < bl["degrade_at"]
     assert bl["warn_at"] == 5
 
@@ -70,7 +85,7 @@ def test_a_fast_default_stays():
 
 
 def test_headroom_counts_not_just_real_time():
-    x = AC.RULES["first_run"]["min_speed_x"]
+    x = 1 / AC.RULES["first_run"]["max_rtf"]           # PB-271: the bar is a real-time factor
     assert AC.pick({TURBO: {"power": (1.0 + x) / 2}}, on_battery=False) == SMALL     # faster than real time, no headroom
 
 
@@ -89,8 +104,9 @@ def test_battery_never_picks_a_heavier_model_than_power(speed):
 
 
 def test_battery_measured_faster_than_power_still_picks_the_lighter_one():
-    assert AC.pick({TURBO: {"power": 1.9, "battery": 2.6}}, on_battery=False) == SMALL
-    assert AC.pick({TURBO: {"power": 1.9, "battery": 2.6}}, on_battery=True) == SMALL
+    # PB-271: power 1.5x is RTF 0.67, over the 0.6 bar; battery 2.6x is RTF 0.38, within its 0.4 bar
+    assert AC.pick({TURBO: {"power": 1.5, "battery": 2.6}}, on_battery=False) == SMALL
+    assert AC.pick({TURBO: {"power": 1.5, "battery": 2.6}}, on_battery=True) == SMALL
 
 
 def test_battery_uses_its_own_measurement_when_there_is_one():
@@ -222,7 +238,7 @@ def test_a_call_stores_its_measured_speed_for_the_next_pick(T, tmp_path):
     assert st["measured"][TURBO]["battery"] == round(600 / 650, 2)
     assert AC.resolve(None, st, True, _installed(TURBO, SMALL))["model"] == SMALL
     text = (tmp_path / "asr_model.json").read_text(encoding="utf-8")
-    assert set(json.loads(text)) == {"measured", "pick"}   # seconds only: no transcript text, no names
+    assert set(json.loads(text)) == {"measured", "pick", "why"}   # seconds only: no transcript text, no names
     assert json.loads(text)["pick"] == {"power": SMALL, "battery": SMALL}
 
 

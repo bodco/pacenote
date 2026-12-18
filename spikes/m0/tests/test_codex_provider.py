@@ -5,6 +5,7 @@ import sys
 import time
 
 import pytest
+from fake_cli import python_cli
 
 from livetips_m0.codex_provider import CodexProvider, account_env, exec_args, find_codex_cli
 from livetips_m0.providers import Completion
@@ -44,10 +45,7 @@ if mode != 'incomplete':
 
 @pytest.fixture
 def cli(tmp_path):
-    path = tmp_path / "codex"
-    path.write_text("#!" + sys.executable + "\n" + SCRIPT)
-    path.chmod(0o700)
-    return str(path)
+    return python_cli(tmp_path / "codex", SCRIPT)
 
 
 def complete(cli, timeout=30, on_text=None):
@@ -95,7 +93,7 @@ def test_route_isolation_and_plan_accounting(cli, tmp_path, monkeypatch):
     assert other("codex") == "codex" and not rp.auto and rp.can_run_without_api()
     result = rp.complete(model="claude-sonnet-5-5", system=[{"text": "rules"}], user="question", max_tokens=700, cache_ttl=None)
     assert not result.error and result.route == "codex"
-    row = json.loads((tmp_path / "spend-ledger.jsonl").read_text())
+    row = json.loads((tmp_path / "spend-ledger.jsonl").read_text(encoding="utf-8"))
     assert row["model"] == "codex/default" and row["usd"] is None
     monkeypatch.setenv("PACENOTE_TEST_MODE", "failed")
     assert "usage limit" in complete(cli).error

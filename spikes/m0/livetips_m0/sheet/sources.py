@@ -583,7 +583,7 @@ def recent_commits(folder: str, since: _dt.date, limit: int = 20) -> str:
     import subprocess
     try:
         r = subprocess.run(["git", "-C", folder, "log", f"--since={since.isoformat()}", f"-n{limit}",
-                            "--date=short", "--pretty=format:%ad %an: %s"], capture_output=True, text=True, timeout=15)
+                            "--date=short", "--pretty=format:%ad %an: %s"], capture_output=True, text=True, timeout=15, encoding="utf-8")
         return r.stdout.strip() if r.returncode == 0 else ""
     except Exception:  # noqa: BLE001
         return ""
@@ -805,7 +805,7 @@ def candidates(req: dict, limit: int = 40) -> dict:
         ranked.append((score, -_dt.date.fromisoformat(c["date"]).toordinal(), p, c, why))
     ranked.sort(key=lambda x: (-x[0], x[1], x[2]))
     for score, _, p, c, why in ranked[:limit]:
-        out.append(_candidate("folder_file", os.path.relpath(p, root) if root and p.startswith(root) else os.path.basename(p),
+        out.append(_candidate("folder_file", os.path.relpath(p, root).replace(os.sep, "/") if root and p.startswith(root) else os.path.basename(p),
                               why or ["rest of the folder"], p in series_paths, path=p, modified_at=c["date"],
                               score=score, kind=readers.kind_of(p)))
     return {"candidates": out, "total_files": before, "shown": min(limit, len(ranked)),
@@ -1033,7 +1033,7 @@ def expand_folders(srcs: List[dict], texts: Dict[str, str], req: dict, route: st
                 over += 1
                 continue
             reads += 1
-            rel = os.path.relpath(c["path"], root)
+            rel = os.path.relpath(c["path"], root).replace(os.sep, "/")      # W3: the same title and id on every OS
             # a stable id per file (a refresh keeps the facts on the same file)
             ch = {"id": f"{s['id']}-f" + hashlib.sha1(rel.encode("utf-8")).hexdigest()[:8], "type": "folder_file", "path": c["path"], "title": rel,
                   "auto": True, "parent": s["id"], "modified_at": c["date"],

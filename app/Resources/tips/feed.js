@@ -227,6 +227,16 @@
     return true;
   };
 
+  /** PB-250 (rules/meeting.yaml > call_modes > recorder): a card the recorder wrote itself (no `engine` stamp) in a
+   * listener or quiet call. HELP NOW the PM asked for (sos) stays; listener keeps the PM's turn in a presentation. */
+  Feed.prototype.recorderHeld = function (it) {
+    const mode = this.callMode ? this.callMode.mode : 'full';
+    if ((mode !== 'listener' && mode !== 'quiet') || it.engine) return false;
+    if (it.sos || /^\s*\u{1F198}/u.test(String(it.gist || ''))) return false;
+    if (mode === 'listener' && /^handoff-/.test(String(it.card || ''))) return false;
+    return true;
+  };
+
   // ---------- the item stream ----------
 
   Feed.prototype.addItems = function (items) {
@@ -245,6 +255,10 @@
       return true;
     }
     if (k === 'speech' && it.standup) this.standup = true;   // 0.10.0 (Meeting Sheet, phase 7): a stand-up sheet
+    // PB-250: the call type and its mode (the engine's call_mode row). The engine holds its own cards a mode does not
+    // show; the recorder's cards (prepared cards, Meeting Sheet, slide Q&A) reach this file directly, so the window holds
+    // them in recorderHeld (the recorder's "❓" rows are never shown here, see case 'question')
+    if (k === 'call_mode') { this.callMode = { kind: String(it.call_kind || ''), mode: String(it.tips_mode || 'full'), source: String(it.source || '') }; return true; }
     switch (k) {
       case 'retract': { const id = 'u:' + it.uid, c = this.byId[id]; if (c) { this.cards.splice(this.cards.indexOf(c), 1); delete this.byId[id]; } return true; }
       case 'context_reset':
@@ -439,7 +453,7 @@
           return true;
         }
         break;
-      case 'card': if (!this.cardPasses(it)) return false; break;
+      case 'card': if (this.recorderHeld(it) || !this.cardPasses(it)) return false; break;   // the mode first: a held card is not "seen"
       case 'fact': if (!it.q) return false; break;
       default: break;
     }
@@ -670,12 +684,15 @@
     let changed = false;
     for (let i = 0; i < pending.length;) {
       const e = pending[i], ch = e.ch === 'me' ? 'me' : 'them';
+      // PB-267: a redo (the line decoded again in a language just allowed) also replaces a translated row, never twice
+      const open = (x) => (e.redo ? !x.redone : !x.translated);
       const item = e.seq != null
-        ? this.transcript.find((x) => x.seq === +e.seq && x.t === e.t && x.ch === ch && !x.translated)
-        : this.transcript.find((x) => x.t === e.t && x.ch === ch && x.text === e.original && !x.translated);
+        ? this.transcript.find((x) => x.seq === +e.seq && x.t === e.t && x.ch === ch && open(x))
+        : this.transcript.find((x) => x.t === e.t && x.ch === ch && x.text === e.original && open(x));
       if (!item) { i++; continue; }
       item.text = String(e.text);
-      item.translatedFrom = String(e.translated_from || item.translatedFrom || 'und');
+      if (e.redo) { item.translatedFrom = undefined; item.translated = true; item.redone = true; }   // written as spoken: no "translated" label
+      else item.translatedFrom = String(e.translated_from || item.translatedFrom || 'und');
       item.translated = true;
       pending.splice(i, 1);
       changed = true;
@@ -816,6 +833,17 @@
 
   // ---------- state ----------
 
+  /** PB-267: the recorder's open offer (status lang_offer {id, lang, add, switch}) while the call records, else null.
+   *  `add` is null when the call already has five languages. Only language codes pass. */
+  const LANG_SET_RX = /^[a-z]{2,3}(\+[a-z]{2,3}){0,4}$/;
+  function langOffer(s) {
+    const o = s.lang_offer;
+    if (!o || typeof o !== 'object' || s.state !== 'recording' || !/^[a-z]{2,3}$/.test(String(o.lang || ''))) return null;
+    const sw = String(o.switch || o.lang);
+    return { id: +o.id || 0, lang: String(o.lang), add: LANG_SET_RX.test(String(o.add || '')) ? String(o.add) : null,
+             switch: LANG_SET_RX.test(sw) ? sw : String(o.lang) };
+  }
+
   Feed.prototype.state = function () {
     const s = this.status, st = s.state || '';
     const ready = (st === 'standby' || st === 'loading_model' && s.standby === true) && !this.starting;
@@ -828,13 +856,14 @@
       call: {
         title: this.title || clean(s.title), state: ready ? 'ready' : st === 'stopped' ? 'ended' : 'live',
         meSpeaking: ready && (+s.standby_me_s || 0) >= 30,     // PB-268: the PM spoke 30 s in standby: ask to start
+        langOffer: langOffer(s),                                // PB-267: "Sounds like Ukrainian": add or switch
         ending: st !== 'stopped' && (this.ending || st === 'stopping'),   // 0.27.2: End call confirmed, the recorder is finishing
         // PB-130: a continued call's timer counts from part 2 (resumed_at); started_at stays the call's original start
         startedAt: (s.resumed_at || s.started_at) ? Date.parse(s.resumed_at || s.started_at) : null, startsAt: '',
         paused: s.tips_paused === true || s.tips_paused === 'on' || s.tips_paused === 'true',
         tipsOff: s.tips === 'off' || s.call_type === 'transcript' && s.tips !== 'on',   // rules/meeting.yaml > tips
         proactive: s.proactive == null ? null : (s.proactive === true || s.proactive === 'on' || s.proactive === 'true' || s.proactive === '1'),
-        standup: !!this.standup,
+        standup: !!this.standup, callMode: this.callMode ? Object.assign({}, this.callMode) : null,
         micOff: s.mic === 'muted', minutesLeft: this.minutesLeft(s),
         recap: this.recap, briefLine, prep: this.prep, prepInfo: this.prepInfo || { made: '', before: false, progress: 0 }, alert: this.alert(), presentable: steps.length > 0 || presType, presenting, presType
       },

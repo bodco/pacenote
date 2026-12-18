@@ -30,6 +30,7 @@ from . import contested
 from . import agenda as agenda_mod
 from . import time_budget
 from . import agreement
+from . import call_mode
 from . import commitments as register
 from . import rehearsal_memory
 from .cost import cost_usd
@@ -247,8 +248,11 @@ class PhraseLangWriter(JsonlWriter):
     def __init__(self, path: Path, check: Callable[[dict], dict]):
         super().__init__(path)
         self.check = check
+        self.gate: Optional[Callable[[dict], bool]] = None   # PB-250: the call mode (False: held, not for the window)
 
     def write(self, obj: dict) -> None:
+        if self.gate is not None and isinstance(obj, dict) and not self.gate(obj):
+            return
         # PB-251: a card with items or a detail passes too (a contested fact is taken out of them, _phrase_backstop);
         # r6: a gist too, so no path can write a card whose gist states a contested fact
         if isinstance(obj, dict) and (obj.get("phrase") or obj.get("items") or obj.get("detail") or obj.get("details")
@@ -1079,6 +1083,13 @@ class Engine:
                                          lambda o: self._phrase_backstop(o, final=True))
         self.out_llm = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.llm.jsonl"))
         self.out_timing = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.timing.jsonl"))
+        # PB-250: the call mode (call_mode.py). No call_kind in the config: full, as before; "auto": from the calendar
+        self.out_held = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.held.jsonl"))
+        self.mode_asked: List[int] = []
+        self.call_kind, self.tips_mode, self.mode_source = "", "full", "default"
+        if cfg.get("call_kind"):
+            self.call_kind, self.tips_mode, self.mode_source = call_mode.resolve(cfg.get("call_kind"), self._mode_meta())
+        self.out_tips.gate = self._mode_gate
         self.tip_validator = jsonschema.Draft202012Validator(rules.model_tip_schema)
         self.cls_validator = jsonschema.Draft202012Validator(rules.classify_schema)
         self.paused = False
@@ -1625,6 +1636,7 @@ class Engine:
         self._hear_time(line, now)            # PB-253-C: "we have 20 minutes", "I have some time", goodbyes
         sig = self.detector.detect(line)
         span = line_span(line, sig, now)
+        self._mode_hear(line, sig)            # PB-250: when the PM was addressed or given the turn
         if self.paused or self._budget_stops() or self.tips_off():
             return
         if self._wrap_due(line):
@@ -1632,11 +1644,16 @@ class Engine:
                 self.last_wrap_at = now
             self.on_request("wrap")
         self._time_card(now)
+        self._closing_card(now)               # PB-252: promises and what is not covered, at T-5 or on a goodbye
         self._maybe_situation(line, sig, now)
         # rules/diet.yaml > stale_after_s: an old line still counts for the agenda, the situation and the brief
         # reload above; it only never starts an automatic tip (no model call for speech nobody waits on now)
         if self._expired(line):
             self.out_timing.write({"line_id": line.line_id, "src": line.t, "outcome": "historical_line"})
+            return
+        why = call_mode.shows(self.tips_mode, {"kind": "tip", "uid": "line", "src": line.t}, self.mode_asked)
+        if why:                               # PB-250: no tip request for a card the mode would hold
+            self.out_timing.write({"line_id": line.line_id, "src": line.t, "outcome": why})
             return
         self._goal_card(line, now)
         self._agreement_card(line, now)
@@ -2596,6 +2613,44 @@ class Engine:
                 self.clarified_for.clear()
             self._presenting = False
         return changed
+
+    # ---------- PB-250: call modes by call type (call_mode.py) ----------
+    def _mode_hear(self, line: Line, sig) -> None:
+        if line.speaker == "them" and call_mode.pm_asked(sig):
+            s = hms_to_s(line.t)
+            if s is not None:
+                with self.lock:
+                    self.mode_asked = (self.mode_asked + [s])[-50:]
+
+    def _mode_gate(self, obj: dict) -> bool:
+        """The tips file writer's check: True shows the row; a held row goes to <stem>.app.held.jsonl. The PM's own
+        asks (HELP NOW, a typed question, its search) carry _pm_ask, taken off here, so the file stays as before."""
+        if obj.pop("_pm_ask", False):
+            return True
+        why = call_mode.shows(self.tips_mode, obj, list(self.mode_asked))
+        if not why:
+            return True
+        self.out_held.write(dict(obj, held=why))
+        return False
+
+    def set_call_kind(self, value) -> dict:
+        """The call type picked in the tips window ("auto": back to the series' default, from the calendar). The new
+        mode applies from the next card; the window gets a call_mode row."""
+        self.call_kind, self.tips_mode, self.mode_source = call_mode.resolve(value, self._mode_meta())
+        return self.emit_call_mode()
+
+    def _mode_meta(self) -> dict:
+        """The calendar side of the call type: title, audience, people, type; a stand-up Meeting Sheet counts too."""
+        m = dict(self.meta())
+        if self.cfg.get("standup"):
+            m["preset"] = "standup"
+        return m
+
+    def emit_call_mode(self) -> dict:
+        row = {"schema_version": 1, "engine": "app", "kind": "call_mode", "call_kind": self.call_kind,
+               "tips_mode": self.tips_mode, "source": self.mode_source, "t": s_to_hms(self.clock())}
+        self.out_tips.write(row)
+        return row
 
     def _is_question(self, line: Line, sig=None) -> bool:
         if sig is not None and sig.question:
@@ -3613,6 +3668,7 @@ class Engine:
         self._phrase_backstop(item)          # PB-106 r2: at the source, before tips, ask log and gate read it
         with self.lock:
             self.tips.append(item)
+        item["_pm_ask"] = True                 # PB-250: the PM's own search; every call mode shows it
         self.out_tips.write(item)
         span.update({"outcome": "emitted", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error,
                      "find_snippets": len(snips)})
@@ -3749,6 +3805,8 @@ class Engine:
             self.tips.append(item)
             if kind in ("ask", "sos"):         # PB-105: never held, remembered for the automatic cards after it
                 gone = self._topic_supersede(item, text or self._open_question(line), done)
+        if kind != "wrap":
+            item["_pm_ask"] = True             # PB-250: the PM asked; every call mode shows it
         self.out_tips.write(item)
         written = self.clock()
         if hold_uid:
@@ -3870,6 +3928,47 @@ class Engine:
         self.guard_phrase(item)               # PB-107: a sentence that breaks the brief goes, as in _run_wrap
         self._contested_answer(item)          # PB-251: agenda text that restates a contested fact
         self._phrase_backstop(item)
+        with self.lock:
+            self.tips.append(dict(item, _at=now))
+        self.out_tips.write(item)
+
+    def _closing_card(self, now: float) -> None:
+        """PB-252 (owner 15.12): once a call, 5 minutes before the end of a known budget or when both sides say goodbye
+        (the first goodbye when the budget is a guess; never in the first 10 minutes): our promises with their dates, theirs, and the agenda items and best outcome points of
+        the Sheet not covered yet. From the call picture, no model call."""
+        tc = getattr(self, "time_coach", None)
+        if tc is None or getattr(self, "_closing_done", False) or self.paused:
+            return
+        b, elapsed = self.time_budget(now), self._elapsed(now)
+        due = b.known and b.total_s - elapsed <= time_budget.CLOSING_BEFORE_S
+        if b.known:   # review r1: one "see you at the demo" mid-call is no end; with a known end both sides say goodbye
+            bye = tc.both_said_bye(elapsed) and min(tc.bye_at.values()) >= time_budget.CLOSING_MIN_S
+        else:         # a recent goodbye after 10 minutes, never one 4 minutes in
+            bye = any(at >= time_budget.CLOSING_MIN_S and elapsed - at <= time_budget.GOODBYE_RECENT_S
+                      for at in tc.bye_at.values())
+        if not (due or bye) or elapsed < time_budget.CLOSING_MIN_S or self._budget_stops() or self.tips_off():
+            return
+        if meeting_role(self.meta()):         # an interview call (any role) keeps its own cards, as _time_card
+            self._closing_done = True
+            return
+        st = agenda_mod.states(self.agenda_items, self.agenda_done, self.agenda_now, self.agenda_manual, self._raised_idx())
+        full = self.agenda_full or [t for t, _ in self.agenda_items]
+        uk = self._ui_uk()
+        txt = time_budget.closing_texts(self.situation, zip(full, st), tc.sheet(self._sheet, now), uk)
+        t = s_to_hms(now)
+        if not txt["items"]:      # review r1: nothing to list yet, the card waits (logged once), it is not spent
+            if not getattr(self, "_closing_empty_logged", False):
+                self._closing_empty_logged = True
+                self.out_timing.write({"src": t, "outcome": "closing_card_empty", "why": "time" if due else "bye",
+                                       "budget_min": b.minutes, "budget_from": b.source, "emit_at": now})
+            return
+        self._closing_done = True
+        self.out_timing.write({"src": t, "outcome": "closing_card", "n": len(txt["items"]), "why": "time" if due else "bye",
+                               "budget_min": b.minutes, "budget_from": b.source, "emit_at": now})
+        item = {"schema_version": 1, "engine": "app", "kind": "tip", "level": "orange", "trigger": "timer_checkpoint",
+                "uid": time_budget.CLOSING_UID, "src": t, "t": t, "at": t, "gist": txt["gist"], "items": txt["items"],
+                "note": "з картини дзвінка, без перевірки" if uk else "from the call picture, unchecked"}
+        self._contested_answer(item)          # PB-251: an item that restates a contested fact
         with self.lock:
             self.tips.append(dict(item, _at=now))
         self.out_tips.write(item)
@@ -4168,6 +4267,8 @@ class Engine:
             self._log_ask(question, out)
         with self.lock:
             self.tips.append(out)
+        if typed or (kind in ("ask", "sos") and not auto):
+            out["_pm_ask"] = True              # PB-250: the search the PM's own question started
         self.out_tips.write(out)
 
     # ---------- the call agent (0.9.6, owner 2026-11-06; livetips_m0.agent) ----------
@@ -4421,6 +4522,7 @@ class Engine:
         interval: bench --dense p50 8 s to 13 s; firing only after a pause of a whole interval still cost 9 s / 16 s,
         because a line arrives only once it is said). Same limits: never two rounds at once."""
         self._time_card(self.clock())         # PB-253-C: the owner and date card at 60-70 % of the budget
+        self._closing_card(self.clock())      # PB-252: the closing card 5 minutes before the end
         if not self.sit_enabled or not self.sit_waiting or self.sit_busy or not self.cfg.get("situation_tick", True):
             return
         if self.paused or self._budget_stops() or self.tips_off():
@@ -5502,4 +5604,9 @@ class SpeakerNames:
         n = self.name(line.t, line.stag)
         if n:
             return n
+        if line.stag and self.side(line) == "team":
+            # PB-254: an unnamed voice of our side is "a colleague" (cards keep that, tip_filter.plain_names), never a
+            # name guessed from the invite; any other unnamed voice stays "Other [S3]", "the client" on a card
+            colleague = "Колега" if re.search(r"[А-Яа-яЇїІіЄєҐґ]", line.label or "") else "Colleague"
+            return "{} [{}]".format(colleague, line.stag)
         return "{} [{}]".format(line.label, line.stag) if line.stag else line.label

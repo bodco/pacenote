@@ -82,7 +82,7 @@ def test_summary_written(tmp_path):
     t.update({"next_step": {"what": "Send the proposal", "due": "2026-11-03"}})
     p = tmp_path / "call.app.sales.json"
     t.write(p, open_questions=2)
-    d = json.loads(p.read_text())
+    d = json.loads(p.read_text(encoding="utf-8"))
     assert d["method"] == "spiced" and d["scorecard"]["next_step_with_date"] and d["scorecard"]["total"] == 5
 
 
@@ -133,7 +133,7 @@ def test_feature_registry_strings_in_both_languages():
     import re
     from pathlib import Path
     root = Path(__file__).resolve().parents[3]
-    src = (root / "app/Sources/LiveTips/Features.swift").read_text()
+    src = (root / "app/Sources/LiveTips/Features.swift").read_text(encoding="utf-8")
     feats = re.findall(r'Feature\(id: "(\w+)", event: "\w+", hasWhen: (true|false)\)', src)
     assert len(feats) >= 12
     for lang in ("en", "uk"):

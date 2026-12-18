@@ -78,12 +78,37 @@ def build_engine(cfg, md: Path, out: Path, clock, provider=None, context=None):
     cfg.setdefault("call_file", str(md))
     eng = Engine(cfg=cfg, rules=rules, provider=provider, prompt=prompt, out_dir=out, stem=stem,
                  clock=clock, budget=budget)
+    if cfg.get("call_kind"):
+        seed_call_mode(eng)               # PB-250: the window shows the call type and its mode
     if cfg.get("speech_card", True):
         eng.speech_card(_brief_text(base))
     eng.set_agenda_items(_brief_text(base))
     if cfg.get("lookup_prewarm", True):
         eng.prewarm_lookup()          # 0.10.0 (Meeting Sheet, hardening): read the folders in the background now
     return eng, stem
+
+
+def seed_call_mode(eng) -> None:
+    """PB-250: an engine that joins a running call (a restart) keeps the call type of the call's last call_mode row (a
+    pick in the window it never saw); a fresh call writes its first row."""
+    last = None
+    try:
+        for ln in Path(eng.out_tips.path).read_text(encoding="utf-8", errors="replace").splitlines():
+            if '"call_mode"' in ln:
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and r.get("kind") == "call_mode":
+                    last = r
+    except OSError:
+        pass
+    if last is None:
+        eng.emit_call_mode()
+        return
+    from . import call_mode
+    kind = last.get("call_kind") if last.get("source") == "series" else ""
+    eng.call_kind, eng.tips_mode, eng.mode_source = call_mode.resolve(kind, eng._mode_meta())
 
 
 def planned_models(provider, models: dict) -> dict:
@@ -135,7 +160,7 @@ def finish_run_info(out: Path, stem: str) -> dict:
     planned = info.get("models") or {}
     info["models_match"] = all(set(k.split(" ")[-1] for k in seen.get(role, {})) <= {m}
                                for role, m in planned.items())
-    p.write_text(json.dumps(info, ensure_ascii=False, indent=1))
+    p.write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
     return info
 
 
@@ -193,7 +218,7 @@ def replay(cfg: dict, md: Path, out: Path, minutes=None, start_min=0.0, speed=1.
     (call_layout.sidecar(out / stem, ".app.run.json")).write_text(json.dumps(run_info(
         eng.provider, cfg, md=md.name, variant=cfg.get("variant"), cache_ttl=cfg.get("cache_ttl"),
         direct_route=cfg.get("direct_route", True), speed=speed, start_min=start_min,
-        minutes=minutes, lines=len(sel), moved_on=bool(eng.moved_on.get("enabled")), started=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False, indent=1))
+        minutes=minutes, lines=len(sel), moved_on=bool(eng.moved_on.get("enabled")), started=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False, indent=1), encoding="utf-8")
     step = 0.15 / speed                       # PB-174: the engine's tick, as the live loop's poll (0.15 s of call time)
     for ln in sel:
         while True:
@@ -207,7 +232,7 @@ def replay(cfg: dict, md: Path, out: Path, minutes=None, start_min=0.0, speed=1.
     span_s = (sel[-1].written - sel[0].written) if len(sel) > 1 else 0
     summary = {"lines": len(sel), "call_span_s": round(span_s, 1), "tips": len(eng.tips),
                "spent_usd": round(eng.budget.call_spent, 4) if eng.budget else None}
-    (call_layout.sidecar(out / stem, ".app.summary.json")).write_text(json.dumps(summary, indent=1))
+    (call_layout.sidecar(out / stem, ".app.summary.json")).write_text(json.dumps(summary, indent=1), encoding="utf-8")
     finish_run_info(out, stem)
     if verbose:
         print(json.dumps(summary))

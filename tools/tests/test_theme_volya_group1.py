@@ -9,12 +9,12 @@ ROOT = Path(__file__).absolute().parents[2]
 APP = ROOT / "app"
 SRC = APP / "Sources" / "LiveTips"
 VOLYA = SRC / "Volya"
-EN = json.loads((APP / "Resources" / "i18n" / "en.json").read_text())
-UK = json.loads((APP / "Resources" / "i18n" / "uk.json").read_text())
+EN = json.loads((APP / "Resources" / "i18n" / "en.json").read_text(encoding="utf-8"))
+UK = json.loads((APP / "Resources" / "i18n" / "uk.json").read_text(encoding="utf-8"))
 
 
 def read(p):
-    return (SRC / p).read_text()
+    return (SRC / p).read_text(encoding="utf-8")
 
 
 def strip_comments(s):
@@ -57,20 +57,20 @@ def struct_src(src, name):
 def test_every_group1_screen_branches_to_its_volya_layout():
     for board, (f, view, vf, branch) in SCREENS.items():
         assert branch in struct_src(read(f), view), board
-        assert re.search(r"^extension " + view + r" \{", (VOLYA / vf).read_text(), re.M), board
+        assert re.search(r"^extension " + view + r" \{", (VOLYA / vf).read_text(encoding="utf-8"), re.M), board
     for view, (f, branch) in NOTICE_VIEWS.items():
         assert branch in struct_src(read(f), view), view
-    notices = (VOLYA / "VolyaNotices.swift").read_text()
+    notices = (VOLYA / "VolyaNotices.swift").read_text(encoding="utf-8")
     for view in NOTICE_VIEWS:
         assert re.search(r"^extension " + view + r" \{", notices, re.M), view
 
 
 def test_the_layouts_are_built_from_the_task2_components():
     for vf in VOLYA_FILES:
-        code = strip_comments((VOLYA / vf).read_text())
+        code = strip_comments((VOLYA / vf).read_text(encoding="utf-8"))
         used = {c for c in COMPONENTS if re.search(r"\b" + c + r"\b", code)}
         assert {"VChip", "VButton"} <= used or vf == "VolyaPages.swift", (vf, used)
-    every = "".join(strip_comments((VOLYA / vf).read_text()) for vf in VOLYA_FILES)
+    every = "".join(strip_comments((VOLYA / vf).read_text(encoding="utf-8")) for vf in VOLYA_FILES)
     for c in ("VTitle", "VPanel", "VCard", "VChip", "VButton", "VSegmented", "VCheckbox", "VField", "VTile", "VRow", "VBanner"):
         assert re.search(r"\b" + c + r"\b", every), c
 
@@ -79,7 +79,7 @@ def test_the_layouts_are_built_from_the_task2_components():
 
 def test_no_state_file_or_network_work_in_the_layout_files():
     for vf in VOLYA_FILES:
-        code = strip_comments((VOLYA / vf).read_text())
+        code = strip_comments((VOLYA / vf).read_text(encoding="utf-8"))
         for banned in ("URLSession", "FileManager", "Process(", "try ", "JSONDecoder", "JSONSerialization", "@StateObject",
                        "AppConfig.load", "ProjectRegistry", "UserDefaults", "CallOutcome.read",
                        "SpendDays", "CallMetrics", "CallStats.calls", ".shared.reload", "contents(atPath"):
@@ -90,8 +90,8 @@ def test_no_state_file_or_network_work_in_the_layout_files():
 
 def test_the_data_is_shared_not_copied():
     tracker, stats, series, past = read("Tracker.swift"), read("StatsScreen.swift"), read("Memory.swift"), read("HomeWindow.swift")
-    vt, vs, vse, vp = (VOLYA / "VolyaTracker.swift").read_text(), (VOLYA / "VolyaStats.swift").read_text(), \
-        (VOLYA / "VolyaSeries.swift").read_text(), (VOLYA / "VolyaPastCalls.swift").read_text()
+    vt, vs, vse, vp = (VOLYA / "VolyaTracker.swift").read_text(encoding="utf-8"), (VOLYA / "VolyaStats.swift").read_text(encoding="utf-8"), \
+        (VOLYA / "VolyaSeries.swift").read_text(encoding="utf-8"), (VOLYA / "VolyaPastCalls.swift").read_text(encoding="utf-8")
     # Tracker: groups, row facts, the done toggle and the row menu are one function each, used by both layouts
     for name in ("var groups:", "func facts(_ r: TrackerItem)", "func doneBinding(_ r: TrackerItem)", "func rowMenu(_ r: TrackerItem)",
                  "var filterMenus: some View"):
@@ -115,7 +115,7 @@ def test_the_data_is_shared_not_copied():
 
 def test_the_actions_run_the_shared_calls():
     """Each Volya button calls the action of its view (an emptied handler fails here)."""
-    mb = strip_comments((VOLYA / "VolyaMenuBar.swift").read_text())
+    mb = strip_comments((VOLYA / "VolyaMenuBar.swift").read_text(encoding="utf-8"))
     for a in ('VButton(L("menubar.endCall"), kind: .link, height: VM.buttonInline) { model.app?.askEndCall(from: .panel) }',
               'VButton(L("menubar.showTips"), kind: .primary, arrow: true, height: VM.buttonInline) { model.run { $0.showTips() } }',
               '{ start(n) }', '{ prepare(n) }', 'Button { openPage(c) }', '{ RecordingMenu.pop(app: model.app) }',
@@ -124,16 +124,16 @@ def test_the_actions_run_the_shared_calls():
     panel = read("MenuBarPanel.swift")
     for f in ("    func openPage(_ c: MenuBarModel.Call) {", "    func start(_ c: MenuBarModel.Call) {", "    func prepare(_ c: MenuBarModel.Call) {"):
         assert f in panel, f
-    notices = strip_comments((VOLYA / "VolyaNotices.swift").read_text())
+    notices = strip_comments((VOLYA / "VolyaNotices.swift").read_text(encoding="utf-8"))
     assert "onAction: { center.perform(n.id) }, onClose: { center.dismiss(n.id) }" in notices
     assert "let run = { AskCenter.shared.answer(ask.id, c.id) }" in notices and ".keyboardShortcut(.cancelAction)" in notices
-    tracker = strip_comments((VOLYA / "VolyaTracker.swift").read_text())
+    tracker = strip_comments((VOLYA / "VolyaTracker.swift").read_text(encoding="utf-8"))
     assert "{ newItem() }" in tracker and "action: addTask" in tracker and "onSubmit: addTask" in tracker
-    team = strip_comments((VOLYA / "VolyaTeam.swift").read_text())
+    team = strip_comments((VOLYA / "VolyaTeam.swift").read_text(encoding="utf-8"))
     assert 'open(i, section: "summary", from: "team_calls")' in team and 'from: "team_search")' in team
     assert "set: { m in store.mode = m; reload() }" in team and "VCard { filters }" in team       # the filters keep their reloads
     for vf in VOLYA_FILES:
-        empties = re.findall(r"[^\n]*\)\s*\{\s*\}[^\n]*", strip_comments((VOLYA / vf).read_text()))
+        empties = re.findall(r"[^\n]*\)\s*\{\s*\}[^\n]*", strip_comments((VOLYA / vf).read_text(encoding="utf-8")))
         assert not empties, (vf, empties)
 
 
@@ -141,53 +141,53 @@ def test_the_actions_run_the_shared_calls():
 
 def test_at_most_two_panels_per_screen_and_no_big_numbers():
     for vf in VOLYA_FILES:
-        code = strip_comments((VOLYA / vf).read_text())
+        code = strip_comments((VOLYA / vf).read_text(encoding="utf-8"))
         assert len(re.findall(r"\bVPanel\b", code)) <= (2 if vf != "VolyaNotices.swift" else 1), vf
         for big in ("bigNum", "homeDisplay", "numSize", "kpiCell", "countdownView"):
             assert big not in code, (vf, big)
-    assert "VChip(text: k.n + k.unit" in (VOLYA / "VolyaStats.swift").read_text()       # the four numbers are chips
+    assert "VChip(text: k.n + k.unit" in (VOLYA / "VolyaStats.swift").read_text(encoding="utf-8")       # the four numbers are chips
 
 
 def test_end_call_is_a_link_never_red_and_states_are_chips_with_words():
     for vf in VOLYA_FILES:
-        code = strip_comments((VOLYA / vf).read_text())
+        code = strip_comments((VOLYA / vf).read_text(encoding="utf-8"))
         for red in ("recText", "t.rec)", ".red", "PN.C.danger", "PN.C.rec"):
             assert red not in code, (vf, red)
         assert not re.search(r"Color\((red|blue|white|black)|\.white\b|\.black\b|0x[0-9A-Fa-f]{6}", code), vf
-    mb = (VOLYA / "VolyaMenuBar.swift").read_text()
+    mb = (VOLYA / "VolyaMenuBar.swift").read_text(encoding="utf-8")
     m = re.search(r"var volyaChip: VChipState \{(.*?)\n    \}", mb, re.S)
     for state in ("needs", "ready", "rec", "info", "off"):
         assert re.search(r"return \." + state + r"\b", m.group(1)), state
-    ask = (VOLYA / "VolyaNotices.swift").read_text()
+    ask = (VOLYA / "VolyaNotices.swift").read_text(encoding="utf-8")
     assert "case .primary: VButton(c.title, kind: .panelPrimary" in ask                # End call? confirms without red
     assert "case .danger: VButton(c.title, kind: hasPrimary ? .panelSecondary : .panelPrimary" in ask   # Discard next to Save stays quiet
 
 
 def test_selected_is_accent_tabs_and_periods_are_segmented():
-    assert "VSegmented(options: [VOption(\"tasks\"" in (VOLYA / "VolyaTracker.swift").read_text()
-    stats = (VOLYA / "VolyaStats.swift").read_text()
+    assert "VSegmented(options: [VOption(\"tasks\"" in (VOLYA / "VolyaTracker.swift").read_text(encoding="utf-8")
+    stats = (VOLYA / "VolyaStats.swift").read_text(encoding="utf-8")
     assert "VSegmented(options: WeekStats.periods.map" in stats
     assert "HStack(spacing: VM.gap) { volyaPeriodMenu; scopeMenu" in stats     # the narrow fallback fits 680 pt by construction
-    assert "VSegmented(options: [VOption(TeamStore.Mode.calls" in (VOLYA / "VolyaTeam.swift").read_text()
-    assert 'VChip(text: label + ": " + value + " ▾", kind: set ? .selected : .plain)' in (VOLYA / "VolyaTracker.swift").read_text()
+    assert "VSegmented(options: [VOption(TeamStore.Mode.calls" in (VOLYA / "VolyaTeam.swift").read_text(encoding="utf-8")
+    assert 'VChip(text: label + ": " + value + " ▾", kind: set ? .selected : .plain)' in (VOLYA / "VolyaTracker.swift").read_text(encoding="utf-8")
     assert "volyaFilterLabel(label, value, set: set)" in read("Tracker.swift")
 
 
 def test_sizes_come_from_the_tables():
     for vf in VOLYA_FILES:
-        code = strip_comments((VOLYA / vf).read_text())
+        code = strip_comments((VOLYA / vf).read_text(encoding="utf-8"))
         body = re.sub(r"^enum \w+ \{.*?^\}", "", code, flags=re.S | re.M)       # the tables themselves hold the numbers
         assert not re.search(r"\.padding\(\d|spacing: [1-9]|\.frame\([^)]*\b\d{2,}\b|size: \d|height: \d|width: \d", body), vf
 
 
 def test_narrow_windows_reflow():
-    mb = (VOLYA / "VolyaMenuBar.swift").read_text()
+    mb = (VOLYA / "VolyaMenuBar.swift").read_text(encoding="utf-8")
     assert "VStack(alignment: .leading, spacing: VM.gap) { volyaNextButtons(n) }" in mb
     assert "VStack(alignment: .leading, spacing: VM.gap) { HStack(spacing: VM.gap) { volyaLiveButtons(recOn) }; volyaEndCall }" in mb
-    pages = (VOLYA / "VolyaPages.swift").read_text()
+    pages = (VOLYA / "VolyaPages.swift").read_text(encoding="utf-8")
     assert pages.count("ViewThatFits(in: .horizontal)") >= 2         # the title block and the columns
     for vf in ("VolyaStats.swift", "VolyaSeries.swift"):
-        assert "VolyaColumns" in (VOLYA / vf).read_text(), vf
+        assert "VolyaColumns" in (VOLYA / vf).read_text(encoding="utf-8"), vf
 
 
 # --- acceptance: copy only existing keys, EN and UK ---
@@ -203,7 +203,7 @@ def test_every_key_exists_in_en_and_uk_and_was_used_before():
               "NoticeCenter.swift", "AskCenter.swift", "AIStatusView.swift", "HomeLayout.swift", "HomeNav.swift", "CallPageLayout.swift"):
         old |= keys(read(f))
     for vf in VOLYA_FILES:
-        ks = keys((VOLYA / vf).read_text())
+        ks = keys((VOLYA / vf).read_text(encoding="utf-8"))
         prefixes = {k for k in ks if k.endswith(".")}
         assert all(any(e.startswith(k) for e in EN) and any(u.startswith(k) for u in UK) for k in prefixes), (vf, prefixes)
         ks -= prefixes
@@ -241,6 +241,6 @@ def test_the_gate_shoots_the_group1_screens():
 
 def test_no_long_dash_and_no_stray_files():
     for vf in VOLYA_FILES:
-        assert chr(0x2014) not in (VOLYA / vf).read_text(), vf
-    assert chr(0x2014) not in Path(__file__).read_text()
+        assert chr(0x2014) not in (VOLYA / vf).read_text(encoding="utf-8"), vf
+    assert chr(0x2014) not in Path(__file__).read_text(encoding="utf-8")
     assert all(p.suffix == ".swift" for p in VOLYA.glob("*"))

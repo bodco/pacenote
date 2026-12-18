@@ -116,7 +116,10 @@ public enum CallLayout {
 
     // MARK: migration
 
-    public struct Move: Equatable { public var from: String; public var to: String }
+    public struct Move: Equatable {
+        public var from: String; public var to: String
+        public init(from: String, to: String) { self.from = from; self.to = to }
+    }
     public struct Report: Equatable {
         public var moved: [Move] = []
         public var conflicts: [String] = []     // a file with that name is already in the folder: left in live/

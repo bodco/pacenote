@@ -149,7 +149,7 @@ def test_fallback_card_says_there_is_no_evidence(tmp_path):
     eng.history.append(_line("Do you support quantum zebra telepathy?"))
     eng.on_request("sos")
     _wait(eng)
-    tips = [json.loads(l) for l in (tmp_path / "o" / "demo-call.app.tips.jsonl").read_text().splitlines()]
+    tips = [json.loads(l) for l in (tmp_path / "o" / "demo-call.app.tips.jsonl").read_text(encoding="utf-8").splitlines()]
     assert tips[-1]["gist"] == "🆘 No evidence in the brief or the company playbook"
     uk = no_ready_answer("ask", True, searching=False, playbook=True)["gist"]
     assert uk == "Немає підтвердження ні в брифі, ні в плейбуці компанії"
@@ -193,7 +193,7 @@ def test_an_empty_playbook_changes_nothing(tmp_path, readme):
     eng.history.append(_line("Do you support quantum zebra telepathy?"))
     eng.on_request("sos")
     _wait(eng)
-    tips = [json.loads(l) for l in (tmp_path / "o" / "demo-call.app.tips.jsonl").read_text().splitlines()]
+    tips = [json.loads(l) for l in (tmp_path / "o" / "demo-call.app.tips.jsonl").read_text(encoding="utf-8").splitlines()]
     assert tips[-1]["gist"] == no_ready_answer("sos", False, searching=False)["gist"]
     assert "playbook" not in tips[-1]["gist"]
 

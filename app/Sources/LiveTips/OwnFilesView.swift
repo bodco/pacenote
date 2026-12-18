@@ -66,7 +66,12 @@ struct OwnFilesView: View {
                 note(L(M3Copy.Notice.syncedFolder.textKey), dismiss: nil)
             }
             ForEach(Array(model.notices.enumerated()), id: \.offset) { _, n in
-                note(L(n.textKey, n.args)) { model.dismiss(n) }
+                // PB-122-int-M: a restore says the section 5 text and offers the Replaced versions folder
+                if let a = M3Copy.restoredNoticeArgs(n), case let .restored(_, folder, _) = n {
+                    note(L(M3Copy.restoredNoticeKey, a), open: folder) { model.dismiss(n) }
+                } else {
+                    note(L(n.textKey, n.args)) { model.dismiss(n) }
+                }
             }
             if !model.removed.isEmpty { removedSection }
         }
@@ -74,11 +79,15 @@ struct OwnFilesView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func note(_ text: String, dismiss: (() -> Void)?) -> some View {
+    private func note(_ text: String, open folder: String? = nil, dismiss: (() -> Void)?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(text).font(t.homeText(13)).foregroundStyle(PN.C.text)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
+            if let folder, !folder.isEmpty {
+                Button(L("storage.overwritten.open")) { NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true)) }
+                    .buttonStyle(.pnTertiary).fixedSize()
+            }
             if let dismiss {
                 Button(L("common.ok")) { dismiss() }.buttonStyle(.pnTertiary).fixedSize()
             }
@@ -109,6 +118,30 @@ struct OwnFilesView: View {
                 }
             }
         }
+    }
+}
+
+/// PB-122-int-M: the copy page of one M3 project in its own window, fed by `M3Host` (the same model its service's
+/// notices go to). The project's Storage page opens it with one call: `OwnFilesWindow.show(slug:name:)`.
+@MainActor
+enum OwnFilesWindow {
+    private static var windows: [String: NSWindow] = [:]
+
+    static func show(slug: String, name: String) {
+        if let w = windows[slug] {
+            w.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let host = NSHostingController(rootView: ScrollView { OwnFilesView(model: M3Host.shared.model(slug: slug)) })
+        let w = NSWindow(contentViewController: host)
+        w.title = name
+        w.isReleasedWhenClosed = false
+        w.setContentSize(NSSize(width: 620, height: 420))
+        w.center()
+        windows[slug] = w
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 }
 

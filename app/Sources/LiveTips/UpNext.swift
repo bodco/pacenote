@@ -23,7 +23,7 @@ final class UpNext: ObservableObject {
     private init() {
         load(); pruneHeld()
         // 0.8.5: a comparison of preparations asked for in control/prep-bench.json (PrepBench)
-        benchTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in MainActor.assumeIsolated { PrepBench.tick() } }
+        benchTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("prep_bench")); defer { span.end() }; MainActor.assumeIsolated { PrepBench.tick() } }
     }
 
     // MARK: list

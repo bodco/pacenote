@@ -55,7 +55,7 @@ def engine(tmp_path, sales=True, cards=CARDS, total=0.02, tick=0.0):
 
 def rows(out, name):
     p = out / ("demo-call.app." + name + ".jsonl")
-    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+    return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
 
 
 def say(eng, raw, n):

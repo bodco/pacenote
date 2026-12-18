@@ -33,13 +33,13 @@ The release.
 def call(tmp_path, monkeypatch):
     md = tmp_path / "2026-10-01-1000-weekly.md"
     md.write_text("# Live transcript: Weekly sync\n- Start: 2026-10-01 10:00:00\n- Languages: Me = en, allowed = en\n\n"
-                  "[10:00:01] Me (en): hello\n")
+                  "[10:00:01] Me (en): hello\n", encoding="utf-8")
     clean = tmp_path / "clean.md"
-    clean.write_text("\n".join("[10:00:0{}] Me (en): line \\*{}".format(i, i) for i in range(6)))
-    (tmp_path / "2026-10-01-1000-weekly.brief.md").write_text("The brief")
-    (tmp_path / "2026-10-01-1000-weekly.edits.jsonl").write_text(json.dumps({"action": "onme_add", "after": {"text": "Send deck"}}) + "\n")
+    clean.write_text("\n".join("[10:00:0{}] Me (en): line \\*{}".format(i, i) for i in range(6)), encoding="utf-8")
+    (tmp_path / "2026-10-01-1000-weekly.brief.md").write_text("The brief", encoding="utf-8")
+    (tmp_path / "2026-10-01-1000-weekly.edits.jsonl").write_text(json.dumps({"action": "onme_add", "after": {"text": "Send deck"}}) + "\n", encoding="utf-8")
     cfg = tmp_path / "proj.md"
-    cfg.write_text("- **meetings_db**: `collection://ds1`\n- **workspace_page_id**: `ws1`\n")
+    cfg.write_text("- **meetings_db**: `collection://ds1`\n- **workspace_page_id**: `ws1`\n", encoding="utf-8")
     stats = {"transcript": {"clean_file": str(clean), "lines_real": 6, "langs": {"en": 6}}, "tips": {"shown": 2}}
     monkeypatch.setattr(W.subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout="log\n" + json.dumps(stats)))
     seen = {}
@@ -132,13 +132,13 @@ def test_pm_corrections(tmp_path):
             {"action": "onme_edit", "before": {"text": "C"}, "after": {"text": "D"}}, {"action": "remove", "before": {"gist": "E"}},
             {"action": "edit", "after": {"gist": "F", "phrase": "P", "items": ["x", "y"]}}, {"action": "edit", "after": {"gist": "G"}},
             {"action": "other"}, [1, 2]]
-    f.write_text("\n".join(json.dumps(r) for r in rows) + "\nbad\n")
+    f.write_text("\n".join(json.dumps(r) for r in rows) + "\nbad\n", encoding="utf-8")
     lines = W.pm_corrections(f).splitlines()[3:]
     assert lines == ["- On the PM (added by the PM): A", "- NOT on the PM (removed by the PM): B",
                      '- Corrected by the PM: "C" is really "D"', "- Wrong or irrelevant (removed by the PM): E",
                      "- Corrected by the PM: F (P): x; y", "- Corrected by the PM: G"]
     assert W.pm_corrections(tmp_path / "none") == ""
-    f.write_text(json.dumps({"action": "other"}))
+    f.write_text(json.dumps({"action": "other"}), encoding="utf-8")
     assert W.pm_corrections(f) == ""
 
 

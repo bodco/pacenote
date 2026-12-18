@@ -170,7 +170,7 @@ def test_no_credit_during_a_job_switches_like_a_rejected_key(tmp_path, monkeypat
     c = complete(p)
     assert c.error is None and c.route == "code" and c.switched_from == "gemini"
     assert p.state.read()["gemini"]["reason"] == "credit"
-    row = json.loads((tmp_path / "ai-switches.jsonl").read_text().splitlines()[-1])
+    row = json.loads((tmp_path / "ai-switches.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert (row["job"], row["from"], row["to"], row["reason"]) == ("after_notes", "gemini", "code", "credit")
 
 
@@ -221,7 +221,7 @@ def test_unknown_quota_error_still_makes_the_notes(tmp_path, monkeypatch, body):
         raise http_error(429, body)
     monkeypatch.setattr("urllib.request.urlopen", fail)
     md = tmp_path / "2026-11-26-1000-sync.md"
-    md.write_text("# Live transcript: Sync\n[10:00:01] Mike: Let us ship on Friday.\n[10:00:09] Emily: Agreed.\n")
+    md.write_text("# Live transcript: Sync\n[10:00:01] Mike: Let us ship on Friday.\n[10:00:09] Emily: Agreed.\n", encoding="utf-8")
     code = Leg(text="## Summary\nShip on Friday.\n## Topics\n- release")
     p = routed(tmp_path, {"gemini": GeminiProvider(SECRET), "code": code})
     res = callnotes.make_notes(md, "m", "en", provider=p)
@@ -315,7 +315,7 @@ def test_notes_written_after_a_switch_name_the_ai_that_took_over(tmp_path):
     """Acceptance 4 end to end: the notes' AI has no credit, the chain moves to the Claude account, and the notes file
     (which the call page reads) says the Claude account made them."""
     md = tmp_path / "2026-11-26-1000-sync.md"
-    md.write_text("# Live transcript: Sync\n[10:00:01] Mike: Let us ship on Friday.\n[10:00:09] Emily: Agreed.\n")
+    md.write_text("# Live transcript: Sync\n[10:00:01] Mike: Let us ship on Friday.\n[10:00:09] Emily: Agreed.\n", encoding="utf-8")
     gem = Leg("Gemini: HTTP 429 (RESOURCE_EXHAUSTED credit-depleted)")
     code = Leg(text="## Summary\nShip on Friday.\n## Topics\n- release")
     res = callnotes.make_notes(md, "m", "en", provider=routed(tmp_path, {"gemini": gem, "code": code}))
@@ -351,7 +351,7 @@ def test_routing_ping_precheck_end_to_end(tmp_path, monkeypatch, capsys):
     legs = {"gemini": Leg("Gemini: HTTP 429 (RESOURCE_EXHAUSTED credit-depleted)")}
     monkeypatch.setattr(routing, "make_legs", lambda *a, **k: legs)
     assert routing.main(["ping", "--route", "gemini", "--precheck"]) == 0
-    st = json.loads(state.read_text())["gemini"]
+    st = json.loads(state.read_text(encoding="utf-8"))["gemini"]
     assert st["down"] is True and st["reason"] == "credit"
     assert SECRET not in capsys.readouterr().out
     legs["gemini"] = Leg("URLError: timed out")
@@ -424,7 +424,7 @@ def test_no_credit_during_the_tips_switches(tmp_path, monkeypatch):
                        chain=["gemini", "api"])
     c = complete(p)
     assert c.error is None and c.route == "api" and c.switched_from == "gemini"
-    row = json.loads((tmp_path / "ai-switches.jsonl").read_text().splitlines()[-1])
+    row = json.loads((tmp_path / "ai-switches.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert (row["job"], row["from"], row["to"], row["reason"]) == ("tips", "gemini", "api", "credit")
 
 
@@ -477,7 +477,7 @@ def test_precheck_asks_the_notes_model_and_a_failure_stays(tmp_path, monkeypatch
     args = ["ping", "--route", "gemini", "--precheck", "--job", "tips=gemini-3.5-flash-lite", "--job", "after="]
     assert routing.main(args) == 0
     assert leg.models == ["gemini-3.5-flash-lite", "gemini-3.8-flash"]      # the notes' default model is asked
-    st = json.loads(state.read_text())["gemini"]
+    st = json.loads(state.read_text(encoding="utf-8"))["gemini"]
     assert st["down"] is True and st["reason"] == "quota"
     leg.bad_model = None
     assert routing.main(["ping", "--route", "gemini", "--precheck", "--job", "after=gemini-3.8-flash"]) == 0
@@ -549,7 +549,7 @@ def test_gemini_quota_reached_is_apart_from_no_credit(tmp_path, monkeypatch):
     c = complete(p)
     assert c.error is None and c.route == "code"
     assert p.state.read()["gemini"]["reason"] == "quota"
-    row = json.loads((tmp_path / "ai-switches.jsonl").read_text().splitlines()[-1])
+    row = json.loads((tmp_path / "ai-switches.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert row["reason"] == "quota"
 
 

@@ -9,20 +9,20 @@ from test_presentation_rules import T  # noqa: F401  (module fixture: the record
 def test_an_on_them_card_does_not_fire_on_a_colleague(T, tmp_path):
     stem = tmp_path / "call.md"
     (tmp_path / "call.cards.json").write_text(json.dumps([{"id": "price", "triggers": ["how much does it cost"], "on": "them",
-                                                           "gist": "Price", "cooldown_s": 0}]))
+                                                           "gist": "Price", "cooldown_s": 0}]), encoding="utf-8")
     tips = tmp_path / "call.tips.jsonl"
-    tips.write_text("")
+    tips.write_text("", encoding="utf-8")
     c = T.Cards(stem, tips)
     sides = {"S1": "team", "S2": "client"}
     T.Cards.side_of_sid = sides.get
     try:
         c.check(T.Line(channel="them", t=1.0, lang="en", text="So how much does it cost per seat?", sid="S1"))
-        assert tips.read_text() == ""                               # our colleague asked: no card
+        assert tips.read_text(encoding="utf-8") == ""                               # our colleague asked: no card
         c.check(T.Line(channel="them", t=2.0, lang="en", text="So how much does it cost per seat?", sid="S2"))
-        assert '"card": "price"' in tips.read_text()                # the client asked: the card
+        assert '"card": "price"' in tips.read_text(encoding="utf-8")                # the client asked: the card
         c.last.clear()
         c.check(T.Line(channel="them", t=3.0, lang="en", text="how much does it cost", sid=None))
-        assert tips.read_text().count('"card": "price"') == 2       # unknown speaker: as before
+        assert tips.read_text(encoding="utf-8").count('"card": "price"') == 2       # unknown speaker: as before
     finally:
         T.Cards.side_of_sid = None
 

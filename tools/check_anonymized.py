@@ -21,7 +21,8 @@ GENERIC = [
 ]
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", "runs", "venv", ".venv", ".metrics", "target",   # + quality-gate output (ub-mode)
              "Claude outputs",   # the owner's private working folder, ignored by git
-             ".build"}           # SwiftPM build output (app/.build), ignored by git
+             ".build",           # SwiftPM build output (app/.build), ignored by git
+             "node_modules", "dist"}   # W4: the Windows shell's npm packages and Vite output (win/app), ignored by git
 SKIP_FILES = {"LICENSE", ".coverage"}          # the copyright line names the author on purpose
 # Made-up IDs in self-tests (all one digit, or 0-9a-f in order) are not real IDs.
 FAKE_ID = re.compile(r"^(?:([0-9a-f])\1*|(?:0123456789abcdef)+)$")
@@ -30,7 +31,8 @@ TEXT_EXT = {".py", ".md", ".json", ".yaml", ".yml", ".txt", ".sh", ".swift", ".h
 
 def skipped(parts) -> bool:
     """A skipped folder, or a SwiftPM scratch path (`swift build --scratch-path .build-<name>`)."""
-    return bool(set(parts) & SKIP_DIRS) or any(x.startswith(".build-") for x in parts[:-1])
+    return bool(set(parts) & SKIP_DIRS) or any(x.startswith(".build-") for x in parts[:-1]) or \
+        "/win/spike/models/" in "/".join(parts)   # W3: downloaded speech models (third-party cards), ignored by git
 
 
 def files(root: Path):

@@ -53,7 +53,7 @@ final class PhoneCalendarSync {
         started = true
         eventsSub = CalendarService.shared.$events.dropFirst().debounce(for: .seconds(60), scheduler: DispatchQueue.main)
             .sink { _ in MainActor.assumeIsolated { PhoneCalendarSync.shared.sync() } }
-        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("phone_calendar")); defer { span.end() }
             MainActor.assumeIsolated { PhoneCalendarSync.shared.sync() }
         }
     }

@@ -22,7 +22,7 @@ def test_the_module_exists_is_linked_and_points_to_talk_md():
 
 def _deck(tmp_path):
     deck = tmp_path / "deck.json"
-    deck.write_text(json.dumps({"slides": [{"n": 1, "title": "A", "text": "x"}]}))
+    deck.write_text(json.dumps({"slides": [{"n": 1, "title": "A", "text": "x"}]}), encoding="utf-8")
     return deck
 
 
@@ -34,7 +34,7 @@ def test_the_speech_document_goes_first_in_the_talk_material(tmp_path):
     others = []
     for i in range(9):
         f = tmp_path / f"speech-part{i}.md"
-        f.write_text(f"part {i}")
+        f.write_text(f"part {i}", encoding="utf-8")
         others.append({"path": str(f), "kind": "file", "status": "full"})
     run.request = {"deck": str(_deck(tmp_path)), "deck_lines": "", "speech_doc": str(sd)}
     run.manifest = others

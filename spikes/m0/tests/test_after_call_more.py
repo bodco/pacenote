@@ -23,7 +23,7 @@ def fake_notion(monkeypatch, props):
                                           ("rich_text", "text"), ("people", None)])
 def test_risk_written_with_project_link(tmp_path, monkeypatch, capsys, ptype, expect):
     cfg = tmp_path / "p.md"
-    cfg.write_text("**risks_db**: `collection://db1`\n**project_page_id**: `pp`\n")
+    cfg.write_text("**risks_db**: `collection://db1`\n**project_page_id**: `pp`\n", encoding="utf-8")
     calls = fake_notion(monkeypatch, {"Risk": {"type": "title"}, "Project": {"type": ptype}})
     assert risk_notion.main(["--project-config", str(cfg), "--title", "Pilot may slip", "--call", "Weekly, 1 Oct",
                              "--project-name", "Demo"]) == 0
@@ -50,7 +50,7 @@ def test_risk_without_call_and_a_failing_notion(monkeypatch, capsys):
 
 def test_secrets(tmp_path, monkeypatch):
     f = tmp_path / "s.env"
-    f.write_text("# c\nexport MY_TOKEN = \"abc\"\nOTHER='x'\n")
+    f.write_text("# c\nexport MY_TOKEN = \"abc\"\nOTHER='x'\n", encoding="utf-8")
     monkeypatch.delenv("MY_TOKEN", raising=False)
     assert secret_store.load_secret("MY_TOKEN", str(f)) == "abc" and secret_store.load_secret("OTHER", str(f)) == "x"
     monkeypatch.setenv("MY_TOKEN", " env ")
@@ -123,7 +123,7 @@ def test_cli_entry_points(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(rehearse, "questions", lambda base, lang, model, **k: {"ok": True, "questions": ["Q1"]})
     monkeypatch.setattr(rehearse, "score", lambda base, answers, lang, model: {"ok": True, "n": len(answers)})
     ans = tmp_path / "a.json"
-    ans.write_text('[{"q": "Q1", "a": "A"}]')
+    ans.write_text('[{"q": "Q1", "a": "A"}]', encoding="utf-8")
     assert rehearse.main(["questions", "--base", "b"]) == 0 and json.loads(capsys.readouterr().out)["questions"] == ["Q1"]
     assert rehearse.main(["score", "--base", "b", "--answers", str(ans)]) == 0 and json.loads(capsys.readouterr().out)["n"] == 1
     assert rehearse.main(["score", "--base", "b", "--answers", str(tmp_path / "none")]) == 1
@@ -140,8 +140,8 @@ def test_cli_entry_points(tmp_path, monkeypatch, capsys):
 def test_rehearsal_material_and_questions(tmp_path):
     base = str(tmp_path / "call")
     assert rehearse.material(base) == "(no preparation)"
-    (tmp_path / "call.brief.md").write_text("B")
-    (tmp_path / "call.slides.json").write_text("[]")
+    (tmp_path / "call.brief.md").write_text("B", encoding="utf-8")
+    (tmp_path / "call.slides.json").write_text("[]", encoding="utf-8")
     assert rehearse.material(base) == "BRIEF.MD:\nB\n\nSLIDES.JSON:\n[]"
     out = rehearse.questions(base, "en", "m", Prov('{"questions": [{"q": "Why?"}, "How" , "", {"q": " "}]}'))
     assert out["questions"] == ["Why?", "How"]

@@ -30,6 +30,8 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Iterable, List, Optional
 
+from .call_lists import is_nothing
+
 DEFAULT_MIN = 30.0
 EXTEND_MIN = 15.0               # "I have some time": the call may run this much past the moment it was said
 WRAP_FRACTION = 0.85            # the "may be ending" wrap check not before this share of a known budget
@@ -218,6 +220,44 @@ def card_texts(gaps: List[dict], uk: bool, say_uk: Optional[bool] = None) -> dic
     phrase = ("Поки є час: хто бере \"{}\" і до якої дати?" if say_uk
               else "While we have time: who takes \"{}\" and by when?").format(first)
     return {"gist": gist, "items": items, "phrase": phrase}
+
+
+CLOSING_UID = "closing-promises"     # PB-252: never "wrap...", the wrap checkpoint's uids
+CLOSING_BEFORE_S = 300.0             # 5 minutes before the end of a known budget
+CLOSING_MIN_S = 600.0                # never in the first 10 minutes (a goodbye 4 minutes in is no end)
+CLOSING_ITEMS = 10
+
+
+def best_points(sheet: Optional[dict]) -> List[str]:
+    """The Sheet's best outcome points (visible, not replaced)."""
+    out = []
+    for b in (sheet or {}).get("blocks") or []:
+        if not isinstance(b, dict) or b.get("type") != "best_outcome" or b.get("visible") is False:
+            continue
+        for f in b.get("facts") or []:
+            if isinstance(f, dict) and str(f.get("text") or "").strip() and not f.get("superseded_by") \
+                    and f.get("status") not in ("not_found", "gone", "removed"):
+                out.append(str(f["text"]).strip())
+    return out
+
+
+def closing_texts(sit: Optional[dict], agenda: Iterable[tuple], sheet: Optional[dict], uk: bool) -> dict:
+    """PB-252: the closing card: our promises with their dates ("no date" when none was said), theirs, the agenda items
+    still todo and the best outcome points no decision of the call matches."""
+    sit = sit or {}
+    nd = "без дати" if uk else "no date"
+    ours = ["{}{} ({})".format("Наше: " if uk else "Ours: ", str(a.get("what") or "")[:90], str(a.get("due") or "") or nd)
+            for a in sit.get("actions") or [] if isinstance(a, dict) and not is_nothing(str(a.get("what") or ""))]
+    theirs = ["{}{}{} ({})".format("Їхнє: " if uk else "Theirs: ", str(a.get("who") or "") + ": " if a.get("who") else "",
+                                   str(a.get("what") or "")[:90], str(a.get("due") or "") or nd)
+              for a in sit.get("theirs") or [] if isinstance(a, dict) and not is_nothing(str(a.get("what") or ""))]
+    open_ = [re.sub(r"^\d+\.\s+", "", str(t).strip()) for t, st in agenda if str(t).strip() and st == "todo"]
+    decided = [str(d) for d in sit.get("decisions") or [] if not is_nothing(str(d))]
+    open_ += [p for p in best_points(sheet) if not any(_matches(p, d) for d in decided) and p not in open_]
+    left = ["{}{}".format("Не покрито: " if uk else "Not covered: ", x[:90]) for x in open_]
+    items = (ours + theirs + left)[:CLOSING_ITEMS]
+    gist = "⏱ Перед завершенням: обіцянки і що не покрито" if uk else "⏱ Before you close: promises and what is not covered"
+    return {"gist": gist, "items": items}
 
 
 class TimeCoach:

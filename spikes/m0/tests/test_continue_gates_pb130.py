@@ -73,12 +73,12 @@ def missing_on_continue(menu_bar: str, engine_continue: str) -> list:
 
 
 def test_continue_passes_every_gate_of_a_normal_start():
-    menu = (SRC / "MenuBar.swift").read_text()
+    menu = (SRC / "MenuBar.swift").read_text(encoding="utf-8")
     start = start_text(menu)
     # every gate must be found on the real start path, else a renamed helper makes the check pass on nothing
     unread = [g for g, (sp, _, _) in GATES.items() if not _has(start, sp)]
     assert not unread, f"the start path was not read in full ({unread} not found): the check would pass on nothing"
-    miss = missing_on_continue(menu, (SRC / "CallEngineContinue.swift").read_text())
+    miss = missing_on_continue(menu, (SRC / "CallEngineContinue.swift").read_text(encoding="utf-8"))
     assert not miss, "Continue call skips start gates of a normal start: " + "; ".join(miss)
 
 
@@ -152,7 +152,7 @@ def glue_missing(text: str) -> list:
 
 
 def test_open_part_rule_is_used_by_the_glue():
-    miss = glue_missing((SRC / "CallEngineContinue.swift").read_text())
+    miss = glue_missing((SRC / "CallEngineContinue.swift").read_text(encoding="utf-8"))
     assert not miss, "the open part rule is not applied: " + "; ".join(miss)
 
 
@@ -244,7 +244,7 @@ def continue_opens_fresh_window(menu_bar: str) -> bool:
 
 
 def test_continue_opens_a_fresh_tips_window():
-    menu_bar = (SRC / "MenuBar.swift").read_text()
+    menu_bar = (SRC / "MenuBar.swift").read_text(encoding="utf-8")
     assert continue_opens_fresh_window(menu_bar), \
         "Continue call reuses part 1's ended tips window: pass fresh: true and skip the reuse branch when fresh"
 

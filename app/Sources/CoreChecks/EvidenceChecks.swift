@@ -444,6 +444,9 @@ func evidenceS5PB88() {
     expect((en["mem.line.on"] ?? "").contains("{today}") && (uk["mem.line.on"] ?? "").contains("{today}")
            && (en["mem.today.pct"] ?? "").contains("of your limit"), "PB-158: the one line carries today's use")
     expect(!keys.contains { (en[$0] ?? "").contains("5-hour") }, "PB-158: no 5-hour limit words")
+    // PB-289: the build's stage "memory" has its own text; sheet.st.memory stays the on-demand read before a build
+    expect(en["sheet.st.project_memory"] == "Reading project memory" && uk["sheet.st.project_memory"] == "Читаю пам'ять проєкту"
+           && en["sheet.st.memory"] != en["sheet.st.project_memory"], "PB-289: the project memory stage text in both catalogs")
     // PB-122 legal-T3: mem.consent.local (named by the SX3 spec, section 10) went with PB-158; its successor is mem.ai.local
     expect(en["mem.consent.local"] == nil && !(en["mem.ai.local"] ?? "").lowercased().contains("stay"),
            "PB-122 legal-T3: the local reading line no longer promises that documents stay on this Mac")

@@ -62,7 +62,7 @@ class Clock:
 
 
 def items(path):
-    return [json.loads(x) for x in path.read_text().splitlines()]
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
 
 
 def outline(T, tmp_path):
@@ -74,10 +74,10 @@ def outline(T, tmp_path):
     for x in secs:
         if x["who"] is None:
             del x["who"]
-    (tmp_path / "call.outline.json").write_text(json.dumps({"sections": secs}))
-    (tmp_path / "call.slides.json").write_text(json.dumps({"slides": FIX["slides"]}))
+    (tmp_path / "call.outline.json").write_text(json.dumps({"sections": secs}), encoding="utf-8")
+    (tmp_path / "call.slides.json").write_text(json.dumps({"slides": FIX["slides"]}), encoding="utf-8")
     tips = tmp_path / "call.tips.jsonl"
-    tips.write_text("")
+    tips.write_text("", encoding="utf-8")
     o, sl = T.Outline(stem, tips), T.Slides(stem, tips)
     o.slides_src = sl
     sl.refresh()
@@ -148,9 +148,9 @@ def test_slides_without_an_outline_still_track(T, tmp_path):
     T.UI["lang"] = "en"
     T.MEETING["call_type"] = "presentation"
     stem = tmp_path / "call.md"
-    (tmp_path / "call.slides.json").write_text(json.dumps({"slides": FIX["slides"]}))
+    (tmp_path / "call.slides.json").write_text(json.dumps({"slides": FIX["slides"]}), encoding="utf-8")
     tips = tmp_path / "call.tips.jsonl"
-    tips.write_text("")
+    tips.write_text("", encoding="utf-8")
     o, sl = T.Outline(stem, tips), T.Slides(stem, tips)
     o.slides_src = sl
     o.refresh()                                              # slides not read yet: nothing

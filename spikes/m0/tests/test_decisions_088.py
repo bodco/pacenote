@@ -52,7 +52,7 @@ def call_file(tmp_path, decisions=("Orbit pilot goes to Northwind first",), risk
     md = live / "2026-10-12-1000-orbit-weekly.app.md"
     shutil.copy(FIX / "demo-call.md", md)
     (live / (md.name + ".tips.jsonl")).write_text(json.dumps({"kind": "situation", "decisions": list(decisions),
-                                                               "risks": [{"what": r} for r in risks]}) + "\n")
+                                                               "risks": [{"what": r} for r in risks]}) + "\n", encoding="utf-8")
     return md
 
 
@@ -272,7 +272,7 @@ def test_decision_conflict_card_on_a_synthetic_call(tmp_path):
     proj = tmp_path / "Orbit"
     (proj / "pacenote").mkdir(parents=True)
     (proj / "pacenote" / "decisions.md").write_text(D.snapshot_text(
-        [{"date": "2026-10-12", "title": "Orbit pilot goes to Northwind first", "stated_by": "Emily Clark", "area": "Scope"}], "now"))
+        [{"date": "2026-10-12", "title": "Orbit pilot goes to Northwind first", "stated_by": "Emily Clark", "area": "Scope"}], "now"), encoding="utf-8")
     act = load_active_decisions(str(proj))
     assert act[0]["title"] == "Orbit pilot goes to Northwind first" and load_active_decisions("") == []
     c = decision_conflict_card(act[0], {"n": 0, "who": "Mike Johnson", "t": "10:01:00",
@@ -288,7 +288,7 @@ def test_decision_conflict_in_the_engine(tmp_path):
     proj = tmp_path / "Orbit"
     (proj / "pacenote").mkdir(parents=True)
     (proj / "pacenote" / "decisions.md").write_text(D.snapshot_text(
-        [{"date": "2026-10-12", "title": "Orbit pilot goes to Northwind first", "stated_by": "Emily Clark"}], "now"))
+        [{"date": "2026-10-12", "title": "Orbit pilot goes to Northwind first", "stated_by": "Emily Clark"}], "now"), encoding="utf-8")
     seen = {}
 
     def resp(model, user):

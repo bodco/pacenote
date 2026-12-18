@@ -218,7 +218,8 @@ written in the last minutes waits for the next launch; a clashing file stays whe
 
 ## 3. Requirements
 
-- An Apple Silicon Mac (M1 or newer), macOS 14.2 or newer.
+- An Apple Silicon Mac (M1 or newer), macOS 14.2 or newer. Windows 10 or 11: the preview client, see
+  [windows.md](windows.md).
 - Xcode Command Line Tools (`xcode-select --install`; `install.sh` offers it if missing).
 - Python 3.10+ (`brew install python@3.12`).
 - ~2.5 GB free disk (model + venv). Optional: ~30 MB for speaker identification, ~1.2 GB
@@ -431,6 +432,22 @@ default is facts or silence: answers to questions, facts for the live topic, "fi
 date", "your turn" and red flags. Turn proactive tips on in ⚙ Call when you want them
 (`tips.proactive` in `settings.yaml`).
 
+**Call modes by call type (the app, PB-250).** The tips window's menu (⋯) shows the call type and
+its mode. The type comes from the calendar event (its title and the audience, for example "stand-up",
+"daily" or "1:1" in the title) unless you picked one for this meeting series:
+
+| Call type | Mode | What you see |
+|---|---|---|
+| Client call, Rehearsal | All tips | Everything, as before |
+| Client stand-up, Internal daily, PM stand-up | Only when you are asked | A tip only when someone names you or asks you, or it is your turn; no risk or question cards |
+| 1:1 | Notes only | No live tips; the speech card, the agenda and HELP NOW stay |
+
+A call of no listed type gets all tips. Pick another type in the menu and it is kept for every call of
+the series; "Reset to the type from the calendar" forgets the pick. Cards a mode does not show still
+go into the notes (the call picture, commitments and the wrap-up keep running). Prepared cards and
+Meeting Sheet cards follow the mode too: in "Only when you are asked" and "Notes only" they are not
+shown; HELP NOW always answers, and "Only when you are asked" keeps "Your turn: slide N".
+
 **When you ask the questions.** Any call can switch between you asking and you being asked.
 The skill notices the stretches where you ask and the other side answers, tracks your
 planned questions (asked, answered, partial) and tips where an answer is vague. The wrap-up
@@ -561,6 +578,12 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   English client starts with English first and keeps your other Settings languages. In a mixed call the menu also has
   "Tips in" (UK or EN); switching to one language also moves the tips to it, once the recorder confirms (the message
   says "Call and tips language"). A mixed row lists at most three languages. Below 760 px the strip has two rows.
+- **Another language heard (PB-267):** when about 20 s of the recent speech is in a language the call does not allow
+  (Ukrainian on an English-only call), a strip under the header says "Sounds like Ukrainian." with **Add Ukrainian**
+  (keeps the call's languages and adds it), **Switch to Ukrainian** (that language only) and **Not now**. Add and
+  Switch work like a pick in the language menu (also kept for the project's next call), and the lines heard in that
+  language since then are transcribed again in it. Not now hides it for this call; each language is asked at most once
+  per call. Russian is never offered.
 - **"Now speaking" line** under it (with speaker identification on): `🗣 Maria` or
   `🗣 Speaker 2`. Click it to rename that speaker, move one line to someone else ("this line
   was someone else") or merge two speakers. Hidden when you speak or nobody does.
@@ -830,12 +853,15 @@ admin history take?" finds the fact "Admin audit logs: 16 h".
   you can judge on your own calls whether it helps. The "Local AI (Ollama)" switch in ⚙
   Display turns it off for a call; when Ollama is not running the layer is `off` with the
   reason and the recorder retries every 30 s.
-- **16 GB Mac.** `bge-m3` takes about 1.2 GB next to Whisper (about 1.6 GB); a call makes
-  about 7 short embedding requests a minute. The built-in engine uses 2 processor threads and
-  indexing runs at background priority (`defaults write io.github.example.livetips embedThreads -int 4`
+- **16 GB Mac.** `bge-m3` takes about 1.2 GB next to Whisper (about 1.6 GB). Since PB-272 the call's lines are
+  embedded together in one request every 6 seconds (`semantic_batch_s`; a question of the other side goes at once),
+  and not at all while the call has no fact and no card to match (HELP NOW embeds the recent lines when you press it, within the same 2 seconds it waited before);
+  the semantic summary line in the log gives the batches and the skipped lines. The built-in engine uses 2 processor threads and
+  indexing runs at background priority (`defaults write <bundle id> embedThreads -int 4`
   gives the engine more threads). Since 0.26.3 the built-in engine is not kept running: it starts when a call, the
   index or a brief needs it (about a second) and quits after 10 minutes without work, so it frees its memory between
-  calls; during a call it stays up (`defaults write io.github.example.livetips embedIdleExit -int 0` keeps it running
+  calls; after a call it quits within a minute once nothing uses it (`embed_release_s`, 40 s), while the call's
+  quality check, project memory or `lt index` still work it stays up; during a call it stays up (`defaults write <bundle id> embedIdleExit -int 0` keeps it running
   all the time, another number sets the idle seconds). Pre-index before the call. Under memory
   pressure set `index_enabled: false` (no background indexing) or `semantic_enabled: false`
   in `config.json`.
@@ -1318,10 +1344,24 @@ What it does:
   the speech model, the local AI model; about 2.5 GB in total) with a tick next to each step.
   Nothing needs an administrator password.
 - Settings, projects and local app data live in `~/Library/Application Support/LiveTips` for the standard
-  build (`io.github.example.livetips`, any bundle id ending in `.livetips`, or an empty one). A side-by-side build with another bundle id keeps
+  build (the Prod bundle id, any bundle id ending in `.livetips`, or an empty one). A side-by-side build with another bundle id keeps
   its own folder `~/Library/Application Support/LiveTips-<last part of the id>` (for example
   `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
   are kept as is; nothing is moved or deleted on disk.
+- **Prod and Dev are two separate apps (PB-278).** The Dev build (the owner's and a few testers') has its own bundle id
+  (from its variant file), its own folder `LiveTips-dev`, its own Keychain items and its own update feed, and Home
+  shows a small **Dev** label next to the Pacenote mark; Prod (bundle id unchanged) shows no label. First install of Dev:
+  one manual install of the Dev disk image (drag it to Applications), then give the microphone and screen recording
+  permissions again (macOS keeps them per app), and sign in once; API keys and other passwords are kept per app, so enter them
+  again too. After that Dev updates itself through Sparkle. On the first launch, if the old Volya app of this Mac
+  left settings in the `LiveTips` folder and that install talked to the Dev server (Dev checks the signing key of the plan
+  data the old install saved, and the server of the old app if it is still installed; if neither tells, nothing is copied,
+  so launch Dev once before you delete the old app), Dev **copies** (never moves) the
+  settings, projects and call data into `LiveTips-dev` and says so once; the speech engine and models are downloaded again in
+  Settings > Components. A `LiveTips` folder of a Prod install is never copied. After the copy works, remove the old Volya
+  app; the old folder stays where it is until you delete it yourself. With a work folder set, Dev keeps its data (state,
+  calls, logs) in `<work folder>/Tools/LiveTips-dev` and Prod keeps it in `<work folder>/Tools/LiveTips` as before, so the
+  two apps never write into the same data; the carry-over copies that data too.
 - Expect rough edges, and report them with log lines, never with transcripts.
 
 ### 14.1 App or skill
@@ -1617,6 +1657,27 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   (`gentle:` lines, budget 15% of one core); a main thread stall over 250 ms goes to `logs/app.log` (`stall:`).
   Defaults key `embedThreads` (above 0) still sets the server's threads; core `config.json` key `index_gentle`
   overrides a number for `lt index`.
+- **Embeddings on the Neural Engine or the GPU, an indexer CPU budget and a settle rule (PB-273).** On Apple Silicon
+  the built-in model server can run the same bge-m3 through CoreML (Neural Engine or GPU) when the half precision
+  model `model_fp16.onnx` sits next to the int8 one in `models/bge-m3-int8/` (Components does not install it yet;
+  `python -m livetips_m0.embed_accel_bench --download` does) (`rules/index.yaml > gentle >
+  embed_server > backend`: `auto`, or `cpu` to never use it). The server always starts on the CPU model, prepares
+  CoreML in the background (only after 30 s without a call or a preparation; one that starts meanwhile puts it off)
+  and moves to it only when the probe texts give the same vectors as the CPU model (each
+  cosine at least 0.98, pair scores within 0.03, for every input length on its own: short lines and long texts the size
+  of an index chunk, in English and Ukrainian), so the vectors already in your indexes stay valid and nothing is
+  rebuilt; if CoreML fails later, it goes back to the CPU model and writes one line about it (the error class only).
+  Its replies say which one answered (`backend`). The indexer now has its own CPU budget (`gentle > budget >
+  indexer_cpu_pct`, 15% of one core for the model server and the pass together) while CoreML answers: after every
+  batch the pass sleeps until that stretch stayed within the budget. On the CPU model the budget is only measured (a
+  batch of 8 chunks costs 80-160 CPU seconds there, and sleeping for the budget would make indexing about 12 times
+  slower), and the earlier gentle pacing stays (batches, a pause, a wait under load). `lt index` writes
+  `gentle: indexer cpu ...` to `logs/index.log` once a minute (on the CPU model marked `not paced on the cpu model`;
+  the app's own `gentle: app cpu` line stays, it counts the app's own CPU). A project memory pass sleeps at most 30 s
+  for the budget and then leaves the rest of that file for later. A file
+  changed less than 2 minutes ago (a brief or a transcript still being written) keeps its old search rows and is
+  indexed once it settles: `lt index` waits for it (at most 10 minutes), a project memory pass leaves a brief to the
+  next pass.
 - **Project memory (GraphRAG G2, PB-52; on by default since PB-158, turn it off in Settings > AI > Project memory).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
   the stored site pages of your Meeting Sheets mention, with quotes. Since PB-158 (owner decision 01.12) it is on by
@@ -2031,15 +2092,28 @@ is installed or removed during a call. About keeps the app's signature and Manag
 
 **Speech model (PB-263, rules/asr.yaml).** After the model downloads (or once after an app update, on a Mac that
 already has it), Pacenote measures how fast this Mac transcribes short phrases, and every call updates the measure
-(seconds only, no text). When Large v3 Turbo does not keep up with headroom (under 2x real time, 2.5x on battery),
-calls use the lighter Small model, so battery never gets a heavier model than power; that measure after an update also
-downloads Small (about 490 MB) in the background when no call runs. The Speech model section of Settings > Components
+(seconds only, no text). When Large v3 Turbo does not keep up with headroom (since PB-271: the limits and the accuracy
+check below), calls use a lighter model, so battery never gets a heavier model than power; that measure after an update also
+downloads that model in the background when no call runs. The Speech model section of Settings > Components
 shows the model of calls and its measured speed; you can choose a model yourself instead of Automatic, and a model
 that is not on this Mac yet comes with the Download button (a call never downloads anything). A recording transcribed
 from a file keeps Large v3 Turbo (or the model you chose): it has no real time to keep up with. The model never changes
 during a call: when 2 or more phrases wait, the recorder transcribes the waiting phrases of each side together (up to
 24 s; the other side's turn in between is not a pause) and cuts longer pieces until the queue is empty, so no line is
 lost, and End call still ends the call at once.
+
+**Speech model by real-time factor (PB-271).** The measure is a real-time factor (RTF: seconds of transcribing per
+second of speech, about 30 s of spoken reference sentences per pass), stored per model in `asr_model.json`. While Large
+v3 Turbo stays at RTF 0.6 or less (0.4 on battery) it is kept. Above that, Automatic takes a faster model of the same
+family (Large v3 Turbo q8 or q4, the same model with smaller weights) only when its word error rate on our reference
+calls (Ukrainian, English and mixed, from the anonymized bench transcripts, `tools/asr_model_wer.py` on a Mac) is no
+more than 1 point worse on each; Small and any model without such numbers are never taken by themselves, only when
+you choose them. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
+first). Settings > Components > Speech model says why: the measured RTF, the limit and the model it picked or that
+none is as accurate yet. An app update that changes which models may be picked measures them once again. When more
+than 20 phrases wait during a call, live translation pauses until the queue is back at 2;
+the recorder log says when it pauses and resumes. The usage log's `call_ended` gets the call's RTF and longest queue
+as buckets (`asr_rtf`, `queue_peak`).
 
 **What's new (0.16.0).** After an update, once, Pacenote shows what changed since the version you last saw, only
 what applies to you (for example, your AI provider), and a setup step you have not done yet, such as choosing the
@@ -2140,8 +2214,27 @@ month and a state chip per call. A series has What changed, the commitments and 
 that stay open as the panel. The Team tab has Calls and Overview as a segmented group and a row per colleague's call.
 Notices are white banners with the icon and border of their level (VoiceOver reads the level's word) and Close; a
 question such as End call? is a panel whose buttons are never red; the AI status is a chip with the list of AI routes. A narrow window puts the side column under
-the main one. Call pages, preparation, Settings and onboarding (groups 2 to 5) keep their current layouts until their
-steps. Roadbook and Broadsheet look as before.
+the main one. Call pages, preparation and Settings keep their current layouts until their steps; the onboarding and
+the service windows have their Volya layout since PB-9 (below). Roadbook and Broadsheet look as before.
+
+**Onboarding and the service windows laid out like the rest (PB-9, layouts R6).** The onboarding steps (permissions
+included), the sign-in window, the What's new window after an update, the Components window and the What to install
+list of the onboarding now use the layout of the other screens, in every
+style and mode. In Roadbook, Classic and Broadsheet: a left-aligned head in the style's display face with the step or
+the version as its small meta line, flat blocks under a rule instead of rounded grey cards, square framed fields with
+mono labels in the sign-in window, and the buttons on a rule at the bottom. An error that belongs to no field (an
+install that failed with Retry, no Python, a refused sign-in, Pacenote's server out of reach) sits on a tinted block
+with a bar in the danger colour. In Volya the same windows have white cards, the rounded progress bar, rounded fields,
+a Volya title and the state of each part in What to install as a chip with its word. The steps, texts, checks, buttons and
+window sizes are the same as before (the onboarding and What's new 760 x 680 pt, Components 640 x 640 pt, sign-in
+420 pt wide); a long text wraps or scrolls. The confirmation dialogs drawn by macOS are unchanged, and Settings >
+Components and Settings > Help > What's new keep the layout of Settings. For developers: `LT_SHEETSHOTS_ONLY=pb9 LiveTips --render-sheet-shots <out>` draws these windows in every style, Light
+and Dark, English and Ukrainian. A plain `--render-sheet-shots` run (the gate) draws each of these 20 screens once,
+rotated over the four styles, Light and Dark, English and Ukrainian. On every onboarding step the main button is in
+the same place at the bottom right, with a status line under it; on What to install that is "Install selected" or "Continue without extras".
+When an install fails, Python is missing or parts are downloading, the message is a block just above the bottom rule,
+so the button does not move. The heading of the required parts gives the size and the usual minutes while a part is
+still to install and says "Required · can't be removed" once everything is installed. In the sign-in window "Quit Pacenote" and the policy links take their own rows when they do not fit on one.
 
 **The default style depends on the build (0.28.0, PB-152).** The standard Pacenote build opens in Broadsheet; another
 build may pick its own default style (Roadbook, Broadsheet or Volya). A fresh install and a config without a style start
@@ -2974,7 +3067,11 @@ confirmed it (a project with a read-only copy keeps it in the copy); a project k
   (fragments every 10 seconds): a crash loses at most the last seconds. Quitting Pacenote saves it first. This is the
   layout of a project kept on this Mac only and of the read-only copy; for a project kept on the server alone the file
   is written in the app's temporary workspace, uploaded, and removed from the Mac when the server has confirmed it, and
-  the call page plays it from the server.
+  the call page plays it from the server. Play always opens Pacenote's own player window (sound and video); the
+  recording is never handed to the Mac's default app, because Music or QuickTime could keep a copy of it outside
+  Pacenote's folders. For a project on the server, opening the call page brings back only that call's own files
+  (not the other calls of the series on the same day) as a temporary copy that is never uploaded again; the copy is
+  removed when the page closes, and Show in Finder is hidden while the file is not on this Mac.
 - **Google Drive.** Upload by a click on the call page (the default), or Upload every recording after the call. It goes
   to the account in Settings > Call recording (any account added in Integrations > Google that allows the export), into
   My Drive > Pacenote > <project>, with the `drive.file` permission: Pacenote sees only the files and folders it made.
@@ -3524,8 +3621,13 @@ switched AI.
 **During the call.** The tips window takes the sheet directly: Questions become a checklist and an **Ask now** card
 when their topic comes up (never one you already asked; a preset without an Agenda block shows them as the agenda strip
 too, once); Red lines warn only when you sound like promising something
-on the list; every Agenda point that has options, what exists or what to decide gets its own fact card with those lines
-(shown once when the point comes up; the checklist strip stays as it was); an Agenda item that is a list ("3 to confirm") keeps its points in the sheet (the brief and the strip show the item as one line for now); facts answer with their source number "[2]"; Best outcome is checked before you close; Structure and
+on the list, once per point: a red line about prices, hours or dates warns when you name an amount, hours or a date as
+a promise (never when you refuse one, ask about it or put the answer off, such as "I will come back with a date"; a plain number such as "24/7", "version 2.5" or "by 1.5 seconds" is no date, "by 11.12" is; a date counts for any work you promise, such as "we'll ship it next week" or "we'll add SSO by Friday", never for a reply, a review, a quote or a plan to think it over, such as "we'll come back to you next week", "we'll confirm by Monday" or "I'll ask the team tomorrow"), in whatever language the call is, and on a client call (sales intro, upsell, repeat call, client sync) your
+own words are also checked against four general limits (new scope without "we will estimate it" or "separately", more
+than about 2 hours of work with no price, CR or estimate, changing or running something on the client's production
+outside the agreed plan, taking the blame before an RCA; "no charge" or "without a CR" does not count as a price or a CR), and a date you promise warns once when the sheet has no date
+red line; My focus points show when the other side names them, as before the sheet; every Agenda point that has options, what exists or what to decide gets its own fact card with those lines
+(shown once when the point comes up; the checklist strip stays as it was); an Agenda item that is a list ("3 to confirm") keeps its points in the sheet (the brief and the strip show the item as one line for now); facts answer with their source number "[2]"; Best outcome is checked before you close (never in the first 10 minutes); 5 minutes before the planned end, or once both sides say goodbye after 10 minutes (when the planned end is not known, at the first goodbye), one card lists our promises with their dates, theirs, and the agenda items and best outcome points not covered yet; Structure and
 roles gives the slides with a colleague's backup text. A stand-up sheet gives one "My update" card in the normal window,
 without Sales or slides. The card lists only real lines of your update (never "not found" and never a sentence about
 the sources); when the sheet has none, it lists your open Tracker items On me. **Prepare again** during the call refreshes the sheet with the transcript so far as a source;
@@ -3680,6 +3782,15 @@ remove it with the minus button; the list is saved in the app's settings and cop
   its words, before the line is shown in the tips window, saved in the transcript or sent to the AI for tips. The
   longer variant wins ("Lumen field" before "Lumen"); a variant inside another word is left alone.
 - Recordings transcribed after the call (Transcribe a recording) use the same dictionary.
+- The call's own terms go to the transcription model too, after your dictionary: the product, client, vendor and
+  tool names of the Meeting Sheet (its glossary), also when the brief has no "Names and aliases" section, then the
+  terms of the brief (PB-255).
+- **Suggested from past calls.** After each call Pacenote compares the call's terms with the past transcripts of the
+  project and lists spellings that sound like a term and came up at least twice, for example "Moov" heard as "Move".
+  Until you click **Add**, only the correct word goes to the transcription model (at most 5 such words, after the
+  dictionary, the Meeting Sheet and the brief, so they never push those names out) and the transcript text stays as
+  heard; **Add** puts the variant into the dictionary, **Dismiss** hides it for good. Only the terms, the variants and
+  a count are kept (`heard-suggestions.json` in the app folder), never a transcript line (PB-255).
 
 **Speakers block: one chevron.** The Speakers block above the tabs of the tips window has a large chevron on the
 right of its header and is collapsed by default: it shows only "Speakers · 12, 9 to name" (how many voices, and how
@@ -3956,6 +4067,12 @@ first launch without a network says so and offers Retry. For a project kept on t
 mode: a preparation needs the server, while a call still records and its files wait on the Mac until the server has
 them. Signing in alone sends nothing from your calls: what goes to the server depends on the project's mode (below).
 Audio is never sent to an AI; voice prints never leave your Mac.
+
+**Status: coming, not available yet.** Storage modes are built but switched off (`features.sx3`) in released builds
+until the follow-ups PB-279 to PB-283 land. Today the app shows no storage settings and no choice of mode: every project
+is kept on this Mac only, and a storage mode sends nothing to the Pacenote server (the account and the optional Sync
+setting work as before). The rest of this section, and every mention of a project "kept on the Pacenote
+server" in this document, describes the modes as they will work once they ship.
 
 **Where a project is kept (storage modes).** You choose for each project (with an account default and a one-click
 "same mode for all my projects"; an organization can forbid the first mode for its projects): **on this Mac only** (as
@@ -4558,6 +4675,19 @@ Since PB-99 app.log also notes a moment the app could not answer a click for mor
 Since PB-145 stage 2 the notes after a call add one line saying which AI wrote them, as
 `AI route: after_notes: answered by api (API key); tried before: code (switched)` (route names only).
 
+**Battery mode (PB-274).** Home, Settings, the Meeting Sheet, Get ready and the upcoming call page stop their
+periodic refresh while their window is hidden, minimized, covered or on another Space, and catch up once when you see
+them again; on battery they refresh 5 times less often. The menu bar's 2 second check runs every 10 seconds on battery
+while its panel is closed and no call is live, starting or ending (a call started from elsewhere may take up to 10
+seconds to show in the menu bar). On battery a call asks the local model for a translation once: when the model is not
+installed it is not asked again during that call ("translate: local: model not found, not asked again this call
+(battery)" in the recorder log), the configured AI route still translates. A stall line names the periodic task
+that ran ("last action tick.meeting_sheet 480 ms"; every repeating timer of the app has a name, for example
+`tick.call_status` or `tick.tips_feed`), and each of them is an os_signpost interval (subsystem
+`pacenote`, category `ticks`) in Instruments. `call_ended` adds `on_battery` (most of the call on battery) and
+`energy_mw`, the average power of the app and the recorder during the call as a range (0-100 to 3000+ mW), from the
+energy counter macOS keeps per process.
+
 **Start call answers at once.** Start call (on Home, in its "Start tips for this call" banner, on a call's page and in
 Get ready) shows Starting… (with a small spinner on most of these buttons) the moment it is clicked and takes no second
 click until the call has started or said why it cannot; the checks before a call (the audio helper, Local AI) no longer
@@ -4629,6 +4759,18 @@ calendar event; a calendar spelling with the same first letter and surname initi
 fits), the speaker is named after about 4 seconds of speech (`speaker_auto_s`). Without participants, only names used on
 the same meeting series are named this way, as before. Anyone else, an unsure match or a name already on this call is
 asked. The library does not learn from a name given this way until you confirm or rename it.
+
+**One person is one speaker (PB-254).** Two speakers whose closest saved voice is the same person (cosine 0.72 or more,
+`speaker_same_top`, clearly ahead of the next person) become one speaker, during the call and once more at the end, so
+the notes never show a "Speaker N" next to that person; their own voices must still be somewhat alike (cosine 0.35,
+`speaker_same_floor`). A speaker you named as someone else is never merged this way. A participant's voice is named by
+itself only when it is also clearly closer to that person than to any other saved voice, invited or not, and when no
+speaker you named as someone else on this call sounds about as much like that person; such a voice is asked about.
+When the invitation has exactly one external participant (not you, not a colleague) whose voice is not saved yet, a new
+voice is named after them without asking, but only when it does not sound like any saved voice of another person and
+every other invitee has a saved voice. If a second unknown voice speaks before you confirm the name, or if the voice later
+turns out to sound like a saved voice of another person, the name is taken back. Otherwise the speaker stays unnamed and tips, answers and notes say "the client" (or "a colleague" for a voice
+marked as your side), never another person's name.
 
 **The speaker model.** setup.sh downloads `wespeaker_en_voxceleb_resnet34_LM.onnx` from Pacenote's own release
 (bodco/live-tips, models-wespeaker-1), the upstream sherpa-onnx file only as a fallback, and checks the same SHA-256 for
@@ -4713,8 +4855,11 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   have (for example from PM Control Tower), it asks first: **Make Pacenote's databases** or **Use my databases**.
   Databases you chose before are never replaced.
 - **The connection.** The menu next to the workspace has Reconnect, Create Pacenote's databases, Manage access in
-  Notion and Disconnect (Disconnect forgets the pair on this Mac; the access in Notion itself you remove there). When
-  Notion stops accepting the access, the page asks you to connect again. The integration key still works under
+  Notion and Disconnect (Disconnect forgets the pair and a pasted integration key on this Mac, so the row shows
+  Connect with Notion again; the access in Notion itself you remove there). Reconnect and Disconnect work at any time,
+  also while a connect is running; Reconnect with another Notion account replaces the old workspace. While Pacenote
+  waits for the browser, **Cancel** stops the attempt at once; without an answer it stops by itself after 2 minutes
+  and offers **Try again**. When Notion stops accepting the access, the page asks you to connect again. The integration key still works under
   **Use an integration key instead**; when both are set, the connection wins.
 - **The token before a tool.** Notion's token lasts long, so Pacenote renews it only when Notion refuses it (one renewal
   at a time, through the server). Before the meeting page after a call, the local copy, the risk register and the
@@ -5214,7 +5359,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    (`quality_judge --leftover`), where those older than 24 h are skipped as `expired` and a run the quit cut off ends `partial` (with the
    scores so far) or `failed`, never sent.
    **Every call of the owner's Mac (PB-257).** With the hidden defaults key `qualityEveryCall` on (no switch in the app;
-   turn it on with `defaults write io.github.example.livetips qualityEveryCall -bool YES`, the bundle id of
+   turn it on with `defaults write <bundle id> qualityEveryCall -bool YES`, the bundle id of
    `app/variants/pacenote.json`),
    the app passes `--owner` and the rules of `rules/quality.yaml > owner` apply: every call of 5 minutes or more is
    judged, with or without a brief, from 40 transcript lines (few tips, few lines, one-sided and muted calls are still

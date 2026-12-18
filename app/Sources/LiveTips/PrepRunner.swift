@@ -301,18 +301,50 @@ final class PrepRunner: ObservableObject {
         (ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == slug }, SX3Flag.on(AppConfig.load(from: AppPaths.config)))
     }
 
-    /// The real backend: `retrieve` with the signed-in token at this Mac's server address. The download is not wired yet
-    /// (needs a worker op for the core's `transfer.download`), so a non-empty selection still needs the server.
-    private static func liveServerPrep() -> ServerPrep.Backend {
+    /// The real backend: `retrieve` with the signed-in token at this Mac's server address, in the server route's shape
+    /// (`wireBody`, the organization the project's calls go to, the call sync's series key); PB-122-int-M (D8): the
+    /// download is the worker op `fetch` into the workspace, each object's path from `GET /v1/objects/{id}`, the files
+    /// stamped for the upcoming call. Without the objects' project id (D5, the registration failed) a non-empty selection
+    /// still needs the server. Tokens go in headers only; nothing here is logged.
+    /// `offline`: the account or the registration could not reach the server, so a failure says the offline text.
+    private static func liveServerPrep(project p: Project, title: String, call: String) async -> (backend: ServerPrep.Backend, offline: Bool) {
         let base = PacenoteAccount.shared.base
-        let retrieve = ServerPrep.liveRetrieve(
-            base: base,
-            token: { @MainActor in try? await PacenoteAccount.shared.accessToken() },
-            transport: { req in
-                let (data, resp) = try await URLSession.shared.data(for: req)
-                return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
-            })
-        return ServerPrep.Backend(retrieve: retrieve, fetch: nil)
+        let me = await PacenoteAccount.shared.meNow()
+        let org = PacenoteServer.orgForCall(stored: "", onServer: false, linkedOrg: p.homeOrg, me: me)
+        var objectsID: String?
+        var offline = me == nil && PacenoteAccount.shared.signedIn     // signed in, and /v1/me did not answer
+        do { objectsID = try await SX3Service.shared.serverProjectID(for: p) }    // also fills ServerPrep's cached id
+        catch { offline = offline || ServerPrep.isOffline(error) }
+        // the call sync's series key (same salt, same message); the salt is in the Keychain, read off the main thread and
+        // never made here (the call sync makes it): no salt yet = no series
+        let uid = (me?.userID).flatMap { $0.isEmpty ? nil : $0 } ?? PacenoteAccount.shared.session?.userID ?? ""
+        let series = await Task.detached(priority: .utility) { () -> String? in
+            guard !uid.isEmpty, !title.isEmpty,
+                  let salt = TeamCalls.salt(SecretStore(service: BuildVariant.appBundleID).get(.seriesSalt)) else { return nil }
+            return TeamCalls.seriesKey(salt: salt, userID: uid, project: p.slug, title: title)
+        }.value
+        let token: () async -> String? = { @MainActor in try? await PacenoteAccount.shared.accessToken() }
+        let transport: (URLRequest) async throws -> (Data, Int) = { req in
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        let retrieve = ServerPrep.liveRetrieveWire(base: base, orgID: org, seriesKey: series, token: token, transport: transport)
+        guard let pid = objectsID, !pid.isEmpty else { return (ServerPrep.Backend(retrieve: retrieve, fetch: nil), offline) }
+        let meta: (String) async throws -> Data = { id in
+            guard RemoteOpen.metaPath(id) != nil, let t = await token() else { throw ServerPrep.SignedOut() }
+            var req = URLRequest(url: base.appendingPathComponent("v1").appendingPathComponent("objects").appendingPathComponent(id))
+            req.timeoutInterval = 30
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("Bearer " + t, forHTTPHeaderField: "Authorization")
+            let (data, status) = try await transport(req)
+            guard status == 200 else { throw URLError(.badServerResponse) }
+            return data
+        }
+        let fetch = ServerPrep.workerFetch(ServerPrep.WorkerFetch(
+            projectID: pid, call: call, me: uid, meta: meta,
+            request: { @MainActor c in try await SX3Service.shared.request(c) },
+            newID: { UUID().uuidString.lowercased() }))
+        return (ServerPrep.Backend(retrieve: retrieve, fetch: fetch), offline)
     }
 
     /// Retrieve and download first, then start the same preparation on the workspace. Nothing starts when the server step
@@ -330,8 +362,18 @@ final class PrepRunner: ObservableObject {
                                          attendees: ev?.attendees ?? [], companies: r.company.isEmpty ? [] : [r.company],
                                          terms: ServerPrep.terms(agenda: r.context, glossary: project.glossary))
         let support = AppPaths.support.path
-        let backend = ServerPrepBackend.current ?? Self.liveServerPrep()
+        let callKey = ServerPrep.prepCallKey(callID: r.callID?.uuidString, title: r.title, date: r.date)
         serverTask = Task { @MainActor in
+            // PB-122-int-M (spec 1A.4): an M3 copy is checked before each preparation (nothing for M2)
+            await M3Host.shared.beforePreparation(slug: project.slug)
+            let backend: ServerPrep.Backend
+            var unreachable = false
+            if let b = ServerPrepBackend.current { backend = b }
+            else {
+                let live = await Self.liveServerPrep(project: project, title: r.title, call: callKey)
+                backend = live.backend; unreachable = live.offline
+            }
+            if Task.isCancelled { return }
             // call_id stays nil: r.callID is the Up next id of this Mac, not the server's call id
             let out = await ServerPrep.run(project: project, flagOn: on, duringCall: false, context: context,
                                            call: nil, support: support, backend: backend,
@@ -341,7 +383,8 @@ final class PrepRunner: ObservableObject {
             self.running = false
             var err: String?
             switch out {
-            case .needsServer: err = L(ServerPrep.needsServerKey)
+            case .needsServer(let f):     // PB-122-int-M: offline has its own text
+                err = L(ServerPrep.failureKey(unreachable && f != .signedOut && f != .stopped ? .offline : f))
             case .notApplicable, .ready:
                 var r2 = r
                 r2.serverDone = true
@@ -1296,7 +1339,7 @@ final class PrepRunner: ObservableObject {
         waitSince = Date()
         tickWait()
         waitTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tickWait() }
+            Task { @MainActor in let span = ActionTrail.span(UITimerPolicy.tickName("prep_wait")); defer { span.end() }; self?.tickWait() }
         }
     }
 

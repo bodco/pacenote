@@ -175,7 +175,7 @@ def lookup(cfg: dict, question: str, transcript_tail: List[str], lang: str, time
     try:
         env = deep_env(cfg, os.environ, economy=economy)
         r = subprocess.run(deep_args(cfg, claude, question, transcript_tail, lang), cwd=root, env=env,
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout, encoding="utf-8")
     except subprocess.TimeoutExpired:
         return {"error": "the search took too long"}
     except OSError as e:

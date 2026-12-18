@@ -57,7 +57,7 @@ def test_exit_skips_native_static_destructors_and_keeps_output(tmp_path):
     state = tmp_path / "state"
     state.mkdir()
     p = subprocess.run([sys.executable, "-c", CHILD, str(SRC.parent), str(marker), str(state)],
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, timeout=120, encoding="utf-8")
     assert p.returncode == 0, p.stderr[-2000:]
     assert "last line before exit" in p.stdout          # stdout was flushed before os._exit
     assert not marker.exists(), marker.read_text(encoding="utf-8")   # no static destructor, cli never returned

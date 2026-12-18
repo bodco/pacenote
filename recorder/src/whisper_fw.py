@@ -1,0 +1,64 @@
+"""W4 step 3: Whisper on faster-whisper (CTranslate2, CPU int8), the speech backend of the core on Windows.
+
+transcriber.Whisper drives `self.mlx_whisper.transcribe(audio, path_or_hf_repo=..., language=..., initial_prompt=...,
+temperature=..., no_speech_threshold=..., logprob_threshold=..., compression_ratio_threshold=..., verbose=None)` and
+reads `language` and `segments[*].{text, no_speech_prob, avg_logprob, compression_ratio}`. Shim gives the same call on
+faster-whisper, so every decode rule of the recorder (language set, Russian retry, low-confidence drops) runs unchanged.
+The model and its settings come from rules/asr.yaml > windows (asr_choice.RULES_WIN); the files from the speech model
+cache (asr_choice.hub_dir(), the shell sets PACENOTE_WHISPER_HUB). A call never downloads a model (local_files_only).
+The core's copy of the W2 spike adapter (the spike itself stays in the branch win/w3, not in main).
+"""
+from __future__ import annotations
+
+import os
+import time
+
+import numpy as np
+
+SR = 16000
+# Measured 04.12 (W2): the hf-xet transport stalled at 0 bytes on this network; plain HTTPS downloads at ~7 MB/s.
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
+
+def load_model(repo: str, hub, compute: str = "int8", threads: int = 0, local_only: bool = True):
+    from faster_whisper import WhisperModel  # type: ignore
+    return WhisperModel(repo, device="cpu", compute_type=compute, cpu_threads=int(threads),
+                        download_root=str(hub), local_files_only=local_only)
+
+
+class Shim:
+    """Looks like the mlx_whisper module to transcriber.Whisper (transcribe and the restricted language detector)."""
+
+    def __init__(self, model, beam: int = 1):
+        self.model = model
+        self.beam = int(beam)
+
+    def transcribe(self, audio, path_or_hf_repo=None, language=None, initial_prompt=None,
+                   condition_on_previous_text=False, temperature=(0.0, 0.2, 0.4), no_speech_threshold=0.6,
+                   logprob_threshold=-1.0, compression_ratio_threshold=2.4, verbose=None, **_):
+        temps = list(temperature) if isinstance(temperature, (list, tuple)) else [float(temperature)]
+        segs, info = self.model.transcribe(
+            np.asarray(audio, dtype=np.float32), language=language, initial_prompt=initial_prompt or None,
+            condition_on_previous_text=condition_on_previous_text, temperature=temps,
+            no_speech_threshold=no_speech_threshold, log_prob_threshold=logprob_threshold,
+            compression_ratio_threshold=compression_ratio_threshold, beam_size=self.beam, vad_filter=False,
+            without_timestamps=True)
+        out = [{"text": s.text, "no_speech_prob": s.no_speech_prob, "avg_logprob": s.avg_logprob,
+                "compression_ratio": s.compression_ratio} for s in segs]   # the generator decodes here
+        return {"language": info.language, "segments": out, "text": " ".join(s["text"] for s in out)}
+
+    def language_probs(self, audio) -> dict:
+        a = np.asarray(audio, dtype=np.float32)
+        if hasattr(self.model, "detect_language"):
+            _, _, probs = self.model.detect_language(a)
+        else:   # older faster-whisper: the probabilities come with a transcribe call
+            _, info = self.model.transcribe(a, beam_size=1, without_timestamps=True)
+            probs = info.all_language_probs or []
+        return dict(probs)
+
+
+def warm(shim: Shim, lang: str) -> float:
+    """One second of silence through the model (loads it into memory) -> seconds it took."""
+    t0 = time.perf_counter()
+    shim.transcribe(np.zeros(SR, dtype=np.float32), language=lang)
+    return time.perf_counter() - t0

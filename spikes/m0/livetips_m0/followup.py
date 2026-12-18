@@ -15,6 +15,9 @@ from . import call_language, callinfo, prompt_additions as PA
 from .oneshot import ask_json, emit
 from .rules import DEFAULT_RULES
 
+TRANSCRIPT_MISSING = "transcript_missing"      # PB-122-int-H: the error code the app shows as a sentence
+
+
 def resolve_language(md: Path, lang: str) -> str:
     explicit = call_language.normalize(lang)
     if explicit:
@@ -138,6 +141,8 @@ def main(argv=None) -> int:
     ap.add_argument("--lessons", type=Path, help="a text file with the PM's recurring corrections (rules/learning.yaml)")
     ap.add_argument("--draft", type=Path, help="JSON {subject, body}: the draft to revise")
     ap.add_argument("--instruction", default="")
+    ap.add_argument("--no-stamp", action="store_true",
+                    help="write no prompt stamp next to the call (its files are a temporary copy from the server)")
     a = ap.parse_args(argv)
     store = PA.load()      # PB-8: the additions this run starts with go into the prompt and the stamp
     try:
@@ -146,9 +151,16 @@ def main(argv=None) -> int:
         else:
             lessons = a.lessons.read_text(encoding="utf-8") if a.lessons and a.lessons.exists() else ""
             res = draft(a.md, a.lang, a.model, lessons=lessons, store=store)
-        if a.md.exists():
+        if a.md.exists() and not a.no_stamp:
             PA.write_stamps(a.md, ("followup",), store)      # PB-8: which prompt wrote the draft or its revision
         emit(dict(res, ok=True))
+    except FileNotFoundError as e:      # PB-122-int-H (BUG L): a project on the server wipes a call's files once the server confirmed
+        # them, so the transcript can be gone before or during the draft; the app turns the code into a sentence (or restores the call)
+        if a.md.is_file():
+            emit({"ok": False, "error": str(e)[:300]})        # something else is missing: say what, not the transcript
+        else:
+            emit({"ok": False, "error": TRANSCRIPT_MISSING})
+        return 1
     except Exception as e:  # noqa: BLE001
         emit({"ok": False, "error": str(e)[:300]})
         return 1

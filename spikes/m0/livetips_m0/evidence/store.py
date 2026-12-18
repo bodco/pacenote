@@ -235,7 +235,7 @@ def store_path(uid: str) -> Path:
 
 def _flock(path: Path, timeout: float):
     path.parent.mkdir(parents=True, exist_ok=True)
-    f = open(path, "a+")
+    f = open(path, "a+", encoding="utf-8")
     try:
         if filelock.lock(f, timeout=max(0.0, timeout)):
             return f

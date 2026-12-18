@@ -51,7 +51,7 @@ struct CallSetupView: View {
             pageForm
                 .onAppear { model.refreshTemplate(); model.scanPrep(); model.loadMicInputs(); PrepRunner.shared.refreshAuth() }
                 .onChange(of: model.target) { model.applyProjectDefaults(); model.scanPrep(); copied = false; if !model.target.isEmpty { model.note = "" } }
-                .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in model.scanPrep(); routeTick() }
+                .periodicTick("get_ready", every: 5) { model.scanPrep(); routeTick() }
         } else {
         VStack(spacing: 0) {
             ScrollView {
@@ -89,7 +89,7 @@ struct CallSetupView: View {
         .frame(minWidth: 600, idealWidth: 640, maxWidth: .infinity, minHeight: 480, idealHeight: 820, maxHeight: .infinity)
         .onAppear { model.refreshTemplate(); model.scanPrep(); model.loadMicInputs(); PrepRunner.shared.refreshAuth() }
         .onChange(of: model.target) { model.applyProjectDefaults(); model.scanPrep(); copied = false; if !model.target.isEmpty { model.note = "" } }
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in model.scanPrep(); routeTick() }
+        .periodicTick("get_ready", every: 5) { model.scanPrep(); routeTick() }
         }
     }
         .trackScreen("get_ready", sub: "\(mode)", on: mode != .page)
@@ -993,8 +993,19 @@ final class StartCallWindow {
     static func startNow(delegate: AppDelegate, prepared: StartCallModel? = nil) {
         if delegate.callIsLive { show(delegate: delegate, prepared: prepared); return }
         window?.close()
-        SheetPrepWindow.show(prepared ?? StartCallModel(), mode: .quick)
+        // PB-122-int-I: a double click on New call opens one Get ready window. The untitled call of the first click is still
+        // opening (its sheet is being read) or open: the second click brings it forward instead of making a new model
+        if prepared == nil, let m = freshCall {
+            if let w = SheetPrepWindow.openWindow(for: m) { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+            if SheetPrepWindow.opening[m.id] != nil { return }
+        }
+        let m = prepared ?? StartCallModel()
+        if prepared == nil { freshCall = m }
+        SheetPrepWindow.show(m, mode: .quick)
     }
+
+    /// PB-122-int-I: the untitled call the last New call click made (see `startNow`).
+    private static var freshCall: StartCallModel?
 
     /// A1 (2026-11-14): Get ready for a known call. Without a project it opens Expert at step 1 (the project picker
     /// is there), not the old Prepare form; with one, Quick or Expert by the default rules.

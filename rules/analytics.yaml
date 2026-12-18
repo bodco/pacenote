@@ -28,6 +28,7 @@ types:
   model: {kind: pattern, re: '^[a-z0-9][a-z0-9.:-]{0,39}$'}          # a model id as the provider names it (gpt-5.4, sonnet-4.5)
   bucket_n: {kind: enum, values: ['0', '1', '2-5', '6-20', '21-100', '100+']}
   bucket_pct: {kind: enum, values: ['0-25', '25-50', '50-75', '75-100']}
+  bucket_mw: {kind: enum, values: ['0-100', '100-300', '300-1000', '1000-3000', '3000+']}   # PB-274: average power, mW
   screen: {kind: list, of: screens}                                # a key of `screens`
   screen_sub: {kind: list, of: screens.sub}                        # a part listed under that screen
   action: {kind: list, of: actions}
@@ -186,7 +187,8 @@ events:
   call_ended: {minutes: minutes, tips: count, rated: count, asks: count, cpu_peak: bucket_pct, recorded: bool,
                lines: count, stop_ms: ms,           # 0.24.1 (F7): lines 0 = nothing was recorded; End call to the end
                brief: brief_kind,                   # PB-89: from the call's sidecar files at its end
-               resumed: small}                      # PB-130: parts 2 and later of a continued call (minutes of that part)
+               resumed: small,                      # PB-130: parts 2 and later of a continued call (minutes of that part)
+               on_battery: bool, energy_mw: bucket_mw}   # PB-274: most of the call on battery; app and recorder energy
   # PB-170 (owner 04.12, PB-126 decision 6): per role token numbers of one call, for the cost per call hour. Sent once the
   # call's quality file is final (the after-call jobs are over), by the same sweep as call_quality. Numbers and one model id
   # per role, never a prompt, an answer or a transcript. Only Help improve Pacenote allows it (as tip_scored).
@@ -264,6 +266,7 @@ events:
   call_reassign: {when: code, files: count}
   call_reassign_notion: {kind: code}
   meeting_end: {action: code}
+  language_offer: {action: code}                          # PB-267: the tips window offered another language
   calendar_refresh: {from: code, new: count}              # 2026-11-17: Refresh calendars by hand
   # logged by the app since 0.15-0.18 but missing from schema 1 (18 events), so never written (finding of S1, spec section 13)
   whatsnew_shown: {from: version, to: version}
@@ -346,6 +349,7 @@ values:
   call_reassign.when: [live, after]
   call_reassign_notion.kind: [meetings, new_page]
   meeting_end.action: [keep, stop, ask]
+  language_offer.action: [add, switch, not_now]
   calendar_refresh.from: [home, menu_bar]
   addons_chosen.where: [whatsnew, onboarding]
   component_removed.id: [local_model, agent, link_downloader]

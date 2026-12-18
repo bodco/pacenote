@@ -220,14 +220,16 @@ def run(args, T) -> int:
     total = len(audio) / SR
     emit({"stage": "prepare", "done_s": 0, "total_s": round(total, 1)})
     try:
-        whisper = T.FakeWhisper(cfg) if args.fake_whisper else T.Whisper(cfg)
+        whisper = T.FakeWhisper(cfg) if args.fake_whisper else T.new_whisper(cfg)   # W4: faster-whisper on Windows
     except Exception as e:  # noqa: BLE001
         emit({"stage": "error", "error": f"whisper load failed: {e!r}"}); return 1
     # 0.10.0 (owner 12.11): the PM's dictionary (Settings > Transcription), as in a live call: the correct words go to
     # Whisper's prompt first, the "heard as" variants are replaced in every line.
     dict_entries = T.dictionary_entries(cfg.get("dictionary"))
     rules = T.dictionary_rules(dict_entries)
-    prompt = T.with_glossary(cfg.get("prompt"), T.dictionary_words(dict_entries))
+    # PB-255: then the call's own terms (waiting suggestions' correct words, the Meeting Sheet glossary, the brief)
+    prompt = T.with_glossary(cfg.get("prompt"), T.glossary_with_dictionary(T.dictionary_words(dict_entries),
+                                                                           T.recording_terms(Path(args.out))))
     vad = T.Vad(int(cfg.get("vad_mode") or 2))
     spans = segments(audio, vad.is_speech)
     lines: list[dict] = []

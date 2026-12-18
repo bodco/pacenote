@@ -78,7 +78,7 @@ def test_engine_agenda_theirs_done_card_and_register(tmp_path):
 
 def test_last_agenda_from_tips_and_labels(tmp_path):
     p = tmp_path / "c.md.tips.jsonl"
-    p.write_text(json.dumps({"kind": "agenda", "items": [{"text": "A", "done": True}, {"text": "B", "done": False}]}) + "\n")
+    p.write_text(json.dumps({"kind": "agenda", "items": [{"text": "A", "done": True}, {"text": "B", "done": False}]}) + "\n", encoding="utf-8")
     last = agenda.last_from_tips(p)
     assert [agenda.status_label(i, False) for i in last] == ["discussed", "not raised"]
 
@@ -86,9 +86,9 @@ def test_last_agenda_from_tips_and_labels(tmp_path):
 def test_notion_wrapup_has_the_agenda_section(tmp_path):
     from livetips_m0.wrapup_notion import notes_state_blocks
     md = tmp_path / "call.md"
-    md.write_text("# Live transcript: X\n")
+    md.write_text("# Live transcript: X\n", encoding="utf-8")
     (tmp_path / "call.md.tips.jsonl").write_text(json.dumps({"kind": "agenda", "items": [
-        {"text": "Release date", "done": True}, {"text": "Export", "cur": True}, {"text": "Budget"}]}) + "\n")
+        {"text": "Release date", "done": True}, {"text": "Export", "cur": True}, {"text": "Budget"}]}) + "\n", encoding="utf-8")
     b = notes_state_blocks("pending", md, {}, False, "en")     # PB-127: the agenda is there even before the notes
     text = json.dumps(b)
     assert "Agenda" in text and "Release date: discussed" in text and "Export: raised" in text and "Budget: not raised" in text

@@ -34,7 +34,7 @@ def _project(tmp_path):
     root = tmp_path / "Orbit"
     (root / "live").mkdir(parents=True)
     pb = root / "playbook.md"
-    pb.write_text(PLAYBOOK, encoding="utf-8")
+    pb.write_bytes(PLAYBOOK.encode("utf-8"))      # LF on every OS: verbatim keeps the bytes
     past = root / "live" / "2026-11-20-orbit-sync.md"
     past.write_text("[10:02] Emily Parker: we need SSO before the pilot.\n", encoding="utf-8")
     docs = root / "docs"

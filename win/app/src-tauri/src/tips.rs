@@ -1,0 +1,504 @@
+//! The tips panel and the tips engine of a call (W4 step 6), the Windows counterpart of Prompter.swift and
+//! CallEngine.startSidecar on the Mac. The page is the Mac's own (app/Resources/tips, copied into the shell's assets);
+//! the shell feeds it the same calls the Mac app makes (addItems, addTranscript, setStatus) from the call's files, and
+//! takes its messages through the same `webkit.messageHandlers.liveTips.postMessage` name (BRIDGE below).
+
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The page's postMessage, as WKWebView gives it on the Mac, over to the shell's `pn_tips_action` command.
+pub const BRIDGE: &str = r#"(function () {
+  var send = function (m) { try { window.__TAURI_INTERNALS__.invoke('pn_tips_action', { msg: m }); } catch (e) {} };
+  window.webkit = window.webkit || {};
+  window.webkit.messageHandlers = window.webkit.messageHandlers || {};
+  window.webkit.messageHandlers.liveTips = { postMessage: send };
+})();"#;
+
+/// The page's remembered settings before its own script runs (`window.LT_PREFS`, as Prompter.swift sets them): the
+/// interface language and the Windows shortcuts, so the page names Ctrl+Alt+H and not the Mac's Control-Option-H.
+pub fn prefs_script(ui_lang: &str) -> String {
+    let prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": crate::hotkeys::display_json()});
+    format!("window.LT_PREFS = {prefs};")
+}
+
+/// Where the panel opens: the top right corner of the screen's work area (above the taskbar), 16 px in, in logical
+/// pixels, as the Mac panel sits at the screen's right edge. It never covers the main window's top left corner.
+pub fn panel_spot(work: &tauri::PhysicalRect<i32, u32>, scale: f64, width: f64) -> (f64, f64) {
+    let s = if scale > 0.0 { scale } else { 1.0 };
+    let right = (work.position.x as f64 + work.size.width as f64) / s;
+    let top = work.position.y as f64 / s;
+    ((right - width - 16.0).max(work.position.x as f64 / s), top + 16.0)
+}
+
+/// Explorer's argument that opens a file's folder with the file selected: `/select,"<path>"`.
+pub fn select_arg(p: &Path) -> String {
+    format!("/select,\"{}\"", p.display())
+}
+
+/// New whole lines of a growing file. A file that got shorter was replaced (the end-of-call rewrite): read anew.
+#[derive(Debug, Default)]
+pub struct Tail {
+    pub path: PathBuf,
+    off: u64,
+    part: Vec<u8>,
+    pub replaced: bool,
+}
+
+impl Tail {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Tail { path: path.into(), ..Default::default() }
+    }
+    pub fn lines(&mut self) -> Vec<String> {
+        self.replaced = false;
+        let Ok(mut f) = fs::File::open(&self.path) else { return vec![] };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        if len < self.off {
+            self.off = 0;
+            self.part.clear();
+            self.replaced = true;
+        }
+        if len == self.off || f.seek(SeekFrom::Start(self.off)).is_err() {
+            return vec![];
+        }
+        let mut buf = vec![];
+        if f.read_to_end(&mut buf).is_err() {
+            return vec![];
+        }
+        self.off += buf.len() as u64;
+        self.part.extend_from_slice(&buf);
+        let mut out = vec![];
+        while let Some(i) = self.part.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.part.drain(..=i).collect();
+            let s = String::from_utf8_lossy(&line).trim_end_matches(['\r', '\n']).to_string();
+            out.push(s);
+        }
+        out
+    }
+}
+
+/// Lines that are JSON objects (the tips stream), as they are: they go to the page as JSON.
+pub fn json_objects(lines: Vec<String>) -> Vec<String> {
+    lines.into_iter().filter(|l| serde_json::from_str::<Value>(l).map(|v| v.is_object()).unwrap_or(false)).collect()
+}
+
+/// sidecar-config.json for `python -m livetips_m0.live`, the Mac app's defaults (Settings.swift, CallEngine.startSidecar)
+/// for what Windows has today: the Claude key, no projects, no Local AI, no call agent.
+pub fn sidecar_config(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &str) -> Value {
+    let langs = req.get("langs").cloned().filter(|v| v.as_array().is_some_and(|a| !a.is_empty())).unwrap_or(json!(["en"]));
+    let ledger = data.join("state").join("spend-ledger.jsonl");
+    json!({
+        "variant": "app", "provider": "anthropic", "api_key_env": "CLAUDE_API",
+        "models": {"classify": "claude-haiku-5-5", "tip": "claude-haiku-5-5"}, "cache_ttl": "1h", "direct_route": true,
+        "periodic_classify_s": 20, "max_parallel_calls": 4, "max_tokens": {"classify": 60, "tip": 900},
+        "request_extra": {"classify": {"thinking": {"type": "disabled"}}, "tip": {"thinking": {"type": "between_tools"}}},
+        "me_label": core_cfg.get("me_label").cloned().unwrap_or(json!("Me")),
+        "them_label": core_cfg.get("them_label").cloned().unwrap_or(json!("Other")),
+        "name_aliases": [], "langs": langs, "tips_lang": tips_lang,
+        "budget": {"ledger": ledger.display().to_string(), "call_soft_usd": 2.0, "call_hard_usd": 5.0, "monthly_hard_usd": 100.0},
+        "call_context": "", "situation": true, "proactive": false, "tip_frequency": "normal",
+        "project_dir": req.get("project_dir").cloned().unwrap_or(Value::Null),
+        "project_root": req.get("project_dir").cloned().unwrap_or(json!("")),
+        "ai": {"routes": {"prep": "api", "tips": "api", "after": "api"}, "auto": false,
+               "state": data.join("state").join("ai-state.json").display().to_string()},
+        "agent": {"enabled": false}, "hedge": {"enabled": true}, "deep_lookup": false, "local_ai": false,
+    })
+}
+
+/// The tips language of the call (CallEngine.tipsLang): the person's language when it is uk or en, else the window's.
+pub fn tips_lang(req: &Value, ui: &str) -> String {
+    match req.get("me_lang").and_then(|v| v.as_str()) {
+        Some(l @ ("uk" | "en")) => l.to_string(),
+        _ => if ui == "uk" { "uk".into() } else { "en".into() },
+    }
+}
+
+pub struct EngineFiles<'a> {
+    pub config: &'a Path,
+    pub md: &'a Path,
+    pub status: &'a Path,
+    pub tips_out: &'a Path,
+    pub inbox: &'a Path,
+    pub out: &'a Path,
+    pub state: &'a Path,
+}
+
+/// `python -m livetips_m0.live ...` from <core>/spikes/m0, the key in the child's environment only.
+pub fn engine(python: &Path, core: &Path, data: &Path, f: &EngineFiles, key: &str) -> Result<Command, String> {
+    let dir = core.join("spikes").join("m0");
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("logs").join("tips-engine.log"))
+        .map_err(|e| format!("tips-engine.log: {e}"))?;
+    let log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let mut c = Command::new(python);
+    c.args(["-m", "livetips_m0.live", "--config"]).arg(f.config).arg("--md").arg(f.md).arg("--from-start")
+        .arg("--out").arg(f.out).arg("--status").arg(f.status).args(["--idle-min", "0"])
+        .arg("--state-dir").arg(f.state).arg("--tips-out").arg(f.tips_out).arg("--inbox").arg(f.inbox)
+        .current_dir(&dir);
+    crate::sidecar::core_env(&mut c, data);
+    c.env("CLAUDE_API", key)
+        .env_remove("ANTHROPIC_API_KEY")
+        .env("LT_AI_JOB", "tips")
+        .env("LT_AI_ROUTE", "api")
+        .env("LT_AI_AUTO", "0")
+        .env("LT_AI_STAGE", "live")
+        .env("LT_AI_STATE", f.state.join("ai-state.json"))
+        .env("PYTHONDONTWRITEBYTECODE", "1");
+    c.stdout(log).stderr(log2);
+    Ok(c)
+}
+
+/// The call's notes after the call (CallEngine.writeCallNotes): `python -m livetips_m0.callnotes` on Sonnet, the key
+/// in the child's environment only, output to logs/notes.log.
+pub fn notes(python: &Path, core: &Path, data: &Path, md: &Path, key: &str) -> Result<Command, String> {
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("logs").join("notes.log"))
+        .map_err(|e| format!("notes.log: {e}"))?;
+    let log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let mut c = Command::new(python);
+    c.args(["-m", "livetips_m0.callnotes", "--md"]).arg(md).args(["--model", "claude-sonnet-5-5", "--lang", "auto", "--aliases", ""])
+        .current_dir(core.join("spikes").join("m0"));
+    crate::sidecar::core_env(&mut c, data);
+    c.env("CLAUDE_API", key)
+        .env_remove("ANTHROPIC_API_KEY")
+        .env("LT_AI_JOB", "after")
+        .env("LT_AI_ROUTE", "api")
+        .env("LT_AI_AUTO", "0")
+        .env("LT_AI_STAGE", "after_notes")
+        .env("LT_AI_STATE", data.join("state").join("ai-state.json"))
+        .env("PYTHONDONTWRITEBYTECODE", "1");
+    c.stdout(log).stderr(log2);
+    Ok(c)
+}
+
+/// The call's local numbers after the call (CallEngine.runQuality on the Mac): `python -m livetips_m0.quality --write`,
+/// <stem>.quality.json next to the call. Files in, numbers out: no key and nothing sent (the Mac's --said needs the
+/// built-in bge-m3 server, which Windows has not yet). Errors go to logs/quality.log, the JSON is on stdout.
+pub fn quality(python: &Path, core: &Path, data: &Path, md: &Path, me_label: &str, version: &str) -> Result<Command, String> {
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("logs").join("quality.log"))
+        .map_err(|e| format!("quality.log: {e}"))?;
+    let mut c = Command::new(python);
+    c.args(["-m", "livetips_m0.quality", "--md"]).arg(md).args(["--write", "--me-label", me_label]);
+    if !version.is_empty() {
+        c.args(["--app-version", version]);
+    }
+    c.current_dir(core.join("spikes").join("m0"));
+    crate::sidecar::core_env(&mut c, data);
+    c.env_remove("CLAUDE_API").env_remove("ANTHROPIC_API_KEY").env("PYTHONDONTWRITEBYTECODE", "1");
+    c.stdout(std::process::Stdio::piped()).stderr(log);
+    Ok(c)
+}
+
+/// The few numbers the "call ended" view shows, from quality's JSON (the rest stays in <stem>.quality.json).
+#[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
+pub struct Quality {
+    pub minutes: i64,
+    pub lines: i64,
+    pub tips: i64,
+    pub help_now: i64,
+}
+
+pub fn quality_summary(out: &str) -> Option<Quality> {
+    let v: Value = out.lines().rev().find_map(|l| serde_json::from_str(l).ok())?;
+    let n = |sec: &str, k: &str| v.get(sec).and_then(|x| x.get(k)).and_then(|x| x.as_i64()).unwrap_or(0);
+    v.get("call")?;
+    Some(Quality { minutes: n("call", "minutes"), lines: n("call", "lines"), tips: n("local", "tips_shown"), help_now: n("local", "help_now") })
+}
+
+/// The notes file of a transcript: <stem>.notes.md next to it or in the call folder's work folder (call_layout).
+pub fn find_notes(md: &Path) -> Option<PathBuf> {
+    let name = md.file_name()?.to_string_lossy().into_owned();
+    let stem = name.strip_suffix(".md").unwrap_or(&name).to_string();
+    let want = format!("{stem}.notes.md");
+    let dir = md.parent()?;
+    [dir.join(&want), dir.join(".work").join(&want)].into_iter().find(|p| p.exists())
+}
+
+/// What a message of the page asks the shell to do. Slice 1 acts on the call itself; the rest is logged.
+#[derive(Debug, PartialEq)]
+pub enum Action {
+    EndCall,
+    Mute(bool),
+    /// A line for the engine's inbox: HELP NOW ("sos") or a typed question.
+    Ask(String),
+    /// A window setting for the recorder and the engine (pause, languages, who is who), as the Mac writes it.
+    Setting(String, Value),
+    Ready,
+    Log(String),
+    Ignore,
+}
+
+pub fn action(m: &Value) -> Action {
+    let a = m.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    let item = m.get("item").and_then(|v| v.as_str()).unwrap_or("");
+    match a {
+        "menu" if item == "end-call" => Action::EndCall,
+        "mute" => Action::Mute(m.get("on").and_then(|v| v.as_bool()).unwrap_or(false)),
+        "help" => Action::Ask("sos".into()),
+        "ask" => match m.get("text").and_then(|v| v.as_str()).map(str::trim) {
+            Some(t) if !t.is_empty() => Action::Ask(t.chars().take(2000).collect()),
+            _ => Action::Ignore,
+        },
+        "setting" => match (m.get("key").and_then(|v| v.as_str()), m.get("value")) {
+            (Some(k), v) if !k.is_empty() && k.len() <= 40 && v.is_none_or(|v| !v.is_object() && !v.is_array()) => {
+                Action::Setting(k.to_string(), v.cloned().unwrap_or(Value::Null))
+            }
+            _ => Action::Ignore,
+        },
+        "ready" => Action::Ready,
+        "usage" | "size" | "pref" => Action::Ignore,
+        "jserror" => Action::Log(format!(
+            "page error in {}: {}",
+            m.get("where").and_then(|v| v.as_str()).unwrap_or("?"),
+            m.get("msg").and_then(|v| v.as_str()).unwrap_or("")
+        )),
+        other => Action::Log(format!("not on Windows yet: {other} {item}").trim_end().to_string()),
+    }
+}
+
+pub fn hms() -> String {
+    let t = unsafe {
+        let mut st = std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut st);
+        st
+    };
+    format!("{:02}:{:02}:{:02}", t.wHour, t.wMinute, t.wSecond)
+}
+
+/// One inbox line, as the Mac window writes it: {"t": "HH:MM:SS", "text": ...}.
+pub fn inbox_line(t: &str, text: &str) -> String {
+    json!({"t": t, "text": text}).to_string()
+}
+
+/// One setting line of the inbox, as Prompter.swift writes it: {"t", "kind": "setting", "key", "value"}.
+pub fn setting_line(t: &str, key: &str, value: &Value) -> String {
+    json!({"t": t, "kind": "setting", "key": key, "value": value}).to_string()
+}
+
+pub fn append_line(path: &Path, line: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut f = fs::OpenOptions::new().create(true).append(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    writeln!(f, "{line}").map_err(|e| e.to_string())
+}
+
+/// control/mic_muted: the recorder checks it twice a second and leaves the microphone out while it exists.
+pub fn set_muted(data: &Path, on: bool) -> Result<(), String> {
+    let p = data.join("control").join("mic_muted");
+    if on {
+        fs::write(&p, b"").map_err(|e| e.to_string())
+    } else {
+        match fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    }
+}
+
+pub fn log_window(data: &Path, s: &str) {
+    let _ = append_line(&data.join("logs").join("window.log"), &format!("{} {s}", hms()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pn-tips-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn the_tail_gives_whole_lines_once_and_sees_a_replaced_file() {
+        let d = tmp("tail");
+        let p = d.join("t.md");
+        let mut t = Tail::new(&p);
+        assert!(t.lines().is_empty(), "no file yet");
+        fs::write(&p, "a\r\nb\nhal").unwrap();
+        assert_eq!(t.lines(), ["a", "b"]);
+        assert!(t.lines().is_empty());
+        use std::io::Write;
+        fs::OpenOptions::new().append(true).open(&p).unwrap().write_all("f ✓\n".as_bytes()).unwrap();
+        assert_eq!(t.lines(), ["half ✓"]);
+        fs::write(&p, "new\n").unwrap();
+        assert_eq!(t.lines(), ["new"]);
+        assert!(t.replaced);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_json_objects_go_to_the_page() {
+        let l = vec![r#"{"kind":"answer"}"#.to_string(), "not json".into(), "[1]".into(), r#"{"t":"1"}"#.into()];
+        assert_eq!(json_objects(l), [r#"{"kind":"answer"}"#, r#"{"t":"1"}"#]);
+    }
+
+    #[test]
+    fn the_engine_config_is_the_mac_apps_with_windows_values() {
+        let req = json!({"langs": ["en", "uk"], "me_lang": "en", "project_dir": "C:/calls"});
+        let c = sidecar_config(&req, &json!({"me_label": "Я"}), Path::new("C:/data"), "en");
+        assert_eq!(c["api_key_env"], "CLAUDE_API");
+        assert_eq!(c["langs"], json!(["en", "uk"]));
+        assert_eq!((c["me_label"].as_str(), c["them_label"].as_str()), (Some("Я"), Some("Other")));
+        assert_eq!(c["models"]["tip"], "claude-haiku-5-5");
+        assert!(c["budget"]["ledger"].as_str().unwrap().ends_with("spend-ledger.jsonl"));
+        assert!(!c.to_string().contains("sk-"), "no key in the file");
+        assert_eq!(sidecar_config(&json!({}), &json!({}), Path::new("C:/d"), "en")["langs"], json!(["en"]));
+        assert_eq!(tips_lang(&json!({"me_lang": "uk"}), "en"), "uk");
+        assert_eq!(tips_lang(&json!({"me_lang": "de"}), "uk"), "uk");
+    }
+
+    #[test]
+    fn the_page_messages_map_to_shell_actions() {
+        assert_eq!(action(&json!({"action": "menu", "item": "end-call"})), Action::EndCall);
+        assert_eq!(action(&json!({"action": "mute", "on": true})), Action::Mute(true));
+        assert_eq!(action(&json!({"action": "help"})), Action::Ask("sos".into()));
+        assert_eq!(
+            action(&json!({"action": "setting", "key": "tips_paused", "value": "on"})),
+            Action::Setting("tips_paused".into(), json!("on"))
+        );
+        assert_eq!(action(&json!({"action": "setting", "key": "x", "value": {"a": 1}})), Action::Ignore);
+        assert_eq!(action(&json!({"action": "setting", "value": "on"})), Action::Ignore);
+        assert_eq!(
+            setting_line("10:31:40", "tips_paused", &json!("on")),
+            "{\"key\":\"tips_paused\",\"kind\":\"setting\",\"t\":\"10:31:40\",\"value\":\"on\"}"
+        );
+        assert_eq!(action(&json!({"action": "ask", "text": "  What did we agree on pricing? "})), Action::Ask("What did we agree on pricing?".into()));
+        assert_eq!(action(&json!({"action": "ask", "text": " "})), Action::Ignore);
+        assert_eq!(action(&json!({"action": "ready"})), Action::Ready);
+        assert_eq!(action(&json!({"action": "usage", "e": "x"})), Action::Ignore);
+        assert_eq!(action(&json!({"action": "rate", "id": 3})), Action::Log("not on Windows yet: rate".into()));
+        assert!(matches!(action(&json!({"action": "jserror", "where": "feed", "msg": "boom"})), Action::Log(s) if s.contains("boom")));
+    }
+
+    #[test]
+    fn notes_are_found_next_to_the_transcript_or_in_its_work_folder() {
+        let d = tmp("notes");
+        let md = d.join("2026-12-16-call.app.md");
+        assert_eq!(find_notes(&md), None);
+        fs::create_dir_all(d.join(".work")).unwrap();
+        fs::write(d.join(".work").join("2026-12-16-call.app.notes.md"), "n").unwrap();
+        assert_eq!(find_notes(&md), Some(d.join(".work").join("2026-12-16-call.app.notes.md")));
+        fs::write(d.join("2026-12-16-call.app.notes.md"), "n").unwrap();
+        assert_eq!(find_notes(&md), Some(d.join("2026-12-16-call.app.notes.md")));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn quality_numbers_from_the_last_json_line() {
+        let out = "warning: something\n{\"call\": {\"lines\": 34, \"minutes\": 12}, \"local\": {\"tips_shown\": 5, \"help_now\": 1}}\n";
+        assert_eq!(quality_summary(out), Some(Quality { minutes: 12, lines: 34, tips: 5, help_now: 1 }));
+        assert_eq!(quality_summary("{\"local\": {}}"), None);
+        assert_eq!(quality_summary("Traceback"), None);
+    }
+
+    #[test]
+    fn the_panel_opens_at_the_right_edge_of_the_work_area() {
+        let r = |x, y, w, h| tauri::PhysicalRect { position: tauri::PhysicalPosition::new(x, y), size: tauri::PhysicalSize::new(w, h) };
+        assert_eq!(panel_spot(&r(0, 0, 1920, 1040), 1.0, 440.0), (1464.0, 16.0));
+        assert_eq!(panel_spot(&r(0, 0, 1080, 1872), 1.25, 440.0), (408.0, 16.0));
+        assert_eq!(panel_spot(&r(-1920, 0, 1920, 1040), 1.0, 440.0), (-456.0, 16.0));
+        assert_eq!(panel_spot(&r(0, 0, 300, 600), 1.0, 440.0), (0.0, 16.0)); // a screen narrower than the panel
+    }
+
+    #[test]
+    fn explorer_selects_a_file_in_a_folder_with_spaces() {
+        let p = Path::new(r"C:\Users\Mike\Documents\Pacenote Dev\live\call\a b.app.md");
+        assert_eq!(select_arg(p), r#"/select,"C:\Users\Mike\Documents\Pacenote Dev\live\call\a b.app.md""#);
+    }
+
+    #[test]
+    fn prefs_name_the_windows_keys() {
+        let s = prefs_script("uk");
+        assert!(s.starts_with("window.LT_PREFS = {") && s.ends_with("};"));
+        assert!(s.contains("\"ui_lang\":\"uk\"") && s.contains("\"help\":\"Ctrl+Alt+H\""));
+        assert!(prefs_script("de").contains("\"ui_lang\":\"en\""));
+    }
+
+    #[test]
+    fn mute_and_inbox_files() {
+        let d = tmp("mute");
+        fs::create_dir_all(d.join("control")).unwrap();
+        set_muted(&d, true).unwrap();
+        assert!(d.join("control").join("mic_muted").exists());
+        set_muted(&d, false).unwrap();
+        set_muted(&d, false).unwrap();
+        assert!(!d.join("control").join("mic_muted").exists());
+        let inbox = d.join("in.jsonl");
+        append_line(&inbox, &inbox_line("10:31:40", "sos")).unwrap();
+        assert_eq!(fs::read_to_string(&inbox).unwrap(), "{\"t\":\"10:31:40\",\"text\":\"sos\"}\n");
+        assert_eq!(hms().len(), 8);
+        let _ = fs::remove_dir_all(&d);
+    }
+}
+
+/// A real call with the real tips engine, run by hand only (uses the Claude key in CLAUDE_API, a few cents):
+/// `PN_REAL_DATA=<data> PN_REAL_CORE=<core> PN_AUDIO_FILE_MIC=<wav> CLAUDE_API=... cargo test real_tips -- --ignored --nocapture`
+#[cfg(test)]
+mod real {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    #[ignore]
+    fn real_tips() {
+        let data = PathBuf::from(std::env::var("PN_REAL_DATA").expect("PN_REAL_DATA"));
+        let core = PathBuf::from(std::env::var("PN_REAL_CORE").expect("PN_REAL_CORE"));
+        let key = std::env::var("CLAUDE_API").expect("CLAUDE_API");
+        let project = std::env::temp_dir().join(format!("pn-real-tips-{}", std::process::id()));
+        let a = crate::call::StartArgs { title: "Pilot pricing with Northwind".into(), me_lang: "en".into(), ..Default::default() };
+        let req = crate::call::start_request(&a, &project).unwrap();
+        crate::call::prepare(&data, &req).unwrap();
+        let py = crate::setup::venv_python(&data);
+        let mut rec = crate::call::recorder(&py, &data).unwrap().spawn().unwrap();
+        crate::job::adopt(&rec).unwrap();
+        let t = Instant::now();
+        let s = loop {
+            if let Some(s) = crate::call::read_status(&data).filter(|s| s["tips_file"].is_string() && s["file"].is_string()) {
+                break s;
+            }
+            assert!(t.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(300));
+        };
+        let state = data.join("state");
+        let cfg_path = state.join("sidecar-config.json");
+        fs::write(&cfg_path, serde_json::to_vec_pretty(&sidecar_config(&req, &json!({}), &data, "en")).unwrap()).unwrap();
+        let (md, tips_out, inbox) = (PathBuf::from(s["file"].as_str().unwrap()), PathBuf::from(s["tips_file"].as_str().unwrap()), PathBuf::from(s["inbox_file"].as_str().unwrap()));
+        let out = data.join("runs").join("real-tips");
+        let status = state.join("status.json");
+        let f = EngineFiles { config: &cfg_path, md: &md, status: &status, tips_out: &tips_out, inbox: &inbox, out: &out, state: &state };
+        let mut eng = engine(&py, &core, &data, &f, &key).unwrap().spawn().unwrap();
+        crate::job::adopt(&eng).unwrap();
+        let mut tail = Tail::new(&tips_out);
+        let mut items = vec![];
+        let mut asked = false;
+        while t.elapsed() < Duration::from_secs(75) {
+            if !asked && t.elapsed() > Duration::from_secs(40) {
+                append_line(&inbox, &inbox_line(&hms(), "sos")).unwrap();
+                asked = true;
+            }
+            for l in json_objects(tail.lines()) {
+                println!("{:>5.1} s  {}", t.elapsed().as_secs_f64(), &l.chars().take(160).collect::<String>());
+                items.push(l);
+            }
+            assert!(eng.try_wait().unwrap().is_none(), "the tips engine stopped, see logs/tips-engine.log");
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        crate::call::request_stop(&data).unwrap();
+        let _ = rec.wait();
+        std::thread::sleep(Duration::from_secs(3));
+        let _ = eng.kill();
+        println!("{}", fs::read_to_string(&md).unwrap());
+        assert!(!items.is_empty(), "no tips item");
+        let _ = fs::remove_dir_all(&project);
+    }
+}

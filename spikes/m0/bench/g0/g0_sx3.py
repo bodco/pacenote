@@ -623,6 +623,7 @@ def run_stores(bench, stores=STORES, gold3_path: Path = GOLD3) -> dict:
             col.pop("_keys", None)
         out["fixture"] = {"extract_state": fixture["state"], "hits": fixture["hits"], "misses": fixture["misses"]}
         srv.close()
+        st0.close()        # before the temp folder goes: Windows cannot delete an open database file
         if any(s in stores for s in ("server", "slice", "retrieval")):
             out["team"] = team_rows(bench, g3, team, str(work))
         out["blocked_connections"] = len(blocked)
