@@ -73,6 +73,10 @@ rsync -a --exclude __pycache__ --exclude generated "$HERE/../rules/" "$ENG/rules
 mkdir -p "$ENG/docs/en" "$ENG/docs/uk"
 cp "$HERE/../docs/en/live-tips.md" "$ENG/docs/en/live-tips.md"
 cp "$HERE/../docs/uk/live-tips.md" "$ENG/docs/uk/live-tips.md"
+# PB-278: the guides name the Prod website, console and feed; another variant's copies get its own URLs or plain labels
+# (the repo docs stay as they are), so the variant check below passes for every variant
+python3 -I "$HERE/buildtools/strip_foreign_hosts.py" "$VARIANT_ID" "$ENG/docs/en/live-tips.md" "$ENG/docs/uk/live-tips.md" \
+  || { echo "variant $VARIANT_ID: another variant's host left in the bundled guides, stop"; exit 1; }
 rsync -a --exclude __pycache__ "$HERE/../spikes/m0/livetips_m0" "$ENG/spikes/m0/"
 # PB-156: the engine's version; at launch the app compares it with its own (app.log, Settings > Components)
 echo "$VER-$BUILD" > "$ENG/VERSION"
