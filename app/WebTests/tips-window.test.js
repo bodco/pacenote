@@ -533,6 +533,18 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
         assert.ok(/show/.test(await b.evaluate(`document.getElementById('toast').className`)));
       });
     }
+    // The line when the engine did not start or stopped (tips::engine_failed_line); String.raw keeps its backslashes.
+    const SHELL_ENGINE_FAILED = {
+      en: [String.raw`window.toastMsg && window.toastMsg("Tips are not running for this call. The reason is in logs\\window.log and logs\\tips-engine.log.")`, /Tips are not running for this call/],
+      uk: [String.raw`window.toastMsg && window.toastMsg("Підказки для цього дзвінка не працюють. Причина в logs\\window.log і logs\\tips-engine.log.")`, /не працюють/],
+    };
+    for (const [lang, [js, want]] of Object.entries(SHELL_ENGINE_FAILED)) {
+      await test(`windows prefs: the shell's failed-engine line (${lang}) shows in the window`, async () => {
+        await b.evaluate(`LiveTips.setLang('${lang}'); ${js}; true`); await sleep(80);
+        const text = await b.evaluate(`document.getElementById('toast').textContent`);
+        assert.ok(want.test(text) && /logs\\window\.log/.test(text), text);
+      });
+    }
     await b.evaluate(`LiveTips.setLang('en'); true`);
     await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   } finally {

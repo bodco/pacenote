@@ -759,6 +759,9 @@ mod tests {
         for lang in ["en", "uk"] {
             let want = toast_js(no_key_line(lang));
             assert!(web.contains(&format!("'{want}'")), "the page test does not evaluate the shell's {lang} line: {want}");
+            // the failed-engine line has backslashes (logs\window.log): the page test holds it as String.raw
+            let failed = toast_js(engine_failed_line(lang));
+            assert!(web.contains(&format!("String.raw`{failed}`")), "the page test does not evaluate the shell's {lang} failed line: {failed}");
             for m in &asks {
                 let a = action(m);
                 assert_eq!(no_engine_reply(&a, Engine::NoKey, lang).as_deref(), Some(want.as_str()), "{m}");

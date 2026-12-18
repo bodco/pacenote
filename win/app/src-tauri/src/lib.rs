@@ -332,7 +332,9 @@ struct Live {
 }
 
 impl Live {
-    fn new(_app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
+    fn new(app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
+        // a new call: the last call's engine state (no key, failed) must not answer HELP NOW before this one's is known
+        app.state::<TipsPage>().engine.store(tips::Engine::Waiting as u8, Ordering::SeqCst);
         Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, threads: None, last_status: String::new() }
     }
 
