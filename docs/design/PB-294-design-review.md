@@ -60,6 +60,21 @@ the owner rules, and the release pass list below covers what screenshots must sh
 - Screenshots: no PNG under `private/team/shots/` for this task and no `qa/win-1712/`. Not a blocker (L37); the release
   pass list below stands.
 
+## Re-review 2026-12-18 (HEAD efc629f5)
+- Screenshots: still none in `private/team/shots/` for this task and no `qa/win-1712/`. Not a blocker (L37).
+- New since 24bca36a (task-related): `tips.rs` now tells "no key" from "engine failed" (`no_engine_reply`), which also
+  answers the earlier follow-up (a user with a key no longer reads "Tips need a Claude API key"). `windows.md` EN and UK
+  match and say the same.
+- New text, shown as the same warn toast (not red, not native, 20 s so the long line can be read):
+  - EN: "Tips are not running for this call. The reason is in logs\window.log and logs\tips-engine.log."
+  - UK: "Підказки для цього дзвінка не працюють. Причина в logs\window.log і logs\tips-engine.log."
+  Plain and honest, and it is an error state, not the main path, so it does not block. Two non-blocking notes: (1) file
+  paths in a user toast are developer-facing; a later chore could say "Restart the call; if it repeats, send the
+  logs" and keep the paths in the doc; (2) the page test pins the no-key text only, not this line, so a typo in it
+  would not be caught on the page side (the Rust test covers it).
+- `NEEDS-PB-294.md` is still in the diff and still says "do not commit"; drop it before merge.
+- Rest of the diff since 24bca36a is main merged in; no tips window UI, token or state change.
+
 ## Findings
 
 ### Reads as Pacenote - OK
