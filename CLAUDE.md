@@ -39,7 +39,9 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     In `win/app/src-tauri/src`: `call.rs` starts and stops the recorder (`control/start.json`), `tips.rs` runs the
     tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
     and the notes, `secret.rs` keeps the Claude key in Credential Manager, `hotkeys.rs` holds the call's
-    global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs), `prep.rs` starts the brief before the
+    global shortcuts (Ctrl+Alt+H, P, M by default, changeable in Settings and kept in `<data>\state\shortcuts.json`,
+    registered only while a call runs), `strip.rs` the floating call strip (its page is `strip.html` + `src/strip.ts`),
+    `prep.rs` starts the brief before the
     call (the core's `livetips_m0.prepcall`, the Mac's Claude API way) and its adoption into the call; the window's
     Prepare is `src/prepare.tsx` with its state in `src/prep.ts`.
     `npm run build:<line>` signs updates only for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed,

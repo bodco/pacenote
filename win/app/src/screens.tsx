@@ -10,6 +10,7 @@ import { NotesBody } from "./notes";
 import { optional } from "./optional";
 import { PrepareCard } from "./prepare";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
+import { ShortcutsCard } from "./ShortcutsCard";
 
 /** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
 export function Title({ children, id }: { children: ReactNode; id?: string }) {
@@ -325,6 +326,7 @@ export function Settings({ c }: { c: Ctx }) {
           </select>
         </label>
       </section>
+      <ShortcutsCard c={c} />
       <section className="card" aria-labelledby="h-about">
         <h2 id="h-about">{t("settings.about.title")}</h2>
         <dl>
