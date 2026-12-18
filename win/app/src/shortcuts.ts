@@ -5,15 +5,29 @@ import type { T } from "./i18n";
 export type ShortcutRow = { name: "help" | "pause" | "mute"; accel: string; default: string };
 export type Refusal = { code: string; other: string | null };
 
-type Keys = Pick<KeyboardEvent, "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">;
+type Keys = Pick<KeyboardEvent, "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey"> & { getModifierState?: (k: string) => boolean };
 
 const MODIFIER_CODES = /^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/;
 
-/** The pressed combination in the display form, or null while only modifiers are down (or for Esc alone). */
-export function accelOf(e: Keys): string | null {
+/** The modifier a key code is ("ControlLeft" -> "Ctrl"), or null for any other key. */
+export function modifierOf(code: string): Mod | null {
+  const m = /^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/.exec(code);
+  if (!m) return null;
+  return ({ Control: "Ctrl", Alt: "Alt", Shift: "Shift", Meta: "Win", OS: "Win" } as const)[m[1] as "Control"];
+}
+export type Mod = "Ctrl" | "Alt" | "Shift" | "Win";
+
+/**
+ * The pressed combination in the display form, or null while only modifiers are down (or for Esc alone). `held` are
+ * the modifiers seen going down and not up yet: with a keyboard layout that has AltGr characters (Ukrainian, Polish,
+ * German) WebView2 reports Ctrl+Alt as AltGraph and drops ctrlKey, so the event's own flags are not enough.
+ */
+export function accelOf(e: Keys, held: ReadonlySet<Mod> = new Set()): string | null {
   if (!e.code || MODIFIER_CODES.test(e.code)) return null;
   const key = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit\d$/.test(e.code) ? e.code.slice(5) : e.code;
-  const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win"].filter(Boolean);
+  const altGr = e.getModifierState?.("AltGraph") === true;
+  const on = (m: Mod, flag: boolean) => (flag || held.has(m) ? m : null);
+  const mods = [on("Ctrl", e.ctrlKey || altGr), on("Alt", e.altKey || altGr), on("Shift", e.shiftKey), on("Win", e.metaKey)].filter(Boolean);
   return [...mods, key].join("+");
 }
 

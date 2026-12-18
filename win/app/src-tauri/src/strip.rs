@@ -1,4 +1,4 @@
-//! The floating call strip (slice 1, row B8), the Windows counterpart of FloatingCallControls.swift: a narrow window
+//! The floating call strip (slice 1, row B8), the Windows counterpart of FloatingCallControls.swift: a low window
 //! on top during a call with a grip to move it, the tips panel, pause, HELP NOW, the microphone and End. Like the tips
 //! panel it is hidden from screen capture and out of the taskbar; unlike it, a click never takes the focus from the
 //! meeting (WS_EX_NOACTIVATE, the Mac's nonactivatingPanel). Its place is the person's own while the strip is fully on
@@ -11,9 +11,10 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
 pub const LABEL: &str = "strip";
-/// Logical size of the strip (52 pt wide on the Mac).
-pub const WIDTH: f64 = 52.0;
-pub const HEIGHT: f64 = 300.0;
+/// Logical size of the strip. The Mac's is a 52 pt column; Windows gives any window with a frame at least 136 px of
+/// width (SM_CXMINTRACK), so here it is a 52 px row, which keeps it as small.
+pub const WIDTH: f64 = 292.0;
+pub const HEIGHT: f64 = 52.0;
 
 /// A rectangle in physical pixels, y down (the Windows desktop).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,7 +103,7 @@ pub struct StripState {
     pub last: Mutex<Option<Value>>,
 }
 
-/// Opens (or shows again) the strip without taking the focus.
+/// Opens (or shows again) the strip without taking the focus. Call it off the main thread (see pn_call_start).
 pub fn open(app: &AppHandle, data: &Path) {
     if let Some(w) = app.get_webview_window(LABEL) {
         crate::show_quietly(&w);
@@ -117,7 +118,6 @@ pub fn open(app: &AppHandle, data: &Path) {
         .skip_taskbar(true)
         .content_protected(true)
         .focused(false)
-        .visible(false)
         .shadow(true);
     if saved_place(data).is_none() {
         let (x, y) = app.primary_monitor().ok().flatten().map(|m| default_spot(m.work_area(), m.scale_factor())).unwrap_or((40.0, 40.0));
@@ -129,7 +129,6 @@ pub fn open(app: &AppHandle, data: &Path) {
                 let _ = w.set_position(PhysicalPosition::new(x, y));
             }
             no_activate(&w);
-            crate::show_quietly(&w);
         }
         Err(e) => crate::tips::log_window(data, &format!("call strip: {e}")),
     }
@@ -216,24 +215,24 @@ mod tests {
     const B: Rect = Rect { x: 1920.0, y: 0.0, w: 1920.0, h: 1040.0 };
 
     fn f(x: f64, y: f64) -> Rect {
-        Rect { x, y, w: 52.0, h: 300.0 }
+        Rect { x, y, w: 300.0, h: 52.0 }
     }
 
     #[test]
     fn the_persons_place_is_kept_while_the_strip_is_on_the_displays() {
         assert_eq!(origin(f(100.0, 200.0), &[A, B], Some(A), false), (100.0, 200.0));
-        assert_eq!(origin(f(1900.0, 200.0), &[A, B], Some(A), false), (1900.0, 200.0), "across two adjacent displays");
+        assert_eq!(origin(f(1800.0, 200.0), &[A, B], Some(A), false), (1800.0, 200.0), "across two adjacent displays");
         assert_eq!(origin(f(-30.0, 900.0), &[A], Some(A), true), (-30.0, 900.0), "never moved under the hand");
     }
 
     #[test]
     fn an_unreachable_strip_is_pulled_back() {
-        assert_eq!(origin(f(1900.0, 900.0), &[A], Some(A), false), (1868.0, 740.0), "past the right and bottom edges");
+        assert_eq!(origin(f(1900.0, 1000.0), &[A], Some(A), false), (1620.0, 988.0), "past the right and bottom edges");
         assert_eq!(origin(f(-20.0, -10.0), &[A], Some(A), false), (0.0, 0.0));
         // a display was unplugged: the strip saved on it comes to the main one
-        assert_eq!(origin(f(3000.0, 100.0), &[A], Some(A), false), (1868.0, 100.0));
+        assert_eq!(origin(f(3000.0, 100.0), &[A], Some(A), false), (1620.0, 100.0));
         // partly on the second display, mostly: onto that one
-        assert_eq!(origin(f(3820.0, 100.0), &[A, B], Some(A), false), (3788.0, 100.0));
+        assert_eq!(origin(f(3700.0, 100.0), &[A, B], Some(A), false), (3540.0, 100.0));
         assert_eq!(origin(f(5.0, 5.0), &[], None, false), (5.0, 5.0), "no display known: left as it is");
     }
 
@@ -241,7 +240,7 @@ mod tests {
     fn the_first_place_is_left_of_the_tips_panel() {
         let r = tauri::PhysicalRect { position: tauri::PhysicalPosition::new(0, 0), size: tauri::PhysicalSize::new(1920, 1040) };
         let (px, py) = crate::tips::panel_spot(&r, 1.0, 456.0);
-        assert_eq!(default_spot(&r, 1.0), (px - 60.0, py));
+        assert_eq!(default_spot(&r, 1.0), (px - WIDTH - 8.0, py));
         let tiny = tauri::PhysicalRect { position: tauri::PhysicalPosition::new(0, 0), size: tauri::PhysicalSize::new(400, 600) };
         assert_eq!(default_spot(&tiny, 1.0).0, 0.0);
     }

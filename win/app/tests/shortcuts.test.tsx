@@ -2,7 +2,7 @@
 // B9: the call shortcuts in Settings: keys pressed to the shell's form, saved through pn_shortcut_set, refusals in words.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { accelOf, refusalText } from "../src/shortcuts";
+import { accelOf, modifierOf, refusalText } from "../src/shortcuts";
 import { translator } from "../src/i18n";
 
 const calls: { cmd: string; args: unknown }[] = [];
@@ -39,6 +39,15 @@ describe("pressed keys", () => {
     expect(k("ControlLeft", { ctrlKey: true })).toBeNull();
     expect(k("AltRight", { altKey: true })).toBeNull();
   });
+  it("Ctrl+Alt reported as AltGraph (a layout with AltGr letters) still gives Ctrl+Alt", () => {
+    // WebView2 on a Ukrainian layout: the J arrives with altKey only, Ctrl was seen going down
+    expect(k("KeyJ", { altKey: true })).toBe("Alt+J");
+    expect(accelOf({ code: "KeyJ", ctrlKey: false, altKey: true, shiftKey: false, metaKey: false }, new Set(["Ctrl", "Alt"]))).toBe("Ctrl+Alt+J");
+    expect(accelOf({ code: "KeyJ", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, getModifierState: (m) => m === "AltGraph" })).toBe("Ctrl+Alt+J");
+    expect(modifierOf("ControlRight")).toBe("Ctrl");
+    expect(modifierOf("MetaLeft")).toBe("Win");
+    expect(modifierOf("KeyJ")).toBeNull();
+  });
   it("a refusal is said in the window's language", () => {
     expect(refusalText(translator("en"), { code: "same", other: "help" }, "Ctrl+Alt+H")).toBe("Ctrl+Alt+H is already the shortcut of HELP NOW.");
     expect(refusalText(translator("en"), { code: "taken", other: null }, "Ctrl+Alt+K")).toContain("Another app already uses Ctrl+Alt+K");
@@ -53,8 +62,9 @@ describe("Settings card", () => {
     expect(await screen.findByText("Call shortcuts")).toBeTruthy();
     fireEvent.click(screen.getAllByText("Change")[1]!);
     expect(screen.getByText("Press the new keys (Esc to cancel)")).toBeTruthy();
+    fireEvent.keyDown(window, { code: "ControlLeft", ctrlKey: true });
     fireEvent.keyDown(window, { code: "AltLeft", altKey: true });
-    fireEvent.keyDown(window, { code: "KeyK", ctrlKey: true, altKey: true });
+    fireEvent.keyDown(window, { code: "KeyK", altKey: true }); // AltGraph: no ctrlKey on the letter
     await waitFor(() => expect(screen.getByText("Saved: Ctrl+Alt+K.")).toBeTruthy());
     expect(calls.find((c) => c.cmd === "pn_shortcut_set")?.args).toEqual({ name: "pause", accel: "Ctrl+Alt+K" });
     expect(screen.getByText("Ctrl+Alt+K")).toBeTruthy();

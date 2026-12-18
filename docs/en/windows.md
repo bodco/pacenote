@@ -46,9 +46,9 @@ Prod and Dev install side by side and never share data, keys or updates.
    and End call. It does not take the focus from the meeting when it opens or when a tip arrives; click into it to
    type a question. A tip's buttons work as on the Mac: rate it, Shorter, Said and Correct context reach the tips
    engine (a correction takes effect at once; Windows makes no new preparation after it).
-   Next to it a narrow call strip stays on top during the call, hidden from screen sharing too: Show tips, pause,
+   Next to it a low call strip stays on top during the call, hidden from screen sharing too: Show tips, pause,
    HELP NOW, microphone and End call. A click on it never takes the focus from the meeting. Drag it by the bar at its
-   top; it keeps that place for the next call and comes back onto the screen when a display is unplugged.
+   left end; it keeps that place for the next call and comes back onto the screen when a display is unplugged.
 4. While a call runs, three shortcuts work from any app: Ctrl+Alt+H for HELP NOW, Ctrl+Alt+P to pause or resume the
    tips and the transcript, Ctrl+Alt+M to turn your microphone off or on (the Mac's Control-Option-H, P and M). Change
    them in Settings > Call shortcuts: press Change and the new keys (with Ctrl, Alt or Win), or Default. Pacenote

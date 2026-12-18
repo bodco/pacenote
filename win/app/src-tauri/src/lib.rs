@@ -271,13 +271,14 @@ fn pn_call_start(
     drop(guard);
     set_call_menu(&app, true);
     set_call_keys(&app, &data, true);
-    strip::open(&app, &data);
     let strip_lang = req.get("ui_lang").and_then(|v| v.as_str()).unwrap_or("en").to_string();
     let python = core.python.clone();
     let core_root = core.root.clone();
     let identifier = l.credential_target.clone();
     let identifier2 = l.credential_target.clone();
     std::thread::spawn(move || {
+        // Off the main thread: a window built inside a synchronous command waits for the event loop it blocks.
+        strip::open(&app, &data);
         let mut last: Option<call::CallView> = None;
         let mut live = Live::new(&app, &data, req, identifier);
         let mut tick = 0u64;
