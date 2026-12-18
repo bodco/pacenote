@@ -174,7 +174,7 @@ describe("the Meeting Sheet", () => {
     expect(args.mode).toBe("expert");
     expect(args.preset).toBe("client_sync");
     expect(args.blocks).toEqual([{ type: "goal", visible: true, order: 0 }]);
-    expect(args.options).toEqual({ plan: "compress" });
+    expect(args.plan).toBe("compress");
   });
 
   it("shows the blocks, edits a fact, settles the readiness and the brief, with the freshness line", async () => {

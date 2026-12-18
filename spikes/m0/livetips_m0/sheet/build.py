@@ -804,6 +804,11 @@ def claude_too_old(claude: str, minimum: str = MIN_CLAUDE) -> Optional[str]:
     return ".".join(map(str, v)) if v < w else None
 
 
+def prompt_via_stdin() -> bool:
+    """W13: Windows passes the build's prompt to `claude -p` on stdin (the Mac keeps it as the argument)."""
+    return os.name == "nt"
+
+
 def run_claude(req: dict, prompt: str, files: Dict[str, str], hosts: List[str], emit, sources: List[dict]) -> Tuple[str, dict]:
     """claude -p with least privilege: Read/Grep/Glob, the source folders added, WebFetch only to the sources'
     hosts, everything else denied. Returns (final text, meta {read, cost_usd, turns, model})."""
@@ -821,7 +826,9 @@ def run_claude(req: dict, prompt: str, files: Dict[str, str], hosts: List[str], 
     denied = ["Bash", "Write", "Edit", "NotebookEdit", "Task", "WebSearch"] + ([] if hosts else ["WebFetch"])
     # 0.17.0 (SEC-01): never the folders with keys and tokens, never another project's folder (PrepSecurity in the app)
     denied += [d for d in (req.get("deny_read") or []) if isinstance(d, str) and d.startswith(("Read(", "Grep(", "Glob("))]
-    args = [claude, "-p", prompt, "--model", req.get("model") or "sonnet", "--output-format", "stream-json", "--verbose",
+    # W13: on Windows the prompt goes through stdin, a command line holds at most 32767 characters (8191 through a .cmd)
+    via_stdin = prompt_via_stdin()
+    args = [claude, "-p"] + ([] if via_stdin else [prompt]) + ["--model", req.get("model") or "sonnet", "--output-format", "stream-json", "--verbose",
             "--permission-mode", "default", "--allowedTools", ",".join(allowed), "--disallowedTools", ",".join(denied),
             "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
     for d in dirs:
@@ -838,7 +845,13 @@ def run_claude(req: dict, prompt: str, files: Dict[str, str], hosts: List[str], 
     final = ""
     # 0.10.0 (Meeting Sheet, hardening): its own process group, so the watchdog stops claude and anything it started
     p = subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                         start_new_session=True, encoding="utf-8")
+                         start_new_session=True, encoding="utf-8", stdin=subprocess.PIPE if via_stdin else None)
+    if via_stdin:
+        try:
+            p.stdin.write(prompt)
+            p.stdin.close()
+        except OSError:
+            pass                                   # claude already stopped: its output says why
     deadline = time.time() + float(req.get("timeout") or 1500)
     n_src = max(1, len(files))
     # 0.10.0 (Meeting Sheet, hardening): a watchdog, so `claude -p` that prints nothing (signed out, a hung tool, no

@@ -191,6 +191,8 @@ def request(req: dict, now: dt.datetime | None = None) -> dict:
         "control_wait_s": 0 if live else 30, "chain": [route], "models": {},
         "reuse": not refresh, "mode": str(req.get("mode") or "quick"),
     }
+    if req.get("plan") in ("passes", "compress"):
+        out["plan"] = out["on_too_much"] = req["plan"]     # the PM's choice when the sources do not fit one pass
     if req.get("goal"):
         out["goal"] = str(req["goal"])[:500]
     if req.get("blocks"):

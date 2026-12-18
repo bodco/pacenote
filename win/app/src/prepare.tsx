@@ -19,7 +19,7 @@ export function prepareArgs(c: Ctx, o: { context: string; sources: Source[]; mod
   const args: Record<string, unknown> = { title: c.title, languages: [c.meLang], context: o.context, mode: o.mode, sources: o.sources };
   if (o.preset) args.preset = o.preset;
   if (o.blocks) args.blocks = o.blocks.map((type, i) => ({ type, visible: true, order: i }));
-  if (o.plan) args.options = { plan: o.plan };
+  if (o.plan) args.plan = o.plan;
   return args;
 }
 

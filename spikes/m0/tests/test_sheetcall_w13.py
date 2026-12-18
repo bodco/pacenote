@@ -39,6 +39,12 @@ def fake_build(calls):
     return build
 
 
+def test_a_chosen_size_plan_reaches_the_build(tmp_path):
+    assert SC.request(_req(tmp_path, plan="compress"))["plan"] == "compress"
+    assert SC.request(_req(tmp_path, plan="compress"))["on_too_much"] == "compress"
+    assert "plan" not in SC.request(_req(tmp_path, plan="cut everything"))
+
+
 def test_request_has_the_mac_keys(tmp_path):
     r = SC.request(_req(tmp_path, event={"id": "evt@1", "end": "2026-12-18T15:30:00+02:00"},
                         sources=[{"path": str(tmp_path)}, {"uri": "https://acme.com"}, {"text": "notes", "title": "Paste"}, {"type": "web_page", "uri": "https://acme.com/team", "path": "C:/x.txt", "parent_uri": "https://acme.com", "secret": 1}]))
