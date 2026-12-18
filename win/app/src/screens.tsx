@@ -310,7 +310,7 @@ export function Settings({ c }: { c: Ctx }) {
           <KeyForm c={c} />
         )}
       </section>
-      <W15SettingsCards t={t} />
+      <W15SettingsCards t={t} lang={c.lang} />
       <EngineCard c={c} />
       <LocalAiCard t={t} />
       <section className="card" aria-labelledby="h-model">

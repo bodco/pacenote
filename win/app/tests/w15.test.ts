@@ -38,3 +38,14 @@ describe("settings helpers", () => {
     expect(clashes({ help: "Ctrl+Alt+H", pause: "Ctrl+Alt+H", mute: "Ctrl+Alt+M" })).toEqual(["help", "pause"]);
   });
 });
+
+import { answerParts } from "../src/w15help";
+
+describe("W15 Ask about Pacenote", () => {
+  it("shows the answer's parts in reading order and leaves out the empty ones", () => {
+    expect(answerParts({ what: " A tip ", how: "", where: "Settings", limits: undefined })).toEqual([
+      { key: "what", text: "A tip" },
+      { key: "where", text: "Settings" },
+    ]);
+  });
+});

@@ -17,8 +17,13 @@ export function useNotices(): NoticeView {
   useEffect(() => {
     optional<NoticeView>("pn_notices").then((r) => r.available && r.value && setV(r.value), () => {});
     const sub = listen<NoticeView>("pn://notices", (e) => setV(e.payload));
+    // a notice's Copy diagnostics (notices.rs Act::CopyDiagnostics): the redacted text from the core to the clipboard
+    const copy = listen("pn://copy-diagnostics", () => {
+      optional<{ text: string }>("pn_diagnostics", { op: "text" }).then((r) => { if (r.available) void navigator.clipboard.writeText(r.value.text); }, () => {});
+    });
     return () => {
       sub.then((f) => f());
+      copy.then((f) => f());
     };
   }, []);
   return v;

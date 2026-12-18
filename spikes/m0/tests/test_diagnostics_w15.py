@@ -1,0 +1,82 @@
+"""W15 (parity F10, H11): the system check, Copy diagnostics and the support bundle in the core (diagnostics.py)."""
+import json
+import os
+import zipfile
+from pathlib import Path
+
+from livetips_m0 import diagnostics as d
+
+FAKE_KEY = "sk-ant-api03-" + "A1b2C3d4E5f6G7h8I9j0" * 3
+
+
+def test_redact_hides_home_and_keys_like_logfile_swift():
+    home = r"C:\Users\Mike"
+    s = d.redact(rf"open C:\Users\Mike\Documents\Pacenote\a.md key={FAKE_KEY} ntn_abcd" + "x" * 20, home)
+    assert "Mike" not in s and r"~\Documents" in s
+    assert FAKE_KEY not in s and "sk-ant-api03-A1\u2026" in s
+    assert "ntn_abcd\u2026" in s
+    assert d.redact('{"refresh_token": "abcdef1234567890"}', home) == '{"refresh_token": "abcdef\u2026"}'
+    assert d.redact("Authorization: Bearer abcdefghijklmnop", home) == "Authorization: Bearer abcdef\u2026"
+
+
+def test_check_names_a_missing_helper_and_no_ai(tmp_path):
+    rows = {r["id"]: r for r in d.check(tmp_path, {"key": False, "claude_code": False})}
+    assert rows["audio_helper"]["state"] == "fail" and rows["audio_helper"]["detail"].startswith("missing")
+    assert rows["ai"] == {"id": "ai", "state": "warn", "detail": "none", "fix": "settings"}
+    assert rows["recorder"]["state"] == "fail"
+    rows = {r["id"]: r for r in d.check(tmp_path, {"key": True})}
+    assert rows["ai"]["state"] == "ok" and "fix" not in rows["ai"]
+
+
+def test_a_helper_that_hangs_counts_as_failed(tmp_path, monkeypatch):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / ("audiocap.exe" if os.name == "nt" else "audiocap")).write_text("x")
+
+    def hang(*a, **k):
+        raise d.subprocess.TimeoutExpired(cmd="audiocap", timeout=6)
+    monkeypatch.setattr(d.subprocess, "run", hang)
+    assert d.helper_probe(tmp_path)["state"] == "hung"
+    rows = {r["id"]: r for r in d.check(tmp_path, {})}
+    assert rows["audio_helper"]["state"] == "fail"
+
+
+def test_the_text_has_the_header_rows_and_redacted_log_tails(tmp_path):
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "window.log").write_text(f"10:00:00 tips engine started key {FAKE_KEY}\n", encoding="utf-8")
+    t = d.text(tmp_path, {"app_version": "0.2.0", "line": "dev"})
+    assert t.startswith("=== diagnostics | ") and "Pacenote 0.2.0" in t and "line=dev" in t
+    assert "  audio_helper: fail" in t and "--- logs/window.log" in t and "last call: none" in t
+    assert FAKE_KEY not in t
+
+
+def test_the_bundle_has_only_redacted_text_files(tmp_path):
+    root = tmp_path / "data"
+    (root / "logs").mkdir(parents=True)
+    (root / "state").mkdir()
+    (root / "logs" / "recorder.log").write_text(f"key {FAKE_KEY}\n", encoding="utf-8")
+    (root / "logs" / "recorder.log.1").write_text("old\n", encoding="utf-8")
+    (root / "state" / "status.json").write_text(json.dumps({"state": "stopped", "lines": 4}), encoding="utf-8")
+    (root / "state" / "blob.bin").write_bytes(b"\x00\x01")
+    (root / "models").mkdir()
+    (root / "models" / "w.bin").write_bytes(b"\x00")
+    z = d.bundle(root, tmp_path / "out", {"app_version": "0.2.0"})
+    assert z.name.startswith("Pacenote-diagnostics-") and z.suffix == ".zip"
+    with zipfile.ZipFile(z) as zf:
+        names = sorted(n.split("/", 1)[1] for n in zf.namelist())
+        assert names == ["logs/recorder.log", "logs/recorder.log.1", "state/status.json", "versions.txt"]
+        body = zf.read([n for n in zf.namelist() if n.endswith("recorder.log")][0]).decode()
+        assert FAKE_KEY not in body and "sk-ant-api03-A1\u2026" in body
+        assert "last call: state=stopped lines=4" in zf.read([n for n in zf.namelist() if n.endswith("versions.txt")][0]).decode()
+
+
+def test_the_one_shot_answers_json(tmp_path):
+    import subprocess
+    import sys
+    m0 = Path(__file__).resolve().parents[1]
+    p = subprocess.run([sys.executable, "-m", "livetips_m0.diagnostics", "check", "--root", str(tmp_path)], input="{}",
+                       cwd=m0, capture_output=True, text=True)
+    out = json.loads(p.stdout)
+    assert out["ok"] is True and any(r["id"] == "disk" for r in out["rows"])
+    p = subprocess.run([sys.executable, "-m", "livetips_m0.diagnostics", "bundle", "--root", str(tmp_path)], input="{}",
+                       cwd=m0, capture_output=True, text=True)
+    assert json.loads(p.stdout)["ok"] is False

@@ -7,3 +7,10 @@
 button.danger { background: var(--danger, #b3261e); color: #fff; }
 button.ghost { background: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+ul.checks { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
+ul.checks li { padding: 2px 0; }
+.chk.ok > span:first-child { color: var(--ok, #2e7d32); }
+.chk.warn > span:first-child { color: var(--warn, #b26a00); }
+.chk.fail > span:first-child { color: var(--danger-text); }
+.grow { flex: 1; }
+textarea { width: 100%; font: inherit; }

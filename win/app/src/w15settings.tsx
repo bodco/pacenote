@@ -1,9 +1,10 @@
 // W15 (parity H3, B9, B13, H9, H13): the Settings cards past slice 1, over the shared settings (settingsmodel.ts).
 import { useEffect, useState, type ReactNode } from "react";
-import type { T } from "./i18n";
+import type { Lang, T } from "./i18n";
 import { optional } from "./optional";
 import { aliases, amount, AGENT_MODELS, clashes, FREQUENCIES, KEY_NAMES, keyFromEvent, type Settings, type SettingsView } from "./settingsmodel";
 import "./w15.css";
+import { HelpCard } from "./w15help";
 
 type Patch = Partial<Omit<Settings, "budget" | "callAgent" | "hotkeys">> & {
   budget?: Partial<Settings["budget"]>;
@@ -82,7 +83,7 @@ function KeyBox({ t, name, value, set }: { t: T; name: string; value: string; se
   );
 }
 
-export function W15SettingsCards({ t, onAppearance }: { t: T; onAppearance?: (mode: string) => void }) {
+export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; onAppearance?: (mode: string) => void }) {
   const { view, available, error, save } = useSettings();
   const [names, setNames] = useState<string | null>(null);
   if (!available) return null;
@@ -171,6 +172,7 @@ export function W15SettingsCards({ t, onAppearance }: { t: T; onAppearance?: (mo
           </label>
         </p>
       </Card>
+      <HelpCard t={t} lang={lang} />
     </>
   );
 }

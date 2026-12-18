@@ -2,8 +2,10 @@
 //! The call logic stays in the shared Python core; this crate only does OS work.
 
 pub mod account;
+pub mod aijobs;
 pub mod call;
 pub mod calls;
+pub mod diag;
 pub mod history;
 pub mod hotkeys;
 pub mod job;
@@ -1003,6 +1005,67 @@ async fn pn_settings_set(app: AppHandle, bundled: State<'_, Bundled>, patch: ser
     Ok(v)
 }
 
+/// W15 (F10, H11): the system check rows ("check") or the redacted diagnostics text ("text"), from the core.
+#[tauri::command]
+async fn pn_diagnostics(app: AppHandle, bundled: State<'_, Bundled>, op: String) -> Result<serde_json::Value, String> {
+    if op != "check" && op != "text" {
+        return Err("Unknown diagnostics".into());
+    }
+    let (core, data) = core_and_data(&bundled)?;
+    let l = line::current();
+    let key = secret::get(&secret::target(&l.credential_target)).ok().flatten().is_some();
+    let f = diag::facts(&app.package_info().version.to_string(), key, tips::find_claude_cli(std::env::var_os("PATH")).is_some(), &core.root, &l.line);
+    off_main(move || winact::run(diag::command(&core.python, &core.root, &data, &op, None), &f)).await
+}
+
+/// W15 (H11): the support bundle (redacted logs and state) in Documents, shown in Explorer. Nothing is sent.
+#[tauri::command]
+async fn pn_support_bundle(app: AppHandle, bundled: State<'_, Bundled>) -> Result<serde_json::Value, String> {
+    let (core, data) = core_and_data(&bundled)?;
+    let out = app.path().document_dir().map_err(|e| e.to_string())?;
+    let l = line::current();
+    let key = secret::get(&secret::target(&l.credential_target)).ok().flatten().is_some();
+    let f = diag::facts(&app.package_info().version.to_string(), key, tips::find_claude_cli(std::env::var_os("PATH")).is_some(), &core.root, &l.line);
+    let v = off_main(move || winact::run(diag::command(&core.python, &core.root, &data, "bundle", Some(&out)), &f)).await?;
+    if let Some(p) = v.get("path").and_then(|x| x.as_str()) {
+        let _ = open_call(std::path::Path::new(p), "folder");
+    }
+    Ok(v)
+}
+
+/// W15 (F10): the fix of a check row: Windows privacy or sound settings (only these two pages).
+#[tauri::command]
+fn pn_open_fix(fix: String) -> Result<(), String> {
+    let t = diag::fix_target(&fix).ok_or("Unknown fix")?;
+    std::process::Command::new("explorer.exe").arg(t).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// W15 (E8): Ask about Pacenote, `livetips_m0.docs_ask` over the guide and the help cards shipped with the core.
+/// Only the question goes to the AI; with no AI way the best help card answers.
+#[tauri::command]
+async fn pn_ask_about(bundled: State<'_, Bundled>, question: String, lang: String, history: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let q: String = question.trim().chars().take(500).collect();
+    if q.is_empty() {
+        return Err("Type a question".into());
+    }
+    let (core, data) = core_and_data(&bundled)?;
+    let key = aijobs::key_or_code(&line::current().credential_target).ok().flatten();
+    off_main(move || {
+        let mut c = aijobs::command(&core.python, &core.root, &data, "livetips_m0.docs_ask", key.as_deref(), "prep", "ask_about");
+        c.args(["--question", &q, "--lang", if lang == "uk" { "uk" } else { "en" }]).arg("--repo-root").arg(&core.root);
+        let hist = history.filter(|h| h.as_array().is_some_and(|a| !a.is_empty()));
+        let tmp = data.join("state").join("ask-history.json");
+        if let Some(h) = &hist {
+            std::fs::write(&tmp, h.to_string()).map_err(|e| e.to_string())?;
+            c.arg("--history").arg(&tmp);
+        }
+        let r = one_shot(c);
+        let _ = std::fs::remove_file(&tmp);
+        r
+    })
+    .await
+}
+
 #[tauri::command]
 fn pn_set_lang(app: AppHandle, lang: String) -> Result<(), String> {
     let m = app.try_state::<CallMenu>().ok_or("The tray is not ready")?;
@@ -1093,7 +1156,7 @@ pub fn run() {
         .manage(TipsPage::default())
         .manage(notices::State::default())
         .manage(BoundKeys::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_support_bundle, pn_open_fix, pn_ask_about])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             notices::start_timer(app.handle().clone());
