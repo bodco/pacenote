@@ -39,7 +39,8 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     In `win/app/src-tauri/src`: `call.rs` starts and stops the recorder (`control/start.json`), `tips.rs` runs the
     tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
     and the notes, `secret.rs` keeps the Claude key in Credential Manager, `hotkeys.rs` holds the call's
-    global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs). `npm run build:<line>` signs updates only
+    global shortcuts (Ctrl+Alt+H, P, M by default, changeable in Settings and kept in `<data>\state\shortcuts.json`,
+    registered only while a call runs), `strip.rs` the floating call strip (its page is `strip.html` + `src/strip.ts`). `npm run build:<line>` signs updates only
     for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.

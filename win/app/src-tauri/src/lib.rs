@@ -10,6 +10,7 @@ pub mod setup;
 pub mod tips;
 pub mod secret;
 pub mod sidecar;
+pub mod strip;
 
 use serde::Serialize;
 use std::io::{BufRead, BufReader};
@@ -56,6 +57,15 @@ impl TipsPage {
                 let _ = w.eval(&js);
             }
         }
+    }
+}
+
+/// The call's shortcuts as the person set them (hotkeys.rs, `<data>\state\shortcuts.json`).
+struct Shortcuts(Mutex<hotkeys::Keys>);
+
+impl Shortcuts {
+    fn now(&self) -> hotkeys::Keys {
+        self.0.lock().map(|k| k.clone()).unwrap_or_default()
     }
 }
 
@@ -261,6 +271,8 @@ fn pn_call_start(
     drop(guard);
     set_call_menu(&app, true);
     set_call_keys(&app, &data, true);
+    strip::open(&app, &data);
+    let strip_lang = req.get("ui_lang").and_then(|v| v.as_str()).unwrap_or("en").to_string();
     let python = core.python.clone();
     let core_root = core.root.clone();
     let identifier = l.credential_target.clone();
@@ -271,7 +283,9 @@ fn pn_call_start(
         let mut tick = 0u64;
         let ok = loop {
             tick += 1;
-            if let Some(s) = call::read_status(&data) {
+            let status = call::read_status(&data);
+            strip::tick(&app, &data, status.as_ref(), &strip_lang, &app.state::<Shortcuts>().now());
+            if let Some(s) = status {
                 let v = call::view(&s);
                 if last.as_ref() != Some(&v) {
                     let _ = app.emit("pn://call-status", v.clone());
@@ -302,6 +316,7 @@ fn pn_call_start(
         if let Some(s) = call::read_status(&data) {
             live.feed(&app, &s, &python, &core_root); // the last lines and the stopped status
         }
+        strip::hide(&app);
         live.end();
         set_call_menu(&app, false);
         set_call_keys(&app, &data, false);
@@ -351,6 +366,8 @@ impl Live {
             open_tips(app);
             let ui = self.req.get("ui_lang").and_then(|v| v.as_str()).unwrap_or("en").to_string();
             page.push(app, format!("window.LiveTips && LiveTips.setLang('{}')", if ui == "uk" { "uk" } else { "en" }));
+            // A panel reloaded from an earlier call keeps its first LT_PREFS: the keys as they are now (B9).
+            page.push(app, format!("window.LiveTips && LiveTips.setKeys({})", app.state::<Shortcuts>().now().display_json()));
             self.tips = Some(tips::Tail::new(tips_file));
             self.transcript = Some(tips::Tail::new(file));
             self.engine = self.start_engine(python, core, file, tips_file, s, &ui);
@@ -568,7 +585,7 @@ fn open_tips(app: &AppHandle) {
         .content_protected(true)
         .focused(false)
         .initialization_script(tips::BRIDGE)
-        .initialization_script(&tips::prefs_script(&ui_lang()))
+        .initialization_script(&tips::prefs_script(&ui_lang(), &app.state::<Shortcuts>().now()))
         .build();
     if let Err(e) = r {
         eprintln!("tips window: {e}");
@@ -577,7 +594,7 @@ fn open_tips(app: &AppHandle) {
 
 /// Shows the tips panel without taking the focus from the meeting (SW_SHOWNOACTIVATE; the Mac's nonactivatingPanel).
 /// A click into the panel still gives it the focus, so a question can be typed.
-fn show_quietly(w: &tauri::WebviewWindow) {
+pub(crate) fn show_quietly(w: &tauri::WebviewWindow) {
     #[cfg(windows)]
     if let Ok(h) = w.hwnd() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
@@ -602,11 +619,93 @@ fn ui_lang() -> String {
 fn set_call_keys(app: &AppHandle, data: &std::path::Path, on: bool) {
     use tauri_plugin_global_shortcut::GlobalShortcutExt;
     let gs = app.global_shortcut();
-    for k in hotkeys::KEYS {
-        let r = if on { gs.register(k.accel) } else { gs.unregister(k.accel) };
+    for accel in app.state::<Shortcuts>().now().0 {
+        let r = hotkeys::parse(&accel).map_err(|e| e.to_string()).and_then(|k| if on { gs.register(k) } else { gs.unregister(k) }.map_err(|e| e.to_string()));
         if let Err(e) = r {
-            tips::log_window(data, &format!("shortcut {} {}: {e}", k.accel, if on { "not registered" } else { "not released" }));
+            tips::log_window(data, &format!("shortcut {accel} {}: {e}", if on { "not registered" } else { "not released" }));
         }
+    }
+}
+
+/// The shortcuts for Settings (B9).
+#[tauri::command]
+fn pn_shortcuts(keys: State<'_, Shortcuts>) -> Vec<hotkeys::Row> {
+    keys.now().rows()
+}
+
+/// Changes one shortcut (B9): checked, tried with Windows (a combination another app holds is refused as "taken"),
+/// saved in the line's folder and, during a call, registered at once in place of the old one.
+#[tauri::command]
+fn pn_shortcut_set(app: AppHandle, name: String, accel: String, keys: State<'_, Shortcuts>, call: State<'_, Call>) -> Result<Vec<hotkeys::Row>, hotkeys::Refusal> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let refuse = |code: &'static str| hotkeys::Refusal { code, other: None };
+    let data = line::data_dir(&line::current(), line::appdata()).map_err(|_| refuse("save"))?;
+    let mut cur = keys.0.lock().map_err(|_| refuse("save"))?;
+    let next = cur.with(&name, &accel)?;
+    let (old, new) = (cur.get(&name).unwrap_or("").to_string(), next.get(&name).unwrap_or("").to_string());
+    if old != new {
+        let in_call = call.0.lock().map(|g| g.is_some()).unwrap_or(false);
+        let gs = app.global_shortcut();
+        let (old_k, new_k) = (hotkeys::parse(&old).ok(), hotkeys::parse(&new).map_err(|_| refuse("invalid"))?);
+        if gs.register(new_k).is_err() {
+            return Err(refuse("taken"));
+        }
+        if let Err(e) = hotkeys::save(&data, &next) {
+            let _ = gs.unregister(new_k);
+            tips::log_window(&data, &format!("shortcuts not saved: {e}"));
+            return Err(refuse("save"));
+        }
+        if !in_call {
+            let _ = gs.unregister(new_k); // tried only: registered with the next call
+        } else if let Some(k) = old_k {
+            let _ = gs.unregister(k);
+        }
+        tips::log_window(&data, &format!("shortcut {name}: {old} -> {new}"));
+    }
+    *cur = next;
+    let js = format!("window.LiveTips && LiveTips.setKeys({})", cur.display_json());
+    let rows = cur.rows();
+    drop(cur);
+    if app.get_webview_window("tips").is_some() {
+        app.state::<TipsPage>().push(&app, js);
+    }
+    Ok(rows)
+}
+
+/// A button of the call strip (strip.rs, B8). HELP NOW and the microphone go through the tips page as the shortcuts
+/// do; pause writes the inbox as the Mac strip does; the grip moves the strip.
+#[tauri::command]
+fn pn_strip(app: AppHandle, window: tauri::WebviewWindow, act: String, call: State<'_, Call>, page: State<'_, TipsPage>, keys: State<'_, Shortcuts>) -> Result<(), String> {
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    match act.as_str() {
+        "ready" => {
+            let muted = data.join("control").join("mic_muted").exists();
+            let v = strip::view(call::read_status(&data).as_ref(), muted, &ui_lang(), &keys.now());
+            strip::push_view(&app, &window, v, true);
+            Ok(())
+        }
+        "drag" => window.start_dragging().map_err(|e| e.to_string()),
+        "tips" => {
+            if let Some(w) = app.get_webview_window("tips") {
+                show_quietly(&w);
+            }
+            Ok(())
+        }
+        "help" => {
+            page.push(&app, hotkeys::KEYS[0].js.to_string());
+            Ok(())
+        }
+        "mute" => {
+            page.push(&app, hotkeys::KEYS[2].js.to_string());
+            Ok(())
+        }
+        "pause" => {
+            let s = call::read_status(&data).ok_or("No call is running")?;
+            let (inbox, line) = strip::pause_line(&tips::hms(), &s).ok_or("Pause works while the call is recording")?;
+            tips::append_line(&inbox, &line)
+        }
+        "end" => end_call(call.0.clone(), call::STOP_GRACE),
+        _ => Err("Unknown strip action".into()),
     }
 }
 
@@ -628,6 +727,13 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
             let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
             match inbox {
                 Some(p) => tips::append_line(&p, &tips::setting_line(&tips::hms(), &key, &value)),
+                None => Err("No call is running".into()),
+            }
+        }
+        tips::Action::Correct(text) => {
+            let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
+            match inbox {
+                Some(p) => tips::correction_lines(&tips::hms(), &text).iter().try_for_each(|l| tips::append_line(&p, l)),
                 None => Err("No call is running".into()),
             }
         }
@@ -822,7 +928,7 @@ pub fn run() {
                 .with_handler(|app, shortcut, event| {
                     if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
                         let name = shortcut.into_string();
-                        let js = hotkeys::js_for(&name);
+                        let js = app.state::<Shortcuts>().now().js_for(shortcut);
                         if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
                             let shown = app.get_webview_window("tips").is_some();
                             tips::log_window(&data, &format!("shortcut {name} pressed (tips window {})", if shown { "open" } else { "not open" }));
@@ -842,7 +948,9 @@ pub fn run() {
         .manage(Installing::default())
         .manage(Call::default())
         .manage(TipsPage::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang])
+        .manage(strip::StripState::default())
+        .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_shortcuts, pn_shortcut_set, pn_strip])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;

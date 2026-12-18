@@ -9,6 +9,7 @@ import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type
 import { Markdown } from "./markdown";
 import { optional } from "./optional";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
+import { ShortcutsCard } from "./ShortcutsCard";
 
 /** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
 function Title({ children, id }: { children: ReactNode; id?: string }) {
@@ -323,6 +324,7 @@ export function Settings({ c }: { c: Ctx }) {
           </select>
         </label>
       </section>
+      <ShortcutsCard c={c} />
       <section className="card" aria-labelledby="h-about">
         <h2 id="h-about">{t("settings.about.title")}</h2>
         <dl>

@@ -44,11 +44,17 @@ Prod and Dev install side by side and never share data, keys or updates.
 3. The tips window opens at the top right of the screen, on top of other windows, and is hidden from screen sharing
    and screenshots. It is the Mac's tips window: the transcript, the tips, HELP NOW and typed questions, pause, mute
    and End call. It does not take the focus from the meeting when it opens or when a tip arrives; click into it to
-   type a question.
+   type a question. A tip's buttons work as on the Mac: rate it, Shorter, Said and Correct context reach the tips
+   engine (a correction takes effect at once; Windows makes no new preparation after it).
+   Next to it a narrow call strip stays on top during the call, hidden from screen sharing too: Show tips, pause,
+   HELP NOW, microphone and End call. A click on it never takes the focus from the meeting. Drag it by the bar at its
+   top; it keeps that place for the next call and comes back onto the screen when a display is unplugged.
 4. While a call runs, three shortcuts work from any app: Ctrl+Alt+H for HELP NOW, Ctrl+Alt+P to pause or resume the
-   tips and the transcript, Ctrl+Alt+M to turn your microphone off or on (the Mac's Control-Option-H, P and M). They
-   are free again after the call. If another app already holds one, the call goes on without it (`logs\window.log`
-   says which).
+   tips and the transcript, Ctrl+Alt+M to turn your microphone off or on (the Mac's Control-Option-H, P and M). Change
+   them in Settings > Call shortcuts: press Change and the new keys (with Ctrl, Alt or Win), or Default. Pacenote
+   refuses keys that another action or another app already uses and says so; a change during a call works at once,
+   and the tips window and the strip name the new keys. They are free again after the call. If another app takes one
+   later, the call goes on without it (`logs\window.log` says which).
 5. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
    transcript lags. "Can't hear the other side" means the call's sound gave only silence for 45 s while an app was
    playing: check which output the call app uses.
@@ -70,10 +76,11 @@ installs a signed update and restarts. Updates never install during a call. A lo
 
 Projects and the project registry, preparation before the call, Notion, Google and the calendar, speaker names,
 Local AI and the meaning search, the call agent, recording the call's sound or screen, the tips window's settings,
-ratings and edits (they are logged), and the menu's other items. See docs/parity.md for the plan.
+card edits (they are logged) and keeping ratings for learning, and the menu's other items. See docs/parity.md for the plan.
 
 ## Files and logs
 
 `%APPDATA%\LiveTips` (Dev: `LiveTips-dev`): `logs\recorder.log`, `logs\tips-engine.log`, `logs\notes.log`,
 `logs\quality.log`, `logs\window.log` (the tips window's messages), `state\status.json` (the running call),
+`state\shortcuts.json` (your call shortcuts), `state\strip.json` (where the call strip sits),
 `config.json` (your recorder settings, kept across updates).
