@@ -46,7 +46,10 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     global shortcuts (Ctrl+Alt+H, P, M by default, changeable in Settings and kept in `<data>\state\shortcuts.json`,
     registered only while a call runs), `strip.rs` the floating call strip (its page is `strip.html` + `src/strip.ts`),
     `prep.rs` starts the brief before the call (the core's `livetips_m0.prepcall`, the Mac's Claude API way) and its
-    adoption into the call; the window's Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
+    adoption into the call; the window's Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. `meeting.rs` lists who holds the
+    microphone (`audiocap.exe sessions`) into `state/mic-holders.json` for the meeting-end rule (D10, the rule itself
+    is `recorder/src/meeting_end.py`, run by the recorder) and offers to start tips when a meeting app takes the
+    microphone (D9). `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
     call page, search and follow-up one-shots of the core (`livetips_m0.call_history`, `followup`); in `win/app/src`
     `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. `npm run build:<line>` signs updates only
     for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed,

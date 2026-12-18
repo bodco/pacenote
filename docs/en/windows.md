@@ -72,6 +72,15 @@ Prod and Dev install side by side and never share data, keys or updates.
    the notes is shown as text, it never opens). Under the notes, here and for an earlier call opened from Home, Copy
    puts their Markdown on the clipboard and Save as Markdown asks where to save a `.md` file. Open folder shows the
    call's files in Explorer, as the tray's Open last call folder does.
+8. Hanging up ends the call. When the meeting app (Zoom, Teams, a browser with Meet) has held the microphone for 10 s
+   and then lets go, and the computer's sound has also been quiet for a minute (a webinar you only watch holds no
+   microphone), the tips window asks "The meeting has ended? Stopping the call in 5 s" with Keep recording and Stop
+   now, and a notification says the same. The microphone or the sound coming back hides the question. A call with no
+   meeting app (in person) is never stopped this way. Settings > Meetings > Stop the call when the meeting ends (on).
+9. With no call running, Zoom or Microsoft Teams taking the microphone shows a notification and a banner on Home:
+   "Zoom is using the microphone" with Start tips (an untitled call is named "Zoom meeting") and Not now, once per
+   meeting. Pacenote never starts recording by itself. Settings > Meetings > Suggest starting tips when a meeting app
+   takes the microphone (on). A meeting in the browser is not offered yet: that needs the calendar.
 
 The transcript and its notes are in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
@@ -130,7 +139,8 @@ local build without a key says so. The installer itself is on the download page,
 ## Not on Windows yet
 
 Projects and the project registry, the Meeting Sheet, preparation through another AI, preparing again during a
-call, Notion, Google and the calendar, Google sign-in, organizations, installing the meaning search model, the call
+call, Notion, Google and the calendar (so the offer to start tips has no meeting title and skips
+browser meetings), Google sign-in, organizations, installing the meaning search model, the call
 agent, recording the call's sound or screen, the tips window's settings, card edits (they are logged) and keeping
 ratings for learning, and the menu's other items. See docs/parity.md for the plan.
 
@@ -139,4 +149,6 @@ ratings for learning, and the menu's other items. See docs/parity.md for the pla
 `%APPDATA%\LiveTips` (Dev: `LiveTips-dev`): `logs\recorder.log`, `logs\tips-engine.log`, `logs\notes.log`,
 `logs\quality.log`, `logs\prep.log` (the preparation's errors), `logs\window.log` (the tips window's messages), `state\status.json` (the running call),
 `state\shortcuts.json` (your call shortcuts), `state\strip.json` (where the call strip sits),
+`state\mic-holders.json` (the apps holding the microphone during a call, names only), `state\meeting.json` (the two
+Meetings settings),
 `config.json` (your recorder settings, kept across updates).

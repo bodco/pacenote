@@ -26,6 +26,8 @@ tar = "0.4"
 tauri-plugin-updater = "2"
 # slice 1 finish: HELP NOW, pause and the microphone by Ctrl+Alt+H, P, M while a call runs (hotkeys.rs)
 tauri-plugin-global-shortcut = "2"
+# D9, D10: Windows toasts (a meeting app took the microphone; the meeting has ended?)
+tauri-plugin-notification = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_System_SystemInformation", "Win32_Security_Credentials", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse"] }

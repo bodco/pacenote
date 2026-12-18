@@ -222,5 +222,16 @@
   "problem.search": "The search did not finish.",
   "problem.followup": "Could not write the follow-up email.",
   "problem.copy": "Could not copy the text.",
-  "problem.mail": "Could not open the mail app."
+  "problem.mail": "Could not open the mail app.",
+  "home.offer.title": "{app} is using the microphone",
+  "home.offer.body": "A meeting seems to have started. Start tips for it? Nothing is recorded until you click Start tips.",
+  "home.offer.start": "Start tips",
+  "home.offer.later": "Not now",
+  "home.offer.callTitle": "{app} meeting",
+  "settings.meeting.title": "Meetings",
+  "settings.meeting.stop": "Stop the call when the meeting ends",
+  "settings.meeting.stopNote": "When the meeting app lets go of the microphone and the computer's sound has been quiet for a minute, the tips window asks and stops the call 5 s later, unless you click Keep recording.",
+  "settings.meeting.suggest": "Suggest starting tips when a meeting app takes the microphone",
+  "settings.meeting.suggestNote": "Zoom or Microsoft Teams using the microphone shows a notification and a banner on Home. Pacenote never starts recording by itself.",
+  "problem.meetingPrefs": "The meeting settings could not be saved."
 }

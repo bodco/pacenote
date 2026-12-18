@@ -262,6 +262,8 @@ pub enum Action {
     Correct(String),
     Ready,
     Log(String),
+    /// D10: the answer to the meeting-end question, "keep" or "stop" (the recorder reads control/meetend)
+    MeetEnd(String),
     Ignore,
 }
 
@@ -297,6 +299,7 @@ pub fn action(m: &Value) -> Action {
             _ => Action::Ignore,
         },
         "ready" => Action::Ready,
+        "meetend" if item == "keep" || item == "stop" => Action::MeetEnd(item.to_string()),
         "usage" | "size" | "pref" => Action::Ignore,
         "jserror" => Action::Log(format!(
             "page error in {}: {}",
@@ -476,6 +479,9 @@ mod tests {
         assert_eq!(action(&json!({"action": "ask", "text": "  What did we agree on pricing? "})), Action::Ask("What did we agree on pricing?".into()));
         assert_eq!(action(&json!({"action": "ask", "text": " "})), Action::Ignore);
         assert_eq!(action(&json!({"action": "ready"})), Action::Ready);
+        assert_eq!(action(&json!({"action": "meetend", "item": "keep"})), Action::MeetEnd("keep".into()));
+        assert_eq!(action(&json!({"action": "meetend", "item": "stop"})), Action::MeetEnd("stop".into()));
+        assert!(matches!(action(&json!({"action": "meetend", "item": "x"})), Action::Log(_)));
         assert_eq!(action(&json!({"action": "usage", "e": "x"})), Action::Ignore);
         assert_eq!(action(&json!({"action": "liveprep", "a": "start"})), Action::Log("not on Windows yet: liveprep".into()));
         assert!(matches!(action(&json!({"action": "jserror", "where": "feed", "msg": "boom"})), Action::Log(s) if s.contains("boom")));

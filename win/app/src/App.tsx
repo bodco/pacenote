@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import type { CallView, Quality } from "./call";
 import type { Choice } from "./choice";
-import { problemOf, type CallRow, type Ctx, type NotesState, type Overview, type Problem, type Update } from "./ctx";
+import { problemOf, type CallRow, type Ctx, type MeetingPrefs, type NotesState, type Overview, type Problem, type Update } from "./ctx";
 import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
@@ -49,6 +49,8 @@ export function App() {
   const [version, setVersion] = useState<string | null>(null);
   const [upd, setUpd] = useState<Update | null>(null);
   const [updBusy, setUpdBusy] = useState(false);
+  const [meetingOffer, setMeetingOffer] = useState<string | null>(null);
+  const [meetingPrefs, setMeetingPrefsState] = useState<MeetingPrefs | null>(null);
 
   // A problem keeps its i18n key, not words: the banner is translated when drawn, so it follows a language change.
   const report = (what: string, e: unknown) => setErr(problemOf(what, e));
@@ -93,6 +95,8 @@ export function App() {
     loadRecent();
     invoke<boolean>("pn_key_status").then(setHasKey, () => setHasKey(false));
     getVersion().then(setVersion, () => {});
+    optional<{ app: string | null }>("pn_meeting_offer").then((r) => r.available && setMeetingOffer(r.value.app), () => {});
+    optional<MeetingPrefs>("pn_meeting_prefs").then((r) => r.available && setMeetingPrefsState(r.value), () => {});
     invoke<CallView | null>("pn_call_state").then((v) => {
       if (v) {
         setInCall(true);
@@ -119,6 +123,7 @@ export function App() {
         if (e.payload.ok) loadRecent();
       }),
       listen<Quality>("pn://call-quality", (e) => setQuality(e.payload)),
+      listen<{ app: string | null }>("pn://meeting-suggest", (e) => setMeetingOffer(e.payload.app)),
       listen<{ text: string }>("pn://setup-line", (e) => {
         const p = parseProgress(e.payload.text);
         if (p) setProgress(p);
@@ -181,14 +186,17 @@ export function App() {
     },
     reload: load,
     recent, title, setTitle, meLang, setMeLang,
-    startCall: () => {
+    startCall: (titleIfEmpty) => {
       setErr(null);
+      setMeetingOffer(null);
       setLastFile(null);
       setNotes(null);
       setQuality(null);
       setAfterCall(false);
       setInCall(true);
-      invoke("pn_call_start", { args: { title, meLang, uiLang: lang, prepBase: prepBaseFor(title) ?? undefined } }).catch((e) => {
+      const name = title.trim() || titleIfEmpty || title;
+      if (name !== title) setTitle(name);
+      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined } }).catch((e) => {
         setInCall(false);
         report("problem.start", e);
       });
@@ -201,6 +209,16 @@ export function App() {
         setEnding(false);
         report("problem.stop", e);
       });
+    },
+    meetingOffer,
+    dismissOffer: () => {
+      setMeetingOffer(null);
+      optional("pn_meeting_dismiss").catch(() => {});
+    },
+    meetingPrefs,
+    setMeetingPrefs: (p) => {
+      setMeetingPrefsState(p);
+      invoke("pn_meeting_prefs_set", { prefs: p }).catch((e) => report("problem.meetingPrefs", e));
     },
     inCall, lastFile, quality, notes, version,
     update: {
