@@ -37,8 +37,9 @@ Prod and Dev install side by side and never share data, keys or updates.
 1. On Home, type the call's title, choose your language and press Start call (the tray menu has Start call and End
    call too). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call with
    notes opens them inside the window. Settings holds the key, the speech engine (with Remove), the speed test,
-   updates, the interface language (English or Ukrainian, the tray follows it and the call's service lines use it) and
-   About with the version, the data folder and the server.
+   updates, the interface language (English or Ukrainian, kept for this line only, so Prod and Dev can differ; the
+   tray, the tips window of the next call and the call's service lines follow it) and About with the version, the
+   data folder and the server.
 2. Pacenote records two channels: your microphone (the Windows default input, followed when you plug in a headset) and
    what the computer plays (the other side of the call, captured from the sound output, no virtual driver).
 3. The tips window opens at the top right of the screen, on top of other windows, and is hidden from screen sharing
@@ -55,8 +56,9 @@ Prod and Dev install side by side and never share data, keys or updates.
 6. End call writes the end of the transcript. The main window then says how long the call was, how many lines and tips
    it had and how often HELP NOW was pressed (counted on the PC, nothing is sent); with a key, the notes of the call
    follow within a minute and appear in the same window, read from the local file and drawn by the app (a link in
-   the notes is shown as text, it never opens). Open folder shows the call's files in Explorer, as the tray's Open last
-   call folder does.
+   the notes is shown as text, it never opens). Under the notes, here and for an earlier call opened from Home, Copy
+   puts their Markdown on the clipboard and Save as Markdown asks where to save a `.md` file. Open folder shows the
+   call's files in Explorer, as the tray's Open last call folder does.
 
 The transcript and its notes are in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.

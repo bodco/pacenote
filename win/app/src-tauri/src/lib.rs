@@ -753,6 +753,48 @@ fn pn_call_notes(app: AppHandle, id: String) -> Result<String, String> {
     calls::notes(&project_dir(&app)?, &id)
 }
 
+/// C3: Save as Markdown. The shell reads the notes by the call's id (the page sends no path and no text), asks where
+/// with the Windows Save dialog over the main window and writes them there. `None` when the person cancels.
+#[tauri::command]
+fn pn_notes_save(app: AppHandle, id: String) -> Result<Option<String>, String> {
+    let text = calls::notes(&project_dir(&app)?, &id)?;
+    let name = calls::save_name(&id).ok_or("Unknown call")?;
+    let Some(path) = save_dialog(app.get_webview_window("main").as_ref(), &name) else { return Ok(None) };
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()))
+}
+
+#[cfg(windows)]
+fn save_dialog(owner: Option<&tauri::WebviewWindow>, name: &str) -> Option<PathBuf> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{GetSaveFileNameW, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+    let mut file = vec![0u16; 1024];
+    for (i, c) in name.encode_utf16().take(file.len() - 1).enumerate() {
+        file[i] = c;
+    }
+    let filter: Vec<u16> = "Markdown (*.md)\0*.md\0All files (*.*)\0*.*\0\0".encode_utf16().collect();
+    let ext: Vec<u16> = "md\0".encode_utf16().collect();
+    let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+    ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    if let Some(h) = owner.and_then(|w| w.hwnd().ok()) {
+        ofn.hwndOwner = h.0 as _;
+    }
+    ofn.lpstrFilter = filter.as_ptr();
+    ofn.lpstrFile = file.as_mut_ptr();
+    ofn.nMaxFile = file.len() as u32;
+    ofn.lpstrDefExt = ext.as_ptr();
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if unsafe { GetSaveFileNameW(&mut ofn) } == 0 {
+        return None;
+    }
+    let len = file.iter().position(|&c| c == 0).unwrap_or(file.len());
+    Some(PathBuf::from(String::from_utf16_lossy(&file[..len])))
+}
+
+#[cfg(not(windows))]
+fn save_dialog(_owner: Option<&tauri::WebviewWindow>, _name: &str) -> Option<PathBuf> {
+    None
+}
+
 /// The interface language of the window: the tray menu follows it.
 #[tauri::command]
 fn pn_set_lang(app: AppHandle, lang: String) -> Result<(), String> {
@@ -842,7 +884,7 @@ pub fn run() {
         .manage(Installing::default())
         .manage(Call::default())
         .manage(TipsPage::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;

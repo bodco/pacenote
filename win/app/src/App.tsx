@@ -10,7 +10,8 @@ import { problemOf, type CallRow, type Ctx, type NotesState, type Overview, type
 import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
-import { AfterCall, CallScreen, FirstRun, Home, NotesScreen, ProblemText, Settings } from "./screens";
+import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
+import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
 
 type Screen = "home" | "settings";
@@ -233,7 +234,7 @@ export function App() {
       {err && (
         <div className="banner" role="alert">
           <ProblemText t={t} what={err.what} detail={err.detail} testId="problem-banner" />
-          <button onClick={() => setErr(null)}>{t("app.close")}</button>
+          <button onClick={() => setErr(null)}>{t("common.close")}</button>
         </div>
       )}
       {body}

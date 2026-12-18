@@ -1,4 +1,4 @@
-// The window's screens (PB-295): the first-run guide, Home, Settings, the call, and the notes after it.
+// The window's screens (PB-295): the first-run guide, Home, Settings, the call, and the end of it (notes: notes.tsx).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { LANGS, type Lang, type T } from "./i18n";
@@ -6,12 +6,12 @@ import type { Ctx } from "./ctx";
 import { elapsed } from "./call";
 import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
-import { Markdown } from "./markdown";
+import { NotesBody } from "./notes";
 import { optional } from "./optional";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 
 /** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
-function Title({ children, id }: { children: ReactNode; id?: string }) {
+export function Title({ children, id }: { children: ReactNode; id?: string }) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => ref.current?.focus(), []);
   return <h1 ref={ref} tabIndex={-1} id={id}>{children}</h1>;
@@ -57,7 +57,7 @@ function KeyForm({ c, onSaved }: { c: Ctx; onSaved?: () => void }) {
     >
       <input type="password" aria-label={t("settings.key.label")} placeholder="sk-ant-..." value={draft} autoComplete="off"
         onChange={(e) => setDraft(e.target.value)} />
-      <button type="submit" className="primary" disabled={!draft.trim()}>{t("app.save")}</button>
+      <button type="submit" className="primary" disabled={!draft.trim()}>{t("common.save")}</button>
     </form>
   );
 }
@@ -209,7 +209,7 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
         {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
         {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
       </form>
-      <h2>{t("home.recent.title")}</h2>
+      <h2>{t("home.recentCalls")}</h2>
       {c.recent.length === 0 ? (
         <p className="muted" data-testid="recent-empty">{t("home.recent.empty")}</p>
       ) : (
@@ -219,7 +219,7 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
               <button className="callrow" aria-label={t("home.recent.open", { title: r.title })} disabled={!r.hasNotes} onClick={() => openNotes(r.id)}>
                 <span className="ctitle">{r.title}</span>
                 <span className="muted">{r.date}{r.time ? ` ${r.time}` : ""}{r.minutes !== null ? `, ${lengthText(t, r.minutes)}` : ""}</span>
-                <span className="muted">{r.hasNotes ? t("home.recent.notes") : t("home.recent.noNotes")}</span>
+                <span className="muted">{r.hasNotes ? t("home.tag.notesReady") : t("home.recent.noNotes")}</span>
               </button>
             </li>
           ))}
@@ -272,7 +272,7 @@ function EngineCard({ c }: { c: Ctx }) {
         <div className="row" role="alertdialog" aria-label={t("settings.engine.remove")}>
           <span>{t("settings.engine.confirm")}</span>
           <button onClick={remove}>{t("app.remove")}</button>
-          <button onClick={() => setConfirm(false)}>{t("app.cancel")}</button>
+          <button onClick={() => setConfirm(false)}>{t("common.cancel")}</button>
         </div>
       ) : (
         info?.info?.installed !== false && info && <button onClick={() => setConfirm(true)}>{t("settings.engine.remove")}</button>
@@ -311,11 +311,11 @@ export function Settings({ c }: { c: Ctx }) {
         {update.info?.available ? (
           <button className="primary" disabled={update.busy} onClick={update.install}>{update.busy ? t("settings.updates.installing") : t("settings.updates.install")}</button>
         ) : (
-          <button disabled={update.busy} onClick={update.check}>{update.busy ? t("settings.updates.checking") : t("settings.updates.check")}</button>
+          <button disabled={update.busy} onClick={update.check}>{update.busy ? t("settings.updates.checking") : t("settings.about.checkUpdates")}</button>
         )}
       </section>
       <section className="card" aria-labelledby="h-lang">
-        <h2 id="h-lang">{t("settings.language.title")}</h2>
+        <h2 id="h-lang">{t("callSettings.uiLang")}</h2>
         <label>
           {t("settings.language.label")}{" "}
           <select value={c.lang} onChange={(e) => c.setLang(e.target.value as Lang)}>
@@ -357,30 +357,13 @@ export function CallScreen({ c }: { c: Ctx }) {
   );
 }
 
-/** The notes of a call, rendered here from its markdown (read through pn_call_notes, never from the network). */
-export function NotesBody({ c, id }: { c: Ctx; id: string | null }) {
-  const { t } = c;
-  const [text, setText] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    setText(null);
-    setErr(null);
-    if (!id) return;
-    invoke<string>("pn_call_notes", { id }).then(setText, (e) => setErr(e == null ? "" : String(e)));
-  }, [id, c.notes?.ok]);
-  if (!id) return <p className="muted">{t("notes.empty")}</p>;
-  if (err !== null) return <ProblemText t={t} what="problem.notesOpen" detail={err} testId="notes-error" />;
-  if (text === null) return <p className="muted" aria-live="polite">{t("notes.loading")}</p>;
-  return text.trim() ? <article data-testid="notes-body"><Markdown text={text} /></article> : <p className="muted">{t("notes.empty")}</p>;
-}
-
 export function AfterCall({ c, home }: { c: Ctx; home: () => void }) {
   const { t } = c;
   const id = c.lastFile ? callIdOf(c.lastFile) : null;
   const writing = c.notes && !c.notes.ok && !c.notes.error;
   return (
     <main className="screen" aria-labelledby="h">
-      <Title id="h">{t("after.title")}</Title>
+      <Title id="h">{t("after.window")}</Title>
       {c.quality && <p data-testid="quality"><b>{summaryText(t, c.quality)}</b></p>}
       {writing && <p aria-live="polite">{t("after.writing")}</p>}
       {c.notes?.error && <ProblemText t={t} what="problem.notesWrite" detail={c.notes.error} testId="problem-notes" />}
@@ -390,19 +373,6 @@ export function AfterCall({ c, home }: { c: Ctx; home: () => void }) {
         <button onClick={() => c.openCall("folder")}>{t("after.folder")}</button>
         <button className="primary" onClick={home}>{t("after.home")}</button>
       </div>
-    </main>
-  );
-}
-
-export function NotesScreen({ c, id, back }: { c: Ctx; id: string; back: () => void }) {
-  const { t } = c;
-  const row = c.recent.find((r) => r.id === id);
-  return (
-    <main className="screen" aria-labelledby="h">
-      <Title id="h">{row?.title ?? t("notes.title")}</Title>
-      {row && <p className="muted">{row.date}{row.time ? ` ${row.time}` : ""}</p>}
-      <section className="card"><NotesBody c={c} id={id} /></section>
-      <div className="row actions"><button onClick={back}>{t("notes.back")}</button></div>
     </main>
   );
 }
