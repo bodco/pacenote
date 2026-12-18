@@ -2,8 +2,8 @@ import Foundation
 import LiveTipsCore
 
 // PB-280 (SX3 F2): the environment the call's engine gets for the live fallback (`LiveRetrieveEnv`), made ahead of the
-// start (the server project id, the organization and a fresh access token each need an await; the start itself is
-// synchronous). `CallEngine` reads the last snapshot for the call's project when it launches the tips engine (the process that asks).
+// start from what the app already holds in memory (the account, the server project id the preparation registered, the
+// access token in hand); the start itself is synchronous and waits for nothing. `CallEngine` reads the last snapshot for the call's project when it launches the tips engine (the process that asks).
 // A snapshot is used only while its token is valid; with none, or after it, the call runs on the local material.
 // Nothing here is logged or written to a file.
 
@@ -22,12 +22,17 @@ final class LiveRetrieveSnapshot: @unchecked Sendable {
                  SX3Flag.on(AppConfig.load(from: AppPaths.config)))
             }.value
             guard ServerPrep.applies(project, flagOn: flagOn, duringCall: false), let p = project else { self.set(slug, nil); return }
-            let me = await PacenoteAccount.shared.meNow()
-            let org = PacenoteServer.orgForCall(stored: "", onServer: false, linkedOrg: p.homeOrg, me: me)
-            let sid = try? await SX3Service.shared.serverProjectID(for: p)
-            let tok = try? await PacenoteAccount.shared.accessToken()
-            self.set(slug, LiveRetrieveEnv.make(project: p, flagOn: flagOn, base: PacenoteAccount.shared.base, orgID: org,
-                                                     serverProjectID: sid, token: tok, tokenExpires: PacenoteAccount.shared.accessExpiry,
+            // only what is already in memory: the account read, the server project id (an organization link, or one a
+            // preparation, an earlier call's upload or the call page registered since launch) and a token still valid.
+            // No /v1/me, no registration, no token refresh at the call start: they reach file writes on the main thread
+            // (PB-164). Anything missing: no snapshot, the call runs on the local material.
+            let acct = PacenoteAccount.shared
+            let org = PacenoteServer.orgForCall(stored: "", onServer: false, linkedOrg: p.homeOrg, me: acct.me)
+            let sid = [p.orgProjectID, SX3ProjectIDs.shared.id(slug: p.slug) ?? ""]
+                .map { $0.trimmingCharacters(in: .whitespaces) }.first { UUID(uuidString: $0) != nil }
+            let tok = acct.accessInHand
+            self.set(slug, LiveRetrieveEnv.make(project: p, flagOn: flagOn, base: acct.base, orgID: org,
+                                                serverProjectID: sid, token: tok?.token, tokenExpires: tok?.expires,
                                                 logDir: (AppPaths.support.path as NSString).appendingPathComponent("sx3")))
         }
     }

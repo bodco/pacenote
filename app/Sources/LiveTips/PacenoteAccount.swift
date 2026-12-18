@@ -129,8 +129,12 @@ final class PacenoteAccount: ObservableObject {
     var store: SecretStore { SecretStore(service: BuildVariant.appBundleID) }
 
     private var access: (token: String, expires: Date)?
-    /// PB-280: when the access token in hand ends (nil = none); the live fallback of a call is given it with the token.
-    var accessExpiry: Date? { access?.expires }
+    /// PB-280: the access token already in hand while it is valid (nil = none), read without a refresh: the call start
+    /// gives it to the live fallback and must not wait for the server or touch a file (PB-164).
+    var accessInHand: (token: String, expires: Date)? {
+        guard let a = access, a.expires > Date() else { return nil }
+        return a
+    }
     /// One refresh at a time: the server rotates the refresh token, and a second request with the old one would make
     /// it revoke this Mac's session (reuse detection, ADR 21.2). Everyone waiting gets the same result.
     private var refreshing: Task<String, Error>?

@@ -50,7 +50,12 @@ func sx3CheckPB280() async {
     expect(eng.contains("env = LiveRetrieveEnv.scrub(env)") && eng.contains("LiveRetrieveSnapshot.shared.env(slug: liveRetrieveSlug)")
            && eng.contains("liveRetrieveSlug = project?.slug") && !eng.contains("PACENOTE_LIVE_TOKEN") && !eng.contains("live_token"),
            "SX3 PB-280: the tips engine gets the values by environment, scrubbed first, never through a file")
-    expect(snap.contains("ServerPrep.applies(project, flagOn: flagOn, duringCall: false)") && snap.contains("PacenoteAccount.shared.accessToken()")
+    expect(snap.contains("ServerPrep.applies(project, flagOn: flagOn, duringCall: false)") && snap.contains("acct.accessInHand")
            && snap.contains("Task.detached(priority: .utility)") && menu.contains("LiveRetrieveSnapshot.shared.refresh(slug: model.project?.slug)"),
            "SX3 PB-280: the snapshot is made off the main thread for an M2 or M3 project before the tips engine starts")
+    // fix round 2: the call start reaches no server read, registration or token refresh (they write files on the main
+    // thread: CompanyPlaybookSync.syncAll, PacenoteAccount.forget; PB-164 call graph)
+    expect(!snap.contains("meNow()") && !snap.contains("accessToken()") && !snap.contains("serverProjectID(for:")
+           && !snap.contains("evidenceUid"),
+           "SX3 PB-280: the snapshot reads only the account, project id and token already in memory")
 }
