@@ -42,11 +42,8 @@ public static class PnWin {
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PT p);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     // the process whose top-level window is under the point: a real click lands there, whatever is behind it
     public static uint PidAt(int x, int y) { uint pid; GetWindowThreadProcessId(GetAncestor(WindowFromPoint(new PT { X = x, Y = y }), 2), out pid); return pid; }
-    // Windows lets a background process bring a window forward right after a key press (an Alt tap)
-    public static bool Activate(IntPtr h) { keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); ShowWindow(h, 9); return SetForegroundWindow(h); }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     public static string Front() { var b = new StringBuilder(256); GetWindowText(GetForegroundWindow(), b, 256); return b.ToString(); }
@@ -124,7 +121,7 @@ function Wait-Until([scriptblock]$cond, [int]$seconds, [int]$stepMs = 500) {
 # ---------- UI Automation ----------
 function Windows-Of([int]$procId) {
     $c = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $procId)
-    return @($AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $c))
+    try { return @($AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $c)) } catch { return @() }
 }
 function Main-Window { Windows-Of $proc.Id | Where-Object { $_.Current.Name -notin 'Pacenote tips', 'Pacenote call' -and $_.Current.Name -like 'Pacenote*' } | Select-Object -First 1 }
 function Tips-Window { Windows-Of $proc.Id | Where-Object { $_.Current.Name -eq 'Pacenote tips' } | Select-Object -First 1 }
@@ -132,7 +129,8 @@ function Strip-Window { Windows-Of $proc.Id | Where-Object { $_.Current.Name -eq
 function Strip-Button([string]$key) { Find-In (Strip-Window) (L $key) 'Button' -Prefix }
 function Find-In($root, [string[]]$name, [string]$type = $null, [switch]$Prefix) {
     if (-not $root) { return $null }
-    $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    # UI Automation times out now and then on a busy WebView2: that is "not found yet", Wait-Until asks again
+    try { $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) } catch { return $null }
     $hidden = $null   # a hidden twin (the tips page keeps a second pause button for its card view) only as a fallback
     foreach ($e in $all) {
         $n = $e.Current.Name
@@ -155,10 +153,8 @@ function Press($e) {
     try { $e.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait(' '); return $true } catch { return $false }
 }
 function Click-Real($e) {
-    # the element's own window comes forward first: another app's window over it would take the click
-    $top = $e; $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-    while ($top) { $up = $walker.GetParent($top); if (-not $up -or $up -eq $AE::RootElement) { break }; $top = $up }
-    if ($top -and $top.Current.NativeWindowHandle -and $top.Current.Name -ne 'Pacenote call') { [void][PnWin]::Activate([IntPtr]$top.Current.NativeWindowHandle); Start-Sleep -Milliseconds 300 }
+    # a button below the fold has its point off the window: scroll it in first
+    try { $e.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView(); Start-Sleep -Milliseconds 300 } catch {}
     try { $p = $e.GetClickablePoint() } catch { $r = $e.Current.BoundingRectangle; if ($r.IsEmpty) { return (Press $e) }; $p = New-Object System.Windows.Point(($r.X + $r.Width / 2), ($r.Y + $r.Height / 2)) }
     $owner = [PnWin]::PidAt([int]$p.X, [int]$p.Y)
     if ($owner -ne $proc.Id) { $n = (Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName; Note "a click on '$($e.Current.Name)' would land on another window ($n, pid $owner): used Invoke"; return (Press $e) }
@@ -193,7 +189,7 @@ function Shot([string]$name) {
 }
 function Text-Of($root) {
     if (-not $root) { return '' }
-    $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    try { $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) } catch { return '' }
     return (($all | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join "`n")
 }
 
