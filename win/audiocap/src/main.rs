@@ -8,6 +8,7 @@
 //!   audiocap --source mic --device uid:<ID>    one chosen input (IDs from --list-inputs)
 //!   audiocap --list-inputs             JSON list of the inputs: uid, name, builtin, default
 //!   audiocap --output-running          1 if an app plays to the default output now, else 0
+//!   audiocap sessions                  JSON: the processes capturing from a microphone now (D9, D10), see sessions_json
 //!   audiocap --source system --seconds 5 > test.raw    a short test run
 //!
 //! A WAV file can stand in for a device (tests, the demo): --file <wav>, or PN_AUDIO_FILE_MIC / PN_AUDIO_FILE_SYSTEM.
@@ -44,9 +45,10 @@ pub enum Cmd {
     Capture { system: bool, mic: Mic, seconds: Option<f64>, file: Option<String> },
     ListInputs,
     OutputRunning,
+    Sessions,
 }
 
-pub const USAGE: &str = "usage: audiocap --source system|mic [--device default|builtin|uid:<ID>] [--seconds N] [--file <wav>] | --list-inputs | --output-running";
+pub const USAGE: &str = "usage: audiocap --source system|mic [--device default|builtin|uid:<ID>] [--seconds N] [--file <wav>] | --list-inputs | --output-running | sessions";
 
 pub fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Cmd, String> {
     let (mut source, mut mic, mut seconds, mut file) = (None, Mic::Default, None, None);
@@ -57,6 +59,7 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Cm
         match a {
             "--list-inputs" => return Ok(Cmd::ListInputs),
             "--output-running" => return Ok(Cmd::OutputRunning),
+            "sessions" | "--sessions" => return Ok(Cmd::Sessions),
             "--source" => {
                 let v = val(i)?;
                 if v != "mic" && v != "system" {
@@ -127,6 +130,31 @@ impl<W: Write> Out<W> {
     }
 }
 
+/// One process with an active capture session on a microphone.
+#[derive(Debug, PartialEq)]
+pub struct Holder {
+    pub pid: u32,
+    pub exe: String,
+    pub path: String,
+}
+
+/// `audiocap sessions`: {"ok": true, "holders": [{"pid", "exe", "path"}]} or {"ok": false, "error"} when Windows
+/// cannot say (the shell then writes holders null: unknown, never a stop on a guess). One process is listed once.
+pub fn sessions_json(r: &Result<Vec<Holder>, String>) -> String {
+    match r {
+        Ok(list) => {
+            let mut seen = std::collections::BTreeSet::new();
+            let items: Vec<String> = list
+                .iter()
+                .filter(|h| seen.insert(h.pid))
+                .map(|h| format!("{{\"pid\":{},\"exe\":{},\"path\":{}}}", h.pid, json_str(&h.exe), json_str(&h.path)))
+                .collect();
+            format!("{{\"ok\":true,\"holders\":[{}]}}", items.join(","))
+        }
+        Err(e) => format!("{{\"ok\":false,\"error\":{}}}", json_str(e)),
+    }
+}
+
 pub fn json_str(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
@@ -163,6 +191,11 @@ fn main() -> ExitCode {
         Cmd::OutputRunning => {
             println!("{}", if device::output_running() { "1" } else { "0" });
             ExitCode::SUCCESS
+        }
+        Cmd::Sessions => {
+            let r = device::mic_sessions();
+            println!("{}", sessions_json(&r));
+            if r.is_ok() { ExitCode::SUCCESS } else { ExitCode::from(2) }
         }
         Cmd::Capture { system, mic, seconds, file } => {
             let mut out = Out::new(std::io::stdout().lock(), seconds);
@@ -201,6 +234,8 @@ mod tests {
         assert_eq!(p(&["--source", "mic", "--mic-backend", "direct"]).unwrap(), Cmd::Capture { system: false, mic: Mic::Default, seconds: None, file: None });
         assert_eq!(p(&["--list-inputs"]), Ok(Cmd::ListInputs));
         assert_eq!(p(&["--output-running"]), Ok(Cmd::OutputRunning));
+        assert_eq!(p(&["sessions"]), Ok(Cmd::Sessions));
+        assert_eq!(p(&["--sessions"]), Ok(Cmd::Sessions));
         assert!(p(&[]).is_err());
         assert!(p(&["--source", "speakers"]).is_err());
         assert!(p(&["--source"]).is_err());
@@ -241,6 +276,15 @@ mod tests {
             }
         }
         assert!(!Out::new(Gone, None).push(&[0.0]));
+    }
+
+    #[test]
+    fn sessions_list_each_process_once_and_say_when_windows_cannot() {
+        let h = |pid: u32, exe: &str| Holder { pid, exe: exe.into(), path: format!("C:\\Apps\\{exe}") };
+        let ok = sessions_json(&Ok(vec![h(42, "Zoom.exe"), h(42, "Zoom.exe"), h(7, "ms-teams.exe")]));
+        assert_eq!(ok, r#"{"ok":true,"holders":[{"pid":42,"exe":"Zoom.exe","path":"C:\\Apps\\Zoom.exe"},{"pid":7,"exe":"ms-teams.exe","path":"C:\\Apps\\ms-teams.exe"}]}"#);
+        assert_eq!(sessions_json(&Ok(vec![])), r#"{"ok":true,"holders":[]}"#);
+        assert_eq!(sessions_json(&Err("no COM".into())), r#"{"ok":false,"error":"no COM"}"#);
     }
 
     #[test]

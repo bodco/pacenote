@@ -197,6 +197,16 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
   return (
     <main className="screen" aria-labelledby="h">
       <Title id="h">{t("home.title")}</Title>
+      {c.meetingOffer && (
+        <section className="card offer" role="status" aria-labelledby="h-offer" data-testid="meeting-offer">
+          <h2 id="h-offer">{t("home.offer.title", { app: c.meetingOffer })}</h2>
+          <p>{t("home.offer.body")}</p>
+          <div className="row">
+            <button className="primary" disabled={!c.ov?.core || needsEngine || c.install.running || c.bench.busy} onClick={() => c.startCall(t("home.offer.callTitle", { app: c.meetingOffer ?? "" }))}>{t("home.offer.start")}</button>
+            <button onClick={c.dismissOffer}>{t("home.offer.later")}</button>
+          </div>
+        </section>
+      )}
       <form className="card" onSubmit={(e) => { e.preventDefault(); if (canStart) c.startCall(); }}>
         <div className="row">
           <input aria-label={t("home.call.title")} placeholder={t("home.call.placeholder")} value={c.title} onChange={(e) => c.setTitle(e.target.value)} />
@@ -314,6 +324,25 @@ export function Settings({ c }: { c: Ctx }) {
           <button disabled={update.busy} onClick={update.check}>{update.busy ? t("settings.updates.checking") : t("settings.updates.check")}</button>
         )}
       </section>
+      {c.meetingPrefs && (
+        <section className="card" aria-labelledby="h-meet">
+          <h2 id="h-meet">{t("settings.meeting.title")}</h2>
+          <p>
+            <label>
+              <input type="checkbox" checked={c.meetingPrefs.stopOnEnd} onChange={(e) => c.setMeetingPrefs({ ...c.meetingPrefs!, stopOnEnd: e.target.checked })} />{" "}
+              {t("settings.meeting.stop")}
+            </label>
+          </p>
+          <p className="muted">{t("settings.meeting.stopNote")}</p>
+          <p>
+            <label>
+              <input type="checkbox" checked={c.meetingPrefs.suggest} onChange={(e) => c.setMeetingPrefs({ ...c.meetingPrefs!, suggest: e.target.checked })} />{" "}
+              {t("settings.meeting.suggest")}
+            </label>
+          </p>
+          <p className="muted">{t("settings.meeting.suggestNote")}</p>
+        </section>
+      )}
       <section className="card" aria-labelledby="h-lang">
         <h2 id="h-lang">{t("settings.language.title")}</h2>
         <label>

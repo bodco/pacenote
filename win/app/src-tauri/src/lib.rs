@@ -6,6 +6,7 @@ pub mod calls;
 pub mod hotkeys;
 pub mod job;
 pub mod line;
+pub mod meeting;
 pub mod setup;
 pub mod tips;
 pub mod secret;
@@ -57,6 +58,124 @@ impl TipsPage {
             }
         }
     }
+}
+
+/// D9: the meeting app that holds the microphone now and was offered (its pid and name), for a window that opens later.
+#[derive(Default)]
+struct Offer(Mutex<Option<(u32, String)>>);
+
+/// The window's language (pn_set_lang), for the toasts.
+static UI_LANG: Mutex<String> = Mutex::new(String::new());
+
+fn window_lang() -> String {
+    UI_LANG.lock().map(|l| l.clone()).ok().filter(|l| !l.is_empty()).unwrap_or_else(ui_lang)
+}
+
+/// A Windows toast (tauri-plugin-notification). The installed app has its AUMID from the NSIS install; a click on the
+/// toast does not reach the shell yet (the plugin has no click callback on desktop), so the window shows the same.
+fn toast(app: &AppHandle, title: &str, body: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    if let Err(e) = app.notification().builder().title(title).body(body).show() {
+        if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
+            tips::log_window(&data, &format!("toast not shown: {e}"));
+        }
+    }
+}
+
+/// D9, D10 (meeting.rs): every 2 s during a call the holders list for the recorder's meeting-end rule; with no call,
+/// every 20 s the offer to start tips when a meeting app takes the microphone. Never records by itself.
+fn meeting_watch(app: AppHandle, slot: Arc<Mutex<Option<Child>>>) {
+    let shell_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let me = std::process::id();
+    let mut asked: std::collections::HashSet<u32> = Default::default();
+    let mut tick = 0u64;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(meeting::STEP_S));
+        tick += 1;
+        let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { continue };
+        let prefs = meeting::load_prefs(&data);
+        let in_call = slot.lock().map(|g| g.is_some()).unwrap_or(false);
+        if in_call {
+            set_offer(&app, None);
+            if prefs.stop_on_end {
+                let h = meeting::holders_now(&data).map(|l| meeting::without_ours(l, &data, shell_dir.as_deref(), me));
+                if data.join("bin").join("audiocap.exe").is_file() {
+                    let _ = meeting::write_holders(&data, h.as_deref());
+                }
+            } else {
+                meeting::clear_holders(&data);
+            }
+            continue;
+        }
+        meeting::clear_holders(&data);
+        if tick % meeting::SUGGEST_EVERY != 0 {
+            continue;
+        }
+        if !prefs.suggest {
+            set_offer(&app, None);
+            continue;
+        }
+        let Some(h) = meeting::holders_now(&data).map(|l| meeting::without_ours(l, &data, shell_dir.as_deref(), me)) else { continue };
+        let current = app.state::<Offer>().0.lock().ok().and_then(|g| g.clone());
+        if let Some((pid, _)) = current {
+            if !h.iter().any(|x| x.pid == pid) {
+                set_offer(&app, None); // the meeting app let go: the banner goes
+            }
+        }
+        if let Some((pid, name)) = meeting::next_offer(&h, &asked) {
+            asked.insert(pid);
+            tips::log_window(&data, &format!("meeting suggest: {name} holds the microphone, offering to start tips"));
+            set_offer(&app, Some((pid, name.to_string())));
+            let t = meeting::texts(&window_lang(), name);
+            toast(&app, &t.suggest_title, t.suggest_body);
+        }
+    }
+}
+
+fn set_offer(app: &AppHandle, offer: Option<(u32, String)>) {
+    let st = app.state::<Offer>();
+    let Ok(mut g) = st.0.lock() else { return };
+    if g.as_ref().map(|o| o.0) == offer.as_ref().map(|o| o.0) {
+        return;
+    }
+    let name = offer.as_ref().map(|o| o.1.clone());
+    *g = offer;
+    let _ = app.emit("pn://meeting-suggest", MeetingOffer { app: name });
+}
+
+#[derive(Clone, Serialize)]
+struct MeetingOffer {
+    app: Option<String>,
+}
+
+/// The offer on Home now (a window opened after the toast), or None.
+#[tauri::command]
+fn pn_meeting_offer(offer: State<'_, Offer>) -> MeetingOffer {
+    MeetingOffer { app: offer.0.lock().ok().and_then(|g| g.as_ref().map(|o| o.1.clone())) }
+}
+
+/// Not now on the Home banner: the banner goes, this process is not asked about again.
+#[tauri::command]
+fn pn_meeting_dismiss(app: AppHandle) {
+    set_offer(&app, None);
+}
+
+#[tauri::command]
+fn pn_meeting_prefs() -> Result<meeting::Prefs, String> {
+    Ok(meeting::load_prefs(&line::data_dir(&line::current(), line::appdata())?))
+}
+
+#[tauri::command]
+fn pn_meeting_prefs_set(app: AppHandle, prefs: meeting::Prefs) -> Result<(), String> {
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    meeting::save_prefs(&data, &prefs)?;
+    if !prefs.suggest {
+        set_offer(&app, None);
+    }
+    if !prefs.stop_on_end {
+        meeting::clear_holders(&data);
+    }
+    Ok(())
 }
 
 /// The core the installer carries (resources/core), found once at start.
@@ -326,11 +445,12 @@ struct Live {
     tips: Option<tips::Tail>,
     transcript: Option<tips::Tail>,
     last_status: String,
+    last_meet: String,
 }
 
 impl Live {
     fn new(_app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, last_status: String::new() }
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, last_status: String::new(), last_meet: String::new() }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -359,6 +479,18 @@ impl Live {
         if raw != self.last_status {
             page.push(app, format!("window.setStatus({raw})"));
             self.last_status = raw;
+        }
+        // D10: the recorder's meeting-end question (status.json meeting_end) in the page's banner, and a toast once
+        let meet = meeting::meet_end_js(s);
+        if meet != self.last_meet {
+            if self.last_meet.ends_with("(null)") || self.last_meet.is_empty() {
+                if !meet.ends_with("(null)") {
+                    let t = meeting::texts(&window_lang(), "");
+                    toast(app, t.end_title, t.end_body);
+                }
+            }
+            page.push(app, meet.clone());
+            self.last_meet = meet;
         }
         if let Some(t) = self.tips.as_mut() {
             let lines = tips::json_objects(t.lines());
@@ -631,6 +763,7 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
                 None => Err("No call is running".into()),
             }
         }
+        tips::Action::MeetEnd(item) => meeting::answer(&data, &item),
         tips::Action::Ready => {
             page.flush(&app);
             Ok(())
@@ -756,6 +889,9 @@ fn pn_call_notes(app: AppHandle, id: String) -> Result<String, String> {
 /// The interface language of the window: the tray menu follows it.
 #[tauri::command]
 fn pn_set_lang(app: AppHandle, lang: String) -> Result<(), String> {
+    if let Ok(mut l) = UI_LANG.lock() {
+        *l = if lang == "uk" { "uk".into() } else { "en".into() };
+    }
     let m = app.try_state::<CallMenu>().ok_or("The tray is not ready")?;
     let t = calls::tray_texts(&lang, &line::current().product_name);
     m.open.set_text(&t.open).map_err(|e| e.to_string())?;
@@ -817,6 +953,7 @@ pub fn run() {
     let l = line::current();
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -842,9 +979,12 @@ pub fn run() {
         .manage(Installing::default())
         .manage(Call::default())
         .manage(TipsPage::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang])
+        .manage(Offer::default())
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
+            let (handle, slot) = (app.handle().clone(), app.state::<Call>().0.clone());
+            std::thread::spawn(move || meeting_watch(handle, slot));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;
             let start = MenuItem::with_id(app, "start", "Start call...", true, None::<&str>)?;
             let end = MenuItem::with_id(app, "end", "End call", false, None::<&str>)?;

@@ -57,6 +57,15 @@ Prod and Dev install side by side and never share data, keys or updates.
    follow within a minute and appear in the same window, read from the local file and drawn by the app (a link in
    the notes is shown as text, it never opens). Open folder shows the call's files in Explorer, as the tray's Open last
    call folder does.
+7. Hanging up ends the call. When the meeting app (Zoom, Teams, a browser with Meet) has held the microphone for 10 s
+   and then lets go, and the computer's sound has also been quiet for a minute (a webinar you only watch holds no
+   microphone), the tips window asks "The meeting has ended? Stopping the call in 5 s" with Keep recording and Stop
+   now, and a notification says the same. The microphone or the sound coming back hides the question. A call with no
+   meeting app (in person) is never stopped this way. Settings > Meetings > Stop the call when the meeting ends (on).
+8. With no call running, Zoom or Microsoft Teams taking the microphone shows a notification and a banner on Home:
+   "Zoom is using the microphone" with Start tips (an untitled call is named "Zoom meeting") and Not now, once per
+   meeting. Pacenote never starts recording by itself. Settings > Meetings > Suggest starting tips when a meeting app
+   takes the microphone (on). A meeting in the browser is not offered yet: that needs the calendar.
 
 The transcript and its notes are in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
@@ -68,7 +77,8 @@ installs a signed update and restarts. Updates never install during a call. A lo
 
 ## Not on Windows yet
 
-Projects and the project registry, preparation before the call, Notion, Google and the calendar, speaker names,
+Projects and the project registry, preparation before the call, Notion, Google and the calendar (so the offer to start
+tips has no meeting title and skips browser meetings), speaker names,
 Local AI and the meaning search, the call agent, recording the call's sound or screen, the tips window's settings,
 ratings and edits (they are logged), and the menu's other items. See docs/parity.md for the plan.
 
@@ -76,4 +86,6 @@ ratings and edits (they are logged), and the menu's other items. See docs/parity
 
 `%APPDATA%\LiveTips` (Dev: `LiveTips-dev`): `logs\recorder.log`, `logs\tips-engine.log`, `logs\notes.log`,
 `logs\quality.log`, `logs\window.log` (the tips window's messages), `state\status.json` (the running call),
+`state\mic-holders.json` (the apps holding the microphone during a call, names only), `state\meeting.json` (the two
+Meetings settings),
 `config.json` (your recorder settings, kept across updates).

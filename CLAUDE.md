@@ -39,7 +39,10 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     In `win/app/src-tauri/src`: `call.rs` starts and stops the recorder (`control/start.json`), `tips.rs` runs the
     tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
     and the notes, `secret.rs` keeps the Claude key in Credential Manager, `hotkeys.rs` holds the call's
-    global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs). `npm run build:<line>` signs updates only
+    global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs), `meeting.rs` lists who holds the
+    microphone (`audiocap.exe sessions`) into `state/mic-holders.json` for the meeting-end rule (D10, the rule itself
+    is `recorder/src/meeting_end.py`, run by the recorder) and offers to start tips when a meeting app takes the
+    microphone (D9). `npm run build:<line>` signs updates only
     for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
