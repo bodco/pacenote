@@ -29,8 +29,6 @@ from pathlib import Path
 from . import call_layout
 
 # The files of a preparation the call takes (CallEngine.adoptPrep's list, without the CRM link: H2 never by name).
-ADOPT_EXTS = (".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json",
-              ".prompts.json", ".prep-usage.json")
 CONTEXT_CAP = 20_000         # the PM's call context, as the Start call field holds it
 
 
@@ -135,7 +133,9 @@ def adopt(base, transcript) -> list:
         return []
     stem = str(md)[:-3]
     done = []
-    for ext in ADOPT_EXTS:
+    # the list is written out here so the SX3 suffix scan (sx3/classify.py) can read each one
+    for ext in (".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json",
+                ".prompts.json", ".prep-usage.json"):
         src = call_layout.sidecar(base, ext)
         if not src.exists():
             continue

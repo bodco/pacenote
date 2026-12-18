@@ -14,7 +14,8 @@ import { fileURLToPath } from "node:url";
 import { parseEnv } from "./build-line.mjs";
 import { APP, loadLine } from "./line-config.mjs";
 
-export const SITE = process.env.PN_SITE_SOURCE || join(homedir(), "code", "Bodco", "Control Tower", "Claude outputs", "tower.bodco.pm");
+// The site's page sources (the site project of CLAUDE.md, "Where things are"): PN_SITE_SOURCE names the folder.
+export const SITE = process.env.PN_SITE_SOURCE || "";
 // pacenote-builds.json names a build by its variant (app/variants), the Prod variant "pacenote" as "standard"
 const buildKey = (variant) => (variant === "pacenote" ? "standard" : variant);
 
@@ -45,6 +46,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const exe = join(dir, file);
   if (!existsSync(exe)) throw new Error(`no ${file} in ${dir}`);
   const url = checkFeed(feed, line.updates, file);
+  if (!SITE) throw new Error("PN_SITE_SOURCE is not set: the folder of the site's page sources");
   const buildsFile = join(SITE, "src", "data", "pacenote-builds.json");
   const builds = withWin(JSON.parse(readFileSync(buildsFile, "utf8")), line.variant, { version: feed.version, url, bytes: statSync(exe).size });
   if (id === "prod") {
