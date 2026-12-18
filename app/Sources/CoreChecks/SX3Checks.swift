@@ -35,6 +35,7 @@ func sx3Checks() async {
     await sx3CheckIntH()
     await sx3CheckIntI()
     await sx3CheckPB280()
+    await sx3CheckF4()
 }
 
 private func decodeProject(_ json: String) -> Project? {
@@ -143,7 +144,7 @@ func sx3Strings() {
     let keys = [
         // spec 1A.6
         "storage.title", "storage.m1.name", "storage.m1.sub", "storage.m2.name", "storage.m2.sub", "storage.m3.name", "storage.m3.sub",
-        "storage.default", "storage.allSame", "storage.allSame.m", "storage.firstRun.title", "storage.firstRun.sub", "storage.orgNoLocal",
+        "storage.default", "storage.allSame", "storage.allSame.m", "storage.firstRun.title", "storage.firstRun.sub", "storage.orgNoLocal", "storage.orgNoLocal.row", "storage.orgNoLocal.firstRun",
         "storage.orgNoLocal.banner", "storage.toServer.m", "storage.toCopy.m", "storage.toLocal.m", "storage.m1.teamNote", "search.team.m1Note",
         "team.list.m1Note", "storage.m3.restored", "storage.m3.syncedFolder", "storage.ownRemoved.title", "storage.ownRemoved.delete",
         "storage.ownRemoved.keep", "storage.otherMac", "excl.title", "excl.sub", "excl.addFolder", "excl.addPattern", "excl.pattern.hint",
