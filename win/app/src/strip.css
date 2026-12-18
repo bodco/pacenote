@@ -1,0 +1,19 @@
+/* The call strip (B8): one low row (the Mac's column turned, see strip.rs WIDTH), colors from the Mac tokens. */
+html, body.strip { margin: 0; height: 100%; overflow: hidden; background: var(--surface); color: var(--text-2); font-family: var(--font); user-select: none; }
+#strip { display: flex; flex-direction: row; align-items: center; gap: 4px; padding: 0 8px 0 0; height: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 12px; }
+.grip { height: 100%; width: 16px; display: flex; align-items: center; justify-content: center; cursor: grab; }
+.grip span { width: 3px; height: 22px; border-radius: 2px; background: var(--text-3, #8e8e93); opacity: .6; pointer-events: none; }
+.mark { width: 12px; height: 12px; flex: none; border-radius: 50%; margin: 0 4px; background: var(--brand); }
+.mark.rec { background: var(--rec, #ff3b30); }
+.mark.paused { background: var(--k-onme); }
+.sep { width: 1px; height: 26px; background: var(--separator); margin: 0 3px; }
+.sb { flex: none; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 10px; background: transparent; color: var(--text-2); cursor: pointer; padding: 0; font: 700 10px/1 var(--font); }
+.sb:hover:not(:disabled) { background: var(--surface-2); }
+.sb:disabled { opacity: .4; cursor: default; }
+.sb:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.sb-tips { background: var(--accent-fill); color: #fff; }
+.sb-tips:hover:not(:disabled) { background: var(--accent-fill); opacity: .85; }
+.sb-help { color: var(--danger-text); }
+.sb-pause.on { color: var(--k-onme); }
+.sb-mute.on { color: var(--danger-text); }
+.sb-end { color: var(--danger-text); }

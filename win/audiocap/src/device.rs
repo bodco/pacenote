@@ -206,6 +206,52 @@ pub fn output_running() -> bool {
     check().unwrap_or(false)
 }
 
+/// D9, D10: the processes with an active capture session on any active microphone now (IAudioSessionManager2 per
+/// capture endpoint, the session's process id, its image path). The system sounds session (pid 0) and this process
+/// are left out; who else counts (Pacenote's own recorder, Windows' listeners) the shell and the core decide.
+/// Err when Windows cannot say: the caller treats that as "held".
+pub fn mic_sessions() -> Res<Vec<crate::Holder>> {
+    let _ = initialize_mta();
+    let en = DeviceEnumerator::new().map_err(err("device enumerator"))?;
+    let devs = en.get_device_collection(Direction::Capture).map_err(err("capture devices"))?;
+    let n = devs.get_nbr_devices().map_err(err("capture devices"))?;
+    let me = std::process::id();
+    let mut out = vec![];
+    for i in 0..n {
+        let dev = devs.get_device_at_index(i).map_err(err("capture device"))?;
+        let sessions = dev.get_iaudiosessionmanager().and_then(|m| m.get_audiosessionenumerator()).map_err(err("sessions"))?;
+        let count = sessions.get_count().map_err(err("sessions"))?;
+        for j in 0..count {
+            let Ok(s) = sessions.get_session(j) else { continue };
+            if s.get_state().ok() != Some(SessionState::Active) {
+                continue;
+            }
+            let Ok(pid) = s.get_process_id() else { continue };
+            if pid == 0 || pid == me {
+                continue;
+            }
+            let path = image_path(pid).unwrap_or_default();
+            let exe = path.rsplit(['\\', '/']).next().filter(|x| !x.is_empty()).map(str::to_string).unwrap_or_else(|| format!("pid {pid}"));
+            out.push(crate::Holder { pid, exe, path });
+        }
+    }
+    Ok(out)
+}
+
+fn image_path(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(h);
+        r.ok()?;
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +270,15 @@ mod tests {
     fn loopback_gaps_are_filled_only_past_a_tenth_of_a_second() {
         assert_eq!(gap_samples(Duration::from_millis(30)), 0);
         assert_eq!(gap_samples(Duration::from_millis(250)), 4000);
+    }
+
+    /// Real devices of this computer: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_mic_sessions_list_without_this_process() {
+        let list = mic_sessions().unwrap();
+        assert!(list.iter().all(|h| h.pid != std::process::id() && h.pid != 0));
+        eprintln!("{list:?}");
     }
 
     /// Real devices of this computer: `cargo test -- --ignored`.

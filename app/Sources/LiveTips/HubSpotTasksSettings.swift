@@ -139,6 +139,11 @@ final class HubSpotSafeModeStore: ObservableObject {
         guard let hs = CRMService.shared.connector() as? HubSpotConnector else { line = L("crm.notConnected"); return }
         sending = w.id; line = ""
         Task {
+            // fix round 1: a note or a task of a call that "Delete call..." is deleting (or deleted, or whose HubSpot
+            // items it removed) is not sent: that delete's HubSpot list was fixed when it started and would miss it
+            if let stem = Self.callStem(w), !(await CallWriteGate.extrasDecision(file: stem, system: .hubspot).allows) {
+                line = L("hsafe.callGone"); sending = nil; reload(); return
+            }
             do {
                 let r = try await hs.confirmHeld(w.id, queue: queue)
                 if r.write.kind == "task.create" { HubSpotTasks.shared.linkConfirmed(r.write, taskId: (r.answer["id"] as? String) ?? "") }
@@ -149,6 +154,12 @@ final class HubSpotSafeModeStore: ObservableObject {
             sending = nil
             reload()
         }
+    }
+
+    /// The call a held create belongs to (the stem its Confirm logs to), nil for any other write.
+    static func callStem(_ w: HubSpotHeldWrite) -> String? {
+        guard w.kind == "note" || w.kind == "task.create", let s = w.context["stem"], !s.isEmpty else { return nil }
+        return s
     }
 
     /// Skip: dropped, never sent.

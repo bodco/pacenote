@@ -2590,7 +2590,8 @@ a note and the HubSpot step of "Delete call…" wait in a list above the task se
 written (a task's subject, the new status or the id, never a note's text), with **Confirm** and **Skip**. Confirm sends
 the write once (also after a restart) and only to the HubSpot account it was made for; a new task then links its item,
 and a confirmed note or task of a call goes into that call's sync log, so its Undo and "Delete call…" find it. A note
-or task whose call was deleted while it waited is dropped on Confirm, nothing sent.
+or task whose call was deleted while it waited is dropped on Confirm, nothing sent; while "Delete call…" of its call is
+still running, Confirm sends nothing and says so.
 Skip drops it and sends nothing. Writes that cannot wait in the list (deal fields, the Call log, contacts, companies,
 Leads, Meetings, Emails, an Undo that restores fields) are not made while safe mode is on, and the line says so; an
 Undo that deletes what Pacenote created waits in the list as a delete. Safe mode is on for a new

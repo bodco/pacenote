@@ -163,6 +163,12 @@ func hubSpotSafeModeChecks() async {
     expect(crmFlow.contains("let hold = [\"stem\": base, \"portal\": l.portalId, \"source\": source]")
            && crmFlow.components(separatedBy: "HubSpotHold.$context.withValue(hold)").count - 1 == 2,
            "pb212 r1: Apply's note and task row are held with their call")
+    // and Confirm of a call's note or task first asks the Delete call ledger (a delete running or done sends nothing)
+    let settingsSrc = (try? String(contentsOf: appDir.appendingPathComponent("HubSpotTasksSettings.swift"), encoding: .utf8)) ?? ""
+    let gateAt = settingsSrc.range(of: "CallWriteGate.extrasDecision(file: stem, system: .hubspot).allows")
+    let sendAt = settingsSrc.range(of: "try await hs.confirmHeld(w.id, queue: queue)")
+    expect(gateAt != nil && sendAt != nil && gateAt!.lowerBound < sendAt!.lowerBound,
+           "pb212 r1: Confirm of a call's held create checks the Delete call ledger before it sends")
 
     // 4. safe mode off: the writes go as today
     safeOn = false

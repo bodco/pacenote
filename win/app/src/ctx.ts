@@ -10,6 +10,8 @@ export type Overview = { line: Line; dataDir: string; core: Core | null; coreErr
 export type CallRow = { id: string; title: string; date: string; time: string | null; minutes: number | null; tips?: number | null; hasNotes: boolean };
 export type NotesState = { ok: boolean; path: string | null; error: string | null };
 export type Update = { enabled: boolean; current: string; available: string | null };
+/** D9, D10 (meeting.rs): stop the call when the meeting ends; suggest starting tips when a meeting app takes the mic. */
+export type MeetingPrefs = { stopOnEnd: boolean; suggest: boolean };
 
 export type Ctx = {
   t: T;
@@ -30,7 +32,13 @@ export type Ctx = {
   setTitle: (s: string) => void;
   meLang: string;
   setMeLang: (s: string) => void;
-  startCall: () => void;
+  /** Starts the call; `titleIfEmpty` names it when the title field is empty (the D9 offer: "Zoom meeting"). */
+  startCall: (titleIfEmpty?: string) => void;
+  /** D9: the meeting app that took the microphone (Home banner), or null. */
+  meetingOffer: string | null;
+  dismissOffer: () => void;
+  meetingPrefs: MeetingPrefs | null;
+  setMeetingPrefs: (p: MeetingPrefs) => void;
   /** Opens the last call's notes or folder; with `id` (from pn_calls_list) that call's. */
   openCall: (what: "notes" | "folder", id?: string) => void;
   call: CallView | null;

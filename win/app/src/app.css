@@ -35,6 +35,8 @@ button.link { border: 0; background: none; color: var(--brand); text-decoration:
 .problem summary { cursor: pointer; }
 .problem pre { margin: var(--space-1) 0 0; font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .big { font-size: 20px; }
+textarea { font: inherit; color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface); padding: 6px 10px; width: 100%; margin-bottom: var(--space-2); resize: vertical; }
+.brief { max-height: 420px; overflow: auto; border-top: 1px solid var(--separator); padding-top: var(--space-2); }
 .bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
 .bar span { display: block; height: 100%; background: var(--accent-fill); }
 .calls { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
