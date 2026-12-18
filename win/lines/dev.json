@@ -7,5 +7,6 @@
   "dataFolder": "LiveTips-dev",
   "credentialTarget": "Pacenote Dev",
   "updates": "https://pacenote-volya-api.bodco.pm/updates/win/latest.json",
-  "signingKeyVar": "TAURI_SIGNING_PRIVATE_KEY_DEV"
+  "signingKeyVar": "TAURI_SIGNING_PRIVATE_KEY_DEV",
+  "updaterPubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc0MDIwMjdCMjlEN0RDRTMKUldUajNOY3Bld0lDZEkzaVR6QWhvSFhzVzY4RWdYbWxzSi9IQW94dVVYbXJaTEN6UTBJYU54ZVAK"
 }

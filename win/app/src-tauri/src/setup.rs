@@ -600,6 +600,19 @@ pub fn engine_info(data: &Path) -> EngineInfo {
     EngineInfo { version: have.python.clone(), python: have.python, lock: have.lock, size_mb: size.div_ceil(1_000_000), models, installed }
 }
 
+/// Why the engine cannot be removed or updated now (a call, a speed test or a preparation runs its Python), or None.
+pub fn engine_busy(call: bool, speed_test: bool, prep: bool) -> Option<&'static str> {
+    if call {
+        Some("End the call first")
+    } else if speed_test {
+        Some("Wait for the speed test to finish")
+    } else if prep {
+        Some("Wait for the preparation to finish")
+    } else {
+        None
+    }
+}
+
 /// Removes the speech engine: Python, the venv and the downloaded models, and the install record. The person's
 /// config.json, asr_model.json, calls and logs stay. Every folder is moved aside first, so a file in use refuses the
 /// whole removal and leaves the engine as it was.
@@ -1452,6 +1465,15 @@ mod lifecycle {
         // main's Settings card (flow.ts engineInfo) reads "installed" and "version"; without them it says installed always
         assert_eq!((v["installed"].as_bool(), v["version"].as_str()), (Some(true), Some("3.13.18")));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_engine_is_not_changed_while_something_runs_on_it() {
+        // a call, a speed test and (from main) a preparation all run the engine's Python
+        assert_eq!(engine_busy(true, true, true), Some("End the call first"));
+        assert_eq!(engine_busy(false, true, true), Some("Wait for the speed test to finish"));
+        assert_eq!(engine_busy(false, false, true), Some("Wait for the preparation to finish"));
+        assert_eq!(engine_busy(false, false, false), None);
     }
 
     #[test]
