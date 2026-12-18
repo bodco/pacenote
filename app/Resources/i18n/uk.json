@@ -5482,6 +5482,8 @@
  "storage.migrate.done": "Перенесено. Файлів на сервері Pacenote: {n}.",
  "storage.migrate.failed": "Перенесення зупинилося: {reason}. З цього Мака нічого не видалено.",
  "storage.migrate.finishing": "Завершуємо на сервері...",
+ "storage.migrate.graph": "Пам'ять проєкту: прочитано й завантажено нещодавніх дзвінків: {done} із {n}",
+ "storage.migrate.graph.waiting": "Пам'ять проєкту: поки {done} із {n} нещодавніх дзвінків. Решта триватиме пізніше, у межах вашого денного ліміту.",
  "storage.toLocal.progress": "Завантажено файлів: {done} з {n}",
  "storage.toLocal.verifying": "Перевіряємо завантажені файли...",
  "storage.toLocal.deleting": "Видаляємо копії із сервера...",
