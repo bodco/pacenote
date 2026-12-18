@@ -1694,7 +1694,13 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   - **Kept on the server with a read-only copy in the project folder:** as above, plus your own part of the graph as a
     read-only file in the copy (`live/graph/evidence.sqlite`).
   - **Moving a project from this Mac to the server:** the local store is added to the project's graph on the server
-    and then removed (or replaced by the read-only file of the copy).
+    and then removed (or replaced by the read-only file of the copy). The move first uploads the local graph (nodes,
+    edges and your own edits), compares the counts with the server's answers and reads your edits back; the mode
+    changes only when everything matches (a call whose file is not confirmed yet waits). After the move Pacenote reads
+    your own calls of the last 90 days that have no local reading yet, once per project, newest first, within your daily
+    limit, and uploads them; the move screen shows "N of M read". When the limit is used up the rest continues later and
+    nothing is lost. Older calls are read only when you ask, with the estimated cost shown first. After every call its
+    graph follows the call's files to the server. The local store is not removed yet.
 
   What goes to an AI goes only to the AI you use, under your own account or key: the few documents found for a
   meeting, read before its preparation (below), and the facts and quotes memory found, added to the preparation, tips

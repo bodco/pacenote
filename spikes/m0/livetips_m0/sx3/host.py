@@ -12,8 +12,9 @@ Every module under `sx3/` is a library with injected ports. This file implements
 - `uploader(item)` for `Migration`, `upload_own(rel, path)` for `Mirror`, `upload_pending(workspace)` (D6) and
   `fetch(items, dest, call)` (D8) over `Transfer`.
 - `inventory`, `build_archives`, `hmac_file`, `unpack`, `is_cloud_synced`, `voice_store_has` (never proven here, so a
-  `.speakers.json` is never removed), `graph_counts_match` and `restore_graph` (D3: the graph stays on the Mac until F5,
-  both answer True and nothing deletes the local evidence store), `set_mode` (D4, given by the worker).
+  `.speakers.json` is never removed), `graph_counts_match` (PB-285: moves the local graph to the server and checks the
+  counts, see `sx3/graph.py`; True when the project has no graph settings or no store) and `restore_graph` (answers True,
+  nothing deletes the local evidence store yet), `set_mode` (D4, given by the worker).
 
 State on disk, all under `<support>/sx3/<project>/` (never inside the project folder): `migration.json` (the migration
 manifest), `switch.json` (the copy manifest; `Switcher` and `Mirror` share it and its `.run` lock, so the mirror state
@@ -51,6 +52,7 @@ from . import exclusions as X
 from . import inventory as INV
 from . import parts as PT
 from . import speakers as S
+from .graph import GraphSync
 from .localdelete import LocalDelete
 from .migrate import (CALL_NOT_SYNCED, SPLIT_SUFFIX, STOP_REASONS, WORK_DIR, Migration, MigrationManifest, _safe_rel,
                       is_voice_print, is_work_lock, is_work_path, work_unit)
@@ -67,6 +69,7 @@ NOT_PROVEN = "voice_store_not_proven"
 # the call row must be this person's in this project. The id comes from the call's sync record; a call that has none
 # (not synced yet, removed, or deleted on another device) keeps its files pending with this reason, with no request.
 CALL_KINDS = frozenset(("transcript", "transcript_app", "notes", "notes_app", "recording", "recording_meta"))
+_SAFE_UID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")        # evidence.store.UID_RX
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _VIDEO_STEM = re.compile(r"^(\d{4}-\d{2}-\d{2}-\d{4}-[^./]+)\.recording(?:-\d+)?\.(?:mp4|m4a|json)$")
 
@@ -219,9 +222,10 @@ class Session:
             return self._me
 
     def project(self, project_id: str, root=None, *, slug: Optional[str] = None, workspace=None,
-                exclusions: Any = None, cloud_synced: bool = False) -> "ProjectHost":
+                exclusions: Any = None, cloud_synced: bool = False, graph_org: Optional[str] = None,
+                graph_uid: Optional[str] = None) -> "ProjectHost":
         return ProjectHost(self, project_id, root, slug=slug, workspace=workspace, exclusions=exclusions,
-                           cloud_synced=cloud_synced)
+                           cloud_synced=cloud_synced, graph_org=graph_org, graph_uid=graph_uid)
 
     def hmac_file(self, path) -> str:
         with open(path, "rb") as f:
@@ -295,7 +299,8 @@ class ProjectHost:
     """The ports of one project (server project id `project_id`, folder `root`)."""
 
     def __init__(self, session: Session, project_id: str, root=None, *, slug: Optional[str] = None, workspace=None,
-                 exclusions: Any = None, cloud_synced: bool = False):
+                 exclusions: Any = None, cloud_synced: bool = False, graph_org: Optional[str] = None,
+                 graph_uid: Optional[str] = None):
         if not isinstance(project_id, str) or not _SAFE_ID.match(project_id):
             raise ValueError("bad project id")
         self.session = session
@@ -315,6 +320,12 @@ class ProjectHost:
         if ex is not None:
             _atomic_write(self.base / "exclusions.json", json.dumps(ex.to_dict(), sort_keys=True).encode("utf-8"))
         self.exclusions = ex if ex is not None else self._stored_exclusions()
+        if graph_org is not None or graph_uid is not None:
+            if not (_UUID.match(str(graph_org or "")) and _SAFE_UID.match(str(graph_uid or ""))):
+                raise ValueError("org_id must be a uuid and uid a project uid")
+            GraphSync.remember(self.base, graph_org, graph_uid)         # kept for the ops that do not carry them
+        g = GraphSync.recall(self.base)
+        self.graph_cfg: Optional[dict] = g
 
     # ---- paths and records ---------------------------------------------------------------------------------------
 
@@ -375,9 +386,16 @@ class ProjectHost:
     def voice_store_has(rel: str) -> bool:
         return False                                          # the voice-store move is not proven in this block
 
-    @staticmethod
-    def graph_counts_match() -> bool:
-        return True                                           # D3: the graph stays on the Mac until F5
+    def graph(self) -> Optional[GraphSync]:
+        """The graph of this project (PB-285), or None while the app has not said which organization and which evidence
+        store the project has (`org_id` and `uid` on an op; kept after the first)."""
+        return GraphSync(self, self.graph_cfg["org_id"], self.graph_cfg["uid"]) if self.graph_cfg else None
+
+    def graph_counts_match(self):
+        """The check before the flip (spec 8.2 step 3): the local graph is on the server and the counts match. True / False /
+        "wait" (an object is not confirmed yet). Without the app's graph settings nothing is known about a store: True."""
+        g = self.graph()
+        return True if g is None else g.counts_ok()
 
     @staticmethod
     def restore_graph(project_id: str) -> bool:

@@ -95,6 +95,11 @@ public enum SX3Engine {
         case switchPlan(id: String, project: String, root: String, from: StorageMode, to: StorageMode)
         case switchMode(id: String, project: String, root: String, from: StorageMode, to: StorageMode, planID: String)
         case uploadPending(id: String, project: String, workspace: String)
+        /// PB-285: the project's graph. `org` (the server organization) and `uid` (the project's evidence store) switch the graph
+        /// on for the project (the worker keeps them); `configOnly` sends nothing now, otherwise the graph of the calls goes up.
+        case graphUpload(id: String, project: String, org: String, uid: String, configOnly: Bool)
+        /// PB-285: the 90-day backfill (the person's own calls read under the daily allowance, then uploaded).
+        case graphBackfill(id: String, project: String, org: String, uid: String)
         case fetch(id: String, project: String, items: [FetchItem], dest: String, purpose: String, call: String)
         case mirrorCheck(id: String, project: String, root: String)
         case mirrorSweep(id: String, project: String, root: String)
@@ -106,7 +111,8 @@ public enum SX3Engine {
             switch self {
             case .migrate(let i, _, _, _, _, _, _), .fetched(let i, _, _), .deletePlan(let i, _, _), .deleteApply(let i, _, _, _),
                  .switchPlan(let i, _, _, _, _), .switchMode(let i, _, _, _, _, _), .uploadPending(let i, _, _),
-                 .fetch(let i, _, _, _, _, _), .mirrorCheck(let i, _, _), .mirrorSweep(let i, _, _):
+                 .fetch(let i, _, _, _, _, _), .mirrorCheck(let i, _, _), .mirrorSweep(let i, _, _),
+                 .graphUpload(let i, _, _, _, _), .graphBackfill(let i, _, _, _):
                 return i
             case .token, .start, .pause, .resume, .stop, .modeAck: return nil
             }
@@ -193,6 +199,9 @@ public enum SX3Engine {
         case let .switchMode(id, p, root, from, to, plan):
             return line(["op": "switch", "id": id, "project": p, "root": root, "from": wire(from), "to": wire(to), "plan_id": plan])
         case let .uploadPending(id, p, ws): return line(["op": "upload_pending", "id": id, "project": p, "workspace": ws])
+        case let .graphUpload(id, p, org, uid, only):
+            return line(["op": "graph_upload", "id": id, "project": p, "org_id": org, "uid": uid, "config_only": only])
+        case let .graphBackfill(id, p, org, uid): return line(["op": "graph_backfill", "id": id, "project": p, "org_id": org, "uid": uid])
         case let .fetch(id, p, items, dest, purpose, call):
             return line(["op": "fetch", "id": id, "project": p, "items": items.map { ["object_id": $0.objectID, "rel": $0.rel] },
                          "dest": dest, "purpose": purpose, "call": call])
@@ -268,6 +277,22 @@ public enum SX3Engine {
         public init() {}
     }
 
+    /// PB-285: one graph pass (`graph`): counts and codes only, never a text of a call.
+    public struct GraphReport: Equatable {
+        public var id = "", project = "", phase = "", status = "", why: String?
+        public var verified = false, again = false
+        public var pending = 0, rejected = 0, mismatched = 0, overridesPending = 0, callsDone = 0, callsTotal = 0
+        public init() {}
+    }
+    /// PB-285: the backfill's progress (`graph_progress`), for the migration screen.
+    public struct GraphProgress: Equatable {
+        public var id = "", project = "", phase = "", callsDone = 0, callsTotal = 0
+        public init() {}
+        public init(project: String, callsDone: Int, callsTotal: Int) {
+            self.project = project; phase = "backfill"; self.callsDone = callsDone; self.callsTotal = callsTotal
+        }
+    }
+
     public enum Event: Equatable {
         case ready(version: Int)
         case progress(Progress)
@@ -287,6 +312,8 @@ public enum SX3Engine {
         case pending(Pending)
         case fetchedItems(FetchedItems)
         case mirror(MirrorReport)
+        case graph(GraphReport)
+        case graphProgress(GraphProgress)
     }
 
     /// One stdout line with the id of the op it answers (nil when the line has none).
@@ -357,6 +384,17 @@ public enum SX3Engine {
             m.ownRemoved = strings(o["own_removed"])
             m.overwritten = objects(o["overwritten"]).map { Overwritten(rel: ($0["rel"] as? String) ?? "", aside: ($0["aside"] as? String) ?? "") }
             return .mirror(m)
+        case "graph":
+            var g = GraphReport(); g.id = id; g.project = (o["project"] as? String) ?? ""; g.phase = (o["phase"] as? String) ?? ""
+            g.status = (o["status"] as? String) ?? ""; g.why = o["why"] as? String
+            g.verified = (o["verified"] as? Bool) ?? false; g.again = (o["again"] as? Bool) ?? false
+            g.pending = count(o["pending"]); g.rejected = count(o["rejected"]); g.mismatched = count(o["mismatched"])
+            g.overridesPending = count(o["overrides_pending"]); g.callsDone = count(o["calls_done"]); g.callsTotal = count(o["calls_total"])
+            return .graph(g)
+        case "graph_progress":
+            var g = GraphProgress(); g.id = id; g.project = (o["project"] as? String) ?? ""; g.phase = (o["phase"] as? String) ?? ""
+            g.callsDone = count(o["calls_done"]); g.callsTotal = count(o["calls_total"])
+            return .graphProgress(g)
         default: return v1Event(e, o)
         }
     }
@@ -419,7 +457,7 @@ public enum SX3Engine {
             case .error(let code, _): lastError = code.isEmpty ? "error" : code
             case .needsFetch(let ref): if !needsFetch.contains(ref) { needsFetch.append(ref) }
             case .needToken, .log: break
-            case .dryRun, .deletePlan, .deleted, .switchPlan, .mode, .pending, .fetchedItems, .mirror: break
+            case .dryRun, .deletePlan, .deleted, .switchPlan, .mode, .pending, .fetchedItems, .mirror, .graph, .graphProgress: break
             }
         }
 
@@ -708,7 +746,7 @@ public final class SX3Hub: @unchecked Sendable {
     /// The events a screen follows (the published stream of the holder).
     public static func streamed(_ e: SX3Engine.Event) -> Bool {
         switch e {
-        case .progress, .state, .mode, .pending, .mirror: return true
+        case .progress, .state, .mode, .pending, .mirror, .graphProgress: return true
         default: return false
         }
     }
@@ -785,8 +823,8 @@ public final class SX3Hub: @unchecked Sendable {
         switch e {
         case .error(let code, let message): finish(id, .failure(Failure.refused(code: code, message: message)))
         case .state(let s, _): if s == "done" || s == "failed" { finish(id, .success(e)) }
-        case .progress, .log, .needToken, .needsFetch, .ready, .mode: break
-        case .dryRun, .deletePlan, .deleted, .switchPlan, .pending, .fetchedItems, .mirror: finish(id, .success(e))
+        case .progress, .log, .needToken, .needsFetch, .ready, .mode, .graphProgress: break
+        case .dryRun, .deletePlan, .deleted, .switchPlan, .pending, .fetchedItems, .mirror, .graph: finish(id, .success(e))
         }
     }
 

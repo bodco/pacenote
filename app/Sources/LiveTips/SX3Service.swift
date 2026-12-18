@@ -115,6 +115,20 @@ final class SX3Service: ObservableObject {
         return id
     }
 
+    // MARK: PB-285: the project's graph
+
+    /// Tells the worker which organization and evidence store the project's graph has (it keeps both). Nothing for a project
+    /// with no evidence store or no organization id; a failure is only logged (the files move and upload as before, and the
+    /// check before the flip then has no graph settings to check).
+    func configureGraph(for p: Project, serverID: String) async {
+        guard let uid = p.evidenceUid, !uid.isEmpty, let me = await PacenoteAccount.shared.meNow() else { return }
+        let org = PacenoteServer.orgForCall(stored: "", onServer: false, linkedOrg: p.homeOrg, me: me)
+        guard !CallSync.orgQuery(org).isEmpty else { return }
+        do {
+            _ = try await request(.graphUpload(id: newID(), project: serverID, org: org, uid: uid, configOnly: true), timeout: 30)
+        } catch { AppLog.app("sx3 graph: settings not sent (\(type(of: error)))") }
+    }
+
     // MARK: the worker
 
     func ensureStarted() async throws {

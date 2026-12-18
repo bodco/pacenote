@@ -5475,6 +5475,8 @@
  "storage.migrate.done": "Moved. {n} files are on the Pacenote server.",
  "storage.migrate.failed": "The move stopped: {reason}. Nothing was removed from this Mac.",
  "storage.migrate.finishing": "Finishing on the server...",
+ "storage.migrate.graph": "Project memory: {done} of {n} recent calls read and uploaded",
+ "storage.migrate.graph.waiting": "Project memory: {done} of {n} recent calls so far. The rest continues later, within your daily limit.",
  "storage.toLocal.progress": "Downloaded {done} of {n} files",
  "storage.toLocal.verifying": "Checking the downloaded files...",
  "storage.toLocal.deleting": "Removing the copies from the server...",
