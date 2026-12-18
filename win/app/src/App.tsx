@@ -10,6 +10,7 @@ import { problemOf, type CallRow, type Ctx, type NotesState, type Overview, type
 import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
+import { CallPage } from "./callpage";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
 import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
@@ -192,7 +193,7 @@ export function App() {
         report("problem.start", e);
       });
     },
-    openCall: (what) => invoke("pn_open_call", { what }).catch((e) => report("problem.folder", e)),
+    openCall: (what, id) => invoke("pn_open_call", id ? { what, id } : { what }).catch((e) => report("problem.folder", e)),
     call, now, ending,
     endCall: () => {
       setEnding(true);
@@ -229,7 +230,7 @@ export function App() {
   } else if (afterCall) {
     body = <AfterCall key="after" c={ctx} home={() => setAfterCall(false)} />;
   } else if (notesId) {
-    body = <NotesScreen key={`notes-${notesId}`} c={ctx} id={notesId} back={() => setNotesId(null)} />;
+    body = <CallPage key={`call-${notesId}`} c={ctx} id={notesId} back={() => setNotesId(null)} />;
   } else if (screen === "settings") {
     body = <Settings key="settings" c={ctx} />;
   } else {

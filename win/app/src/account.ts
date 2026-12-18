@@ -1,0 +1,65 @@
+// W12 (slice 5, parity G1 and G3): the Pacenote account in the window. The logic is the core's livetips_m0.pn_account,
+// reached through the shell's pn_account; this file holds the answer types and the few pure rules the page needs.
+import { optional } from "./optional";
+
+export type AccountError = { key: string; args: Record<string, string | number>; type: string; status: number };
+export type Org = { id: string; name: string; kind: string; role: string; plan: string };
+export type Account = { email: string; name: string; orgs: Org[]; default_org?: string; pending_invites?: number };
+export type Rights = {
+  basis: "signedOut" | "live" | "stale" | "soloFallback";
+  stale_days: number;
+  org: string;
+  plan: string;
+  trial_days_left: number | null;
+  levels: Record<string, string>;
+  locked: string[];
+  quotas_exhausted: string[];
+  all_plans_free: boolean;
+};
+export type Answer = {
+  ok: boolean;
+  error?: AccountError;
+  signed_in?: boolean;
+  ended?: boolean;
+  offline?: boolean;
+  account?: Account;
+  rights?: Rights;
+  two_factor?: { challenge_id: string; expires: string };
+  signup_id?: string;
+  reset_id?: string;
+  expires_in?: number;
+  resend_in?: number;
+  google?: boolean;
+  email?: boolean;
+};
+export type AiWay = { key: boolean; claudeCode: boolean; route: "api" | "code" | "none" };
+
+/** One request to the account. `null`: this build has no account (the command is missing). */
+export async function account(req: Record<string, unknown>): Promise<Answer | null> {
+  const r = await optional<Answer>("pn_account", { req });
+  return r.available ? r.value : null;
+}
+
+/** An answer carries a new sign-in: the account and its rights came with it. */
+export function signedIn(a: Answer | null): boolean {
+  return !!a?.ok && !!a.account && !!a.rights && a.signed_in !== false;
+}
+
+/** The modules the window names when the plan keeps them closed (the rest are not on Windows yet). */
+export const SHOWN_MODULES = ["live_tips", "meeting_sheet", "transcribe", "search", "followup", "server_sync"];
+
+export function lockedShown(r: Rights | undefined): string[] {
+  return (r?.locked ?? []).filter((m) => SHOWN_MODULES.includes(m));
+}
+
+/** Live tips need the plan's live_tips; signed out, or without a verified record, nothing is closed (spec 6.3). */
+export function tipsLocked(r: Rights | undefined): boolean {
+  return !!r && (r.basis === "live" || r.basis === "stale") && r.levels.live_tips === "off";
+}
+
+/** The 8-digit email code as typed or pasted, shown as "1234 5678". */
+export function formatCode(s: string, n = 8): string {
+  const d = s.replace(/\D/g, "").slice(0, n);
+  const half = n / 2;
+  return d.length > half ? `${d.slice(0, half)} ${d.slice(half)}` : d;
+}

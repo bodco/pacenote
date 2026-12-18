@@ -32,7 +32,7 @@ export function stageCore(out = join(APP, "src-tauri", "core"), repo = REPO) {
     mkdirSync(dirname(join(out, f)), { recursive: true });
     copyFileSync(join(repo, f), join(out, f));
   }
-  for (const f of ["core.lock", "python.json"]) copyFileSync(join(repo, "win", "component", f), join(out, f));
+  for (const f of ["core.lock", "python.json", "voices.json"]) copyFileSync(join(repo, "win", "component", f), join(out, f));
   stageAudiocap(out, repo);
   const version = JSON.parse(readFileSync(join(APP, "package.json"), "utf8")).version;
   const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();

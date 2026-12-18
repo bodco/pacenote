@@ -21,10 +21,11 @@ public enum StorageMode: String, Codable, CaseIterable {
     public var onServer: Bool { self != .local }
 }
 
-/// The flag `sx3` in config.json `features`. Off by default, and nothing writes it: only an explicit `true` is on.
+/// The flag `sx3` in config.json `features`. On by default (PB-285, SX3 F8) and nothing writes it: only an explicit `false`
+/// (the user's choice, or an organization that turned storage modes off) is off. A project with no stored mode stays M1.
 public enum SX3Flag {
     public static let key = "sx3"
-    public static func on(_ c: AppConfig) -> Bool { c.features?[key] == true }
+    public static func on(_ c: AppConfig) -> Bool { c.features?[key] != false }
 }
 
 /// The organization policy fields SX3 reads (server `organizations.policy`, spec 1A.2, 3.2). A missing or odd value

@@ -1,8 +1,10 @@
 //! Pacenote for Windows: the shell. Tray, one window, the line's folder and the Python core as a sidecar.
 //! The call logic stays in the shared Python core; this crate only does OS work.
 
+pub mod account;
 pub mod call;
 pub mod calls;
+pub mod history;
 pub mod hotkeys;
 pub mod job;
 pub mod line;
@@ -12,6 +14,7 @@ pub mod tips;
 pub mod secret;
 pub mod sidecar;
 pub mod strip;
+pub mod speakers;
 
 use serde::Serialize;
 use std::io::{BufRead, BufReader};
@@ -349,13 +352,15 @@ struct Live {
     engine: Option<Child>,
     tips: Option<tips::Tail>,
     transcript: Option<tips::Tail>,
+    /// W12: the call's `<stem>.speakers.json` (names by voice), pushed to the page on every change
+    speakers: Option<speakers::Watch>,
     last_status: String,
     prep_base: Option<String>,
 }
 
 impl Live {
     fn new(_app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, last_status: String::new(), prep_base: None }
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, last_status: String::new(), prep_base: None }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -381,6 +386,7 @@ impl Live {
             self.tips = Some(tips::Tail::new(tips_file));
             self.transcript = Some(tips::Tail::new(file));
             self.adopt_prep(python, core, file);
+            self.speakers = Some(speakers::Watch::new(file));
             self.engine = self.start_engine(python, core, file, tips_file, s, &ui);
         }
         let raw = s.to_string();
@@ -394,6 +400,9 @@ impl Live {
                 page.push(app, format!("window.addItems([{}])", lines.join(",")));
             }
         }
+        if let Some(js) = self.speakers.as_mut().and_then(|w| w.changed()) {
+            page.push(app, js);
+        }
         if let Some(t) = self.transcript.as_mut() {
             let lines = t.lines();
             let replaced = t.replaced;
@@ -405,10 +414,12 @@ impl Live {
     }
 
     fn start_engine(&self, python: &std::path::Path, core: &std::path::Path, file: &str, tips_file: &str, s: &serde_json::Value, ui: &str) -> Option<Child> {
+        // W12: no key of its own: Claude Code on the person's Claude account (route "code"), when it is installed
         let key = match secret::get(&secret::target(&self.identifier)) {
-            Ok(Some(k)) => k,
+            Ok(Some(k)) => Some(k),
+            Ok(None) if tips::find_claude_cli(std::env::var_os("PATH")).is_some() => None,
             Ok(None) => {
-                tips::log_window(&self.data, "tips engine not started: no Claude key (Settings in the main window)");
+                tips::log_window(&self.data, "tips engine not started: no Claude key and no Claude Code (Settings in the main window)");
                 return None;
             }
             Err(e) => {
@@ -428,10 +439,10 @@ impl Live {
         let status = state.join("status.json");
         let (tips_out, inbox_p) = (PathBuf::from(tips_file), PathBuf::from(&inbox));
         let files = tips::EngineFiles { config: &cfg_path, md: &md, status: &status, tips_out: &tips_out, inbox: &inbox_p, out: &out, state: &state };
-        match tips::engine(python, core, &self.data, &files, &key).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
+        match tips::engine(python, core, &self.data, &files, key.as_deref()).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
             Ok(child) => {
                 let _ = job::adopt(&child);
-                tips::log_window(&self.data, "tips engine started");
+                tips::log_window(&self.data, &format!("tips engine started (AI: {})", tips::ai_route(key.as_deref())));
                 Some(child)
             }
             Err(e) => {
@@ -589,8 +600,12 @@ fn last_call_file() -> Option<PathBuf> {
 /// Opens the last call's notes in the default app, or its folder in Explorer with the transcript selected. Only these
 /// two files are ever opened: the window names what, never a path.
 #[tauri::command]
-fn pn_open_call(what: String) -> Result<(), String> {
-    let md = last_call_file().ok_or("No call has been recorded yet")?;
+fn pn_open_call(app: AppHandle, what: String, id: Option<String>) -> Result<(), String> {
+    let md = match id {
+        // W10: a call from Home, named by its id from pn_calls_list
+        Some(id) => calls::transcript(&project_dir(&app)?, &id)?,
+        None => last_call_file().ok_or("No call has been recorded yet")?,
+    };
     open_call(&md, &what)
 }
 
@@ -614,14 +629,19 @@ fn open_call(md: &std::path::Path, what: &str) -> Result<(), String> {
     c.spawn().map(|_| ()).map_err(|e| format!("explorer: {e}"))
 }
 
-/// After a call: its notes (livetips_m0.callnotes), when the line has a Claude key. `pn://call-notes` when done.
+/// After a call: its notes (livetips_m0.callnotes), when the line has a Claude key or Claude Code is installed (W12).
+/// `pn://call-notes` when done.
 fn write_notes(app: &AppHandle, python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, identifier: &str, md: PathBuf) {
-    let Ok(Some(key)) = secret::get(&secret::target(identifier)) else { return };
+    let key = match secret::get(&secret::target(identifier)) {
+        Ok(Some(k)) => Some(k),
+        Ok(None) if tips::find_claude_cli(std::env::var_os("PATH")).is_some() => None,
+        _ => return,
+    };
     if tips::find_notes(&md).is_some() {
         return;
     }
     let _ = app.emit("pn://call-notes", NotesDone { ok: false, path: None, error: None }); // started
-    let r = tips::notes(python, core, data, &md, &key).and_then(|mut c| {
+    let r = tips::notes(python, core, data, &md, key.as_deref()).and_then(|mut c| {
         let mut child = c.spawn().map_err(|e| e.to_string())?;
         let _ = job::adopt(&child);
         child.wait().map_err(|e| e.to_string())
@@ -836,6 +856,50 @@ fn pn_key_clear() -> Result<(), String> {
     secret::delete(&secret::target(&line::current().credential_target))
 }
 
+/// W12 (slice 5): one Pacenote account request through the core (account.rs); the session stays in Credential Manager.
+#[tauri::command]
+async fn pn_account(app: AppHandle, bundled: State<'_, Bundled>, req: serde_json::Value) -> Result<serde_json::Value, String> {
+    let bundled = bundled.0.clone();
+    let version = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = sidecar::probe_here(bundled)?;
+        let l = line::current();
+        let data = line::data_dir(&l, line::appdata())?;
+        std::fs::create_dir_all(data.join("state")).map_err(|e| e.to_string())?;
+        account::run(&core.python, &core.root, &data, &l, &version, &req)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// W12 (parity B16, F5): the Local AI rows, `python -m livetips_m0.local_ai status` (nothing installed or started).
+#[tauri::command]
+async fn pn_local_ai(bundled: State<'_, Bundled>) -> Result<serde_json::Value, String> {
+    let bundled = bundled.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = sidecar::probe_here(bundled)?;
+        let data = line::data_dir(&line::current(), line::appdata())?;
+        let mut c = std::process::Command::new(&core.python);
+        c.args(["-m", "livetips_m0.local_ai", "status", "--root"]).arg(&data).current_dir(core.root.join("spikes").join("m0"));
+        sidecar::core_env(&mut c, &data);
+        let out = c.output().map_err(|e| format!("local_ai: {e}"))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("local_ai failed").to_string());
+        }
+        serde_json::from_slice(&out.stdout).map_err(|e| format!("local_ai: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// W12: how the AI is reached for a call: the line's key (api), else Claude Code on the person's account (code), else none.
+#[tauri::command]
+fn pn_ai_way() -> Result<serde_json::Value, String> {
+    let key = secret::get(&secret::target(&line::current().credential_target))?.is_some();
+    let cli = tips::find_claude_cli(std::env::var_os("PATH")).is_some();
+    Ok(serde_json::json!({"key": key, "claudeCode": cli, "route": if key { "api" } else if cli { "code" } else { "none" }}))
+}
+
 #[derive(Clone, Serialize)]
 struct CallDone {
     ok: bool,
@@ -971,6 +1035,61 @@ fn save_dialog(_owner: Option<&tauri::WebviewWindow>, _name: &str) -> Option<Pat
 }
 
 /// The interface language of the window: the tray menu follows it.
+/// Runs a core one-shot to its end (in the job, so it ends with the shell) and gives its JSON answer.
+fn one_shot(mut c: std::process::Command) -> Result<serde_json::Value, String> {
+    let child = c.spawn().map_err(|e| format!("cannot start the engine: {e}"))?;
+    let _ = job::adopt(&child);
+    let o = child.wait_with_output().map_err(|e| e.to_string())?;
+    history::result(&String::from_utf8_lossy(&o.stdout), &String::from_utf8_lossy(&o.stderr))
+}
+
+fn core_and_data(bundled: &Bundled) -> Result<(sidecar::Core, PathBuf), String> {
+    let core = sidecar::probe_here(bundled.0.clone())?;
+    Ok((core, line::data_dir(&line::current(), line::appdata())?))
+}
+
+async fn off_main<F>(f: F) -> Result<serde_json::Value, String>
+where
+    F: FnOnce() -> Result<serde_json::Value, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+/// W10: the call page of a call named by its id (transcript lines, the tips shown, the local numbers), from the core.
+#[tauri::command]
+async fn pn_call_page(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<serde_json::Value, String> {
+    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || one_shot(history::page_cmd(&core.python, &core.root, &data, &md))).await
+}
+
+/// W10: the calls whose transcript or notes have the words, best first (the core's word match, nothing sent).
+#[tauri::command]
+async fn pn_calls_search(app: AppHandle, bundled: State<'_, Bundled>, q: String) -> Result<serde_json::Value, String> {
+    let Some(q) = history::query(&q) else { return Ok(serde_json::json!({ "ok": true, "hits": [] })) };
+    let project = project_dir(&app)?;
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || one_shot(history::search_cmd(&core.python, &core.root, &data, &project, &q))).await
+}
+
+/// W10: a follow-up email draft of the call (livetips_m0.followup, Claude with the line's key). Nothing is sent.
+#[tauri::command]
+async fn pn_call_followup(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<serde_json::Value, String> {
+    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let key = secret::get(&secret::target(&line::current().credential_target))?.ok_or("No Claude key is saved")?;
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || one_shot(history::followup_cmd(&core.python, &core.root, &data, &md, &key))).await
+}
+
+/// W10: opens a new email in the default mail app with the draft (a mailto link the shell builds). Returns whether
+/// the body fits in the link; when not, the window has copied it and says to paste it.
+#[tauri::command]
+fn pn_open_mail(subject: String, body: String) -> Result<bool, String> {
+    let (url, with_body) = history::mailto(&subject, &body);
+    std::process::Command::new("explorer.exe").arg(url).spawn().map_err(|e| format!("mail: {e}"))?;
+    Ok(with_body)
+}
+
 #[tauri::command]
 fn pn_set_lang(app: AppHandle, lang: String) -> Result<(), String> {
     let m = app.try_state::<CallMenu>().ok_or("The tray is not ready")?;
@@ -1062,7 +1181,7 @@ pub fn run() {
         .manage(TipsPage::default())
         .manage(strip::StripState::default())
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;

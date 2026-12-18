@@ -49,3 +49,10 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .md ul, .md ol { margin: 0 0 var(--space-3); padding-left: var(--space-5); }
 .md code { font-family: var(--font-mono); background: var(--surface-2); padding: 0 4px; border-radius: 4px; }
 @media (prefers-reduced-motion: no-preference) { button { transition: background-color .12s; } }
+.tabs { margin-top: var(--space-2); }
+.lines { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); }
+.lines li { overflow-wrap: anywhere; }
+.field { display: grid; gap: var(--space-1); margin-bottom: var(--space-2); }
+.field input, .field textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.snippet { flex: 1 1 100%; color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
+.stats { grid-template-columns: max-content max-content; }

@@ -44,6 +44,8 @@ export function shellValues({ line, variant }) {
     support: variant.support ?? "",
     // W4 step 8: the updater's public key (win/lines/<id>.json "updaterPubkey"); empty: this build does not update itself
     updaterPubkey: line.updaterPubkey ?? "",
+    // W12 (slice 5): the public keys the signed entitlements are checked with (kid -> raw Ed25519 key), the Mac's own
+    entitlementKeys: variant.entitlementKeys ?? {},
   };
 }
 

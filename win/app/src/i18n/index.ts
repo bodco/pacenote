@@ -4,13 +4,16 @@
 import en from "./en.json";
 import uk from "./uk.json";
 import mac from "virtual:pn-mac-i18n";
+// W12: the account's words in their own tables (account.en.json, account.uk.json), merged here
+import accountEn from "./account.en.json";
+import accountUk from "./account.uk.json";
 
 export type Lang = "en" | "uk";
 export const LANGS: Lang[] = ["en", "uk"];
 export type Vars = Record<string, string | number>;
 export type T = (key: string, vars?: Vars) => string;
 
-const TABLES: Record<Lang, Record<string, string>> = { en: { ...mac.en, ...en }, uk: { ...mac.uk, ...uk } };
+const TABLES: Record<Lang, Record<string, string>> = { en: { ...mac.en, ...en, ...accountEn }, uk: { ...mac.uk, ...uk, ...accountUk } };
 const STORE_KEY = "pn.lang";
 
 export function isLang(v: unknown): v is Lang {

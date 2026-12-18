@@ -24,6 +24,8 @@ pub struct CallRow {
     pub time: Option<String>,
     /// From <stem>.quality.json (`call.minutes`); None until the call has been summarized.
     pub minutes: Option<u64>,
+    /// From <stem>.quality.json (`local.tips_shown`): the cards shown in the call (statistics on Home).
+    pub tips: Option<u64>,
     pub has_notes: bool,
 }
 
@@ -88,26 +90,33 @@ fn read_title(md: &Path) -> Option<String> {
     (!t.is_empty()).then(|| t.to_string())
 }
 
-fn read_minutes(md: &Path) -> Option<u64> {
-    let name = md.file_name()?.to_str()?;
-    let stem = name.strip_suffix(".md").unwrap_or(name);
-    let want = format!("{stem}.quality.json");
-    let dir = md.parent()?;
-    let file = [dir.join(&want), dir.join(".work").join(&want)].into_iter().find(|p| p.exists())?;
-    let v: serde_json::Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
-    v.get("call")?.get("minutes")?.as_u64()
+/// (minutes, tips shown) from <stem>.quality.json, next to the transcript or in `.work/`.
+fn read_numbers(md: &Path) -> (Option<u64>, Option<u64>) {
+    let read = || -> Option<serde_json::Value> {
+        let name = md.file_name()?.to_str()?;
+        let stem = name.strip_suffix(".md").unwrap_or(name);
+        let want = format!("{stem}.quality.json");
+        let dir = md.parent()?;
+        let file = [dir.join(&want), dir.join(".work").join(&want)].into_iter().find(|p| p.exists())?;
+        serde_json::from_slice(&fs::read(file).ok()?).ok()
+    };
+    let Some(v) = read() else { return (None, None) };
+    let n = |a: &str, b: &str| v.get(a).and_then(|x| x.get(b)).and_then(|x| x.as_u64());
+    (n("call", "minutes"), n("local", "tips_shown"))
 }
 
 fn row(md: &Path) -> Option<CallRow> {
     let name = md.file_name()?.to_str()?;
     let folder = md.parent()?.file_name()?.to_str()?;
     let (date, time, slug) = parse_name(name).or_else(|| parse_name(folder))?;
+    let (minutes, tips) = read_numbers(md);
     Some(CallRow {
         id: name.to_string(),
         title: read_title(&md).unwrap_or_else(|| slug.replace('-', " ")),
         date,
         time,
-        minutes: read_minutes(&md),
+        minutes,
+        tips,
         has_notes: crate::tips::find_notes(&md).is_some(),
     })
 }
@@ -130,15 +139,17 @@ fn plain_id(id: &str) -> bool {
     !id.is_empty() && id != "." && id != ".." && !id.contains(['/', '\\', ':', '\0'])
 }
 
+/// The transcript of the call `id` (from `list`): a bare transcript name found under <project>/live, else an error.
+pub fn transcript(project: &Path, id: &str) -> Result<PathBuf, String> {
+    if !plain_id(id) || !is_transcript(id) {
+        return Err("Unknown call".into());
+    }
+    find_transcript(&project.join("live"), id).ok_or_else(|| "Unknown call".into())
+}
+
 /// The notes text of the call `id` (from `list`). Errors are sentences the window can show.
 pub fn notes(project: &Path, id: &str) -> Result<String, String> {
-    if !plain_id(id) {
-        return Err("Unknown call".into());
-    }
-    if !is_transcript(id) {
-        return Err("Unknown call".into());
-    }
-    let md = find_transcript(&project.join("live"), id).ok_or("Unknown call")?;
+    let md = transcript(project, id)?;
     let file = crate::tips::find_notes(&md).ok_or("The notes of this call are not written yet")?;
     let len = fs::metadata(&file).map_err(|e| e.to_string())?.len();
     if len > MAX_NOTES_BYTES {
@@ -284,6 +295,21 @@ mod tests {
         assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["2026-12-16-1500-sync.app.md", "2026-12-16-0900-sync.app.md"]);
         assert_eq!(notes(&root, &rows[0].id).unwrap(), "afternoon");
         assert_eq!(notes(&root, &rows[1].id).unwrap(), "morning");
+    }
+
+    #[test]
+    fn the_tips_count_and_the_transcript_come_by_id() {
+        let root = tmp("tips");
+        call(&root, "2026-12-16-weekly", "2026-12-16-2121-weekly.app", "Weekly", None, None);
+        let q = root.join("live").join("2026-12-16-weekly").join(".work").join("2026-12-16-2121-weekly.app.quality.json");
+        fs::write(&q, r#"{"call":{"minutes":30},"local":{"tips_shown":4}}"#).unwrap();
+        let rows = list(&root);
+        assert_eq!((rows[0].minutes, rows[0].tips), (Some(30), Some(4)));
+        let md = transcript(&root, "2026-12-16-2121-weekly.app.md").unwrap();
+        assert!(md.ends_with("2026-12-16-weekly/2026-12-16-2121-weekly.app.md") || md.ends_with("2026-12-16-weekly\\2026-12-16-2121-weekly.app.md"));
+        for bad in ["..\\x.md", "2026-12-16-2121-weekly.app.notes.md", "nope.md", ""] {
+            assert!(transcript(&root, bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

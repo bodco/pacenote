@@ -24,6 +24,12 @@ describe("Windows lines", () => {
     expect(dev.line.identifier).toBe(own ? dev.variant.bundleID : "io.github.bodco.pacenote.dev");
   });
 
+  it("the entitlement keys are the variant's own, never shared between the lines", () => {
+    expect(shellValues(prod).entitlementKeys).toEqual(prod.variant.entitlementKeys);
+    expect(shellValues(dev).entitlementKeys).toEqual(dev.variant.entitlementKeys);
+    expect(Object.keys(shellValues(dev).entitlementKeys)).not.toEqual(Object.keys(shellValues(prod).entitlementKeys));
+  });
+
   it("server addresses come from the variant, not from win/", () => {
     expect(shellValues(prod).api).toBe(prod.variant.urls.api);
     expect(shellValues(dev).api).toBe(dev.variant.urls.api);
