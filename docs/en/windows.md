@@ -47,8 +47,8 @@ Prod and Dev install side by side and never share data, keys or updates.
    type a question.
 4. While a call runs, three shortcuts work from any app: Ctrl+Alt+H for HELP NOW, Ctrl+Alt+P to pause or resume the
    tips and the transcript, Ctrl+Alt+M to turn your microphone off or on (the Mac's Control-Option-H, P and M). They
-   are free again after the call. If another app already holds one, the call goes on without it (`logs\window.log`
-   says which).
+   are free again after the call. If another app already holds one, the call goes on without it and a notice says
+   which. Settings > Shortcuts changes the keys (Ctrl, Alt, Shift or Win with a letter or a digit).
 5. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
    transcript lags. "Can't hear the other side" means the call's sound gave only silence for 45 s while an app was
    playing: check which output the call app uses.
@@ -68,10 +68,18 @@ Every call in the recent list opens its call page:
 - Summary: the call's numbers (length, lines, tips, HELP NOW) and its notes, drawn inside the window.
 - Transcript: every line with its time and speaker, and a box to find words in it.
 - Tips: the tips that were shown during the call, with the sentence to say when a tip had one.
-- Follow-up: Write a follow-up email makes a draft email to the people on the call with your Claude key (the same
-  draft the Mac writes). Nothing is sent: edit the subject and the text, then Copy, or Open in mail, which opens a new
-  email in your default mail app (a long text is copied and you paste it).
+- Follow-up: Write a follow-up email makes a draft email to the people on the call (the same draft the Mac writes),
+  with your Claude key or through Claude Code. Nothing is sent: edit the subject and the text, or type what to change
+  ("shorter", "more formal") and press Revise, then Copy, or Open in mail, which opens a new email in your default mail
+  app (a long text is copied and you paste it).
 - Open folder shows this call's files in Explorer.
+- Export... builds a document from the notes: choose Word or Markdown and the sections (and the transcript if you want
+  it), edit the text, then save. The file goes to `Documents\Pacenote\Exports` and Explorer shows it. Edits change only
+  the export, never the notes. Notion and Google Docs export come with those integrations.
+- Delete call... says how many files of the call go and their size, then moves them to the Recycle Bin (restore them
+  from there), the call's folder too when it holds only this call; its tasks leave the tracker. Never during a call.
+- When you rename the speakers after the notes were written, the Summary and Transcript tabs say the notes still use
+  the old names and offer Rewrite notes, which writes them again with the new names.
 
 Under the recent calls, This week counts the calls, minutes and tips of the last 7 days, and Search the calls finds
 words in the transcripts and notes of all your calls in `Documents\Pacenote`, best match first, on the PC (nothing is
@@ -104,6 +112,49 @@ Settings > Local AI shows what runs on this PC: the meaning search model (bge-m3
 the computer has is named but not used yet; the model itself is not installed by Windows yet), Ollama (running, with
 its models, installed, or missing) and that live tips always use the cloud AI. Nothing starts or downloads from there.
 
+## The tips window
+
+The tips window's buttons work as on the Mac: rate a tip (used, partly, not useful, with a reason), edit or hide a
+card, pin it, mark that you said it, Shorter, the agenda and the On you list (tick, undo, mark as mine), naming a
+speaker, correcting the call's context, the Questions tab and opening a source of a tip (a file in its app, a link in
+the browser). Ratings and edits are kept on the PC in `edits.jsonl` and next to the call, so the tips learn from them
+as on the Mac. The window's menu opens Home, Settings and the Windows sound settings.
+
+## Notices and questions
+
+What Pacenote has to tell you comes as a notice in the main window, never a Windows alert: the AI way is missing, the
+tips engine stopped, the notes were not written (with Try again), a shortcut is taken, the microphone is muted while
+you speak. A notice with an action has its button, and the tray's tooltip says when one is waiting. A question (End
+the call? Quit during a call?) shows in the window you are in, one at a time; End call in the tips window and in the
+tray asks first.
+
+## Settings
+
+- Tips: how often tips come (off, fewer, normal, more), the agreement check, hedges, answer any question, speakers,
+  hide the tips window from screen sharing by default, the floating call controls and web sources for questions.
+- Shortcuts: the three keys of a call, checked so two actions never share one.
+- Your names: the names and spellings people use for you, so the notes and the On you list know which lines are yours.
+- Call agent: on or off, its model, a spending limit per call and whether it may act on its own.
+- Spending: a soft and a hard limit per call and a monthly limit for the AI.
+- General: start Pacenote when you sign in to Windows (it starts in the tray) and the look (light, dark or the Windows
+  setting).
+
+The settings are kept in `settings.json` in the data folder and reach the tips engine at the start of each call.
+
+## Help and diagnostics
+
+Settings > Help and diagnostics:
+
+- Ask about Pacenote: a question in plain words, answered from this guide and the help cards (with your key or Claude
+  Code; without either, the closest help card answers). Only the question goes to the AI.
+- System check: Windows, the speech engine, the recorder, the speech model, the audio helper (a helper that does not
+  answer counts as not working), microphone access (with a button to Windows privacy settings), the AI way and free
+  disk space, each with a plain state.
+- Copy diagnostics puts a short text on the clipboard: versions, the check and the last lines of the logs. Save a support
+  bundle writes `Pacenote-diagnostics-<date>.zip` (the logs and the state files) to `Documents` and shows it in
+  Explorer. Both cut your user folder and anything that looks like a key, hold no transcript and no call, and are never
+  sent: you choose whom to give them.
+
 ## Updates
 
 A build with an update key checks the line's feed (Prod and Dev each have their own) when you press Check for updates,
@@ -112,11 +163,12 @@ installs a signed update and restarts. Updates never install during a call. A lo
 ## Not on Windows yet
 
 Projects and the project registry, preparation before the call, Notion, Google and the calendar, Google sign-in,
-organizations, installing the meaning search model, the call agent, recording the call's sound or screen, the tips window's settings,
-ratings and edits (they are logged), and the menu's other items. See docs/parity.md for the plan.
+organizations, installing the meaning search model, recording the call's sound or screen, moving a call to another
+project, exporting to Notion or Google Docs, and the team views. See docs/parity.md for the plan.
 
 ## Files and logs
 
 `%APPDATA%\LiveTips` (Dev: `LiveTips-dev`): `logs\recorder.log`, `logs\tips-engine.log`, `logs\notes.log`,
 `logs\quality.log`, `logs\window.log` (the tips window's messages), `state\status.json` (the running call),
-`config.json` (your recorder settings, kept across updates).
+`config.json` (your recorder settings, kept across updates), `settings.json` (the app's settings), `edits.jsonl` (your
+ratings and card edits).

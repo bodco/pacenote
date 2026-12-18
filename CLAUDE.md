@@ -47,6 +47,14 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     call page, search and follow-up one-shots of the core (`livetips_m0.call_history`, `followup`); in `win/app/src`
     `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. `npm run build:<line>` signs updates only
     for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
+    W15: `winact.rs` sends the tips window's actions to the core's `livetips_m0.window_actions` (ratings, card edits,
+    agenda, On you, EditLog `edits.jsonl`), `notices.rs` is the notice and question center (`notices.tsx` draws it),
+    `settings.rs` reads and writes `<data>\settings.json` through `livetips_m0.app_settings` (schema
+    `rules/settings.schema.json`, the AppConfig names) and the Run key for start at sign-in, `diag.rs` runs
+    `livetips_m0.diagnostics` (check, redacted text, support bundle), `aijobs.rs` builds the AI one-shots outside a call
+    (Ask about Pacenote `docs_ask`, follow-up with revise) on the key or Claude Code; the call page's Export and Delete
+    run `livetips_m0.doc_export` and `livetips_m0.call_files` (`w15callpage.tsx`), Settings cards are `w15settings.tsx`
+    and `w15help.tsx`.
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.
