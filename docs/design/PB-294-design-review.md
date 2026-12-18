@@ -31,6 +31,13 @@ the owner rules, and the release pass list below covers what screenshots must sh
 - `NEEDS-PB-294.md` is in the branch diff, although it says "scratch, do not commit". Non-blocking: drop it before
   merge and move the PB-295 `uiLang` dependency to the board as a tracked follow-up.
 
+## Re-review 2026-12-18 (HEAD 94937377, after merging main)
+- `git diff ad9a82ed..HEAD` for `app/Resources/tips/` and `win/app/src-tauri/src/tips.rs`: empty. The tips window UI,
+  tokens, texts and states are unchanged; the rest of the diff is main merged in (PB-292, PB-295, PB-297, PB-284).
+- PB-295 is now in the branch: `App.tsx` sends `uiLang: lang` to `pn_call_start`, so non-blocking note 1 below is
+  resolved (the UK no-key line and UK page texts now follow the interface language).
+- Screenshots: still none in `private/team/shots/` and no `qa/win-1712/`. Not a blocker (L37).
+
 ## Findings
 
 ### Reads as Pacenote - OK
@@ -71,9 +78,7 @@ the owner rules, and the release pass list below covers what screenshots must sh
 - `data-platform` attribute is set on `<html>`; invisible to users.
 
 ### Non-blocking notes (follow-ups, not for this task)
-1. `App.tsx` still sends `uiLang` "en" (PB-295 owns it). Until it lands the window's language will not follow the
-   call's interface language, so the UK no-key line and UK page texts will not show. This contradicts the UK doc
-   sentence "The window follows the interface language" until PB-295 merges; make sure both ship together.
+1. (Resolved by PB-295 in the merged branch.) `App.tsx` now sends the chosen `uiLang`; confirm UK in the release pass.
 2. The hidden-control list is long and hand-kept. A test that every name in the lists exists in `tips.js` would stop
    drift (a typo leaves a visible dead button). Suggest as a chore.
 
