@@ -578,16 +578,24 @@ fn open_call(md: &std::path::Path, what: &str) -> Result<(), String> {
 /// After a call: its notes (livetips_m0.callnotes), when the line has a Claude key or Claude Code is installed (W12).
 /// `pn://call-notes` when done.
 fn write_notes(app: &AppHandle, python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, identifier: &str, md: PathBuf) {
+    write_notes_as(app, python, core, data, identifier, md, false)
+}
+
+/// `rewrite`: Rewrite notes (A14): the full notes again over the existing ones (`callnotes --rewrite`).
+fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, identifier: &str, md: PathBuf, rewrite: bool) {
     let key = match secret::get(&secret::target(identifier)) {
         Ok(Some(k)) => Some(k),
         Ok(None) if tips::find_claude_cli(std::env::var_os("PATH")).is_some() => None,
         _ => return,
     };
-    if tips::find_notes(&md).is_some() {
+    if !rewrite && tips::find_notes(&md).is_some() {
         return;
     }
     let _ = app.emit("pn://call-notes", NotesDone { ok: false, path: None, error: None }); // started
     let r = tips::notes(python, core, data, &md, key.as_deref()).and_then(|mut c| {
+        if rewrite {
+            c.arg("--rewrite");
+        }
         let mut child = c.spawn().map_err(|e| e.to_string())?;
         let _ = job::adopt(&child);
         child.wait().map_err(|e| e.to_string())
@@ -953,11 +961,134 @@ async fn pn_calls_search(app: AppHandle, bundled: State<'_, Bundled>, q: String)
 
 /// W10: a follow-up email draft of the call (livetips_m0.followup, Claude with the line's key). Nothing is sent.
 #[tauri::command]
-async fn pn_call_followup(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<serde_json::Value, String> {
+async fn pn_call_followup(
+    app: AppHandle,
+    bundled: State<'_, Bundled>,
+    id: String,
+    draft: Option<serde_json::Value>,
+    instruction: Option<String>,
+) -> Result<serde_json::Value, String> {
     let md = calls::transcript(&project_dir(&app)?, &id)?;
-    let key = secret::get(&secret::target(&line::current().credential_target))?.ok_or("No Claude key is saved")?;
+    // W15: the key, or Claude Code on the person's account without one (as the notes do)
+    let key = aijobs::key_or_code(&line::current().credential_target)?;
     let (core, data) = core_and_data(&bundled)?;
-    off_main(move || one_shot(history::followup_cmd(&core.python, &core.root, &data, &md, &key))).await
+    off_main(move || {
+        let mut c = aijobs::command(&core.python, &core.root, &data, "livetips_m0.followup", key.as_deref(), "after", "followup");
+        c.arg("--md").arg(&md).args(["--lang", "auto", "--model", "claude-sonnet-5-5"]);
+        // W15 (C5): Revise by instruction: the current draft and the instruction in plain words
+        let ins: String = instruction.unwrap_or_default().trim().chars().take(400).collect();
+        let tmp = data.join("state").join("followup-draft.json");
+        let revise = draft.filter(|_| !ins.is_empty());
+        if let Some(d) = &revise {
+            std::fs::write(&tmp, d.to_string()).map_err(|e| e.to_string())?;
+            c.arg("--draft").arg(&tmp).args(["--instruction", &ins]);
+        }
+        let r = one_shot(c);
+        if revise.is_some() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        r
+    })
+    .await
+}
+
+/// W15 (C11): Delete call on this computer. "select" lists what goes, "delete" moves it to the Recycle Bin and takes
+/// the call's items out of its register (`livetips_m0.call_files`); never while a call runs.
+#[tauri::command]
+async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String) -> Result<serde_json::Value, String> {
+    if op != "select" && op != "delete" {
+        return Err("Unknown step".into());
+    }
+    if op == "delete" && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
+        return Err("A call is running: delete it after the call".into());
+    }
+    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || {
+        let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_files");
+        c.arg(&op).arg("--file").arg(&md);
+        one_shot(c)
+    })
+    .await
+}
+
+/// W15 (C3): Export of a call: "draft" builds the Markdown from the notes (the sections chosen, the transcript when
+/// asked), "save" writes the edited text as Word or Markdown in Documents\<product>\Exports and shows it in Explorer.
+#[tauri::command]
+async fn pn_call_export(
+    app: AppHandle,
+    bundled: State<'_, Bundled>,
+    id: String,
+    op: String,
+    sections: Option<Vec<String>>,
+    transcript: Option<bool>,
+    format: Option<String>,
+    text: Option<String>,
+    title: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let out = project_dir(&app)?.join("Exports");
+    let (core, data) = core_and_data(&bundled)?;
+    let label = if ui_lang() == "uk" { "\u{0422}\u{0440}\u{0430}\u{043d}\u{0441}\u{043a}\u{0440}\u{0438}\u{043f}\u{0442}" } else { "Transcript" };
+    match op.as_str() {
+        "draft" => off_main(move || {
+            let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.doc_export");
+            c.args(["draft", "--file"]).arg(&md).args(["--transcript-label", label]);
+            if let Some(s) = sections {
+                c.args(["--sections", &s.join("\u{1f}")]);
+            }
+            if transcript.unwrap_or(false) {
+                c.arg("--transcript");
+            }
+            one_shot(c)
+        })
+        .await,
+        "save" => {
+            let fmt = format.unwrap_or_else(|| "docx".into());
+            if fmt != "docx" && fmt != "md" {
+                return Err("Unknown format".into());
+            }
+            let body = text.unwrap_or_default();
+            let v = off_main(move || {
+                let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.doc_export");
+                c.args(["save", "--format", &fmt, "--title", &title.unwrap_or_else(|| "Call".into())]).arg("--out").arg(&out);
+                winact::run_text(c, &body)
+            })
+            .await?;
+            if let Some(p) = v.get("path").and_then(|x| x.as_str()) {
+                let _ = open_call(std::path::Path::new(p), "folder");
+            }
+            Ok(v)
+        }
+        _ => Err("Unknown step".into()),
+    }
+}
+
+/// W15 (A14): the speakers were changed after the notes were written (`<stem>.speakers.json` edited_at newer than the
+/// notes): the call page offers Rewrite notes.
+#[tauri::command]
+fn pn_notes_stale(app: AppHandle, id: String) -> Result<bool, String> {
+    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    Ok(notes_stale(&md))
+}
+
+fn notes_stale(md: &std::path::Path) -> bool {
+    let Some(notes) = tips::find_notes(md) else { return false };
+    let Some(sp) = speakers::candidates(md).into_iter().find(|p| p.exists()) else { return false };
+    let edited = std::fs::read_to_string(&sp).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["edited_at"].as_f64());
+    let written = std::fs::metadata(&notes).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64());
+    matches!((edited, written), (Some(e), Some(n)) if e > n + 1.0)
+}
+
+/// W15 (A14): Rewrite notes; the end comes as `pn://call-notes`, like the notes after a call.
+#[tauri::command]
+fn pn_notes_rewrite(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<(), String> {
+    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let (core, data) = core_and_data(&bundled)?;
+    let ident = line::current().credential_target;
+    aijobs::key_or_code(&ident)?;
+    std::thread::spawn(move || write_notes_as(&app, &core.python, &core.root, &data, &ident, md, true));
+    Ok(())
 }
 
 /// W10: opens a new email in the default mail app with the draft (a mailto link the shell builds). Returns whether
@@ -1156,7 +1287,7 @@ pub fn run() {
         .manage(TipsPage::default())
         .manage(notices::State::default())
         .manage(BoundKeys::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_support_bundle, pn_open_fix, pn_ask_about])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             notices::start_timer(app.handle().clone());
@@ -1215,4 +1346,25 @@ pub fn run() {
                 stop_core(app);
             }
         });
+}
+
+#[cfg(test)]
+mod w15_tests {
+    #[test]
+    fn notes_are_stale_only_when_the_speakers_changed_after_them() {
+        let d = std::env::temp_dir().join(format!("pn-w15-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(".work")).unwrap();
+        let md = d.join("2026-12-04-1000-weekly-sync.app.md");
+        std::fs::write(&md, "# Weekly sync\n").unwrap();
+        assert!(!super::notes_stale(&md), "no notes yet");
+        std::fs::write(d.join("2026-12-04-1000-weekly-sync.app.notes.md"), "notes").unwrap();
+        let sp = d.join(".work").join("2026-12-04-1000-weekly-sync.app.speakers.json");
+        std::fs::write(&sp, r#"{"edited_at": 1.0}"#).unwrap();
+        assert!(!super::notes_stale(&md), "edited long before the notes");
+        let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64() + 60.0;
+        std::fs::write(&sp, format!(r#"{{"edited_at": {later}}}"#)).unwrap();
+        assert!(super::notes_stale(&md));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

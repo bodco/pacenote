@@ -1,0 +1,155 @@
+// W15 on the call page (the Mac's CallPage menu, CallExport.swift, CallDeleteFlow.swift, NotesRewrite.swift):
+// Export (Word or Markdown, sections, the text editable first), Delete call (to the Recycle Bin, after a confirm),
+// Rewrite notes when the speakers changed after the notes, and Revise by instruction for the follow-up draft.
+// The core does the work; the page names the call by its id only.
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Ctx } from "./ctx";
+import type { Followup } from "./history";
+import { optional } from "./optional";
+import "./w15.css";
+
+export type Draft = { title: string; sections: string[]; text: string; notes: boolean };
+export type Selection = { key: string; files: string[]; folder: string | null; bytes: number };
+
+/** "2 files, 1.4 MB" */
+export function sizeText(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
+  if (bytes >= 1e3) return `${Math.round(bytes / 1e3)} KB`;
+  return `${bytes} B`;
+}
+
+export function ExportPanel({ c, id, close }: { c: Ctx; id: string; close: () => void }) {
+  const { t } = c;
+  const [d, setD] = useState<Draft | null>(null);
+  const [chosen, setChosen] = useState<string[] | null>(null);
+  const [withTranscript, setWithTranscript] = useState(false);
+  const [format, setFormat] = useState<"docx" | "md">("docx");
+  const [text, setText] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    optional<Draft>("pn_call_export", { id, op: "draft", sections: chosen, transcript: withTranscript }).then(
+      (r) => { if (r.available) { setD(r.value); setText(r.value.text); if (chosen === null) setChosen(r.value.sections); } },
+      (e) => setMsg(String(e)),
+    );
+  }, [id, chosen, withTranscript]);
+  const save = () => {
+    setBusy(true);
+    invoke<{ path: string }>("pn_call_export", { id, op: "save", format, text, title: d?.title ?? "Call" }).then(
+      (r) => setMsg(t("w15.export.saved", { path: r.path })),
+      (e) => setMsg(String(e)),
+    ).finally(() => setBusy(false));
+  };
+  const toggle = (s: string) => setChosen((x) => (x ?? []).includes(s) ? (x ?? []).filter((y) => y !== s) : [...(x ?? []), s]);
+  return (
+    <section className="card" aria-labelledby="h-export" data-testid="export">
+      <h2 id="h-export">{t("w15.export.title")}</h2>
+      <div className="row" role="radiogroup" aria-label={t("w15.export.format")}>
+        {(["docx", "md"] as const).map((f) => (
+          <label key={f}><input type="radio" name="fmt" checked={format === f} onChange={() => setFormat(f)} /> {t(`w15.export.${f}`)}</label>
+        ))}
+      </div>
+      {d && (
+        <fieldset className="row">
+          <legend>{t("w15.export.include")}</legend>
+          {d.sections.map((s) => <label key={s}><input type="checkbox" checked={(chosen ?? []).includes(s)} onChange={() => toggle(s)} /> {s}</label>)}
+          <label><input type="checkbox" checked={withTranscript} onChange={(e) => setWithTranscript(e.target.checked)} /> {t("callpage.tab.transcript")}</label>
+        </fieldset>
+      )}
+      {d && !d.notes && <p className="muted">{t("notes.empty")}</p>}
+      <label className="field">{t("w15.export.edit")}
+        <textarea rows={14} value={text} onChange={(e) => setText(e.target.value)} />
+      </label>
+      <p className="muted">{t("w15.export.note")}</p>
+      <div className="row">
+        <button className="primary" disabled={busy || !text.trim()} onClick={save}>{t(`w15.export.save.${format}`)}</button>
+        <button onClick={close}>{t("w15.common.close")}</button>
+      </div>
+      {msg && <p aria-live="polite">{msg}</p>}
+    </section>
+  );
+}
+
+export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; close: () => void; deleted: () => void }) {
+  const { t } = c;
+  const [sel, setSel] = useState<Selection | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    optional<Selection>("pn_call_delete", { id, op: "select" }).then((r) => r.available && setSel(r.value), (e) => setMsg(String(e)));
+  }, [id]);
+  const run = () => {
+    setBusy(true);
+    invoke<{ state: string }>("pn_call_delete", { id, op: "delete" }).then(
+      () => deleted(),
+      (e) => { setMsg(String(e)); setBusy(false); },
+    );
+  };
+  return (
+    <section className="card danger-zone" role="alertdialog" aria-labelledby="h-delete" aria-describedby="d-delete" data-testid="delete">
+      <h2 id="h-delete">{t("w15.delete.title")}</h2>
+      <p id="d-delete">{sel ? t("w15.delete.body", { n: sel.files.length, size: sizeText(sel.bytes) }) : t("callpage.loading")}</p>
+      {sel?.folder && <p className="muted">{t("w15.delete.folder")}</p>}
+      <p className="muted">{t("w15.delete.where")}</p>
+      <div className="row">
+        <button className="danger" disabled={busy || !sel || !sel.files.length} onClick={run}>{busy ? t("w15.delete.deleting") : t("w15.delete.confirm")}</button>
+        <button onClick={close} autoFocus>{t("w15.common.cancel")}</button>
+      </div>
+      {msg && <p aria-live="polite">{msg}</p>}
+    </section>
+  );
+}
+
+/** The bar when the speakers changed after the notes were written: Rewrite notes, its progress and error. */
+export function RewriteBar({ c, id }: { c: Ctx; id: string }) {
+  const { t } = c;
+  const [stale, setStale] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    optional<boolean>("pn_notes_stale", { id }).then((r) => r.available && setStale(r.value), () => {});
+    const sub = listen<{ ok: boolean; error: string | null }>("pn://call-notes", (e) => {
+      if (e.payload.ok) { setRunning(false); setStale(false); } else if (e.payload.error) { setRunning(false); setErr(e.payload.error); }
+    });
+    return () => { sub.then((f) => f()); };
+  }, [id]);
+  if (!stale && !running) return null;
+  const start = () => {
+    setRunning(true);
+    setErr(null);
+    invoke("pn_notes_rewrite", { id }).catch((e) => { setRunning(false); setErr(String(e)); });
+  };
+  return (
+    <div className="note" data-testid="rewrite" aria-live="polite">
+      <p>{t(running ? "w15.rewrite.running" : "w15.rewrite.stale")}</p>
+      {!running && <button onClick={start}>{t(err ? "w15.rewrite.again" : "w15.rewrite.go")}</button>}
+      {err && <p className="err">{err}</p>}
+    </div>
+  );
+}
+
+/** Revise the follow-up draft by an instruction in plain words ("shorter", "more formal", "add the date"). */
+export function ReviseBox({ c, id, draft, done }: { c: Ctx; id: string; draft: Followup; done: (d: Followup) => void }) {
+  const { t } = c;
+  const [ins, setIns] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const go = () => {
+    setBusy(true);
+    setErr(null);
+    invoke<{ subject?: string; body?: string }>("pn_call_followup", { id, draft: { subject: draft.subject, body: draft.body }, instruction: ins.trim() }).then(
+      (v) => { if (v?.body) { done({ ...draft, subject: v.subject ?? draft.subject, body: v.body }); setIns(""); } else setErr(""); },
+      (e) => setErr(String(e)),
+    ).finally(() => setBusy(false));
+  };
+  return (
+    <form className="row" onSubmit={(e) => { e.preventDefault(); if (ins.trim()) go(); }}>
+      <input className="grow" aria-label={t("w15.revise.label")} placeholder={t("w15.revise.placeholder")} value={ins} onChange={(e) => setIns(e.target.value)} />
+      <button type="submit" disabled={busy || !ins.trim()}>{busy ? t("w15.revise.busy") : t("w15.revise.go")}</button>
+      {err !== null && <p className="err">{err || t("problem.followup")}</p>}
+    </form>
+  );
+}

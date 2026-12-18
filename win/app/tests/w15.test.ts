@@ -49,3 +49,13 @@ describe("W15 Ask about Pacenote", () => {
     ]);
   });
 });
+
+import { sizeText } from "../src/w15callpage";
+
+describe("W15 delete call", () => {
+  it("says the size in plain units", () => {
+    expect(sizeText(512)).toBe("512 B");
+    expect(sizeText(14_000)).toBe("14 KB");
+    expect(sizeText(1_400_000)).toBe("1.4 MB");
+  });
+});

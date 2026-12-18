@@ -192,11 +192,11 @@ describe("the call page", () => {
     expect(calls.find((c) => c.cmd === "pn_call_followup")?.args).toEqual({ id: ROW.id });
   });
 
-  it("the follow-up needs a key, and a failed draft gets a plain lead", async () => {
+  it("the follow-up works without a key (Claude Code stands in, W15), and a failed draft gets a plain lead", async () => {
     answers.pn_key_status = false;
     await open();
     fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
-    expect(screen.getByText("A follow-up email needs a Claude API key (Settings).")).toBeTruthy();
+    expect(screen.getByText("Write a follow-up email")).toBeTruthy();
     cleanup();
     answers.pn_key_status = true;
     answers.pn_call_followup = new Error("claude: 401 invalid x-api-key");
@@ -204,6 +204,15 @@ describe("the call page", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
     fireEvent.click(screen.getByText("Write a follow-up email"));
     expect((await screen.findByTestId("followup-error")).textContent).toContain("Could not write the follow-up email.");
+  });
+
+  it("W15: Delete call says what goes and sends the call's id only", async () => {
+    answers.pn_call_delete = { key: "k", files: ["a", "b"], folder: "f", bytes: 1_400_000, state: "deleted" };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    expect(await screen.findByText(/2 files of this call \(1.4 MB\)/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Delete"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
   });
 
   it("speaks Ukrainian", async () => {

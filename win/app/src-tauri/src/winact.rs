@@ -55,6 +55,18 @@ pub fn run(mut c: Command, req: &Value) -> Result<Value, String> {
     crate::history::result(&String::from_utf8_lossy(&o.stdout), &String::from_utf8_lossy(&o.stderr))
 }
 
+/// Runs a core one-shot with `text` on its stdin (the export's edited Markdown) and gives its JSON answer.
+pub fn run_text(mut c: Command, text: &str) -> Result<Value, String> {
+    c.stdin(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| format!("cannot start the engine: {e}"))?;
+    let _ = crate::job::adopt(&child);
+    if let Some(mut i) = child.stdin.take() {
+        i.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let o = child.wait_with_output().map_err(|e| e.to_string())?;
+    crate::history::result(&String::from_utf8_lossy(&o.stdout), &String::from_utf8_lossy(&o.stderr))
+}
+
 /// ThreadInbox.line: {"t","kind":"thread","id","text","parent"}; None without an id or a text.
 pub fn thread_line(t: &str, m: &Value) -> Option<String> {
     let id = m.get("id").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty() && s.len() <= 80)?;

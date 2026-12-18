@@ -14,3 +14,6 @@ ul.checks li { padding: 2px 0; }
 .chk.fail > span:first-child { color: var(--danger-text); }
 .grow { flex: 1; }
 textarea { width: 100%; font: inherit; }
+.danger-zone { border-color: var(--danger-text); }
+.err { color: var(--danger-text); }
+fieldset.row { border: 0; padding: 0; margin: 0 0 var(--space-2); gap: var(--space-3); flex-wrap: wrap; }

@@ -8,6 +8,7 @@ import { copyText, filterLines, followupOf, pageOf, type Followup, type Page } f
 import { optional } from "./optional";
 import { NotesBody, ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
+import { DeletePanel, ExportPanel, ReviseBox, RewriteBar } from "./w15callpage";
 
 type Tab = "summary" | "transcript" | "tips" | "followup";
 const TABS: Tab[] = ["summary", "transcript", "tips", "followup"];
@@ -74,7 +75,6 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
       );
     });
   };
-  if (c.hasKey === false && !draft) return <p className="muted">{t("callpage.followup.noKey")}</p>;
   return (
     <div>
       <p className="muted">{t("callpage.followup.body")}</p>
@@ -93,6 +93,7 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
             <button onClick={mail}>{t("callpage.followup.mail")}</button>
             <button disabled={busy} onClick={make}>{busy ? t("callpage.followup.making") : t("callpage.followup.again")}</button>
           </div>
+          <ReviseBox c={c} id={id} draft={draft} done={setDraft} />
         </div>
       )}
       {msg && <p aria-live="polite">{msg}</p>}
@@ -107,6 +108,7 @@ export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back
   const [page, setPage] = useState<Page | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "unavailable" | "error">("loading");
   const [err, setErr] = useState<string | null>(null);
+  const [panel, setPanel] = useState<"export" | "delete" | null>(null);
   const h = useRef<HTMLHeadingElement>(null);
   useEffect(() => h.current?.focus(), []);
   useEffect(() => {
@@ -128,6 +130,7 @@ export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back
           </button>
         ))}
       </div>
+      {(tab === "summary" || tab === "transcript") && <RewriteBar c={c} id={id} />}
       <section className="card" role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === "summary" && (
           <>
@@ -144,8 +147,12 @@ export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back
       </section>
       <div className="row actions">
         <button onClick={() => c.openCall("folder", id)}>{t("after.folder")}</button>
+        <button onClick={() => setPanel("export")}>{t("w15.export.open")}</button>
+        <button className="ghost" onClick={() => setPanel("delete")}>{t("w15.delete.open")}</button>
         <button onClick={back}>{t("notes.back")}</button>
       </div>
+      {panel === "export" && <ExportPanel c={c} id={id} close={() => setPanel(null)} />}
+      {panel === "delete" && <DeletePanel c={c} id={id} close={() => setPanel(null)} deleted={() => { c.reload(); back(); }} />}
     </main>
   );
 }

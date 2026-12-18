@@ -12,6 +12,13 @@ pub const MAX_QUERY: usize = 200;
 /// Windows hands a mailto link to the mail app through the shell; past about 2000 characters it is cut or refused.
 pub const MAX_MAILTO: usize = 1900;
 
+/// W15: a core one-shot with no key in its environment (files in, JSON out).
+pub fn module_cmd(python: &Path, core: &Path, data: &Path, module: &str) -> Command {
+    let mut c = one_shot(python, core, data, module);
+    c.env_remove("CLAUDE_API").env_remove("ANTHROPIC_API_KEY");
+    c
+}
+
 fn one_shot(python: &Path, core: &Path, data: &Path, module: &str) -> Command {
     let mut c = Command::new(python);
     c.args(["-m", module]).current_dir(core.join("spikes").join("m0"));
@@ -36,6 +43,8 @@ pub fn search_cmd(python: &Path, core: &Path, data: &Path, project: &Path, q: &s
 
 /// `python -m livetips_m0.followup --md <transcript>` on Sonnet (the Mac's default), the key in the child's
 /// environment only. Nothing is sent by email: the window shows the draft to edit, copy or open in the mail app.
+/// W10 form with a key only; W15 builds the follow-up with `aijobs::command` (key or Claude Code, revise).
+#[allow(dead_code)]
 pub fn followup_cmd(python: &Path, core: &Path, data: &Path, md: &Path, key: &str) -> Command {
     let mut c = one_shot(python, core, data, "livetips_m0.followup");
     c.arg("--md").arg(md).args(["--lang", "auto", "--model", "claude-sonnet-5-5"])
