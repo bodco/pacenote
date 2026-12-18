@@ -421,8 +421,10 @@ try {
             $btn = { param($id) $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, $id))) }
             if (-not $fn) { Check 'notes: Save as dialog has a file name box' $false "$($edits.Count) edits"; [void](Press (& $btn '2')) }
             else {
-            $fn.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($target)
-            [void](Press (& $btn '1'))
+            # the dialog's UI Automation answers slowly while it fills its folder view: ask again
+            $set = $false; for ($i = 0; $i -lt 4 -and -not $set; $i++) { try { $fn.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($target); $set = $true } catch { Start-Sleep 2 } }
+            if ($set) { try { [void](Press (& $btn '1')) } catch { $set = $false } }
+            if (-not $set) { Note 'the Save as dialog did not take the file name (UI Automation timed out): cancelled it'; try { [void](Press (& $btn '2')) } catch {} }
             $saved = Wait-Until { (Test-Path $target) -and ((Get-Content -Raw -Encoding UTF8 $target) -match 'Friday') } 10
             Check 'notes: Save as Markdown writes the file' ([bool]$saved) $target
             Check 'notes: the window says it is saved' ([bool](Wait-Until { (Text-Of (Main-Window)) -match (Rx-Lead 'export.saved') } 5))
