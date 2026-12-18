@@ -25,6 +25,34 @@ pub struct Pin {
     pub url: String,
     pub sha256: String,
     pub size: u64,
+    /// What the page calls it ("the voice model"); empty for Python.
+    #[serde(default)]
+    pub name: String,
+    /// W12: the file name in <data>/models (the voice model only).
+    #[serde(default)]
+    pub file: String,
+}
+
+impl Pin {
+    fn label(&self) -> &str {
+        if self.name.is_empty() {
+            "Python"
+        } else {
+            &self.name
+        }
+    }
+}
+
+/// W12 (parity A13): the voice model's pin (win/component/voices.json), when this build carries one.
+pub fn read_voices_pin(core: &Path) -> Option<Pin> {
+    let t = fs::read_to_string(core.join("voices.json")).ok()?;
+    serde_json::from_str::<Pin>(&t).ok().filter(|p| !p.file.is_empty() && !p.file.contains(['\\', '/', ':']))
+}
+
+/// Where the recorder looks for the voice model: <data>/models/<file> (transcriber.py DEFAULTS speaker_model, ROOT =
+/// the line's folder on Windows).
+pub fn voice_model(data: &Path, pin: &Pin) -> PathBuf {
+    data.join("models").join(&pin.file)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -39,6 +67,8 @@ pub struct Status {
     pub ready: bool,
     /// What an install would do now, for the page ("Python 3.13.18, about 22 MB, and 42 packages").
     pub todo: Vec<String>,
+    /// W12: what an install would add that calls do not need (the voice model for speaker names).
+    pub extras: Vec<String>,
 }
 
 pub fn python_exe(data: &Path) -> PathBuf {
@@ -100,7 +130,13 @@ pub fn status(data: &Path, core: &Path) -> Result<Status, String> {
     {
         todo.push("the recorder".into());
     }
-    Ok(Status { ready: todo.is_empty(), todo })
+    let mut extras = vec![];
+    if let Some(v) = read_voices_pin(core) {
+        if !voice_model(data, &v).exists() {
+            extras.push(format!("{}, about {} MB", v.label(), v.size / 1_000_000));
+        }
+    }
+    Ok(Status { ready: todo.is_empty(), todo, extras })
 }
 
 /// One line of progress for the page: plain text, or "PROGRESS <done> <total> <B|pkg>" as setup.sh prints.
@@ -120,7 +156,7 @@ pub fn fetch_verified(mut r: impl Read, out: &Path, pin: &Pin, say: Say) -> Resu
         f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         done += n as u64;
         if done > pin.size {
-            return Err("the Python download is larger than expected: refused".into());
+            return Err(format!("the {} download is larger than expected: refused", pin.label()));
         }
         if last.elapsed() > Duration::from_millis(500) {
             say(format!("PROGRESS {done} {} B", pin.size));
@@ -129,7 +165,7 @@ pub fn fetch_verified(mut r: impl Read, out: &Path, pin: &Pin, say: Say) -> Resu
     }
     say(format!("PROGRESS {done} {} B", pin.size));
     if done != pin.size || hex(&h.finalize()) != pin.sha256 {
-        return Err("checksum mismatch for Python: refused (the file on the server changed)".into());
+        return Err(format!("checksum mismatch for {}: refused (the file on the server changed)", pin.label()));
     }
     Ok(())
 }
@@ -512,6 +548,10 @@ pub struct EngineInfo {
     pub lock: String,
     pub size_mb: u64,
     pub models: Vec<String>,
+    /// The words main's Settings card reads (win/app/src/flow.ts engineInfo): Python and the venv are both there.
+    pub installed: bool,
+    /// The same as `python`, under the name the Settings card reads.
+    pub version: String,
 }
 
 fn dir_bytes(p: &Path) -> u64 {
@@ -542,17 +582,22 @@ pub fn engine_info(data: &Path) -> EngineInfo {
     let mut models: Vec<String> = fs::read_dir(data.join("models"))
         .map(|rd| {
             rd.flatten()
-                .filter(|e| e.path().is_dir())
-                // the Hugging Face cache layout: models--<org>--<name> (a .locks folder sits beside them)
+                // the Hugging Face cache layout: models--<org>--<name> (a .locks folder sits beside them); a file is a
+                // pinned model of its own (W12 voice model)
                 .filter_map(|e| {
                     let n = e.file_name().to_string_lossy().into_owned();
-                    n.strip_prefix("models--").map(|r| r.replace("--", "/"))
+                    if e.path().is_dir() {
+                        n.strip_prefix("models--").map(|r| r.replace("--", "/"))
+                    } else {
+                        n.ends_with(".onnx").then_some(n)
+                    }
                 })
                 .collect()
         })
         .unwrap_or_default();
     models.sort();
-    EngineInfo { python: have.python, lock: have.lock, size_mb: size.div_ceil(1_000_000), models }
+    let installed = !have.python.is_empty() && python_exe(data).exists() && venv_python(data).exists();
+    EngineInfo { version: have.python.clone(), python: have.python, lock: have.lock, size_mb: size.div_ceil(1_000_000), models, installed }
 }
 
 /// Removes the speech engine: Python, the venv and the downloaded models, and the install record. The person's
@@ -645,6 +690,18 @@ fn agent(proxy: Option<&str>) -> Result<ureq::Agent, String> {
     Ok(b.build())
 }
 
+/// The sentence for a pinned download that did not arrive: what it was (pin.label(), "Python" or "the voice model"),
+/// the host and where to look. One sentence, no trace, no proxy password.
+pub fn download_failed(label: &str, host: &str, proxy: Option<&str>) -> String {
+    let why = plain_net_error(host, proxy);
+    let why = why.strip_prefix("Cannot").map(|r| format!("cannot{r}")).unwrap_or(why);
+    let mut s = format!("{label} could not be downloaded: {why}");
+    if let Some(c) = s.get(..1) {
+        s = c.to_uppercase() + &s[1..];
+    }
+    s
+}
+
 fn download(pin: &Pin, out: &Path, say: Say) -> Result<(), String> {
     let proxy = resolve_proxy();
     let agent = agent(proxy.as_deref())?;
@@ -654,21 +711,21 @@ fn download(pin: &Pin, out: &Path, say: Say) -> Result<(), String> {
             Ok(r) => {
                 return fetch_verified(r.into_reader(), out, pin, say).map_err(|e| {
                     // a read that broke half way is a network problem; a size or checksum refusal keeps its words
-                    if e.starts_with("download:") { plain_net_error(&host, proxy.as_deref()) } else { e }
+                    if e.starts_with("download:") { download_failed(pin.label(), &host, proxy.as_deref()) } else { e }
                 });
             }
             // a server that answered (404, 403) is not a connection problem
             Err(ureq::Error::Status(code, _)) if code != 407 && code < 500 => {
-                return Err(format!("{host} answered {code} for the Python download: the pin in python.json may be out of date."));
+                return Err(format!("{host} answered {code} when downloading {}: its pin in this build may be out of date.", pin.label()));
             }
             Err(ureq::Error::Status(407, _)) => {
-                return Err(format!("The proxy asked for a login (407) when reaching {host}: check the connection or the proxy."));
+                return Err(format!("The proxy asked for a login (407) when reaching {host} for {}: check the connection or the proxy.", pin.label()));
             }
             Err(_) if attempt < 2 => std::thread::sleep(Duration::from_secs(2)),
             Err(_) => {}
         }
     }
-    Err(plain_net_error(&host, proxy.as_deref()))
+    Err(download_failed(pin.label(), &host, proxy.as_deref()))
 }
 
 /// Downloads, unpacks and tries the pinned Python in the stage folder; -> the unpacked python folder.
@@ -780,6 +837,22 @@ pub fn install(data: &Path, core: &Path, say: Say) -> Result<(), String> {
             )?;
             say(format!("Python {} and {} packages are installed", pin.version, lock_pins(&fs::read_to_string(&lock_path).unwrap_or_default()).len()));
         }
+        // W12: the voice model for speaker names (optional: a failed download leaves the call working without names)
+        if let Some(v) = read_voices_pin(core) {
+            let model = voice_model(data, &v);
+            if !model.exists() {
+                say(format!("Downloading {}...", v.label()));
+                let part = stage.join(&v.file);
+                let got = download(&v, &part, say).and_then(|_| {
+                    fs::create_dir_all(model.parent().unwrap_or(data)).map_err(|e| e.to_string())?;
+                    fs::rename(&part, &model).or_else(|_| fs::copy(&part, &model).map(|_| ())).map_err(|e| format!("{}: {e}", model.display()))
+                });
+                match got {
+                    Ok(()) => say(format!("{} is installed", v.label())),
+                    Err(e) => say(format!("{}. Calls work without speaker names; Install again later.", e.trim_end_matches('.'))),
+                }
+            }
+        }
         let put = verify_core(core, data)?;
         if !put.is_empty() {
             say(format!("Recorder files placed: {}", put.len()));
@@ -869,7 +942,7 @@ mod tests {
     }
 
     fn pin_of(bytes: &[u8]) -> Pin {
-        Pin { version: "3.13.18".into(), url: "x".into(), sha256: sha256_hex(bytes), size: bytes.len() as u64 }
+        Pin { version: "3.13.18".into(), url: "x".into(), sha256: sha256_hex(bytes), size: bytes.len() as u64, name: String::new(), file: String::new() }
     }
 
     #[test]
@@ -886,6 +959,33 @@ mod tests {
         // every pinned package is followed by at least one hash (pip --require-hashes refuses otherwise)
         assert_eq!(lock.matches("==").count(), pins.len());
         assert!(lock.matches("--hash=sha256:").count() >= pins.len());
+    }
+
+    #[test]
+    fn the_voice_model_is_pinned_and_asked_for_until_it_is_in_the_models_folder() {
+        let comp = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("component");
+        let v = read_voices_pin(&comp).unwrap();
+        assert!(v.url.starts_with("https://github.com/k2-fsa/sherpa-onnx/releases/download/") && v.url.ends_with(&v.file));
+        assert_eq!((v.sha256.len(), v.label()), (64, "the voice model"));
+        // the same file name the recorder looks for (transcriber.py DEFAULTS speaker_model)
+        let tr = fs::read_to_string(comp.join("..").join("..").join("recorder").join("src").join("transcriber.py")).unwrap();
+        assert!(tr.contains(&format!("\"speaker_model\": \"models/{}\"", v.file)));
+        let (data, core) = (tmp("vm-data"), tmp("vm-core"));
+        fs::copy(comp.join("voices.json"), core.join("voices.json")).unwrap();
+        fs::write(core.join("python.json"), r#"{"version":"3.13.18","url":"u","sha256":"s","size":22000000}"#).unwrap();
+        fs::write(core.join("core.lock"), "").unwrap();
+        let st = status(&data, &core).unwrap();
+        assert_eq!(st.extras, ["the voice model, about 26 MB"]);
+        assert!(!st.todo.iter().any(|t| t.contains("voice")), "calls never wait for the voice model");
+        fs::create_dir_all(data.join("models")).unwrap();
+        fs::write(voice_model(&data, &v), "patched in place by the recorder").unwrap();
+        assert!(status(&data, &core).unwrap().extras.is_empty());
+        let mut bad = v.clone();
+        bad.sha256 = "0".repeat(64);
+        bad.size = 4;
+        let e = fetch_verified(&b"abcd"[..], &data.join("x"), &bad, &mut |_| {}).unwrap_err();
+        assert!(e.contains("the voice model"), "{e}");
+        let _ = (fs::remove_dir_all(&data), fs::remove_dir_all(&core));
     }
 
     #[test]
@@ -1250,6 +1350,17 @@ mod lifecycle {
     }
 
     #[test]
+    fn a_failed_download_names_what_it_was_the_host_and_where_to_look() {
+        // main (W12) named the pin in the error; the proxy-aware download keeps that (merge of PB-291 with main)
+        let s = download_failed("the voice model", "github.com", Some("http://mike:s3/cret@proxy.corp:3128"));
+        assert!(s.starts_with("The voice model could not be downloaded: cannot reach github.com"), "{s}");
+        assert!(s.contains("check the connection or the proxy") && !s.contains("s3") && !s.contains("mike"), "{s}");
+        assert!(!s.contains('\n') && !s.contains(".."), "{s}");
+        let p = download_failed("Python", "github.com", None);
+        assert_eq!(p, "Python could not be downloaded: cannot reach github.com: check the connection or the proxy.");
+    }
+
+    #[test]
     fn a_network_failure_is_one_plain_sentence_with_the_host_and_never_a_trace() {
         let s = plain_net_error("github.com", Some("http://user:pw@proxy.corp:3128"));
         assert!(s.contains("github.com") && s.contains("check the connection or the proxy"), "{s}");
@@ -1304,7 +1415,7 @@ mod lifecycle {
         assert!(disk_check(1500, 4000).is_ok());
         let e = disk_check(1500, 900).unwrap_err();
         assert!(e.contains("1500 MB") && e.contains("900 MB"), "{e}");
-        let pin = Pin { version: "3.13.18".into(), url: "u".into(), sha256: "s".into(), size: 22_000_000 };
+        let pin = Pin { version: "3.13.18".into(), url: "u".into(), sha256: "s".into(), size: 22_000_000, name: String::new(), file: String::new() };
         assert_eq!(needed_mb(&pin, true, false), 88);
         assert_eq!(needed_mb(&pin, false, true), PACKAGES_MB);
         assert_eq!(needed_mb(&pin, false, false), 0);
@@ -1327,13 +1438,19 @@ mod lifecycle {
     #[test]
     fn the_engine_info_says_what_is_installed_and_how_big() {
         let d = tmp("info");
-        assert_eq!(engine_info(&d), EngineInfo { python: String::new(), lock: String::new(), size_mb: 0, models: vec![] });
+        let none = EngineInfo { python: String::new(), lock: String::new(), size_mb: 0, models: vec![], installed: false, version: String::new() };
+        assert_eq!(engine_info(&d), none);
         installed_engine(&d);
+        // W12: the pinned voice model is a file in models/, listed by its name; a half download is not
+        put(&d.join("models").join("voice.onnx"), "v");
+        put(&d.join("models").join("voice.onnx.part"), "v");
         let i = engine_info(&d);
         assert_eq!((i.python.as_str(), i.lock.as_str()), ("3.13.18", "abc123"));
-        assert_eq!(i.models, ["Systran/faster-whisper-small"]);
+        assert_eq!(i.models, ["Systran/faster-whisper-small", "voice.onnx"]);
         let v = serde_json::to_value(&i).unwrap();
         assert!(v.get("sizeMb").is_some() && v.get("models").unwrap().is_array());
+        // main's Settings card (flow.ts engineInfo) reads "installed" and "version"; without them it says installed always
+        assert_eq!((v["installed"].as_bool(), v["version"].as_str()), (Some(true), Some("3.13.18")));
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -1352,11 +1469,15 @@ mod lifecycle {
             assert!(d.join(kept).exists(), "{kept}");
         }
         assert!(remove(&d, false).is_ok(), "removing twice is fine");
+        assert!(!engine_info(&d).installed, "the Settings card says not installed");
         // the page then sees an engine that is not ready
         let core = tmp("remove-core");
         put(&core.join("python.json"), r#"{"version":"3.13.18","url":"u","sha256":"s","size":22000000}"#);
         put(&core.join("core.lock"), "numpy==2.5.4 \\\n    --hash=sha256:aa\n");
-        assert!(!status(&d, &core).unwrap().ready);
+        put(&core.join("voices.json"), r#"{"version":"1","url":"u/voice.onnx","sha256":"s","size":26000000,"name":"the voice model","file":"voice.onnx"}"#);
+        let st = status(&d, &core).unwrap();
+        assert!(!st.ready);
+        assert_eq!(st.extras, ["the voice model, about 26 MB"], "the removed voice model is offered again");
         let _ = (fs::remove_dir_all(&d), fs::remove_dir_all(&core));
     }
 

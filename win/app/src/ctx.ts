@@ -1,0 +1,56 @@
+// What the screens get from App: the shell's overview, the live state of the call and the actions.
+import type { CallView, Quality } from "./call";
+import type { Choice } from "./choice";
+import type { Lang, T } from "./i18n";
+import type { Progress, Status } from "./setup";
+
+export type Line = { line: string; productName: string; identifier: string; api: string };
+export type Core = { python: string; root: string; source: string };
+export type Overview = { line: Line; dataDir: string; core: Core | null; coreError: string | null; setup: Status | null };
+export type CallRow = { id: string; title: string; date: string; time: string | null; minutes: number | null; tips?: number | null; hasNotes: boolean };
+export type NotesState = { ok: boolean; path: string | null; error: string | null };
+export type Update = { enabled: boolean; current: string; available: string | null };
+
+export type Ctx = {
+  t: T;
+  lang: Lang;
+  setLang: (l: Lang) => void;
+  ov: Overview | null;
+  hasKey: boolean | null;
+  saveKey: (key: string) => Promise<void>;
+  clearKey: () => void;
+  choice: Choice | null;
+  bench: { busy: boolean; lines: string[] };
+  measure: () => void;
+  install: { running: boolean; step: string | null; progress: Progress | null };
+  installEngine: () => void;
+  reload: () => void;
+  recent: CallRow[];
+  title: string;
+  setTitle: (s: string) => void;
+  meLang: string;
+  setMeLang: (s: string) => void;
+  startCall: () => void;
+  /** Opens the last call's notes or folder; with `id` (from pn_calls_list) that call's. */
+  openCall: (what: "notes" | "folder", id?: string) => void;
+  call: CallView | null;
+  now: number;
+  ending: boolean;
+  endCall: () => void;
+  inCall: boolean;
+  lastFile: string | null;
+  quality: Quality | null;
+  notes: NotesState | null;
+  version: string | null;
+  update: { info: Update | null; busy: boolean; check: () => void; install: () => void };
+  /** Shows a problem: `what` is the i18n key of a plain lead line, `e` the raw error, shown only under Details. */
+  report: (what: string, e: unknown) => void;
+};
+
+/** A problem the window shows: a translated lead (i18n key, translated at render) and the raw text for Details. */
+export type Problem = { what: string; detail: string | null };
+
+export function problemOf(what: string, e: unknown): Problem {
+  const raw = e instanceof Error ? e.message : e == null ? "" : String(e);
+  return { what, detail: raw.trim() ? raw.trim() : null };
+}

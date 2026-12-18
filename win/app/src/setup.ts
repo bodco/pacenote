@@ -1,6 +1,7 @@
 // W4 step 2b: the speech engine install as the page shows it. The shell streams setup.rs lines: plain text, or
 // "PROGRESS <done> <total> <B|pkg>" (the same lines setup.sh prints on the Mac).
-export type Status = { ready: boolean; todo: string[] };
+// extras (W12): what an install adds that calls do not need (the voice model for speaker names)
+export type Status = { ready: boolean; todo: string[]; extras?: string[] };
 export type Progress = { done: number; total: number; unit: "B" | "pkg" };
 
 export function parseProgress(line: string): Progress | null {
@@ -25,6 +26,10 @@ export type EngineInfo = {
   sizeMb: number;
   /** downloaded speech models, "Systran/faster-whisper-small" */
   models: string[];
+  /** Python and the venv are both there (the Settings card reads it through flow.ts engineInfo) */
+  installed?: boolean;
+  /** the same as python, under the name the Settings card reads */
+  version?: string;
 };
 
 /** One line for the card: "Python 3.13.18, 812 MB, models: Systran/faster-whisper-small". */

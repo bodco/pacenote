@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { engineInfo } from "../src/flow";
 import { describeEngine, describeTodo, parseProgress, progressLabel } from "../src/setup";
 
 describe("speech engine install", () => {
@@ -19,6 +20,20 @@ describe("speech engine install", () => {
       "Python 3.13.18, 812 MB, models: Systran/faster-whisper-small",
     );
     expect(describeEngine({ python: "3.13.18", lock: "abc", sizeMb: 700, models: [] })).toContain("no speech models yet");
+  });
+
+  it("the Settings card reads what pn_engine_info sends, also after Remove", () => {
+    // the shape setup.rs engine_info serializes (merge of PB-291 with main's Settings card)
+    expect(engineInfo({ python: "3.13.18", lock: "abc", sizeMb: 812, models: [], installed: true, version: "3.13.18" })).toEqual({
+      installed: true,
+      version: "3.13.18",
+      mb: 812,
+    });
+    expect(engineInfo({ python: "", lock: "", sizeMb: 0, models: [], installed: false, version: "" })).toEqual({
+      installed: false,
+      version: null,
+      mb: 0,
+    });
   });
 
   it("says what is missing before the install", () => {

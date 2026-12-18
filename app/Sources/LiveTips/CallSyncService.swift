@@ -405,6 +405,21 @@ final class CallSyncService: ObservableObject {
         return p
     }
 
+    /// PB-29 P1: does this project's data go to the server (signed in, Sync on or a server mode, not an untouched sample)?
+    /// The phone upload sends an event's project and its sheet only for such a project.
+    func syncsForPhone(_ p: Project) -> Bool {
+        PacenoteAccount.shared.signedIn && CallSync.syncs(p, flagOn: sx3On) && !SampleProject.blocksSync(p)
+    }
+
+    /// PB-29 P1: the server id of a project that syncs, registered the way a call sync registers it. Nil when the server
+    /// refuses or is not reachable (the event then goes without project_id and without a sheet).
+    func projectIDForPhone(_ p: Project) async -> String? {
+        let me = await PacenoteAccount.shared.meNow()
+        let orgID = PacenoteServer.orgForCall(stored: "", onServer: false, linkedOrg: p.homeOrg, me: me)
+        let bodyOrg = (me?.org(orgID)?.isPersonal ?? true) ? "" : orgID
+        return try? await projectID(p, orgID: bodyOrg, personal: bodyOrg.isEmpty)
+    }
+
     /// PB-122 app-T6: the flag `sx3` (config.json features); off = every project acts as M1.
     private var sx3On: Bool { SX3Flag.on(AppConfig.load(from: AppPaths.config)) }
 

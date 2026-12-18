@@ -742,7 +742,7 @@ struct TeamCallPage: View {
 
     /// Opening one file downloads it into the workspace (purpose open: the owner sees it in "Who viewed my calls").
     private func remoteOpen(_ pick: RemoteOpen.Pick) {
-        if let f = remoteFiles[pick.id] { NSWorkspace.shared.open(URL(fileURLWithPath: f)); return }
+        if let f = remoteFiles[pick.id] { openOpened(f, kind: pick.item.kind); return }
         guard let env = RemoteOpen.appEnv(), let project = RemoteOpen.project(ofCall: callID) else { return }
         let session = remoteSession
         Task {
@@ -751,12 +751,17 @@ struct TeamCallPage: View {
             case .opened(let o):
                 remoteFiles.merge(o.files) { _, b in b }
                 remoteNote = o.failed.isEmpty ? nil : L("team.err.server", ["text": o.failed.values.sorted().joined(separator: ", ")])
-                if let f = o.files[pick.id] { NSWorkspace.shared.open(URL(fileURLWithPath: f)) }
+                if let f = o.files[pick.id] { openOpened(f, kind: pick.item.kind) }
             case .serverDown: remoteFiles = [:]; remoteDown = true; remoteNote = L("storage.serverDown")
             case .refused(let r), .failed(let r): remoteNote = L("team.err.server", ["text": r])
             case .nothing: break
             }
         }
+    }
+
+    /// PB-122-int-H (BUG J): a colleague's recording plays inside Pacenote; the default app would keep a copy of it.
+    private func openOpened(_ f: String, kind: String) {
+        if kind == "recording" || RecordingPlayback.isMedia(f) { RecordingPlayerWindow.show(path: f) } else { NSWorkspace.shared.open(URL(fileURLWithPath: f)) }
     }
 
     private func remoteClose() {

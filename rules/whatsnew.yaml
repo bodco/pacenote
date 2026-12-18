@@ -501,3 +501,39 @@ items:
     title_uk: "Вікна налаштування у стилі застосунку"
     body_en: "Onboarding, sign-in, What's new and Components now look like the rest of Pacenote in every style, Light and Dark. The main button always stays in the same place."
     body_uk: "Налаштування, вхід, «Що нового» і «Компоненти» тепер виглядають як решта Pacenote у кожному стилі, світлому й темному. Головна кнопка завжди на тому самому місці."
+  - id: prep_no_wait_memory
+    version: 0.34.0
+    title_en: "Preparation no longer stalls at 2%"
+    title_uk: "Підготовка більше не зависає на 2%"
+    body_en: "A big project memory is checked in the background once a day instead of before every preparation. The build shows \"Reading project memory\" while it picks related items."
+    body_uk: "Велику пам'ять проєкту тепер перевіряємо у фоні раз на день, а не перед кожною підготовкою. Поки підбираються пов'язані матеріали, видно «Читаю пам'ять проєкту»."
+  - id: stable_speaker_names
+    version: 0.34.0
+    title_en: "Speaker names stay put"
+    title_uk: "Імена співрозмовників не скачуть"
+    body_en: "Two voices that match the same saved person become one speaker, and with one guest in the invitation a new voice gets their name. Others are \"the client\" or \"a colleague\", never someone else's name."
+    body_uk: "Два голоси, схожі на ту саму збережену людину, стають одним співрозмовником, а з одним гостем у запрошенні новий голос отримує його ім'я. Інших називаємо «клієнт» або «колега», ніколи чужим ім'ям."
+  - id: promises_and_closing
+    version: 0.34.0
+    title_en: "Red lines catch your own promises"
+    title_uk: "Червоні лінії ловлять ваші власні обіцянки"
+    body_en: "A red line warns once when you promise a price, hours or a date, not when you put the answer off. Five minutes before the end one card lists what both sides promised."
+    body_uk: "Червона лінія попереджає один раз, коли ви обіцяєте ціну, години чи дату, а не коли відкладаєте відповідь. За п'ять хвилин до кінця одна картка показує, що пообіцяли обидві сторони."
+  - id: language_offer
+    version: 0.34.0
+    title_en: "Another language in the call"
+    title_uk: "Інша мова в дзвінку"
+    body_en: "When the call switches to a language you did not choose, the tips window offers to add it or switch to it, and the lines heard in it are transcribed again."
+    body_uk: "Коли дзвінок переходить на мову, якої ви не обирали, вікно підказок пропонує додати її або перемкнутися на неї, а вже почуті рядки транскрибуються заново."
+  - id: notion_connect_ends
+    version: 0.34.0
+    title_en: "Connect with Notion never hangs"
+    title_uk: "Підключення Notion більше не зависає"
+    body_en: "A connect that never comes back from the browser ends after 2 minutes with Try again, and Cancel stops it at once."
+    body_uk: "Підключення, яке так і не повернулося з браузера, завершується за 2 хвилини з кнопкою «Спробувати ще», а «Скасувати» зупиняє його одразу."
+  - id: storage_modes_on
+    version: 0.34.1
+    title_en: "Choose where each project is kept"
+    title_uk: "Обирайте, де зберігати кожен проєкт"
+    body_en: "Each project can stay on this Mac only, live on the Pacenote server, or live on the server with a read-only copy here. Your projects stay on this Mac until you choose otherwise, and nothing moves without a dry run and your OK."
+    body_uk: "Кожен проєкт може лишатися лише на цьому Маку, жити на сервері Pacenote або жити на сервері з копією тут лише для читання. Ваші проєкти лишаються на цьому Маку, поки ви не оберете інше, і нічого не переноситься без пробного прогону та вашого підтвердження."

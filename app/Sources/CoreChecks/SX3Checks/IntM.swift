@@ -337,7 +337,7 @@ private func intmSources() {
            && host.contains("SettingsWindow.model.$registry") && host.contains("self?.refresh(build: true)") && !host.contains("reported["),
            "SX3 IntM: M3Host builds from the read-back registry only, one pass after another (D4)")
     expect(host.contains("s.startWatching()") && host.contains("await s.appStarted()") && host.contains("try await SX3Service.shared.request(c)")
-           && host.contains("L(M3Copy.restoredNoticeKey, args)"), "SX3 IntM: watcher, first pass, the worker ops and the user notification")
+           && host.contains("M3Copy.restoredSummary(") && host.contains("NoticeCenter.post("), "SX3 IntM: watcher, first pass, the worker ops and the user notification (PB-122-int-I: the app's own notice)")
     expect(prep.contains("ServerPrep.workerFetch(ServerPrep.WorkerFetch(") && prep.contains("ServerPrep.liveRetrieveWire(")
            && prep.contains("await M3Host.shared.beforePreparation(slug: project.slug)") && prep.contains("L(ServerPrep.failureKey(unreachable && f != .signedOut && f != .stopped ? .offline : f))")
            && prep.contains("err = self.start(r2, route: forced)"), "SX3 IntM: PrepRunner fetches, checks the copy first, then runs the AI step")

@@ -1,0 +1,422 @@
+// The window's screens (PB-295): the first-run guide, Home, Settings, the call, and the notes after it.
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { LANGS, type Lang, type T } from "./i18n";
+import type { Ctx } from "./ctx";
+import { elapsed } from "./call";
+import { lagsBehind } from "./choice";
+import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
+import { AccountCard, AccountNote } from "./accountview";
+import { LocalAiCard } from "./localai";
+import { Markdown } from "./markdown";
+import { optional } from "./optional";
+import { CallSearch, WeekStats } from "./search";
+import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
+
+/** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
+function Title({ children, id }: { children: ReactNode; id?: string }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return <h1 ref={ref} tabIndex={-1} id={id}>{children}</h1>;
+}
+
+/** A problem in plain words of the window's language; the raw text (a shell or core error, English) only under Details. */
+export function ProblemText({ t, what, detail, testId }: { t: T; what: string; detail: string | string[] | null; testId?: string }) {
+  const lines = (detail == null ? [] : Array.isArray(detail) ? detail : [detail]).map((l) => l.trim()).filter(Boolean);
+  return (
+    <div className="problem" data-testid={testId}>
+      <p className="bad">{t(what)}</p>
+      {lines.length > 0 && (
+        <details>
+          <summary>{t("app.details")}</summary>
+          {lines.map((l, i) => <pre key={i}>{l}</pre>)}
+        </details>
+      )}
+    </div>
+  );
+}
+
+function Progress({ label, percent, text }: { label: string; percent: number; text: string }) {
+  return (
+    <div>
+      <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="bar">
+        <span style={{ width: `${percent}%` }} />
+      </div>
+      <p className="muted" aria-live="polite">{text}</p>
+    </div>
+  );
+}
+
+function KeyForm({ c, onSaved }: { c: Ctx; onSaved?: () => void }) {
+  const { t } = c;
+  const [draft, setDraft] = useState("");
+  return (
+    <form
+      className="row"
+      onSubmit={(e) => {
+        e.preventDefault();
+        c.saveKey(draft).then(() => { setDraft(""); onSaved?.(); }, () => {});
+      }}
+    >
+      <input type="password" aria-label={t("settings.key.label")} placeholder="sk-ant-..." value={draft} autoComplete="off"
+        onChange={(e) => setDraft(e.target.value)} />
+      <button type="submit" className="primary" disabled={!draft.trim()}>{t("app.save")}</button>
+    </form>
+  );
+}
+
+function EngineInstall({ c }: { c: Ctx }) {
+  const { t, ov, install } = c;
+  return (
+    <div>
+      {ov?.setup && <p>{ov.setup.ready ? t("firstrun.engine.ready") : t("firstrun.engine.todo", { items: ov.setup.todo.join(", ") })}</p>}
+      {ov && !ov.core && ov.setup?.ready !== false && ov.coreError && <ProblemText t={t} what="problem.core" detail={ov.coreError} testId="problem-core" />}
+      {!ov?.setup && <p>{t("firstrun.engine.none")}</p>}
+      {ov?.setup && !ov.setup.ready && (
+        <button className="primary" disabled={install.running} onClick={c.installEngine}>
+          {install.running ? t("firstrun.engine.installing") : t("firstrun.engine.install")}
+        </button>
+      )}
+      {ov?.setup?.ready && !!ov.setup.extras?.length && (
+        <p className="muted" data-testid="setup-extras">
+          {t("voices.extra", { items: ov.setup.extras.join(", ") })}{" "}
+          <button disabled={install.running} onClick={c.installEngine}>{t("voices.install")}</button>
+        </p>
+      )}
+      {install.running && install.step && <p aria-live="polite" data-testid="setup-step">{install.step}</p>}
+      {install.running && install.progress && (
+        <Progress label={t("firstrun.engine.title")} percent={progressPercent(install.progress)} text={progressText(t, install.progress)} />
+      )}
+    </div>
+  );
+}
+
+function SpeedTest({ c }: { c: Ctx }) {
+  const { t, bench, choice } = c;
+  const canRun = !!c.ov?.core && !bench.busy && !c.install.running && c.ov?.setup?.ready !== false;
+  return (
+    <div>
+      <button className="primary" disabled={!canRun} onClick={c.measure}>
+        {bench.busy ? t("firstrun.speed.running") : t("firstrun.speed.run")}
+      </button>
+      <div aria-live="polite">
+        {choice && <p data-testid="choice">{choiceText(t, choice)}</p>}
+        {!bench.busy && bench.lines.length > 0 && (
+          <p>{lagsBehind(bench.lines) ? t("firstrun.speed.lag") : t("firstrun.speed.fine")}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; setStep: (n: number) => void; finish: () => void }) {
+  const { t } = c;
+  const name = STEPS[step] ?? "welcome";
+  const [mic, setMic] = useState<{ available: false } | { available: true; mic: Mic } | null>(null);
+  const [micBusy, setMicBusy] = useState(false);
+  const [priv, setPriv] = useState<boolean | null>(null);
+  const go = (n: number) => {
+    const next = Math.max(0, Math.min(STEPS.length - 1, n));
+    saveStep(next);
+    setStep(next);
+  };
+  const engineBlocks = name === "engine" && (c.install.running || (c.ov?.setup != null && !c.ov.setup.ready));
+
+  const checkMic = () => {
+    setMicBusy(true);
+    optional<unknown>("pn_mic_check").then(
+      (r) => setMic(r.available ? { available: true, mic: micResult(r.value) } : { available: false }),
+      (e) => { c.report("problem.mic", e); },
+    ).finally(() => setMicBusy(false));
+  };
+  const openPrivacy = () => {
+    optional("pn_open_privacy_settings").then((r) => setPriv(r.available), (e) => c.report("problem.privacy", e));
+  };
+
+  return (
+    <main className="screen" aria-labelledby="h">
+      <p className="muted" aria-live="polite">{t("firstrun.step", { n: step + 1, total: STEPS.length })}</p>
+      {name === "welcome" && (
+        <section key="welcome">
+          <Title id="h">{t("firstrun.welcome.title")}</Title>
+          <p>{t("firstrun.welcome.body")}</p>
+          <p className="note">{t("firstrun.welcome.privacy")}</p>
+        </section>
+      )}
+      {name === "engine" && (
+        <section key="engine">
+          <Title id="h">{t("firstrun.engine.title")}</Title>
+          <p>{t("firstrun.engine.body")}</p>
+          <EngineInstall c={c} />
+        </section>
+      )}
+      {name === "speed" && (
+        <section key="speed">
+          <Title id="h">{t("firstrun.speed.title")}</Title>
+          <p>{t("firstrun.speed.body")}</p>
+          <SpeedTest c={c} />
+        </section>
+      )}
+      {name === "mic" && (
+        <section key="mic">
+          <Title id="h">{t("firstrun.mic.title")}</Title>
+          <p>{t("firstrun.mic.body")}</p>
+          <div className="row">
+            <button className="primary" disabled={micBusy} onClick={checkMic}>{t("firstrun.mic.check")}</button>
+            <button onClick={openPrivacy}>{t("firstrun.mic.privacy")}</button>
+          </div>
+          <div aria-live="polite">
+            {mic && !mic.available && <p className="muted" data-testid="mic-unavailable">{t("app.unavailable")}</p>}
+            {mic?.available && mic.mic.ok && <p data-testid="mic-result">{t("firstrun.mic.ok")}</p>}
+            {mic?.available && !mic.mic.ok && <ProblemText t={t} what="firstrun.mic.fail" detail={mic.mic.detail ?? null} testId="mic-result" />}
+            {priv === false && <p className="muted">{t("app.unavailable")}</p>}
+          </div>
+        </section>
+      )}
+      {name === "key" && (
+        <section key="key">
+          <Title id="h">{t("firstrun.key.title")}</Title>
+          <p>{t("firstrun.key.body")}</p>
+          {c.hasKey ? <p>{t("settings.key.saved")}</p> : <KeyForm c={c} onSaved={() => go(step + 1)} />}
+        </section>
+      )}
+      {name === "ready" && (
+        <section key="ready">
+          <Title id="h">{t("firstrun.ready.title")}</Title>
+          <p>{t("firstrun.ready.body")}</p>
+        </section>
+      )}
+      <div className="row actions">
+        {step > 0 && <button onClick={() => go(step - 1)}>{t("app.back")}</button>}
+        {name !== "ready" && name !== "welcome" && name !== "engine" && <button onClick={() => go(step + 1)}>{t("app.skip")}</button>}
+        {name === "ready" ? (
+          <button className="primary" onClick={() => { markDone(); finish(); }}>{t("firstrun.ready.finish")}</button>
+        ) : (
+          <button className="primary" disabled={engineBlocks} onClick={() => go(step + 1)}>{t("app.next")}</button>
+        )}
+      </div>
+    </main>
+  );
+}
+
+export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: string) => void; goSettings: () => void }) {
+  const { t } = c;
+  const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
+  const canStart = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy && c.title.trim().length > 0;
+  return (
+    <main className="screen" aria-labelledby="h">
+      <Title id="h">{t("home.title")}</Title>
+      <form className="card" onSubmit={(e) => { e.preventDefault(); if (canStart) c.startCall(); }}>
+        <div className="row">
+          <input aria-label={t("home.call.title")} placeholder={t("home.call.placeholder")} value={c.title} onChange={(e) => c.setTitle(e.target.value)} />
+          <select aria-label={t("home.call.lang")} value={c.meLang} onChange={(e) => c.setMeLang(e.target.value)}>
+            {LANGS.map((l) => <option key={l} value={l}>{t(`lang.speak.${l}`)}</option>)}
+          </select>
+          <button type="submit" className="primary" disabled={!canStart}>{t("home.call.start")}</button>
+        </div>
+        {needsEngine && <p className="note">{t("home.call.needsEngine")} <button type="button" className="link" onClick={goSettings}>{t("nav.settings")}</button></p>}
+        {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
+        {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
+        <AccountNote t={t} goSettings={goSettings} />
+      </form>
+      <h2>{t("home.recent.title")}</h2>
+      {c.recent.length === 0 ? (
+        <p className="muted" data-testid="recent-empty">{t("home.recent.empty")}</p>
+      ) : (
+        <ul className="calls">
+          {c.recent.map((r) => (
+            <li key={r.id}>
+              <button className="callrow" aria-label={t("home.recent.open", { title: r.title })} onClick={() => openNotes(r.id)}>
+                <span className="ctitle">{r.title}</span>
+                <span className="muted">{r.date}{r.time ? ` ${r.time}` : ""}{r.minutes !== null ? `, ${lengthText(t, r.minutes)}` : ""}</span>
+                <span className="muted">{r.hasNotes ? t("home.recent.notes") : t("home.recent.noNotes")}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <WeekStats c={c} />
+      <CallSearch c={c} open={openNotes} />
+    </main>
+  );
+}
+
+function EngineCard({ c }: { c: Ctx }) {
+  const { t } = c;
+  const [info, setInfo] = useState<{ available: boolean; info: EngineInfo | null } | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = () => optional<unknown>("pn_engine_info").then(
+    (r) => setInfo(r.available ? { available: true, info: engineInfo(r.value) } : { available: false, info: null }),
+    () => setInfo({ available: false, info: null }),
+  );
+  useEffect(() => { load(); }, [c.ov?.setup?.ready]);
+  const remove = () => {
+    setConfirm(false);
+    optional("pn_engine_remove").then((r) => {
+      setMsg(r.available ? t("settings.engine.removed") : t("app.unavailable"));
+      c.reload();
+      load();
+    }, (e) => c.report("problem.engineRemove", e));
+  };
+  return (
+    <section className="card" aria-labelledby="h-engine">
+      <h2 id="h-engine">{t("settings.engine.title")}</h2>
+      {info?.info ? (
+        <p>
+          {info.info.installed ? t("settings.engine.installed") : t("settings.engine.missing")}
+          {info.info.version ? ` ${t("settings.engine.version", { v: info.info.version })}.` : ""}
+          {info.info.mb !== null ? ` ${t("settings.engine.size", { mb: info.info.mb })}.` : ""}
+        </p>
+      ) : (
+        <p>{c.ov?.setup ? (c.ov.setup.ready ? t("settings.engine.installed") : t("settings.engine.missing")) : t("firstrun.engine.none")}</p>
+      )}
+      {c.ov?.setup && (
+        <p><button disabled={c.install.running} onClick={c.installEngine}>{c.install.running ? t("firstrun.engine.installing") : t("settings.engine.install")}</button></p>
+      )}
+      {c.install.running && c.install.step && <p aria-live="polite">{c.install.step}</p>}
+      {c.install.running && c.install.progress && (
+        <Progress label={t("settings.engine.title")} percent={progressPercent(c.install.progress)} text={progressText(t, c.install.progress)} />
+      )}
+      {info && !info.available ? (
+        <p className="muted" data-testid="engine-unavailable">{t("app.unavailable")}</p>
+      ) : confirm ? (
+        <div className="row" role="alertdialog" aria-label={t("settings.engine.remove")}>
+          <span>{t("settings.engine.confirm")}</span>
+          <button onClick={remove}>{t("app.remove")}</button>
+          <button onClick={() => setConfirm(false)}>{t("app.cancel")}</button>
+        </div>
+      ) : (
+        info?.info?.installed !== false && info && <button onClick={() => setConfirm(true)}>{t("settings.engine.remove")}</button>
+      )}
+      {msg && <p aria-live="polite">{msg}</p>}
+    </section>
+  );
+}
+
+export function Settings({ c }: { c: Ctx }) {
+  const { t } = c;
+  const { update } = c;
+  return (
+    <main className="screen" aria-labelledby="h">
+      <Title id="h">{t("settings.title")}</Title>
+      <AccountCard t={t} lang={c.lang} />
+      <section className="card" aria-labelledby="h-key">
+        <h2 id="h-key">{t("settings.key.title")}</h2>
+        {c.hasKey ? (
+          <p>{t("settings.key.saved")} <button onClick={c.clearKey}>{t("app.remove")}</button></p>
+        ) : (
+          <KeyForm c={c} />
+        )}
+      </section>
+      <EngineCard c={c} />
+      <LocalAiCard t={t} />
+      <section className="card" aria-labelledby="h-model">
+        <h2 id="h-model">{t("settings.model.title")}</h2>
+        <SpeedTest c={c} />
+      </section>
+      <section className="card" aria-labelledby="h-upd">
+        <h2 id="h-upd">{t("settings.updates.title")}</h2>
+        <div aria-live="polite">
+          {update.info && !update.info.enabled && <p>{t("settings.updates.off", { v: update.info.current })}</p>}
+          {update.info?.enabled && !update.info.available && <p>{t("settings.updates.latest", { v: update.info.current })}</p>}
+          {update.info?.available && <p>{t("settings.updates.ready", { v: update.info.available })}</p>}
+        </div>
+        {update.info?.available ? (
+          <button className="primary" disabled={update.busy} onClick={update.install}>{update.busy ? t("settings.updates.installing") : t("settings.updates.install")}</button>
+        ) : (
+          <button disabled={update.busy} onClick={update.check}>{update.busy ? t("settings.updates.checking") : t("settings.updates.check")}</button>
+        )}
+      </section>
+      <section className="card" aria-labelledby="h-lang">
+        <h2 id="h-lang">{t("settings.language.title")}</h2>
+        <label>
+          {t("settings.language.label")}{" "}
+          <select value={c.lang} onChange={(e) => c.setLang(e.target.value as Lang)}>
+            {LANGS.map((l) => <option key={l} value={l}>{t(`lang.${l}`)}</option>)}
+          </select>
+        </label>
+      </section>
+      <section className="card" aria-labelledby="h-about">
+        <h2 id="h-about">{t("settings.about.title")}</h2>
+        <dl>
+          <dt>{t("settings.about.version")}</dt><dd>{c.version ?? "?"}</dd>
+          <dt>{t("settings.about.data")}</dt><dd>{c.ov?.dataDir ?? ""}</dd>
+          <dt>{t("settings.about.server")}</dt><dd>{c.ov?.line.api || t("settings.about.serverOff")}</dd>
+        </dl>
+      </section>
+    </main>
+  );
+}
+
+export function CallScreen({ c }: { c: Ctx }) {
+  const { t, call } = c;
+  const warn = call ? audioText(t, call) : null;
+  const lag = call ? lagText(t, call) : null;
+  return (
+    <main className="screen" aria-labelledby="h" data-testid="call">
+      <Title id="h">{call?.title || t("call.title")}</Title>
+      <p className="big">
+        <b aria-live="polite">{call ? stateText(t, call) : t("call.starting")}</b>
+        {call?.startedAt && call.state === "recording" ? ` ${elapsed(call.startedAt, c.now)}` : ""}
+        {call ? `, ${linesText(t, call.lines)}` : ""}
+      </p>
+      <div aria-live="polite">
+        {lag && <p>{lag}</p>}
+        {warn && <p className="warn">{warn}</p>}
+        {call && call.errors.length > 0 && <ProblemText t={t} what="problem.call" detail={call.errors} testId="problem-call" />}
+      </div>
+      <button className="primary" disabled={c.ending} onClick={c.endCall}>{c.ending ? t("call.ending") : t("call.end")}</button>
+    </main>
+  );
+}
+
+/** The notes of a call, rendered here from its markdown (read through pn_call_notes, never from the network). */
+export function NotesBody({ c, id }: { c: Ctx; id: string | null }) {
+  const { t } = c;
+  const [text, setText] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    setText(null);
+    setErr(null);
+    if (!id) return;
+    invoke<string>("pn_call_notes", { id }).then(setText, (e) => setErr(e == null ? "" : String(e)));
+  }, [id, c.notes?.ok]);
+  if (!id) return <p className="muted">{t("notes.empty")}</p>;
+  if (err !== null) return <ProblemText t={t} what="problem.notesOpen" detail={err} testId="notes-error" />;
+  if (text === null) return <p className="muted" aria-live="polite">{t("notes.loading")}</p>;
+  return text.trim() ? <article data-testid="notes-body"><Markdown text={text} /></article> : <p className="muted">{t("notes.empty")}</p>;
+}
+
+export function AfterCall({ c, home }: { c: Ctx; home: () => void }) {
+  const { t } = c;
+  const id = c.lastFile ? callIdOf(c.lastFile) : null;
+  const writing = c.notes && !c.notes.ok && !c.notes.error;
+  return (
+    <main className="screen" aria-labelledby="h">
+      <Title id="h">{t("after.title")}</Title>
+      {c.quality && <p data-testid="quality"><b>{summaryText(t, c.quality)}</b></p>}
+      {writing && <p aria-live="polite">{t("after.writing")}</p>}
+      {c.notes?.error && <ProblemText t={t} what="problem.notesWrite" detail={c.notes.error} testId="problem-notes" />}
+      {c.hasKey === false && !c.notes && <p className="muted">{t("after.noKey")}</p>}
+      {c.notes?.ok && <section className="card"><h2>{t("notes.title")}</h2><NotesBody c={c} id={id} /></section>}
+      <div className="row actions">
+        <button onClick={() => c.openCall("folder")}>{t("after.folder")}</button>
+        <button className="primary" onClick={home}>{t("after.home")}</button>
+      </div>
+    </main>
+  );
+}
+
+export function NotesScreen({ c, id, back }: { c: Ctx; id: string; back: () => void }) {
+  const { t } = c;
+  const row = c.recent.find((r) => r.id === id);
+  return (
+    <main className="screen" aria-labelledby="h">
+      <Title id="h">{row?.title ?? t("notes.title")}</Title>
+      {row && <p className="muted">{row.date}{row.time ? ` ${row.time}` : ""}</p>}
+      <section className="card"><NotesBody c={c} id={id} /></section>
+      <div className="row actions"><button onClick={back}>{t("notes.back")}</button></div>
+    </main>
+  );
+}
