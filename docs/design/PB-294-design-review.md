@@ -38,6 +38,21 @@ the owner rules, and the release pass list below covers what screenshots must sh
   resolved (the UK no-key line and UK page texts now follow the interface language).
 - Screenshots: still none in `private/team/shots/` and no `qa/win-1712/`. Not a blocker (L37).
 
+## Re-review 2026-12-18 (HEAD b2eeea74)
+- `git diff 94937377..HEAD --stat` shows only this review doc. UI, tokens, texts and states are unchanged.
+- Screenshots: `private/team/shots/` still holds no PNG and `qa/win-1712/` does not exist. Not a blocker (L37); the
+  release pass list below stands. A listing of `private/team/shots/` without an extension filter is also empty.
+- `win/app/src-tauri/src/lib.rs` (+88 lines) reviewed for the first time: the window title stays "Pacenote tips"; the
+  window flags come from `tips::SPEC`; a failed build goes to stderr only, not to the user; the no-key line comes from
+  `tips::no_key_line` (EN and UK texts verified in `tips.rs`) and is shown as a page toast, not a native dialog. The other
+  new code (thread events, geometry save and restore) has no visible text. Nothing developer-facing on the main path.
+
+- HELP NOW reaches the no-key line on both routes: the button posts `help`, which `tips.rs` maps to `Action::Ask("sos")`,
+  and Ctrl+Alt+H calls `LiveTips.help()` in the page (`hotkeys.rs`), so it posts the same `help`. `Ask` and `Thread` are
+  guarded by `no_engine_line`, so no dead control in the no-key state.
+- Follow-up (non-blocking): `start_engine` returns `None` also when the key store errors or the engine fails to spawn,
+  so a user who has a key could read "Tips need a Claude API key". Rare; distinguish the cases in a later chore.
+
 ## Findings
 
 ### Reads as Pacenote - OK
