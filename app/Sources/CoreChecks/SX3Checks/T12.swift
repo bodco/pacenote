@@ -99,7 +99,7 @@ func sx3CheckT12() async {
     // the request body: the contract's fields, no empty lists, an invalid call id is dropped
     let body = ServerPrep.retrieveBody(projectID: t12Project, call: "nope", context: ctx)
     let cx = body["context"] as? [String: Any] ?? [:]
-    expect(body["mode"] as? String == "prep" && body["project_id"] as? String == t12Project && body["call_id"] == nil, "SX3 T12: the body is a prep request")
+    expect(body["mode"] as? String == "prepare" && body["project_id"] as? String == t12Project && body["call_id"] == nil, "SX3 T12: the body is a prep request")
     expect(cx["title"] as? String == "Weekly sync" && cx["series"] as? String == "weekly-sync" && cx["terms"] == nil && cx["window"] != nil,
            "SX3 T12: the context carries the title, the series and the window, not empty lists")
     expect(ServerPrep.retrieveBody(projectID: t12Project, call: t12A.uppercased(), context: ctx)["call_id"] as? String == t12A, "SX3 T12: a call id is sent as a lower-case UUID")
@@ -143,7 +143,7 @@ func sx3CheckT12() async {
     let req = seen.get()
     let sent = req?.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
     expect(olive == .ready(ServerPrep.Report()) && req?.url?.absoluteString == "https://server.invalid/v1/retrieve" && req?.httpMethod == "POST"
-           && req?.value(forHTTPHeaderField: "Authorization") == "Bearer pna_TEST-ONLY" && sent["mode"] as? String == "prep"
+           && req?.value(forHTTPHeaderField: "Authorization") == "Bearer pna_TEST-ONLY" && sent["mode"] as? String == "prepare"
            && sent["project_id"] as? String == t12Project, "SX3 T12: the real retrieve posts the prep body with the token")
     let refused = ServerPrep.liveRetrieve(base: base, token: { "pna_TEST-ONLY" }, transport: { _ in (Data("{}".utf8), 503) })
     let oref = await run(m2, ServerPrep.Backend(retrieve: refused, fetch: nil))

@@ -829,7 +829,7 @@ RLS and section 5, reads content only through the classed rows of section 5.3, n
 
 | Endpoint | Used for | Notes |
 |---|---|---|
-| `POST /v1/retrieve` | preparation (`mode=prep`) and the live fallback (`mode=live`) | the graph part of SX3 5.2 and 5.3 |
+| `POST /v1/retrieve` | preparation (`mode=prepare`) and the live fallback (`mode=live`) | the graph part of SX3 5.2 and 5.3 |
 | `POST /v1/graph/slice` | the project slice for a call (section 7) | SX3 names `GET ...slice?project=`; it is a POST here because the call context (attendees, companies, series, terms) is the body |
 | `GET /v1/graph/changes?project=&since=` | removal changes for an open slice (section 7.4) | tiny, kinds and ids only |
 | `POST /v1/graph/ingest` | upload (section 3) | |
@@ -842,7 +842,7 @@ RLS and section 5, reads content only through the classed rows of section 5.3, n
 
 ```
 POST /v1/retrieve
-{ "project_id": "...", "mode": "prep" | "live",
+{ "project_id": "...", "mode": "prepare" | "live",
   "as_of": "<call start, UTC>",                         // prep: the call start; live: now
   "scope": {"client": "acme", "others": ["globex"]},    // the Mac's decide(), canonical ids (section 5.5)
   "context": {"series": "...", "attendees": ["u:...", "p:..."], "companies": ["Acme"], "title": "...", "terms": [...]},
@@ -857,7 +857,11 @@ POST /v1/retrieve
      "truncated": false, "seq": 1234, "ms": 0 }
 ```
 
-- `mode=prep` returns the graph items **and** the object selection of SX3 5.2 (ranked objects with a reason), so G3's
+- As built (PB-280, server `RetrieveIn` on team/server-next): the request is flat and refuses extra fields. There is no
+  `context` object, no `query` and no `budget`. The live question goes in `title` (its words are matched one by one),
+  the context lists are top-level `attendees` and `terms`, and the size is `limit` (live 1..10). Full-text matches come
+  back in `selection[]` with `snippet` (live only), graph rows in `items[]` (`entity`, `claim`, `edge`; no `snippet` kind yet).
+- `mode=prepare` returns the graph items **and** the object selection of SX3 5.2 (ranked objects with a reason), so G3's
   `auto_sources` becomes one retrieval rule. The Mac downloads only the selection (cap `prep_max_mb`).
 - `mode=live` returns at most a few graph items and snippets, no object selection, no `ask_global`, no hops above 1, and
   every item carries `source: "server"` so the UI can flag it (SX3 5.6, G4 requirement).
