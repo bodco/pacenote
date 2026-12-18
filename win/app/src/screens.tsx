@@ -7,6 +7,7 @@ import { elapsed } from "./call";
 import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
 import { AccountCard, AccountNote } from "./accountview";
+import { W15SettingsCards } from "./w15settings";
 import { LocalAiCard } from "./localai";
 import { Markdown } from "./markdown";
 import { optional } from "./optional";
@@ -309,6 +310,7 @@ export function Settings({ c }: { c: Ctx }) {
           <KeyForm c={c} />
         )}
       </section>
+      <W15SettingsCards t={t} />
       <EngineCard c={c} />
       <LocalAiCard t={t} />
       <section className="card" aria-labelledby="h-model">

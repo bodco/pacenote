@@ -8,11 +8,14 @@ pub mod history;
 pub mod hotkeys;
 pub mod job;
 pub mod line;
+pub mod notices;
 pub mod setup;
 pub mod tips;
 pub mod secret;
+pub mod settings;
 pub mod sidecar;
 pub mod speakers;
+pub mod winact;
 
 use serde::Serialize;
 use std::io::{BufRead, BufReader};
@@ -61,6 +64,10 @@ impl TipsPage {
         }
     }
 }
+
+/// W15 (B9): the call's shortcuts as they were registered (Settings can move them).
+#[derive(Default)]
+struct BoundKeys(Mutex<Vec<hotkeys::Bound>>);
 
 /// The core the installer carries (resources/core), found once at start.
 struct Bundled(Option<PathBuf>);
@@ -256,7 +263,11 @@ fn pn_call_start(
     // (an update brings new modules; a file changed by hand comes back). Byte compare, cheap when nothing changed.
     setup::verify_core(&core.root, &data)?;
     let docs = app.path().document_dir().map_err(|e| e.to_string())?;
-    let req = call::start_request(&args, &call::default_project_dir(&docs, &l.product_name))?;
+    let mut req = call::start_request(&args, &call::default_project_dir(&docs, &l.product_name))?;
+    // PB-121: Tip frequency off starts the call with the Tips switch off (CallEngine.start)
+    if settings::tip_frequency(&settings::read(&data)) == "off" {
+        req["tip_frequency"] = serde_json::json!("off");
+    }
     call::prepare(&data, &req)?;
     let child = call::recorder(&core.python, &data)?.spawn().map_err(|e| format!("cannot start the recorder: {e}"))?;
     let _ = job::adopt(&child);
@@ -281,6 +292,7 @@ fn pn_call_start(
                     last = Some(v);
                 }
                 live.feed(&app, &s, &python, &core_root);
+                notices::feed_status(&app, &s);
             }
             let look = match slot.lock() {
                 Ok(mut g) => match g.as_mut() {
@@ -306,6 +318,7 @@ fn pn_call_start(
             live.feed(&app, &s, &python, &core_root); // the last lines and the stopped status
         }
         live.end();
+        notices::call_ended(&app);
         set_call_menu(&app, false);
         set_call_keys(&app, &data, false);
         let file = call::read_status(&data).map(|s| call::view(&s).file).or(last.map(|v| v.file)).unwrap_or_default();
@@ -330,12 +343,14 @@ struct Live {
     transcript: Option<tips::Tail>,
     /// W12: the call's `<stem>.speakers.json` (names by voice), pushed to the page on every change
     speakers: Option<speakers::Watch>,
+    /// W15 (B23): the engine's `<stem>.app.threads.jsonl`, the Questions tab's events
+    threads: Option<tips::Tail>,
     last_status: String,
 }
 
 impl Live {
     fn new(_app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, last_status: String::new() }
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new() }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -359,7 +374,8 @@ impl Live {
             self.tips = Some(tips::Tail::new(tips_file));
             self.transcript = Some(tips::Tail::new(file));
             self.speakers = Some(speakers::Watch::new(file));
-            self.engine = self.start_engine(python, core, file, tips_file, s, &ui);
+            self.threads = winact::threads_file(tips_file).map(tips::Tail::new);
+            self.engine = self.start_engine(app, python, core, file, tips_file, s, &ui);
         }
         let raw = s.to_string();
         if raw != self.last_status {
@@ -370,6 +386,12 @@ impl Live {
             let lines = tips::json_objects(t.lines());
             if !lines.is_empty() {
                 page.push(app, format!("window.addItems([{}])", lines.join(",")));
+            }
+        }
+        if let Some(t) = self.threads.as_mut() {
+            let lines = tips::json_objects(t.lines());
+            if !lines.is_empty() {
+                page.push(app, format!("window.addThreadEvents && window.addThreadEvents([{}])", lines.join(",")));
             }
         }
         if let Some(js) = self.speakers.as_mut().and_then(|w| w.changed()) {
@@ -385,13 +407,15 @@ impl Live {
         }
     }
 
-    fn start_engine(&self, python: &std::path::Path, core: &std::path::Path, file: &str, tips_file: &str, s: &serde_json::Value, ui: &str) -> Option<Child> {
+    fn start_engine(&self, app: &AppHandle, python: &std::path::Path, core: &std::path::Path, file: &str, tips_file: &str, s: &serde_json::Value, ui: &str) -> Option<Child> {
         // W12: no key of its own: Claude Code on the person's Claude account (route "code"), when it is installed
         let key = match secret::get(&secret::target(&self.identifier)) {
             Ok(Some(k)) => Some(k),
             Ok(None) if tips::find_claude_cli(std::env::var_os("PATH")).is_some() => None,
             Ok(None) => {
                 tips::log_window(&self.data, "tips engine not started: no Claude key and no Claude Code (Settings in the main window)");
+                let t = notices::texts(&ui_lang());
+                notices::post(app, t.no_ai, notices::Level::Warning, Some((notices::Act::Settings, t.settings.into())));
                 return None;
             }
             Err(e) => {
@@ -401,7 +425,12 @@ impl Live {
         };
         let state = self.data.join("state");
         let core_cfg: serde_json::Value = std::fs::read(self.data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let cfg = tips::sidecar_config(&self.req, &core_cfg, &self.data, &tips::tips_lang(&self.req, ui));
+        let mut cfg = tips::sidecar_config(&self.req, &core_cfg, &self.data, &tips::tips_lang(&self.req, ui));
+        // W15 (B13, H2): Settings > Tips and the call agent, as CallEngine.startSidecar reads them from AppConfig
+        match settings::run(python, core, &self.data, "sidecar", None) {
+            Ok(v) => settings::merge_sidecar(&mut cfg, &v["sidecar"]),
+            Err(e) => tips::log_window(&self.data, &format!("settings for the tips engine: {e} (defaults used)")),
+        }
         let cfg_path = state.join("sidecar-config.json");
         std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).unwrap_or_default()).ok()?;
         let inbox = s.get("inbox_file").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -419,6 +448,7 @@ impl Live {
             }
             Err(e) => {
                 tips::log_window(&self.data, &format!("tips engine not started: {e}"));
+                notices::post(app, notices::texts(&ui_lang()).engine_failed, notices::Level::Error, None);
                 None
             }
         }
@@ -566,6 +596,10 @@ fn write_notes(app: &AppHandle, python: &std::path::Path, core: &std::path::Path
         Err(e) => e,
         Ok(_) => "The notes were not written (see logs/notes.log)".into(),
     });
+    if !ok {
+        let t = notices::texts(&ui_lang());
+        notices::post(app, t.notes_failed, notices::Level::Error, Some((notices::Act::RetryNotes(md.display().to_string()), t.try_again.into())));
+    }
     let _ = app.emit("pn://call-notes", NotesDone { ok, path, error });
 }
 
@@ -585,10 +619,10 @@ fn open_tips(app: &AppHandle) {
         .min_inner_size(320.0, 360.0)
         .always_on_top(true)
         .skip_taskbar(true)
-        .content_protected(true)
+        .content_protected(settings::flag(&settings::read(&line::data_dir(&line::current(), line::appdata()).unwrap_or_default()), "stealthDefault", true))
         .focused(false)
         .initialization_script(tips::BRIDGE)
-        .initialization_script(&tips::prefs_script(&ui_lang()))
+        .initialization_script(&tips::prefs_script_with(&ui_lang(), &hotkeys::display_json_of(&hotkeys::bound(&settings::read(&line::data_dir(&line::current(), line::appdata()).unwrap_or_default())))))
         .build();
     if let Err(e) = r {
         eprintln!("tips window: {e}");
@@ -622,10 +656,24 @@ fn ui_lang() -> String {
 fn set_call_keys(app: &AppHandle, data: &std::path::Path, on: bool) {
     use tauri_plugin_global_shortcut::GlobalShortcutExt;
     let gs = app.global_shortcut();
-    for k in hotkeys::KEYS {
-        let r = if on { gs.register(k.accel) } else { gs.unregister(k.accel) };
+    let state = app.state::<BoundKeys>();
+    let keys: Vec<hotkeys::Bound> = if on {
+        let b = hotkeys::bound(&settings::read(data));
+        if let Ok(mut g) = state.0.lock() {
+            *g = b.clone();
+        }
+        b
+    } else {
+        state.0.lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default()
+    };
+    for k in &keys {
+        let r = if on { gs.register(k.accel.as_str()) } else { gs.unregister(k.accel.as_str()) };
         if let Err(e) = r {
             tips::log_window(data, &format!("shortcut {} {}: {e}", k.accel, if on { "not registered" } else { "not released" }));
+            if on {
+                let t = notices::texts(&ui_lang());
+                notices::post(app, &t.shortcut_taken.replace("{key}", &k.display), notices::Level::Warning, None);
+            }
         }
     }
 }
@@ -635,7 +683,14 @@ fn set_call_keys(app: &AppHandle, data: &std::path::Path, on: bool) {
 fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>, page: State<'_, TipsPage>) -> Result<(), String> {
     let data = line::data_dir(&line::current(), line::appdata())?;
     match tips::action(&msg) {
-        tips::Action::EndCall => end_call(call.0.clone(), call::STOP_GRACE),
+        // W15 (D16): End the call? in the tips window first, as AskCenter does on the Mac
+        tips::Action::EndCall => {
+            let _ = &call;
+            notices::ask_end_call(&app, "tips");
+            Ok(())
+        }
+        tips::Action::Notice(id, item) => notices::pn_notice(app.clone(), id, item),
+        tips::Action::AskAnswer(id, b) => notices::pn_ask_answer(app.clone(), id, b),
         tips::Action::Mute(on) => tips::set_muted(&data, on),
         tips::Action::Ask(text) => {
             let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
@@ -655,6 +710,45 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
             page.flush(&app);
             Ok(())
         }
+        tips::Action::Core(msg) => {
+            // W15: learning and register lines in the core, off the window's thread; a failure goes to window.log
+            let status = call::read_status(&data).unwrap_or_default();
+            let start: serde_json::Value = std::fs::read(data.join("control").join("start.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let route = tips::ai_route(secret::get(&secret::target(&line::current().credential_target)).ok().flatten().as_deref());
+            let req = winact::request(&msg, &status, &start, &app.package_info().version.to_string(), route);
+            let core = sidecar::probe_here(app.state::<Bundled>().0.clone())?;
+            std::thread::spawn(move || {
+                if let Err(e) = winact::run(winact::command(&core.python, &core.root, &data), &req) {
+                    tips::log_window(&data, &format!("window action {}: {e}", msg.get("action").and_then(|v| v.as_str()).unwrap_or("?")));
+                }
+            });
+            Ok(())
+        }
+        tips::Action::Thread(m) => {
+            let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
+            match (inbox, winact::thread_line(&tips::hms(), &m)) {
+                (Some(p), Some(l)) => tips::append_line(&p, &l),
+                (None, _) => Err("No call is running".into()),
+                _ => Ok(()),
+            }
+        }
+        tips::Action::OpenSource(r) => {
+            let roots: Vec<PathBuf> = project_dir(&app).into_iter().collect();
+            match winact::resolve_source(&r, &roots, |p| p.exists()) {
+                Some(winact::Source::File(p)) => std::process::Command::new("explorer.exe").arg(p).spawn().map(|_| ()).map_err(|e| e.to_string()),
+                Some(winact::Source::Web(u)) => std::process::Command::new("explorer.exe").arg(u).spawn().map(|_| ()).map_err(|e| e.to_string()),
+                None => {
+                    page.push(&app, "window.toastMsg && window.toastMsg(document.documentElement.lang === 'uk' ? 'Цього джерела немає в папках проєкту дзвінка' : 'The source is not in this call\\'s project folders')".into());
+                    Ok(())
+                }
+            }
+        }
+        tips::Action::Main(screen) => {
+            show_main(&app);
+            let _ = app.emit("pn://goto", screen);
+            Ok(())
+        }
+        tips::Action::SoundSettings => std::process::Command::new("explorer.exe").arg("ms-settings:sound").spawn().map(|_| ()).map_err(|e| e.to_string()),
         tips::Action::Log(s) => {
             tips::log_window(&data, &s);
             Ok(())
@@ -873,6 +967,42 @@ fn pn_open_mail(subject: String, body: String) -> Result<bool, String> {
     Ok(with_body)
 }
 
+/// W15 (H3): the settings (the core's app_settings) and whether Pacenote starts at sign-in (the Run key).
+#[tauri::command]
+async fn pn_settings_get(bundled: State<'_, Bundled>) -> Result<serde_json::Value, String> {
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || {
+        let v = settings::run(&core.python, &core.root, &data, "get", None)?;
+        Ok(settings::view(v["settings"].clone(), settings::autostart_on(&line::current().product_name)))
+    })
+    .await
+}
+
+/// W15 (H3): saves a change. Start at login writes or removes the Run key; new shortcuts apply at once during a call.
+#[tauri::command]
+async fn pn_settings_set(app: AppHandle, bundled: State<'_, Bundled>, patch: serde_json::Value) -> Result<serde_json::Value, String> {
+    let (core, data) = core_and_data(&bundled)?;
+    let keys_changed = patch.get("hotkeys").is_some();
+    let data2 = data.clone();
+    let mut v = off_main(move || settings::run(&core.python, &core.root, &data2, "set", Some(&patch)).map(|v| (v, patch)).map(|(mut v, p)| {
+        v["patch"] = p;
+        v
+    }))
+    .await?;
+    let name = line::current().product_name;
+    if let Some(on) = v["patch"].get("startAtLogin").and_then(|x| x.as_bool()) {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        settings::set_autostart(&name, &exe, on)?;
+    }
+    let running = app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(false);
+    if keys_changed && running {
+        set_call_keys(&app, &data, false);
+        set_call_keys(&app, &data, true);
+    }
+    v["startAtLogin"] = serde_json::json!(settings::autostart_on(&name));
+    Ok(v)
+}
+
 #[tauri::command]
 fn pn_set_lang(app: AppHandle, lang: String) -> Result<(), String> {
     let m = app.try_state::<CallMenu>().ok_or("The tray is not ready")?;
@@ -941,7 +1071,7 @@ pub fn run() {
                 .with_handler(|app, shortcut, event| {
                     if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
                         let name = shortcut.into_string();
-                        let js = hotkeys::js_for(&name);
+                        let js = app.state::<BoundKeys>().0.lock().ok().and_then(|g| hotkeys::js_in(&name, &g));
                         if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
                             let shown = app.get_webview_window("tips").is_some();
                             tips::log_window(&data, &format!("shortcut {name} pressed (tips window {})", if shown { "open" } else { "not open" }));
@@ -961,9 +1091,18 @@ pub fn run() {
         .manage(Installing::default())
         .manage(Call::default())
         .manage(TipsPage::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai])
+        .manage(notices::State::default())
+        .manage(BoundKeys::default())
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
+            notices::start_timer(app.handle().clone());
+            // W15 (H9): started by the Run key at sign-in: the tray only, the window stays closed
+            if settings::started_in_tray(&std::env::args().collect::<Vec<_>>()) {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;
             let start = MenuItem::with_id(app, "start", "Start call...", true, None::<&str>)?;
             let end = MenuItem::with_id(app, "end", "End call", false, None::<&str>)?;
@@ -977,11 +1116,8 @@ pub fn run() {
             }
             tray.on_menu_event(|app, e| match e.id().as_ref() {
                 "open" | "start" => show_main(app),
-                "end" => {
-                    if let Some(c) = app.try_state::<Call>() {
-                        let _ = end_call(c.0.clone(), call::STOP_GRACE);
-                    }
-                }
+                // W15 (D16): End the call? and Quit during a call are asked in the main window, never a system alert
+                "end" => notices::ask_end_call(app, "window"),
                 "folder" => match last_call_file() {
                     Some(md) => {
                         let _ = open_call(&md, "folder");
@@ -989,8 +1125,13 @@ pub fn run() {
                     None => show_main(app),
                 },
                 "quit" => {
-                    stop_core(app);
-                    app.exit(0);
+                    let busy = app.try_state::<Call>().map(|c| c.0.lock().map(|g| g.is_some()).unwrap_or(false)).unwrap_or(false);
+                    if busy {
+                        notices::ask_quit(app);
+                    } else {
+                        stop_core(app);
+                        app.exit(0);
+                    }
                 }
                 _ => {}
             })

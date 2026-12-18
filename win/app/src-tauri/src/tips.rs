@@ -20,7 +20,12 @@ pub const BRIDGE: &str = r#"(function () {
 /// The page's remembered settings before its own script runs (`window.LT_PREFS`, as Prompter.swift sets them): the
 /// interface language and the Windows shortcuts, so the page names Ctrl+Alt+H and not the Mac's Control-Option-H.
 pub fn prefs_script(ui_lang: &str) -> String {
-    let prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": crate::hotkeys::display_json()});
+    prefs_script_with(ui_lang, &crate::hotkeys::display_json())
+}
+
+/// W15 (B9): the keys as Settings has them.
+pub fn prefs_script_with(ui_lang: &str, keys: &Value) -> String {
+    let prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": keys});
     format!("window.LT_PREFS = {prefs};")
 }
 
@@ -256,6 +261,20 @@ pub enum Action {
     /// A window setting for the recorder and the engine (pause, languages, who is who), as the Mac writes it.
     Setting(String, Value),
     Ready,
+    /// W15: learning and register actions, answered by the core's `livetips_m0.window_actions` (winact.rs).
+    Core(Value),
+    /// W15 (B23): a question in its own thread, one inbox line (winact::thread_line).
+    Thread(Value),
+    /// W15 (B23): a source of an answer, opened only inside the project folder or on the web (winact::resolve_source).
+    OpenSource(String),
+    /// W15: the main window, on a screen: "home", "settings" or "call" (the call page of this call).
+    Main(String),
+    /// W15: the state line's Check: the Windows sound settings.
+    SoundSettings,
+    /// W15 (D16): a notice's action or Close (id, "act" | "close").
+    Notice(String, String),
+    /// W15 (D16): a button of the open question (id, button).
+    AskAnswer(String, String),
     Log(String),
     Ignore,
 }
@@ -278,7 +297,21 @@ pub fn action(m: &Value) -> Action {
             _ => Action::Ignore,
         },
         "ready" => Action::Ready,
-        "usage" | "size" | "pref" => Action::Ignore,
+        a if crate::winact::is_core(a, item) => Action::Core(m.clone()),
+        "thread" => Action::Thread(m.clone()),
+        "shorter" => match m.get("say").and_then(|v| v.as_str()).map(str::trim) {
+            // No engine change: a typed ask the engine answers as usual (Prompter.swift `shorter`).
+            Some(s) if !s.is_empty() => Action::Ask(format!("shorter: one sentence I can say now, same facts: {}", s.chars().take(1500).collect::<String>())),
+            _ => Action::Ignore,
+        },
+        "open-source" => Action::OpenSource(m.get("ref").and_then(|v| v.as_str()).unwrap_or("").to_string()),
+        "menu" if item == "home" => Action::Main("home".into()),
+        "menu" if item == "settings" => Action::Main("settings".into()),
+        "after" => Action::Main("call".into()),
+        "sys" if item == "check" => Action::SoundSettings,
+        "notice" => Action::Notice(m.get("id").and_then(|v| v.as_str()).unwrap_or("").into(), if item == "act" { "act".into() } else { "close".into() }),
+        "ask-answer" => Action::AskAnswer(m.get("id").and_then(|v| v.as_str()).unwrap_or("").into(), m.get("b").and_then(|v| v.as_str()).unwrap_or("").into()),
+        "usage" | "size" | "pref" | "presenting" => Action::Ignore,
         "jserror" => Action::Log(format!(
             "page error in {}: {}",
             m.get("where").and_then(|v| v.as_str()).unwrap_or("?"),
@@ -428,7 +461,22 @@ mod tests {
         assert_eq!(action(&json!({"action": "ask", "text": " "})), Action::Ignore);
         assert_eq!(action(&json!({"action": "ready"})), Action::Ready);
         assert_eq!(action(&json!({"action": "usage", "e": "x"})), Action::Ignore);
-        assert_eq!(action(&json!({"action": "rate", "id": 3})), Action::Log("not on Windows yet: rate".into()));
+        assert!(matches!(action(&json!({"action": "rate", "verdict": "used", "key": "k"})), Action::Core(_)));
+        assert!(matches!(action(&json!({"action": "menu", "item": "clear-speakers"})), Action::Core(_)));
+        assert!(matches!(action(&json!({"action": "thread", "id": "q", "text": "x"})), Action::Thread(_)));
+        assert_eq!(
+            action(&json!({"action": "shorter", "say": "We ship on Friday if QA passes"})),
+            Action::Ask("shorter: one sentence I can say now, same facts: We ship on Friday if QA passes".into())
+        );
+        assert_eq!(action(&json!({"action": "shorter", "say": ""})), Action::Ignore);
+        assert_eq!(action(&json!({"action": "open-source", "ref": "a.md"})), Action::OpenSource("a.md".into()));
+        assert_eq!(action(&json!({"action": "menu", "item": "home"})), Action::Main("home".into()));
+        assert_eq!(action(&json!({"action": "after", "item": "callpage"})), Action::Main("call".into()));
+        assert_eq!(action(&json!({"action": "sys", "item": "check"})), Action::SoundSettings);
+        assert_eq!(action(&json!({"action": "notice", "id": "3", "item": "act"})), Action::Notice("3".into(), "act".into()));
+        assert_eq!(action(&json!({"action": "notice", "id": "3"})), Action::Notice("3".into(), "close".into()));
+        assert_eq!(action(&json!({"action": "ask-answer", "id": "4", "b": "end"})), Action::AskAnswer("4".into(), "end".into()));
+        assert_eq!(action(&json!({"action": "zoom", "step": 1})), Action::Log("not on Windows yet: zoom".into()));
         assert!(matches!(action(&json!({"action": "jserror", "where": "feed", "msg": "boom"})), Action::Log(s) if s.contains("boom")));
     }
 

@@ -11,6 +11,9 @@ import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
 import { CallPage } from "./callpage";
+import { NoticeBar, useNotices } from "./notices";
+import { applyAppearance } from "./w15settings";
+import type { SettingsView } from "./settingsmodel";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
 import { parseProgress, type Progress } from "./setup";
 
@@ -45,6 +48,7 @@ export function App() {
   const [version, setVersion] = useState<string | null>(null);
   const [upd, setUpd] = useState<Update | null>(null);
   const [updBusy, setUpdBusy] = useState(false);
+  const noticeView = useNotices();
 
   // A problem keeps its i18n key, not words: the banner is translated when drawn, so it follows a language change.
   const report = (what: string, e: unknown) => setErr(problemOf(what, e));
@@ -75,6 +79,8 @@ export function App() {
     loadRecent();
     invoke<boolean>("pn_key_status").then(setHasKey, () => setHasKey(false));
     getVersion().then(setVersion, () => {});
+    // W15 (H13): the saved look (light, dark or as Windows)
+    optional<SettingsView>("pn_settings_get").then((r) => r.available && applyAppearance(r.value.settings.appearance), () => {});
     invoke<CallView | null>("pn_call_state").then((v) => {
       if (v) {
         setInCall(true);
@@ -101,6 +107,13 @@ export function App() {
         if (e.payload.ok) loadRecent();
       }),
       listen<Quality>("pn://call-quality", (e) => setQuality(e.payload)),
+      // W15: Home or Settings from the tips window's menu (the call goes on)
+      listen<string>("pn://goto", (e) => {
+        if (e.payload === "home" || e.payload === "settings") {
+          setNotesId(null);
+          setScreen(e.payload);
+        }
+      }),
       listen<{ text: string }>("pn://setup-line", (e) => {
         const p = parseProgress(e.payload.text);
         if (p) setProgress(p);
@@ -237,6 +250,7 @@ export function App() {
           <button onClick={() => setErr(null)}>{t("app.close")}</button>
         </div>
       )}
+      <NoticeBar t={t} view={noticeView} />
       {body}
     </div>
   );
