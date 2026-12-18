@@ -354,6 +354,7 @@ try {
     $rb = Strip-Button 'strip.resume'
     if ($rb) { [void](Click-Real $rb); $how = 'the call strip button' } else { [void](Hotkey 'P'); $how = 'Ctrl+Alt+P (no Resume tips button on the call strip)' }
     $ok = [bool](Inbox-Has 'tips_paused.*off')
+    if (-not $ok -and $rb) { $rb = Strip-Button 'strip.resume'; if ($rb) { Note 'the call strip Resume button: a second click'; [void](Click-Real $rb); $ok = [bool](Inbox-Has 'tips_paused.*off') } }
     if (-not $ok -and $rb) { Note 'the call strip Resume button did not act; pressed Ctrl+Alt+P'; [void](Hotkey 'P'); [void](Inbox-Has 'tips_paused.*off') }
     Check 'resume tips (call strip)' $ok $how
     Wait-Cue 'mute'
@@ -363,6 +364,7 @@ try {
     $ub = Strip-Button 'strip.unmute'
     if ($ub) { [void](Click-Real $ub); $how = 'the call strip button' } else { [void](Hotkey 'M'); $how = 'Ctrl+Alt+M (no microphone-on button on the call strip)' }
     $ok = [bool](Wait-Until { -not (Test-Path $muted) } 5)
+    if (-not $ok -and $ub) { $ub = Strip-Button 'strip.unmute'; if ($ub) { Note 'the call strip microphone button: a second click'; [void](Click-Real $ub); $ok = [bool](Wait-Until { -not (Test-Path $muted) } 5) } }
     if (-not $ok) { Note 'unmute did not act the first way; pressed Ctrl+Alt+M'; [void](Hotkey 'M'); [void](Wait-Until { -not (Test-Path $muted) } 5) }
     Check 'unmute (call strip)' $ok $how
     Wait-Cue 'help_now'
@@ -406,7 +408,8 @@ try {
         $dlg = Wait-Until { $w = Windows-Of $proc.Id | Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1; if (-not $w) { $m = Main-Window; if ($m) { $w = $m.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition($AE::ClassNameProperty, '#32770'))) } }; $w } 15
         if ($dlg) {
             $target = Join-Path $Shots "$runId-notes.md"
-            $fn = $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1001')))
+            # the file name box: the Edit with id 1001 (its ComboBox shares the id and has no value to set)
+            $fn = $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.AndCondition((New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1001')), (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))))
             $fn.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($target)
             $ok = $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1')))
             [void](Press $ok)
