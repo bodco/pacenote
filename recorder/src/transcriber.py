@@ -3470,6 +3470,29 @@ PM_DATE_CUE = re.compile(r"\b(?:it|that|this|the \w+)(?:['’]ll| will) be (?:li
                          r"on (?:staging|production|prod))\b|"
                          r"\byou(?:['’]ll| will) (?:get|have|see|receive) (?:it|them|this|that|the \w+)\b|"
                          r"\blet['’]?s say (?:we|i)\b|(?<!\w)[а-яіїєґ'’ʼ]{2,}(?:имо|емо|амо)(?!\w)", re.I | re.U)
+# PB-286: the short answer "Yes, by Friday." splits at its comma and names no act. An agreement word and a deadline
+# ("by", "before", "до", "не пізніше" and a date) with nothing else in the sentence is a date promise; "Sure, on Friday"
+# (a meeting day), "Yes, by email" and "Yes, by Friday we'll know more" are not.
+PM_DATE_YES = re.compile(
+    # never "ok", "добре", "гаразд", "домовились": "OK, by Friday" echoes the client, "Добре, до понеділка!" is goodbye
+    r"^\s*(?:yes|yeah|yep|yup|sure|deal|agreed|absolutely|definitely|of course|no problem|"
+    r"так|звісно|звичайно|без проблем)[\s,!.]+"
+    r"(?P<rest>(?:by|before|no later than|до|не пізніше)\s.+?)[\s.!]*$", re.I | re.U)
+_PM_DATE_FILL = re.compile(r"(?<!\w)(?:by|before|no later than|the|at the latest|latest|до|не пізніше|найпізніше|"
+                           r"максимум|включно)(?!\w)", re.I | re.U)
+
+
+def pm_date_yes(text: str) -> bool:
+    """PB-286: a sentence of the PM's line that is only "yes" and a deadline (never a question: _pm_sentences); the
+    transcript may cut it in two ("Yes. By Friday.")."""
+    ss = [m.group(0).strip() for m in _PM_SENT.finditer(text or "")]
+    for s in ss + [a + " " + b for a, b in zip(ss, ss[1:])]:
+        if "?" in s:
+            continue                           # a question, also one of the two joined sentences
+        m = PM_DATE_YES.match(s)
+        if m and PM_DATE.search(m["rest"]) and not re.sub(r"[\s,.!]", "", _PM_DATE_FILL.sub(" ", PM_DATE.sub(" ", m["rest"]))):
+            return True
+    return False
 
 
 def _pm_hedged(rx: "re.Pattern", text: str) -> bool:
@@ -3491,6 +3514,8 @@ def pm_rule_hit(rule: str, text: str) -> bool:
     if rule == "blame":     # a negation only right before the blame cancels it ("our fault that we didn't test it")
         return not PM_IFRCA.search(t) and not _pm_hedged(PM_RCA, t) and any(not PM_BLAME_NOT.search(s[:m.start()])
                                                    for s in _pm_sentences(t) for m in PM_BLAME.finditer(s))
+    if rule == "date" and pm_date_yes(t):
+        return True                            # PB-286: "Yes, by Friday."
     cls = pm_clauses(t)
     said = ", ".join(cls)
     if not said:
