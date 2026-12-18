@@ -8,6 +8,7 @@ import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
 import { Markdown } from "./markdown";
 import { optional } from "./optional";
+import { CallSearch, WeekStats } from "./search";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 
 /** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
@@ -216,7 +217,7 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
         <ul className="calls">
           {c.recent.map((r) => (
             <li key={r.id}>
-              <button className="callrow" aria-label={t("home.recent.open", { title: r.title })} disabled={!r.hasNotes} onClick={() => openNotes(r.id)}>
+              <button className="callrow" aria-label={t("home.recent.open", { title: r.title })} onClick={() => openNotes(r.id)}>
                 <span className="ctitle">{r.title}</span>
                 <span className="muted">{r.date}{r.time ? ` ${r.time}` : ""}{r.minutes !== null ? `, ${lengthText(t, r.minutes)}` : ""}</span>
                 <span className="muted">{r.hasNotes ? t("home.recent.notes") : t("home.recent.noNotes")}</span>
@@ -225,6 +226,8 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
           ))}
         </ul>
       )}
+      <WeekStats c={c} />
+      <CallSearch c={c} open={openNotes} />
     </main>
   );
 }

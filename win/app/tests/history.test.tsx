@@ -1,0 +1,208 @@
+// @vitest-environment jsdom
+// Slice 3 (W10): the call page, the search across calls, the follow-up draft and This week on Home.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+const calls: { cmd: string; args: unknown }[] = [];
+let answers: Record<string, unknown> = {};
+const invoke = vi.fn(async (cmd: string, args?: unknown) => {
+  calls.push({ cmd, args });
+  if (!(cmd in answers)) throw `Command ${cmd} not found`;
+  const a = answers[cmd];
+  if (a instanceof Error) throw a.message;
+  return typeof a === "function" ? (a as (x: unknown) => unknown)(args) : a;
+});
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: unknown) => invoke(c, a) }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
+
+import { App } from "../src/App";
+import { day, filterLines, followupOf, hitsOf, pageOf, qualityOf, weekStats } from "../src/history";
+import type { CallRow } from "../src/ctx";
+
+const overview = {
+  line: { line: "dev", productName: "Pacenote Dev", identifier: "x", api: "" },
+  dataDir: "C:\\data", core: { python: "p", root: "r", source: "s" }, coreError: null, setup: { ready: true, todo: [] },
+};
+const today = day(new Date());
+const ROW = { id: "2026-12-16-2121-weekly.app.md", title: "Weekly sync with Mike", date: today, time: "21:21", minutes: 34, tips: 3, hasNotes: true };
+const OLD = { id: "2026-01-02-0900-old.app.md", title: "Old call with Emily", date: "2026-01-02", time: "09:00", minutes: 10, tips: 1, hasNotes: false };
+const PAGE = {
+  ok: true, title: "Weekly sync with Mike", start: "", cut: false,
+  lines: [{ t: "21:21:05", who: "Me", text: "Hi Mike" }, { t: "21:21:09", who: "Mike", text: "The budget moved to March" }],
+  tips: [{ t: "21:21:10", kind: "tip", gist: "Ask for the new date", detail: "", phrase: "When in March?" }],
+  quality: { call: { minutes: 34, lines: 2 }, local: { tips_shown: 1, help_now: 0 } },
+};
+
+beforeEach(() => {
+  calls.length = 0;
+  localStorage.clear();
+  localStorage.setItem("pn.firstrun.done", "1");
+  localStorage.setItem("pn.lang", "en");
+  answers = {
+    pn_overview: overview, pn_key_status: true, pn_call_state: null, pn_calls_list: [ROW, OLD],
+    pn_speech_model: { model: "m", source: "default", wanted: null }, pn_call_notes: "# Notes\n- Mike sends the plan", pn_call_page: PAGE,
+  };
+  Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => {}) } });
+});
+afterEach(cleanup);
+
+describe("the shapes of the core's answers", () => {
+  it("reads a page, hits and a draft defensively", () => {
+    const p = pageOf(PAGE);
+    expect(p.lines.length).toBe(2);
+    expect(p.quality).toEqual({ minutes: 34, lines: 2, tips: 1, help_now: 0 });
+    expect(pageOf(null)).toEqual({ title: "", start: "", lines: [], tips: [], quality: null, cut: false });
+    expect(pageOf({ lines: "x", tips: [{ gist: 5 }] }).tips[0]?.gist).toBe("");
+    expect(qualityOf({})).toBeNull();
+    expect(hitsOf({ hits: [{ id: "a.md", t: "1" }, { title: "no id" }] }).map((h) => h.id)).toEqual(["a.md"]);
+    expect(followupOf({ subject: "", body: "" })).toBeNull();
+    expect(followupOf({ subject: "Next steps", body: 3 })).toEqual({ subject: "Next steps", body: "" });
+  });
+
+  it("counts the last 7 days with today", () => {
+    const rows = [
+      { ...ROW, date: "2026-12-18", minutes: 30, tips: 2 },
+      { ...ROW, date: "2026-12-12", minutes: 10, tips: null },
+      { ...ROW, date: "2026-12-11", minutes: 99, tips: 9 },
+      { ...ROW, date: "2026-12-19", minutes: 99, tips: 9 },
+      { ...ROW, date: "2026-12-15", minutes: null },
+    ] as CallRow[];
+    expect(weekStats(rows, new Date(2026, 11, 18, 23, 0))).toEqual({ calls: 3, minutes: 40, tips: 2 + 0 + 3 });
+    expect(weekStats([], new Date())).toEqual({ calls: 0, minutes: 0, tips: 0 });
+  });
+
+  it("filters transcript lines by every word", () => {
+    const ls = pageOf(PAGE).lines;
+    expect(filterLines(ls, "  ")).toHaveLength(2);
+    expect(filterLines(ls, "MIKE budget")).toEqual([ls[1]]);
+    expect(filterLines(ls, "zebra")).toEqual([]);
+  });
+});
+
+describe("Home", () => {
+  it("shows This week from the recent calls", async () => {
+    render(<App />);
+    const week = await screen.findByTestId("week");
+    const dd = within(week).getAllByRole("definition").map((d) => d.textContent);
+    expect(dd).toEqual(["1", "34", "3"]);
+  });
+
+  it("searches the calls through the core and opens a hit", async () => {
+    answers.pn_calls_search = { ok: true, hits: [{ id: OLD.id, title: "Old call with Emily", date: "2026-01-02", t: "", text: "- Emily sends the invoice" }] };
+    render(<App />);
+    const box = await screen.findByLabelText("Words to find in the calls");
+    const go = screen.getByRole("button", { name: "Search" });
+    fireEvent.change(box, { target: { value: "in" } });
+    expect((go as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(box, { target: { value: "invoice" } });
+    fireEvent.click(go);
+    const hits = await screen.findByTestId("search-hits");
+    expect(hits.textContent).toContain("in the notes");
+    expect(calls.find((c) => c.cmd === "pn_calls_search")?.args).toEqual({ q: "invoice" });
+    fireEvent.click(within(hits).getByLabelText("Open the call Old call with Emily"));
+    expect(await screen.findByRole("heading", { name: "Old call with Emily" })).toBeTruthy();
+  });
+
+  it("says when nothing is found, and when the search fails", async () => {
+    answers.pn_calls_search = { ok: true, hits: [] };
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Words to find in the calls"), { target: { value: "zebra" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect((await screen.findByTestId("search-none")).textContent).toBe("No call has these words.");
+    answers.pn_calls_search = new Error("ModuleNotFoundError: livetips_m0.call_history");
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect((await screen.findByTestId("search-error")).textContent).toContain("The search did not finish.");
+  });
+
+  it("a build without search says so, no error", async () => {
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Words to find in the calls"), { target: { value: "budget" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText("Not available in this build")).toBeTruthy();
+  });
+});
+
+describe("the call page", () => {
+  const open = async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByLabelText("Open the call Weekly sync with Mike"));
+    await screen.findByRole("heading", { name: "Weekly sync with Mike" });
+  };
+
+  it("opens on the summary: the numbers and the notes", async () => {
+    await open();
+    expect((await screen.findByTestId("quality")).textContent).toContain("34 min");
+    expect((await screen.findByTestId("notes-body")).textContent).toContain("Mike sends the plan");
+    expect(calls.find((c) => c.cmd === "pn_call_page")?.args).toEqual({ id: ROW.id });
+  });
+
+  it("shows the transcript with a filter and the tips shown", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
+    const tr = await screen.findByTestId("transcript");
+    expect(tr.querySelectorAll("li")).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText("Find in the transcript"), { target: { value: "budget" } });
+    expect(screen.getByTestId("transcript").querySelectorAll("li")).toHaveLength(1);
+    expect(screen.getByText("1 of 2 lines")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Tips (1)" }));
+    const tips = await screen.findByTestId("tips");
+    expect(tips.textContent).toContain("Ask for the new date");
+    expect(tips.textContent).toContain("Say: When in March?");
+  });
+
+  it("opens this call's folder by its id", async () => {
+    answers.pn_open_call = null;
+    await open();
+    fireEvent.click(screen.getByText("Open folder"));
+    await waitFor(() => expect(calls.find((c) => c.cmd === "pn_open_call")?.args).toEqual({ what: "folder", id: ROW.id }));
+  });
+
+  it("a call page the core cannot read gets a plain lead", async () => {
+    answers.pn_call_page = new Error("transcript_missing");
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
+    expect((await screen.findByTestId("callpage-error")).textContent).toContain("Could not open the call.");
+  });
+
+  it("writes a follow-up draft to edit, copy and open in mail; nothing is sent", async () => {
+    answers.pn_call_followup = { ok: true, subject: "Next steps", body: "Hi Mike,\nthe plan by Friday." };
+    answers.pn_open_mail = false;
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
+    fireEvent.click(screen.getByText("Write a follow-up email"));
+    const box = await screen.findByTestId("followup");
+    const subject = within(box).getByLabelText("Subject") as HTMLInputElement;
+    expect(subject.value).toBe("Next steps");
+    fireEvent.change(subject, { target: { value: "Next steps for March" } });
+    fireEvent.click(within(box).getByText("Copy"));
+    await screen.findByText("Copied.");
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("Next steps for March\n\nHi Mike,\nthe plan by Friday.");
+    fireEvent.click(within(box).getByText("Open in mail"));
+    await screen.findByText(/paste the text/);
+    expect(calls.find((c) => c.cmd === "pn_open_mail")?.args).toEqual({ subject: "Next steps for March", body: "Hi Mike,\nthe plan by Friday." });
+    expect(calls.find((c) => c.cmd === "pn_call_followup")?.args).toEqual({ id: ROW.id });
+  });
+
+  it("the follow-up needs a key, and a failed draft gets a plain lead", async () => {
+    answers.pn_key_status = false;
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
+    expect(screen.getByText("A follow-up email needs a Claude API key (Settings).")).toBeTruthy();
+    cleanup();
+    answers.pn_key_status = true;
+    answers.pn_call_followup = new Error("claude: 401 invalid x-api-key");
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
+    fireEvent.click(screen.getByText("Write a follow-up email"));
+    expect((await screen.findByTestId("followup-error")).textContent).toContain("Could not write the follow-up email.");
+  });
+
+  it("speaks Ukrainian", async () => {
+    localStorage.setItem("pn.lang", "uk");
+    render(<App />);
+    fireEvent.click(await screen.findByLabelText("Відкрити дзвінок Weekly sync with Mike"));
+    expect(await screen.findByRole("tab", { name: "Розшифровка" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Лист після дзвінка" })).toBeTruthy();
+  });
+});

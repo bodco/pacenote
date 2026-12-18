@@ -35,8 +35,8 @@ Prod and Dev install side by side and never share data, keys or updates.
 ## A call
 
 1. On Home, type the call's title, choose your language and press Start call (the tray menu has Start call and End
-   call too). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call with
-   notes opens them inside the window. Settings holds the key, the speech engine (with Remove), the speed test,
+   call too). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call opens
+   its call page (see Earlier calls). Settings holds the key, the speech engine (with Remove), the speed test,
    updates, the interface language (English or Ukrainian, the tray follows it and the call's service lines use it) and
    About with the version, the data folder and the server.
 2. Pacenote records two channels: your microphone (the Windows default input, followed when you plug in a headset) and
@@ -60,6 +60,22 @@ Prod and Dev install side by side and never share data, keys or updates.
 
 The transcript and its notes are in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
+
+## Earlier calls
+
+Every call in the recent list opens its call page:
+
+- Summary: the call's numbers (length, lines, tips, HELP NOW) and its notes, drawn inside the window.
+- Transcript: every line with its time and speaker, and a box to find words in it.
+- Tips: the tips that were shown during the call, with the sentence to say when a tip had one.
+- Follow-up: Write a follow-up email makes a draft email to the people on the call with your Claude key (the same
+  draft the Mac writes). Nothing is sent: edit the subject and the text, then Copy, or Open in mail, which opens a new
+  email in your default mail app (a long text is copied and you paste it).
+- Open folder shows this call's files in Explorer.
+
+Under the recent calls, This week counts the calls, minutes and tips of the last 7 days, and Search the calls finds
+words in the transcripts and notes of all your calls in `Documents\Pacenote`, best match first, on the PC (nothing is
+sent). A result opens its call page.
 
 ## Updates
 

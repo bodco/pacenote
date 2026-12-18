@@ -3,6 +3,7 @@
 
 pub mod call;
 pub mod calls;
+pub mod history;
 pub mod hotkeys;
 pub mod job;
 pub mod line;
@@ -503,8 +504,12 @@ fn last_call_file() -> Option<PathBuf> {
 /// Opens the last call's notes in the default app, or its folder in Explorer with the transcript selected. Only these
 /// two files are ever opened: the window names what, never a path.
 #[tauri::command]
-fn pn_open_call(what: String) -> Result<(), String> {
-    let md = last_call_file().ok_or("No call has been recorded yet")?;
+fn pn_open_call(app: AppHandle, what: String, id: Option<String>) -> Result<(), String> {
+    let md = match id {
+        // W10: a call from Home, named by its id from pn_calls_list
+        Some(id) => calls::transcript(&project_dir(&app)?, &id)?,
+        None => last_call_file().ok_or("No call has been recorded yet")?,
+    };
     open_call(&md, &what)
 }
 
@@ -754,6 +759,61 @@ fn pn_call_notes(app: AppHandle, id: String) -> Result<String, String> {
 }
 
 /// The interface language of the window: the tray menu follows it.
+/// Runs a core one-shot to its end (in the job, so it ends with the shell) and gives its JSON answer.
+fn one_shot(mut c: std::process::Command) -> Result<serde_json::Value, String> {
+    let child = c.spawn().map_err(|e| format!("cannot start the engine: {e}"))?;
+    let _ = job::adopt(&child);
+    let o = child.wait_with_output().map_err(|e| e.to_string())?;
+    history::result(&String::from_utf8_lossy(&o.stdout), &String::from_utf8_lossy(&o.stderr))
+}
+
+fn core_and_data(bundled: &Bundled) -> Result<(sidecar::Core, PathBuf), String> {
+    let core = sidecar::probe_here(bundled.0.clone())?;
+    Ok((core, line::data_dir(&line::current(), line::appdata())?))
+}
+
+async fn off_main<F>(f: F) -> Result<serde_json::Value, String>
+where
+    F: FnOnce() -> Result<serde_json::Value, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+/// W10: the call page of a call named by its id (transcript lines, the tips shown, the local numbers), from the core.
+#[tauri::command]
+async fn pn_call_page(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<serde_json::Value, String> {
+    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || one_shot(history::page_cmd(&core.python, &core.root, &data, &md))).await
+}
+
+/// W10: the calls whose transcript or notes have the words, best first (the core's word match, nothing sent).
+#[tauri::command]
+async fn pn_calls_search(app: AppHandle, bundled: State<'_, Bundled>, q: String) -> Result<serde_json::Value, String> {
+    let Some(q) = history::query(&q) else { return Ok(serde_json::json!({ "ok": true, "hits": [] })) };
+    let project = project_dir(&app)?;
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || one_shot(history::search_cmd(&core.python, &core.root, &data, &project, &q))).await
+}
+
+/// W10: a follow-up email draft of the call (livetips_m0.followup, Claude with the line's key). Nothing is sent.
+#[tauri::command]
+async fn pn_call_followup(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<serde_json::Value, String> {
+    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let key = secret::get(&secret::target(&line::current().credential_target))?.ok_or("No Claude key is saved")?;
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || one_shot(history::followup_cmd(&core.python, &core.root, &data, &md, &key))).await
+}
+
+/// W10: opens a new email in the default mail app with the draft (a mailto link the shell builds). Returns whether
+/// the body fits in the link; when not, the window has copied it and says to paste it.
+#[tauri::command]
+fn pn_open_mail(subject: String, body: String) -> Result<bool, String> {
+    let (url, with_body) = history::mailto(&subject, &body);
+    std::process::Command::new("explorer.exe").arg(url).spawn().map_err(|e| format!("mail: {e}"))?;
+    Ok(with_body)
+}
+
 #[tauri::command]
 fn pn_set_lang(app: AppHandle, lang: String) -> Result<(), String> {
     let m = app.try_state::<CallMenu>().ok_or("The tray is not ready")?;
@@ -842,7 +902,7 @@ pub fn run() {
         .manage(Installing::default())
         .manage(Call::default())
         .manage(TipsPage::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;

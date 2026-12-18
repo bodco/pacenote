@@ -7,7 +7,7 @@ import type { Progress, Status } from "./setup";
 export type Line = { line: string; productName: string; identifier: string; api: string };
 export type Core = { python: string; root: string; source: string };
 export type Overview = { line: Line; dataDir: string; core: Core | null; coreError: string | null; setup: Status | null };
-export type CallRow = { id: string; title: string; date: string; time: string | null; minutes: number | null; hasNotes: boolean };
+export type CallRow = { id: string; title: string; date: string; time: string | null; minutes: number | null; tips?: number | null; hasNotes: boolean };
 export type NotesState = { ok: boolean; path: string | null; error: string | null };
 export type Update = { enabled: boolean; current: string; available: string | null };
 
@@ -31,7 +31,8 @@ export type Ctx = {
   meLang: string;
   setMeLang: (s: string) => void;
   startCall: () => void;
-  openCall: (what: "notes" | "folder") => void;
+  /** Opens the last call's notes or folder; with `id` (from pn_calls_list) that call's. */
+  openCall: (what: "notes" | "folder", id?: string) => void;
   call: CallView | null;
   now: number;
   ending: boolean;

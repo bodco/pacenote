@@ -1,0 +1,151 @@
+// The call page (slice 3, W10; the Mac's CallPage.swift): Summary (the local numbers and the notes), Transcript, Tips
+// shown, Follow-up (an email draft to edit, copy or open in the mail app), and Open folder. The shell reads the files
+// through the core by the call's id; the page never sends a path.
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import type { Ctx } from "./ctx";
+import { copyText, filterLines, followupOf, pageOf, type Followup, type Page } from "./history";
+import { optional } from "./optional";
+import { NotesBody, ProblemText } from "./screens";
+import { lengthText, summaryText } from "./texts";
+
+type Tab = "summary" | "transcript" | "tips" | "followup";
+const TABS: Tab[] = ["summary", "transcript", "tips", "followup"];
+
+function Transcript({ c, page }: { c: Ctx; page: Page }) {
+  const { t } = c;
+  const [q, setQ] = useState("");
+  const shown = filterLines(page.lines, q);
+  if (!page.lines.length) return <p className="muted">{t("callpage.transcript.empty")}</p>;
+  return (
+    <div>
+      <input type="search" aria-label={t("callpage.transcript.filter")} placeholder={t("callpage.transcript.filter")} value={q} onChange={(e) => setQ(e.target.value)} />
+      {q.trim() && <p className="muted" aria-live="polite">{t("callpage.transcript.found", { n: shown.length, total: page.lines.length })}</p>}
+      <ol className="lines" data-testid="transcript">
+        {shown.map((l, i) => (
+          <li key={`${l.t}-${i}`}><span className="muted">{l.t}</span> <b>{l.who}</b>: {l.text}</li>
+        ))}
+      </ol>
+      {page.cut && <p className="note">{t("callpage.transcript.cut")}</p>}
+    </div>
+  );
+}
+
+function Tips({ c, page }: { c: Ctx; page: Page }) {
+  const { t } = c;
+  if (!page.tips.length) return <p className="muted">{t("callpage.tips.empty")}</p>;
+  return (
+    <ol className="lines" data-testid="tips">
+      {page.tips.map((x, i) => (
+        <li key={i}>
+          <span className="muted">{x.t}</span> <b>{x.gist}</b>
+          {x.detail && <div>{x.detail}</div>}
+          {x.phrase && <div className="muted">{t("callpage.tips.say", { phrase: x.phrase })}</div>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function FollowupTab({ c, id }: { c: Ctx; id: string }) {
+  const { t } = c;
+  const [draft, setDraft] = useState<Followup | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const make = () => {
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    invoke<unknown>("pn_call_followup", { id }).then(
+      (v) => { const d = followupOf(v); if (d) setDraft(d); else setErr(""); },
+      (e) => setErr(e == null ? "" : String(e)),
+    ).finally(() => setBusy(false));
+  };
+  const text = draft ? `${draft.subject}\n\n${draft.body}` : "";
+  const copy = () => copyText(text).then(() => setMsg(t("callpage.followup.copied")), (e) => c.report("problem.copy", e));
+  const mail = () => {
+    if (!draft) return;
+    // The body goes on the clipboard first: a long one does not fit in the mail link.
+    copyText(draft.body).catch(() => {}).finally(() => {
+      invoke<boolean>("pn_open_mail", { subject: draft.subject, body: draft.body }).then(
+        (withBody) => setMsg(withBody ? t("callpage.followup.mailOpened") : t("callpage.followup.mailPaste")),
+        (e) => c.report("problem.mail", e),
+      );
+    });
+  };
+  if (c.hasKey === false && !draft) return <p className="muted">{t("callpage.followup.noKey")}</p>;
+  return (
+    <div>
+      <p className="muted">{t("callpage.followup.body")}</p>
+      {!draft && <button className="primary" disabled={busy} onClick={make}>{busy ? t("callpage.followup.making") : t("callpage.followup.make")}</button>}
+      {err !== null && <ProblemText t={t} what="problem.followup" detail={err} testId="followup-error" />}
+      {draft && (
+        <div data-testid="followup">
+          <label className="field">{t("callpage.followup.subject")}
+            <input value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} />
+          </label>
+          <label className="field">{t("callpage.followup.text")}
+            <textarea rows={12} value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
+          </label>
+          <div className="row">
+            <button onClick={copy}>{t("callpage.followup.copy")}</button>
+            <button onClick={mail}>{t("callpage.followup.mail")}</button>
+            <button disabled={busy} onClick={make}>{busy ? t("callpage.followup.making") : t("callpage.followup.again")}</button>
+          </div>
+        </div>
+      )}
+      {msg && <p aria-live="polite">{msg}</p>}
+    </div>
+  );
+}
+
+export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back: () => void; tab?: Tab }) {
+  const { t } = c;
+  const row = c.recent.find((r) => r.id === id);
+  const [tab, setTab] = useState<Tab>(first ?? "summary");
+  const [page, setPage] = useState<Page | null>(null);
+  const [state, setState] = useState<"loading" | "ok" | "unavailable" | "error">("loading");
+  const [err, setErr] = useState<string | null>(null);
+  const h = useRef<HTMLHeadingElement>(null);
+  useEffect(() => h.current?.focus(), []);
+  useEffect(() => {
+    optional<unknown>("pn_call_page", { id }).then(
+      (r) => { if (r.available) { setPage(pageOf(r.value)); setState("ok"); } else setState("unavailable"); },
+      (e) => { setErr(e == null ? "" : String(e)); setState("error"); },
+    );
+  }, [id]);
+  const title = row?.title || page?.title || t("notes.title");
+  const needsPage = (x: Tab) => x === "transcript" || x === "tips";
+  return (
+    <main className="screen" aria-labelledby="h">
+      <h1 ref={h} tabIndex={-1} id="h">{title}</h1>
+      {row && <p className="muted">{row.date}{row.time ? ` ${row.time}` : ""}{row.minutes !== null ? `, ${lengthText(t, row.minutes)}` : ""}</p>}
+      <div role="tablist" aria-label={t("callpage.tabs")} className="row tabs">
+        {TABS.map((x) => (
+          <button key={x} role="tab" id={`tab-${x}`} aria-selected={tab === x} aria-controls="tabpanel" className={tab === x ? "primary" : ""} onClick={() => setTab(x)}>
+            {t(`callpage.tab.${x}`)}{x === "tips" && page ? ` (${page.tips.length})` : ""}
+          </button>
+        ))}
+      </div>
+      <section className="card" role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === "summary" && (
+          <>
+            {page?.quality && <p data-testid="quality"><b>{summaryText(t, page.quality)}</b></p>}
+            <NotesBody c={c} id={id} />
+          </>
+        )}
+        {needsPage(tab) && state === "loading" && <p className="muted" aria-live="polite">{t("callpage.loading")}</p>}
+        {needsPage(tab) && state === "unavailable" && <p className="muted">{t("app.unavailable")}</p>}
+        {needsPage(tab) && state === "error" && <ProblemText t={t} what="problem.callPage" detail={err} testId="callpage-error" />}
+        {tab === "transcript" && page && <Transcript c={c} page={page} />}
+        {tab === "tips" && page && <Tips c={c} page={page} />}
+        {tab === "followup" && <FollowupTab c={c} id={id} />}
+      </section>
+      <div className="row actions">
+        <button onClick={() => c.openCall("folder", id)}>{t("after.folder")}</button>
+        <button onClick={back}>{t("notes.back")}</button>
+      </div>
+    </main>
+  );
+}
