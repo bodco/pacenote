@@ -113,6 +113,25 @@ Settings > Local AI shows what runs on this PC: the meaning search model (bge-m3
 the computer has is named but not used yet; the model itself is not installed by Windows yet), Ollama (running, with
 its models, installed, or missing) and that live tips always use the cloud AI. Nothing starts or downloads from there.
 
+## Google Calendar and Up next
+
+Settings > Google Calendar > Connect Google Calendar opens Google's sign-in page in your default browser. Choose the
+account, allow the two calendar boxes (see your calendars, see the events) and go back to Pacenote. The access is read
+only: Pacenote never changes your calendar, and nothing goes to the Pacenote server. The access stays in Windows
+Credential Manager on this PC; Pacenote never sees your Google password. You can add more accounts the same way.
+
+Under each account, tick the calendars Up next reads: the main calendar is on, the others are off until you tick them.
+Remove forgets the account here and ends its access at Google. When Google ends the access (a changed password, access
+removed in your Google account), the account says Sign in again.
+
+Home shows Up next: the calls of those calendars from 3 hours ago to 36 hours ahead, refreshed every 5 minutes and with
+Refresh. A call that has started says "now". Start begins the call with the event's title. A call that ended without a
+recording stays as "missed" for 2 hours after its end; a call you started from Up next leaves the list 30 minutes after
+its start, and its recording is in Recent calls. All-day events, cancelled ones and the ones you declined are not
+shown, and one meeting in two of your accounts shows once. When Up next is empty, it says why (no account, the
+calendar boxes not allowed, Sign in again, every calendar off) and opens Settings. Outlook and other calendars are not
+read on Windows yet.
+
 ## Updates
 
 A build with an update key checks the line's feed (Prod and Dev each have their own) when you press Check for updates,
@@ -120,8 +139,8 @@ installs a signed update and restarts. Updates never install during a call. A lo
 
 ## Not on Windows yet
 
-Projects and the project registry, preparation before the call, Notion, Google and the calendar (so the offer to start
-tips has no meeting title and skips browser meetings), Google sign-in,
+Projects and the project registry, preparation before the call, Notion, HubSpot, Google Drive and Docs, the Outlook
+calendar, the meeting title in the offer to start tips (it skips browser meetings), Google sign-in,
 organizations, installing the meaning search model, the call agent, recording the call's sound or screen, the tips window's settings,
 ratings and edits (they are logged), and the menu's other items. See docs/parity.md for the plan.
 
@@ -131,4 +150,5 @@ ratings and edits (they are logged), and the menu's other items. See docs/parity
 `logs\quality.log`, `logs\window.log` (the tips window's messages), `state\status.json` (the running call),
 `state\mic-holders.json` (the apps holding the microphone during a call, names only), `state\meeting.json` (the two
 Meetings settings),
-`config.json` (your recorder settings, kept across updates).
+`config.json` (your recorder settings, kept across updates), `google\accounts.json` (the connected Google addresses
+and the ticked calendars, no token), `state\upnext-started.json` (the calls started from Up next).

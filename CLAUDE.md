@@ -48,7 +48,12 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     is `recorder/src/meeting_end.py`, run by the recorder) and offers to start tips when a meeting app takes the
     microphone (D9). `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
     call page, search and follow-up one-shots of the core (`livetips_m0.call_history`, `followup`); in `win/app/src`
-    `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. `npm run build:<line>` signs updates only
+    `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. `gcal.rs` keeps the Google
+    Calendar accounts (refresh tokens in Credential Manager, `<data>/google/accounts.json` without secrets) and runs
+    the core's `livetips_m0.gcal` (sign-in, events, Up next places); the page parts are `src/UpNext.tsx` (Home) and
+    `src/GoogleCalendar.tsx` (Settings). The Google Desktop OAuth client is baked in at build time from
+    `PACENOTE_GOOGLE_CLIENT_ID` and `PACENOTE_GOOGLE_CLIENT_SECRET` (secrets file, read by `build-line.mjs`); without
+    them the build has no Google sign-in. `npm run build:<line>` signs updates only
     for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.

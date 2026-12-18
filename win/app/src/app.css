@@ -54,3 +54,11 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .field input, .field textarea { width: 100%; box-sizing: border-box; font: inherit; }
 .snippet { flex: 1 1 100%; color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
 .stats { grid-template-columns: max-content max-content; }
+
+/* D7, D8: Up next on Home and the Google calendars in Settings */
+.callrow.upnext { display: flex; align-items: center; gap: 0.75em; }
+.callrow.upnext .ctitle { flex: 1; }
+ul.accounts { list-style: none; padding: 0; margin: 0 0 0.5em; }
+ul.accounts > li { padding: 0.5em 0; border-bottom: 1px solid rgba(127, 127, 127, 0.2); }
+label.check { display: block; margin: 0.2em 0; }
+label.check input { margin-right: 0.5em; }

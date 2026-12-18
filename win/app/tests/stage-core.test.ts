@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-ignore: plain ESM build script
-import { coreFiles, CORE_FILES } from "../scripts/stage-core.mjs";
+import { audiocapTarget, coreFiles, CORE_FILES } from "../scripts/stage-core.mjs";
 // @ts-ignore: plain ESM build script
 import { loadLine, tauriOverlay } from "../scripts/line-config.mjs";
 
@@ -31,5 +31,12 @@ describe("the core the installer carries", () => {
 
   it("is bundled as a resource in both lines", () => {
     for (const id of ["prod", "dev"]) expect(tauriOverlay(loadLine(id)).bundle.resources).toEqual(["core/"]);
+  });
+});
+
+describe("audiocap build folder", () => {
+  it("follows CARGO_TARGET_DIR when it is set", () => {
+    expect(audiocapTarget("C:\\r\\win\\audiocap", { CARGO_TARGET_DIR: "D:\\pn-target" })).toBe("D:\\pn-target");
+    expect(audiocapTarget("/r/win/audiocap", {}).replace(/\\/g, "/")).toBe("/r/win/audiocap/target");
   });
 });

@@ -168,7 +168,7 @@ export function App() {
     },
     reload: load,
     recent, title, setTitle, meLang, setMeLang,
-    startCall: (titleIfEmpty) => {
+    startCall: (titleIfEmpty?: string, override?: string) => {
       setErr(null);
       setMeetingOffer(null);
       setLastFile(null);
@@ -176,7 +176,7 @@ export function App() {
       setQuality(null);
       setAfterCall(false);
       setInCall(true);
-      const name = title.trim() || titleIfEmpty || title;
+      const name = override ?? (title.trim() || titleIfEmpty || title);
       if (name !== title) setTitle(name);
       invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang } }).catch((e) => {
         setInCall(false);
