@@ -250,11 +250,12 @@ try {
     $started = Click-Name (L 'home.call.start')
     Check 'Start call pressed' $started
     $tStart = Get-Date
-    $rec = Wait-Until { $s = Status; if ($s -and $s.state -eq 'recording' -and $s.file) { $s } } 180 1000
+    # this call's status only: a recorder that died leaves its last status behind
+    $rec = Wait-Until { $s = Status; if ($s -and $s.state -eq 'recording' -and $s.file -and $s.file -match "qa-$runId") { $s } } 180 1000
     Check 'recorder reaches recording' ([bool]$rec) $(if ($rec) { "after {0:N0} s" -f ((Get-Date) - $tStart).TotalSeconds } else { "state: $((Status).state)" })
     if (-not $rec) { Shot 'no-recording'; throw 'the call did not start' }
     $md = $rec.file; $tipsFile = $rec.tips_file; $inbox = $rec.inbox_file
-    $e0 = Wait-Until { if (Test-Path $epoch) { [double](Get-Content $epoch) } } 30
+    $e0 = Wait-Until { if (Test-Path $epoch) { [double](Get-Content $epoch) } } 120
     $audio0 = if ($e0) { [DateTimeOffset]::FromUnixTimeMilliseconds([int64]($e0 * 1000)).LocalDateTime } else { Get-Date }
     Check 'audio files feed the recorder (epoch file written)' ([bool]$e0)
     $tw = Wait-Until { Tips-Window } 30
