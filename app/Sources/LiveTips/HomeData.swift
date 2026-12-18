@@ -491,6 +491,7 @@ final class CallHistory: ObservableObject {
     @Published private(set) var existingRecords: [Record] = []
     private var existingPaths = Set<String>()
     private var scanning = false
+    private var scanAgain = false
     private var path: URL { AppPaths.support.appendingPathComponent("history.json") }
 
     private init() {
@@ -668,16 +669,21 @@ final class CallHistory: ObservableObject {
     /// 0.26.2 (call folders, B6): a migration moved transcripts into call folders: the records follow (same metadata).
     func relocate(_ moves: [CallLayout.Move]) {
         let to = Dictionary(moves.map { ($0.from, $0.to) }, uniquingKeysWith: { a, _ in a })
-        var changed = false
+        var movedIDs = Set<Int>()
         for i in records.indices {
             if let n = to[records[i].file] {
                 existingPaths.remove(records[i].file)
                 existingPaths.insert(n)
                 records[i].file = n
-                changed = true
+                movedIDs.insert(i)
             }
         }
-        if changed { persist(); rebuildVisible() }
+        guard !movedIDs.isEmpty else { return }
+        // PB-122-int-I: a bare record the disk scan added for the new place before this move ran gives way to the moved
+        // one (it keeps the Notion page, the cost and the hidden flag)
+        let movedFiles = Set(movedIDs.map { records[$0].file })
+        records = records.enumerated().filter { i, r in movedIDs.contains(i) || !movedFiles.contains(r.file) }.map(\.element)
+        persist(); rebuildVisible()
     }
 
     private func persist() {
@@ -700,8 +706,22 @@ final class CallHistory: ObservableObject {
     /// PB-122-int-G (BUG F): a call of a project on the server (M2, M3) or one whose file lies under <support>/workspace/
     /// stays in the history after its files were wiped (the server confirmed them); opening it reads the call from the server.
     nonisolated static func keepsWithoutFile(_ r: Record, reg: ProjectRegistry, flagOn: Bool, workspaceRoot: String) -> Bool {
-        if WorkspaceService.relative(r.file, root: workspaceRoot) != nil { return true }
+        if let rel = WorkspaceService.relative(r.file, root: workspaceRoot) {
+            // PB-122-int-I: a workspace path of a project that is back on this Mac (M1) is a path nothing fills again
+            let folder = rel.split(separator: "/").first.map(String.init)
+            if let p = reg.projects.first(where: { WorkspaceService.projectID($0) == folder }), !CallSync.mode(of: p, flagOn: flagOn).onServer { return false }
+            return true
+        }
         return reg.projects.contains { $0.name == r.project && CallSync.mode(of: $0, flagOn: flagOn).onServer }
+    }
+
+    /// PB-122-int-I (BUG M): the moves that bring the records' paths to where the project's files are now (off the main thread).
+    nonisolated static func placeMoves(records: [Record], reg: ProjectRegistry) -> [CallLayout.Move] {
+        let flagOn = SX3Flag.on(AppConfig.load(from: AppPaths.config))
+        let fm = FileManager.default
+        return CallHistoryPlaces.moves(files: records.map(\.file), places: CallHistoryPlaces.places(reg.projects, flagOn: flagOn),
+                                       workspaceRoot: WorkspaceService.root(support: AppPaths.support.path),
+                                       exists: { fm.fileExists(atPath: $0) })
     }
 
     private nonisolated static func scanDisk(records snapshot: [Record], reg: ProjectRegistry) -> (added: [Record], existing: Set<String>, renames: [(file: String, title: String)]) {
@@ -775,16 +795,26 @@ final class CallHistory: ObservableObject {
 
     /// Transcripts of the last 45 days in every project's live folder (runs off the main thread).
     func scan() {
-        guard !scanning else { return }
+        guard !scanning else { scanAgain = true; return }     // PB-122-int-I: a switch that lands during a scan is looked at next
         scanning = true
         let snapshot = records
         BackgroundIO.workQueue.async {
             let reg = ProjectRegistry.load(from: AppPaths.projects)
-            let result = Self.scanDisk(records: snapshot, reg: reg)
+            // PB-122-int-I (BUG M): history paths follow the project's mode first, so the scan below sees the new places
+            // and does not add a second, bare record for a call that only moved
+            let moves = Self.placeMoves(records: snapshot, reg: reg)
+            var seen = snapshot
+            if !moves.isEmpty {
+                let to = Dictionary(moves.map { ($0.from, $0.to) }, uniquingKeysWith: { a, _ in a })
+                for i in seen.indices { if let n = to[seen[i].file] { seen[i].file = n } }
+            }
+            let result = Self.scanDisk(records: seen, reg: reg)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.scanning = false
+                    if !moves.isEmpty { self.relocate(moves) }
                     self.applyScanResult(added: result.added, existing: result.existing, renames: result.renames)
+                    if self.scanAgain { self.scanAgain = false; self.scan() }
                 }
             }
         }

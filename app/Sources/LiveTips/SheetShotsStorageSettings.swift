@@ -16,7 +16,7 @@ extension SheetShots {
                 StorageSettingsProject(slug: "emily-notes", name: "Emily's notes", mode: .server, serverBytes: 90_000_000),
             ],
             copySizes: ["northwind-sales": 1_100_000_000],
-            voiceBytes: 3_400_000, overwrittenBytes: 52_000, overwrittenFolder: "~/Library/Application Support/Pacenote/overwritten",
+            voiceBytes: 3_400_000, overwrittenBytes: 52_000, overwrittenFolder: "~/Library/Application Support/Pacenote/sx3/overwritten",
             flagged: [StorageFlaggedFile(project: "Northwind Sales", name: "live/2026-12-03-kickoff/notes.md")])
         var s: [Scene] = []
         s.append(Scene(name: "storage-settings-pane", size: NSSize(width: 700, height: 900), make: {

@@ -3067,7 +3067,11 @@ confirmed it (a project with a read-only copy keeps it in the copy); a project k
   (fragments every 10 seconds): a crash loses at most the last seconds. Quitting Pacenote saves it first. This is the
   layout of a project kept on this Mac only and of the read-only copy; for a project kept on the server alone the file
   is written in the app's temporary workspace, uploaded, and removed from the Mac when the server has confirmed it, and
-  the call page plays it from the server.
+  the call page plays it from the server. Play always opens Pacenote's own player window (sound and video); the
+  recording is never handed to the Mac's default app, because Music or QuickTime could keep a copy of it outside
+  Pacenote's folders. For a project on the server, opening the call page brings back only that call's own files
+  (not the other calls of the series on the same day) as a temporary copy that is never uploaded again; the copy is
+  removed when the page closes, and Show in Finder is hidden while the file is not on this Mac.
 - **Google Drive.** Upload by a click on the call page (the default), or Upload every recording after the call. It goes
   to the account in Settings > Call recording (any account added in Integrations > Google that allows the export), into
   My Drive > Pacenote > <project>, with the `drive.file` permission: Pacenote sees only the files and folders it made.
@@ -4064,6 +4068,12 @@ mode: a preparation needs the server, while a call still records and its files w
 them. Signing in alone sends nothing from your calls: what goes to the server depends on the project's mode (below).
 Audio is never sent to an AI; voice prints never leave your Mac.
 
+**Status: coming, not available yet.** Storage modes are built but switched off (`features.sx3`) in released builds
+until the follow-ups PB-279 to PB-283 land. Today the app shows no storage settings and no choice of mode: every project
+is kept on this Mac only, and a storage mode sends nothing to the Pacenote server (the account and the optional Sync
+setting work as before). The rest of this section, and every mention of a project "kept on the Pacenote
+server" in this document, describes the modes as they will work once they ship.
+
 **Where a project is kept (storage modes).** You choose for each project (with an account default and a one-click
 "same mode for all my projects"; an organization can forbid the first mode for its projects): **on this Mac only** (as
 before, nothing new goes to the server and your team does not see it), **on the Pacenote server**, or **on the server
@@ -4844,8 +4854,11 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   have (for example from PM Control Tower), it asks first: **Make Pacenote's databases** or **Use my databases**.
   Databases you chose before are never replaced.
 - **The connection.** The menu next to the workspace has Reconnect, Create Pacenote's databases, Manage access in
-  Notion and Disconnect (Disconnect forgets the pair on this Mac; the access in Notion itself you remove there). When
-  Notion stops accepting the access, the page asks you to connect again. The integration key still works under
+  Notion and Disconnect (Disconnect forgets the pair and a pasted integration key on this Mac, so the row shows
+  Connect with Notion again; the access in Notion itself you remove there). Reconnect and Disconnect work at any time,
+  also while a connect is running; Reconnect with another Notion account replaces the old workspace. While Pacenote
+  waits for the browser, **Cancel** stops the attempt at once; without an answer it stops by itself after 2 minutes
+  and offers **Try again**. When Notion stops accepting the access, the page asks you to connect again. The integration key still works under
   **Use an integration key instead**; when both are set, the connection wins.
 - **The token before a tool.** Notion's token lasts long, so Pacenote renews it only when Notion refuses it (one renewal
   at a time, through the server). Before the meeting page after a call, the local copy, the risk register and the

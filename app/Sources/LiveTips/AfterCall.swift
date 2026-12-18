@@ -58,32 +58,65 @@ final class FollowUpModel: ObservableObject {
 
     /// `launcher`: Regenerate's (PB-64), so a call start stops this request or keeps it from starting; `stoppedByCall`:
     /// true when a call start ended it, so its failure shows no error (Regenerate reports the stop).
-    func write(replacingDraft: Bool = false, launcher: PyTool.Launcher? = nil, stoppedByCall: @escaping () -> Bool = { false }) {
+    /// `restored`: PB-122-int-H (BUG L): the RemoteOpen session that brought the wiped call back for this run; the tool then
+    /// writes no stamp and no language file (nothing is left behind in the call's folder), and the session is closed at the end.
+    func write(replacingDraft: Bool = false, launcher: PyTool.Launcher? = nil, stoppedByCall: @escaping () -> Bool = { false },
+               restored: String? = nil) {
         guard CallLanguage.followUpMayWrite(busy: busy, hasDraft: hasDraft, replacingDraft: replacingDraft) else { return }
         logHandEdits()
         let target = preferredLanguage ?? FollowUpWindow.language(of: file)
         let usesClientLanguage = preferredLanguage != nil
-        UsageLog.log("followup_written")
+        if restored == nil { UsageLog.log("followup_written") }
         busy = true; error = ""; onChange?()
+        CallEngine.followUpInWork.insert(file)           // PB-122-int-H (BUG L): the upload pass does not wipe the call under the draft
         let c = AppConfig.load(from: AppPaths.config)
         var args = ["--md", file, "--lang", target, "--model", c.models.tip]
+        if restored != nil { args.append("--no-stamp") }
         let tmp = (NSTemporaryDirectory() as NSString).appendingPathComponent("pacenote-lessons-\(UUID().uuidString).txt")
         let l = Self.lessons()
         if !l.isEmpty, (try? l.write(toFile: tmp, atomically: true, encoding: .utf8)) != nil { args += ["--lessons", tmp] }
         PyTool.run("followup", args, launcher: launcher) { [weak self] r in
             try? FileManager.default.removeItem(atPath: tmp)
             guard let self = self else { return }
+            CallEngine.followUpInWork.remove(self.file)
             self.busy = false
             if (r["stopped"] as? Bool) == true {                // PB-64: a call started first; Regenerate says so, the draft is unchanged
             } else if (r["ok"] as? Bool) == true {
                 self.draftLanguage = r["lang"] as? String ?? target
-                CallLanguage.writeSidecar(transcript: self.file, artifact: "followup", writtenIn: self.draftLanguage,
-                                          followUpUsesClientLanguage: usesClientLanguage)
+                if restored == nil {
+                    CallLanguage.writeSidecar(transcript: self.file, artifact: "followup", writtenIn: self.draftLanguage,
+                                              followUpUsesClientLanguage: usesClientLanguage)
+                }
                 self.subject = r["subject"] as? String ?? ""; self.body = r["body"] as? String ?? ""; self.lastWritten = self.draftText
             } else if stoppedByCall() {                          // PB-64: ended by a call start, not a failure of the draft
-            } else { self.error = L("followup.failed", ["err": r["error"] as? String ?? ""]) }
+            } else if (r["error"] as? String) == FollowUpErrors.transcriptMissing, restored == nil {
+                self.restoreAndWrite(replacingDraft: replacingDraft, launcher: launcher, stoppedByCall: stoppedByCall)
+                return
+            } else { self.error = Self.errorText(r["error"] as? String ?? "") }
+            if let s = restored { OwnCallRestore.close(s) }
             self.onChange?()
         }
+    }
+
+    /// PB-122-int-H (BUG L): the draft was asked after the wipe. For a project on the server the call's text files come back
+    /// from the server (a temporary copy, nothing uploaded), the draft is written from them once, and they go again.
+    /// Server down, signed out or nothing there: the sentence says the call is on the server.
+    private func restoreAndWrite(replacingDraft: Bool, launcher: PyTool.Launcher?, stoppedByCall: @escaping () -> Bool) {
+        busy = true
+        CallEngine.followUpInWork.insert(file)
+        Task { @MainActor in
+            let session = await OwnCallRestore.restoreText(file: file)
+            CallEngine.followUpInWork.remove(file)
+            busy = false
+            guard let session else { error = L("followup.wiped"); onChange?(); return }
+            write(replacingDraft: replacingDraft, launcher: launcher, stoppedByCall: stoppedByCall, restored: session)
+        }
+    }
+
+    /// PB-122-int-H (BUG L): the follow-up tool's `transcript_missing` (the call's files are on the server only, the Mac copy
+    /// was wiped) is a sentence, never a raw "[Errno 2] No such file or directory".
+    static func errorText(_ code: String) -> String {
+        code == FollowUpErrors.transcriptMissing ? L("followup.wiped") : L("followup.failed", ["err": code])
     }
 
     /// "Drop the pricing line": the instruction is applied to the current text and logged.
@@ -94,16 +127,18 @@ final class FollowUpModel: ObservableObject {
         EditLog.add(kind: "followup_instruction", title: title, project: project, file: file, fields: ["text": i])
         instructions.append(i)
         busy = true; error = ""; onChange?()
+        CallEngine.followUpInWork.insert(file)
         let c = AppConfig.load(from: AppPaths.config)
         let tmp = (NSTemporaryDirectory() as NSString).appendingPathComponent("pacenote-draft-\(UUID().uuidString).json")
         if let d = try? JSONSerialization.data(withJSONObject: ["subject": subject, "body": body]) { try? d.write(to: URL(fileURLWithPath: tmp)) }
         PyTool.run("followup", ["--md", file, "--lang", draftLanguage ?? preferredLanguage ?? FollowUpWindow.language(of: file), "--model", c.models.tip, "--draft", tmp, "--instruction", i]) { [weak self] r in
             try? FileManager.default.removeItem(atPath: tmp)
             guard let self = self else { return }
+            CallEngine.followUpInWork.remove(self.file)
             self.busy = false
             if (r["ok"] as? Bool) == true {
                 self.subject = r["subject"] as? String ?? self.subject; self.body = r["body"] as? String ?? self.body; self.lastWritten = self.draftText
-            } else { self.error = L("followup.failed", ["err": r["error"] as? String ?? ""]) }
+            } else { self.error = Self.errorText(r["error"] as? String ?? "") }
             self.onChange?()
         }
     }

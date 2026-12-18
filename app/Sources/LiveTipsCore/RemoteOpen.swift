@@ -12,6 +12,13 @@ import Foundation
 // app-start wipe never keeps them for an upcoming call: a crash with a page open leaves nothing after the next start.
 // Each open also wipes the files of sessions that are no longer open.
 //
+// PB-122-int-H (BUG K), decision: a reopened call of a project on the server is a RESTORED COPY inside the workspace, not
+// a cache outside it (the page reads the call at its own path, so a second place would touch every reader). The copy is
+// `downloaded`, never `pending`: the upload pass sends only `pending` files, so a restored copy is never uploaded again.
+// It lives as long as its page (session): the page's close wipes it, and the upload pass (`CallEngine.workspaceUploadPass`)
+// and the next open wipe the copies of a session that is no longer open (`sweepSync`). Only a file the person changed while
+// it was open turns `pending` (the person's own newer data) and goes to the server like any edit.
+//
 // The bytes are fetched and opened by the core (`livetips_m0.sx3.transfer`, engine-T5) into a staging folder next to
 // the workspace (`workspace-open/<session>/`), then moved in by `Workspace.add_downloaded`. The access token goes to
 // that Python run on stdin only; the answer never carries a key, a token or a URL.
@@ -107,21 +114,19 @@ public enum RemoteOpen {
         return s
     }
 
-    /// The call's paths inside its project folder (as `rel_path` names them): the call folder, or the flat files of
-    /// `live/` that start with the stem, and its recordings in `video/`. Empty when the transcript is not in `projectDir`.
+    /// The call's paths inside its project folder (as `rel_path` names them): the files of `live/` (or of the call folder
+    /// `live/<date>-<title>/`) that start with the call's stem, and its recordings in `video/`. Empty when the transcript
+    /// is not in `projectDir`.
+    /// PB-122-int-H (BUG K): the folder `live/<date>-<title>/` is shared by every call of one series on one day (the calls
+    /// of 20:08 and 20:13 are one folder), so the folder is not the call: only the files that start with this call's stem
+    /// are its own. A neighbouring call of the series is never brought back with it.
     public static func ownPrefixes(transcript: String, projectDir: String) -> [String] {
         let dir = (transcript as NSString).deletingLastPathComponent
         let callDir = (dir as NSString).lastPathComponent == CallLayout.workDir ? (dir as NSString).deletingLastPathComponent : dir
         let stem = RecordingFiles.stem(transcript: transcript)
         guard !stem.isEmpty, let video = WorkspaceService.relative(RecordingFiles.folder(transcript: transcript), root: projectDir) else { return [] }
-        let call: String?
-        if CallLayout.isCallFolder(callDir) {
-            call = WorkspaceService.relative(callDir, root: projectDir).map { $0 + "/" }
-        } else {
-            call = WorkspaceService.relative((callDir as NSString).appendingPathComponent(stem), root: projectDir).map { $0 + "." }
-        }
-        guard let c = call else { return [] }
-        return [c, video + "/" + stem + ".recording"]
+        guard let c = WorkspaceService.relative((callDir as NSString).appendingPathComponent(stem), root: projectDir).map({ $0 + "." }) else { return [] }
+        return [c, video + "/" + stem + ".recording"]      // the `.work/` files are in the call's archive `<stem>.app.work.zip`, which starts with the stem
     }
 
     /// One file to open: the object, its staging file name and its workspace path.
