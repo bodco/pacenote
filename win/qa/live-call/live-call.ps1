@@ -44,6 +44,8 @@ public static class PnWin {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     // the process whose top-level window is under the point: a real click lands there, whatever is behind it
     public static uint PidAt(int x, int y) { uint pid; GetWindowThreadProcessId(GetAncestor(WindowFromPoint(new PT { X = x, Y = y }), 2), out pid); return pid; }
+    public static IntPtr TopAt(int x, int y) { return GetAncestor(WindowFromPoint(new PT { X = x, Y = y }), 2); }
+    public static string TitleOf(IntPtr h) { var b = new StringBuilder(256); GetWindowText(h, b, 256); return b.ToString(); }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     public static string Front() { var b = new StringBuilder(256); GetWindowText(GetForegroundWindow(), b, 256); return b.ToString(); }
@@ -158,6 +160,11 @@ function Click-Real($e) {
     try { $p = $e.GetClickablePoint() } catch { $r = $e.Current.BoundingRectangle; if ($r.IsEmpty) { return (Press $e) }; $p = New-Object System.Windows.Point(($r.X + $r.Width / 2), ($r.Y + $r.Height / 2)) }
     $owner = [PnWin]::PidAt([int]$p.X, [int]$p.Y)
     if ($owner -ne $proc.Id) { $n = (Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName; Note "a click on '$($e.Current.Name)' would land on another window ($n, pid $owner): used Invoke"; return (Press $e) }
+    # the element's own top-level window must be the one under the point (the tips window can lie over the strip)
+    $top = $e; $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    while ($top) { $up = $walker.GetParent($top); if (-not $up -or $up -eq $AE::RootElement) { break }; $top = $up }
+    $at = [PnWin]::TopAt([int]$p.X, [int]$p.Y)
+    if ($top -and $top.Current.NativeWindowHandle -and [IntPtr]$top.Current.NativeWindowHandle -ne $at) { Note "a click on '$($e.Current.Name)' in '$($top.Current.Name)' would land on '$([PnWin]::TitleOf($at))' over it at ($([int]$p.X), $([int]$p.Y)): used Invoke"; return (Press $e) }
     [PnWin]::Click([int]$p.X, [int]$p.Y); return $true
 }
 function Click-Name([string[]]$name, [string]$type = 'Button', [int]$seconds = 20) {
@@ -408,14 +415,18 @@ try {
         $dlg = Wait-Until { $w = Windows-Of $proc.Id | Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1; if (-not $w) { $m = Main-Window; if ($m) { $w = $m.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition($AE::ClassNameProperty, '#32770'))) } }; $w } 15
         if ($dlg) {
             $target = Join-Path $Shots "$runId-notes.md"
-            # the file name box: the Edit with id 1001 (its ComboBox shares the id and has no value to set)
-            $fn = $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.AndCondition((New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1001')), (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))))
+            # the file name box: an Edit with id 1001 (its ComboBox shares the id), else the dialog's first Edit
+            Start-Sleep 1; $edits = @($dlg.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))))
+            $fn = @($edits | Where-Object { $_.Current.AutomationId -eq '1001' }) + $edits | Select-Object -First 1
+            $btn = { param($id) $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, $id))) }
+            if (-not $fn) { Check 'notes: Save as dialog has a file name box' $false "$($edits.Count) edits"; [void](Press (& $btn '2')) }
+            else {
             $fn.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($target)
-            $ok = $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1')))
-            [void](Press $ok)
+            [void](Press (& $btn '1'))
             $saved = Wait-Until { (Test-Path $target) -and ((Get-Content -Raw -Encoding UTF8 $target) -match 'Friday') } 10
             Check 'notes: Save as Markdown writes the file' ([bool]$saved) $target
             Check 'notes: the window says it is saved' ([bool](Wait-Until { (Text-Of (Main-Window)) -match (Rx-Lead 'export.saved') } 5))
+            }
         } else { Check 'notes: Save as opens the save dialog' $false }
     } else { Check 'notes: Save as Markdown button' $false }
 
