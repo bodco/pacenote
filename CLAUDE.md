@@ -45,7 +45,13 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     from `livetips_m0.local_ai`; without a Claude key the AI goes through Claude Code (route `code`, `tips::ai_route`), `hotkeys.rs` holds the call's
     global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs), `prep.rs` starts the brief before the
     call (the core's `livetips_m0.prepcall`, the Mac's Claude API way) and its adoption into the call; the window's
-    Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
+    Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. From W13 every Prepare is the Meeting Sheet:
+    `sheet.rs` runs the core's `livetips_m0.sheetcall` (prepare, draft, find, view, edit, version, sameday, site, presets,
+    adopt), `livetips_m0.projects` (`projects.json`, the wizard, PB-208) and `livetips_m0.freshness` (age, brief edits);
+    `livetips_m0.call_lock` holds one call per meeting (D2) and `livetips_m0.prepfail` names a failed preparation (PB-192);
+    in `win/app/src` `sheet.ts` holds the sheet's shapes and helpers, `sheetview.tsx` the sheet, readiness, brief and
+    versions, `projects.tsx` the picker, wizard and Settings list, `liveprep.tsx` Prepare now / again in the call, and
+    the words are in `src/i18n/sheet.en.json` and `sheet.uk.json`. `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
     call page, search and follow-up one-shots of the core (`livetips_m0.call_history`, `followup`); in `win/app/src`
     `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. `npm run build:<line>` signs updates only
     for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
