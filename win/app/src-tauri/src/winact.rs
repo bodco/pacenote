@@ -140,11 +140,11 @@ mod tests {
 
     #[test]
     fn the_core_takes_the_learning_actions_and_the_shell_keeps_the_rest() {
-        for a in ["rate", "said", "edit", "agenda", "hide", "pin", "name-speaker", "commitment-done", "correct-context"] {
+        for a in ["rate", "said", "edit", "agenda", "hide", "pin", "name-speaker", "commitment-done"] {
             assert!(is_core(a, ""), "{a}");
         }
         assert!(is_core("menu", "clear-speakers"));
-        for a in ["help", "ask", "thread", "mute", "setting", "ready"] {
+        for a in ["help", "ask", "thread", "mute", "setting", "ready", "shorter", "correct-context"] {
             assert!(!is_core(a, ""), "{a}");
         }
         assert!(!is_core("menu", "end-call"));
