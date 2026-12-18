@@ -47,7 +47,8 @@ Prod and Dev install side by side and never share data, keys or updates.
    type a question. Controls that need something Windows does not have yet (recording the call, presentation mode,
    the preparation strip, Home and Settings from the window, the Meeting Sheet) are not shown there.
    Without a Claude API key, HELP NOW and a typed question show a line that tips need the key (add it in the main
-   window). The window follows the interface language chosen for the call, and remembers its size and place between
+   window); if tips did not start or stopped for another reason, a line says so and where the reason is
+   (`logs\window.log`, `logs\tips-engine.log`). The window follows the interface language chosen for the call, and remembers its size and place between
    calls (it comes back to the top right if that monitor is gone).
 4. While a call runs, three shortcuts work from any app: Ctrl+Alt+H for HELP NOW, Ctrl+Alt+P to pause or resume the
    tips and the transcript, Ctrl+Alt+M to turn your microphone off or on (the Mac's Control-Option-H, P and M). They

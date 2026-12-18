@@ -517,12 +517,23 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       assert.deepStrictEqual(p, ['end-call']);
     });
     // the Windows shell calls these guarded (`window.toastMsg && ...`): a renamed hook would fail silently there
-    await test('windows prefs: the no-key line and ask threads reach the page through the hooks the shell calls', async () => {
+    await test('windows prefs: ask threads and tips reach the page through the hooks the shell calls', async () => {
       assert.strictEqual(await b.evaluate(`typeof window.toastMsg === 'function' && typeof window.addThreadEvents === 'function' && typeof window.addItems === 'function'`), true);
-      await b.evaluate(`window.toastMsg && window.toastMsg("Tips need a Claude API key. Add it in the main Pacenote window."); true`); await sleep(80);
-      assert.ok(/Claude API key/.test(await b.evaluate(`document.getElementById('toast').textContent`)));
-      assert.ok(/show/.test(await b.evaluate(`document.getElementById('toast').className`)));
     });
+    // Exactly the JS the shell sends for HELP NOW or a question without a Claude key (tips::no_engine_reply). The Rust
+    // test help_and_questions_without_a_key_show_the_key_line_in_the_window checks these strings are its own output.
+    const SHELL_NO_KEY = {
+      en: ['window.toastMsg && window.toastMsg("Tips need a Claude API key. Add it in the main Pacenote window.")', /Claude API key/],
+      uk: ['window.toastMsg && window.toastMsg("Для підказок потрібен ключ Claude API. Додайте його в головному вікні Pacenote.")', /ключ Claude API/],
+    };
+    for (const [lang, [js, want]] of Object.entries(SHELL_NO_KEY)) {
+      await test(`windows prefs: the shell's no-key line (${lang}) shows in the window`, async () => {
+        await b.evaluate(`LiveTips.setLang('${lang}'); ${js}; true`); await sleep(80);
+        assert.ok(want.test(await b.evaluate(`document.getElementById('toast').textContent`)));
+        assert.ok(/show/.test(await b.evaluate(`document.getElementById('toast').className`)));
+      });
+    }
+    await b.evaluate(`LiveTips.setLang('en'); true`);
     await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   } finally {
     try { b.ws.close(); } catch (e) {}

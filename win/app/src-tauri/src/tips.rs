@@ -65,9 +65,54 @@ pub fn no_key_line(ui_lang: &str) -> &'static str {
     }
 }
 
+/// The line when the engine did not start or stopped for another reason (the reason is in the logs).
+pub fn engine_failed_line(ui_lang: &str) -> &'static str {
+    if ui_lang == "uk" {
+        "Підказки для цього дзвінка не працюють. Причина в logs\\window.log і logs\\tips-engine.log."
+    } else {
+        "Tips are not running for this call. The reason is in logs\\window.log and logs\\tips-engine.log."
+    }
+}
+
 /// JS that shows a line in the page (its warning toast, as the Mac uses for its own notes).
 pub fn toast_js(text: &str) -> String {
     format!("window.toastMsg && window.toastMsg({})", serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()))
+}
+
+/// The call's tips engine as the shell knows it (PB-294), kept in an AtomicU8 of the page state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Engine {
+    /// The call's files are not known yet, so the engine has not been tried.
+    Waiting = 0,
+    Running = 1,
+    /// No Claude key in Credential Manager.
+    NoKey = 2,
+    /// It could not start, or it stopped during the call.
+    Failed = 3,
+}
+
+impl Engine {
+    pub fn from_u8(v: u8) -> Engine {
+        match v {
+            1 => Engine::Running,
+            2 => Engine::NoKey,
+            3 => Engine::Failed,
+            _ => Engine::Waiting,
+        }
+    }
+}
+
+/// What the shell answers instead of writing to the inbox, when nothing would read it: HELP NOW, a typed question,
+/// Shorter or a thread question without a running engine get a line in the window (JS for the page); None = go on.
+pub fn no_engine_reply(a: &Action, engine: Engine, ui_lang: &str) -> Option<String> {
+    if !matches!(a, Action::Ask(_) | Action::Thread(..)) {
+        return None;
+    }
+    match engine {
+        Engine::NoKey => Some(toast_js(no_key_line(ui_lang))),
+        Engine::Failed => Some(toast_js(engine_failed_line(ui_lang))),
+        Engine::Waiting | Engine::Running => None,
+    }
 }
 
 /// The engine's thread events file next to the tips file (ThreadInbox.threadsFile): `<stem>.threads.jsonl`.
@@ -697,6 +742,38 @@ mod tests {
         assert!(no_key_line("uk").contains("ключ Claude API"));
         assert_eq!(no_key_line("de"), no_key_line("en"));
         assert_eq!(toast_js("a \"b\""), "window.toastMsg && window.toastMsg(\"a \\\"b\\\"\")");
+    }
+
+    /// Criterion 2 from the shell's side: the page's own messages for HELP NOW, a typed question, Shorter and a thread,
+    /// with no key, give exactly the JS the page test evaluates (tips-window.test.js holds the same strings, checked
+    /// here), so the shell and the page cannot drift apart.
+    #[test]
+    fn help_and_questions_without_a_key_show_the_key_line_in_the_window() {
+        let asks = [
+            json!({"action": "help"}),
+            json!({"action": "ask", "text": "What did Mike say about pricing?"}),
+            json!({"action": "shorter", "say": "We can start in May."}),
+            json!({"action": "thread", "id": "q1", "text": "What did Emily agree to?"}),
+        ];
+        let web = include_str!("../../../../app/WebTests/tips-window.test.js");
+        for lang in ["en", "uk"] {
+            let want = toast_js(no_key_line(lang));
+            assert!(web.contains(&format!("'{want}'")), "the page test does not evaluate the shell's {lang} line: {want}");
+            for m in &asks {
+                let a = action(m);
+                assert_eq!(no_engine_reply(&a, Engine::NoKey, lang).as_deref(), Some(want.as_str()), "{m}");
+                assert_eq!(no_engine_reply(&a, Engine::Failed, lang), Some(toast_js(engine_failed_line(lang))), "{m}");
+                assert_eq!(no_engine_reply(&a, Engine::Running, lang), None, "{m} goes to the engine");
+                assert_eq!(no_engine_reply(&a, Engine::Waiting, lang), None, "{m}");
+            }
+        }
+        assert!(toast_js(no_key_line("uk")).contains("ключ Claude API"));
+        // the rest of the window does not need the engine: no line for them
+        for m in [json!({"action": "mute", "on": true}), json!({"action": "setting", "key": "tips_paused", "value": "on"}), json!({"action": "menu", "item": "end-call"}), json!({"action": "rate", "verdict": "used", "key": "k1"})] {
+            assert_eq!(no_engine_reply(&action(&m), Engine::NoKey, "en"), None, "{m}");
+        }
+        assert_eq!([0u8, 1, 2, 3, 9].map(Engine::from_u8), [Engine::Waiting, Engine::Running, Engine::NoKey, Engine::Failed, Engine::Waiting]);
+        assert_eq!(Engine::from_u8(Engine::NoKey as u8), Engine::NoKey);
     }
 
     fn g(x: f64, y: f64, w: f64, h: f64) -> Geometry {

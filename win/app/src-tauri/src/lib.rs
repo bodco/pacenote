@@ -34,8 +34,8 @@ struct Call(Arc<Mutex<Option<Child>>>);
 struct TipsPage {
     ready: AtomicBool,
     pending: Mutex<Vec<String>>,
-    /// True while the call has no tips engine (no Claude key): HELP NOW and typed questions answer with a line.
-    no_engine: AtomicBool,
+    /// The call's tips engine (`tips::Engine` as u8): without a running one HELP NOW and questions answer with a line.
+    engine: std::sync::atomic::AtomicU8,
 }
 
 impl TipsPage {
@@ -356,9 +356,23 @@ impl Live {
             page.push(app, format!("window.LiveTips && LiveTips.setLang('{}')", if ui == "uk" { "uk" } else { "en" }));
             self.tips = Some(tips::Tail::new(tips_file));
             self.transcript = Some(tips::Tail::new(file));
-            self.engine = self.start_engine(python, core, file, tips_file, s, &ui);
-            page.no_engine.store(self.engine.is_none(), Ordering::SeqCst);
+            let state = match self.start_engine(python, core, file, tips_file, s, &ui) {
+                Ok(c) => {
+                    self.engine = Some(c);
+                    tips::Engine::Running
+                }
+                Err(e) => e,
+            };
+            page.engine.store(state as u8, Ordering::SeqCst);
             self.threads = tips::threads_file(tips_file).map(tips::Tail::new);
+        }
+        // an engine that stopped during the call: questions get a line instead of going to an inbox nobody reads
+        let ending = matches!(s.get("state").and_then(|v| v.as_str()), Some("stopping" | "stopped"));
+        if let Some(c) = self.engine.as_mut().filter(|_| !ending) {
+            if page.engine.load(Ordering::SeqCst) == tips::Engine::Running as u8 && matches!(c.try_wait(), Ok(Some(_))) {
+                page.engine.store(tips::Engine::Failed as u8, Ordering::SeqCst);
+                tips::log_window(&self.data, "tips engine stopped during the call (logs/tips-engine.log)");
+            }
         }
         let raw = s.to_string();
         if raw != self.last_status {
@@ -387,23 +401,27 @@ impl Live {
         }
     }
 
-    fn start_engine(&self, python: &std::path::Path, core: &std::path::Path, file: &str, tips_file: &str, s: &serde_json::Value, ui: &str) -> Option<Child> {
+    /// The engine of the call, or why there is none (no key, or another failure in logs/window.log).
+    fn start_engine(&self, python: &std::path::Path, core: &std::path::Path, file: &str, tips_file: &str, s: &serde_json::Value, ui: &str) -> Result<Child, tips::Engine> {
         let key = match secret::get(&secret::target(&self.identifier)) {
             Ok(Some(k)) => k,
             Ok(None) => {
                 tips::log_window(&self.data, "tips engine not started: no Claude key (Settings in the main window)");
-                return None;
+                return Err(tips::Engine::NoKey);
             }
             Err(e) => {
                 tips::log_window(&self.data, &format!("tips engine not started: {e}"));
-                return None;
+                return Err(tips::Engine::Failed);
             }
         };
         let state = self.data.join("state");
         let core_cfg: serde_json::Value = std::fs::read(self.data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let cfg = tips::sidecar_config(&self.req, &core_cfg, &self.data, &tips::tips_lang(&self.req, ui));
         let cfg_path = state.join("sidecar-config.json");
-        std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).unwrap_or_default()).ok()?;
+        if let Err(e) = std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).unwrap_or_default()) {
+            tips::log_window(&self.data, &format!("tips engine not started: sidecar-config.json: {e}"));
+            return Err(tips::Engine::Failed);
+        }
         let inbox = s.get("inbox_file").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let md = PathBuf::from(file);
         let stem = md.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
@@ -415,11 +433,11 @@ impl Live {
             Ok(child) => {
                 let _ = job::adopt(&child);
                 tips::log_window(&self.data, "tips engine started");
-                Some(child)
+                Ok(child)
             }
             Err(e) => {
                 tips::log_window(&self.data, &format!("tips engine not started: {e}"));
-                None
+                Err(tips::Engine::Failed)
             }
         }
     }
@@ -651,26 +669,20 @@ fn set_call_keys(app: &AppHandle, data: &std::path::Path, on: bool) {
     }
 }
 
-/// Without a tips engine (no Claude key) HELP NOW and a typed question get a line in the tips window; true = shown.
-fn no_engine_line(app: &AppHandle, page: &TipsPage) -> bool {
-    if !page.no_engine.load(Ordering::SeqCst) {
-        return false;
-    }
-    page.push(app, tips::toast_js(tips::no_key_line(&ui_lang())));
-    true
-}
-
 /// A message of the tips page (webkit.messageHandlers.liveTips.postMessage on the Mac).
 #[tauri::command]
 fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>, page: State<'_, TipsPage>) -> Result<(), String> {
     let data = line::data_dir(&line::current(), line::appdata())?;
-    match tips::action(&msg) {
+    let act = tips::action(&msg);
+    // no engine to answer (no key, or it failed): a line in the window instead of an inbox nobody reads
+    if let Some(js) = tips::no_engine_reply(&act, tips::Engine::from_u8(page.engine.load(Ordering::SeqCst)), &ui_lang()) {
+        page.push(&app, js);
+        return Ok(());
+    }
+    match act {
         tips::Action::EndCall => end_call(call.0.clone(), call::STOP_GRACE),
         tips::Action::Mute(on) => tips::set_muted(&data, on),
         tips::Action::Ask(text) => {
-            if no_engine_line(&app, &page) {
-                return Ok(());
-            }
             let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
             match inbox {
                 Some(p) => tips::append_line(&p, &tips::inbox_line(&tips::hms(), &text)),
@@ -678,9 +690,6 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
             }
         }
         tips::Action::Thread(id, text, parent) => {
-            if no_engine_line(&app, &page) {
-                return Ok(());
-            }
             let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
             match inbox {
                 Some(p) => tips::append_line(&p, &tips::thread_line(&tips::hms(), &id, &text, parent.as_deref())),
