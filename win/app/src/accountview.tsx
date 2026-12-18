@@ -1,0 +1,208 @@
+// W12 (slice 5): Settings > Pacenote account (sign in with email and password, a new account with the emailed code,
+// a forgotten password, the two-step code), the plan and what it keeps closed, how the AI is reached, and a short
+// note on Home. The password lives only in its field and in the one request; it is never kept.
+import { useEffect, useState } from "react";
+import { account, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, type Answer, type AccountError, type Rights } from "./account";
+import { optional } from "./optional";
+import type { T } from "./i18n";
+
+type Mode = "signIn" | "signUp" | "code" | "forgot" | "reset" | "twoFactor";
+
+function ErrorLine({ t, e }: { t: T; e: AccountError | null }) {
+  if (!e) return null;
+  return <p className="error" role="alert" data-testid="account-error">{t(e.key, e.args)}</p>;
+}
+
+function RightsView({ t, r, offline }: { t: T; r: Rights; offline: boolean }) {
+  const locked = lockedShown(r);
+  return (
+    <div data-testid="account-rights">
+      {r.plan && <p>{t("account.plan", { plan: r.plan })}{r.trial_days_left !== null ? ` ${t("account.trial", { n: r.trial_days_left })}` : ""}</p>}
+      {r.basis === "stale" && <p className="muted">{t("account.stale", { n: r.stale_days })}</p>}
+      {r.basis === "soloFallback" && <p className="muted">{t("account.fallback")}</p>}
+      {offline && <p className="muted">{t("account.offline")}</p>}
+      {locked.length > 0 && <p>{t("account.locked", { list: locked.map((m) => t(`account.module.${m}`)).join(", ") })}</p>}
+    </div>
+  );
+}
+
+export function AiWayLine({ t }: { t: T }) {
+  const [way, setWay] = useState<AiWay | null>(null);
+  useEffect(() => {
+    optional<AiWay>("pn_ai_way").then((r) => r.available && setWay(r.value), () => {});
+  }, []);
+  if (!way) return null;
+  return <p className={way.route === "none" ? "note" : "muted"} data-testid="ai-way">{t(`account.ai.${way.route}`)}</p>;
+}
+
+export function AccountCard({ t, lang }: { t: T; lang: string }) {
+  const [state, setState] = useState<Answer | null | undefined>(undefined); // undefined: loading, null: not in this build
+  const [mode, setMode] = useState<Mode>("signIn");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [pending, setPending] = useState<{ id: string; resendIn: number }>({ id: "", resendIn: 0 });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<AccountError | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+
+  useEffect(() => {
+    account({ op: "status" }).then(setState, (e) => { setState({ ok: false }); setErr({ key: "account.err.server", args: { code: 0, msg: String(e) }, type: "", status: 0 }); });
+  }, []);
+
+  if (state === undefined) return <section className="card"><h2>{t("account.title")}</h2><p className="muted">{t("account.loading")}</p></section>;
+  if (state === null) return null; // a build without pn_account
+
+  const send = async (req: Record<string, unknown>, after?: (a: Answer) => void) => {
+    setBusy(true);
+    setErr(null);
+    setInfo(null);
+    try {
+      const a = await account(req);
+      if (!a) return;
+      if (!a.ok) {
+        setErr(a.error ?? null);
+        return;
+      }
+      if (a.two_factor) {
+        setPending({ id: a.two_factor.challenge_id, resendIn: 0 });
+        setCode("");
+        setMode("twoFactor");
+        return;
+      }
+      if (signedIn(a)) {
+        setPassword("");
+        setCode("");
+        setState({ ...a, signed_in: true });
+        setMode("signIn");
+        return;
+      }
+      after?.(a);
+    } catch (e) {
+      setErr({ key: "account.err.server", args: { code: 0, msg: String(e) }, type: "", status: 0 });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (state.signed_in && state.account) {
+    const a = state.account;
+    return (
+      <section className="card" aria-labelledby="h-account" data-testid="account-card">
+        <h2 id="h-account">{t("account.title")}</h2>
+        <p>{t("account.signedInAs", { who: a.name ? `${a.name} (${a.email})` : a.email })}</p>
+        {state.rights && <RightsView t={t} r={state.rights} offline={!!state.offline} />}
+        <AiWayLine t={t} />
+        <ErrorLine t={t} e={err} />
+        <button disabled={busy} onClick={() => send({ op: "logout" }, (x) => setState({ ok: true, signed_in: false, rights: x.rights }))}>{t("account.signOut")}</button>
+      </section>
+    );
+  }
+
+  const field = (label: string, value: string, set: (s: string) => void, type = "text", auto = "off") => (
+    <label className="field">
+      {label}
+      <input type={type} value={value} autoComplete={auto} onChange={(e) => set(e.target.value)} />
+    </label>
+  );
+  const afterCode = (idKey: "signup_id" | "reset_id", next: Mode) => (a: Answer) => {
+    setPending({ id: String(a[idKey] ?? ""), resendIn: a.resend_in ?? 60 });
+    setCode("");
+    setMode(next);
+    setInfo(t("account.codeSent", { email }));
+  };
+
+  let form;
+  if (mode === "signIn") {
+    form = (
+      <form onSubmit={(e) => { e.preventDefault(); send({ op: "login", email, password }); }}>
+        {field(t("account.email"), email, setEmail, "email", "username")}
+        {field(t("account.password"), password, setPassword, "password", "current-password")}
+        <div className="row">
+          <button type="submit" className="primary" disabled={busy || !email.trim() || !password}>{t("account.signIn")}</button>
+          <button type="button" className="link" onClick={() => { setErr(null); setMode("signUp"); }}>{t("account.toSignUp")}</button>
+          <button type="button" className="link" onClick={() => { setErr(null); setMode("forgot"); }}>{t("account.toForgot")}</button>
+        </div>
+      </form>
+    );
+  } else if (mode === "signUp") {
+    form = (
+      <form onSubmit={(e) => { e.preventDefault(); send({ op: "register", email, password, name, locale: lang }, afterCode("signup_id", "code")); }}>
+        {field(t("account.name"), name, setName, "text", "name")}
+        {field(t("account.email"), email, setEmail, "email", "username")}
+        {field(t("account.newPassword"), password, setPassword, "password", "new-password")}
+        <p className="muted">{t("account.passwordRule")}</p>
+        <div className="row">
+          <button type="submit" className="primary" disabled={busy || !email.trim() || !password}>{t("account.create")}</button>
+          <button type="button" className="link" onClick={() => setMode("signIn")}>{t("account.toSignIn")}</button>
+        </div>
+      </form>
+    );
+  } else if (mode === "code" || mode === "twoFactor") {
+    const n = mode === "code" ? 8 : 6;
+    form = (
+      <form onSubmit={(e) => {
+        e.preventDefault();
+        send(mode === "code" ? { op: "verify", signup_id: pending.id, code, email } : { op: "two_factor", challenge_id: pending.id, code, email });
+      }}>
+        <p>{mode === "code" ? t("account.codePrompt", { email }) : t("account.twoFactorPrompt")}</p>
+        {field(t("account.code"), mode === "code" ? formatCode(code, n) : code, setCode, "text", "one-time-code")}
+        <div className="row">
+          <button type="submit" className="primary" disabled={busy || code.replace(/\s/g, "").length < (mode === "code" ? n : 6)}>{t("account.confirm")}</button>
+          {mode === "code" && <button type="button" disabled={busy} onClick={() => send({ op: "resend", signup_id: pending.id }, () => setInfo(t("account.codeSent", { email })))}>{t("account.resend")}</button>}
+          <button type="button" className="link" onClick={() => setMode("signIn")}>{t("account.toSignIn")}</button>
+        </div>
+      </form>
+    );
+  } else if (mode === "forgot") {
+    form = (
+      <form onSubmit={(e) => { e.preventDefault(); send({ op: "forgot", email, locale: lang }, afterCode("reset_id", "reset")); }}>
+        {field(t("account.email"), email, setEmail, "email", "username")}
+        <div className="row">
+          <button type="submit" className="primary" disabled={busy || !email.trim()}>{t("account.sendCode")}</button>
+          <button type="button" className="link" onClick={() => setMode("signIn")}>{t("account.toSignIn")}</button>
+        </div>
+      </form>
+    );
+  } else {
+    form = (
+      <form onSubmit={(e) => { e.preventDefault(); send({ op: "reset", reset_id: pending.id, code, new_password: password, email }); }}>
+        <p>{t("account.codePrompt", { email })}</p>
+        {field(t("account.code"), formatCode(code), setCode, "text", "one-time-code")}
+        {field(t("account.newPassword"), password, setPassword, "password", "new-password")}
+        <div className="row">
+          <button type="submit" className="primary" disabled={busy || code.replace(/\D/g, "").length < 8 || !password}>{t("account.setPassword")}</button>
+          <button type="button" className="link" onClick={() => setMode("signIn")}>{t("account.toSignIn")}</button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <section className="card" aria-labelledby="h-account" data-testid="account-card">
+      <h2 id="h-account">{t("account.title")}</h2>
+      <p className="muted">{t("account.why")}</p>
+      {info && <p aria-live="polite">{info}</p>}
+      <ErrorLine t={t} e={err} />
+      {form}
+      <AiWayLine t={t} />
+    </section>
+  );
+}
+
+/** Home: one line when the account needs a look (signed out, or the plan keeps live tips closed). */
+export function AccountNote({ t, goSettings }: { t: T; goSettings: () => void }) {
+  const [a, setA] = useState<Answer | null>(null);
+  useEffect(() => {
+    account({ op: "rights" }).then(setA, () => {});
+  }, []);
+  if (!a?.ok || !a.rights) return null;
+  const key = a.rights.basis === "signedOut" ? "account.home.signIn" : tipsLocked(a.rights) ? "account.home.locked" : null;
+  if (!key) return null;
+  return (
+    <p className="note" data-testid="account-note">
+      {t(key)} <button type="button" className="link" onClick={goSettings}>{t("nav.settings")}</button>
+    </p>
+  );
+}

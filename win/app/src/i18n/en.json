@@ -63,7 +63,7 @@
   "home.call.lang": "My language",
   "home.call.start": "Start call",
   "home.call.needsEngine": "Install the speech engine in Settings first.",
-  "home.call.needsKey": "Tips need your Claude API key (Settings). Without it the call is transcribed only.",
+  "home.call.needsKey": "Tips need your Claude API key or Claude Code (Settings). Without either the call is transcribed only.",
   "home.recent.title": "Recent calls",
   "home.recent.empty": "No calls yet. They appear here after your first call.",
   "home.recent.min": "{n} min",

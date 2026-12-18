@@ -34,11 +34,15 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `win/component/` pins the speech engine the shell installs on first start (`python.json`: python-build-standalone
     with SHA-256; `core.lock`: packages with hashes, from `core.in`); update both only with
     `node win/app/scripts/lock-core.mjs` (`python <version> <tag>` for Python), never by hand.
+    `win/component/voices.json` pins the voice model for speaker names (downloaded into `<data>\models` by `setup.rs`).
     `win/audiocap/` is the Windows `audiocap.exe` (Rust, WASAPI; `cargo test` there, `-- --ignored` for the real
     devices); `stage-core.mjs` builds it into the installer, the shell copies it to `<data>\bin` with the recorder.
     In `win/app/src-tauri/src`: `call.rs` starts and stops the recorder (`control/start.json`), `tips.rs` runs the
     tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
-    and the notes, `secret.rs` keeps the Claude key in Credential Manager, `hotkeys.rs` holds the call's
+    and the notes, `secret.rs` keeps the Claude key in Credential Manager, `account.rs` keeps the Pacenote account's session there
+    (`<credentialTarget>/pacenote_session`) and runs the core's `livetips_m0.pn_account` (sign-in, signed entitlements,
+    checked with `ed25519_pure.py`), `speakers.rs` pushes `<stem>.speakers.json` to the tips page, Local AI rows come
+    from `livetips_m0.local_ai`; without a Claude key the AI goes through Claude Code (route `code`, `tips::ai_route`), `hotkeys.rs` holds the call's
     global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs). `npm run build:<line>` signs updates only
     for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.

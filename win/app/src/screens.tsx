@@ -6,6 +6,8 @@ import type { Ctx } from "./ctx";
 import { elapsed } from "./call";
 import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
+import { AccountCard, AccountNote } from "./accountview";
+import { LocalAiCard } from "./localai";
 import { Markdown } from "./markdown";
 import { optional } from "./optional";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
@@ -73,6 +75,12 @@ function EngineInstall({ c }: { c: Ctx }) {
         <button className="primary" disabled={install.running} onClick={c.installEngine}>
           {install.running ? t("firstrun.engine.installing") : t("firstrun.engine.install")}
         </button>
+      )}
+      {ov?.setup?.ready && !!ov.setup.extras?.length && (
+        <p className="muted" data-testid="setup-extras">
+          {t("voices.extra", { items: ov.setup.extras.join(", ") })}{" "}
+          <button disabled={install.running} onClick={c.installEngine}>{t("voices.install")}</button>
+        </p>
       )}
       {install.running && install.step && <p aria-live="polite" data-testid="setup-step">{install.step}</p>}
       {install.running && install.progress && (
@@ -208,6 +216,7 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
         {needsEngine && <p className="note">{t("home.call.needsEngine")} <button type="button" className="link" onClick={goSettings}>{t("nav.settings")}</button></p>}
         {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
         {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
+        <AccountNote t={t} goSettings={goSettings} />
       </form>
       <h2>{t("home.recent.title")}</h2>
       {c.recent.length === 0 ? (
@@ -288,6 +297,7 @@ export function Settings({ c }: { c: Ctx }) {
   return (
     <main className="screen" aria-labelledby="h">
       <Title id="h">{t("settings.title")}</Title>
+      <AccountCard t={t} lang={c.lang} />
       <section className="card" aria-labelledby="h-key">
         <h2 id="h-key">{t("settings.key.title")}</h2>
         {c.hasKey ? (
@@ -297,6 +307,7 @@ export function Settings({ c }: { c: Ctx }) {
         )}
       </section>
       <EngineCard c={c} />
+      <LocalAiCard t={t} />
       <section className="card" aria-labelledby="h-model">
         <h2 id="h-model">{t("settings.model.title")}</h2>
         <SpeedTest c={c} />
