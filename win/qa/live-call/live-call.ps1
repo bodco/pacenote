@@ -71,10 +71,18 @@ public static class PnWin {
 $AE = [System.Windows.Automation.AutomationElement]
 $Here = $PSScriptRoot
 # The window speaks the person's language: every name is looked up in both (win/app/src/i18n, the tips page's own).
-$I18n = foreach ($l in 'en', 'uk') { Get-Content -Raw -Encoding UTF8 (Join-Path $Here "..\..\app\src\i18n\$l.json") | ConvertFrom-Json }
+# The window's own words (win/app/src/i18n), the account's, and the Mac's shared ones (app/Resources/i18n, shared.json)
+$I18n = foreach ($l in 'en', 'uk') {
+    $d = @{}
+    foreach ($f in "..\..\app\src\i18n\$l.json", "..\..\app\src\i18n\account.$l.json", "..\..\..\app\Resources\i18n\$l.json") {
+        $p = Join-Path $Here $f
+        if (Test-Path $p) { (Get-Content -Raw -Encoding UTF8 $p | ConvertFrom-Json).psobject.Properties | ForEach-Object { if (-not $d.ContainsKey($_.Name)) { $d[$_.Name] = $_.Value } } }
+    }
+    $d
+}
 $TipsI18n = @{ 'tips.pause' = @('Pause listening', 'Пауза прослуховування') }
 function L([string]$key, [hashtable]$vars = @{}) {
-    $out = if ($TipsI18n.ContainsKey($key)) { $TipsI18n[$key] } else { foreach ($d in $I18n) { $d.$key } }
+    $out = if ($TipsI18n.ContainsKey($key)) { $TipsI18n[$key] } else { foreach ($d in $I18n) { $d[$key] } }
     foreach ($s in @($out)) { $x = $s; foreach ($k in $vars.Keys) { $x = $x.Replace("{$k}", $vars[$k]) }; $x }
 }
 function Rx([string]$key, [hashtable]$vars = @{}) { '(' + ((L $key $vars | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')' }
@@ -344,6 +352,29 @@ try {
     $nv = Wait-Until { Find-In (Main-Window) (L 'notes.title') } 20
     Shot 'notes'
     Check 'notes shown in the Call ended view' ([bool]$nv)
+    # Copy and Save as Markdown under the notes (Mac parity: the notes view's Copy and Save as)
+    $nc = Find (L 'after.copy') 'Button' 10
+    if ($nc) {
+        Set-Clipboard -Value 'pn-qa-empty'
+        [void](Click-Real $nc); Start-Sleep 1
+        $clip = Get-Clipboard -Raw
+        Check 'notes: Copy puts the notes on the clipboard' ($clip -match 'Friday') "$($clip.Length) characters"
+    } else { Check 'notes: Copy button' $false }
+    $ns = Find (L 'tr.saveMd') 'Button' 5
+    if ($ns) {
+        [void](Click-Real $ns)
+        $dlg = Wait-Until { $w = Windows-Of $proc.Id | Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1; if (-not $w) { $m = Main-Window; if ($m) { $w = $m.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition($AE::ClassNameProperty, '#32770'))) } }; $w } 15
+        if ($dlg) {
+            $target = Join-Path $Shots "$runId-notes.md"
+            $fn = $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1001')))
+            $fn.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($target)
+            $ok = $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1')))
+            [void](Press $ok)
+            $saved = Wait-Until { (Test-Path $target) -and ((Get-Content -Raw -Encoding UTF8 $target) -match 'Friday') } 10
+            Check 'notes: Save as Markdown writes the file' ([bool]$saved) $target
+            Check 'notes: the window says it is saved' ([bool](Wait-Until { (Text-Of (Main-Window)) -match (Rx-Lead 'export.saved') } 5))
+        } else { Check 'notes: Save as opens the save dialog' $false }
+    } else { Check 'notes: Save as Markdown button' $false }
 
     # ---------- what the files say ----------
     $tr = if (Test-Path $md) { Get-Content -Raw -Encoding UTF8 $md } else { '' }
