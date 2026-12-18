@@ -137,6 +137,14 @@ describe("the call page", () => {
     expect(calls.find((c) => c.cmd === "pn_call_page")?.args).toEqual({ id: ROW.id });
   });
 
+  it("a call without notes says they are not written yet, no error and no read", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByLabelText("Open the call Old call with Emily"));
+    expect(await screen.findByText("The notes of this call are not written yet.")).toBeTruthy();
+    expect(screen.queryByTestId("notes-error")).toBeNull();
+    expect(calls.some((c) => c.cmd === "pn_call_notes")).toBe(false);
+  });
+
   it("shows the transcript with a filter and the tips shown", async () => {
     await open();
     fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
