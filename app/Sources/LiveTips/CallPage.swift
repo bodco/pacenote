@@ -46,6 +46,8 @@ final class CallPageModel: ObservableObject {
     @Published private(set) var salesBadge = ""
     @Published private(set) var salesData: [String: Any]?
     @Published private(set) var recordingMeta: RecordingMeta?
+    /// PB-122-int-H (BUG J): at least one part of the recording is on disk (read off the main thread; false while an M2 call's files are wiped).
+    @Published private(set) var recordingOnDisk = false
     @Published private(set) var followUpLanguage = CallLanguage.defaultCode
     @Published private(set) var notionLinks: [String: [String: [String: String]]] = [:]
     /// PB-15 A8: the call's analysis runs (<stem>.analysis.json, latest first) and the rules they are read with.
@@ -112,6 +114,8 @@ final class CallPageModel: ObservableObject {
                 return "\(known)/\(crit.count)"
             }()
             let recMeta = RecordingMeta.load(RecordingFiles.metaPath(transcript: path))
+            let recFolder = RecordingFiles.folder(transcript: path)
+            let recOnDisk = recMeta?.parts.contains { FileManager.default.fileExists(atPath: (recFolder as NSString).appendingPathComponent($0.file)) } ?? false
             let transcriptText = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
             let onDisk = FileManager.default.fileExists(atPath: path)
             let hasNotes = (try? String(contentsOfFile: CallLayout.sidecar(stem, ".notes.md"), encoding: .utf8)).flatMap { MeetingNotes.homeLine($0) } != nil
@@ -141,6 +145,7 @@ final class CallPageModel: ObservableObject {
                     self.salesBadge = salesBadge
                     self.salesData = salesData
                     self.recordingMeta = recMeta
+                    self.recordingOnDisk = recOnDisk
                     self.followUpLanguage = fuLang
                     self.notionLinks = nLinks
                     self.analysisRuns = aRuns

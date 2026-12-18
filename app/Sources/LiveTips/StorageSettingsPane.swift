@@ -18,6 +18,7 @@ struct StorageSettingsData {
     var voiceBytes: Int64?
     var overwrittenBytes: Int64?
     var overwrittenFolder = ""
+    var overwrittenPath = ""       // PB-122-int-I: the folder as a full path, for Open folder
     /// PB-122-int-C: the files in Replaced versions (absolute paths), newest first, at most `overwrittenShown`.
     var overwrittenFiles: [String] = []
     var flagged: [StorageFlaggedFile] = []
@@ -96,6 +97,8 @@ struct StorageSettingsPane: View {
                         Text(L("storage.overwritten.title")).font(PN.sys(13, .semibold))
                         Spacer()
                         Text(data.overwrittenBytes.map(Self.size) ?? "-").foregroundStyle(PN.C.text3)
+                        Button(L("storage.overwritten.openFolder")) { Self.openReplacedFolder(data.overwrittenPath) }
+                            .buttonStyle(.pnSecondary).disabled(data.overwrittenPath.isEmpty)
                     }
                     Text(L("storage.overwritten.sub", ["folder": data.overwrittenFolder, "days": "\(StorageLocalStores.overwrittenKeepDays)"]))
                         .font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
@@ -193,7 +196,8 @@ struct StorageSettingsPane: View {
     private func load() async {
         data.projects = Self.rows(model)
         let support = AppPaths.support, root = Self.voicesRoot
-        let folder = (StorageLocalStores.overwritten(in: support).path as NSString).abbreviatingWithTildeInPath
+        let fullPath = StorageLocalStores.overwritten(in: support).path
+        let folder = (fullPath as NSString).abbreviatingWithTildeInPath
         // PB-122-int-C: an M3 project's copy on this Mac is its project folder
         let copies = model.registry.projects.filter { $0.storageMode == .serverCopy && !$0.root.isEmpty }.map { ($0.slug, $0.root) }
         let shown = Self.overwrittenShown
@@ -203,8 +207,15 @@ struct StorageSettingsPane: View {
             return (StorageLocalStores.size(of: StorageLocalStores.voices(in: root)), StorageLocalStores.size(of: StorageLocalStores.overwritten(in: support)),
                     copySizes, Self.replacedFiles(in: StorageLocalStores.overwritten(in: support), limit: shown))
         }.value
-        data.voiceBytes = sizes.0; data.overwrittenBytes = sizes.1; data.overwrittenFolder = folder
+        data.voiceBytes = sizes.0; data.overwrittenBytes = sizes.1; data.overwrittenFolder = folder; data.overwrittenPath = fullPath
         data.copySizes = sizes.2; data.overwrittenFiles = sizes.3
+    }
+
+    /// PB-122-int-I (BUG N): Open folder. The folder is made first when nothing was replaced yet, so the button always opens it.
+    static func openReplacedFolder(_ path: String) {
+        guard !path.isEmpty else { return }
+        try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true))
     }
 
     /// The files under Replaced versions, newest first. Reads the disk: off the main thread only.

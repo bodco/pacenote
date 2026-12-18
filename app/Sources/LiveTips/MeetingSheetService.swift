@@ -546,6 +546,8 @@ final class SheetJob: ObservableObject, Identifiable {
     private var sink: AnyCancellable?
     private var sawRunning = false
     private var sawPending = false            // 0.10.0 (Meeting Sheet, hardening)
+    private var prepSink: AnyCancellable?     // PB-122-int-I: the server step of an M2 / M3 project runs in PrepRunner
+    private var sawPrepRunning = false
     private(set) var following = false
 
     /// Mirror SheetRunner's state while it builds this call's sheet (queued in Up next until it starts).
@@ -554,11 +556,33 @@ final class SheetJob: ObservableObject, Identifiable {
         sink = r.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.sync(r) } }
         }
+        prepSink = PrepRunner.shared.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.sync(r) } }
+        }
         sync(r)
     }
 
     private func sync(_ r: SheetRunner) {
         guard let id = callID, !done, failed == nil else { return }
+        // PB-122-int-I: the server step (retrieve and download, M2 and M3) runs before the build: show its progress, and when
+        // it ends without a build (offline, signed out, Stop) the job fails with the reason instead of staying at "0% Starting"
+        let pr = PrepRunner.shared
+        if !r.running, r.pendingSwitch == nil, !sawRunning {
+            if pr.running, pr.callID == id {
+                sawPrepRunning = true
+                progress = pr.progress
+                stage = pr.stage
+            } else if sawPrepRunning {
+                sawPrepRunning = false
+                // only an explicit failure of the step ends the job: a step that ended well hands over to the build
+                if let f = pr.failure, !f.isEmpty {
+                    sink = nil; prepSink = nil
+                    failed = Self.serverStepFailure(failure: f, result: pr.result)
+                    SheetJobs.shared.finished(self)
+                    return
+                }
+            }
+        }
         if r.running && r.callID == id {
             sawRunning = true
             progress = r.progress
@@ -590,6 +614,11 @@ final class SheetJob: ObservableObject, Identifiable {
         } else if let m = UpNext.shared.items.first(where: { $0.id == id }), UpNext.shared.prepState(m) == .queued {
             stage = L("badge.queued")
         }
+    }
+
+    /// PB-122-int-I: the line a job shows when the server step ended without a build: the step's own reason.
+    nonisolated static func serverStepFailure(failure: String?, result: String) -> String {
+        SheetJobFailureText.line(failure: failure, result: result) ?? L("sheet.ui.err.noResult")
     }
 
     /// Retry or skip one source that failed: the sidecar takes a small control file next to the request.

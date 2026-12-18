@@ -14,6 +14,7 @@ struct Notice: Identifiable, Equatable {
         case settings(String)                // a Settings tab
         case retry                           // the closure kept by the center
         case finder(String)                  // a file or folder
+        case open(String)                    // PB-122-int-I: open a file (or a folder) with its default app
         case unmute                          // PB-104: turn the mic on in Pacenote again
         case copyDiagnostics                 // PB-243: the helper error card (Diagnostics.copyText)
     }
@@ -32,6 +33,7 @@ struct Notice: Identifiable, Equatable {
         case .settings: return L("common.openSettings")
         case .retry: return L("notice.tryAgain")
         case .finder: return L("notice.showInFinder")
+        case .open: return L("notice.open")
         case .unmute: return L("notice.unmute")
         case .copyDiagnostics: return L("diag.copy")
         case nil: return nil
@@ -125,6 +127,7 @@ final class NoticeCenter: ObservableObject {
         case .settings(let tab): SettingsWindow.show(tab: tab)
         case .retry: retry?()
         case .finder(let p): NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)])
+        case .open(let p): NSWorkspace.shared.open(URL(fileURLWithPath: p))
         case .unmute: Self.unmuteMic()
         case .copyDiagnostics: Diagnostics.copyText()     // its own notice says what was copied
         }

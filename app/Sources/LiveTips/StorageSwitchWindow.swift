@@ -663,6 +663,7 @@ enum StorageSwitchWindow {
 
     static func tell(_ slug: String, mode: StorageMode) {
         NotificationCenter.default.post(name: StorageSwitchWindow.changed, object: nil, userInfo: ["slug": slug, "mode": mode.rawValue])
+        Task { @MainActor in CallHistory.shared.scan() }     // PB-122-int-I (BUG M): the history paths follow the files of the new mode
     }
 
     // MARK: the first-start list ("Use this for all my projects", app-T4)

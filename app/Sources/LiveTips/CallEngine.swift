@@ -1199,6 +1199,8 @@ final class CallEngine {
 
     /// 0.26.0 (review 2): the .notes.md files being written now (the termination handler runs off the main thread).
     static let notesInWork = LockedSet()
+    /// PB-122-int-H (BUG L): the transcripts a follow-up draft is being written from; the upload pass wipes none of them meanwhile.
+    static let followUpInWork = LockedSet()
 
     /// 0.9.5.2 (rules/notes.yaml, schema 2): Make meeting notes on an older call's page: only the ## Meeting notes
     /// section when the notes exist (one request), else the full notes with it. On the "After the call" way.
@@ -2151,7 +2153,7 @@ extension CallEngine {
     /// A call records or finishes, or its tail, notes or Notion page are being written: no pass now. The worker wipes a
     /// call once every file of it is confirmed, so a pass in this time could remove files the after-call work still reads.
     func workspaceAfterCallWork() -> Bool {
-        isRunning || isFinalizing || !Self.tailsRunning.isEmpty || !Self.notesInWork.isEmpty || !Self.notionWrites.isEmpty
+        isRunning || isFinalizing || !Self.tailsRunning.isEmpty || !Self.notesInWork.isEmpty || !Self.notionWrites.isEmpty || !Self.followUpInWork.isEmpty
     }
 
     /// The calls still recording or finishing (the banner waits for them while the server answers).
@@ -2209,6 +2211,14 @@ extension CallEngine {
         let active = state.active
         let swept = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.registerKnownCalls(root: root, bridge: bridge, active: active)) } }
         workspaceNote("register known calls", swept)
+        // PB-122-int-H (BUG K): a call page restores its call's files as `downloaded` copies (key open/<session>/...). They are
+        // never uploaded (only `pending` files go). A copy whose page is gone (a crash, a close that did not run) is wiped here,
+        // on the queue every open and close use; copies of a page that is still open stay until it closes.
+        let openRunner = RemoteOpen.Runner(python: c.engine.sidecarPython, coreDir: c.engine.sidecarDir)
+        let restored = await withCheckedContinuation { k in
+            RemoteOpen.queue.async { k.resume(returning: RemoteOpen.sweepSync(root: root, runner: openRunner, keep: RemoteOpen.activeSessions())) }
+        }
+        workspaceNote("wipe restored copies", restored)
         var known = swept
         if swept.error == nil {
             known = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.refresh(root: root, bridge: bridge)) } }

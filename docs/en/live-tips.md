@@ -3067,7 +3067,11 @@ confirmed it (a project with a read-only copy keeps it in the copy); a project k
   (fragments every 10 seconds): a crash loses at most the last seconds. Quitting Pacenote saves it first. This is the
   layout of a project kept on this Mac only and of the read-only copy; for a project kept on the server alone the file
   is written in the app's temporary workspace, uploaded, and removed from the Mac when the server has confirmed it, and
-  the call page plays it from the server.
+  the call page plays it from the server. Play always opens Pacenote's own player window (sound and video); the
+  recording is never handed to the Mac's default app, because Music or QuickTime could keep a copy of it outside
+  Pacenote's folders. For a project on the server, opening the call page brings back only that call's own files
+  (not the other calls of the series on the same day) as a temporary copy that is never uploaded again; the copy is
+  removed when the page closes, and Show in Finder is hidden while the file is not on this Mac.
 - **Google Drive.** Upload by a click on the call page (the default), or Upload every recording after the call. It goes
   to the account in Settings > Call recording (any account added in Integrations > Google that allows the export), into
   My Drive > Pacenote > <project>, with the `drive.file` permission: Pacenote sees only the files and folders it made.

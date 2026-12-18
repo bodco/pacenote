@@ -102,7 +102,8 @@ func sx3T16Paths() {
            "SX3 T16: with the server down the page says so")
     let ws = "/Users/example/Library/Application Support/Pacenote/workspace/orbit"
     expect(RemoteOpen.ownPrefixes(transcript: ws + "/live/2026-12-01-weekly-sync/weekly-sync.app.md", projectDir: ws)
-           == ["live/2026-12-01-weekly-sync/", "video/weekly-sync.recording"], "SX3 T16: one's own call is its folder and its recordings")
+           == ["live/2026-12-01-weekly-sync/weekly-sync.", "video/weekly-sync.recording"],
+           "SX3 T16: one's own call is its files in its folder (PB-122-int-H: not the folder's other calls) and its recordings")
     expect(RemoteOpen.ownPrefixes(transcript: ws + "/live/weekly-sync.md", projectDir: ws) == ["live/weekly-sync.", "video/weekly-sync.recording"],
            "SX3 T16: a flat legacy call is its stem in live/ and its recordings")
     expect(RemoteOpen.ownPrefixes(transcript: "/Users/example/Projects/Orbit/live/a/a.md", projectDir: ws).isEmpty,
