@@ -4854,8 +4854,11 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   have (for example from PM Control Tower), it asks first: **Make Pacenote's databases** or **Use my databases**.
   Databases you chose before are never replaced.
 - **The connection.** The menu next to the workspace has Reconnect, Create Pacenote's databases, Manage access in
-  Notion and Disconnect (Disconnect forgets the pair on this Mac; the access in Notion itself you remove there). When
-  Notion stops accepting the access, the page asks you to connect again. The integration key still works under
+  Notion and Disconnect (Disconnect forgets the pair and a pasted integration key on this Mac, so the row shows
+  Connect with Notion again; the access in Notion itself you remove there). Reconnect and Disconnect work at any time,
+  also while a connect is running; Reconnect with another Notion account replaces the old workspace. While Pacenote
+  waits for the browser, **Cancel** stops the attempt at once; without an answer it stops by itself after 2 minutes
+  and offers **Try again**. When Notion stops accepting the access, the page asks you to connect again. The integration key still works under
   **Use an integration key instead**; when both are set, the connection wins.
 - **The token before a tool.** Notion's token lasts long, so Pacenote renews it only when Notion refuses it (one renewal
   at a time, through the server). Before the meeting page after a call, the local copy, the risk register and the

@@ -4988,6 +4988,8 @@
  "ntauth.choice.body": "Pacenote can make its own databases on a Pacenote page, or use the databases you shared. If you shared only pages, pick one under Use my databases and Pacenote makes a table (database) inside it.",
  "ntauth.choice.create": "Make Pacenote's databases",
  "ntauth.choice.pick": "Use my databases",
+ "ntauth.tryAgain": "Try again",
+ "ntauth.err.timeout": "Notion did not answer within 2 minutes. Try again, and finish the consent in the browser.",
  "nlc.title": "Keep a local copy of Notion?",
  "nlc.body": "Pacenote keeps a read-only copy of Pacenote's databases and the pages you shared as files in {folder}, refreshed every 2 hours and never during a call. Tips and search then work from this Mac. It stays on this Mac; edit in Notion, not in the files.",
  "nlc.on": "Turn on",
