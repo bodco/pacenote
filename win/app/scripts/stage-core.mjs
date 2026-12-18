@@ -12,7 +12,9 @@ const REPO = join(APP, "..", "..");
 
 // Folders (tracked files under them) and single files, as on the Mac: rules/generated is rebuilt, not shipped.
 export const CORE_DIRS = ["recorder/src", "spikes/m0/livetips_m0", "rules"];
-export const CORE_FILES = ["recorder/config.json", "recorder/bin/read_delta.py", "docs/en/live-tips.md", "docs/uk/live-tips.md"];
+// W8: the skill's preparation rules (localprep.skill_rules, talk_rules) that the Claude API preparation reads.
+export const CORE_FILES = ["recorder/config.json", "recorder/bin/read_delta.py", "docs/en/live-tips.md", "docs/uk/live-tips.md",
+  "skill/references/sweep.md", "skill/references/speech.md", "skill/references/talk.md"];
 export const SKIP = [/\.swift$/, /(^|\/)Info\.plist$/, /^rules\/generated\//, /(^|\/)tests?\//, /(^|\/)test_[^/]*\.py$/];
 
 export function coreFiles(tracked) {
@@ -30,7 +32,7 @@ export function stageCore(out = join(APP, "src-tauri", "core"), repo = REPO) {
     mkdirSync(dirname(join(out, f)), { recursive: true });
     copyFileSync(join(repo, f), join(out, f));
   }
-  for (const f of ["core.lock", "python.json"]) copyFileSync(join(repo, "win", "component", f), join(out, f));
+  for (const f of ["core.lock", "python.json", "voices.json"]) copyFileSync(join(repo, "win", "component", f), join(out, f));
   stageAudiocap(out, repo);
   const version = JSON.parse(readFileSync(join(APP, "package.json"), "utf8")).version;
   const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();

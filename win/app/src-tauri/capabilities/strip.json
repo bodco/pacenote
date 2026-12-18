@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "strip",
+  "description": "The floating call strip: the shell's pn_strip command only, no plugin or core permission.",
+  "windows": ["strip"],
+  "permissions": []
+}
