@@ -40,7 +40,8 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
     and the notes, `secret.rs` keeps the Claude key in Credential Manager, `hotkeys.rs` holds the call's
     global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs). `npm run build:<line>` signs updates only
-    for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
+    for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed,
+    `scripts/publish-win.mjs <line> [--go]` puts the installer and the feed next to the line's Mac download (release only).
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.

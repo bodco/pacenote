@@ -63,8 +63,11 @@ same layout as on the Mac.
 
 ## Updates
 
-A build with an update key checks the line's feed (Prod and Dev each have their own) when you press Check for updates,
-installs a signed update and restarts. Updates never install during a call. A local build without a key says so.
+Prod and Dev each have their own signed feed, next to the line's Mac download: Prod at
+`https://pacenote.bodco.pm/win/latest.json`, Dev at `https://pacenote-volya-api.bodco.pm/updates/win/latest.json`.
+The app looks for an update by itself at start and every 12 hours, and when you press Check for updates. It says when
+one is there; Install update checks the signature, installs it and restarts. Updates never install during a call. A
+local build without a key says so. The installer itself is on the download page, next to the Mac button of each line.
 
 ## Not on Windows yet
 

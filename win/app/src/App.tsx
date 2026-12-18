@@ -15,6 +15,8 @@ import { parseProgress, type Progress } from "./setup";
 
 type Screen = "home" | "settings";
 
+const UPDATE_EVERY_MS = 12 * 60 * 60 * 1000;
+
 export function App() {
   const [lang, setLangState] = useState<Lang>(initialLang);
   const t = useMemo(() => translator(lang), [lang]);
@@ -58,6 +60,20 @@ export function App() {
     document.documentElement.lang = lang;
     optional("pn_set_lang", { lang }).catch(() => {});
   }, [lang]);
+
+  // 18.12: like the Mac (Sparkle), a build with an update key looks for an update by itself: at start and every 12
+  // hours, quietly (no error on screen when offline). It only says so; installing stays the user's click.
+  useEffect(() => {
+    const look = () =>
+      invoke<Update>("pn_update_check").then(
+        (u) => { if (u.enabled) setUpd((old) => (u.available || !old ? u : old)); },
+        () => {},
+      );
+    look();
+    const id = setInterval(look, UPDATE_EVERY_MS);
+    return () => clearInterval(id);
+  }, []);
+
 
   const refreshChoice = () => invoke<Choice>("pn_speech_model").then(setChoice, (e) => report("problem.overview", e));
   const loadRecent = () => {
