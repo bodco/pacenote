@@ -34,6 +34,8 @@ A row can have two layers (for example core + Swift UI): the work is then the se
 | 7 | Presentation mode, sales mode, video recording |
 | - | Mac-only by nature, not needed on Windows |
 
+W15 sweep owns: A8b, A14 (Rewrite notes), A16, A17, B8, B9 (change keys), B10, B11, B12, B13, B14, B16 (meaning search model), B22, B23, B26, C3, C4, C5 (revise), C6 (ask in plain words), C7, C10, C11, C13, D1 (audience, type, languages), D11, D13, D14, D15, D16, D17, E1 (banners without calendar), E2 (edit rows), E3, E4, E5, E6, E7, E8, E8b, F10, G2, G4, G6, G7, G8, G9, H2, H3, H5, H6, H9, H11, H13, H14a, the call agent. Not mine: D2, D3, D5 to D10, D12, B15, B21, B24, B25, slice 4, slice 7.
+
 ## How the Mac app is put together (the facts the rows rest on)
 
 1. **The core is already a separate program.** `CallEngine.swift` starts two child processes: the recorder
