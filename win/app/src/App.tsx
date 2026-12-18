@@ -11,6 +11,8 @@ import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
 import { CallPage } from "./callpage";
+import { startArgs } from "./modes";
+import { RecPicker, TalkScreen, useModes } from "./modesview";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
 import { parseProgress, type Progress } from "./setup";
 
@@ -44,6 +46,7 @@ export function App() {
   const [recent, setRecent] = useState<CallRow[]>([]);
   const [version, setVersion] = useState<string | null>(null);
   const [upd, setUpd] = useState<Update | null>(null);
+  const modes = useModes(() => { setNotesId(null); setScreen("settings"); });
   const [updBusy, setUpdBusy] = useState(false);
 
   // A problem keeps its i18n key, not words: the banner is translated when drawn, so it follows a language change.
@@ -170,7 +173,7 @@ export function App() {
       setQuality(null);
       setAfterCall(false);
       setInCall(true);
-      invoke("pn_call_start", { args: { title, meLang, uiLang: lang } }).catch((e) => {
+      invoke("pn_call_start", { args: { title, meLang, uiLang: lang, ...startArgs(modes.opts) } }).catch((e) => {
         setInCall(false);
         report("problem.start", e);
       });
@@ -202,6 +205,7 @@ export function App() {
       },
     },
     report,
+    modes,
   };
 
   let body;
@@ -211,6 +215,8 @@ export function App() {
     body = <CallScreen key="call" c={ctx} />;
   } else if (afterCall) {
     body = <AfterCall key="after" c={ctx} home={() => setAfterCall(false)} />;
+  } else if (modes.talk) {
+    body = <TalkScreen key={`talk-${modes.talk.id}`} t={t} lang={lang} m={modes} report={report} />;
   } else if (notesId) {
     body = <CallPage key={`call-${notesId}`} c={ctx} id={notesId} back={() => setNotesId(null)} />;
   } else if (screen === "settings") {
@@ -226,8 +232,8 @@ export function App() {
         <span className="brand">{ov?.line.productName ?? "Pacenote"}</span>
         {showNav && (
           <nav aria-label={t("nav.label")}>
-            <button aria-current={screen === "home" && !notesId ? "page" : undefined} onClick={() => { setNotesId(null); setScreen("home"); }}>{t("nav.home")}</button>
-            <button aria-current={screen === "settings" ? "page" : undefined} onClick={() => { setNotesId(null); setScreen("settings"); }}>{t("nav.settings")}</button>
+            <button aria-current={screen === "home" && !notesId ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("home"); }}>{t("nav.home")}</button>
+            <button aria-current={screen === "settings" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("settings"); }}>{t("nav.settings")}</button>
           </nav>
         )}
       </header>
@@ -238,6 +244,7 @@ export function App() {
         </div>
       )}
       {body}
+      <RecPicker t={t} m={modes} report={report} />
     </div>
   );
 }
