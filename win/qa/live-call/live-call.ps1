@@ -22,7 +22,9 @@ param(
     [string]$ReportDir = (Join-Path $HOME 'work\Bodco\Pacenote\qa\windows'),
     [string]$Lock = (Join-Path $HOME 'code\Bodco\Pacenote\private\team\locks\windows-dev.lock'),
     [string]$Secrets = (Join-Path $HOME 'work\Secrets\secrets.env'),
-    [int]$NotesTimeout = 300
+    [int]$NotesTimeout = 300,
+    # a Dev installer to put in place under the lock first (other sessions install theirs between runs)
+    [string]$Installer = ''
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -249,6 +251,14 @@ try {
         catch { if ($waited -ge 1800) { throw "windows-dev.lock is held: $(Get-Content $Lock -ErrorAction SilentlyContinue)" }; if ($waited % 60 -eq 0) { Log "waiting for windows-dev.lock ($(Get-Content $Lock -ErrorAction SilentlyContinue))" }; Start-Sleep 10; $waited += 10 }
     }
     Log "lock taken; AI route: $Ai; call: $Title ($($tl.seconds) s of audio)"
+    if ($Installer) {
+        if (-not (Test-Path $Installer)) { throw "no installer at $Installer" }
+        $ip = Start-Process -FilePath $Installer -ArgumentList '/S' -PassThru -Wait
+        Check 'the Dev installer runs (silent)' ($ip.ExitCode -eq 0) "exit $($ip.ExitCode)"
+    }
+    # other sessions install their own Dev builds: the report names the one this run drove
+    $ver = Get-Content (Join-Path (Split-Path $App) 'core\VERSION') -ErrorAction SilentlyContinue
+    Note "installed Dev build: $(if ($ver) { $ver } else { 'unknown (no core\VERSION)' })"
     if ($Ai -eq 'api') {
         if ([PnWin]::CredExists($CredTarget)) { Note 'the Dev line already had a Claude key in Credential Manager: used it, left it' }
         else {
