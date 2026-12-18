@@ -1,54 +1,237 @@
-// W8 (parity D3/D6): "Prepare" in Start call. The shell runs the core's preparation on the Claude API key (the Mac's
-// apiprep way); the brief is shown here and kept in the call's folder, and it joins the call started with this title.
+// W8 + W13 (parity D5, D3, D6, D12): "Prepare" in Start call is the Meeting Sheet, as on the Mac. Quick: what you
+// know and the sources, then Prepare brief. Expert: the preset and its blocks, the sources' access, the size against
+// one pass, research a site. The core builds the sheet on the Claude API key or Claude Code; the brief, cards and
+// facts are derived from it and join the call started with this title.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
-import { Markdown } from "./markdown";
-import { prepBaseFor, setPrepared, stepText, usePrepared, type Prepared, type PrepStep } from "./prep";
+import { fromResult, prepBaseFor, setPrepared, usePrepared } from "./prep";
+import { ProjectWizard } from "./projects";
+import {
+  parseSources, progressText, type Preset, type PrepResult, type SitePlan, type SizeReport, type Source, type SourceCheck,
+} from "./sheet";
+import { SheetView } from "./sheetview";
+
+type Problem = { key: string; detail: string | null };
+
+export function prepareArgs(c: Ctx, o: { context: string; sources: Source[]; mode: string; preset?: string; blocks?: string[] | null; plan?: string }) {
+  const args: Record<string, unknown> = { title: c.title, languages: [c.meLang], context: o.context, mode: o.mode, sources: o.sources };
+  if (o.preset) args.preset = o.preset;
+  if (o.blocks) args.blocks = o.blocks.map((type, i) => ({ type, visible: true, order: i }));
+  if (o.plan) args.options = { plan: o.plan };
+  return args;
+}
 
 export function PrepareCard({ c }: { c: Ctx }) {
   const { t } = c;
   const prepared = usePrepared();
+  const [mode, setMode] = useState<"quick" | "expert">("quick");
   const [context, setContext] = useState("");
+  const [sourcesText, setSourcesText] = useState("");
+  const [pages, setPages] = useState<Source[]>([]);
   const [busy, setBusy] = useState(false);
-  const [step, setStep] = useState<PrepStep | null>(null);
+  const [step, setStep] = useState<{ stage?: string; progress?: number } | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [noProject, setNoProject] = useState(false);
+  const [wizard, setWizard] = useState(false);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [blockTitles, setBlockTitles] = useState<Record<string, { title?: string }>>({});
+  const [preset, setPreset] = useState("client_sync");
+  const [blocks, setBlocks] = useState<string[] | null>(null);
+  const [checks, setChecks] = useState<SourceCheck[] | null>(null);
+  const [size, setSize] = useState<SizeReport | null>(null);
+  const [plan, setPlan] = useState<"passes" | "compress">("passes");
 
   useEffect(() => {
-    const sub = listen<PrepStep>("pn://prep-line", (e) => setStep(e.payload));
+    const sub = listen<{ stage?: string; progress?: number }>("pn://prep-line", (e) => setStep(e.payload));
     return () => { sub.then((f) => f()); };
   }, []);
 
-  const canPrepare = !busy && !c.inCall && c.hasKey === true && c.title.trim().length > 0;
-  const prepare = () => {
+  // D6: a sheet already made today for this title is shown again (with its freshness), not prepared twice
+  useEffect(() => {
+    const title = c.title.trim();
+    if (!title || busy || (prepared && prepBaseFor(title, prepared))) return;
+    const h = setTimeout(() => {
+      invoke<{ found: boolean; base?: string; sheet_path?: string; brief?: string | null; readiness?: unknown }>("pn_sheet", { cmd: "find", req: { title } })
+        .then((f) => {
+          if (f.found && f.base) setPrepared(fromResult({ prepared: true, base: f.base, sheet: f.sheet_path, briefText: f.brief ?? "", readiness: f.readiness as never }, title));
+        }, () => {});
+    }, 400);
+    return () => clearTimeout(h);
+  }, [c.title, c.projectKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (mode !== "expert" || presets.length) return;
+    invoke<{ presets: Preset[]; blocks: Record<string, { title?: string }>; default: string }>("pn_sheet", { cmd: "presets", req: {} })
+      .then((r) => { setPresets(r.presets); setBlockTitles(r.blocks); }, (e) => c.report("problem.sheet", e));
+  }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const sources = [...parseSources(sourcesText), ...pages];
+  const presetBlocks = presets.find((p) => p.id === preset)?.blocks ?? [];
+  const chosenBlocks = blocks ?? presetBlocks;
+  const canPrepare = !busy && !c.inCall && c.title.trim().length > 0 && c.aiReady;
+  const args = (o?: Partial<{ refresh: boolean; base: string }>) => ({
+    ...prepareArgs(c, { context, sources, mode, preset: mode === "expert" ? preset : undefined,
+      blocks: mode === "expert" && blocks ? blocks : null, plan: size?.state === "too_much" ? plan : undefined }),
+    ...o,
+  });
+
+  const run = (o?: Partial<{ refresh: boolean; base: string }>) => {
     setBusy(true);
     setStep(null);
-    invoke<Prepared>("pn_prepare", { args: { title: c.title, meLang: c.meLang, context } }).then(
-      (p) => { setPrepared(p); setBusy(false); },
-      (e) => { setBusy(false); c.report("problem.prepare", e); },
-    );
+    setProblem(null);
+    setNoProject(false);
+    invoke<PrepResult>("pn_prepare", { args: args(o) }).then((r) => {
+      setBusy(false);
+      if (r.prepared) setPrepared(fromResult(r, c.title));
+      else if (r.cause === "no_project") setNoProject(true);
+      else setProblem({ key: r.key || "prep.err.other", detail: r.error && r.error !== r.key ? r.error : null });
+    }, (e) => { setBusy(false); setProblem({ key: "problem.prepare", detail: String(e) }); });
   };
-  const joins = prepared && prepBaseFor(c.title, prepared) !== null;
+
+  const draft = (what: "sources" | "size") =>
+    invoke<{ sources?: SourceCheck[] } & SizeReport>("pn_sheet", { cmd: "draft", req: { ...args(), what } }).then((r) => {
+      if (what === "sources") setChecks(r.sources ?? []);
+      else setSize(r);
+    }, (e) => c.report("problem.sheet", e));
+
+  if (wizard) {
+    return <ProjectWizard c={c} onCancel={() => setWizard(false)} onDone={() => { setWizard(false); c.projectChanged(); run(); }} />;
+  }
 
   return (
     <section className="card" aria-labelledby="h-prep" data-testid="prepare">
       <h2 id="h-prep">{t("prep.title")}</h2>
+      <div className="row" role="radiogroup" aria-label={t("sheet.mode")}>
+        <label className="check"><input type="radio" checked={mode === "quick"} onChange={() => setMode("quick")} />{t("sheet.mode.quick")}</label>
+        <label className="check"><input type="radio" checked={mode === "expert"} onChange={() => setMode("expert")} />{t("sheet.mode.expert")}</label>
+      </div>
       <textarea aria-label={t("prep.context")} placeholder={t("prep.contextPlaceholder")} rows={3} value={context}
         disabled={busy} onChange={(e) => setContext(e.target.value)} />
-      <div className="row">
-        <button type="button" disabled={!canPrepare} onClick={prepare}>{prepared ? t("prep.again") : t("prep.run")}</button>
-        {busy && <span className="muted" aria-live="polite" data-testid="prep-step">{stepText(t, step)}</span>}
-      </div>
-      {c.hasKey === false && <p className="muted">{t("prep.needsKey")}</p>}
-      {prepared && (
-        <>
-          <p className={joins ? "muted" : "note"} data-testid="prep-joins">
-            {joins ? t("prep.joins", { title: prepared.title }) : t("prep.otherTitle", { title: prepared.title })}
-            {prepared.costUsd != null && prepared.costUsd > 0 ? ` ${t("prep.cost", { usd: prepared.costUsd.toFixed(2) })}` : ""}
-          </p>
-          <article className="brief" data-testid="prep-brief"><Markdown text={prepared.brief} /></article>
-        </>
+      <textarea aria-label={t("sheet.sources")} placeholder={t("sheet.sourcesPlaceholder")} rows={2} value={sourcesText}
+        disabled={busy} onChange={(e) => { setSourcesText(e.target.value); setChecks(null); setSize(null); }} />
+      {pages.length > 0 && <p className="muted" data-testid="site-pages">{t("site.added", { n: pages.length })} <button type="button" className="link" onClick={() => setPages([])}>{t("app.remove")}</button></p>}
+      {mode === "expert" && (
+        <div className="expert" data-testid="expert">
+          <label>{t("sheet.preset")}
+            <select value={preset} onChange={(e) => { setPreset(e.target.value); setBlocks(null); }}>
+              {presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+          <fieldset>
+            <legend>{t("sheet.blocks")}</legend>
+            {presetBlocks.map((b) => (
+              <label key={b} className="check">
+                <input type="checkbox" checked={chosenBlocks.includes(b)}
+                  onChange={(e) => setBlocks(e.target.checked ? [...chosenBlocks, b] : chosenBlocks.filter((x) => x !== b))} />
+                {blockTitles[b]?.title ?? b}
+              </label>
+            ))}
+          </fieldset>
+          <div className="row">
+            <button type="button" disabled={busy} onClick={() => draft("sources")}>{t("sheet.checkSources")}</button>
+            <button type="button" disabled={busy} onClick={() => draft("size")}>{t("sheet.checkSize")}</button>
+          </div>
+          {checks && (
+            <ul className="plain" data-testid="source-checks">
+              {checks.length === 0 && <li className="muted">{t("sheet.noSources")}</li>}
+              {checks.map((s) => (
+                <li key={s.id}>
+                  <b>{s.title || s.id}</b> <span className={s.access === "ok" ? "muted" : "warn"}>{t(`sheet.access.${s.access ?? "pending"}`)}</span>
+                  {s.size_tokens ? <span className="muted"> {t("sheet.tokens", { n: s.size_tokens })}</span> : null}
+                  {s.access !== "ok" && (s.access_reason || s.reason) ? <span className="muted"> {s.access_reason || s.reason}</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {size && (
+            <div data-testid="size">
+              <p className={size.state === "too_much" ? "warn" : "muted"}>{t(`sheet.size.${size.state ?? "fits"}`, { n: size.total_tokens ?? 0, window: size.window ?? 0 })}</p>
+              {size.state === "too_much" && (
+                <div className="row">
+                  <label className="check"><input type="radio" checked={plan === "passes"} onChange={() => setPlan("passes")} />{t("sheet.plan.passes")}</label>
+                  <label className="check"><input type="radio" checked={plan === "compress"} onChange={() => setPlan("compress")} />{t("sheet.plan.compress")}</label>
+                </div>
+              )}
+            </div>
+          )}
+          <SiteResearch c={c} links={parseSources(sourcesText).filter((s) => s.uri).map((s) => s.uri as string)}
+            onPages={(p) => setPages((old) => [...old.filter((x) => !p.some((y) => y.uri === x.uri)), ...p])} />
+        </div>
       )}
+      <div className="row">
+        <button type="button" className="primary" disabled={!canPrepare} onClick={() => run()}>{prepared ? t("prep.again") : t("sheet.prepare")}</button>
+        {busy && <span className="muted" aria-live="polite" data-testid="prep-step">{progressText(t, step)}</span>}
+      </div>
+      {!c.aiReady && <p className="muted">{t("sheet.needsAi")}</p>}
+      {noProject && (
+        <p className="note" data-testid="no-project">{t("sheet.noProject.offer")} <button type="button" className="link" onClick={() => setWizard(true)}>{t("sheet.noProject.create")}</button></p>
+      )}
+      {problem && <p className="warn" role="alert" data-testid="prep-problem">{t(problem.key)}{problem.detail ? <span className="muted"> {problem.detail}</span> : null}</p>}
+      {prepared && <SheetView c={c} prepared={prepared} joins={!!prepBaseFor(c.title, prepared)} refresh={(o) => run({ refresh: true, base: prepared.base, ...o })} busy={busy} />}
     </section>
+  );
+}
+
+/** Research a site (SheetSiteResearch): the core plans the site's pages, the PM ticks them, the core reads them. */
+function SiteResearch({ c, links, onPages }: { c: Ctx; links: string[]; onPages: (p: Source[]) => void }) {
+  const { t } = c;
+  const [url, setUrl] = useState<string | null>(null);
+  const [plan, setPlan] = useState<SitePlan | null>(null);
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [line, setLine] = useState<string | null>(null);
+  useEffect(() => {
+    const sub = listen<{ progress?: { stage?: string; url?: string } }>("pn://sheet-line", (e) => setLine(e.payload.progress?.url ?? null));
+    return () => { sub.then((f) => f()); };
+  }, []);
+  if (links.length === 0) return null;
+  const start = (u: string) => {
+    setUrl(u);
+    setBusy(true);
+    setPlan(null);
+    invoke<SitePlan>("pn_sheet", { cmd: "site", req: { what: "plan", url: u, title: c.title } }).then((p) => {
+      setBusy(false);
+      setPlan(p);
+      setTicked((p.pages ?? []).filter((x) => x.planned).slice(0, 15).map((x) => x.url));
+    }, (e) => { setBusy(false); c.report("problem.site", e); });
+  };
+  const read = () => {
+    if (!plan) return;
+    setBusy(true);
+    invoke<{ sources?: (Source & { empty?: boolean })[]; summary?: { read?: number } }>("pn_sheet", { cmd: "site", req: { what: "fetch", plan, ticked, title: c.title } })
+      .then((r) => {
+        setBusy(false);
+        setLine(null);
+        onPages((r.sources ?? []).filter((s) => !s.empty).map((s) => ({ ...s, type: "web_page", parent_uri: url ?? undefined })));
+        setPlan(null);
+      }, (e) => { setBusy(false); c.report("problem.site", e); });
+  };
+  return (
+    <div className="site" data-testid="site">
+      <div className="row">
+        {links.map((u) => <button key={u} type="button" disabled={busy || c.inCall} onClick={() => start(u)}>{t("site.research", { url: u })}</button>)}
+      </div>
+      {busy && <p className="muted" aria-live="polite">{line ? t("site.reading", { url: line }) : t("site.planning")}</p>}
+      {plan?.error && <p className="warn">{plan.error}</p>}
+      {plan?.pages && (
+        <div>
+          <p className="muted">{t("site.pick", { n: ticked.length, total: plan.pages.length })}</p>
+          <ul className="plain pages">
+            {plan.pages.slice(0, 30).map((p) => (
+              <li key={p.url}><label className="check">
+                <input type="checkbox" checked={ticked.includes(p.url)} onChange={(e) => setTicked(e.target.checked ? [...ticked, p.url].slice(0, 30) : ticked.filter((x) => x !== p.url))} />
+                {p.path || p.url}{p.est_tokens ? <span className="muted"> {t("sheet.tokens", { n: p.est_tokens })}</span> : null}
+              </label></li>
+            ))}
+          </ul>
+          <div className="row">
+            <button type="button" className="primary" disabled={busy || ticked.length === 0} onClick={read}>{t("site.read", { n: ticked.length })}</button>
+            <button type="button" onClick={() => setPlan(null)}>{t("app.cancel")}</button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

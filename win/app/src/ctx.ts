@@ -45,6 +45,11 @@ export type Ctx = {
   update: { info: Update | null; busy: boolean; check: () => void; install: () => void };
   /** Shows a problem: `what` is the i18n key of a plain lead line, `e` the raw error, shown only under Details. */
   report: (what: string, e: unknown) => void;
+  /** W13: an AI can prepare (a Claude key, or Claude Code signed in on this computer) */
+  aiReady: boolean;
+  /** W13: changes when the current project changes (the window reloads what belongs to the project) */
+  projectKey: string;
+  projectChanged: () => void;
 };
 
 /** A problem the window shows: a translated lead (i18n key, translated at render) and the raw text for Details. */

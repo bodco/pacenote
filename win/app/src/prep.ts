@@ -2,8 +2,19 @@
 // so the call's start can hand its base to the shell (the brief joins the call only when the title is the same).
 import { useSyncExternalStore } from "react";
 import type { T } from "./i18n";
+import type { PrepResult, Readiness } from "./sheet";
 
-export type Prepared = { title: string; base: string; brief: string; costUsd: number | null };
+export type Prepared = {
+  title: string; base: string; brief: string; costUsd: number | null;
+  /** W13: the Meeting Sheet the brief is derived from, its readiness, and a build the core skipped (nothing changed) */
+  sheet?: string; readiness?: Readiness | null; reused?: boolean;
+};
+
+/** W13: the core's answer of a finished preparation (sheetcall prepare, or a found sheet) as the window keeps it. */
+export function fromResult(r: PrepResult, title: string): Prepared {
+  return { title: r.title || title, base: r.base ?? "", brief: r.briefText ?? "", costUsd: r.cost_usd ?? null,
+    sheet: r.sheet, readiness: r.readiness ?? null, reused: !!r.reused };
+}
 export type PrepStep = { stage: string; pass: string | null; step: number | null; steps: number | null };
 
 let current: Prepared | null = null;

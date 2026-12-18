@@ -13,7 +13,8 @@ import { optional } from "./optional";
 import { CallPage } from "./callpage";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
 import { parseProgress, type Progress } from "./setup";
-import { prepBaseFor } from "./prep";
+import { prepBaseFor, setPrepared } from "./prep";
+import type { AiWay } from "./account";
 
 type Screen = "home" | "settings";
 
@@ -46,6 +47,8 @@ export function App() {
   const [version, setVersion] = useState<string | null>(null);
   const [upd, setUpd] = useState<Update | null>(null);
   const [updBusy, setUpdBusy] = useState(false);
+  const [claudeCode, setClaudeCode] = useState(false);
+  const [projectKey, setProjectKey] = useState("0");
 
   // A problem keeps its i18n key, not words: the banner is translated when drawn, so it follows a language change.
   const report = (what: string, e: unknown) => setErr(problemOf(what, e));
@@ -75,6 +78,7 @@ export function App() {
     load();
     loadRecent();
     invoke<boolean>("pn_key_status").then(setHasKey, () => setHasKey(false));
+    optional<AiWay>("pn_ai_way").then((r) => setClaudeCode(r.available && r.value.claudeCode), () => {});
     getVersion().then(setVersion, () => {});
     invoke<CallView | null>("pn_call_state").then((v) => {
       if (v) {
@@ -173,7 +177,12 @@ export function App() {
       setInCall(true);
       invoke("pn_call_start", { args: { title, meLang, uiLang: lang, prepBase: prepBaseFor(title) ?? undefined } }).catch((e) => {
         setInCall(false);
-        report("problem.start", e);
+        // D2: one call per meeting; the shell names the window that holds it
+        const raw = e == null ? "" : String(e);
+        if (raw.startsWith("call.heldElsewhere")) {
+          const holder = raw.split(":").slice(1).join(":").trim();
+          report(holder ? t("call.heldElsewhere", { holder }) : t("call.heldElsewhere.unnamed"), null);
+        } else report("problem.start", e);
       });
     },
     openCall: (what, id) => invoke("pn_open_call", id ? { what, id } : { what }).catch((e) => report("problem.folder", e)),
@@ -203,6 +212,13 @@ export function App() {
       },
     },
     report,
+    aiReady: hasKey === true || claudeCode,
+    projectKey,
+    projectChanged: () => {
+      setPrepared(null);
+      loadRecent();
+      setProjectKey(String(Date.now()));
+    },
   };
 
   let body;
