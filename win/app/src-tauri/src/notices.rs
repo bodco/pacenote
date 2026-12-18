@@ -223,6 +223,10 @@ pub struct Texts {
     pub shortcut_taken: &'static str,
     pub copy_diag: &'static str,
     pub waiting: &'static str,
+    pub link_not_found: &'static str,
+    pub link_damaged: &'static str,
+    pub link_project: &'static str,
+    pub link_invite: &'static str,
 }
 
 pub fn texts(lang: &str) -> Texts {
@@ -246,6 +250,10 @@ pub fn texts(lang: &str) -> Texts {
             engine_failed: "Рушій підказок не запустився. Дзвінок записується, підказок не буде. Причина в logs\\window.log.",
             recorder_stopped: "Запис зупинився сам. Транскрипт до цієї миті збережено.",
             shortcut_taken: "Інша програма вже тримає комбінацію {key}. Дзвінок іде без неї.",
+            link_not_found: "Цього дзвінка немає на цьому ПК.",
+            link_damaged: "Це посилання Pacenote пошкоджене, його не відкрито.",
+            link_project: "Проєктів на Windows ще немає: відкрито новий дзвінок, без проєкту.",
+            link_invite: "Запрошення поки приймається в Pacenote на Маку.",
             copy_diag: "Скопіювати діагностику",
             waiting: "чекає повідомлення",
         }
@@ -269,6 +277,10 @@ pub fn texts(lang: &str) -> Texts {
             engine_failed: "The tips engine did not start. The call is recorded without tips. The cause is in logs\\window.log.",
             recorder_stopped: "The recording stopped by itself. The transcript up to now is saved.",
             shortcut_taken: "Another app already holds {key}. The call goes on without it.",
+            link_not_found: "This call is not on this PC.",
+            link_damaged: "This Pacenote link is damaged, so it was not opened.",
+            link_project: "Projects are not on Windows yet: a new call opens without a project.",
+            link_invite: "For now, answer the invitation in Pacenote on the Mac.",
             copy_diag: "Copy diagnostics",
             waiting: "a notice is waiting",
         }

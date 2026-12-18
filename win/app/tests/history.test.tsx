@@ -206,6 +206,21 @@ describe("the call page", () => {
     expect((await screen.findByTestId("followup-error")).textContent).toContain("Could not write the follow-up email.");
   });
 
+  it("W15: a pacenote://call link the app started with opens that call's page", async () => {
+    let given = false;
+    answers.pn_take_link = () => (given ? null : ((given = true), { kind: "call", id: ROW.id }));
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Weekly sync with Mike" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Summary" })).toBeTruthy();
+  });
+
+  it("W15: a pacenote://start link fills the title on Home and never starts a call", async () => {
+    answers.pn_take_link = { kind: "start", title: "Pricing review" };
+    render(<App />);
+    expect(await screen.findByDisplayValue("Pricing review")).toBeTruthy();
+    expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(false);
+  });
+
   it("W15: Delete call says what goes and sends the call's id only", async () => {
     answers.pn_call_delete = { key: "k", files: ["a", "b"], folder: "f", bytes: 1_400_000, state: "deleted" };
     await open();

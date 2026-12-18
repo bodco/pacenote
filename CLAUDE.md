@@ -51,7 +51,7 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     agenda, On you, EditLog `edits.jsonl`), `notices.rs` is the notice and question center (`notices.tsx` draws it),
     `settings.rs` reads and writes `<data>\settings.json` through `livetips_m0.app_settings` (schema
     `rules/settings.schema.json`, the AppConfig names) and the Run key for start at sign-in, `diag.rs` runs
-    `livetips_m0.diagnostics` (check, redacted text, support bundle), `aijobs.rs` builds the AI one-shots outside a call
+    `livetips_m0.diagnostics` (check, redacted text, support bundle), `links.rs` registers and parses `pacenote://` links (the CallLink and StartLink contract), `aijobs.rs` builds the AI one-shots outside a call
     (Ask about Pacenote `docs_ask`, follow-up with revise) on the key or Claude Code; the call page's Export and Delete
     run `livetips_m0.doc_export` and `livetips_m0.call_files` (`w15callpage.tsx`), Settings cards are `w15settings.tsx`
     and `w15help.tsx`.

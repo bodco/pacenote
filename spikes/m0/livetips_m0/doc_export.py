@@ -215,15 +215,8 @@ def title_of(transcript) -> str:
 
 
 def notes_path(transcript) -> Path | None:
-    for suf in (".notes.md",):
-        p = call_layout.sidecar_of(transcript, suf)
-        if p.exists():
-            return p
-    t = Path(transcript)
-    for cand in (t.with_name(t.name[:-3] + ".notes.md"),):
-        if cand.exists():
-            return cand
-    return None
+    p = call_layout.sidecar_of(transcript, ".notes.md")
+    return p if p.exists() else None
 
 
 def sections(notes: str) -> list:

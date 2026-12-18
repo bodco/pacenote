@@ -155,6 +155,14 @@ Settings > Help and diagnostics:
   Explorer. Both cut your user folder and anything that looks like a key, hold no transcript and no call, and are never
   sent: you choose whom to give them.
 
+## Links
+
+`pacenote://call/<id>` (Copy link on the Mac, or a Notion page) opens that call's page when the call is on this PC.
+`pacenote://start?title=...` opens Home with the title filled in; it never starts recording, you press Start call.
+A project or a meeting in the link is not on Windows yet, so a new call opens without it and a notice says so. An
+invitation link brings Pacenote forward and says to answer it on the Mac for now. A damaged link opens nothing. Windows
+asks once which app opens Pacenote links; Prod takes them when Prod and Dev are both installed.
+
 ## Updates
 
 A build with an update key checks the line's feed (Prod and Dev each have their own) when you press Check for updates,

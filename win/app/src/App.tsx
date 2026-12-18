@@ -19,6 +19,8 @@ import { parseProgress, type Progress } from "./setup";
 
 type Screen = "home" | "settings";
 
+type LinkEvent = { kind: "call"; id: string } | { kind: "start"; title?: string | null };
+
 export function App() {
   const [lang, setLangState] = useState<Lang>(initialLang);
   const t = useMemo(() => translator(lang), [lang]);
@@ -74,11 +76,25 @@ export function App() {
       if (o.core && o.setup?.ready !== false) refreshChoice();
     }, (e) => report("problem.overview", e));
 
+  // W15 (D15): what a pacenote:// link opens; the shell already checked it and found the call
+  const takeLink = (l: LinkEvent) => {
+    optional("pn_take_link").catch(() => {});
+    if (l.kind === "call") {
+      loadRecent();
+      setNotesId(l.id);
+    } else {
+      setNotesId(null);
+      setScreen("home");
+      if (l.title) setTitle(l.title);
+    }
+  };
   useEffect(() => {
     load();
     loadRecent();
     invoke<boolean>("pn_key_status").then(setHasKey, () => setHasKey(false));
     getVersion().then(setVersion, () => {});
+    // W15 (D15): a link the app was started with
+    optional<LinkEvent | null>("pn_take_link").then((r) => { if (r.available && r.value) takeLink(r.value); }, () => {});
     // W15 (H13): the saved look (light, dark or as Windows)
     optional<SettingsView>("pn_settings_get").then((r) => r.available && applyAppearance(r.value.settings.appearance), () => {});
     invoke<CallView | null>("pn_call_state").then((v) => {
@@ -107,6 +123,8 @@ export function App() {
         if (e.payload.ok) loadRecent();
       }),
       listen<Quality>("pn://call-quality", (e) => setQuality(e.payload)),
+      // W15 (D15): a pacenote:// link: a call page, or the call form with its title
+      listen<LinkEvent>("pn://link", (e) => { takeLink(e.payload); }),
       // W15: Home or Settings from the tips window's menu (the call goes on)
       listen<string>("pn://goto", (e) => {
         if (e.payload === "home" || e.payload === "settings") {

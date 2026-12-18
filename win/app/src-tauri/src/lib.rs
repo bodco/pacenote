@@ -6,6 +6,7 @@ pub mod aijobs;
 pub mod call;
 pub mod calls;
 pub mod diag;
+pub mod links;
 pub mod history;
 pub mod hotkeys;
 pub mod job;
@@ -1197,6 +1198,117 @@ async fn pn_ask_about(bundled: State<'_, Bundled>, question: String, lang: Strin
     .await
 }
 
+/// W15 (D11): open a meeting in the right place. Without `way`: the ways this PC has, ranked by what worked
+/// (`livetips_m0.meeting_launch plan`); with `auto` the first opens at once. With `way`: opens that one and remembers
+/// it; `wrong` marks the last start of the series with that way as the wrong place.
+#[tauri::command]
+async fn pn_open_meeting(
+    bundled: State<'_, Bundled>,
+    link: String,
+    series: Option<String>,
+    way: Option<String>,
+    wrong: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let (core, data) = core_and_data(&bundled)?;
+    let lang = ui_lang();
+    off_main(move || {
+        let run = |op: &str, extra: &[&str]| {
+            let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.meeting_launch");
+            c.args([op, "--link", &link, "--series", series.as_deref().unwrap_or(""), "--lang", &lang]).args(extra);
+            one_shot(c)
+        };
+        if wrong.unwrap_or(false) {
+            return run("record", &["--way", way.as_deref().unwrap_or(""), "--wrong"]);
+        }
+        let mut plan = run("plan", &[])?;
+        let pick = match &way {
+            Some(id) => plan["ways"].as_array().and_then(|w| w.iter().find(|x| x["id"] == id.as_str()).cloned()),
+            None if plan["auto"] == true => plan["ways"].get(0).cloned(),
+            None => None,
+        };
+        if let Some(w) = pick {
+            meeting_open(&w)?;
+            run("record", &["--way", w["id"].as_str().unwrap_or("")])?;
+            plan["opened"] = w["id"].clone();
+        }
+        Ok(plan)
+    })
+    .await
+}
+
+/// Runs one way of a meeting plan: Chrome's own exe with its arguments, or a meeting link handed to Windows. Anything
+/// else (another program, a file link) is refused.
+fn meeting_open(w: &serde_json::Value) -> Result<(), String> {
+    if let Some(argv) = w["argv"].as_array() {
+        let a: Vec<String> = argv.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+        let exe = a.first().ok_or("No program")?;
+        if !exe.to_ascii_lowercase().ends_with("\\chrome.exe") || !std::path::Path::new(exe).is_file() {
+            return Err("Only Chrome opens a meeting".into());
+        }
+        std::process::Command::new(exe).args(&a[1..]).spawn().map(|_| ()).map_err(|e| e.to_string())
+    } else if let Some(u) = w["url"].as_str() {
+        let low = u.to_ascii_lowercase();
+        if !["https://", "http://", "zoommtg://", "msteams:/"].iter().any(|p| low.starts_with(p)) {
+            return Err("Not a meeting link".into());
+        }
+        std::process::Command::new("explorer.exe").arg(u).spawn().map(|_| ()).map_err(|e| e.to_string())
+    } else {
+        Err("Nothing to open".into())
+    }
+}
+
+/// W15 (D15): a link waiting for the window (the first start opens with it), with its time.
+struct PendingLink(std::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>);
+
+/// W15 (D15): what a `pacenote://` link does on Windows: a call page, the call form with a title, or a notice.
+fn open_link(app: &AppHandle, url: &str) {
+    let Some(l) = links::parse(url) else { return };
+    if let Ok(d) = line::data_dir(&line::current(), line::appdata()) {
+        tips::log_window(&d, &format!("link: {}", match &l { links::Link::Call(_) => "call", links::Link::Start { .. } => "start", links::Link::Invite(_) => "invite", links::Link::Malformed(w) => w }));
+    }
+    let t = notices::texts(&ui_lang());
+    let ev = match &l {
+        links::Link::Call(key) => {
+            let ids: Vec<String> = project_dir(app).map(|p| calls::list(&p).into_iter().map(|r| r.id).collect()).unwrap_or_default();
+            match links::resolve(key, ids.iter().map(String::as_str)) {
+                Some(id) => serde_json::json!({"kind": "call", "id": id}),
+                None => {
+                    notices::post(app, t.link_not_found, notices::Level::Info, None);
+                    return;
+                }
+            }
+        }
+        links::Link::Start { project, meeting, title } => {
+            if project.is_some() || meeting.is_some() {
+                notices::post(app, t.link_project, notices::Level::Info, None);
+            }
+            serde_json::json!({"kind": "start", "title": title})
+        }
+        links::Link::Invite(_) => {
+            notices::post(app, t.link_invite, notices::Level::Info, None);
+            return;
+        }
+        links::Link::Malformed(_) => {
+            notices::post(app, t.link_damaged, notices::Level::Warning, None);
+            return;
+        }
+    };
+    if let Some(p) = app.try_state::<PendingLink>() {
+        if let Ok(mut g) = p.0.lock() {
+            *g = Some((std::time::Instant::now(), ev.clone()));
+        }
+    }
+    let _ = app.emit("pn://link", ev);
+}
+
+/// W15 (D15): the link the window has not taken yet (at most PENDING_MAX_S old), once.
+#[tauri::command]
+fn pn_take_link(app: AppHandle) -> Option<serde_json::Value> {
+    let p = app.try_state::<PendingLink>()?;
+    let mut g = p.0.lock().ok()?;
+    g.take().filter(|(at, _)| at.elapsed().as_secs() <= links::PENDING_MAX_S).map(|(_, v)| v)
+}
+
 #[tauri::command]
 fn pn_set_lang(app: AppHandle, lang: String) -> Result<(), String> {
     let m = app.try_state::<CallMenu>().ok_or("The tray is not ready")?;
@@ -1259,7 +1371,12 @@ fn show_main(app: &AppHandle) {
 pub fn run() {
     let l = line::current();
     let mut builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            show_main(app);
+            if let Some(u) = links::find(&args) {
+                open_link(app, &u);
+            }
+        }))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -1287,10 +1404,29 @@ pub fn run() {
         .manage(TipsPage::default())
         .manage(notices::State::default())
         .manage(BoundKeys::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite])
+        .manage(PendingLink(std::sync::Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             notices::start_timer(app.handle().clone());
+            // W15 (D15): pacenote:// opens this app (per user, no admin; Prod always claims it), and a first start
+            // with a link opens it once the window asks for it (pn_take_link)
+            {
+                let h = app.handle().clone();
+                std::thread::spawn(move || {
+                    let l = line::current();
+                    if let Ok(exe) = std::env::current_exe() {
+                        if let Err(e) = links::ensure(&exe.display().to_string(), &l.product_name, l.line == "prod") {
+                            if let Ok(d) = line::data_dir(&l, line::appdata()) {
+                                tips::log_window(&d, &format!("link scheme not registered: {e}"));
+                            }
+                        }
+                    }
+                    if let Some(u) = links::find(&std::env::args().collect::<Vec<_>>()) {
+                        open_link(&h, &u);
+                    }
+                });
+            }
             // W15 (H9): started by the Run key at sign-in: the tray only, the window stays closed
             if settings::started_in_tray(&std::env::args().collect::<Vec<_>>()) {
                 if let Some(w) = app.get_webview_window("main") {
@@ -1350,6 +1486,14 @@ pub fn run() {
 
 #[cfg(test)]
 mod w15_tests {
+    #[test]
+    fn a_meeting_opens_only_through_chrome_or_a_meeting_link() {
+        assert!(super::meeting_open(&serde_json::json!({"argv": ["C:\\Windows\\System32\\calc.exe", "x"]})).is_err());
+        assert!(super::meeting_open(&serde_json::json!({"url": "file:///C:/Windows/System32/calc.exe"})).is_err());
+        assert!(super::meeting_open(&serde_json::json!({"url": "ms-settings:privacy"})).is_err());
+        assert!(super::meeting_open(&serde_json::json!({})).is_err());
+    }
+
     #[test]
     fn notes_are_stale_only_when_the_speakers_changed_after_them() {
         let d = std::env::temp_dir().join(format!("pn-w15-stale-{}", std::process::id()));
