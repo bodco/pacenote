@@ -83,6 +83,8 @@ class GraphFake(FakeObjectsServer):
                 "parts": payload["parts"], "run_state": "active", "activated": True, "replayed": replayed,
                 "accepted": dict(acc, names=0, evidence=0), "rejected": {}}).encode())
         if method == "POST" and path == "/v1/graph/override":
+            if not self.ingests:                                    # no graph run holds the target yet (graph_admin: 404)
+                return _problem(404, "not_found", "graph_target_not_found")
             self.overrides.append(payload)
             return A.Response(200, {}, json.dumps({"ok": True}).encode())
         if method == "GET" and path == "/v1/graph/edits":
@@ -289,6 +291,120 @@ def test_a_changed_file_is_a_listed_reject_queued_for_reading_and_does_not_hold_
     assert not rig.fake.ingests
     pending = rig.st.q("SELECT count(*) FROM revision WHERE extract_state='pending' AND superseded_at IS NULL")[0][0]
     assert pending >= 1                                            # back in the queue for the backfill's reading
+
+
+def test_review_override_404_after_changed_file(rig):
+    """Fix round 1: the override of a run the server refused answers 404. It is `unplaced`, never read back, and does not
+    hold the flip; a later pass that gets a run accepted sends it again."""
+    rig.fake.hashes[TRANSCRIPT] = "sha256:" + "0" * 64
+    orig = rig.fake._graph
+
+    def g(method, path, query, payload):
+        if method == "POST" and path == "/v1/graph/override":
+            return _problem(404, "not_found", "graph_target_not_found")
+        return orig(method, path, query, payload)
+    rig.fake._graph = g
+    st = migrate(rig)
+    assert st["state"] == "done", st
+    assert not rig.fake.overrides
+    rig.fake._graph = orig
+    # the file moves on, is read again and its new run is accepted: the PM's edit follows
+    write(rig.root, {TRANSCRIPT: (call_text("2026-11-05", "Bluebird") + "[10:00:30] Mike (en): done.\n").encode()})
+    ingest(rig.st, rig.root)
+    extract_all(rig.st, only="Bluebird")
+    rig.fake.hashes[TRANSCRIPT] = hashes_of(rig.st)[TRANSCRIPT]
+    rig.op("graph_upload")
+    ev = rig.events("graph")[-1]
+    assert rig.fake.ingests and [o["field"] for o in rig.fake.overrides] == ["rename"]
+    assert ev["overrides_sent"] == 1 and ev["overrides_unplaced"] == 0
+
+
+def test_an_override_that_could_not_be_sent_now_waits_and_is_not_a_mismatch(rig):
+    migrate_first = migrate(rig)
+    assert migrate_first["state"] == "done"
+    g = rig.host().graph()
+    st = rig.st
+    led = g._led(st)
+    led["overrides_sent"] = []
+    UP._save(st, led)                                              # as if the override never went up
+    orig = rig.fake._graph
+
+    def down(method, path, query, payload):
+        if method == "POST" and path == "/v1/graph/override":
+            return _problem(503, "unavailable", "unavailable")
+        return orig(method, path, query, payload)
+    rig.fake._graph = down
+    assert g.counts_ok() == GR.WAIT
+
+
+# ---------------------------------------------------------------- fix round 1: the backfill is queued until it is done
+
+def drain_jobs(rig):
+    out = []
+    while not rig.w._jobs.empty():
+        out.append(rig.w._jobs.get_nowait())
+    rig.w._bf_queued.clear()
+    return out
+
+
+def upload_pass(rig, monkeypatch, confirmed=0):
+    from livetips_m0.sx3 import host as H
+    monkeypatch.setattr(H.ProjectHost, "upload_pending",
+                        lambda self, ws: {"files": 0, "calls": 0, "confirmed": confirmed, "oldest": None})
+    ws = rig.support / "workspace" / "orbit"
+    ws.mkdir(parents=True, exist_ok=True)
+    n = len(rig.events("pending"))
+    rig.op("upload_pending", workspace=str(ws), root=None, org_id=None, uid=None)     # as the app sends it
+    assert len(rig.events("pending")) == n + 1, rig.events()[-2:]     # the pass ran (no bad_op)
+
+
+def test_a_backfill_that_never_started_is_queued_by_the_next_upload_pass(rig, monkeypatch):
+    assert migrate(rig)["state"] == "done"
+    drain_jobs(rig)                                                # the app closed before the queued backfill ran
+    assert rig.host().graph().backfill_state() == {}
+    upload_pass(rig, monkeypatch)                                  # nothing confirmed in this pass: still queued
+    jobs = drain_jobs(rig)
+    assert [j["op"] for j in jobs] == ["graph_backfill"] and jobs[0]["project"] == PID
+    # a fresh worker (the app restarted) on the same support folder queues it too
+    rig.w = Worker(io.StringIO(), rig.out, str(rig.support))
+    assert rig.w.hello({"op": "hello", "v": 1, "api": rig.http.base, "token": rig.fake.token, "dedup_key": KEY_B64,
+                        "retry": {"attempts": 1, "base_delay": 0, "poll_attempts": 2, "poll_delay": 0}})
+    upload_pass(rig, monkeypatch, confirmed=1)
+    jobs = drain_jobs(rig)
+    assert [j["op"] for j in jobs] == ["graph_backfill"] and jobs[0]["root"] is None
+    # the job has no folder and no graph settings: the host recalls them, the backfill reads with the store's root hint
+    backfill_project(rig)
+    ph = rig.w.session.project(jobs[0]["project"], jobs[0]["root"])
+    assert ph.root is None and ph.graph() is not None
+    tr = FakeTransport()
+    res = ph.graph().backfill(settings=settings(), transport=tr)
+    assert res["status"] == "done" and reads_of(tr) == {"Heron", "Osprey"}
+
+
+def test_a_busy_store_leaves_no_state_and_the_backfill_is_queued_again(rig, monkeypatch):
+    assert migrate(rig)["state"] == "done"
+    drain_jobs(rig)
+    g = rig.host().graph()
+    with monkeypatch.context() as m:                               # another run holds the store
+        m.setattr(S.Store, "worker_lock", lambda self, wait=0.0: None)
+        assert g.backfill()["status"] == "busy"
+    assert g.backfill_state() == {}
+    upload_pass(rig, monkeypatch)
+    assert [j["op"] for j in drain_jobs(rig)] == ["graph_backfill"]
+
+
+def test_a_project_in_m1_never_gets_the_backfill(rig, monkeypatch):
+    rig.host()                                                     # graph settings known, the project never moved
+    upload_pass(rig, monkeypatch, confirmed=1)
+    assert drain_jobs(rig) == []
+    rig.w._queue_backfill(rig.host(), None)
+    assert drain_jobs(rig) == []
+
+
+def test_a_backfill_op_with_a_bad_project_does_not_stay_queued(rig):
+    rig.w._bf_queued.add("bad id")
+    rig.w.run_op({"op": "graph_backfill", "id": "bf-x", "project": "bad id"})
+    assert "bad id" not in rig.w._bf_queued
 
 
 def test_a_project_with_no_store_or_no_graph_settings_migrates_as_before(rig, tmp_path):

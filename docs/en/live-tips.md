@@ -1699,7 +1699,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
     changes only when everything matches (a call whose file is not confirmed yet waits). After the move Pacenote reads
     your own calls of the last 90 days that have no local reading yet, once per project, newest first, within your daily
     limit, and uploads them; the move screen shows "N of M read". When the limit is used up the rest continues later and
-    nothing is lost. Older calls are read only when you ask, with the estimated cost shown first. After every call its
+    nothing is lost: every upload after a call starts it again until it is done, also for a project moved
+    earlier. Older calls are read only when you ask, with the estimated cost shown first. After every call its
     graph follows the call's files to the server. The local store is not removed yet.
 
   What goes to an AI goes only to the AI you use, under your own account or key: the few documents found for a

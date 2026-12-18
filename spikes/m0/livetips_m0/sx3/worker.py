@@ -654,8 +654,12 @@ class Worker:
         if r.get("stopped"):
             self.error("offline" if r["stopped"] == "offline" else r["stopped"], "files stay pending",
                        id=op.get("id"))
-        elif r.get("confirmed"):
-            self._graph_after(op, ph)
+        else:
+            if r.get("confirmed"):
+                self._graph_after(op, ph)
+            # a backfill that never ran (the store was busy, the app closed before it started, the project moved before
+            # PB-285) or stopped (the allowance, a call) is queued again by every upload pass until it is done
+            self._queue_backfill(ph, None)
 
     # ---- the graph (PB-285): the call's graph after its files, the backfill, the migration check ---------------------
 
@@ -665,7 +669,7 @@ class Worker:
                   verified=bool(res.get("verified")), pending=len(res.get("pending") or []),
                   rejected=len(res.get("rejects") or []), mismatched=len(res.get("mismatches") or []),
                   overrides_sent=ov.get("sent", 0), overrides_pending=ov.get("pending", 0),
-                  overrides_unplaced=ov.get("unplaced", 0))
+                  overrides_unplaced=ov.get("unplaced", 0), unmapped=len(res.get("unmapped") or []))
 
     def op_graph_upload(self, op: dict) -> None:
         ph = self._project_of(op)
@@ -695,10 +699,12 @@ class Worker:
             return
         self._problem_check(op, False)
         self._graph_report(op, ph, res)
-        if g.backfill_state().get("state") in ("running", "waiting"):
-            self._queue_backfill(ph, None)                       # an earlier go stopped (allowance, a call): go on
 
     def _queue_backfill(self, ph, oid: Optional[str]) -> None:
+        """Queue the 90-day backfill of a project on the server (M2 or M3 acked) whose backfill is not done yet. Once per
+        project in the queue; a project in M1 never gets it (no AI read before the move)."""
+        if ph.acked_mode() not in (M2, M3):
+            return
         g = ph.graph()
         if g is None or g.backfill_state().get("state") == "done" or not g.has_store():
             return
@@ -711,8 +717,8 @@ class Worker:
 
     def op_graph_backfill(self, op: dict) -> None:
         oid = op.get("id")
-        ph = self._project_of(op)
         try:
+            ph = self._project_of(op)
             g = ph.graph()
             if g is None:
                 raise ValueError("org_id and uid are required")
@@ -727,7 +733,7 @@ class Worker:
                       calls_total=res.get("calls_total", 0))
         finally:
             with self._bf_lock:
-                self._bf_queued.discard(ph.project_id)
+                self._bf_queued.discard(str(op.get("project") or ""))
 
     def op_fetch(self, op: dict) -> None:
         ph = self._project_of(op)

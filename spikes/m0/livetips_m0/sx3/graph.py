@@ -146,9 +146,12 @@ class GraphSync:
         st = self._open()
         try:
             ctx = self.ctx()
+            before = set(UP._ledger(st)["accepted_runs"])
             res = UP.delta(st, ctx, self.send)
             if res.get("ok"):
-                res["overrides"] = self.send_overrides(st, ctx)
+                # a run accepted now may be the target an earlier override did not find: those are tried again
+                grew = bool(set(UP._ledger(st)["accepted_runs"]) - before)
+                res["overrides"] = self.send_overrides(st, ctx, retry_unplaced=grew)
             return res
         finally:
             st.close()
@@ -191,13 +194,16 @@ class GraphSync:
         led.setdefault("overrides_unplaced", [])
         return led
 
-    def send_overrides(self, st, ctx) -> dict:
-        """Send the overrides not sent yet. 200: sent. 404 or 422: the server has no such item (the graph run is not there,
-        or the key is the register's): `unplaced`, reported, not retried every pass and not a reason to stop. Any other
-        failure leaves it `pending` for the next pass."""
+    def send_overrides(self, st, ctx, retry_unplaced: bool = False) -> dict:
+        """Send the overrides not sent yet. 200: sent. A refused one (404, 409, 413, 422: the server has no such item, the
+        graph run is not there or the key is the register's): `unplaced`, reported, not sent as written and not read back,
+        so it never holds the flip; it is tried again when a later pass gets a new run accepted (`retry_unplaced`). 425 and
+        any other failure leave it `pending` for the next pass."""
         from ..evidence import upload as UP
         led = self._led(st)
         sent, unplaced = set(led["overrides_sent"]), set(led["overrides_unplaced"])
+        if retry_unplaced:
+            unplaced = set()
         n_sent = n_pending = n_unplaced = n_skipped = 0
         for row in self._override_rows(st, ctx):
             if row.get("skip"):
@@ -211,10 +217,18 @@ class GraphSync:
                 n_unplaced += 1
                 continue
             try:
-                self.send(OVERRIDE, row["body"])
+                got = self.send(OVERRIDE, row["body"])
             except (A.Unauthorized, A.NotEnabled):
                 raise
             except Exception:                              # network, 429, 5xx: the next pass sends it again
+                n_pending += 1
+                continue
+            status = got.get("status") if isinstance(got, dict) else None
+            if status == "rejected":
+                unplaced.add(rid)
+                n_unplaced += 1
+                continue
+            if status == "pending":
                 n_pending += 1
                 continue
             sent.add(rid)
@@ -267,7 +281,7 @@ class GraphSync:
             return WAIT                                    # objects_not_confirmed or an unanswered part: the worker waits
         ov = res.get("overrides") or {}
         if ov.get("pending"):
-            return False
+            return WAIT                                    # an override could not be sent now (network, 429, 425): polled again
         st = self._open()
         try:
             missing = self.overrides_read_back(st, self.ctx())
@@ -321,6 +335,8 @@ class GraphSync:
                 return {"status": "busy", "again": True, "calls_done": 0, "calls_total": 0}
             try:
                 s = dict(W.app_settings(), **(settings or {}))
+                # an op queued by an upload pass carries no folder: the store's own hint, as the backfill CLI does
+                root = str(self.ph.root or st.meta("root_hint") or "")
                 IG.apply_pending(st)
                 total0 = len(BF.plan(st, owners, ctx.uploader_id, now)["auto"])
                 state.setdefault("started_at", time.time())
@@ -336,7 +352,7 @@ class GraphSync:
                     if s.get("extract") is False:
                         why = "off"
                         break
-                    out = BF.run_auto(st, str(self.ph.root or ""), owners, ctx.uploader_id, s, transport, now)
+                    out = BF.run_auto(st, root, owners, ctx.uploader_id, s, transport, now)
                     status = str(out.get("status") or "")
                     if status not in ("done", "nothing"):
                         why = status or "stopped"            # ceiling (the daily allowance), paused_call, off, failed
