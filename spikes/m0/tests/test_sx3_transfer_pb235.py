@@ -178,6 +178,7 @@ def test_426_maps_to_upgrade_required(rig):
     assert out.problem.message == "Update Pacenote" and rig.sleeps == []
     # PB-285: a client below the server min_client_version writes no M2 or M3 data at all
     assert rig.server.objects == {} and rig.server.sessions == {}
+    assert rig.server.bucket == {} and rig.server.part_puts == [] and len(rig.server.calls) == 1
 
 
 def test_503_returns_the_retry_after_and_does_not_sleep(rig):

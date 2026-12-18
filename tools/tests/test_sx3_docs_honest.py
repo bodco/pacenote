@@ -61,6 +61,10 @@ def test_readmes_do_not_call_the_modes_coming_in_en_and_uk():
     uk = READMES["uk"].read_text(encoding="utf-8")
     assert "coming" not in en[:2500].lower() and "features.sx3" not in en
     assert "незабаром" not in uk[:2800].lower() and "Coming with the storage" not in en
+    # the whole README, not only its head: the license line used to promise the server copy "once the storage modes
+    # are in the app" (PB-285 fix round 1)
+    assert "once the storage modes" not in en and "will get it" not in en
+    assert "з'являться в застосунку" not in uk and "потрапить зашифрованим" not in uk
 
 
 def test_no_em_dash_in_the_files_this_task_touches():

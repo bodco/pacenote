@@ -4079,8 +4079,11 @@ Audio is never sent to an AI; voice prints never leave your Mac.
 
 **Status: available, on by default (PB-285).** Storage modes are on for everyone who is signed in, unless `features.sx3` is set
 to `false` in config.json. Your existing projects stay on this Mac only: nothing moves to the Pacenote server and no
-data of a project is sent for its mode until you choose a mode for that project (the first-start screen, the project's
-storage page or the account default). An app older than the server's minimum version never writes to a project kept on
+data of a project is sent for its mode until you choose a mode for that project (the first-start screen or the project's
+storage page; the account default applies only to new projects, or to all of them when you tick "same mode for all my
+projects"). One case follows the server without asking: if you already moved a project to the Pacenote server on
+another Mac and its folder on this Mac is empty, this Mac takes the server mode too. Nothing is uploaded at that moment (the folder is empty), and from then on
+the project is kept on the server on this Mac as well. An app older than the server's minimum version never writes to a project kept on
 the server; it shows "Update Pacenote".
 
 **Where a project is kept (storage modes).** You choose for each project (with an account default and a one-click
