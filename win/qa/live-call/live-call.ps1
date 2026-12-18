@@ -38,6 +38,15 @@ public static class PnWin {
     // a real left click, as a person makes it (a user gesture for the page: focus, clipboard)
     public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PT p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    // the process whose top-level window is under the point: a real click lands there, whatever is behind it
+    public static uint PidAt(int x, int y) { uint pid; GetWindowThreadProcessId(GetAncestor(WindowFromPoint(new PT { X = x, Y = y }), 2), out pid); return pid; }
+    // Windows lets a background process bring a window forward right after a key press (an Alt tap)
+    public static bool Activate(IntPtr h) { keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); ShowWindow(h, 9); return SetForegroundWindow(h); }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     public static string Front() { var b = new StringBuilder(256); GetWindowText(GetForegroundWindow(), b, 256); return b.ToString(); }
@@ -146,7 +155,13 @@ function Press($e) {
     try { $e.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait(' '); return $true } catch { return $false }
 }
 function Click-Real($e) {
+    # the element's own window comes forward first: another app's window over it would take the click
+    $top = $e; $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    while ($top) { $up = $walker.GetParent($top); if (-not $up -or $up -eq $AE::RootElement) { break }; $top = $up }
+    if ($top -and $top.Current.NativeWindowHandle -and $top.Current.Name -ne 'Pacenote call') { [void][PnWin]::Activate([IntPtr]$top.Current.NativeWindowHandle); Start-Sleep -Milliseconds 300 }
     try { $p = $e.GetClickablePoint() } catch { $r = $e.Current.BoundingRectangle; if ($r.IsEmpty) { return (Press $e) }; $p = New-Object System.Windows.Point(($r.X + $r.Width / 2), ($r.Y + $r.Height / 2)) }
+    $owner = [PnWin]::PidAt([int]$p.X, [int]$p.Y)
+    if ($owner -ne $proc.Id) { $n = (Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName; Note "a click on '$($e.Current.Name)' would land on another window ($n, pid $owner): used Invoke"; return (Press $e) }
     [PnWin]::Click([int]$p.X, [int]$p.Y); return $true
 }
 function Click-Name([string[]]$name, [string]$type = 'Button', [int]$seconds = 20) {
@@ -369,7 +384,7 @@ try {
     # ---------- end the call ----------
     $tEnd = Get-Date
     Check 'End call pressed' (Click-Name (L 'call.end'))
-    $ended = Wait-Until { Find-In (Main-Window) (L 'after.title') } 120 1000
+    $ended = Wait-Until { Find-In (Main-Window) (L 'after.window') } 120 1000
     Check 'Call ended screen' ([bool]$ended) $(if ($ended) { "after {0:N0} s" -f ((Get-Date) - $tEnd).TotalSeconds })
     # as on the Mac, the tips window stays after the call and shows that it ended (the pill), until closed
     Check 'tips window stays after the call (Mac parity)' ([bool](Tips-Window))
@@ -469,7 +484,7 @@ try {
 
     # ---------- Settings: the update check ----------
     if (Click-Name (L 'nav.settings') 'Button' 5) {
-        if (Click-Name (L 'settings.updates.check') 'Button' 10) {
+        if (Click-Name (L 'settings.about.checkUpdates') 'Button' 10) {
             $u = Wait-Until { $x = Text-Of (Main-Window); $m = [regex]::Match($x, ((L 'settings.updates.latest'), (L 'settings.updates.ready'), (L 'settings.updates.off'), (L 'problem.updateCheck') | ForEach-Object { $_ } | ForEach-Object { [regex]::Escape($_).Replace('\{v}', '\S+') }) -join '|'); if ($m.Success) { $m.Value } } 60
             Check 'update check answers' ($u -and $u -notmatch (Rx 'problem.updateCheck')) "$u"
         } else { Check 'Settings: Check for updates button' $false }
