@@ -39,7 +39,12 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     In `win/app/src-tauri/src`: `call.rs` starts and stops the recorder (`control/start.json`), `tips.rs` runs the
     tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
     and the notes, `secret.rs` keeps the Claude key in Credential Manager, `hotkeys.rs` holds the call's
-    global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs). `npm run build:<line>` signs updates only
+    global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs). `gcal.rs` keeps the Google
+    Calendar accounts (refresh tokens in Credential Manager, `<data>/google/accounts.json` without secrets) and runs
+    the core's `livetips_m0.gcal` (sign-in, events, Up next places); the page parts are `src/UpNext.tsx` (Home) and
+    `src/GoogleCalendar.tsx` (Settings). The Google Desktop OAuth client is baked in at build time from
+    `PACENOTE_GOOGLE_CLIENT_ID` and `PACENOTE_GOOGLE_CLIENT_SECRET` (secrets file, read by `build-line.mjs`); without
+    them the build has no Google sign-in. `npm run build:<line>` signs updates only
     for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
