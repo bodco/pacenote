@@ -33,7 +33,14 @@ using System; using System.Runtime.InteropServices; using System.Text;
 public static class PnWin {
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+    // a real left click, as a person makes it (a user gesture for the page: focus, clipboard)
+    public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    public static string Front() { var b = new StringBuilder(256); GetWindowText(GetForegroundWindow(), b, 256); return b.ToString(); }
     [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
     // Ctrl+Alt+<letter>, the call's global shortcuts
     public static void CtrlAlt(char c) {
@@ -84,6 +91,7 @@ $notes = New-Object System.Collections.ArrayList
 $shotList = New-Object System.Collections.ArrayList
 $proc = $null; $keyCreated = $false; $haveLock = $false
 
+function Dev-WebViews { @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -match 'io\.github\.bodco\.pacenote\.dev' }) }
 function Log([string]$s) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $s) }
 function Check([string]$name, [bool]$ok, [string]$detail = '') {
     [void]$checks.Add([pscustomobject]@{ name = $name; ok = $ok; detail = $detail })
@@ -126,6 +134,10 @@ function Press($e) {
     try { $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return $true } catch {}
     try { $e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); return $true } catch {}
     try { $e.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait(' '); return $true } catch { return $false }
+}
+function Click-Real($e) {
+    try { $p = $e.GetClickablePoint() } catch { $r = $e.Current.BoundingRectangle; if ($r.IsEmpty) { return (Press $e) }; $p = New-Object System.Windows.Point(($r.X + $r.Width / 2), ($r.Y + $r.Height / 2)) }
+    [PnWin]::Click([int]$p.X, [int]$p.Y); return $true
 }
 function Click-Name([string[]]$name, [string]$type = 'Button', [int]$seconds = 20) {
     $e = Find $name $type $seconds
@@ -202,6 +214,7 @@ try {
     if (-not (Test-Path $App)) { throw "The Dev app is not installed: $App" }
     if (Get-Process pacenote-win -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $App }) { throw 'The Dev app is running: close it (or wait for the session that started it) and run again.' }
     New-Item -ItemType Directory -Force $Shots | Out-Null
+    if (-not (Wait-Until { -not (Dev-WebViews) } 60)) { throw 'the Dev line WebView2 of an earlier run is still running' }
     $waited = 0
     while ($true) {
         try { $fs = [System.IO.File]::Open($Lock, 'CreateNew', 'Write'); $b = [Text.Encoding]::UTF8.GetBytes("$Session live-call.ps1 $(Get-Date -Format s)"); $fs.Write($b, 0, $b.Length); $fs.Close(); $haveLock = $true; break }
@@ -229,7 +242,7 @@ try {
     if (-not $main) { throw 'no main window' }
     # first run guide (a fresh data folder): skip to Home
     if (Find (L 'app.skip') 'Button' 3) { Note 'the first-run guide was open: skipped through it' ; for ($i = 0; $i -lt 8 -and (Find (L 'app.skip') 'Button' 2); $i++) { [void](Click-Name (L 'app.skip')) } ; [void](Click-Name (L 'firstrun.ready.finish') 'Button' 3) }
-    $titleBox = Find (L 'home.call.title') 'Edit' 30
+    $titleBox = Find (L 'home.call.title') 'Edit' 90
     Check 'Home: Start a call form' ([bool]$titleBox)
     Shot 'home'
     $homeText = Text-Of (Main-Window)
@@ -275,25 +288,38 @@ try {
     function Wait-Cue([string]$name) { $d = ($cueAt[$name] - (Get-Date)).TotalSeconds; if ($d -gt 0) { Start-Sleep -Milliseconds ([int]($d * 1000)) } }
     function Inbox-Has([string]$pattern) { Wait-Until { (Read-Lines $inbox) -match $pattern } 5 }
     $muted = Join-Path $Data 'control\mic_muted'
+    # a shortcut as a person presses it; the shell logs every press it receives, so a lost synthetic key is retried
+    # (and named in the report) instead of being taken for a broken shortcut
+    function Hotkey([char]$k) {
+        for ($try = 1; $try -le 3; $try++) {
+            $at = Get-Date
+            [PnWin]::CtrlAlt($k)
+            if (Wait-Until { @(Log-Since 'window.log' $at.AddSeconds(-1) | Where-Object { $_ -match "shortcut control\+alt\+Key$k pressed" }).Count } 3) {
+                if ($try -gt 1) { Note "Ctrl+Alt+$k reached the app on try $try (a synthetic key was lost)" }
+                return $true
+            }
+        }
+        Note "Ctrl+Alt+${k}: the shell logged no press in 3 tries (window in front: '$([PnWin]::Front())')"; return $false
+    }
 
     Wait-Cue 'pause'
     $pauseBtn = if ($tw) { Find-In (Tips-Window) (L 'tips.pause') 'Button' } else { $null }
-    if ($pauseBtn) { [void](Press $pauseBtn); $how = "the tips window button '$($pauseBtn.Current.Name)'" } else { [PnWin]::CtrlAlt('P'); $how = 'Ctrl+Alt+P (no pause button found in the tips window)' }
+    if ($pauseBtn) { [void](Click-Real $pauseBtn); Start-Sleep -Milliseconds 300; Note "after the click on the tips window pause button the window in front is '$([PnWin]::Front())'"; $how = "the tips window button '$($pauseBtn.Current.Name)'" } else { [void](Hotkey 'P'); $how = 'Ctrl+Alt+P (no pause button found in the tips window)' }
     $ok = [bool](Inbox-Has 'tips_paused.*on')
-    if (-not $ok -and $pauseBtn) { Note "the tips window pause button did not act (offscreen: $($pauseBtn.Current.IsOffscreen)); pressed Ctrl+Alt+P"; [PnWin]::CtrlAlt('P'); [void](Inbox-Has 'tips_paused.*on') }
+    if (-not $ok -and $pauseBtn) { Note "the tips window pause button did not act (offscreen: $($pauseBtn.Current.IsOffscreen)); pressed Ctrl+Alt+P"; [void](Hotkey 'P'); [void](Inbox-Has 'tips_paused.*on') }
     Check 'pause tips (tips window)' $ok $how
     Wait-Cue 'resume'
-    [PnWin]::CtrlAlt('P')
+    [void](Hotkey 'P')
     Check 'resume tips (Ctrl+Alt+P)' ([bool](Inbox-Has 'tips_paused.*off'))
     Wait-Cue 'mute'
-    [PnWin]::CtrlAlt('M')
+    [void](Hotkey 'M')
     Check 'mute the microphone (Ctrl+Alt+M)' ([bool](Wait-Until { Test-Path $muted } 5))
     Wait-Cue 'unmute'
-    [PnWin]::CtrlAlt('M')
+    [void](Hotkey 'M')
     Check 'unmute (Ctrl+Alt+M)' ([bool](Wait-Until { -not (Test-Path $muted) } 5))
     Wait-Cue 'help_now'
     $sosAt = Get-Date; $atSos = (Read-Lines $tipsFile).Count
-    [PnWin]::CtrlAlt('H')
+    [void](Hotkey 'H')
     Check 'HELP NOW (Ctrl+Alt+H) reaches the engine inbox' ([bool](Inbox-Has '"sos"'))
     Start-Sleep 20
     $midLines = (Read-Lines $tipsFile).Count
@@ -362,7 +388,7 @@ try {
             Shot 'followup'
             if ($copy) {
                 Set-Clipboard -Value 'pn-qa-empty'
-                [void](Press $copy); Start-Sleep 1
+                [void](Click-Real $copy); Start-Sleep 1
                 $clip = Get-Clipboard -Raw
                 Check 'Follow-up: Copy puts the draft on the clipboard' ($clip -and $clip -ne 'pn-qa-empty' -and $clip.Length -gt 80) "$($clip.Length) characters"
             }
@@ -393,6 +419,8 @@ try {
     Check 'run finished without an error' $false "$_"
 } finally {
     if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
+    # the Dev line's WebView2 must be gone too, or the next start shows a blank window while it holds the profile
+    if (-not (Wait-Until { -not (Dev-WebViews) } 30)) { Dev-WebViews | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
     if ($keyCreated) { [PnWin]::CredDel($CredTarget); Note 'the Claude key was removed from the Dev line Credential Manager entry' }
     if ($haveLock) { Remove-Item $Lock -ErrorAction SilentlyContinue }
 }
