@@ -9,8 +9,7 @@ import Security
 // arguments, never in its environment, never in a log line (the worker's stderr and its log events are redacted before
 // the log sink sees them). The token is short-lived (15 minutes), so it is sent again whenever the worker asks.
 //
-// The protocol (version 1). No Python worker exists yet: the engine pipeline that adds `livetips_m0.sx3.worker` follows
-// these shapes; the module and its arguments are parameters here, so it can change without touching the bridge.
+// The protocol (version 1). The Python worker `livetips_m0.sx3.worker` exists and follows these shapes; the module and its arguments are parameters here, so it can change without touching the bridge.
 //   app -> worker (stdin), one JSON object per line:
 //     {"op":"hello","v":1,"api":"<server base>","token":"<access token>","dedup_key":"<base64, 32 bytes>"}  first line
 //     {"op":"token","token":"<access token>"}                         a fresh token (after need_token, or pushed)

@@ -1689,8 +1689,10 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   - **Kept on the Pacenote server:** the graph is extracted on this Mac with your own AI and then stored on the server,
     encrypted; the server searches it without an AI. The search for a preparation runs on the server and the Mac
     downloads only what it found; during a call a question the prepared material does not cover makes the app ask the
-    server. The Mac keeps no permanent store, only the part a call needs, in a temporary folder that is wiped after
-    the call. Where this section says memory is searched on this Mac, that is a project kept on this Mac only.
+    server. The question goes with no wait: the tip is never held for it, the answer is used only if it comes within 0.8
+    seconds, and when the server is slow, unreachable or its access has run out, the tip uses the local material and
+    the call goes on with no message. The Mac keeps no permanent store, only the part a call needs, in a temporary folder
+    that is wiped after the call. Where this section says memory is searched on this Mac, that is a project kept on this Mac only.
   - **Kept on the server with a read-only copy in the project folder:** as above, plus your own part of the graph as a
     read-only file in the copy (`live/graph/evidence.sqlite`).
   - **Moving a project from this Mac to the server:** the local store is added to the project's graph on the server
@@ -4083,6 +4085,8 @@ never deletes or moves your own files in a project folder. A project kept on the
 its data: the Mac keeps a temporary workspace (wiped after a call or a preparation), or, with the read-only copy, a copy
 that is overwritten from the server. The server also builds a search index of your transcripts, notes and files: it
 reads the words, not the sentences. [PRIVACY.md](../../PRIVACY.md) has the full wording.
+
+**The server keeps the mode.** The mode of each project and your account default are saved on the Pacenote server; this Mac only caches them. A second Mac signed in to the same account sees the same mode: a project kept on this Mac only with an empty folder follows a server that says the Pacenote server mode at once; in every other case (files in the folder, the read-only copy, a move back to this Mac) the project's storage page shows the other mode as waiting and nothing moves until you confirm the switch. When your organization forbids the first mode, it stays in the new project window and on the project's storage page as a greyed-out row with the reason and the number of days a project already kept on this Mac only has left to move (a banner on that page shows the days); the first-start screen says that such projects stay as they are if you choose the first mode. For a project kept on the server with a copy on this Mac, the storage page shows how many of your own files you removed from the folder are still on the server; Review files opens the list, where you choose Delete from server or Keep for each file (nothing is deleted on the server until you do).
 
 **Exclusions, existing projects and the read-only copy.** Exclusions cover your own files in a project folder (files
 Pacenote did not create): an excluded file is never uploaded, never searched on the server and never seen by the team.
