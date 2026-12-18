@@ -300,6 +300,9 @@ def prepare(req: dict, emit=_say, build=None) -> dict:
         res = {"error": str(e)}
     if res.get("error") or not res.get("done"):
         err = str(res.get("error") or "the sheet was not built")
+        if res.get("errors"):                      # the schema's own words, so a log or Details says what broke
+            err += ": " + "; ".join(str(x) for x in res["errors"][:5])
+            print(json.dumps({"sheet_errors": res["errors"][:20]}, ensure_ascii=False), file=sys.stderr, flush=True)
         live = req.get("live") or {}
         cause = prepfail.runtime(route, err)
         return {"prepared": False, "cause": cause, "key": prepfail.key(cause), "error": err[:400], "base": base,

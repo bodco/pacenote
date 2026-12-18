@@ -24,7 +24,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
-import { setPrepared } from "../src/prep";
+import { fromResult, setPrepared } from "../src/prep";
 import { setProjects } from "../src/sheet";
 import { ageText, checklist, dayOfBase, parseSources, readinessText, shownBlocks } from "../src/sheet";
 import { translator } from "../src/i18n";
@@ -101,6 +101,9 @@ describe("the sheet's helpers", () => {
     expect(checklist("# B\n- [ ] one\ntext\n* [x] two")).toEqual([{ line: 1, text: "one", done: false }, { line: 3, text: "two", done: true }]);
     expect(dayOfBase(BASE)).toBe("2026-12-18");
     expect(shownBlocks(VIEW.sheet as never).map((b) => b.id)).toEqual(["b1", "b2"]);
+    // the core's prepare answers the readiness as its state word, the sheet as an object: both read the same
+    expect(readinessText(t, fromResult({ prepared: true, readiness: "not_ready" }, "Sync").readiness)).toBe("Not ready yet");
+    expect(readinessText(t, fromResult({ prepared: true, readiness: { state: "ready" } }, "Sync").readiness)).toBe("Ready");
   });
 
   it("has the same keys and placeholders in both languages, and none clashes with the main table", () => {

@@ -654,6 +654,28 @@ def _kept(f: dict) -> bool:
             or bool(f.get("conflict_with")) or bool(f.get("superseded_by")))
 
 
+def drop_dangling_links(blocks: List[dict]) -> int:
+    """W13 (a refresh during a call came back "the built sheet is invalid"): conflict_with may name a fact that the
+    clean-up (tidy) or a merge removed. Such ids go; a conflict left with no partner is no longer a conflict and is
+    marked to check, as merge does for a deleted partner. Returns how many links were dropped."""
+    ids = {f.get("id") for b in blocks for f in b.get("facts") or []}
+    dropped = 0
+    for b in blocks:
+        for f in b.get("facts") or []:
+            cw = f.get("conflict_with")
+            if not isinstance(cw, list):
+                continue
+            left = [x for x in cw if x in ids and x != f.get("id")]
+            dropped += len(cw) - len(left)
+            if left:
+                f["conflict_with"] = left
+            else:
+                f.pop("conflict_with", None)
+                if f.get("status") == "conflict":
+                    f["status"] = "needs_check"
+    return dropped
+
+
 def tidy(blocks: List[dict], only: Optional[List[dict]] = None) -> int:
     """In block order: a fact that repeats one shown earlier in the sheet is dropped, and a "not found" placeholder
     goes when its block has real facts. Only the blocks in `only` (the rebuilt ones) are changed; the others still
@@ -1830,6 +1852,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         for f in b.get("facts") or []:
             f.pop("pass", None) if not f.get("pass") else None
     sheet["glossary"] = GL.terms(sheet)       # PB-255: the names the speech recognizer should spell right
+    drop_dangling_links(sheet["blocks"])      # W13: a partner the clean-up dropped never makes the whole build invalid
     errs = S.validate(sheet, P.method_names(rules))
     if errs:
         return {"error": "the built sheet is invalid", "errors": errs[:20], "code": 1}

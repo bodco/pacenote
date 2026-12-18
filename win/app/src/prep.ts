@@ -13,7 +13,7 @@ export type Prepared = {
 /** W13: the core's answer of a finished preparation (sheetcall prepare, or a found sheet) as the window keeps it. */
 export function fromResult(r: PrepResult, title: string): Prepared {
   return { title: r.title || title, base: r.base ?? "", brief: r.briefText ?? "", costUsd: r.cost_usd ?? null,
-    sheet: r.sheet, readiness: r.readiness ?? null, reused: !!r.reused };
+    sheet: r.sheet, readiness: typeof r.readiness === "string" ? { state: r.readiness } : r.readiness ?? null, reused: !!r.reused };
 }
 export type PrepStep = { stage: string; pass: string | null; step: number | null; steps: number | null };
 

@@ -23,7 +23,7 @@ export type SitePlan = { url?: string; domain?: string; pages?: SitePage[]; erro
 /** A finished preparation as the window keeps it (the core's answer of `sheetcall prepare`). */
 export type PrepResult = {
   prepared: boolean; title?: string; base?: string; sheet?: string; briefText?: string; cost_usd?: number | null;
-  readiness?: Readiness | null; reused?: boolean; cause?: string; key?: string; error?: string; project?: string;
+  readiness?: Readiness | string | null; reused?: boolean; cause?: string; key?: string; error?: string; project?: string;
 };
 
 /** The call's lines of sources: a web link is a link, anything else a file or folder path. Each once. */
