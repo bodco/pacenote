@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { feedJson, installerUrl } from "../scripts/feed.mjs";
-import { parseEnv, signingEnv } from "../scripts/build-line.mjs";
+import { googleEnv, parseEnv, signingEnv } from "../scripts/build-line.mjs";
 import { tauriOverlay } from "../scripts/line-config.mjs";
 
 const line = { productName: "Pacenote Dev", signingKeyVar: "TAURI_SIGNING_PRIVATE_KEY_DEV", updates: "https://pacenote-volya-api.bodco.pm/updates/win/latest.json" };
@@ -31,5 +31,13 @@ describe("updates", () => {
     expect(signingEnv(line, s)).toEqual({});
     expect(signingEnv({ ...line, updaterPubkey: "PUB" }, s)).toEqual({ TAURI_SIGNING_PRIVATE_KEY: "k1", TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "p" });
     expect(() => signingEnv({ ...line, updaterPubkey: "PUB" }, { A: "1" })).toThrow("TAURI_SIGNING_PRIVATE_KEY_DEV is not in the secrets file");
+  });
+});
+
+describe("the Google client of the build", () => {
+  it("passes both names or none", () => {
+    expect(googleEnv({ PACENOTE_GOOGLE_CLIENT_ID: "id", PACENOTE_GOOGLE_CLIENT_SECRET: "s", OTHER: "x" })).toEqual({ PACENOTE_GOOGLE_CLIENT_ID: "id", PACENOTE_GOOGLE_CLIENT_SECRET: "s" });
+    expect(googleEnv({ PACENOTE_GOOGLE_CLIENT_ID: "id" })).toEqual({});
+    expect(googleEnv({})).toEqual({});
   });
 });
