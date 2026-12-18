@@ -129,6 +129,68 @@ describe("Home and Settings", () => {
   });
 });
 
+describe("D9 and D10: meetings", () => {
+  beforeEach(() => localStorage.setItem("pn.firstrun.done", "1"));
+
+  it("a meeting app on the microphone shows a banner; Start tips names the call and starts it, never by itself", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    expect(screen.queryByTestId("meeting-offer")).toBeNull();
+    emit("pn://meeting-suggest", { app: "Zoom" });
+    const offer = await screen.findByTestId("meeting-offer");
+    expect(within(offer).getByRole("heading").textContent).toBe("Zoom is using the microphone");
+    expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(false);
+    answers.pn_call_start = null;
+    fireEvent.click(within(offer).getByText("Start tips"));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
+    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Zoom meeting", meLang: "en", uiLang: "en" } });
+  });
+
+  it("a typed title wins over the offer's name, Not now hides the banner, the shell's null hides it too", async () => {
+    answers.pn_meeting_offer = { app: "Microsoft Teams" };
+    answers.pn_meeting_dismiss = null;
+    localStorage.setItem("pn.lang", "uk");
+    render(<App />);
+    const offer = await screen.findByTestId("meeting-offer");
+    expect(within(offer).getByRole("heading").textContent).toBe("Microsoft Teams використовує мікрофон");
+    fireEvent.click(within(offer).getByText("Не зараз"));
+    await waitFor(() => expect(screen.queryByTestId("meeting-offer")).toBeNull());
+    expect(calls.some((c) => c.cmd === "pn_meeting_dismiss")).toBe(true);
+    emit("pn://meeting-suggest", { app: "Zoom" });
+    await screen.findByTestId("meeting-offer");
+    emit("pn://meeting-suggest", { app: null });
+    await waitFor(() => expect(screen.queryByTestId("meeting-offer")).toBeNull());
+    emit("pn://meeting-suggest", { app: "Zoom" });
+    fireEvent.change(screen.getByLabelText("Назва дзвінка"), { target: { value: "Weekly sync with Emily" } });
+    answers.pn_call_start = null;
+    fireEvent.click(within(await screen.findByTestId("meeting-offer")).getByText("Почати підказки"));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
+    expect((calls.find((c) => c.cmd === "pn_call_start")?.args as { args: { title: string } }).args.title).toBe("Weekly sync with Emily");
+  });
+
+  it("settings: both switches are on by default and save to the shell", async () => {
+    answers.pn_meeting_prefs = { stopOnEnd: true, suggest: true };
+    answers.pn_meeting_prefs_set = null;
+    render(<App />);
+    fireEvent.click(await screen.findByText("Settings", { selector: "nav button" }));
+    const stop = (await screen.findByLabelText("Stop the call when the meeting ends")) as HTMLInputElement;
+    const suggest = screen.getByLabelText("Suggest starting tips when a meeting app takes the microphone") as HTMLInputElement;
+    expect(stop.checked && suggest.checked).toBe(true);
+    fireEvent.click(suggest);
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_meeting_prefs_set")).toBe(true));
+    expect(calls.find((c) => c.cmd === "pn_meeting_prefs_set")?.args).toEqual({ prefs: { stopOnEnd: true, suggest: false } });
+    expect(suggest.checked).toBe(false);
+  });
+
+  it("a build without the meeting commands shows no meeting card and no error", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByText("Settings", { selector: "nav button" }));
+    await screen.findByText("C:\\data");
+    expect(screen.queryByText("Meetings")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("problems speak the window's language, raw text only under Details", () => {
   beforeEach(() => localStorage.setItem("pn.firstrun.done", "1"));
 
