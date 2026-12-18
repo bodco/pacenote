@@ -1,0 +1,14 @@
+[
+  "common.save",
+  "common.cancel",
+  "common.close",
+  "home.recentCalls",
+  "home.tag.notesReady",
+  "settings.about.checkUpdates",
+  "callSettings.uiLang",
+  "after.window",
+  "after.copy",
+  "page.mn.copied",
+  "tr.saveMd",
+  "export.saved"
+]

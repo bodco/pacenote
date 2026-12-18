@@ -6,12 +6,12 @@ Pacenote prepares a Meeting Sheet before the call, gives quiet, precise tips dur
 the notes after. You keep the wheel. It listens to your call on your Mac and speaks up only when a fact or a phrase is needed:
 a question to you, your turn, a new request, a date you are about to promise. Audio is transcribed
 on the Mac and never sent to an AI; only text goes to your chosen AI provider. A recording you turn on stays with
-the call on your Mac (with the storage modes, coming, it will be kept on the Pacenote server, encrypted, for a project kept there). After the
+the call on your Mac (for a project kept on the Pacenote server it is kept there, encrypted). After the
 call the summary, decisions and action items are written to your project folder next to the transcript, or, for a
 project kept on the Pacenote server, stored there with the call, and to Notion when you connect it. Choosing per
 project where it is kept (on this Mac only, on the Pacenote server, or on the server with a read-only copy in the
-project folder) is coming and is not in the app yet: today every project is kept on this Mac only, and the lines above
-about the server describe the modes as they will work.
+project folder) is in the app. Your existing projects stay on this Mac only until you choose otherwise; nothing moves
+without your choice.
 
 Beta, built by one project manager for his own calls. The new name changes what you see; the repository,
 the `live-tips` skill, the `LiveTips.app` file, folders and settings keep their names, so calls, folders and
@@ -47,7 +47,7 @@ Both share the same rules (`rules/`) and the same recorder, so tips behave the s
 - **During the call:** a small window with tips from your own facts, your update when it is your turn, a ready sentence on HELP NOW, a live transcript, a picture of the call (topic, what is on you).
 - **Home and your calendars:** the calls ahead from several Google and Microsoft calendars (through macOS, nothing to install), overlaps marked so you pick the one you join; regular meetings start from their last setup; recent calls with Notion, transcript and folder.
 - **Back-to-back calls (Up next):** plan and prepare the next calls while one is live, then switch with one question: the current call ends properly and the next starts with its preparation.
-- **Call recording (optional):** the sound, or the sound and the screen (a whole screen or the call's window), for watching a call again, for example to read the other side's reactions; start, pause and stop it in the call window, or record every call. It is written on your Mac while the call runs, then stays with the call on your Mac. Coming with the storage modes: for a project kept on the Pacenote server it is kept there with the call, encrypted, 90 days by default (your organization can set another period), and opened from there. Upload to your own Google Drive stays optional (off by default), by a click or after every call, to share it.
+- **Call recording (optional):** the sound, or the sound and the screen (a whole screen or the call's window), for watching a call again, for example to read the other side's reactions; start, pause and stop it in the call window, or record every call. It is written on your Mac while the call runs, then stays with the call on your Mac. For a project kept on the Pacenote server it is kept there with the call, encrypted, 90 days by default (your organization can set another period), and opened from there. Upload to your own Google Drive stays optional (off by default), by a click or after every call, to share it.
 - **Any language in, one language out:** set the call to one language and every speaker is written in it (Ukrainian on an English call comes out in English).
 - **After the call:** full call notes in the project folder after every call, with or without Notion; with Notion connected (**Connect with Notion** in Settings > Integrations: you pick the pages in Notion's own consent, Pacenote makes its own Meetings database, and no key to paste), also a Notion page in the call's language (summary, decisions, our commitments, new requests, open questions, risks, action items) with the whole transcript as a sub-page. A follow-up email is only a draft: nothing is sent to clients by itself.
 
@@ -114,4 +114,4 @@ Pacenote works on its own. With [PM Control Tower](https://github.com/bodco/pm-c
 
 History: Pacenote grew inside PM Control Tower; releases up to 0.5.8 are [there](https://github.com/bodco/pm-control-tower/releases). This repository keeps that history.
 
-MIT License. [Privacy policy](PRIVACY.md) and [terms of use](TERMS.md): your audio is never sent to an AI (a call recording, if you turn it on, stays on your Mac and goes to your own Google Drive if you upload it; the Pacenote server will get it, encrypted, only for a project you keep there, once the storage modes are in the app); nothing is sent to the author unless you turn on Help improve Pacenote (event names and numbers only).
+MIT License. [Privacy policy](PRIVACY.md) and [terms of use](TERMS.md): your audio is never sent to an AI (a call recording, if you turn it on, stays on your Mac for a project kept on this Mac only, and for a project kept on the Pacenote server it is uploaded there, encrypted, and removed from your Mac once the server has it; it goes to your own Google Drive only if you upload it); nothing is sent to the author unless you turn on Help improve Pacenote (event names and numbers only).
