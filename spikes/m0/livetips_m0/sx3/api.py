@@ -336,6 +336,17 @@ class SX3Api:
         self._json("PUT", "/v1/projects/{}/storage/pending".format(urllib.parse.quote(project_id, safe="")),
                    {"pending": files > 0, "files": int(files), "calls": int(calls), "oldest": oldest})
 
+    # -- the project graph (PB-285, routes of the server's graph_ingest.py and graph_admin.py; both take `org_id`)
+
+    def graph_post(self, org_id: str, route: str, payload: dict) -> Tuple[int, dict]:
+        """POST /v1/<route>?org_id=: `graph/ingest` (one part of one extraction run) or `graph/override`."""
+        return self._json("POST", "/v1/{}?{}".format(route, urllib.parse.urlencode({"org_id": org_id})), payload)
+
+    def graph_edits(self, org_id: str, project_id: str) -> dict:
+        """GET /v1/graph/edits: the caller's own overrides, merges and meeting groups of the project (the read-back)."""
+        q = urllib.parse.urlencode({"org_id": org_id, "project_id": project_id})
+        return self._json("GET", "/v1/graph/edits?" + q)[1]
+
     # -- presigned storage URLs (no token, no Pacenote header)
 
     def _check_storage_url(self, url: str) -> None:

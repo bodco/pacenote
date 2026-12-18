@@ -5482,6 +5482,8 @@
  "storage.migrate.done": "Moved. {n} files are on the Pacenote server.",
  "storage.migrate.failed": "The move stopped: {reason}. Nothing was removed from this Mac.",
  "storage.migrate.finishing": "Finishing on the server...",
+ "storage.migrate.graph": "Project memory: {done} of {n} recent calls read and uploaded",
+ "storage.migrate.graph.waiting": "Project memory: {done} of {n} recent calls so far. The rest continues later, within your daily limit.",
  "storage.toLocal.progress": "Downloaded {done} of {n} files",
  "storage.toLocal.verifying": "Checking the downloaded files...",
  "storage.toLocal.deleting": "Removing the copies from the server...",
@@ -5521,5 +5523,10 @@
  "carry.title": "Your settings were copied",
  "carry.body": "This is the new separate app. {count} items from your earlier Pacenote folder (settings, projects and call data) were copied here. The earlier app and its folder are untouched, and nothing was moved. Pacenote asks you to sign in once more here, and to enter your API keys again, because this app keeps its own passwords in the Keychain. The speech engine and models are downloaded again in Settings > Components.",
  "carry.partial": "{count} items could not be copied; app.log names them, and they are still in the earlier folder.",
- "carry.ok": "OK"
+ "carry.ok": "OK",
+ "phonecal.section": "Phone",
+ "phonecal.share": "Show my calls on the phone",
+ "phonecal.show": "Show on my phone",
+ "phonecal.showOne": "Show {calendar} on my phone",
+ "phonecal.footer": "Ticked calendars send each event's title, time, number of other people, call link and project to your Pacenote account, for your phone only. When a call you prepared is coming up, its Meeting Sheet goes too (never the Verbatim text, researched pages or the brief), only for a project that syncs to the server. Nothing is sent for an unticked calendar. Off until you turn it on; turning it off or unticking removes your events from the server. Send to the server only what you and your organization may store there."
 }

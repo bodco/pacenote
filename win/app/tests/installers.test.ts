@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REPO, appVersion, installerHooks, loadLine, readJson, shellValues, tauriOverlay, writeLine } from "../scripts/line-config.mjs";
 
-const lines = [loadLine("prod"), loadLine("dev")];
+// Named, not indexed: tsconfig has noUncheckedIndexedAccess, so lines[0] would be possibly undefined.
+const prod = loadLine("prod");
+const dev = loadLine("dev");
+const lines = [prod, dev];
 
 describe("installer version", () => {
   it("comes from the latest released heading of CHANGELOG.md, the version the Mac ships", () => {
@@ -100,14 +103,14 @@ describe("uninstaller hook", () => {
   });
 
   it("is silent for an update, a passive and a silent uninstall", () => {
-    const text = installerHooks(lines[0]);
+    const text = installerHooks(prod);
     expect(text).toContain("${If} $UpdateMode <> 1");
     expect(text).toContain("${AndIf} $PassiveMode <> 1");
     expect(text).toContain("/SD IDOK");
   });
 
   it("reads right when a manual upgrade runs the old uninstaller (no /UPDATE)", () => {
-    const text = installerHooks(lines[0]);
+    const text = installerHooks(prod);
     expect(text).toContain("program files were removed");
     expect(text).toContain("If you are installing a newer Pacenote, it uses this data again.");
     expect(text).not.toMatch(/Pacenote was removed/);

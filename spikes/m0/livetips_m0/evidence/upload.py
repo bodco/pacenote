@@ -373,7 +373,9 @@ def _apply(st, pl: dict, answers: Dict[str, dict], led: dict) -> dict:
     led["rejects"] += [dict(r) for r in res["rejects"] if (r["uri"], r["reason"]) not in keys]
     led["hash_rejected_runs"] = sorted(set(led["hash_rejected_runs"]) | {r["run_id"] for r in res["rejects"]
                                                                           if r.get("reason") == "content_hash" and r.get("run_id")})
-    done = {r["run_id"] for r in pl["manifest"]["runs"]} - set(res["pending"]) - {r.get("run_id") for r in res["rejects"]}
+    # a run whose counts did not match is not accepted: the next pass sends it again (PB-285)
+    done = ({r["run_id"] for r in pl["manifest"]["runs"]} - set(res["pending"]) - {r.get("run_id") for r in res["rejects"]}
+            - {m["run_id"] for m in res["mismatches"]})
     led["accepted_runs"] = sorted(set(led["accepted_runs"]) | done)
     return res
 
@@ -432,7 +434,8 @@ def delta(st: IF.EvidenceStore, ctx: Ctx, send: Callable[[str, dict], dict], loc
     finally:
         lk.close()
     return {"ok": True, "status": "done", "sent_runs": len(pl["runs"]) - len(res["pending"]) - len(res["rejects"]) + len(pl["rejects"]),
-            "rejects": res["rejects"], "pending": res["pending"], "verified": res["verified"]}
+            "rejects": res["rejects"], "pending": res["pending"], "mismatches": res["mismatches"],
+            "verified": res["verified"], "accepted": res["accepted"], "unmapped": pl["unmapped"]}
 
 
 # ---------------------------------------------------------------- state sync

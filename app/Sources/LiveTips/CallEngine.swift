@@ -2240,6 +2240,7 @@ extension CallEngine {
                 do {
                     let svc = SX3Service.shared
                     let sid = try await svc.serverProjectID(for: p)
+                    await svc.configureGraph(for: p, serverID: sid)        // PB-285: the call's graph follows its files in the worker
                     let ev = try await svc.request(.uploadPending(id: svc.newID(), project: sid, workspace: WorkspaceService.projectDir(p, support: support)),
                                                    timeout: WorkspaceUploads.passTimeout)
                     if case let .pending(r) = ev { AppLog.app("workspace: upload pass (\(why)) confirmed=\(r.confirmed) waiting=\(r.files)") }

@@ -505,7 +505,10 @@ class Migration:
                 blockers.append("graph_ingest_not_checked")        # no silent pass: graph-T10 wires the check
             else:
                 try:
-                    if graph_counts_match() is not True:
+                    got = graph_counts_match()
+                    if got == "wait":                              # PB-285: a call's object is not confirmed yet, so its
+                        blockers.append("awaiting_read_back:graph")  # graph part waits (the worker polls, like a read-back)
+                    elif got is not True:
                         blockers.append("graph_ingest_mismatch")
                 except Exception:
                     blockers.append("graph_ingest_unknown")

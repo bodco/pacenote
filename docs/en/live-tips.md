@@ -1696,7 +1696,14 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   - **Kept on the server with a read-only copy in the project folder:** as above, plus your own part of the graph as a
     read-only file in the copy (`live/graph/evidence.sqlite`).
   - **Moving a project from this Mac to the server:** the local store is added to the project's graph on the server
-    and then removed (or replaced by the read-only file of the copy).
+    and then removed (or replaced by the read-only file of the copy). The move first uploads the local graph (nodes,
+    edges and your own edits), compares the counts with the server's answers and reads your edits back; the mode
+    changes only when everything matches (a call whose file is not confirmed yet waits). After the move Pacenote reads
+    your own calls of the last 90 days that have no local reading yet, once per project, newest first, within your daily
+    limit, and uploads them; the move screen shows "N of M read". When the limit is used up the rest continues later and
+    nothing is lost: every upload after a call starts it again until it is done, also for a project moved
+    earlier. Older calls are read only when you ask, with the estimated cost shown first. After every call its
+    graph follows the call's files to the server. The local store is not removed yet.
 
   What goes to an AI goes only to the AI you use, under your own account or key: the few documents found for a
   meeting, read before its preparation (below), and the facts and quotes memory found, added to the preparation, tips
@@ -4345,6 +4352,7 @@ account, and you see it in Who viewed my calls). The organization is responsible
   cannot be loaded, the lists already on screen stay, and an empty Team calendar says it could not load (while it loads, for example just after your organizations changed, it says so and loads at once); signing out or another account signing in clears them at once. A shared event has no call page of its own until it becomes a call. Needs the
   server part (`PUT /v1/calendar/shared`, `GET /v1/team/calendar`); with a server that does not have it yet, nothing is
   shared and Team calendar stays empty.
+- **Phone calendar (PB-29, P1, first part).** Settings > Integrations > Calendars > Phone: **Show my calls on the phone** is off by default. When you turn it on, tick the calendars you want under **Show on my phone**. Pacenote then sends your own upcoming events of those calendars (3 hours back to 36 hours ahead; title, time, number of other people, Meet, Zoom or Teams link without its query part, and the project when it syncs to the server) to your Pacenote account, for your phone only, at the same pace as the team calendar (a minute after a change, every 5 minutes, the same set again after 6 hours). For an upcoming call you prepared, in a project that syncs to the server, the Meeting Sheet goes too (only for a project kept on this Mac; for a project kept on the server this upload sends no sheet, the phone reads that project from the server): never the Verbatim text, researched pages or the brief. Nothing is sent while the switch is off or nothing is ticked; turning it off, unticking everything or signing out removes your events from the server. An uploaded sheet is deleted from the server by the app when you take it back: the switch off, signing out, its calendar unticked, the event hidden with Not my call, sync off or private by default for its project, or the project moved to the server, and once the event is over or gone from your calendar (a failed delete is tried again at the next sync). Events hidden with Not my call are never sent; only the tick decides whether an event goes, and a project that does not sync (or whose calls are private by default) means the event goes without its project and without a sheet. The phone web app itself comes in a later part.
 - **Private calls.** On the call page of an organization's call, **Private** keeps it to "it happened, this long" for
   your team lead and leadership. Settings > Projects > a project > Organization > **New calls are private** marks the
   project's new calls private when they end. If the organization turned private calls off, the switch is locked; a
