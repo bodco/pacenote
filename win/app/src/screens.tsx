@@ -8,6 +8,7 @@ import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
 import { Markdown } from "./markdown";
 import { optional } from "./optional";
+import { PrepareCard } from "./prepare";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 
 /** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
@@ -209,6 +210,7 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
         {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
         {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
       </form>
+      <PrepareCard c={c} />
       <h2>{t("home.recent.title")}</h2>
       {c.recent.length === 0 ? (
         <p className="muted" data-testid="recent-empty">{t("home.recent.empty")}</p>

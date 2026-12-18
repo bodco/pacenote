@@ -6,6 +6,7 @@ pub mod calls;
 pub mod hotkeys;
 pub mod job;
 pub mod line;
+pub mod prep;
 pub mod setup;
 pub mod tips;
 pub mod secret;
@@ -58,6 +59,10 @@ impl TipsPage {
         }
     }
 }
+
+/// True while a preparation runs (one at a time, as PrepRunner on the Mac).
+#[derive(Default)]
+struct Prepping(Arc<AtomicBool>);
 
 /// The core the installer carries (resources/core), found once at start.
 struct Bundled(Option<PathBuf>);
@@ -253,7 +258,10 @@ fn pn_call_start(
     // (an update brings new modules; a file changed by hand comes back). Byte compare, cheap when nothing changed.
     setup::verify_core(&core.root, &data)?;
     let docs = app.path().document_dir().map_err(|e| e.to_string())?;
-    let req = call::start_request(&args, &call::default_project_dir(&docs, &l.product_name))?;
+    let project = call::default_project_dir(&docs, &l.product_name);
+    let req = call::start_request(&args, &project)?;
+    // W8: the preparation chosen in Start call joins the call once its transcript is named (CallEngine.adoptPrep)
+    let prep_base = args.prep_base.clone().filter(|b| prep::valid_base(b, &project));
     call::prepare(&data, &req)?;
     let child = call::recorder(&core.python, &data)?.spawn().map_err(|e| format!("cannot start the recorder: {e}"))?;
     let _ = job::adopt(&child);
@@ -268,6 +276,7 @@ fn pn_call_start(
     std::thread::spawn(move || {
         let mut last: Option<call::CallView> = None;
         let mut live = Live::new(&app, &data, req, identifier);
+        live.prep_base = prep_base;
         let mut tick = 0u64;
         let ok = loop {
             tick += 1;
@@ -326,11 +335,12 @@ struct Live {
     tips: Option<tips::Tail>,
     transcript: Option<tips::Tail>,
     last_status: String,
+    prep_base: Option<String>,
 }
 
 impl Live {
     fn new(_app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, last_status: String::new() }
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, last_status: String::new(), prep_base: None }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -353,6 +363,7 @@ impl Live {
             page.push(app, format!("window.LiveTips && LiveTips.setLang('{}')", if ui == "uk" { "uk" } else { "en" }));
             self.tips = Some(tips::Tail::new(tips_file));
             self.transcript = Some(tips::Tail::new(file));
+            self.adopt_prep(python, core, file);
             self.engine = self.start_engine(python, core, file, tips_file, s, &ui);
         }
         let raw = s.to_string();
@@ -413,6 +424,27 @@ impl Live {
         }
     }
 
+    /// The chosen preparation's files next to the transcript before the tips engine starts (the core copies them).
+    fn adopt_prep(&self, python: &std::path::Path, core: &std::path::Path, file: &str) {
+        let Some(base) = self.prep_base.as_deref() else { return };
+        let mut c = prep::adopt_command(python, core, &self.data, base, std::path::Path::new(file));
+        match c.spawn() {
+            Ok(mut child) => {
+                let _ = job::adopt(&child);
+                let t = std::time::Instant::now();
+                while matches!(child.try_wait(), Ok(None)) && t.elapsed() < std::time::Duration::from_secs(20) {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                let ok = matches!(child.try_wait(), Ok(Some(s)) if s.success());
+                if !ok {
+                    let _ = child.kill();
+                }
+                tips::log_window(&self.data, if ok { "preparation joined the call" } else { "preparation did not join the call" });
+            }
+            Err(e) => tips::log_window(&self.data, &format!("preparation did not join the call: {e}")),
+        }
+    }
+
     /// After the recorder: the engine gets a moment to write its last tips, then it stops.
     fn end(&mut self) {
         if let Some(mut c) = self.engine.take() {
@@ -427,6 +459,43 @@ impl Live {
             let _ = c.wait();
         }
     }
+}
+
+/// Prepares the call named in Start call (W8, parity D3): the core's prepcall on the Claude API key, its progress as
+/// `pn://prep-line`. Returns the brief's text and the base `pn_call_start` takes as `prepBase`.
+#[tauri::command]
+async fn pn_prepare(app: AppHandle, args: prep::PrepArgs, bundled: State<'_, Bundled>, prepping: State<'_, Prepping>) -> Result<prep::Prepared, String> {
+    let busy = prepping.0.clone();
+    if busy.swap(true, Ordering::SeqCst) {
+        return Err("A preparation is already running".into());
+    }
+    let bundled = bundled.0.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || run_prep(&app, bundled, &args)).await.map_err(|e| e.to_string());
+    busy.store(false, Ordering::SeqCst);
+    out?
+}
+
+fn run_prep(app: &AppHandle, bundled: Option<PathBuf>, args: &prep::PrepArgs) -> Result<prep::Prepared, String> {
+    let l = line::current();
+    let data = line::data_dir(&l, line::appdata())?;
+    let core = sidecar::probe_here(bundled)?;
+    let key = secret::get(&secret::target(&l.credential_target))?.ok_or("Add your Claude API key in Settings to prepare a call")?;
+    let project = project_dir(app)?;
+    std::fs::create_dir_all(&project).map_err(|e| format!("{}: {e}", project.display()))?;
+    let mut child = prep::command(&core.python, &core.root, &data, &project, args, &key)?.spawn().map_err(|e| format!("cannot start the preparation: {e}"))?;
+    let _ = job::adopt(&child);
+    let mut last = None;
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some(s) = prep::step_of(&line) {
+                let _ = app.emit("pn://prep-line", s);
+            } else if let Some(r) = prep::result_of(&line) {
+                last = Some(r);
+            }
+        }
+    }
+    let _ = child.wait();
+    prep::prepared(&args.title, &last.ok_or("The preparation stopped without a result (logs/prep.log)")?, &project)
 }
 
 #[derive(Serialize)]
@@ -841,8 +910,9 @@ pub fn run() {
         .manage(Running::default())
         .manage(Installing::default())
         .manage(Call::default())
+        .manage(Prepping::default())
         .manage(TipsPage::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_prepare])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;
