@@ -43,7 +43,10 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     (`<credentialTarget>/pacenote_session`) and runs the core's `livetips_m0.pn_account` (sign-in, signed entitlements,
     checked with `ed25519_pure.py`), `speakers.rs` pushes `<stem>.speakers.json` to the tips page, Local AI rows come
     from `livetips_m0.local_ai`; without a Claude key the AI goes through Claude Code (route `code`, `tips::ai_route`), `hotkeys.rs` holds the call's
-    global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs). `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
+    global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs), `meeting.rs` lists who holds the
+    microphone (`audiocap.exe sessions`) into `state/mic-holders.json` for the meeting-end rule (D10, the rule itself
+    is `recorder/src/meeting_end.py`, run by the recorder) and offers to start tips when a meeting app takes the
+    microphone (D9). `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
     call page, search and follow-up one-shots of the core (`livetips_m0.call_history`, `followup`); in `win/app/src`
     `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. `npm run build:<line>` signs updates only
     for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
