@@ -422,23 +422,41 @@ pub fn plain_pip_error(raw: &str, proxy: Option<&str>) -> Option<String> {
 }
 
 /// Text with every "scheme://user:password@" turned into "scheme://": pip's own words are shown as they are, a
-/// proxy password never is.
+/// proxy password never is. A raw "/" in a password ("http://mike:s3/cret@proxy.corp") is caught when the text
+/// before the "/" looks like "user:password"; the proxy's own credentials are cut word for word by shown_pip_text.
 pub fn strip_userinfo(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find("://") {
         let (head, tail) = rest.split_at(i + 3);
         out.push_str(head);
-        let end = tail.find(|c: char| c.is_whitespace() || matches!(c, '/' | '\'' | '"' | ')' | '>')).unwrap_or(tail.len());
-        let auth = &tail[..end];
-        match auth.rfind('@') {
-            Some(at) => out.push_str(&auth[at + 1..]),
-            None => out.push_str(auth),
-        }
-        rest = &tail[end..];
+        let seg_end = tail.find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | ')' | '>')).unwrap_or(tail.len());
+        let seg = &tail[..seg_end];
+        let start = userinfo_end(seg).map_or(0, |at| at + 1);
+        let auth_end = seg[start..].find('/').map_or(seg.len(), |j| start + j);
+        out.push_str(&seg[start..auth_end]);
+        rest = &tail[auth_end..];
     }
     out.push_str(rest);
     out
+}
+
+/// Where the "user:password@" of one URL ends (the index of its "@"), or None when the URL has none. A "@" before
+/// the first "/" ends it; past that "/" only when the text before the "/" is "user:password" (after the last ":"
+/// something that is not a port number), so "https://pypi.org/simple/x@1" keeps its host.
+fn userinfo_end(seg: &str) -> Option<usize> {
+    let slash = seg.find('/').unwrap_or(seg.len());
+    let pre = &seg[..slash];
+    if let Some(at) = pre.rfind('@') {
+        return Some(at);
+    }
+    let after_colon = &pre[pre.rfind(':')? + 1..];
+    if after_colon.is_empty() || after_colon.ends_with(']') || after_colon.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let first_at = slash + seg[slash..].find('@')?;
+    let host_end = seg[first_at + 1..].find('/').map_or(seg.len(), |j| first_at + 1 + j);
+    seg[..host_end].rfind('@')
 }
 
 // ---- disk ----------------------------------------------------------------------------------------------------------
@@ -704,7 +722,23 @@ fn build_venv(data: &Path, venv: &Path, lock_path: &Path, say: Say) -> Result<()
             }
         },
     )
-    .map_err(|e| plain_pip_error(&e, proxy.as_deref()).unwrap_or_else(|| format!("packages: {}", strip_userinfo(&e))))
+    .map_err(|e| plain_pip_error(&e, proxy.as_deref()).unwrap_or_else(|| format!("packages: {}", shown_pip_text(&e, proxy.as_deref()))))
+}
+
+/// pip's words as they are shown: first the proxy's own "user:password@" is cut out word for word (whatever it looks
+/// like), then any other "scheme://user:password@" goes through strip_userinfo.
+pub fn shown_pip_text(raw: &str, proxy: Option<&str>) -> String {
+    let mut s = raw.to_string();
+    if let Some(p) = proxy {
+        let rest = p.split_once("://").map_or(p, |(_, r)| r);
+        if let Some(at) = rest.rfind('@') {
+            let creds = &rest[..at + 1];
+            if creds.len() > 1 {
+                s = s.replace(creds, "");
+            }
+        }
+    }
+    strip_userinfo(&s)
 }
 
 /// The venv's Python starts and imports nothing but itself (run after the swap, where it will run).
@@ -1245,6 +1279,24 @@ mod lifecycle {
         assert!(s.contains("http://proxy.corp:3128/x") && s.contains("https://ü.corp ok"), "{s}");
         assert_eq!(strip_userinfo("no url, a@b here"), "no url, a@b here");
         assert_eq!(strip_userinfo("https://pypi.org/simple/x@1"), "https://pypi.org/simple/x@1");
+        // a raw "/" in a "user:password" (round 4)
+        let s = strip_userinfo("ProxyError('http://mike:s3/cret@proxy.corp:3128/x') then https://emily:a/b/c@p.corp ok");
+        assert!(!s.contains("s3") && !s.contains("cret") && !s.contains("mike") && !s.contains("a/b"), "{s}");
+        assert_eq!(s, "ProxyError('http://proxy.corp:3128/x') then https://p.corp ok");
+        assert_eq!(strip_userinfo("https://pypi.org:443/simple/x@1"), "https://pypi.org:443/simple/x@1");
+        assert_eq!(strip_userinfo("http://[::1]:8080/x@1"), "http://[::1]:8080/x@1");
+    }
+
+    #[test]
+    fn the_proxys_own_password_is_cut_from_pip_text_whatever_it_looks_like() {
+        let proxy = "http://mike:12/34@proxy.corp:3128";
+        let s = shown_pip_text("ERROR: weird failure via http://mike:12/34@proxy.corp:3128/simple", Some(proxy));
+        assert!(!s.contains("mike") && !s.contains("12/34"), "{s}");
+        assert_eq!(s, "ERROR: weird failure via http://proxy.corp:3128/simple");
+        let s = shown_pip_text("echo token/ab@ seen", Some("http://token/ab@proxy.corp"));
+        assert!(!s.contains("token/ab"), "{s}");
+        assert_eq!(shown_pip_text("plain text", Some("http://proxy.corp:3128")), "plain text");
+        assert_eq!(shown_pip_text("plain text", None), "plain text");
     }
 
     #[test]
