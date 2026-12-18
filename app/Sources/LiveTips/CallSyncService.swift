@@ -83,7 +83,12 @@ final class CallSyncService: ObservableObject {
 
     private init() {
         if let d = try? Data(contentsOf: projectsPath), let m = try? JSONDecoder().decode([String: String].self, from: d) { projectIDs = m }
+        // PB-122-int-G: the manifest copy starts empty; a call counts as wiped only after the first real answer from the core
+        manifestWatch = WorkspacePending.shared.$entries.dropFirst().first().sink { [weak self] _ in self?.manifestSeen = true }
     }
+
+    @Published private(set) var manifestSeen = false
+    private var manifestWatch: AnyCancellable?
 
     /// This Mac's part of every client call id (stable, not the hardware id).
     static var deviceKey: String {
@@ -418,6 +423,19 @@ final class CallSyncService: ObservableObject {
         return CallSync.whereKey(mode(of: p))
     }
 
+    /// PB-122-int-G: the call's project keeps its files on the server (M2, M3).
+    func onServer(_ t: String) -> Bool { mode(for: t).onServer }
+
+    /// PB-122-int-G (BUG E): a call of an M2 or M3 project in the workspace whose files are all gone from this Mac: the
+    /// server confirmed them and the wipe took them (the manifest keeps no entry of the call; a page opened from the
+    /// server keeps its temporary copy under another key). Its sync record went with the files. Reads the mode and
+    /// the manifest copy in memory only, no disk.
+    func filesWiped(_ t: String) -> Bool {
+        guard manifestSeen, mode(for: t).onServer,
+              let key = WorkspaceService.callKey(transcript: t, root: WorkspaceService.root(support: AppPaths.support.path)) else { return false }
+        return !WorkspacePending.shared.entries.values.contains { $0.call == key }
+    }
+
     /// Don't sync this call (or allow it again). PB-122 app-T6: in M2 and M3 sync is always on, so skipping is refused.
     func setSkip(_ skip: Bool, transcript t: String) {
         guard CallSync.skipAllowed(mode(for: t), skip: skip) else { return }
@@ -427,6 +445,7 @@ final class CallSyncService: ObservableObject {
     func sync(_ t: String) {
         if running.contains(t) { syncAgain.insert(t); return }     // PB-164 (fix round 3): runs once this one ends
         guard let p = project(for: t) else { return }
+        guard !filesWiped(t) else { return }        // PB-122-int-G: nothing to send, the files are on the server
         running.insert(t)
         Task {
             let exists = await Task.detached(priority: .utility) { FileManager.default.fileExists(atPath: t) }.value
@@ -440,7 +459,12 @@ final class CallSyncService: ObservableObject {
             let again = await run(t, project: p); running.remove(t)
             if syncAgain.remove(t) != nil || again { sync(t) }
             let after = await Task.detached(priority: .utility) { CallSync.State.load(path) }.value
-            if let a = after { cacheState(a, for: t) }
+            if let a = after {
+                cacheState(a, for: t)
+                if a.error.isEmpty, a.syncedAt != nil, mode(for: t).onServer {     // PB-122-int-G: kept for the wipe
+                    ServerCallFacts.shared.learnFromDisk(t, syncedAt: a.syncedAt)
+                }
+            }
             guard let a = after, a.hashes != before?.hashes || (!a.error.isEmpty && a.error != before?.error) else { return }
             let ok = a.error.isEmpty, o = a.orgID.isEmpty ? nil : a.orgID
             AnalyticsTracker.shared.perf("sync_push", ms: Int(Date().timeIntervalSince(t0) * 1000), provider: "pacenote", ok: ok, o: o)
@@ -453,7 +477,10 @@ final class CallSyncService: ObservableObject {
     func status(_ t: String) -> CallSync.Status? {
         let st = cachedState(for: t).map { CallSync.effective($0, mode: mode(for: t)) }     // PB-122 app-T6: no "not synced" in M2, M3
         guard project(for: t) != nil || (PacenoteAccount.shared.signedIn && st?.removed == true) else { return nil }
-        return CallSync.status(st, syncing: running.contains(t))
+        let base = CallSync.status(st, syncing: running.contains(t))
+        // PB-122-int-G (BUG E): no sync record because the files were wiped: the call is on the server, never "not synced"
+        if base == .waiting, filesWiped(t) { return .synced(ServerCallFacts.shared.syncedAt(t) ?? .distantPast) }
+        return base
     }
 
     /// 0.12.1 (B8): "Delete from server" is offered while signed in and the server has a copy (also when the project
@@ -861,3 +888,86 @@ final class CallSyncService: ObservableObject {
         return id
     }
 }
+
+/// PB-122-int-G (BUG D, E): what Home rows and the call page keep about a call of an M2 or M3 project after its files were
+/// wiped: whether it has notes, how many decisions and tasks, and when it last synced. Written only while the files can be
+/// read (after a sync, and whenever the call page has the files open from the server), never from a view body, and never
+/// downgraded by a read of files that are gone. Read and saved off the main thread; a restart keeps it. A row never asks
+/// the server: this is the page's own data, kept.
+@MainActor
+final class ServerCallFacts: ObservableObject {
+    static let shared = ServerCallFacts()
+
+    struct Facts: Codable, Equatable {
+        var notes = false        // the call has notes (a sentence for Home, MeetingNotes.homeLine); only the flag is kept
+        var decisions = 0
+        var tasks = 0
+        var syncedAt: Date?
+        var at = Date()
+    }
+
+    @Published private(set) var version = 0
+    private var map: [String: Facts] = [:]
+    private var url: URL { AppPaths.support.appendingPathComponent("server-call-facts.json") }
+
+    private init() {
+        let u = url
+        BackgroundIO.workQueue.async {
+            let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+            guard let d = try? Data(contentsOf: u), let m = try? dec.decode([String: Facts].self, from: d) else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let learnedMeanwhile = !self.map.isEmpty
+                    for (k, v) in m where self.map[k] == nil { self.map[k] = v }      // what was learned meanwhile wins
+                    self.version += 1
+                    if learnedMeanwhile { self.save() }      // the file holds the merge, not only what was learned before the read
+                }
+            }
+        }
+    }
+
+    /// What was kept for a call (whether it has notes, and the counts); nil when nothing was learned.
+    func known(_ file: String) -> Facts? { map[file] }
+
+    func syncedAt(_ file: String) -> Date? { map[file]?.syncedAt }
+
+    /// What the files say now. A call that had notes keeps them; a later read that finds none changes nothing.
+    func learn(_ file: String, notes: Bool, decisions: Int, tasks: Int, syncedAt: Date? = nil) {
+        guard !file.isEmpty else { return }
+        let had = map[file]
+        var f = had ?? Facts()
+        if notes || !f.notes { f.notes = notes; f.decisions = decisions; f.tasks = tasks }
+        if let d = syncedAt { f.syncedAt = d }
+        if let h = had, h.notes == f.notes, h.decisions == f.decisions, h.tasks == f.tasks, h.syncedAt == f.syncedAt { return }
+        f.at = Date()
+        map[file] = f
+        version += 1
+        save()
+    }
+
+    /// After a sync: read the call's notes and outcome (off the main thread) and keep them with the sync time.
+    func learnFromDisk(_ file: String, syncedAt: Date?) {
+        BackgroundIO.workQueue.async {
+            guard FileManager.default.fileExists(atPath: file) else { return }
+            let o = CallOutcome.read(transcript: file)
+            let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
+            let notes = (try? String(contentsOfFile: CallLayout.sidecar(stem, ".notes.md"), encoding: .utf8)).flatMap { MeetingNotes.homeLine($0) } != nil
+            let (d, t) = (o?.decisions.count ?? 0, o?.onMe.count ?? 0)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self.learn(file, notes: notes, decisions: d, tasks: t, syncedAt: syncedAt) }
+            }
+        }
+    }
+
+    private func save() {
+        if map.count > 800 {
+            let drop = map.sorted { $0.value.at < $1.value.at }.prefix(map.count - 800).map(\.key)
+            for k in drop { map.removeValue(forKey: k) }
+        }
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        guard let d = try? enc.encode(map) else { return }
+        let u = url
+        BackgroundIO.saveQueue.async { try? d.write(to: u, options: .atomic) }
+    }
+}
+// ServerCallFacts end

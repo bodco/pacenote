@@ -1369,6 +1369,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     raw = [s for s in raw if not _is_ev_row(s)]
     if EVF.enabled({"features": req["features"]} if isinstance(req.get("features"), dict) else None):
         from ..evidence import related as REL
+        emit(progress=0.03, stage="memory")     # PB-289: "Reading project memory" while the block is selected
         ev = REL.for_build(req, raw, tracker, notes)
         raw += ev["children"]
     srcs = SRC.normalize(raw)
