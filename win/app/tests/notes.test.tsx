@@ -38,8 +38,9 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const row = { id: "2026-12-16-2121-weekly.app.md", title: "Weekly sync with Mike", date: "2026-12-16", time: "21:21", minutes: 34, hasNotes: true };
-const openNotes = async (label = "Open the notes of Weekly sync with Mike") => {
+const openNotes = async (label = "Open the call Weekly sync with Mike") => {
   answers.pn_calls_list = [row];
+  answers.pn_call_page = { title: "Weekly sync with Mike", start: "2026-12-16 21:21", lines: [], tips: [], quality: null };
   answers.pn_call_notes = "# Weekly sync\n- **Emily** sends the plan";
   localStorage.setItem("pn.firstrun.done", "1");
   render(<App />);
@@ -86,7 +87,7 @@ describe("notes view (C3)", () => {
 
   it("the actions speak Ukrainian with the Mac's words", async () => {
     localStorage.setItem("pn.lang", "uk");
-    await openNotes("Відкрити нотатки: Weekly sync with Mike");
+    await openNotes("Відкрити дзвінок Weekly sync with Mike");
     expect(screen.getByRole("button", { name: "Копіювати" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Зберегти як Markdown" })).toBeTruthy();
   });

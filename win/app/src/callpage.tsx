@@ -6,7 +6,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
 import { copyText, filterLines, followupOf, pageOf, type Followup, type Page } from "./history";
 import { optional } from "./optional";
-import { NotesBody, ProblemText } from "./screens";
+import { NotesBody } from "./notes";
+import { ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
 
 type Tab = "summary" | "transcript" | "tips" | "followup";
