@@ -39,7 +39,8 @@ The uninstaller's "Delete the application data" box removes only the folders nam
 A file downloaded in a browser carries a Mark of the Web (a `Zone.Identifier` stream with `ZoneId=3`). The installer is
 not signed with a purchased certificate, so Windows may show "Windows protected your PC": choose More info, then Run
 anyway. Nothing else should be turned off. This is the standard Windows prompt for an unsigned download; the exact
-screen on a Pacenote installer has not been checked yet.
+screen on a Pacenote installer has not been checked yet, and neither have the button names on a Windows in another
+language (they follow the language of Windows).
 
 ## A call
 
