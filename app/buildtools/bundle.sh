@@ -60,7 +60,7 @@ xcrun swift "$HERE/buildtools/make_icon.swift" "$ICONSET" $VARIANT_MARK >/dev/nu
 # the Setup window copies the core into the app folder and installs Python modules and models.
 LT="$HERE/../recorder"
 CORE="$APP/Contents/Resources/core"; mkdir -p "$CORE/src" "$CORE/bin"
-cp "$LT/src/transcriber.py" "$LT/src/semantic.py" "$LT/src/fromfile.py" "$LT/src/fetchlink.py" "$LT/src/call_layout.py" "$LT/src/rehearsal_memory.py" "$LT/src/translate.py" "$LT/src/asr_choice.py" "$LT/src/heard_variants.py" "$LT/src/language_offer.py" "$CORE/src/"
+cp "$LT/src/transcriber.py" "$LT/src/semantic.py" "$LT/src/fromfile.py" "$LT/src/fetchlink.py" "$LT/src/call_layout.py" "$LT/src/rehearsal_memory.py" "$LT/src/translate.py" "$LT/src/asr_choice.py" "$LT/src/heard_variants.py" "$LT/src/language_offer.py" "$LT/src/meeting_end.py" "$CORE/src/"
 cp "$LT/bin/lt" "$LT/bin/read_delta.py" "$CORE/bin/"
 cp "$LT/config.json" "$CORE/config.json"
 xcrun swiftc -O -target "$SWIFT_TARGET" -o "$CORE/bin/audiocap" "$LT/src/audiocap.swift" \
@@ -73,6 +73,10 @@ rsync -a --exclude __pycache__ --exclude generated "$HERE/../rules/" "$ENG/rules
 mkdir -p "$ENG/docs/en" "$ENG/docs/uk"
 cp "$HERE/../docs/en/live-tips.md" "$ENG/docs/en/live-tips.md"
 cp "$HERE/../docs/uk/live-tips.md" "$ENG/docs/uk/live-tips.md"
+# PB-278: the guides name the Prod website, console and feed; another variant's copies get its own URLs or plain labels
+# (the repo docs stay as they are), so the variant check below passes for every variant
+python3 -I "$HERE/buildtools/strip_foreign_hosts.py" "$VARIANT_ID" "$ENG/docs/en/live-tips.md" "$ENG/docs/uk/live-tips.md" \
+  || { echo "variant $VARIANT_ID: another variant's host left in the bundled guides, stop"; exit 1; }
 rsync -a --exclude __pycache__ "$HERE/../spikes/m0/livetips_m0" "$ENG/spikes/m0/"
 # PB-156: the engine's version; at launch the app compares it with its own (app.log, Settings > Components)
 echo "$VER-$BUILD" > "$ENG/VERSION"

@@ -115,6 +115,20 @@ final class SX3Service: ObservableObject {
         return id
     }
 
+    // MARK: PB-285: the project's graph
+
+    /// Tells the worker which organization and evidence store the project's graph has (it keeps both). Nothing for a project
+    /// with no evidence store or no organization id; a failure is only logged (the files move and upload as before, and the
+    /// check before the flip then has no graph settings to check).
+    func configureGraph(for p: Project, serverID: String) async {
+        guard let uid = p.evidenceUid, !uid.isEmpty, let me = await PacenoteAccount.shared.meNow() else { return }
+        let org = PacenoteServer.orgForCall(stored: "", onServer: false, linkedOrg: p.homeOrg, me: me)
+        guard !CallSync.orgQuery(org).isEmpty else { return }
+        do {
+            _ = try await request(.graphUpload(id: newID(), project: serverID, org: org, uid: uid, configOnly: true), timeout: 30)
+        } catch { AppLog.app("sx3 graph: settings not sent (\(type(of: error)))") }
+    }
+
     // MARK: the worker
 
     func ensureStarted() async throws {
@@ -194,7 +208,11 @@ final class SX3Service: ObservableObject {
             return await MainActor.run { SettingsWindow.model.registry.projects.first { ServerPrep.serverProjectID($0) == id }?.slug }
         },
         write: { slug, mode in
-            await MainActor.run { SettingsWindow.model.registry.update(slug: slug) { $0.storageMode = mode } }
+            await MainActor.run {
+                let ok = SettingsWindow.model.registry.update(slug: slug) { $0.storageMode = mode }
+                CallHistory.shared.scan()      // PB-122-int-I (BUG M): the call files moved with the switch, so the history paths follow
+                return ok
+            }
         },
         read: { slug in
             await Task.detached(priority: .utility) { () -> StorageMode? in

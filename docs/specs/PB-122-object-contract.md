@@ -701,7 +701,7 @@ components:
       description: the graph fields are PB-56 section 6.1 verbatim (as_of, scope, context, query, budget, include_suggestions, exclude)
       properties:
         project_id: {type: string, format: uuid}
-        mode: {type: string, enum: [prep, live]}
+        mode: {type: string, enum: [prepare, live]}
         as_of: {type: string, format: date-time}
         scope: {type: object, additionalProperties: true}
         context: {type: object, additionalProperties: true, description: 'series, attendees, companies, title, terms, and for the object part also the time window'}

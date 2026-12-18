@@ -196,6 +196,15 @@ public enum ProjectModeChoice {
         return out
     }
 
+    /// PB-285: the page shows the copy row (the read-only copy and the own files removed from the folder, opening the
+    /// copy page) only for a project already in M3; a waiting request to M3 has no copy yet.
+    public static func showsCopy(mode: StorageMode) -> Bool { mode == .serverCopy }
+
+    /// The copy row's line about removed own files: nil when none wait for a choice (the key takes the count as `n`).
+    public static func removedLine(count: Int) -> (key: String, args: [String: String])? {
+        count > 0 ? ("storage.ownRemoved.waiting", ["n": "\(count)"]) : nil
+    }
+
     /// The mode the project is waiting to move to; nil when there is none, it is already there, or the name is unknown.
     public static func pending(_ all: [String: String], slug: String, current: StorageMode) -> StorageMode? {
         guard let raw = all[slug], let m = StorageMode(rawValue: raw), m != current else { return nil }

@@ -260,3 +260,53 @@ def test_support_address_reaches_the_plist_and_must_be_an_email(tmp_path):
         (tmp_path / "pacenote.json").write_text(json.dumps(cfg))
         with pytest.raises(v.VariantError, match="support"):
             v.load("pacenote", tmp_path)
+
+
+# PB-278 (18.12): the volya variant did not build from main: the bundled guides (Help) name the Prod website,
+# console and feed, and bundle.sh's variant check stopped. bundle.sh now rewrites the guide copies first.
+STRIP = ROOT / "app/buildtools/strip_foreign_hosts.py"
+
+
+def _strip_tool():
+    spec = importlib.util.spec_from_file_location("strip_tool", STRIP)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+@pytest.mark.parametrize("vid", ["pacenote", "volya"])
+def test_bundled_guides_pass_the_variant_check_after_the_strip(vid, tmp_path):
+    copies = []
+    for lang in ("en", "uk"):
+        d = tmp_path / lang
+        d.mkdir()
+        dst = d / "live-tips.md"
+        dst.write_text((ROOT / f"docs/{lang}/live-tips.md").read_text(encoding="utf-8"), encoding="utf-8")
+        copies.append(str(dst))
+    r = subprocess.run([sys.executable, "-I", str(STRIP), vid, *copies], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert run("check", vid, *copies).returncode == 0
+
+
+def test_bundle_sh_strips_the_guides_before_the_variant_check():
+    text = BUNDLE.read_text(encoding="utf-8")
+    strip_at = text.index("buildtools/strip_foreign_hosts.py")
+    assert 'strip_foreign_hosts.py" "$VARIANT_ID" "$ENG/docs/en/live-tips.md" "$ENG/docs/uk/live-tips.md"' in text
+    assert strip_at > text.index('"$ENG/docs/uk/live-tips.md"')
+    assert strip_at < text.index('variant.py" check "$VARIANT_ID"')
+
+
+def test_strip_maps_urls_the_variant_has_and_labels_the_rest():
+    m = _strip_tool()
+    src = ("Sign in at the console (https://pacenote-admin.bodco.pm/login). Feed: `https://pacenote.bodco.pm/appcast.xml`.\n"
+           "Read the [privacy policy](https://pacenote.bodco.pm/privacy/). Site: pacenote.bodco.pm, "
+           "published from github.com/bodco/pacenote.bodco.pm.\n")
+    out = m.strip("volya", src, path="docs/en/live-tips.md")
+    assert "https://pacenote-volya-admin.bodco.pm/login" in out
+    assert "https://pacenote-volya-api.bodco.pm/updates/appcast.xml" in out
+    assert "Read the privacy policy." in out
+    assert "Site: the Pacenote website, published from the Pacenote website." in out
+    assert m.left("volya", out) == 0
+    uk = m.strip("volya", "Сайт: pacenote.bodco.pm.", path="x/docs/uk/live-tips.md")
+    assert uk == "Сайт: сайт Pacenote."
+    assert m.strip("pacenote", src, path="docs/en/live-tips.md") == src

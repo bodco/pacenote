@@ -58,6 +58,8 @@ final class StorageSwitchHost: ObservableObject {
     private var sawMode = false
     private var askedFetch = Set<String>()
     private var watch: Set<AnyCancellable> = []
+    /// PB-285: the backfill of the project's graph runs after the move has ended, so its progress has its own subscription.
+    private var graphWatch: Set<AnyCancellable> = []
     private var callTimer: Timer?
 
     init(project: Project, target: StorageMode, firstRun: Bool = false) {
@@ -289,6 +291,9 @@ final class StorageSwitchHost: ObservableObject {
         }
         AppLog.app("sx3 switch: \(p.slug) \(kind.rawValue) started")
         Task { @MainActor in
+            // PB-285: the worker learns which organization and evidence store the project's graph has, so the move uploads
+            // the local graph and checks its counts before the mode is set (a project with no store is moved as before)
+            if kind.usesMigration { await SX3Service.shared.configureGraph(for: p, serverID: sid) }
             let r = Self.outcome(await Self.result(op))
             await self.ended(kind, r)
         }
@@ -306,6 +311,10 @@ final class StorageSwitchHost: ObservableObject {
             SX3Service.shared.$status.map(\.needsFetch).removeDuplicates().receive(on: DispatchQueue.main)
                 .sink { [weak self] refs in MainActor.assumeIsolated { self?.fetch(refs) } }
                 .store(in: &watch)
+            graphWatch = []
+            SX3Service.shared.updates.receive(on: DispatchQueue.main)
+                .sink { [weak self] e in MainActor.assumeIsolated { self?.graphEvent(e) } }
+                .store(in: &graphWatch)
         }
         feedConditions()
         callTimer?.invalidate()
@@ -335,6 +344,15 @@ final class StorageSwitchHost: ObservableObject {
     /// Spec 8.2 step 2: the upload pauses during a call (read only from the call engine).
     private func feedConditions() {
         SX3Service.shared.update(SX3Engine.Conditions(inCall: CallEngine.shared.isRunning))
+    }
+
+    /// PB-285: "Project memory: N of M recent calls" on the migration screen while the 90-day backfill reads and uploads them
+    /// (it starts when the move is done, so this runs after `running` ended). Counts only; a text of a call never gets here.
+    private func graphEvent(_ e: SX3Engine.Event) {
+        guard case .graphProgress(let g) = e, g.project == serverID, g.phase == "backfill", g.callsTotal > 0,
+              case .migration(let s, _) = stage else { return }
+        let key = g.callsDone >= g.callsTotal ? "storage.migrate.graph" : "storage.migrate.graph.waiting"
+        stage = .migration(s, note: MigrationText(key, ["done": "\(g.callsDone)", "n": "\(g.callsTotal)"]))
     }
 
     private func event(_ e: SX3Engine.Event, _ kind: StorageSwitchKind) {
@@ -663,6 +681,7 @@ enum StorageSwitchWindow {
 
     static func tell(_ slug: String, mode: StorageMode) {
         NotificationCenter.default.post(name: StorageSwitchWindow.changed, object: nil, userInfo: ["slug": slug, "mode": mode.rawValue])
+        Task { @MainActor in CallHistory.shared.scan() }     // PB-122-int-I (BUG M): the history paths follow the files of the new mode
     }
 
     // MARK: the first-start list ("Use this for all my projects", app-T4)

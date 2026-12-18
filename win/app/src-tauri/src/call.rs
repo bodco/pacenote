@@ -26,6 +26,9 @@ pub struct StartArgs {
     /// The window language, for the service lines of the transcript.
     #[serde(default)]
     pub ui_lang: Option<String>,
+    /// W8: the preparation made in Start call (prep::Prepared.base); the shell adopts it, it is not part of start.json.
+    #[serde(default)]
+    pub prep_base: Option<String>,
 }
 
 fn lang(s: &str) -> Option<String> {
@@ -193,7 +196,9 @@ mod tests {
         let mut a = args("Call", "uk", &[]);
         a.mic_device = Some("uid:{0.0.1}.{x}".into());
         a.ui_lang = Some("uk".into());
+        a.prep_base = Some("C:/calls/live/x/prep-x".into());
         let r = start_request(&a, Path::new("C:/calls")).unwrap();
+        assert!(r.get("prep_base").is_none(), "the preparation is the shell's, never the recorder's request");
         assert_eq!((r["mic_device"].as_str(), r["ui_lang"].as_str()), (Some("uid:{0.0.1}.{x}"), Some("uk")));
     }
 

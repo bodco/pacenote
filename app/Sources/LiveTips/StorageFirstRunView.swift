@@ -5,8 +5,9 @@ import LiveTipsCore
 // PB-122 app-T4 (SX3, spec 8.0, 1A.2): the first-start screen, the mode picker the project wizard uses, and the grace
 // banner. The logic is in LiveTipsCore/StorageFirstRun.swift (checked by CoreChecks). Nothing here moves a project:
 // Confirm hands a decision to `onConfirm`. The window opens from the first-start steps and from the app start (see
-// StorageFirstRunWindow) and never while the flag `sx3` is off. The banner has no live mount yet: the organization
-// policy per project comes from the server tasks; it is drawn by the appshots (SheetShotsStorage.swift).
+// StorageFirstRunWindow) and never while the flag `sx3` is off. The organization policy (PB-282) comes from /v1/me
+// (`PacenoteServer.Org.storagePolicy`): the picker shows This Mac only disabled with the reason and the grace days, and
+// the banner is mounted on the project page (ProjectStoragePageView.swift).
 
 enum StorageModeText {
     static func name(_ m: StorageMode) -> String {
@@ -18,23 +19,27 @@ enum StorageModeText {
 }
 
 /// The modes as a radio list with the explanation under each one; `suggested` carries the "Suggested for you" tag.
+/// With an organization `policy` that forbids M1, This Mac only stays in the list, disabled, with the reason and the
+/// days of the grace period (`graceDays` overrides the policy's count with the server's own end date).
 struct StorageModePicker: View {
     let offered: [StorageMode]
     var suggested: StorageMode?
     @Binding var selection: StorageMode
-    var showOrgNoLocalNote = false
+    var policy: OrgStoragePolicy?
+    var graceDays: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(offered, id: \.self) { m in
-                Button { selection = m } label: {
+            ForEach(StorageModeRows.make(offered: offered, policy: policy, graceDays: graceDays), id: \.mode) { row in
+                let m = row.mode
+                Button { if row.enabled { selection = m } } label: {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: selection == m ? "largecircle.fill.circle" : "circle")
-                            .foregroundStyle(selection == m ? PN.C.accent : PN.C.text3)
+                            .foregroundStyle(selection == m && row.enabled ? PN.C.accent : PN.C.text3)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(StorageModeText.name(m)).font(PN.sys(13, .semibold))
-                                if m == suggested {
+                                if m == suggested && row.enabled {
                                     Text(L("storage.firstRun.suggested")).font(PN.Font.caption.weight(.semibold))
                                         .padding(.horizontal, 6).padding(.vertical, 1)
                                         .background(Capsule().fill(PN.C.accent.opacity(0.2)))
@@ -42,16 +47,19 @@ struct StorageModePicker: View {
                             }
                             Text(StorageModeText.sub(m)).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                                 .fixedSize(horizontal: false, vertical: true)
+                            if let key = row.reasonKey {
+                                Text(L(key, ["days": "\(row.graceDays ?? OrgStoragePolicy.defaultGraceDays)"])).font(PN.Font.caption)
+                                    .foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         Spacer(minLength: 0)
                     }
                     .contentShape(Rectangle())
+                    .opacity(row.enabled ? 1 : 0.55)
                 }
                 .buttonStyle(.plain)
+                .disabled(!row.enabled)
                 .accessibilityAddTraits(selection == m ? .isSelected : [])
-            }
-            if showOrgNoLocalNote {
-                Text(L("storage.orgNoLocal")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -75,6 +83,9 @@ struct StorageFirstRunView: View {
             Text(L("storage.firstRun.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             StorageModePicker(offered: state.offered, suggested: state.suggestedMode,
                               selection: Binding(get: { state.selected }, set: { state.select($0) }))
+            if StorageFirstRun.showsOrgNote(projects) {     // PB-282: some project's organization forbids M1; it stays as it is
+                Text(L("storage.orgNoLocal.firstRun")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            }
             if !projects.isEmpty {
                 Toggle(L("storage.allSame"), isOn: $state.applyToAll).toggleStyle(.pnCheckbox)
             }
@@ -125,13 +136,20 @@ enum StorageFirstRunWindow {
     static let audienceKey = "pn.sx3.firstRunAudience"
     /// The confirmed default mode (raw `StorageMode`) until the server keeps the account default (app-T5a).
     static let defaultKey = "pn.sx3.accountDefault"
+    /// PB-311: set only when a person chose the default (StorageServerSyncService.accountDefaultChosen) or the server
+    /// gave it (another Mac's choice). Without it the cached `defaultKey` is not a choice and is never sent.
+    static let defaultConfirmedKey = "pn.sx3.accountDefaultConfirmed"
     /// The slugs "Use this for all my projects" asked to move; the switch window takes them one at a time and drops each
     /// one once its window closed with nothing running.
     static let pendingMoveKey = "pn.sx3.firstRunPendingMove"
 
     static var onboarded: Bool { UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded") }
-    /// The account default confirmed on this Mac, nil before the screen was answered.
-    static var savedDefault: StorageMode? { UserDefaults.standard.string(forKey: defaultKey).flatMap(StorageMode.init(rawValue:)) }
+    /// The raw cache, whoever wrote it (PB-311: read it only to decide; everything else reads `savedDefault`).
+    static var cachedDefault: StorageMode? { UserDefaults.standard.string(forKey: defaultKey).flatMap(StorageMode.init(rawValue:)) }
+    /// The account default confirmed on this Mac or given by the server, nil before a person chose one (reads as M1).
+    static var savedDefault: StorageMode? {
+        StorageServerSync.trustedDefault(cached: cachedDefault, confirmed: UserDefaults.standard.bool(forKey: defaultConfirmedKey))
+    }
 
     /// Keeps the first answer, only with the flag on.
     static func recordAudience(flagOn: Bool, onboardedBefore: Bool, ownProjectCount: Int) {
@@ -152,10 +170,11 @@ enum StorageFirstRunWindow {
 
     /// From every start once Home is open; `MenuBar.launchWindows` calls it after What's new.
     static func showAtStart() {
+        StorageServerSyncService.start()      // PB-282: the account default and the project modes from the server (the cache follows it)
         // answered before: the projects still listed for the move get their switch window (flag on, signed in, no call)
         if UserDefaults.standard.bool(forKey: confirmedKey) { StorageSwitchWindow.nextFirstRunMove() }
         let settings = SettingsWindow.model
-        let projects = StorageFirstRun.own(settings.registry.projects)
+        let projects = StorageFirstRun.own(settings.registry.projects, policyFor: StorageServerSyncService.policy(for:))
         showIfNeeded(flagOn: SX3Flag.on(settings.config), signedIn: PacenoteAccount.shared.signedIn,
                      callIsLive: CallEngine.shared.isRunning, onboardedBefore: onboarded, projects: projects)
     }
@@ -194,6 +213,7 @@ enum StorageFirstRunWindow {
         d.set(dec.defaultMode.rawValue, forKey: defaultKey)
         d.set(dec.moveSlugs, forKey: pendingMoveKey)
         d.set(true, forKey: confirmedKey)
+        StorageServerSyncService.accountDefaultChosen(dec.defaultMode)      // PB-282: the server keeps the default, this key is a cache
         AppLog.app("sx3 first-start screen: confirmed \(dec.defaultMode.rawValue), \(dec.moveSlugs.count) to move, \(dec.skippedSlugs.count) skipped")
         // after this window has closed, so the first switch window is in front
         if !dec.moveSlugs.isEmpty {

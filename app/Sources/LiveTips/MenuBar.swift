@@ -73,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { CallEngine.shared.queueJudgeLeftovers() }
         CallEngine.shared.scheduleNightJudge()      // PB-257: the owner's capped calls, judged at night
         // PB-115 (SX1): the team calendar sync, after the accounts load
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { TeamCalendarSync.shared.start() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { TeamCalendarSync.shared.start(); PhoneCalendarSync.shared.start() } }
         SetupModel.healEnginePython()       // 0.26.3: and runs a Python that has the engine's modules
         // 0.24.1 (F3, owner 18.11): the AI of each job follows what is connected: keys now, accounts once their
         // sign-in is checked (and again whenever it changes)
@@ -1374,6 +1374,7 @@ extension AppDelegate {
                     // own choice
                     let prepBefore = model.chosenPrep
                     model.adopt(found)
+                    LiveRetrieveSnapshot.shared.refresh(slug: model.project?.slug)    // PB-280: ready before the tips engine starts
                     guard let req = model.requestJSON(participants: found.participants, found: found) else {
                         model.chosenPrep = prepBefore
                         finish(model.note.isEmpty ? L("call.cannotStart") : model.note)

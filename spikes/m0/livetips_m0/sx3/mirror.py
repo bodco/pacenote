@@ -27,6 +27,13 @@ never forced onto the disk: updating the copy to a newer revision is the copy up
 module. A file the copy never held in full (a `.speakers.json`, a file recorded with the hash of a stripped upload that
 the server does not hold) simply fails the proof and is left alone. A `.speakers.json` is never replaced at all.
 
+PB-122-int-I (BUG P): a service file of a call inside its `.work/` folder (`<stem>.app.quality.json`, the judge's file:
+a sidecar name the classifier knows) is written by Pacenote itself, often after the copy landed (a judge pass over the
+calls of the folder). A changed one is the app's own write, not an outside edit: it is not restored, nothing is saved aside
+and nothing is told to the person. The copy manifest records the new bytes (`app_hmac_plain`, `app_written_at`) and the file
+stays as the app left it (writable: the app writes it again). The server still holds the older revision, so a deleted one
+still comes back from the server. Visible files (transcript, notes, sheet) and every other file keep the rule above.
+
 Never handed to `upload_own`: a voice print, a `.speakers.json`, anything inside a `.work` folder, `live/graph/`, the
 reserved tmp folder, an inventory item with `needs_split` or `sidecar_class = mac_only`, a Pacenote-kind file (not
 `origin = own`, not `project_file`) that the copy manifest does not know (listed in `own_failed`), a link, a file that
@@ -50,7 +57,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from .. import call_layout as CL
 from .. import filelock
+from .classify import CLASS_UPLOAD, sidecar_class
 from .migrate import MAC_ONLY, MigrationManifest, SPLIT_SUFFIX, WORK_DIR, _attr, _safe_rel, is_voice_print
 from .switch import (M3, PH_DONE, WORK_ARCHIVE, _make_read_only, _make_writable, _move_in, _stamp, _truthy_list)
 from .workspace import TMP_DIR
@@ -214,11 +223,15 @@ class Mirror:
             h = self._hash(p)
             if h is None:
                 res.failed[rel] = "hash_failed"
-            elif h != e.get("hmac_plain"):
-                changed.append((rel, h, before))
-            else:
+            elif self._app_written(rel) and h == e.get("app_hmac_plain"):
+                continue                                            # the app's own newer bytes, already taken
+            elif h == e.get("hmac_plain"):
                 with contextlib.suppress(OSError):
                     _make_read_only(p)                              # a watcher event may only be a permission change
+            elif self._app_written(rel):
+                self._adopt_app_write(rel, p, h, before)
+            else:
+                changed.append((rel, h, before))
         moved = self._find_renamed(entries, missing)
         for rel, h, before in changed:
             self._restore(rel, entries[rel], h, "changed", res, before)
@@ -226,6 +239,24 @@ class Mirror:
             kind = "renamed" if rel in moved else "deleted"
             if self._restore(rel, entries[rel], None, kind, res) and rel in moved:
                 res.renamed_to[rel] = moved[rel]
+
+    @staticmethod
+    def _app_written(rel: str) -> bool:
+        """A service file of a call (inside `.work/`, a sidecar name of the call layout that the classifier knows as
+        `upload`): Pacenote's own, written by the app after the copy landed. The person's files and the pages the
+        research saved (`.work/web/...`) do not parse as one."""
+        parts = rel.split("/")
+        meta = CL.parse(parts[-1]) if WORK_DIR in parts[:-1] else None
+        return meta is not None and not CL.visible(parts[-1]) and sidecar_class(meta["rest"]) == CLASS_UPLOAD
+
+    def _adopt_app_write(self, rel: str, p: Path, h: str, before: Optional[Tuple[int, int]]) -> None:
+        """Take the app's own newer bytes as the copy's state (BUG P): no restore, no aside, no notice."""
+        if before is None or _stamp(p) != before:
+            return                                                  # still being written: the next pass looks again
+        st = _stamp(p)                                              # left writable: the app writes it again
+        if st is None:
+            return
+        self.state.update(rel, size=st[0], mtime_ns=st[1], app_hmac_plain=h, app_written_at=self._now())
 
     def _flush_notices(self, entries: Dict[str, dict]) -> None:
         """A kill between the replace and the notice: the file is right, the notice was not sent. Send it now (at

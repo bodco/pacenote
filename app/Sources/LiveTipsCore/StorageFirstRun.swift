@@ -89,9 +89,13 @@ public struct StorageFirstRun: Equatable {
 
     /// The projects the screen lists and counts: the person's own ones (the sample project the first-start steps make
     /// is left out, so it never makes someone an existing user).
-    public static func own(_ projects: [Project]) -> [StorageFirstRunProject] {
-        projects.filter { !$0.sample }.map { StorageFirstRunProject(slug: $0.slug, mode: $0.storageMode) }
+    /// `policyFor` is the policy of the project's organization (PB-282): M1 is not allowed for the projects it forbids.
+    public static func own(_ projects: [Project], policyFor: (Project) -> OrgStoragePolicy = { _ in OrgStoragePolicy() }) -> [StorageFirstRunProject] {
+        projects.filter { !$0.sample }.map { StorageFirstRunProject(slug: $0.slug, mode: $0.storageMode, m1Allowed: policyFor($0).allowLocalOnly) }
     }
+
+    /// Whether the screen says that some of the listed projects cannot be kept on This Mac only.
+    public static func showsOrgNote(_ projects: [StorageFirstRunProject]) -> Bool { projects.contains { !$0.m1Allowed } }
 }
 
 /// The mode the new project wizard preselects (1A.2): the account default, never M1 where the organization forbids it.

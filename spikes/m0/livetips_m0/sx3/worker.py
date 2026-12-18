@@ -10,7 +10,13 @@ URL or a key.
     control      token{token}, pause{reason}, resume, stop, mode_ack{project, mode, ok}, fetched{id, ref, path, project}
                  (applied at once, also while an op runs)
     work         start, delete_plan, delete_apply, switch_plan, switch, upload_pending, fetch, mirror_check,
-                 mirror_sweep (run one after another; every answer carries the op's `id`)
+                 mirror_sweep, graph_upload, graph_backfill (run one after another; every answer carries the op's `id`)
+
+The graph (PB-285): an op that names `org_id` (the server organization) and `uid` (the project's evidence store) switches
+the project's graph on; both are kept under `sx3/<project>/graph.json`. Then the verify before a flip also moves the local
+graph to the server and checks its counts, `upload_pending` follows the calls' files with the graph, `start` queues the
+90-day backfill once the move is done, and `graph_upload` / `graph_backfill` can be asked for directly. Events: `graph`
+(counts and codes of one pass) and `graph_progress` (phase, calls_done, calls_total), never a text of a call.
 
 A 401 emits `need_token` and waits for a `token` op, then the op runs again (every op is resumable). `sx3_not_enabled`
 and network errors become `error` events and the worker keeps running. A kill at any point is safe: every module keeps
@@ -44,7 +50,7 @@ from .workspace import CONFIRMED, ManifestError
 PROTOCOL = 1
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 WORK_OPS = ("start", "delete_plan", "delete_apply", "switch_plan", "switch", "upload_pending", "fetch", "mirror_check",
-            "mirror_sweep")
+            "mirror_sweep", "graph_upload", "graph_backfill")
 _PAUSE = {"call": {"call_active": True}, "metered": {"metered": True},
           "battery": {"battery_percent": 0, "on_battery": True}}
 
@@ -93,6 +99,8 @@ class Worker:
         self._ack_cond = threading.Condition()
         self._fetched_event = threading.Event()
         self._jobs: "queue.Queue[Optional[dict]]" = queue.Queue()
+        self._bf_lock = threading.Lock()
+        self._bf_queued: set = set()                             # projects with a graph_backfill in the queue or running
         self._problems: set = set()                              # seen by the API observer during the op in hand
         self._problems_lock = threading.Lock()
         self.session: Optional[Session] = None
@@ -368,7 +376,8 @@ class Worker:
             raise ValueError("no hello")
         return self.session.project(str(op.get("project") or ""), op.get("root"), slug=op.get("slug"),
                                     workspace=op.get("workspace"), exclusions=op.get("exclusions"),
-                                    cloud_synced=op.get("cloud_synced") is True)
+                                    cloud_synced=op.get("cloud_synced") is True, graph_org=op.get("org_id"),
+                                    graph_uid=op.get("uid"))
 
     def _conditions(self) -> dict:
         if self._stopping.is_set():
@@ -442,6 +451,7 @@ class Worker:
         if target == M3:
             ph.switcher(M3).adopt_copy(mig)
         self.emit("state", id=oid, project=ph.project_id, state="done", reason=None, mode=wire_mode(target))
+        self._queue_backfill(ph, "{}.graph".format(oid) if oid else None)
 
     def _fail(self, op: dict, reason: str, **extra: Any) -> None:
         self.emit("state", id=op.get("id"), project=op.get("project"), state="failed", reason=reason, **extra)
@@ -644,6 +654,86 @@ class Worker:
         if r.get("stopped"):
             self.error("offline" if r["stopped"] == "offline" else r["stopped"], "files stay pending",
                        id=op.get("id"))
+        else:
+            if r.get("confirmed"):
+                self._graph_after(op, ph)
+            # a backfill that never ran (the store was busy, the app closed before it started, the project moved before
+            # PB-285) or stopped (the allowance, a call) is queued again by every upload pass until it is done
+            self._queue_backfill(ph, None)
+
+    # ---- the graph (PB-285): the call's graph after its files, the backfill, the migration check ---------------------
+
+    def _graph_report(self, op: dict, ph, res: dict) -> None:
+        ov = res.get("overrides") or {}
+        self.emit("graph", id=op.get("id"), project=ph.project_id, phase="upload", status=res.get("status"),
+                  verified=bool(res.get("verified")), pending=len(res.get("pending") or []),
+                  rejected=len(res.get("rejects") or []), mismatched=len(res.get("mismatches") or []),
+                  overrides_sent=ov.get("sent", 0), overrides_pending=ov.get("pending", 0),
+                  overrides_unplaced=ov.get("unplaced", 0), unmapped=len(res.get("unmapped") or []))
+
+    def op_graph_upload(self, op: dict) -> None:
+        ph = self._project_of(op)
+        g = ph.graph()
+        if g is None:
+            raise ValueError("org_id and uid are required")
+        if op.get("config_only") is True:                        # the app tells the worker which graph a project has
+            self.emit("graph", id=op.get("id"), project=ph.project_id, phase="config", status="configured")
+            return
+        res = g.delta()
+        self._problem_check(op, bool(res.get("pending")) or not res.get("ok"))
+        self._graph_report(op, ph, res)
+
+    def _graph_after(self, op: dict, ph) -> None:
+        """After a call's files: its graph follows (D6 pending manifest, then the confirm, then the ingest). A failure here
+        never fails the upload op: the graph is sent again by the next pass."""
+        g = ph.graph()
+        if g is None or not g.has_store():
+            return
+        self._problem_check(op, False)                           # a 401 seen during the files' upload is handled first
+        try:
+            res = g.delta()
+        except (A.Unauthorized, A.NotEnabled):
+            raise
+        except (A.ApiError, A.NetworkError, OSError) as e:
+            self.error("graph_failed", type(e).__name__, id=op.get("id"))
+            return
+        self._problem_check(op, False)
+        self._graph_report(op, ph, res)
+
+    def _queue_backfill(self, ph, oid: Optional[str]) -> None:
+        """Queue the 90-day backfill of a project on the server (M2 or M3 acked) whose backfill is not done yet. Once per
+        project in the queue; a project in M1 never gets it (no AI read before the move)."""
+        if ph.acked_mode() not in (M2, M3):
+            return
+        g = ph.graph()
+        if g is None or g.backfill_state().get("state") == "done" or not g.has_store():
+            return
+        with self._bf_lock:
+            if ph.project_id in self._bf_queued:
+                return
+            self._bf_queued.add(ph.project_id)
+        self._jobs.put({"op": "graph_backfill", "id": oid or "graph-{}".format(int(time.time())),
+                        "project": ph.project_id, "root": str(ph.root) if ph.root else None})
+
+    def op_graph_backfill(self, op: dict) -> None:
+        oid = op.get("id")
+        try:
+            ph = self._project_of(op)
+            g = ph.graph()
+            if g is None:
+                raise ValueError("org_id and uid are required")
+
+            def progress(d: dict) -> None:
+                self.emit("graph_progress", id=oid, project=ph.project_id, phase="backfill", **d)
+
+            res = g.backfill(progress=progress, settings=op.get("settings") if isinstance(op.get("settings"), dict) else None)
+            self._problem_check(op, False)
+            self.emit("graph", id=oid, project=ph.project_id, phase="backfill", status=res.get("status"),
+                      again=bool(res.get("again")), why=res.get("why"), calls_done=res.get("calls_done", 0),
+                      calls_total=res.get("calls_total", 0))
+        finally:
+            with self._bf_lock:
+                self._bf_queued.discard(str(op.get("project") or ""))
 
     def op_fetch(self, op: dict) -> None:
         ph = self._project_of(op)

@@ -85,6 +85,8 @@ public enum PacenoteServer {
         /// means: private calls allowed, nobody sees my calls, no organization projects.
         public var allowPrivateCalls = true
         public var shareMeetingSheets = true
+        /// PB-282: the storage policy (`allow_local_only`, `org_local_grace_days`) from the same `policy` block.
+        public var storagePolicy = OrgStoragePolicy()
         public var orgProjects = false          // flags.org_projects (Enterprise, D38)
         public var teams = false                // flags.teams
         public var cLevel = false               // I am C-level here (D37)
@@ -302,6 +304,7 @@ public enum PacenoteServer {
                           requireTranscriptInDrive: (policy["require_transcript_in_drive"] as? Bool) ?? false)
             org.allowPrivateCalls = (policy["allow_private_calls"] as? Bool) ?? true
             org.shareMeetingSheets = (policy["share_meeting_sheets"] as? Bool) ?? true
+            org.storagePolicy = OrgStoragePolicy(policy)
             org.orgProjects = (flags["org_projects"] as? Bool) == true && org.kind == "team"   // never in the personal one (0.6.0)
             org.teams = (flags["teams"] as? Bool) == true
             org.cLevel = (g["c_level"] as? Bool) == true

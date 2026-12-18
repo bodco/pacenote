@@ -129,6 +129,12 @@ final class PacenoteAccount: ObservableObject {
     var store: SecretStore { SecretStore(service: BuildVariant.appBundleID) }
 
     private var access: (token: String, expires: Date)?
+    /// PB-280: the access token already in hand while it is valid (nil = none), read without a refresh: the call start
+    /// gives it to the live fallback and must not wait for the server or touch a file (PB-164).
+    var accessInHand: (token: String, expires: Date)? {
+        guard let a = access, a.expires > Date() else { return nil }
+        return a
+    }
     /// One refresh at a time: the server rotates the refresh token, and a second request with the old one would make
     /// it revoke this Mac's session (reuse detection, ADR 21.2). Everyone waiting gets the same result.
     private var refreshing: Task<String, Error>?
@@ -349,6 +355,7 @@ final class PacenoteAccount: ObservableObject {
         AnalyticsTracker.shared.track("sign_out")      // 0.19.0 (S4)
         await AnalyticsTracker.shared.signingOut()       // review 17.11: this account's events go now or never
         await TeamCalendarSync.shared.signingOut()       // PB-115: the lead stops seeing this account's shared events
+        await PhoneCalendarSync.shared.signingOut()      // PB-29: the phone stops showing this account's events
         var reached = false
         if signedIn {
             let body = try? JSONSerialization.data(withJSONObject: ["everywhere": everywhere])

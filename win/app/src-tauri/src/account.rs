@@ -1,0 +1,135 @@
+//! W12 (slice 5, parity G1 and G3): the Pacenote account, the shell's half. The logic (requests, tokens, signed
+//! entitlements) is the core's `livetips_m0.pn_account`; this file only keeps the session in Credential Manager
+//! (`<credentialTarget>/pacenote_session`, like the Keychain item on the Mac) and runs the core with one JSON request.
+//! The password and the refresh token go to the core over stdin only; the page never sees the session.
+
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// The requests the page may send; anything else is refused before Python starts.
+pub const OPS: &[&str] = &["methods", "login", "two_factor", "register", "verify", "resend", "forgot", "reset", "status", "rights", "logout"];
+
+pub fn session_target(identifier: &str) -> String {
+    format!("{identifier}/pacenote_session")
+}
+
+/// The request as the core gets it: the page's fields, with the saved session and this computer's name added. A
+/// `session` the page sends is never trusted (it is replaced or removed).
+pub fn request(page: &Value, session: Option<&str>, device_name: &str) -> Result<Value, String> {
+    let mut r = page.as_object().cloned().ok_or("bad request")?;
+    let op = r.get("op").and_then(|v| v.as_str()).unwrap_or("");
+    if !OPS.contains(&op) {
+        return Err(format!("unknown account request: {op}"));
+    }
+    r.remove("session");
+    if let Some(s) = session.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| v.is_object()) {
+        r.insert("session".into(), s);
+    }
+    r.insert("device_name".into(), json!(device_name));
+    Ok(Value::Object(r))
+}
+
+/// What to do with the saved session after the core's answer, and the answer for the page (without the session).
+#[derive(Debug, PartialEq)]
+pub enum Keep {
+    Save(String),
+    Forget,
+    Leave,
+}
+
+pub fn outcome(mut answer: Value) -> (Keep, Value) {
+    let keep = if answer.get("ended").and_then(|v| v.as_bool()) == Some(true) {
+        Keep::Forget
+    } else {
+        match answer.get("session") {
+            Some(s) if s.get("refresh_token").and_then(|v| v.as_str()).is_some_and(|t| !t.is_empty()) => Keep::Save(s.to_string()),
+            _ => Keep::Leave,
+        }
+    };
+    if let Some(o) = answer.as_object_mut() {
+        o.remove("session");
+    }
+    (keep, answer)
+}
+
+/// `python -m livetips_m0.pn_account --api <line server> --keys <variant keys> --app-version <v>`, nothing else.
+pub fn command(python: &Path, core: &Path, data: &Path, api: &str, keys: &Value, version: &str) -> Command {
+    let mut c = Command::new(python);
+    c.args(["-m", "livetips_m0.pn_account", "--api", api, "--keys"]).arg(keys.to_string()).args(["--app-version", version]);
+    c.current_dir(core.join("spikes").join("m0"));
+    crate::sidecar::core_env(&mut c, data);
+    c.env_remove("CLAUDE_API").env_remove("ANTHROPIC_API_KEY").env("PYTHONDONTWRITEBYTECODE", "1");
+    c.stdin(Stdio::piped());
+    c
+}
+
+/// Runs one request through the core and applies its answer to the saved session.
+pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, page: &Value) -> Result<Value, String> {
+    let target = session_target(&line.credential_target);
+    #[cfg(windows)]
+    let saved = crate::secret::get(&target)?;
+    #[cfg(not(windows))]
+    let saved: Option<String> = None;
+    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
+    let req = request(page, saved.as_deref(), &name)?;
+    let keys = serde_json::to_value(&line.entitlement_keys).unwrap_or_default();
+    let mut child = command(python, core, data, &line.api, &keys, version).spawn().map_err(|e| format!("account: {e}"))?;
+    let _ = crate::job::adopt(&child);
+    if let Some(mut i) = child.stdin.take() {
+        i.write_all(req.to_string().as_bytes()).map_err(|e| format!("account: {e}"))?;
+    }
+    let out = child.wait_with_output().map_err(|e| format!("account: {e}"))?;
+    let answer: Value = serde_json::from_slice(&out.stdout).map_err(|_| {
+        // stderr may hold a Python trace: it names files, never the request
+        let err = String::from_utf8_lossy(&out.stderr);
+        format!("account: the core did not answer ({})", err.lines().last().unwrap_or("no output"))
+    })?;
+    let (keep, page_answer) = outcome(answer);
+    #[cfg(windows)]
+    match keep {
+        Keep::Save(s) => crate::secret::set(&target, &line.product_name, &s)?,
+        Keep::Forget => crate::secret::delete(&target)?,
+        Keep::Leave => {}
+    }
+    #[cfg(not(windows))]
+    let _ = (keep, target);
+    Ok(page_answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_never_sets_the_session_and_only_known_requests_run() {
+        let r = request(&json!({"op": "status", "session": {"refresh_token": "forged"}}), None, "MIKE-PC").unwrap();
+        assert!(r.get("session").is_none());
+        assert_eq!(r["device_name"], "MIKE-PC");
+        let r = request(&json!({"op": "status"}), Some(r#"{"refresh_token":"pnr_1"}"#), "").unwrap();
+        assert_eq!(r["session"]["refresh_token"], "pnr_1");
+        assert!(request(&json!({"op": "drop_tables"}), None, "").is_err());
+        assert!(request(&json!("login"), None, "").is_err());
+        // a broken saved value is left out, not sent
+        assert!(request(&json!({"op": "status"}), Some("not json"), "").unwrap().get("session").is_none());
+    }
+
+    #[test]
+    fn the_answer_saves_rotates_or_forgets_and_the_page_never_sees_the_token() {
+        let (k, a) = outcome(json!({"ok": true, "session": {"refresh_token": "pnr_2", "email": "mike@example.com"}, "account": {}}));
+        assert!(matches!(k, Keep::Save(ref s) if s.contains("pnr_2")));
+        assert!(a.get("session").is_none() && a["ok"] == true);
+        let (k, a) = outcome(json!({"ok": true, "ended": true, "session": {"refresh_token": "pnr_3"}}));
+        assert_eq!(k, Keep::Forget);
+        assert!(!a.to_string().contains("pnr_3"));
+        assert_eq!(outcome(json!({"ok": false, "error": {"key": "account.err.network"}})).0, Keep::Leave);
+        assert_eq!(outcome(json!({"ok": true, "session": {"refresh_token": ""}})).0, Keep::Leave);
+    }
+
+    #[test]
+    fn the_target_is_per_line() {
+        assert_eq!(session_target("Pacenote Dev"), "Pacenote Dev/pacenote_session");
+        assert_ne!(session_target("Pacenote Dev"), crate::secret::target("Pacenote Dev"));
+    }
+}

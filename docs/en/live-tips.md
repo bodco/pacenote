@@ -1689,12 +1689,21 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   - **Kept on the Pacenote server:** the graph is extracted on this Mac with your own AI and then stored on the server,
     encrypted; the server searches it without an AI. The search for a preparation runs on the server and the Mac
     downloads only what it found; during a call a question the prepared material does not cover makes the app ask the
-    server. The Mac keeps no permanent store, only the part a call needs, in a temporary folder that is wiped after
-    the call. Where this section says memory is searched on this Mac, that is a project kept on this Mac only.
+    server. The question goes with no wait: the tip is never held for it, the answer is used only if it comes within 0.8
+    seconds, and when the server is slow, unreachable or its access has run out, the tip uses the local material and
+    the call goes on with no message. The Mac keeps no permanent store, only the part a call needs, in a temporary folder
+    that is wiped after the call. Where this section says memory is searched on this Mac, that is a project kept on this Mac only.
   - **Kept on the server with a read-only copy in the project folder:** as above, plus your own part of the graph as a
     read-only file in the copy (`live/graph/evidence.sqlite`).
   - **Moving a project from this Mac to the server:** the local store is added to the project's graph on the server
-    and then removed (or replaced by the read-only file of the copy).
+    and then removed (or replaced by the read-only file of the copy). The move first uploads the local graph (nodes,
+    edges and your own edits), compares the counts with the server's answers and reads your edits back; the mode
+    changes only when everything matches (a call whose file is not confirmed yet waits). After the move Pacenote reads
+    your own calls of the last 90 days that have no local reading yet, once per project, newest first, within your daily
+    limit, and uploads them; the move screen shows "N of M read". When the limit is used up the rest continues later and
+    nothing is lost: every upload after a call starts it again until it is done, also for a project moved
+    earlier. Older calls are read only when you ask, with the estimated cost shown first. After every call its
+    graph follows the call's files to the server. The local store is not removed yet.
 
   What goes to an AI goes only to the AI you use, under your own account or key: the few documents found for a
   meeting, read before its preparation (below), and the facts and quotes memory found, added to the preparation, tips
@@ -3067,7 +3076,11 @@ confirmed it (a project with a read-only copy keeps it in the copy); a project k
   (fragments every 10 seconds): a crash loses at most the last seconds. Quitting Pacenote saves it first. This is the
   layout of a project kept on this Mac only and of the read-only copy; for a project kept on the server alone the file
   is written in the app's temporary workspace, uploaded, and removed from the Mac when the server has confirmed it, and
-  the call page plays it from the server.
+  the call page plays it from the server. Play always opens Pacenote's own player window (sound and video); the
+  recording is never handed to the Mac's default app, because Music or QuickTime could keep a copy of it outside
+  Pacenote's folders. For a project on the server, opening the call page brings back only that call's own files
+  (not the other calls of the series on the same day) as a temporary copy that is never uploaded again; the copy is
+  removed when the page closes, and Show in Finder is hidden while the file is not on this Mac.
 - **Google Drive.** Upload by a click on the call page (the default), or Upload every recording after the call. It goes
   to the account in Settings > Call recording (any account added in Integrations > Google that allows the export), into
   My Drive > Pacenote > <project>, with the `drive.file` permission: Pacenote sees only the files and folders it made.
@@ -4064,6 +4077,16 @@ mode: a preparation needs the server, while a call still records and its files w
 them. Signing in alone sends nothing from your calls: what goes to the server depends on the project's mode (below).
 Audio is never sent to an AI; voice prints never leave your Mac.
 
+**Status: available, on by default (PB-285).** Storage modes are on for everyone who is signed in, unless `features.sx3` is set
+to `false` in config.json. Your existing projects stay on this Mac only: nothing moves to the Pacenote server and no
+data of a project is sent for its mode until you choose a mode for that project (the first-start screen or the project's
+storage page; the account default applies only to new projects, or to all of them when you tick "same mode for all my
+projects"). The account default is This Mac only until you choose one in Settings > Storage or on the first-start
+screen; Pacenote never sets it for you (PB-311). One case follows the server without asking: if you already moved a project to the Pacenote server on
+another Mac and its folder on this Mac is empty, this Mac takes the server mode too. Nothing is uploaded at that moment (the folder is empty), and from then on
+the project is kept on the server on this Mac as well. An app older than the server's minimum version never writes to a project kept on
+the server; it shows "Update Pacenote".
+
 **Where a project is kept (storage modes).** You choose for each project (with an account default and a one-click
 "same mode for all my projects"; an organization can forbid the first mode for its projects): **on this Mac only** (as
 before, nothing new goes to the server and your team does not see it), **on the Pacenote server**, or **on the server
@@ -4073,6 +4096,8 @@ never deletes or moves your own files in a project folder. A project kept on the
 its data: the Mac keeps a temporary workspace (wiped after a call or a preparation), or, with the read-only copy, a copy
 that is overwritten from the server. The server also builds a search index of your transcripts, notes and files: it
 reads the words, not the sentences. [PRIVACY.md](../../PRIVACY.md) has the full wording.
+
+**The server keeps the mode.** The mode of each project and your account default are saved on the Pacenote server; this Mac only caches them. A second Mac signed in to the same account sees the same mode: a project kept on this Mac only with an empty folder follows a server that says the Pacenote server mode at once; in every other case (files in the folder, the read-only copy, a move back to this Mac) the project's storage page shows the other mode as waiting and nothing moves until you confirm the switch. When your organization forbids the first mode, it stays in the new project window and on the project's storage page as a greyed-out row with the reason and the number of days a project already kept on this Mac only has left to move (a banner on that page shows the days); the first-start screen says that such projects stay as they are if you choose the first mode. For a project kept on the server with a copy on this Mac, the storage page shows how many of your own files you removed from the folder are still on the server; Review files opens the list, where you choose Delete from server or Keep for each file (nothing is deleted on the server until you do).
 
 **Exclusions, existing projects and the read-only copy.** Exclusions cover your own files in a project folder (files
 Pacenote did not create): an excluded file is never uploaded, never searched on the server and never seen by the team.
@@ -4331,6 +4356,7 @@ account, and you see it in Who viewed my calls). The organization is responsible
   cannot be loaded, the lists already on screen stay, and an empty Team calendar says it could not load (while it loads, for example just after your organizations changed, it says so and loads at once); signing out or another account signing in clears them at once. A shared event has no call page of its own until it becomes a call. Needs the
   server part (`PUT /v1/calendar/shared`, `GET /v1/team/calendar`); with a server that does not have it yet, nothing is
   shared and Team calendar stays empty.
+- **Phone calendar (PB-29, P1, first part).** Settings > Integrations > Calendars > Phone: **Show my calls on the phone** is off by default. When you turn it on, tick the calendars you want under **Show on my phone**. Pacenote then sends your own upcoming events of those calendars (3 hours back to 36 hours ahead; title, time, number of other people, Meet, Zoom or Teams link without its query part, and the project when it syncs to the server) to your Pacenote account, for your phone only, at the same pace as the team calendar (a minute after a change, every 5 minutes, the same set again after 6 hours). For an upcoming call you prepared, in a project that syncs to the server, the Meeting Sheet goes too (only for a project kept on this Mac; for a project kept on the server this upload sends no sheet, the phone reads that project from the server): never the Verbatim text, researched pages or the brief. Nothing is sent while the switch is off or nothing is ticked; turning it off, unticking everything or signing out removes your events from the server. An uploaded sheet is deleted from the server by the app when you take it back: the switch off, signing out, its calendar unticked, the event hidden with Not my call, sync off or private by default for its project, or the project moved to the server, and once the event is over or gone from your calendar (a failed delete is tried again at the next sync). Events hidden with Not my call are never sent; only the tick decides whether an event goes, and a project that does not sync (or whose calls are private by default) means the event goes without its project and without a sheet. The phone web app itself comes in a later part.
 - **Private calls.** On the call page of an organization's call, **Private** keeps it to "it happened, this long" for
   your team lead and leadership. Settings > Projects > a project > Organization > **New calls are private** marks the
   project's new calls private when they end. If the organization turned private calls off, the switch is locked; a
@@ -4844,8 +4870,11 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   have (for example from PM Control Tower), it asks first: **Make Pacenote's databases** or **Use my databases**.
   Databases you chose before are never replaced.
 - **The connection.** The menu next to the workspace has Reconnect, Create Pacenote's databases, Manage access in
-  Notion and Disconnect (Disconnect forgets the pair on this Mac; the access in Notion itself you remove there). When
-  Notion stops accepting the access, the page asks you to connect again. The integration key still works under
+  Notion and Disconnect (Disconnect forgets the pair and a pasted integration key on this Mac, so the row shows
+  Connect with Notion again; the access in Notion itself you remove there). Reconnect and Disconnect work at any time,
+  also while a connect is running; Reconnect with another Notion account replaces the old workspace. While Pacenote
+  waits for the browser, **Cancel** stops the attempt at once; without an answer it stops by itself after 2 minutes
+  and offers **Try again**. When Notion stops accepting the access, the page asks you to connect again. The integration key still works under
   **Use an integration key instead**; when both are set, the connection wins.
 - **The token before a tool.** Notion's token lasts long, so Pacenote renews it only when Notion refuses it (one renewal
   at a time, through the server). Before the meeting page after a call, the local copy, the risk register and the

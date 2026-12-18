@@ -1,0 +1,322 @@
+//! The window's read-only view of the call folders (PB-295): the recent-calls list and the text of a call's notes.
+//! Layout (rules/call_layout.yaml): <project>/live/<YYYY-MM-DD>-<slug>/<stem>.md with the notes next to it or in
+//! `.work/`; a file directly in live/ is the old flat layout. The page only ever names a call by the `id` this list
+//! returned (the transcript's file name: one call is one transcript), never by a path.
+
+use serde::Serialize;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// The list is for "recent": more than this many is a job for the folder, not the window.
+pub const MAX_CALLS: usize = 50;
+/// A notes file larger than this is not read into the window (the notes of a long call are a few KB).
+pub const MAX_NOTES_BYTES: u64 = 1_000_000;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CallRow {
+    pub id: String,
+    pub title: String,
+    /// YYYY-MM-DD
+    pub date: String,
+    /// HH:MM, when the transcript's name has it.
+    pub time: Option<String>,
+    /// From <stem>.quality.json (`call.minutes`); None until the call has been summarized.
+    pub minutes: Option<u64>,
+    /// From <stem>.quality.json (`local.tips_shown`): the cards shown in the call (statistics on Home).
+    pub tips: Option<u64>,
+    pub has_notes: bool,
+}
+
+fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10 && b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
+}
+
+/// `2026-12-16-2121-weekly-sync.app.md` -> ("2026-12-16", Some("21:21"), "weekly-sync"); a folder name has no time.
+fn parse_name(name: &str) -> Option<(String, Option<String>, String)> {
+    let date = name.get(..10).filter(|d| is_date(d))?.to_string();
+    let rest = name.get(10..)?.strip_prefix('-')?;
+    let first = rest.split('.').next().unwrap_or("");
+    let (time, slug) = match first.get(..4) {
+        Some(t) if t.bytes().all(|c| c.is_ascii_digit()) && first.get(4..5) == Some("-") => {
+            (Some(format!("{}:{}", &t[..2], &t[2..])), first[5..].to_string())
+        }
+        _ => (None, first.to_string()),
+    };
+    Some((date, time, slug))
+}
+
+fn is_transcript(name: &str) -> bool {
+    name.ends_with(".md")
+        && !name.starts_with("prep-")
+        && [".notes.md", ".brief.md", ".sheet.md"].iter().all(|s| !name.ends_with(s))
+}
+
+/// The transcript files of a call folder, or the file itself when `path` is one (a call of the old flat layout).
+fn transcripts_in(path: &Path) -> Vec<PathBuf> {
+    let is_t = |p: &Path| p.is_file() && p.file_name().and_then(|n| n.to_str()).map(is_transcript).unwrap_or(false);
+    if path.is_file() {
+        return if is_t(path) { vec![path.to_path_buf()] } else { vec![] };
+    }
+    let Ok(rd) = fs::read_dir(path) else { return vec![] };
+    rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| is_t(p)).collect()
+}
+
+/// The transcript called `id` (a file name): directly in live/ or in one call folder. A call is the transcript, not
+/// its folder: two calls on one day with one title share a folder.
+fn find_transcript(live: &Path, id: &str) -> Option<PathBuf> {
+    let direct = live.join(id);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    fs::read_dir(live)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .map(|d| d.join(id))
+        .find(|p| p.is_file())
+}
+
+/// "# Live transcript: <title>" on the first line of the transcript.
+fn read_title(md: &Path) -> Option<String> {
+    let mut buf = vec![0u8; 2048];
+    let n = fs::File::open(md).ok()?.read(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+    let line = text.lines().next()?;
+    let t = line.strip_prefix("# Live transcript:")?.trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
+/// (minutes, tips shown) from <stem>.quality.json, next to the transcript or in `.work/`.
+fn read_numbers(md: &Path) -> (Option<u64>, Option<u64>) {
+    let read = || -> Option<serde_json::Value> {
+        let name = md.file_name()?.to_str()?;
+        let stem = name.strip_suffix(".md").unwrap_or(name);
+        let want = format!("{stem}.quality.json");
+        let dir = md.parent()?;
+        let file = [dir.join(&want), dir.join(".work").join(&want)].into_iter().find(|p| p.exists())?;
+        serde_json::from_slice(&fs::read(file).ok()?).ok()
+    };
+    let Some(v) = read() else { return (None, None) };
+    let n = |a: &str, b: &str| v.get(a).and_then(|x| x.get(b)).and_then(|x| x.as_u64());
+    (n("call", "minutes"), n("local", "tips_shown"))
+}
+
+fn row(md: &Path) -> Option<CallRow> {
+    let name = md.file_name()?.to_str()?;
+    let folder = md.parent()?.file_name()?.to_str()?;
+    let (date, time, slug) = parse_name(name).or_else(|| parse_name(folder))?;
+    let (minutes, tips) = read_numbers(md);
+    Some(CallRow {
+        id: name.to_string(),
+        title: read_title(&md).unwrap_or_else(|| slug.replace('-', " ")),
+        date,
+        time,
+        minutes,
+        tips,
+        has_notes: crate::tips::find_notes(&md).is_some(),
+    })
+}
+
+/// The recent calls of a project folder, newest first. A missing folder is an empty list, not an error.
+pub fn list(project: &Path) -> Vec<CallRow> {
+    let Ok(rd) = fs::read_dir(project.join("live")) else { return vec![] };
+    let mut rows: Vec<CallRow> = rd
+        .filter_map(|e| e.ok())
+        .flat_map(|e| transcripts_in(&e.path()))
+        .filter_map(|md| row(&md))
+        .collect();
+    rows.sort_by(|a, b| (&b.date, &b.time, &b.id).cmp(&(&a.date, &a.time, &a.id)));
+    rows.truncate(MAX_CALLS);
+    rows
+}
+
+/// A bare file or folder name: no separators, no drive, no parent steps.
+fn plain_id(id: &str) -> bool {
+    !id.is_empty() && id != "." && id != ".." && !id.contains(['/', '\\', ':', '\0'])
+}
+
+/// The transcript of the call `id` (from `list`): a bare transcript name found under <project>/live, else an error.
+pub fn transcript(project: &Path, id: &str) -> Result<PathBuf, String> {
+    if !plain_id(id) || !is_transcript(id) {
+        return Err("Unknown call".into());
+    }
+    find_transcript(&project.join("live"), id).ok_or_else(|| "Unknown call".into())
+}
+
+/// The notes text of the call `id` (from `list`). Errors are sentences the window can show.
+pub fn notes(project: &Path, id: &str) -> Result<String, String> {
+    let md = transcript(project, id)?;
+    let file = crate::tips::find_notes(&md).ok_or("The notes of this call are not written yet")?;
+    let len = fs::metadata(&file).map_err(|e| e.to_string())?.len();
+    if len > MAX_NOTES_BYTES {
+        return Err("The notes are too large to show here: open the folder".into());
+    }
+    fs::read_to_string(&file).map_err(|e| format!("notes: {e}"))
+}
+
+/// C3: the file name the Save dialog offers for a call's notes: the transcript's stem and ` notes.md`, with the
+/// characters Windows does not allow in a file name replaced. `None` for an id `notes` would refuse.
+pub fn save_name(id: &str) -> Option<String> {
+    if !plain_id(id) || !is_transcript(id) {
+        return None;
+    }
+    let stem = id.strip_suffix(".md").unwrap_or(id);
+    let clean: String = stem.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '-' } else { c }).collect();
+    Some(format!("{} notes.md", clean.trim_matches(|c: char| c == ' ' || c == '.')))
+}
+
+/// The tray menu's words in the window's language.
+#[derive(Debug, PartialEq)]
+pub struct TrayTexts {
+    pub open: String,
+    pub start: &'static str,
+    pub end: &'static str,
+    pub folder: &'static str,
+    pub quit: &'static str,
+}
+
+pub fn tray_texts(lang: &str, product: &str) -> TrayTexts {
+    if lang == "uk" {
+        TrayTexts { open: format!("Відкрити {product}"), start: "Почати дзвінок...", end: "Завершити дзвінок", folder: "Відкрити папку останнього дзвінка", quit: "Вийти" }
+    } else {
+        TrayTexts { open: format!("Open {product}"), start: "Start call...", end: "End call", folder: "Open last call folder", quit: "Quit" }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_save_dialog_offers_the_stem_and_refuses_odd_ids() {
+        assert_eq!(save_name("2026-12-16-2121-weekly.app.md").as_deref(), Some("2026-12-16-2121-weekly.app notes.md"));
+        assert_eq!(save_name("..\\secret.md"), None);
+        assert_eq!(save_name("notes.txt"), None);
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pn-calls-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("live")).unwrap();
+        d
+    }
+
+    fn call(root: &Path, folder: &str, stem: &str, title: &str, minutes: Option<u64>, notes: Option<&str>) {
+        let d = root.join("live").join(folder);
+        fs::create_dir_all(d.join(".work")).unwrap();
+        fs::write(d.join(format!("{stem}.md")), format!("# Live transcript: {title}\n\n[00:01] Mike: hi\n")).unwrap();
+        if let Some(m) = minutes {
+            fs::write(d.join(".work").join(format!("{stem}.quality.json")), format!("{{\"call\":{{\"minutes\":{m}}}}}")).unwrap();
+        }
+        if let Some(n) = notes {
+            fs::write(d.join(format!("{stem}.notes.md")), n).unwrap();
+        }
+    }
+
+    #[test]
+    fn lists_calls_newest_first_with_title_date_and_length() {
+        let root = tmp("list");
+        call(&root, "2026-12-15-sync", "2026-12-15-0900-sync.app", "Sync with Emily", Some(12), None);
+        call(&root, "2026-12-16-weekly", "2026-12-16-2121-weekly.app", "Weekly sync with Mike", Some(34), Some("# Notes\n- a"));
+        let rows = list(&root);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, "2026-12-16-2121-weekly.app.md");
+        assert_eq!(rows[0].title, "Weekly sync with Mike");
+        assert_eq!(rows[0].date, "2026-12-16");
+        assert_eq!(rows[0].time.as_deref(), Some("21:21"));
+        assert_eq!(rows[0].minutes, Some(34));
+        assert!(rows[0].has_notes);
+        assert!(!rows[1].has_notes);
+        assert_eq!(rows[1].minutes, Some(12));
+    }
+
+    #[test]
+    fn a_call_without_summary_or_header_still_lists() {
+        let root = tmp("bare");
+        let d = root.join("live").join("2026-12-14-standup");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("2026-12-14-1000-standup.app.md"), "no header").unwrap();
+        let rows = list(&root);
+        assert_eq!(rows[0].title, "standup");
+        assert_eq!(rows[0].minutes, None);
+    }
+
+    #[test]
+    fn old_flat_calls_and_other_files_in_live() {
+        let root = tmp("flat");
+        fs::write(root.join("live").join("2026-11-01-1000-old.app.md"), "# Live transcript: Old call\n").unwrap();
+        fs::write(root.join("live").join("2026-11-01-1000-old.app.notes.md"), "n").unwrap();
+        fs::write(root.join("live").join("readme.txt"), "x").unwrap();
+        fs::create_dir_all(root.join("live").join("scratch")).unwrap();
+        let rows = list(&root);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "2026-11-01-1000-old.app.md");
+        assert!(rows[0].has_notes);
+        assert_eq!(notes(&root, &rows[0].id).unwrap(), "n");
+    }
+
+    #[test]
+    fn no_folder_is_no_calls() {
+        assert!(list(&std::env::temp_dir().join("pn-calls-does-not-exist")).is_empty());
+    }
+
+    #[test]
+    fn notes_come_by_id_only() {
+        let root = tmp("notes");
+        call(&root, "2026-12-16-weekly", "2026-12-16-2121-weekly.app", "Weekly", None, Some("# Notes\n- Mike sends the plan"));
+        call(&root, "2026-12-17-quiet", "2026-12-17-1000-quiet.app", "Quiet", None, None);
+        fs::write(root.join("secret.md"), "do not read").unwrap();
+        assert_eq!(notes(&root, "2026-12-16-2121-weekly.app.md").unwrap(), "# Notes\n- Mike sends the plan");
+        assert!(notes(&root, "2026-12-17-1000-quiet.app.md").unwrap_err().contains("not written yet"));
+        for bad in ["", ".", "..", "../secret.md", "..\\secret.md", "C:\\x", "a/b", "nope", "nope.md", "secret.md", "2026-12-16-weekly"] {
+            assert!(notes(&root, bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_huge_notes_file_is_not_loaded() {
+        let root = tmp("huge");
+        call(&root, "2026-12-16-big", "2026-12-16-2121-big.app", "Big", None, None);
+        let f = root.join("live").join("2026-12-16-big").join("2026-12-16-2121-big.app.notes.md");
+        fs::write(&f, vec![b'a'; (MAX_NOTES_BYTES + 1) as usize]).unwrap();
+        assert!(notes(&root, "2026-12-16-2121-big.app.md").unwrap_err().contains("too large"));
+    }
+
+    #[test]
+    fn two_calls_of_one_day_with_one_title_are_two_calls() {
+        let root = tmp("twice");
+        call(&root, "2026-12-16-sync", "2026-12-16-0900-sync.app", "Sync", Some(5), Some("morning"));
+        call(&root, "2026-12-16-sync", "2026-12-16-1500-sync.app", "Sync", Some(7), Some("afternoon"));
+        let rows = list(&root);
+        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["2026-12-16-1500-sync.app.md", "2026-12-16-0900-sync.app.md"]);
+        assert_eq!(notes(&root, &rows[0].id).unwrap(), "afternoon");
+        assert_eq!(notes(&root, &rows[1].id).unwrap(), "morning");
+    }
+
+    #[test]
+    fn the_tips_count_and_the_transcript_come_by_id() {
+        let root = tmp("tips");
+        call(&root, "2026-12-16-weekly", "2026-12-16-2121-weekly.app", "Weekly", None, None);
+        let q = root.join("live").join("2026-12-16-weekly").join(".work").join("2026-12-16-2121-weekly.app.quality.json");
+        fs::write(&q, r#"{"call":{"minutes":30},"local":{"tips_shown":4}}"#).unwrap();
+        let rows = list(&root);
+        assert_eq!((rows[0].minutes, rows[0].tips), (Some(30), Some(4)));
+        let md = transcript(&root, "2026-12-16-2121-weekly.app.md").unwrap();
+        assert!(md.ends_with("2026-12-16-weekly/2026-12-16-2121-weekly.app.md") || md.ends_with("2026-12-16-weekly\\2026-12-16-2121-weekly.app.md"));
+        for bad in ["..\\x.md", "2026-12-16-2121-weekly.app.notes.md", "nope.md", ""] {
+            assert!(transcript(&root, bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_tray_follows_the_language() {
+        assert_eq!(tray_texts("en", "Pacenote").open, "Open Pacenote");
+        assert_eq!(tray_texts("uk", "Pacenote").quit, "Вийти");
+        assert_eq!(tray_texts("fr", "Pacenote").quit, "Quit");
+        assert!(!tray_texts("uk", "Pacenote").start.contains('\u{2014}'));
+    }
+}

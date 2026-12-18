@@ -52,6 +52,10 @@ try:
 except ImportError:
     LO = None
 try:
+    import meeting_end as MEND      # D10 (Windows): hanging up ends the call; an older app folder has no copy: no watch
+except ImportError:
+    MEND = None
+try:
     import semantic as SEM
     SEM_ERR = None
 except Exception as _e:  # noqa: BLE001
@@ -694,6 +698,42 @@ def windows_timezone(key_name: str | None = None) -> str | None:
 def local_timezone() -> str | None:
     """status.json timezone: the IANA zone of this computer's clock (macOS /etc/localtime, Windows the registry)."""
     return windows_timezone() if sys.platform == "win32" else mac_timezone()
+
+
+# PB-292: the microphone words a person reads in the transcript. Windows names Windows inputs; every other platform
+# keeps the Mac text byte for byte (the golden transcripts pin it).
+_HEADER_MIC = {
+    "mac": {("en", "builtin"): "the Mac built-in microphone",
+            ("en", "default"): "system default input (headset or Mac)",
+            ("uk", "builtin"): "вбудований мікрофон Мака",
+            ("uk", "default"): "системний вхід за замовчуванням (навушники або Мак)"},
+    "win": {("en", "builtin"): "the built-in microphone",
+            ("en", "default"): "Windows default input (follows a plugged-in headset)",
+            ("uk", "builtin"): "вбудований мікрофон",
+            ("uk", "default"): "вхід Windows за замовчуванням (перемикається на підключену гарнітуру)"},
+}
+
+
+def _os_key(platform: str | None = None) -> str:
+    return "win" if (platform or sys.platform) == "win32" else "mac"
+
+
+def header_mic(mic_device: str, lang: str, platform: str | None = None) -> str:
+    """The transcript header's Microphone line (any device other than builtin reads as the default input)."""
+    return _HEADER_MIC[_os_key(platform)][("en" if lang == "en" else "uk",
+                                           "builtin" if mic_device == "builtin" else "default")]
+
+
+def builtin_mic_word(platform: str | None = None) -> tuple[str, str]:
+    """(uk, en) word of the "microphone: ..." marker when the mic is set to builtin."""
+    return ("вбудований", "the built-in") if _os_key(platform) == "win" else ("Мак", "the Mac's")
+
+
+def switched_builtin_marker(platform: str | None = None) -> tuple[str, str]:
+    """(uk, en) marker when the watchdog moves a stalled mic to the built-in one."""
+    if _os_key(platform) == "win":
+        return ("мікрофон: перемкнув на вбудований мікрофон", "microphone: switched to the built-in microphone")
+    return ("мікрофон: перемкнув на мікрофон Мака", "microphone: switched to the Mac's microphone")
 
 
 def mac_timezone() -> str | None:
@@ -7664,7 +7704,7 @@ def main() -> int:
                   f"- Languages: {cfg['me_label']} = {'+'.join(cfg['me_langs']) or cfg['me_lang']}, allowed = {'+'.join(cfg['langs'])}\n"
                   f"- Model: {cfg['model']}\n"
                   f"- Channels: {cfg['me_label']} = microphone, {cfg['them_label']} = system audio\n"
-                  f"- Microphone: {'the Mac built-in microphone' if cfg['mic_device'] == 'builtin' else 'system default input (headset or Mac)'}\n\n")
+                  f"- Microphone: {header_mic(cfg['mic_device'], 'en')}\n\n")
     else:
       header = (f"# Live transcript: {title}\n\n"
               f"- Проєкт: {cfg.get('slug') or Path(cfg['project_dir']).name}\n"
@@ -7672,7 +7712,7 @@ def main() -> int:
               f"- Мови: {cfg['me_label']} = {'+'.join(cfg['me_langs']) or cfg['me_lang']}, дозволені = {'+'.join(cfg['langs'])}\n"
               f"- Модель: {cfg['model']}\n"
               f"- Канали: {cfg['me_label']} = мікрофон, {cfg['them_label']} = системний звук\n"
-              f"- Мікрофон: {'вбудований мікрофон Мака' if cfg['mic_device'] == 'builtin' else 'системний вхід за замовчуванням (навушники або Мак)'}\n\n")
+              f"- Мікрофон: {header_mic(cfg['mic_device'], 'uk')}\n\n")
     # Speakers (v37): the model loads in the background; until it is ready lines have no [Sx] tag.
     flags = {"tips_paused": False, "tips_off": call_type == "transcript" or tips_freq_off(cfg)}   # rules/meeting.yaml > tips
     spk: dict = {"worker": None, "ready": False}
@@ -8228,7 +8268,7 @@ def main() -> int:
                     nm = next((i.get("name") for i in MIC_INPUTS[0] if "uid:" + str(i.get("uid")) == val), val[4:])
                     writer.marker(L("мікрофон: ", "microphone: ") + str(nm))
                 else:
-                    writer.marker(L("мікрофон: ", "microphone: ") + (L("Мак", "the Mac's") if val == "builtin" else L("за замовчуванням", "system default")))
+                    writer.marker(L("мікрофон: ", "microphone: ") + (L(*builtin_mic_word()) if val == "builtin" else L("за замовчуванням", "system default")))
             elif key == "call_type":
                 # Shown back in the window; the skill reads it as @@SET. Legacy values are mapped.
                 ct, au = normalize_meeting(val, status.get("audience"))
@@ -8426,6 +8466,12 @@ def main() -> int:
     last_status = 0.0
     heard_at = {"me": now(), "them": now()}     # 0.8.5 (rules/recording.yaml): when each side last had sound
     mic_since = now()                            # PB-293: the mic's digital zeros count from here, across restarts
+    # D10 (Windows): the shell writes state/mic-holders.json every 2 s; the PB-269 rule decides here (the Mac app
+    # writes no such file and keeps its own MeetingEndWatch, so this stays out there)
+    meet = MEND.Watch(STATE, CONTROL, log) if MEND is not None else None
+    if meet is not None:
+        meet.clear()
+    meet_t = 0.0
     tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0, "reported_at": 0.0}    # 0.8.7: tap_recovery, once per call
     while not stop_ev.is_set():
         time.sleep(0.5)
@@ -8451,7 +8497,24 @@ def main() -> int:
             except Exception as e:  # noqa: BLE001   (refresh never raises; belt and braces)
                 log(f"prep refresh: {e!r}")
         if stop_file.exists():
+            if meet is not None and meet.active:
+                log(meet.manual_end_note())
             stop_ev.set()
+        if meet is not None and now() - meet_t >= MEND.STEP:
+            meet_t = now()
+            try:
+                m_act, m_ask = meet.tick(status.get("call_silent_s"), now(), time.time())
+            except Exception as e:  # noqa: BLE001   (a broken watch never ends a call)
+                log(f"meeting end: {e!r}")
+                m_act, m_ask = None, None
+            if m_ask:
+                status["meeting_end"] = m_ask
+            else:
+                status.pop("meeting_end", None)
+            if m_act == "stop":
+                status["end_reason"] = "meeting_end"
+                writer.marker(L("мітинг закінчився, дзвінок зупинено", "the meeting ended, the call stopped"))
+                stop_ev.set()
         go_file = CONTROL / "go"
         if go_file.exists():
             try:
@@ -8484,7 +8547,7 @@ def main() -> int:
             mic_cap.auto_switch_builtin(max(mic_silent_s, mic_zero_s))
             cfg["mic_device"] = "builtin"
             status.update(mic_device="builtin", mic_auto_switched=True)
-            writer.marker(L("мікрофон: перемкнув на мікрофон Мака", "microphone: switched to the Mac's microphone"))
+            writer.marker(L(*switched_builtin_marker()))
         elif action == "recovered":
             writer.marker(L(f"мікрофон відновився після {mic_cap.stall_streak} перезапуск(ів)", f"microphone back after {mic_cap.stall_streak} restart(s)"))
             log(f"audiocap mic recovered after {mic_cap.stall_streak} stall restart(s)")

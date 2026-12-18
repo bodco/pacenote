@@ -53,9 +53,35 @@ python tools/sx3_release_matrix.py --markdown   # the table below (a test keeps 
 | M15 | 8.5 | Owner: PB-26 section 10 checklist signed off on production | owner | none (owner step) | owner | owner |
 | M16 | 8.5 | Owner: dry run on a copy of the owner's folders (only with the owner's OK) | owner | none (owner step) | owner | owner |
 | M17 | 8.5 | Owner: the owner's own first run is the release | owner | none (owner step) | owner | owner |
+| F1 | PB-122-int-E | F1 PB-279: end-to-end, the worker runs M1, M2, M3, M1 and a per-call upload | followup | none yet (the follow-up registers it) | fake server | open: blocks the release |
+| F2 | PB-122-int-M | F2 PB-280: end-to-end, prep in M2 and M3 downloads what the call needs | followup | none yet (the follow-up registers it) | fake server | open: blocks the release |
+| F3 | PB-122-contract | F3 PB-281: end-to-end, every server route is out of PROVISIONAL and answers as the contract says | followup | none yet (the follow-up registers it) | server; staging | open: blocks the release |
+| F4 | PB-122-int-S | F4 PB-282: end-to-end, choosing a mode on the real screens moves the project | followup | none yet (the follow-up registers it) | CoreChecks; GUI steps 1-7 | open: blocks the release |
+| F5 | PB-122-graph | F5 PB-283: end-to-end, the graph is uploaded and the counts match | followup | none yet (the follow-up registers it) | fake server | open: blocks the release |
 
 Row kinds: `app` is run by the tool; `server` is proved by PB-241-SRV and only listed here; `owner` is an owner step, listed
-and never automated. Server and owner rows are not counted as green by the tool.
+and never automated; `followup` is an end-to-end row of one Notion follow-up (below). Server and owner rows are not counted
+as green by the tool.
+
+## Follow-up rows F1 to F5 (PB-284)
+
+The switch release ships only when the follow-ups of SX3 are done, so each has one end-to-end row. A follow-up row has no
+test when it is added: it is `OPEN`. The follow-up registers its one end-to-end test in the same change that closes it
+(`ROWS` in the tool, then this table); from then on the row is `PASS` only while that test passes, `FAIL` while it fails,
+and `OPEN` again if the test goes missing. Any `OPEN` or `FAIL` row makes the exit code 1, so the switch release is blocked
+while any of F1 to F5 is open, whatever the other rows say. Nobody marks a row by hand, and no row passes on its own.
+
+| Row | Notion | Follow-up | What its end-to-end proof has to show | Where it is proved |
+|---|---|---|---|---|
+| F1 | PB-279 | The worker that connects the sx3 modules to the app | a full M1, M2, M3, M1 run and a per-call upload through the real worker against the fake server | pytest (`test_sx3_worker_int.py`, `test_sx3_host_int.py` are the candidates) |
+| F2 | PB-280 | Retrieve and prep download in M2 and M3 | a preparation downloads what the call needs and clears it after | CoreChecks `IntM` plus a pytest on the download |
+| F3 | PB-281 | Server routes out of PROVISIONAL | every SX3 route answers as the contract says on the server | server repo release check and `--staging` |
+| F4 | PB-282 | Real screens for choosing and switching a mode | choosing a mode on the real screens moves the project, GUI steps 1-7 | CoreChecks `IntS` and the GUI test |
+| F5 | PB-283 | Graph upload | the graph is uploaded and the graph counts match | pytest on the graph upload |
+
+`features.sx3` is on by default from PB-285 (only an explicit `false` in the config turns it off; nothing in the app
+writes it, and the Prod line has no separate default) and the CHANGELOG, README and user docs no longer call the modes "coming".
+The staging proof of the server routes and the GUI steps stay open owner rows.
 
 ## Owner rows
 
