@@ -280,6 +280,42 @@ print(json.dumps(out))
         return bridge.run(["op": "refresh", "root": root, "max_days": maxDays])
     }
 
+    /// PB-122-int-F: the calls a pass registers again: keys that are a call's transcript path in the workspace
+    /// (`<projectID>/live/.../<stem>.md`), with at least one file that is not `downloaded` (a call of prepared material
+    /// only is never one), and not a call that still records or finishes (`active`).
+    public static func knownCalls(_ entries: [String: Entry], active: Set<String> = []) -> [String] {
+        var group: [String: [Entry]] = [:]
+        for e in entries.values { if let c = e.call, !c.isEmpty { group[c, default: []].append(e) } }
+        return group.compactMap { c, es in
+            let parts = c.split(separator: "/", omittingEmptySubsequences: false)
+            guard !active.contains(c), es.contains(where: { $0.state != "downloaded" }), c.hasSuffix(".md"), !c.hasPrefix("/"),
+                  parts.count >= 3, parts[1] == "live", !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return nil }
+            return c
+        }.sorted()
+    }
+
+    /// PB-122-int-F (BUG C): before a pass, every file of a known call that the manifest does not list yet is registered
+    /// pending (the notes, the Notion links, the `.work` files the after-call work wrote after the call's last register),
+    /// so a pass sees every file of the call and the call is never confirmed on a partial list. Reads the
+    /// disk: never on the main thread. The last report (with the entries) and every added path; an error stops at once.
+    public static func registerKnownCalls(root: String, bridge: Bridge, active: Set<String> = [], fm: FileManager = .default) -> Report {
+        guard fm.fileExists(atPath: root) else { return Report() }
+        let known = entries(root: root, bridge: bridge)
+        guard known.error == nil else { return known }
+        var last = known, added: [String] = []
+        for call in knownCalls(known.entries, active: active) {
+            let transcript = (root as NSString).appendingPathComponent(call)
+            let fresh = callFiles(transcript: transcript, fm: fm).filter { f in relative(f, root: root).map { known.entries[$0] == nil } ?? false }
+            guard !fresh.isEmpty else { continue }
+            let r = register(files: fresh, call: call, root: root, bridge: bridge)
+            guard r.error == nil else { return r }
+            added += r.added
+            last = r
+        }
+        last.added = added
+        return last
+    }
+
     // MARK: PB-122-int-C: the per-call upload (D6) and the banner (D7)
 
     /// D7: the banner shows once anything has waited this long after its call ended.

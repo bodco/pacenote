@@ -426,17 +426,18 @@ struct HomeRecentRow: View {
     let r: CallHistory.Record
     var onHide: () -> Void
     @ObservedObject private var outcomes = OutcomeCache.shared
+    @ObservedObject private var kept = ServerCallFacts.shared      // PB-122-int-G
     @ObservedObject private var seriesStore = CallSeriesStore.shared
     @Environment(\.pnTheme) private var t
 
     /// What a row says (shared with the Volya layout): the state of its notes, its word and the line under the title.
     @MainActor static func facts(_ r: CallHistory.Record) -> (kind: HomeTag, tag: String, sub: String) {
         let transcribed = (r.lines ?? 1) > 0
-        let notes = transcribed && OutcomeCache.shared.summary(r.file) != nil
+        let notes = transcribed && (RecentCard.summary(r.file) != nil || ServerCallFacts.shared.known(r.file)?.notes == true)      // PB-122-int-G: kept for a wiped server call
         let kind: HomeTag = !transcribed ? .notReady : notes ? .ready : .neutral
         let tag = L(!transcribed ? "home.tag.notTranscribed" : notes ? "home.tag.notesReady" : "home.tag.transcriptOnly")
         let mins = r.minutes.map { L("call.page.minutes", ["n": "\(max(1, Int($0.rounded())))"]) } ?? ""
-        let sub = [r.project, mins, RecentCard.counts(OutcomeCache.shared.outcome(r.file))].filter { !$0.isEmpty }.joined(separator: " · ")
+        let sub = [r.project, mins, RecentCard.counts(OutcomeCache.shared.outcome(r.file), kept: ServerCallFacts.shared.known(r.file))].filter { !$0.isEmpty }.joined(separator: " · ")
         return (kind, tag, sub)
     }
 

@@ -22,7 +22,7 @@ STEM = "2026-11-05-1430-weekly-sync"
 
 
 def _session(tmp_path, fake=None):
-    fake = fake or FakeObjectsServer()
+    fake = fake or FakeObjectsServer(strict_calls=True)          # PB-122-int-F: the call rules of server v0.22.0
     api = A.SX3Api(fake.api, fake, lambda: TOKEN)
     return fake, H.Session(api, KEY, tmp_path / "support", retry=RetryPolicy(attempts=1, base_delay=0, poll_attempts=2,
                                                                               poll_delay=0), sleep=lambda s: None)
@@ -170,8 +170,10 @@ def test_upload_pending_confirms_stamped_bytes_and_wipes_the_call(tmp_path):
     wsroot = tmp_path / "support" / "workspace"
     wsdir = wsroot / "orbit"
     ws = Workspace(wsroot)
+    cid = fake.add_call(PID)
     files = {CALL + "/" + STEM + ".md": b"[00:00:01] Mike (en): hi\n",
              CALL + "/" + STEM + ".notes.md": b"# Notes\n",
+             CALL + "/.work/" + STEM + ".sync.json": json.dumps({"callID": cid}).encode(),   # the call sync's record
              CALL + "/.work/" + STEM + ".speakers.json": json.dumps({"speakers": {"S1": {"vector": [1]}}}).encode(),
              CALL + "/.work/" + STEM + ".tips.jsonl": b"{}\n"}
     for rel, data in files.items():
@@ -179,11 +181,12 @@ def test_upload_pending_confirms_stamped_bytes_and_wipes_the_call(tmp_path):
         ws.write_bytes("orbit/" + rel, data)
     _write(wsdir, CALL + "/.work/" + STEM + ".voices.json", b'{"v": [1, 2]}')    # untracked voice print
     r = s.project(PID).upload_pending(wsdir)
-    assert r["files"] == 0 and r["confirmed"] == 4 and r["stopped"] is None
+    assert r["files"] == 0 and r["confirmed"] == 5 and r["stopped"] is None
     assert ws.entries() == {}                                 # the whole call was confirmed, then wiped
     assert (wsdir / CALL / ".work" / (STEM + ".voices.json")).exists()          # never tracked, never touched
     kinds = sorted(o["kind"] for o in fake.objects.values() if o["state"] == "confirmed")
     assert kinds == ["notes", "transcript", "work_archive"]
+    assert all(o["call_id"] == cid for o in fake.objects.values() if o["kind"] in ("notes", "transcript"))
     assert all(b"[1, 2]" not in fake.bucket[o] for o in fake.bucket)
     store = tmp_path / "support" / "sx3" / PID / "voices" / ("speakers-" + STEM + ".json")
     assert b'"vector"' in store.read_bytes()                 # the vectors were kept before the file was wiped
@@ -195,6 +198,7 @@ def test_upload_pending_offline_keeps_everything_pending(tmp_path):
     ws = Workspace(wsroot)
     ws.mark_pending("orbit/" + CALL + "/" + STEM + ".md", call=STEM)
     ws.write_bytes("orbit/" + CALL + "/" + STEM + ".md", b"text\n")
+    _write(wsroot / "orbit", CALL + "/.work/" + STEM + ".sync.json", json.dumps({"callID": fake.add_call(PID)}).encode())
     fake.network_errors = 100
     r = s.project(PID).upload_pending(wsroot / "orbit")
     assert r["files"] == 1 and r["confirmed"] == 0 and r["stopped"] == "offline" and r["oldest"]

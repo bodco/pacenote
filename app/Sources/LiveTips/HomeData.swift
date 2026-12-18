@@ -697,13 +697,24 @@ final class CallHistory: ObservableObject {
         return f.date(from: String(n[r]))
     }
 
+    /// PB-122-int-G (BUG F): a call of a project on the server (M2, M3) or one whose file lies under <support>/workspace/
+    /// stays in the history after its files were wiped (the server confirmed them); opening it reads the call from the server.
+    nonisolated static func keepsWithoutFile(_ r: Record, reg: ProjectRegistry, flagOn: Bool, workspaceRoot: String) -> Bool {
+        if WorkspaceService.relative(r.file, root: workspaceRoot) != nil { return true }
+        return reg.projects.contains { $0.name == r.project && CallSync.mode(of: $0, flagOn: flagOn).onServer }
+    }
+
     private nonisolated static func scanDisk(records snapshot: [Record], reg: ProjectRegistry) -> (added: [Record], existing: Set<String>, renames: [(file: String, title: String)]) {
         var roots: [(String, String)] = reg.projects.filter { $0.status != "archived" }.map { ($0.root, $0.name) }
         roots += reg.workspaces.map { ($0.root, $0.name) }
         let fm = FileManager.default
         var known = Set(snapshot.map(\.file))
         var existing = Set<String>()
-        for r in snapshot where fm.fileExists(atPath: r.file) { existing.insert(r.file) }
+        let flagOn = SX3Flag.on(AppConfig.load(from: AppPaths.config))
+        let workspaceRoot = WorkspaceService.root(support: AppPaths.support.path)
+        for r in snapshot where fm.fileExists(atPath: r.file) || keepsWithoutFile(r, reg: reg, flagOn: flagOn, workspaceRoot: workspaceRoot) {
+            existing.insert(r.file)
+        }
         var added: [Record] = []
         let now = ShotDemo.now
         for (root, name) in roots {
