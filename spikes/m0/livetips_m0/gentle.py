@@ -9,7 +9,7 @@ vectors on power). Slower is fine; the PM must not feel it.
   apply_priority(nice, background, io)     this process: nice (one way), background band and IO policy (both ways)
   load_high(per_core, ...) -> bool         1-minute load average per core above the threshold
   hold_active(path) -> bool                 the app's hold file exists, is fresh and its writer is alive
-  on_battery() -> bool                      pmset says battery (LT_INDEX_ON_BATTERY=1 from the app: never)
+  on_battery() -> bool                      pmset (Windows: GetSystemPowerStatus) says battery (LT_INDEX_ON_BATTERY=1 from the app: never)
   Pacer(cfg, hold_path).go() -> bool        before every batch of an evidence pass: the pause, then stop on hold,
                                             battery or load; decided again on every call
 """
@@ -175,11 +175,37 @@ def _pmset() -> str:
     return subprocess.run(["/usr/bin/pmset", "-g", "ps"], capture_output=True, text=True, timeout=2, encoding="utf-8").stdout
 
 
-def on_battery(run: Callable[[], str] = _pmset) -> bool:
-    """The Mac draws from its battery now. Unknown counts as power (same as IndexService.onACPower). The app passes
-    LT_INDEX_ON_BATTERY=1 when the defaults key indexOnBattery allows battery."""
+def _win_ac_line() -> Optional[int]:
+    """PB-292: ACLineStatus of GetSystemPowerStatus (0 battery, 1 power, 255 unknown); None off Windows or on failure."""
+    windll = getattr(ctypes, "windll", None)
+    if windll is None:
+        return None
+
+    class _PowerStatus(ctypes.Structure):
+        _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte),
+                    ("BatteryLifePercent", ctypes.c_ubyte), ("SystemStatusFlag", ctypes.c_ubyte),
+                    ("BatteryLifeTime", ctypes.c_ulong), ("BatteryFullLifeTime", ctypes.c_ulong)]
+    st = _PowerStatus()
+    try:
+        if not windll.kernel32.GetSystemPowerStatus(ctypes.byref(st)):
+            return None
+    except (OSError, AttributeError):
+        return None
+    return int(st.ACLineStatus)
+
+
+def on_battery(run: Callable[[], str] = _pmset, platform: Optional[str] = None,
+               win_ac_line: Callable[[], Optional[int]] = _win_ac_line) -> bool:
+    """The computer draws from its battery now: pmset on the Mac, GetSystemPowerStatus on Windows (PB-292). Unknown
+    counts as power (same as IndexService.onACPower). The app passes LT_INDEX_ON_BATTERY=1 when the defaults key
+    indexOnBattery allows battery."""
     if os.environ.get("LT_INDEX_ON_BATTERY") == "1":
         return False
+    if (platform or sys.platform) == "win32":
+        try:
+            return win_ac_line() == 0
+        except Exception:  # noqa: BLE001
+            return False
     try:
         return "'Battery Power'" in (run() or "")
     except Exception:  # noqa: BLE001
