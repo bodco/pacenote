@@ -2,7 +2,6 @@ import AppKit
 import Combine
 import Foundation
 import LiveTipsCore
-import UserNotifications
 
 /// PB-122-int-M (D9, docs/specs/PB-122-int-integration.md): the host of every M3 copy on this Mac. At app start and at
 /// the end of each start or switch (`state done/failed`), it keeps one `M3CopyService` per project the read-back registry
@@ -95,7 +94,7 @@ final class M3Host {
             let projects = M3Registry.readBack(registry.candidates(all, leaving: leaving, build: build),
                                                disk: ProjectRegistry.load(from: AppPaths.projects))
             let support = AppPaths.support
-            let overwritten = StorageLocalStores.overwritten(in: support).path
+            let overwritten = StorageLocalStores.overwritten(in: support).path       // PB-122-int-I: <support>/sx3/overwritten
             let change = registry.reconcile(projects, flagOn: flag) { p in
                 M3Host.makeService(p, model: feeds[p.slug], overwritten: overwritten, support: support)
             }
@@ -131,7 +130,7 @@ final class M3Host {
             newID: { UUID().uuidString.lowercased() },
             notify: { n in
                 model?.notify(n)
-                Self.post(n, project: p.name)
+                Self.post(n, project: p.name, overwritten: overwritten)
             },
             removedChanged: { list in model?.removedChanged(list) })
         let choices = support.appendingPathComponent("sx3", isDirectory: true).appendingPathComponent("copy-choices", isDirectory: true)
@@ -140,12 +139,34 @@ final class M3Host {
                              overwrittenFolder: overwritten, choicesFile: choices, ports: ports)
     }
 
-    /// The user notification of a restore (section 5 text). Nothing else (no path, no content) goes into it.
-    nonisolated private static func post(_ n: M3Copy.Notice, project: String) {
-        guard let args = M3Copy.restoredNoticeArgs(n) else { return }
-        let c = UNMutableNotificationContent()
-        c.title = project
-        c.body = L(M3Copy.restoredNoticeKey, args)
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "pn-m3-restored-" + UUID().uuidString, content: c, trigger: nil))
+    private final class Batches: @unchecked Sendable {
+        private let lock = NSLock()
+        private var map: [String: [M3Copy.Notice]] = [:]
+        /// Adds a notice; true when it is the first of its project's batch (the caller then schedules the flush).
+        func add(_ n: M3Copy.Notice, project: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            let first = map[project] == nil
+            map[project, default: []].append(n)
+            return first
+        }
+        func take(_ project: String) -> [M3Copy.Notice] {
+            lock.lock(); defer { lock.unlock() }
+            return map.removeValue(forKey: project) ?? []
+        }
+    }
+    private static let batches = Batches()
+
+    /// PB-122-int-I (BUG O): the notice of a restore is the app's own (NoticeCenter: a banner in an open window, else the dot
+    /// on the menu bar icon), with an Open action on the kept version. The system notification this replaced never showed
+    /// on a build without notification permission. One notice per restore; the restores of a few seconds (a pass, or the
+    /// watcher's next one) are one notice that names the count. Nothing but the file name goes into the text.
+    nonisolated private static func post(_ n: M3Copy.Notice, project: String, overwritten: String) {
+        guard M3Copy.restoredNoticeArgs(n) != nil else { return }
+        guard batches.add(n, project: project) else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
+            guard let s = M3Copy.restoredSummary(batches.take(project), overwritten: overwritten) else { return }
+            // the kept version is named "<file>.<hash>", which no app opens: one file is shown in Finder, the folder is opened
+            NoticeCenter.post(project + ". " + L(s.key, s.args), level: .info, action: s.openPath == overwritten ? .open(s.openPath) : .finder(s.openPath))
+        }
     }
 }

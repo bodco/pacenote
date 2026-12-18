@@ -134,7 +134,9 @@ public struct StorageFlaggedFile: Equatable {
 /// Where the Mac-only stores live under the app's support folder (spec 4.4, 1A.4) and how long the replaced versions stay.
 public enum StorageLocalStores {
     public static let voicesFolder = "voices"
-    public static let overwrittenFolder = "overwritten"
+    /// PB-122-int-I (BUG N): where the engine keeps replaced versions: `<support>/sx3/overwritten/<server project id>/`
+    /// (`ProjectHost.overwritten_dir`). The folder of Settings, its size and the notice's Open all read this one.
+    public static let overwrittenFolder = "sx3/overwritten"
     public static let overwrittenKeepDays = 30
     public static func voices(in support: URL) -> URL { support.appendingPathComponent(voicesFolder, isDirectory: true) }
     public static func overwritten(in support: URL) -> URL { support.appendingPathComponent(overwrittenFolder, isDirectory: true) }

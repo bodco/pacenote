@@ -75,7 +75,8 @@ def test_server_rows_point_at_the_srv_pipeline():
 
 # ------------------------------------------------------------------------------------------------ exit code
 
-def test_all_green_exits_zero():
+def test_all_green_exits_zero(monkeypatch):
+    monkeypatch.setattr(R, "ROWS", tuple(r for r in R.ROWS if r.kind != R.FOLLOWUP))   # F1 to F5: test_sx3_followup_rows.py
     rc, out = run()
     assert rc == 0 and "RESULT: GREEN" in out and "sx3.missing(): empty" in out
     for r in R.ROWS:
@@ -234,6 +235,7 @@ def test_the_old_no_staging_transport_claim_is_gone():
 
 
 def test_staging_flag_runs_the_variants_and_stays_red_while_a_row_is_open(monkeypatch):
+    monkeypatch.setattr(R, "ROWS", tuple(r for r in R.ROWS if r.kind != R.FOLLOWUP))   # F1 to F5: test_sx3_followup_rows.py
     for k, v in ENV.items():
         monkeypatch.setenv(k, v)
     asked = []

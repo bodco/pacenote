@@ -696,6 +696,42 @@ def local_timezone() -> str | None:
     return windows_timezone() if sys.platform == "win32" else mac_timezone()
 
 
+# PB-292: the microphone words a person reads in the transcript. Windows names Windows inputs; every other platform
+# keeps the Mac text byte for byte (the golden transcripts pin it).
+_HEADER_MIC = {
+    "mac": {("en", "builtin"): "the Mac built-in microphone",
+            ("en", "default"): "system default input (headset or Mac)",
+            ("uk", "builtin"): "вбудований мікрофон Мака",
+            ("uk", "default"): "системний вхід за замовчуванням (навушники або Мак)"},
+    "win": {("en", "builtin"): "the built-in microphone",
+            ("en", "default"): "Windows default input (follows a plugged-in headset)",
+            ("uk", "builtin"): "вбудований мікрофон",
+            ("uk", "default"): "вхід Windows за замовчуванням (перемикається на підключену гарнітуру)"},
+}
+
+
+def _os_key(platform: str | None = None) -> str:
+    return "win" if (platform or sys.platform) == "win32" else "mac"
+
+
+def header_mic(mic_device: str, lang: str, platform: str | None = None) -> str:
+    """The transcript header's Microphone line (any device other than builtin reads as the default input)."""
+    return _HEADER_MIC[_os_key(platform)][("en" if lang == "en" else "uk",
+                                           "builtin" if mic_device == "builtin" else "default")]
+
+
+def builtin_mic_word(platform: str | None = None) -> tuple[str, str]:
+    """(uk, en) word of the "microphone: ..." marker when the mic is set to builtin."""
+    return ("вбудований", "the built-in") if _os_key(platform) == "win" else ("Мак", "the Mac's")
+
+
+def switched_builtin_marker(platform: str | None = None) -> tuple[str, str]:
+    """(uk, en) marker when the watchdog moves a stalled mic to the built-in one."""
+    if _os_key(platform) == "win":
+        return ("мікрофон: перемкнув на вбудований мікрофон", "microphone: switched to the built-in microphone")
+    return ("мікрофон: перемкнув на мікрофон Мака", "microphone: switched to the Mac's microphone")
+
+
 def mac_timezone() -> str | None:
     """IANA zone of the Mac clock, e.g. Europe/Kyiv (from the /etc/localtime symlink)."""
     try:
@@ -7637,7 +7673,7 @@ def main() -> int:
                   f"- Languages: {cfg['me_label']} = {'+'.join(cfg['me_langs']) or cfg['me_lang']}, allowed = {'+'.join(cfg['langs'])}\n"
                   f"- Model: {cfg['model']}\n"
                   f"- Channels: {cfg['me_label']} = microphone, {cfg['them_label']} = system audio\n"
-                  f"- Microphone: {'the Mac built-in microphone' if cfg['mic_device'] == 'builtin' else 'system default input (headset or Mac)'}\n\n")
+                  f"- Microphone: {header_mic(cfg['mic_device'], 'en')}\n\n")
     else:
       header = (f"# Live transcript: {title}\n\n"
               f"- Проєкт: {cfg.get('slug') or Path(cfg['project_dir']).name}\n"
@@ -7645,7 +7681,7 @@ def main() -> int:
               f"- Мови: {cfg['me_label']} = {'+'.join(cfg['me_langs']) or cfg['me_lang']}, дозволені = {'+'.join(cfg['langs'])}\n"
               f"- Модель: {cfg['model']}\n"
               f"- Канали: {cfg['me_label']} = мікрофон, {cfg['them_label']} = системний звук\n"
-              f"- Мікрофон: {'вбудований мікрофон Мака' if cfg['mic_device'] == 'builtin' else 'системний вхід за замовчуванням (навушники або Мак)'}\n\n")
+              f"- Мікрофон: {header_mic(cfg['mic_device'], 'uk')}\n\n")
     # Speakers (v37): the model loads in the background; until it is ready lines have no [Sx] tag.
     flags = {"tips_paused": False, "tips_off": call_type == "transcript" or tips_freq_off(cfg)}   # rules/meeting.yaml > tips
     spk: dict = {"worker": None, "ready": False}
@@ -8201,7 +8237,7 @@ def main() -> int:
                     nm = next((i.get("name") for i in MIC_INPUTS[0] if "uid:" + str(i.get("uid")) == val), val[4:])
                     writer.marker(L("мікрофон: ", "microphone: ") + str(nm))
                 else:
-                    writer.marker(L("мікрофон: ", "microphone: ") + (L("Мак", "the Mac's") if val == "builtin" else L("за замовчуванням", "system default")))
+                    writer.marker(L("мікрофон: ", "microphone: ") + (L(*builtin_mic_word()) if val == "builtin" else L("за замовчуванням", "system default")))
             elif key == "call_type":
                 # Shown back in the window; the skill reads it as @@SET. Legacy values are mapped.
                 ct, au = normalize_meeting(val, status.get("audience"))
@@ -8456,7 +8492,7 @@ def main() -> int:
             mic_cap.auto_switch_builtin(max(mic_silent_s, mic_zero_s))
             cfg["mic_device"] = "builtin"
             status.update(mic_device="builtin", mic_auto_switched=True)
-            writer.marker(L("мікрофон: перемкнув на мікрофон Мака", "microphone: switched to the Mac's microphone"))
+            writer.marker(L(*switched_builtin_marker()))
         elif action == "recovered":
             writer.marker(L(f"мікрофон відновився після {mic_cap.stall_streak} перезапуск(ів)", f"microphone back after {mic_cap.stall_streak} restart(s)"))
             log(f"audiocap mic recovered after {mic_cap.stall_streak} stall restart(s)")

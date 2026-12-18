@@ -17,19 +17,28 @@ per platform is in [docs/parity.md](../parity.md).
 
 1. Run `Pacenote_<version>_x64-setup.exe` (Dev: `Pacenote Dev_<version>_x64-setup.exe`). The builds are not signed
    with a paid certificate yet, so SmartScreen may say "Windows protected your PC": choose More info, then Run anyway.
-2. On the first start the window offers to install the speech engine: Python 3.13 from python-build-standalone and the
-   packages, each checked against a pinned SHA-256, into `%APPDATA%\LiveTips` (Dev: `%APPDATA%\LiveTips-dev`). It
-   takes a few minutes and shows its progress. A new Pacenote version with new pins offers to update it.
-3. Run the speed test once: it picks the speech model this computer keeps up with (calls stay on Small on Windows).
-4. Paste your Claude API key into "Claude API key". It is kept in Windows Credential Manager for this computer and
-   reaches only the tips engine and the notes, never a file or a log.
+2. The first start is a guide of six steps, and it resumes where you stopped if you close the window: a welcome (what
+   Pacenote does, and that audio stays on this computer), the speech engine, the speed test, the microphone check, your
+   Claude API key (you can skip it) and "You are ready". Later starts open Home.
+3. The speech engine step installs Python 3.13 from python-build-standalone and the packages, each checked against a
+   pinned SHA-256, into `%APPDATA%\LiveTips` (Dev: `%APPDATA%\LiveTips-dev`). It takes a few minutes and shows its
+   progress. A new Pacenote version with new pins offers to update it in Settings.
+4. The speed test says in plain words whether this computer keeps up with live speech (calls stay on Small on Windows;
+   if it does not keep up, the transcript lags and nothing is lost).
+5. The microphone step checks that Windows lets Pacenote use the microphone and opens Windows privacy settings when it
+   does not. A build without this check says "Not available in this build" and goes on.
+6. The Claude API key is kept in Windows Credential Manager for this computer and reaches only the tips engine and the
+   notes, never a file or a log. You can add or remove it later in Settings.
 
 Prod and Dev install side by side and never share data, keys or updates.
 
 ## A call
 
-1. In the main window, type the call's title, choose your language and press Start call (the tray menu has Start call
-   and End call too).
+1. On Home, type the call's title, choose your language and press Start call (the tray menu has Start call and End
+   call too). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call with
+   notes opens them inside the window. Settings holds the key, the speech engine (with Remove), the speed test,
+   updates, the interface language (English or Ukrainian, the tray follows it and the call's service lines use it) and
+   About with the version, the data folder and the server.
 2. Pacenote records two channels: your microphone (the Windows default input, followed when you plug in a headset) and
    what the computer plays (the other side of the call, captured from the sound output, no virtual driver).
 3. The tips window opens at the top right of the screen, on top of other windows, and is hidden from screen sharing
@@ -48,8 +57,10 @@ Prod and Dev install side by side and never share data, keys or updates.
    transcript lags. "Can't hear the other side" means the call's sound gave only silence for 45 s while an app was
    playing: check which output the call app uses.
 6. End call writes the end of the transcript. The main window then says how long the call was, how many lines and tips
-   it had and how often HELP NOW was pressed (counted on the PC, nothing is sent), and offers Open notes and Open folder;
-   with a key, the notes of the call follow within a minute. The tray's Open last call folder does the same.
+   it had and how often HELP NOW was pressed (counted on the PC, nothing is sent); with a key, the notes of the call
+   follow within a minute and appear in the same window, read from the local file and drawn by the app (a link in
+   the notes is shown as text, it never opens). Open folder shows the call's files in Explorer, as the tray's Open last
+   call folder does.
 
 The transcript and its notes are in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.

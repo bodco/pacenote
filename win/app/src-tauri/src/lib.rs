@@ -2,6 +2,7 @@
 //! The call logic stays in the shared Python core; this crate only does OS work.
 
 pub mod call;
+pub mod calls;
 pub mod hotkeys;
 pub mod job;
 pub mod line;
@@ -797,8 +798,41 @@ fn set_call_menu(app: &AppHandle, on: bool) {
 }
 
 struct CallMenu {
+    open: MenuItem<tauri::Wry>,
     start: MenuItem<tauri::Wry>,
     end: MenuItem<tauri::Wry>,
+    folder: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+/// The project folder the window lists calls from: Documents\<product name> (call::default_project_dir).
+fn project_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let docs = app.path().document_dir().map_err(|e| e.to_string())?;
+    Ok(call::default_project_dir(&docs, &line::current().product_name))
+}
+
+/// Recent calls for Home (read only, newest first).
+#[tauri::command]
+fn pn_calls_list(app: AppHandle) -> Result<Vec<calls::CallRow>, String> {
+    Ok(calls::list(&project_dir(&app)?))
+}
+
+/// The notes text of a call named by an id from `pn_calls_list` (the page renders it itself, offline).
+#[tauri::command]
+fn pn_call_notes(app: AppHandle, id: String) -> Result<String, String> {
+    calls::notes(&project_dir(&app)?, &id)
+}
+
+/// The interface language of the window: the tray menu follows it.
+#[tauri::command]
+fn pn_set_lang(app: AppHandle, lang: String) -> Result<(), String> {
+    let m = app.try_state::<CallMenu>().ok_or("The tray is not ready")?;
+    let t = calls::tray_texts(&lang, &line::current().product_name);
+    m.open.set_text(&t.open).map_err(|e| e.to_string())?;
+    m.start.set_text(t.start).map_err(|e| e.to_string())?;
+    m.end.set_text(t.end).map_err(|e| e.to_string())?;
+    m.folder.set_text(t.folder).map_err(|e| e.to_string())?;
+    m.quit.set_text(t.quit).map_err(|e| e.to_string())
 }
 
 /// Quit during a call: the recorder gets control/stop and a few seconds to write the transcript's end.
@@ -878,7 +912,7 @@ pub fn run() {
         .manage(Installing::default())
         .manage(Call::default())
         .manage(TipsPage::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;
@@ -887,7 +921,7 @@ pub fn run() {
             let folder = MenuItem::with_id(app, "folder", "Open last call folder", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &start, &end, &folder, &quit])?;
-            app.manage(CallMenu { start: start.clone(), end: end.clone() });
+            app.manage(CallMenu { open: open.clone(), start: start.clone(), end: end.clone(), folder: folder.clone(), quit: quit.clone() });
             let mut tray = TrayIconBuilder::with_id("pn-tray").tooltip(&l.product_name).menu(&menu);
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());

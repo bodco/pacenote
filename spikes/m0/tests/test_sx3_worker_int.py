@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from fake_objects_server import TOKEN, FakeHTTP
+from fake_objects_server import TOKEN, FakeHTTP, FakeObjectsServer
 from livetips_m0.sx3 import archive as AR
 from livetips_m0.sx3.workspace import Workspace
 
@@ -35,6 +35,8 @@ VOICES = CALL + "/.work/" + STEM + ".voices.json"
 TIPS = CALL + "/.work/" + STEM + ".tips.jsonl"
 TRANSCRIPT = CALL + "/" + STEM + ".md"
 NOTES = CALL + "/" + STEM + ".notes.md"
+SYNC = CALL + "/.work/" + STEM + ".sync.json"          # PB-122-int-F: the call sync's record, the call's server id
+CALL_ID = str(uuid.UUID(int=0xC411))
 RECORDING = "video/" + STEM + ".recording.m4a"
 REC_META = "video/" + STEM + ".recording.json"
 OWN = {"Budget/plan.csv": b"item,cost\nlaptop,1200\n", "Mike notes.txt": b"Notes by Mike\n",
@@ -44,6 +46,7 @@ PACENOTE = {TRANSCRIPT: b"[00:00:01] Mike (en): hello\n[00:00:04] Emily (en): hi
             NOTES: b"# Weekly sync\n- budget agreed\n",
             SPEAKERS: json.dumps({"speakers": {"S1": {"name": "Emily", "vector": [0.25, 0.5]}}}).encode(),
             TIPS: b'{"tip": "ask about the budget"}\n',
+            SYNC: json.dumps({"schema": 1, "callID": CALL_ID}).encode(),
             "live/lessons.md": b"# Lessons\n",
             REC_META: json.dumps({"parts": [{"file": STEM + ".recording.m4a"}]}).encode(),
             RECORDING: b"\x00\x01fake audio\x02" * 40}
@@ -147,7 +150,8 @@ class Driver:
 
 @pytest.fixture
 def rig(tmp_path):
-    http = FakeHTTP()
+    http = FakeHTTP(FakeObjectsServer(strict_calls=True))    # PB-122-int-F: the call rules of server v0.22.0
+    http.fake.add_call(PID, CALL_ID)
     drivers = []
     rig = type("Rig", (), {})()
     rig.http, rig.fake = http, http.fake
@@ -255,18 +259,20 @@ def test_full_path_m1_m2_calls_m3_restore_and_back_to_m1(rig, tmp_path):
     ws = Workspace(wsdir.parent)
     call2 = "live/2026-11-12-weekly-sync"
     stem2 = "2026-11-12-1430-weekly-sync"
+    call2_id = rig.fake.add_call(PID)
     for rel, data in {call2 + "/" + stem2 + ".md": b"[00:00:02] Mike (en): second call\n",
+                      call2 + "/.work/" + stem2 + ".sync.json": json.dumps({"callID": call2_id}).encode(),
                       call2 + "/.work/" + stem2 + ".tips.jsonl": b"{}\n"}.items():
         ws.mark_pending("orbit/" + rel, call=stem2)
         ws.write_bytes("orbit/" + rel, data)
     rig.http.down = True                                      # offline: everything stays pending, the worker lives
     pend = d.answer(d.op("upload_pending", project=PID, workspace=str(wsdir)), "pending")
-    assert pend["files"] == 2 and pend["confirmed"] == 0 and pend["reported"] is False and pend["oldest"]
+    assert pend["files"] == 3 and pend["confirmed"] == 0 and pend["reported"] is False and pend["oldest"]
     assert d.wait(lambda e: e["event"] == "error" and e.get("code") == "offline")
     assert all(e["state"] == "pending" for e in ws.entries().values())
     rig.http.down = False                                     # the network is back: the next pass confirms all
     pend = d.answer(d.op("upload_pending", project=PID, workspace=str(wsdir)), "pending")
-    assert pend["files"] == 0 and pend["confirmed"] == 2 and pend["reported"] is True
+    assert pend["files"] == 0 and pend["confirmed"] == 3 and pend["reported"] is True
     assert rig.fake.pending_reports[-1][1]["files"] == 0
     assert ws.entries() == {}                                 # every file of the call confirmed: the call is wiped
     assert call2 + "/" + stem2 + ".md" in server_rels(rig.fake)
@@ -521,6 +527,8 @@ def test_kill_at_the_confirm_of_upload_pending_resumes_with_one_object(rig):
     rel = "orbit/live/2026-11-12-weekly-sync/2026-11-12-1430-weekly-sync.md"
     ws.mark_pending(rel, call="2026-11-12-1430-weekly-sync")
     ws.write_bytes(rel, b"[00:00:02] Mike (en): second call\n")
+    write(wsdir, {"live/2026-11-12-weekly-sync/.work/2026-11-12-1430-weekly-sync.sync.json":
+                  json.dumps({"callID": rig.fake.add_call(PID)}).encode()})   # the call sync's record
     rig.http.hold(lambda m, p: m == "POST" and p.endswith("/confirm"))
     d.op("upload_pending", project=PID, workspace=str(wsdir))
     assert rig.http.reached.wait(60)

@@ -39,11 +39,15 @@ final class CallPageModel: ObservableObject {
     @Published private(set) var topics: [CallNotes.Topic] = []
     @Published private(set) var nextCall: [String] = []
     @Published private(set) var hasNotesFile = false
+    /// PB-122-int-G (BUG H): the transcript file is there (read off the main thread); false while an M2 call's files are wiped.
+    @Published private(set) var transcriptOnDisk = true
     @Published private(set) var notesStale = false
     @Published private(set) var hasSales = false
     @Published private(set) var salesBadge = ""
     @Published private(set) var salesData: [String: Any]?
     @Published private(set) var recordingMeta: RecordingMeta?
+    /// PB-122-int-H (BUG J): at least one part of the recording is on disk (read off the main thread; false while an M2 call's files are wiped).
+    @Published private(set) var recordingOnDisk = false
     @Published private(set) var followUpLanguage = CallLanguage.defaultCode
     @Published private(set) var notionLinks: [String: [String: [String: String]]] = [:]
     /// PB-15 A8: the call's analysis runs (<stem>.analysis.json, latest first) and the rules they are read with.
@@ -110,7 +114,11 @@ final class CallPageModel: ObservableObject {
                 return "\(known)/\(crit.count)"
             }()
             let recMeta = RecordingMeta.load(RecordingFiles.metaPath(transcript: path))
+            let recFolder = RecordingFiles.folder(transcript: path)
+            let recOnDisk = recMeta?.parts.contains { FileManager.default.fileExists(atPath: (recFolder as NSString).appendingPathComponent($0.file)) } ?? false
             let transcriptText = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+            let onDisk = FileManager.default.fileExists(atPath: path)
+            let hasNotes = (try? String(contentsOfFile: CallLayout.sidecar(stem, ".notes.md"), encoding: .utf8)).flatMap { MeetingNotes.homeLine($0) } != nil
             let fuLang = CallLanguage.outputLanguage(transcript: path, text: transcriptText)
             let nLinks = NotionCallLinks.all(path)
             let aRuns: [CallAnalysisRuns.Stored]
@@ -127,11 +135,17 @@ final class CallPageModel: ObservableObject {
                     self.topics = topics
                     self.nextCall = nextCall
                     self.hasNotesFile = hasNotesFile
+                    self.transcriptOnDisk = onDisk
+                    // PB-122-int-G (BUG D): the page has the call's files (opened from the server): keep what Home rows say
+                    if onDisk, CallSyncService.shared.onServer(path) {
+                        ServerCallFacts.shared.learn(path, notes: hasNotes, decisions: outcome.decisions.count, tasks: outcome.onMe.count)
+                    }
                     self.notesStale = notesStale
                     self.hasSales = hasSales
                     self.salesBadge = salesBadge
                     self.salesData = salesData
                     self.recordingMeta = recMeta
+                    self.recordingOnDisk = recOnDisk
                     self.followUpLanguage = fuLang
                     self.notionLinks = nLinks
                     self.analysisRuns = aRuns
@@ -179,6 +193,8 @@ struct CallPageView: View {
     @State private var riskAsk: RiskAsk?                    // 0.25 (R2 tail): the risk waiting for "Add to Tracker"
     @State private var remoteSession = RemoteOpen.newSession()   // PB-122 app-T16: an old M2 or M3 call reopened from the server
     @State private var remoteDown = false
+    @State private var remoteBusy = false         // PB-122-int-G (BUG H): the call is being opened from the server
+    @State private var remoteLanded = 0           // PB-122-int-G (BUG H): bumped each time files came back from the server
     @Environment(\.pnTheme) private var t
 
     /// Shot mode only: the tab the page opens on.
@@ -234,7 +250,9 @@ struct CallPageView: View {
         remoteSession = RemoteOpen.newSession()
         let session = remoteSession, shown = file
         RemoteOpen.activate(session)
+        remoteBusy = true
         Task {
+            defer { if remoteSession == session { remoteBusy = false } }
             // a call still on disk is read as it is (the check runs off the main thread)
             guard await Task.detached(operation: { !FileManager.default.fileExists(atPath: shown) }).value else { return }
             // PB-122-int-C (D5): the objects are kept under the server project id (POST /v1/projects), not the store id
@@ -255,6 +273,7 @@ struct CallPageView: View {
                     guard remoteSession == session, RemoteOpen.isActive(session) else { return }     // the page moved on meanwhile
                     if out == .serverDown { remoteDown = true; return }
                     page.reload()
+                    remoteLanded += 1
                 }
             case .refused: break
             }
@@ -307,8 +326,16 @@ struct CallPageView: View {
                             followUpTab(o)
                         case "transcript":
                             VStack(alignment: .leading, spacing: 0) {
-                                TranscriptView(file: file, at: transcriptAt)
-                                    .frame(minHeight: 560)
+                                if page.loaded && !page.transcriptOnDisk {
+                                    // PB-122-int-G (BUG H): an M2 call whose files are wiped: no scroll view over empty content
+                                    // while the server copy is on its way; the page says what is happening, or that there is nothing
+                                    Text(remoteDown ? L("storage.serverDown") : remoteBusy ? L("transcript.fromServer") : L("transcript.empty"))
+                                        .font(t.homeText(15)).foregroundStyle(PN.C.text3)
+                                        .padding(PageMetrics.side).frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+                                } else {
+                                    TranscriptView(file: file, at: transcriptAt, reloadToken: remoteLanded)
+                                        .frame(minHeight: 560)
+                                }
                                 Text(L("page.transcript.local")).font(t.homeText(13)).foregroundStyle(PN.C.text3)
                                     .padding(.horizontal, PageMetrics.side).pageRow(12)
                             }
@@ -1743,6 +1770,9 @@ enum TranscriptWindow {
 struct TranscriptView: View {
     let file: String
     let at: String?
+    /// PB-122-int-G (BUG H): bumped by the call page when the server copy of the call landed; the transcript reads again.
+    var reloadToken = 0
+    @State private var loadedOnce = false        // PB-122-int-G: nothing is built before the first read answers
     @State private var q = ""
     @State private var who: String? = nil       // 2026-11-05 (redesign): one speaker only (a line key, see key(_:))
     @State private var sp = CallSpeakers()       // 0.26.2 (speakers on the call page): lines with their speakers
@@ -1824,6 +1854,11 @@ struct TranscriptView: View {
             .padding(.horizontal, PageMetrics.side).padding(.vertical, 16)
             .overlay(alignment: .bottom) { Rectangle().fill(PN.C.rule).frame(height: 1) }
             notes
+            if lines.isEmpty {
+                // PB-122-int-G (BUG H): no lines (a wiped M2 call, or none recorded): plain content, no scroll view built over it
+                if loadedOnce { emptyState }
+                Spacer(minLength: 0)
+            } else {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -1851,26 +1886,17 @@ struct TranscriptView: View {
                             .padding(.horizontal, PageMetrics.side).padding(.vertical, 10)
                             .background(me ? PN.C.surface2 : Color.clear)
                         }
-                        if lines.isEmpty {
-                            // 0.24.1 (F6): a call with no line says "Nothing was recorded" and why
-                            if let why = nothingReason {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(L("transcript.nothing.title")).font(PN.Font.body.weight(.semibold)).foregroundStyle(PN.C.text)
-                                    Text(L("transcript.nothing.\(why)")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
-                                }.padding(PageMetrics.side)
-                            } else {
-                                Text(L("transcript.empty")).font(t.homeText(15)).foregroundStyle(PN.C.text3).padding(PageMetrics.side)
-                            }
-                        }
                     }
                     .padding(.vertical, 6)
                 }
                 .onAppear {
-                    load()
                     if let t = target { DispatchQueue.main.async { proxy.scrollTo(t, anchor: .center) } }
                 }
             }
+            }
         }
+        .onAppear { load() }
+        .onChange(of: reloadToken) { load() }
         .background(PN.C.bg)
         .alert(L("transcript.spk.renameTitle"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField(L("transcript.spk.name"), text: $typed)
@@ -1984,6 +2010,18 @@ struct TranscriptView: View {
         }
     }
 
+    /// 0.24.1 (F6): a call with no line says "Nothing was recorded" and why.
+    @ViewBuilder private var emptyState: some View {
+        if let why = nothingReason {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L("transcript.nothing.title")).font(PN.Font.body.weight(.semibold)).foregroundStyle(PN.C.text)
+                Text(L("transcript.nothing.\(why)")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+            }.padding(PageMetrics.side)
+        } else {
+            Text(L("transcript.empty")).font(t.homeText(15)).foregroundStyle(PN.C.text3).padding(PageMetrics.side)
+        }
+    }
+
     private func load() {
         let path = file
         let root = CallEngine.shared.appRoot
@@ -2000,6 +2038,7 @@ struct TranscriptView: View {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     sp = parsed
+                    loadedOnce = true
                     notesWritten = written
                     nothingReason = reason
                     tailFinishing = finishing

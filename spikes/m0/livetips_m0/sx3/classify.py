@@ -25,18 +25,20 @@ ORIGIN_OWN = "own"
 CLASS_UPLOAD = "upload"
 CLASS_MAC_ONLY = "mac_only"
 
-# Every suffix passed to a sidecar helper by recorder/src, spikes/m0/livetips_m0 and app/Sources (scan of 11.12.2026;
-# the test keeps this list complete). The Swift app writes the same names with an ".app" stem; see sidecar_class.
+# Every suffix passed to a sidecar helper by recorder/src, recorder/bin (`lt`'s `sc`), spikes/m0/livetips_m0 and
+# app/Sources (scan of 11.12.2026, `lt` added 17.12.2026 by PB-122-int-F; the tests keep this list complete). The Swift
+# app writes the same names with an ".app" stem; see sidecar_class. A writer's `.lock` file has no class (it is `own`
+# here); the migration and the workspace upload leave it out by name (migrate.is_work_lock), as the app's register does.
 _UPLOAD = (
     ".actions.jsonl .agenda.json .analysis.json .app.context.md .app.held.jsonl .app.llm.jsonl .app.run.json .app.summary.json "
     ".app.threads.jsonl .app.timing.jsonl .app.tips.jsonl .brief.md .brief.orig.md .brief.prev.md .brief.preverify.md "
-    ".cards-fired.jsonl .cards.json .context-correction.txt .context.json .crm-log.json .crm.json .crm.md "
+    ".cards-fired.jsonl .cards.json .clean.md .context-correction.txt .context.json .crm-log.json .crm.json .crm.md "
     ".decision-register.json .deck.json .digest.md .drive.json .edits.jsonl .facts.json .feedback.jsonl .inbox.jsonl "
-    ".judge .meet.md .named.md .notes.md .notion-blocks.json .notion-blocks.pending.json .notion.json .outlang.json "
-    ".outline.json .prep-usage.json .prep.json .prompts.json .quality.json .sales.json .semantic-summary.json "
-    ".semantic.jsonl .semantic.npz .sheet-check.json .sheet-live.json .sheet.json .sheet.md .sheet.request.json "
-    ".sheet.reuse.json .sheet.sameday-fails.json .sheet.sources.json .slides.json .slides.prev.json .speakers.json "
-    ".sync.json .threads.jsonl "
+    ".judge .late.jsonl .meet.md .named.md .notes.md .notion-blocks.json .notion-blocks.pending.json .notion.json "
+    ".outlang.json .outline.json .polls.jsonl .prep-usage.json .prep.json .prompts.json .quality.json .sales.json "
+    ".semantic-summary.json .semantic.jsonl .semantic.npz .sheet-check.json .sheet-live.json .sheet.json .sheet.md "
+    ".sheet.request.json .sheet.reuse.json .sheet.sameday-fails.json .sheet.sources.json .slides.json .slides.prev.json "
+    ".speakers.json .state.json .sync.json .threads.jsonl "
     ".timing.jsonl .tips.jsonl .verify.json"
 ).split()
 _MAC_ONLY = (".voices.json",)

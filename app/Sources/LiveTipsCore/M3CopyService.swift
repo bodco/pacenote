@@ -143,6 +143,51 @@ public enum M3Copy {
         return ["file": name.isEmpty ? file : name, "days": String(days)]
     }
 
+    /// PB-122-int-I (BUG O): the text for several restored files at once (`{n}`, `{days}`).
+    public static let restoredSeveralKey = "storage.m3.restored.several"
+
+    /// One in-app notice for the restores of one batch (a pass, or the passes of a few seconds): what to say and what the
+    /// Open action opens. One file: its own name and its kept version; several: the count and the Replaced versions folder.
+    public struct RestoreSummary: Equatable {
+        public var key: String
+        public var args: [String: String]
+        public var openPath: String
+        public init(key: String, args: [String: String], openPath: String) { self.key = key; self.args = args; self.openPath = openPath }
+    }
+
+    /// The kept version of `rel` the engine saved aside: `<overwritten>/<project>/<rel>.<hash>`, the newest one. The engine
+    /// names the folder by the server's project id, which the app does not hold here, so every project folder is looked at.
+    /// Reads the disk: off the main thread.
+    public static func asideFile(rel: String, in overwritten: String, fm: FileManager = .default) -> String? {
+        guard safeRel(rel) else { return nil }
+        let name = (rel as NSString).lastPathComponent, dir = (rel as NSString).deletingLastPathComponent
+        var best: (String, Date)?
+        for project in (try? fm.contentsOfDirectory(atPath: overwritten)) ?? [] {
+            let base = (overwritten as NSString).appendingPathComponent(project)
+            let d = dir.isEmpty ? base : (base as NSString).appendingPathComponent(dir)
+            for f in (try? fm.contentsOfDirectory(atPath: d)) ?? [] where f.hasPrefix(name + ".") && !f.hasSuffix(".part") {
+                let p = (d as NSString).appendingPathComponent(f)
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: p, isDirectory: &isDir), !isDir.boolValue else { continue }
+                let at = ((try? fm.attributesOfItem(atPath: p))?[.modificationDate] as? Date) ?? .distantPast
+                if best == nil || at > best!.1 { best = (p, at) }
+            }
+        }
+        return best?.0
+    }
+
+    /// The summary of the restore notices of one batch; nil when there is none. Each file counts once.
+    public static func restoredSummary(_ notices: [Notice], overwritten: String, fm: FileManager = .default) -> RestoreSummary? {
+        var files: [String] = []
+        var days = keepDaysDefault
+        for case let .restored(file, _, d) in notices where !files.contains(file) { files.append(file); days = d }
+        guard let first = files.first else { return nil }
+        if files.count == 1, let args = restoredNoticeArgs(.restored(file: first, folder: overwritten, days: days)) {
+            return RestoreSummary(key: restoredNoticeKey, args: args, openPath: asideFile(rel: first, in: overwritten, fm: fm) ?? overwritten)
+        }
+        return RestoreSummary(key: restoredSeveralKey, args: ["n": String(files.count), "days": String(days)], openPath: overwritten)
+    }
+
     /// The `mirror` event (section 3) as one done pass: an overwritten file was changed and saved aside, any other
     /// restored file was deleted or renamed (no aside, so no notice), `own_new` went up, `own_removed` is still on the
     /// server. The event carries no status, so an engine that skipped the own files (`own_upload_held`) cannot be told

@@ -1552,10 +1552,15 @@ struct RecentCard: View {
     }
 
     /// "3 decisions · 1 task"
-    static func counts(_ o: CallOutcome?) -> String {
+    static func counts(_ o: CallOutcome?, kept: ServerCallFacts.Facts? = nil) -> String {
+        // PB-122-int-G: a call of a project on the server whose files are gone: the numbers kept while they could be read
+        if o == nil || (o?.decisions.isEmpty == true && o?.onMe.isEmpty == true), let k = kept { return counts(decisions: k.decisions, tasks: k.tasks) }
         guard let o = o else { return "" }
+        return counts(decisions: o.decisions.count, tasks: o.onMe.count)
+    }
+
+    static func counts(decisions d: Int, tasks t: Int) -> String {
         var parts: [String] = []
-        let d = o.decisions.count, t = o.onMe.count
         if d > 0 { parts.append(L(d == 1 ? "home.count.decision" : "home.count.decisions", ["n": "\(d)"])) }
         if t > 0 { parts.append(L(t == 1 ? "home.count.task" : "home.count.tasks", ["n": "\(t)"])) }
         return parts.joined(separator: " · ")
@@ -1672,6 +1677,7 @@ struct PastCallRow: View {
     let r: CallHistory.Record
     var onHide: () -> Void
     @ObservedObject private var outcomes = OutcomeCache.shared
+    @ObservedObject private var kept = ServerCallFacts.shared      // PB-122-int-G
     @State private var hover = false
     @Environment(\.pnTheme) private var t
 
@@ -1681,13 +1687,13 @@ struct PastCallRow: View {
     static func facts(_ r: CallHistory.Record) -> Facts {
         let transcribed = (r.lines ?? 1) > 0
         let o = OutcomeCache.shared.outcome(r.file)
-        let notes = transcribed && RecentCard.summary(r.file) != nil
+        let notes = transcribed && (RecentCard.summary(r.file) != nil || ServerCallFacts.shared.known(r.file)?.notes == true)      // PB-122-int-G: kept for a wiped server call
         let kind: HomeTag = !transcribed ? .notReady : notes ? .ready : .neutral
         let tag = L(!transcribed ? "home.tag.notTranscribed" : notes ? "home.tag.notesReady" : "home.tag.transcriptOnly")
         let series = CallPageView.series(of: r).count
         let mins = r.minutes.map { L("call.page.minutes", ["n": "\(max(1, Int($0.rounded())))"]) } ?? ""
         let sub = [r.project, mins].filter { !$0.isEmpty }.joined(separator: " · ")
-        let counts = RecentCard.counts(o)
+        let counts = RecentCard.counts(o, kept: ServerCallFacts.shared.known(r.file))
         let outcome = !transcribed ? L("past.notTranscribed") : notes ? (counts.isEmpty ? L("past.noDecisions") : counts) : L("past.transcriptOnly")
         return Facts(transcribed: transcribed, kind: kind, tag: tag, sub: sub, outcome: outcome, series: series)
     }
