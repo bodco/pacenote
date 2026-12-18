@@ -117,8 +117,10 @@ function Windows-Of([int]$procId) {
     $c = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $procId)
     return @($AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $c))
 }
-function Main-Window { Windows-Of $proc.Id | Where-Object { $_.Current.Name -ne 'Pacenote tips' -and $_.Current.Name -like 'Pacenote*' } | Select-Object -First 1 }
+function Main-Window { Windows-Of $proc.Id | Where-Object { $_.Current.Name -notin 'Pacenote tips', 'Pacenote call' -and $_.Current.Name -like 'Pacenote*' } | Select-Object -First 1 }
 function Tips-Window { Windows-Of $proc.Id | Where-Object { $_.Current.Name -eq 'Pacenote tips' } | Select-Object -First 1 }
+function Strip-Window { Windows-Of $proc.Id | Where-Object { $_.Current.Name -eq 'Pacenote call' } | Select-Object -First 1 }
+function Strip-Button([string]$key) { Find-In (Strip-Window) (L $key) 'Button' -Prefix }
 function Find-In($root, [string[]]$name, [string]$type = $null, [switch]$Prefix) {
     if (-not $root) { return $null }
     $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
@@ -268,6 +270,19 @@ try {
         try { $lang.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() } catch {}
     }
     Start-Sleep -Milliseconds 500
+    # ---------- the brief before the call (Prepare) ----------
+    $ctxBox = Find (L 'prep.context') 'Edit' 5
+    Check 'Home: Brief before the call card' ([bool]$ctxBox)
+    if ($ctxBox -and $Ai -eq 'api') {
+        Type-Into $ctxBox 'Emily from Northwind Logistics: pilot rollout, price against Fleetwise, security review with their IT.'
+        Start-Sleep -Milliseconds 400
+        $prepAt = Get-Date
+        if (Click-Name (L 'prep.run') 'Button' 5) {
+            $pr = Wait-Until { $x = Text-Of (Main-Window); if ($x -match (Rx-Lead 'prep.joins')) { 'joins' } elseif ($x -match (Rx-Lead 'prep.otherTitle')) { 'other title' } elseif ($x -match (Rx-Lead 'problem.prepare')) { 'problem' } } 240 1000
+            Check 'Prepare: the brief is ready and joins this call' ($pr -eq 'joins') $(if ($pr) { "$pr after {0:N0} s" -f ((Get-Date) - $prepAt).TotalSeconds } else { 'no answer in 240 s' })
+            Shot 'prepared'
+        } else { Check 'Prepare button' $false }
+    } elseif ($ctxBox) { Note 'Prepare skipped: it runs on the Claude API key only (-Ai code)' }
     $started = Click-Name (L 'home.call.start')
     Check 'Start call pressed' $started
     $tStart = Get-Date
@@ -285,6 +300,14 @@ try {
         $h = [IntPtr]$tw.Current.NativeWindowHandle; $aff = 0; [void][PnWin]::GetWindowDisplayAffinity($h, [ref]$aff)
         Check 'tips window visible' ([PnWin]::IsWindowVisible($h))
         Check 'tips window hidden from capture (WDA_EXCLUDEFROMCAPTURE)' ($aff -eq 0x11) ("affinity 0x{0:X}" -f $aff)
+    }
+    $sw = Wait-Until { Strip-Window } 15
+    Check 'call strip window opens' ([bool]$sw)
+    if ($sw) {
+        $h = [IntPtr]$sw.Current.NativeWindowHandle; $aff = 0; [void][PnWin]::GetWindowDisplayAffinity($h, [ref]$aff)
+        Check 'call strip visible and hidden from capture' (([PnWin]::IsWindowVisible($h)) -and $aff -eq 0x11) ("affinity 0x{0:X}" -f $aff)
+        $miss = @('strip.tips', 'strip.pause', 'strip.help', 'strip.mute', 'strip.end' | Where-Object { -not (Strip-Button $_) })
+        Check 'call strip: tips, pause, HELP NOW, microphone, End call buttons' ($miss.Count -eq 0) $(if ($miss) { "missing: $($miss -join ', ')" })
     }
     Start-Sleep 3
     Shot 'call'
@@ -317,14 +340,20 @@ try {
     if (-not $ok -and $pauseBtn) { Note "the tips window pause button did not act (offscreen: $($pauseBtn.Current.IsOffscreen)); pressed Ctrl+Alt+P"; [void](Hotkey 'P'); [void](Inbox-Has 'tips_paused.*on') }
     Check 'pause tips (tips window)' $ok $how
     Wait-Cue 'resume'
-    [void](Hotkey 'P')
-    Check 'resume tips (Ctrl+Alt+P)' ([bool](Inbox-Has 'tips_paused.*off'))
+    $rb = Strip-Button 'strip.resume'
+    if ($rb) { [void](Click-Real $rb); $how = 'the call strip button' } else { [void](Hotkey 'P'); $how = 'Ctrl+Alt+P (no Resume tips button on the call strip)' }
+    $ok = [bool](Inbox-Has 'tips_paused.*off')
+    if (-not $ok -and $rb) { Note 'the call strip Resume button did not act; pressed Ctrl+Alt+P'; [void](Hotkey 'P'); [void](Inbox-Has 'tips_paused.*off') }
+    Check 'resume tips (call strip)' $ok $how
     Wait-Cue 'mute'
     [void](Hotkey 'M')
     Check 'mute the microphone (Ctrl+Alt+M)' ([bool](Wait-Until { Test-Path $muted } 5))
     Wait-Cue 'unmute'
-    [void](Hotkey 'M')
-    Check 'unmute (Ctrl+Alt+M)' ([bool](Wait-Until { -not (Test-Path $muted) } 5))
+    $ub = Strip-Button 'strip.unmute'
+    if ($ub) { [void](Click-Real $ub); $how = 'the call strip button' } else { [void](Hotkey 'M'); $how = 'Ctrl+Alt+M (no microphone-on button on the call strip)' }
+    $ok = [bool](Wait-Until { -not (Test-Path $muted) } 5)
+    if (-not $ok) { Note 'unmute did not act the first way; pressed Ctrl+Alt+M'; [void](Hotkey 'M'); [void](Wait-Until { -not (Test-Path $muted) } 5) }
+    Check 'unmute (call strip)' $ok $how
     Wait-Cue 'help_now'
     $sosAt = Get-Date; $atSos = (Read-Lines $tipsFile).Count
     [void](Hotkey 'H')
@@ -444,6 +473,8 @@ try {
             $u = Wait-Until { $x = Text-Of (Main-Window); $m = [regex]::Match($x, ((L 'settings.updates.latest'), (L 'settings.updates.ready'), (L 'settings.updates.off'), (L 'problem.updateCheck') | ForEach-Object { $_ } | ForEach-Object { [regex]::Escape($_).Replace('\{v}', '\S+') }) -join '|'); if ($m.Success) { $m.Value } } 60
             Check 'update check answers' ($u -and $u -notmatch (Rx 'problem.updateCheck')) "$u"
         } else { Check 'Settings: Check for updates button' $false }
+        $st = Text-Of (Main-Window)
+        Check 'Settings: call shortcuts (HELP NOW, pause, microphone) with Change' (($st -match (Rx 'settings.keys.title')) -and ($st -match (Rx 'settings.keys.mute')) -and [bool](Find-In (Main-Window) (L 'settings.keys.change') 'Button' -Prefix))
         Shot 'settings'
     } else { Check 'Settings opens' $false }
 } catch {
