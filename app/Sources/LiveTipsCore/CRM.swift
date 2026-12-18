@@ -376,8 +376,25 @@ public final class HubSpotConnector: CRMConnector {
         return p
     }
 
+    /// PB-212: HubSpot safe mode (HubSpotSafeMode.swift). Set: every write is held for the person's Confirm (or refused
+    /// when it cannot be queued) and nothing that changes HubSpot is sent; reads go as before.
+    public var safeMode: HubSpotSafeMode?
+    /// PB-212: what a held write keeps for the app after its Confirm (the register item of a new task).
+    public var holdContext: [String: String] = [:]
+
     /// 429: Retry-After or 1, 2, 4 s, three times; other errors become one line (403 names the missing scope).
-    public func call(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> [String: Any] {
+    /// `gated` false only for the Confirm of a held write (confirmHeld).
+    public func call(_ method: String, _ path: String, _ body: [String: Any]? = nil, gated: Bool = true) async throws -> [String: Any] {
+        if gated, let g = safeMode, HubSpotSafeMode.isWrite(method, path) {
+            // the portal the caller checked before this write: Confirm sends it only while the key opens that portal
+            var ctx = holdContext
+            let seen = revLock.withLock { lastPortal }
+            if (ctx["portal"] ?? "").isEmpty { ctx["portal"] = seen.isEmpty ? ((try? await portalId()) ?? "") : seen }
+            if await g.hold(method, path, body, context: ctx) != nil {
+                throw CRMError(code: HubSpotSafeMode.code, message: g.heldMessage, scope: HubSpotSafeMode.heldScope)
+            }
+            throw CRMError(code: HubSpotSafeMode.code, message: g.blockedMessage, scope: HubSpotSafeMode.blockedScope)
+        }
         var wait = 1.0
         for attempt in 0..<4 {
             let (code, obj, headers) = try await t.send(method, path, body)
@@ -402,7 +419,10 @@ public final class HubSpotConnector: CRMConnector {
     private var revs: [String: String] = [:]
     private let revLock = NSLock()
     public func revision(type: String, id: String) -> String { revLock.withLock { revs[type + "/" + id] ?? "" } }
+    /// PB-212: the portal id of the last account-info answer, kept with a write safe mode holds.
+    private var lastPortal = ""
     func remember(_ method: String, _ path: String, _ obj: [String: Any]) {
+        if method == "GET", path.hasPrefix("/account-info/v3/details"), let p = obj["portalId"] { revLock.withLock { lastPortal = "\(p)" } }
         guard method == "POST" || method == "PATCH", let id = obj["id"].map({ "\($0)" }), let at = obj["updatedAt"] as? String else { return }
         let parts = path.split(separator: "?")[0].split(separator: "/").map(String.init)    // crm v3 objects <type> [<id>]
         guard parts.count >= 4, parts.count <= 5, parts[0] == "crm", parts[1] == "v3", parts[2] == "objects", parts.count == 4 || parts[4] == id else { return }
@@ -548,7 +568,12 @@ public final class HubSpotConnector: CRMConnector {
         return (r["id"] as? String) ?? ""
     }
 
-    public func delete(type: String, id: String) async throws { _ = try await call("DELETE", "/crm/v3/objects/\(type)/\(id)") }
+    /// PB-212: in safe mode the DELETE is held, so a read goes first: once the person confirmed it, a Retry gets the
+    /// 404 every caller already takes as gone, instead of holding it again. Off: the DELETE alone, as before.
+    public func delete(type: String, id: String) async throws {
+        if safeMode != nil { _ = try await call("GET", "/crm/v3/objects/\(type)/\(id)") }
+        _ = try await call("DELETE", "/crm/v3/objects/\(type)/\(id)")
+    }
 
     static let callAssoc: [String: Int] = ["deals": 206, "companies": 182, "contacts": 194]      // call -> object (HUBSPOT_DEFINED)
     static let reconcileWaits: [Double] = [0, 2, 4]      // seconds before each search after an ambiguous create

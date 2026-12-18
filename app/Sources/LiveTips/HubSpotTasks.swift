@@ -51,7 +51,10 @@ final class HubSpotTasks: ObservableObject {
         switch note {
         case .added(let count, let undo): n.toast = .init(text: L("htask.added", ["n": "\(count)"]), undo: undo)
         case .completed(let title, let undo): n.toast = .init(text: L("htask.setDone", ["title": title]), undo: undo)
-        case .refused(let why): n.toast = .init(text: L("htask.refused", ["reason": why]), isError: true)
+        case .refused(let why):
+            // PB-212: a write safe mode holds is not HubSpot's "no": it waits for Confirm in Settings
+            if why == HubSpotSafeModeStore.shared.queue.heldMessage { n.toast = .init(text: L("hsafe.heldToast")) }
+            else { n.toast = .init(text: L("htask.refused", ["reason": why]), isError: true) }
         case .removed(let undo): n.toast = .init(text: L("htask.removed"), undo: undo)
         case .removeRefused(let why, let url): n.toast = .init(text: L("htask.removeRefused", ["reason": why]), openURL: url, isError: true)
         case .undoRefused(let count, let why): n.toast = .init(text: L("htask.undoRefused", ["n": "\(count)", "reason": why]), isError: true)
@@ -95,6 +98,9 @@ final class HubSpotTasks: ObservableObject {
     }
 
     func linkedCommitment(_ t: CRMTask) -> Commitment? { flow.linkedCommitment(t) }
+
+    /// PB-212: a task create confirmed in safe mode links its commitment.
+    func linkConfirmed(_ w: HubSpotHeldWrite, taskId: String) { flow.linkConfirmed(w, taskId: taskId) }
 
     /// The CRM link (deal, company, contacts) of the call a commitment or a transcript belongs to, with the portal the
     /// link was made in (H2's portalId; "" for a link that does not say).

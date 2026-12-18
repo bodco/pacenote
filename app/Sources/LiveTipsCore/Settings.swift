@@ -813,6 +813,9 @@ public struct CRMSettings: Codable, Equatable {
     public var qualification: [String: [String: String]] = [:]   // method -> criterion -> deal property name ("" = don't write)
     public var tasks = CRMTasksSettings()  // PB-17 (rules/hubspot-tasks.yaml): the PM's HubSpot tasks, off by default
     public var sync = CRMSyncSettings()      // H6: Auto per object, field and owner mapping (CRMSync.swift)
+    /// PB-212 (rules/hubspot-tasks.yaml > safe_mode): read only, every write waits for the person's Confirm. On for a
+    /// new install; a settings file from before it that already tested a HubSpot key (so it writes there) keeps it off.
+    public var safeMode = true
     public init() {}
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -838,6 +841,7 @@ public struct CRMSettings: Codable, Equatable {
         qualification = (try? c.decode([String: [String: String]].self, forKey: .qualification)) ?? [:]
         tasks = (try? c.decode(CRMTasksSettings.self, forKey: .tasks)) ?? CRMTasksSettings()
         sync = (try? c.decode(CRMSyncSettings.self, forKey: .sync)) ?? CRMSyncSettings()
+        safeMode = (try? c.decode(Bool.self, forKey: .safeMode)) ?? lastTest.isEmpty
     }
 }
 
