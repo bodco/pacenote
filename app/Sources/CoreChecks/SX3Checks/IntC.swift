@@ -89,16 +89,17 @@ func sx3IntCVoicePrintCall(_ bridge: WorkspaceService.Bridge) {
     expect(voices.allSatisfy { fm.fileExists(atPath: $0) }, "SX3 IntC: the voice prints stay on the Mac")
 }
 
-private let intcRepo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+/// PB-122-int-F: shared with IntF.swift (the repo, a temp folder and a Python that imports the core).
+let intcRepo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-private func intcTemp(_ tag: String) -> URL {
+func intcTemp(_ tag: String) -> URL {
     let d = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("sx3-intc-\(tag)-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
     return d.resolvingSymlinksInPath()
 }
 
-private func intcBridge() -> WorkspaceService.Bridge? {
+func intcBridge() -> WorkspaceService.Bridge? {
     let core = intcRepo.appendingPathComponent("spikes/m0").path
     var cands: [String] = []
     if let p = ProcessInfo.processInfo.environment["SX3_TEST_PYTHON"] { cands.append(p) }

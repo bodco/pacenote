@@ -42,6 +42,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
+from .. import call_layout as CL
 from . import api as A
 from . import archive as AR
 from . import classify as C
@@ -51,8 +52,8 @@ from . import inventory as INV
 from . import parts as PT
 from . import speakers as S
 from .localdelete import LocalDelete
-from .migrate import (SPLIT_SUFFIX, STOP_REASONS, WORK_DIR, Migration, MigrationManifest, _safe_rel, is_voice_print,
-                      is_work_path, work_unit)
+from .migrate import (CALL_NOT_SYNCED, SPLIT_SUFFIX, STOP_REASONS, WORK_DIR, Migration, MigrationManifest, _safe_rel,
+                      is_voice_print, is_work_lock, is_work_path, work_unit)
 from .mirror import Mirror
 from .switch import Switcher
 from .transfer import RetryPolicy, Transfer, UploadOutcome, UploadSpec
@@ -62,6 +63,69 @@ WIRE = {"M1": "m1", "M2": "m2", "M3": "m3"}
 ENGINE = {v: k for k, v in WIRE.items()}
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 NOT_PROVEN = "voice_store_not_proven"
+# PB-122-int-F: server v0.22.0 (objects_api.py CALL_KINDS) refuses these kinds without the server id of their call, and
+# the call row must be this person's in this project. The id comes from the call's sync record; a call that has none
+# (not synced yet, removed, or deleted on another device) keeps its files pending with this reason, with no request.
+CALL_KINDS = frozenset(("transcript", "transcript_app", "notes", "notes_app", "recording", "recording_meta"))
+_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_VIDEO_STEM = re.compile(r"^(\d{4}-\d{2}-\d{2}-\d{4}-[^./]+)\.recording(?:-\d+)?\.(?:mp4|m4a|json)$")
+
+
+def never_sent(rel: str) -> bool:
+    """A file that never goes to the server and never counts as waiting: a voice print, or a writer's lock file in a
+    call's `.work/` (the app never registers one; an entry an older build made stays out of every count)."""
+    return is_voice_print(rel) or is_work_lock(rel)
+
+
+def _sync_records(root: Path, rel: str) -> List[Path]:
+    """Where the call sync keeps the record of the call that `rel` (a project path) belongs to, most likely first:
+    `CallSync.statePath` puts `<stem>.sync.json` beside the transcript (in the call folder's `.work/`), so the app's
+    `X.app.md` has `X.app.sync.json`. A recording names its call by the stem; its folder is `live/<date>-<slug>/`, or
+    `live/` in the flat layout."""
+    parts = rel.split("/")
+    name = parts[-1]
+    if len(parts) == 2 and parts[0] == "video":
+        m = _VIDEO_STEM.match(name)
+        p = CL.parse(m.group(1) + ".md") if m else None
+        if not p:
+            return []
+        key, app_first = p["key"], True
+        folders = [root / "live" / CL.folder_name(p["date"], p["slug"]) / CL.WORK_DIR, root / "live"]
+    elif parts[0] == "live" and len(parts) in (2, 3):
+        p = CL.parse(name)
+        if not p or p["prep"]:
+            return []
+        if len(parts) == 3 and parts[1] != CL.folder_name(p["date"], p["slug"]):
+            return []
+        key, app_first = p["key"], p["rest"].startswith(".app.")
+        folders = [root / "live" / parts[1] / CL.WORK_DIR] if len(parts) == 3 else [root / "live"]
+    else:
+        return []
+    names = [key + ".app.sync.json", key + ".sync.json"]
+    if not app_first:
+        names.reverse()
+    return [f / n for f in folders for n in names]
+
+
+def server_call_id(root, rel: str) -> Optional[str]:
+    """The server id of the call `rel` belongs to, from the call's sync record (field `callID`), or None: no record, an
+    unreadable one, no id, or a call removed from the server or deleted on another device. Reads only the disk."""
+    if root is None or not isinstance(rel, str):
+        return None
+    for p in _sync_records(Path(root), rel):
+        if os.path.islink(p) or not p.is_file():
+            continue
+        try:
+            st = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None                                       # fail closed: a broken record never names a call
+        if not isinstance(st, dict):
+            return None
+        cid = st.get("callID")
+        if st.get("removed") is True or st.get("deletedElsewhere") is True:
+            return None
+        return cid.lower() if isinstance(cid, str) and _UUID.match(cid) else None
+    return None
 
 
 def engine_mode(wire: Any) -> Optional[str]:
@@ -404,6 +468,11 @@ class ProjectHost:
             try:
                 if item.awaiting_object_id:
                     return tr.check_verification(item.key)        # engine-T6 host rule: never a new revision now
+                call_id = None
+                if item.kind in CALL_KINDS:
+                    call_id = server_call_id(self.root, item.rel)
+                    if call_id is None:                           # no request: stays pending, counted in `pending`
+                        return UploadOutcome(PENDING, CALL_NOT_SYNCED)
                 tmp = None
                 src = item.source
                 if item.data is not None:
@@ -415,7 +484,8 @@ class ProjectHost:
                         h = None
                     spec = UploadSpec(manifest_key=item.key, source=Path(src), project_id=self.project_id,
                                       kind=item.kind, dedup_key=self.session.dedup_key, rel_path=item.rel,
-                                      origin=item.origin, stripped=bool(item.stripped), replaces=item.replaces)
+                                      origin=item.origin, stripped=bool(item.stripped), replaces=item.replaces,
+                                      call_id=call_id)
                     return self._upload(tr, manifest, spec, h)
                 finally:
                     if tmp is not None:
@@ -506,12 +576,12 @@ class ProjectHost:
             ws, prefix = self._workspace(self.workspace)
             return sorted(r for r, e in ws.entries().items()
                           if r.startswith(prefix + "/") and isinstance(e, dict) and e.get("state") == PENDING
-                          and not is_voice_print(r))
+                          and not never_sent(r))
         root = self.session.workspace_root
         if not (root / "manifest.json").exists():
             return []
         anything = [r for r, e in Workspace(root).entries().items()
-                    if isinstance(e, dict) and e.get("state") == PENDING and not is_voice_print(r)]
+                    if isinstance(e, dict) and e.get("state") == PENDING and not never_sent(r)]
         return None if anything else []
 
     def upload_pending(self, wsdir) -> dict:
@@ -533,7 +603,7 @@ class ProjectHost:
             if e.get("state") != PENDING or e.get("flagged"):
                 continue
             prel = rel[len(prefix) + 1:]
-            if is_voice_print(prel):
+            if never_sent(prel):
                 continue                                       # never leaves the Mac
             if is_work_path(prel):
                 u = work_unit(prel)
@@ -567,7 +637,7 @@ class ProjectHost:
     def pending_summary(ws: Workspace, prefix: str) -> dict:
         pend = {r: e for r, e in ws.entries().items()
                 if r.startswith(prefix + "/") and isinstance(e, dict) and e.get("state") == PENDING
-                and not is_voice_print(r)}
+                and not never_sent(r)}
         times = [t for e in pend.values() for t in [e.get("updated_at") or e.get("prepared_at")]
                  if isinstance(t, (int, float))]
         return {"files": len(pend), "calls": len({e.get("call") for e in pend.values() if e.get("call")}),
@@ -602,14 +672,24 @@ class ProjectHost:
                 if not (h and ws.confirm(rel, h, out.object_id)):
                     return UploadOutcome(PENDING, "changed_since_upload", out.object_id)
             return out
+        c = C.classify(prel, names)
+        call_id = None
+        if c.kind in CALL_KINDS:
+            call_id = server_call_id(ws.root / rel[:len(rel) - len(prel) - 1], prel)
+            if call_id is None:                                # no hash, no request: the next pass looks again
+                if e.get("last_reason") != CALL_NOT_SYNCED:
+                    side.update(rel, last_reason=CALL_NOT_SYNCED)
+                return UploadOutcome(PENDING, CALL_NOT_SYNCED)
         h = self._stamp(ws, rel, path)
         if h is None:
             return None
-        c = C.classify(prel, names)
         replaces = e.get("object_id") if e.get("state") == CONFIRMED else e.get("replaces")
         spec = UploadSpec(manifest_key=rel, source=path, project_id=self.project_id, kind=c.kind,
-                          dedup_key=self.session.dedup_key, rel_path=prel, origin=c.origin, replaces=replaces)
+                          dedup_key=self.session.dedup_key, rel_path=prel, origin=c.origin, replaces=replaces,
+                          call_id=call_id)
         out = self._upload(tr, side, spec, h)
+        if out.state == CONFIRMED and e.get("last_reason"):
+            side.update(rel, last_reason=None)
         if out.state == CONFIRMED and not ws.confirm(rel, h, out.object_id):
             return UploadOutcome(PENDING, "changed_since_upload", out.object_id)   # the next pass sends it again
         return out
@@ -630,8 +710,11 @@ class ProjectHost:
             src = self._built_source(key, o.data)
             try:
                 e = side.get(key) or {}
+                held = None if e.get("awaiting_object_id") else self._same_confirmed(e, src)
                 if e.get("awaiting_object_id"):
                     out = tr.check_verification(key)
+                elif held is not None:
+                    out = held                                 # same bytes already confirmed: no new revision
                 else:
                     replaces = e.get("object_id") if e.get("state") == CONFIRMED else e.get("replaces")
                     spec = UploadSpec(manifest_key=key, source=src, project_id=self.project_id, kind=o.kind,
@@ -653,6 +736,22 @@ class ProjectHost:
             if rel in covered and ws.confirm(rel, h, covered[rel]):
                 done.append(rel)
         return done, None
+
+    def _same_confirmed(self, e: dict, src: Path) -> Optional[UploadOutcome]:
+        """PB-122-int-F: a built object whose bytes are what this Mac last confirmed for its path, and which the server
+        still holds as confirmed, is that object again (a pass that changed nothing uploads nothing). None: upload."""
+        oid, h = e.get("object_id"), e.get("hmac_plain")
+        if e.get("state") != CONFIRMED or not oid or not h:
+            return None
+        try:
+            if self.hmac_file(src) != h:
+                return None
+            meta = self.session.api.get_object(str(oid))
+        except (OSError, A.ApiError, A.NetworkError):
+            return None                                        # the upload decides (and says offline when it is)
+        if meta.get("state") != CONFIRMED:
+            return None
+        return UploadOutcome(CONFIRMED, None, str(oid), meta.get("rev"), bool(meta.get("local_delete_ok")))
 
     def _keep_vectors(self, objs) -> set:
         """Before a stripped `.speakers.json` is confirmed (and so may be wiped), what the split took out (the voice

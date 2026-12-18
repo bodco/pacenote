@@ -2204,8 +2204,16 @@ extension CallEngine {
         if workspaceAfterCallWork() { workspaceKick(why, after: 30); return }
         u.running = true
         let support = AppPaths.support.path, root = WorkspaceService.root(support: support), bridge = workspaceBridge(c)
-        let known = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.refresh(root: root, bridge: bridge)) } }
-        workspaceNote("refresh", known)
+        // PB-122-int-F: files a call wrote after its last register (notes, Notion links, .work files) are registered
+        // first, off the main thread, so the pass never confirms and wipes a call on a partial list. A failed sweep skips the pass.
+        let active = state.active
+        let swept = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.registerKnownCalls(root: root, bridge: bridge, active: active)) } }
+        workspaceNote("register known calls", swept)
+        var known = swept
+        if swept.error == nil {
+            known = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.refresh(root: root, bridge: bridge)) } }
+            workspaceNote("refresh", known)
+        }
         var reachable = u.pathUp, stoppedEarly = false
         if known.error == nil {
             let projects = ProjectRegistryStore.shared.registry.projects
