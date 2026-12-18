@@ -128,12 +128,16 @@ enum OwnFilesWindow {
     private static var windows: [String: NSWindow] = [:]
 
     static func show(slug: String, name: String) {
+        // the view is built again on every show: after M3 -> M2 -> M3 M3Host has a new model for the slug
+        let host = NSHostingController(rootView: ScrollView { OwnFilesView(model: M3Host.shared.model(slug: slug)) })
         if let w = windows[slug] {
+            w.contentViewController = host
+            w.title = name
+            w.setContentSize(NSSize(width: 620, height: 420))
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let host = NSHostingController(rootView: ScrollView { OwnFilesView(model: M3Host.shared.model(slug: slug)) })
         let w = NSWindow(contentViewController: host)
         w.title = name
         w.isReleasedWhenClosed = false

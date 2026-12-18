@@ -157,6 +157,7 @@ struct StorageSettingsPane: View {
         guard preview == nil else { return }
         UserDefaults.standard.set(m.rawValue, forKey: StorageFirstRunWindow.defaultKey)
         if changed { UserDefaults.standard.removeObject(forKey: StorageFirstRunWindow.pendingMoveKey) }
+        StorageServerSyncService.accountDefaultChosen(m)      // PB-282
     }
 
     /// "Use this for all my projects": the dialog (the button is off when nothing would move or be skipped).
@@ -170,6 +171,7 @@ struct StorageSettingsPane: View {
         guard preview == nil else { return }
         UserDefaults.standard.set(d.defaultMode.rawValue, forKey: StorageFirstRunWindow.defaultKey)
         UserDefaults.standard.set(d.moveSlugs, forKey: StorageFirstRunWindow.pendingMoveKey)
+        StorageServerSyncService.accountDefaultChosen(d.defaultMode)      // PB-282
         AppLog.app("sx3 storage settings: all projects to \(d.defaultMode.rawValue), \(d.moveSlugs.count) to move, \(d.skippedSlugs.count) skipped")
     }
 
@@ -190,7 +192,8 @@ struct StorageSettingsPane: View {
         }
     }
 
-    static func rows(_ model: SettingsModel) -> [StorageSettingsProject] { StorageSettingsProject.own(model.registry.projects) }
+    static func rows(_ model: SettingsModel) -> [StorageSettingsProject] { StorageSettingsProject.own(model.registry.projects, policyFor: StorageServerSyncService.policy(for:),
+                                                                                        orgName: StorageServerSyncService.orgName(for:)) }
 
     /// Registry rows now, folder sizes off the main thread.
     private func load() async {

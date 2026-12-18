@@ -74,6 +74,8 @@ final class CallEngine {
     private var judgeFactsFile: String?
     var sidecarRestarts = 0
     var projectRoot = ""
+    /// PB-280: the call's project, for the live fallback's snapshot (M2 and M3 record into the workspace, not the project root).
+    var liveRetrieveSlug: String?
     /// Ask threads (07.12): the call's project folder and the folders added to it; a source the PM clicks in a thread
     /// opens only inside them (ThreadSource.resolve).
     var threadRoots: [String] = []
@@ -466,6 +468,7 @@ final class CallEngine {
         stopAt = nil; loadingSince = nil; sawLoading = false; sawRecording = false; lastLines = 0
         lastAsrRtf = nil; lastQueuePeak = nil                                // PB-271
         let p = files.process
+        liveRetrieveSlug = project?.slug      // PB-280: read by the tips engine's launch (the workspace folder is not the project's root)
         do { try p.run() } catch {
             BackgroundIO.saveQueue.async { EvidenceService.callEnded() }      // the file step wrote call-active.json
             return L("eng.cantStart", ["err": error.localizedDescription])
@@ -962,6 +965,10 @@ final class CallEngine {
         env["LT_PM_NAMES"] = c.nameAliases.joined(separator: ",")   // lt digest: questions addressed to the PM
         env["PYTHONDONTWRITEBYTECODE"] = "1"     // the engine may live inside the signed app bundle; the key goes to the child only, never written or logged
         if c.usageLog { env["LT_USAGE_DIR"] = FeatureRegistry.usageDir.path }     // 0.8.7 (M): event names only
+        // PB-280: the server address, project and token of the live fallback (spec 5.3), by environment to this child only;
+        // nothing when the flag is off, the project is M1, nobody is signed in or no fresh snapshot exists (local material)
+        env = LiveRetrieveEnv.scrub(env)
+        for (k, v) in LiveRetrieveSnapshot.shared.env(slug: liveRetrieveSlug) { env[k] = v }
         p.environment = env
         AppLog.header("tips-engine.log", "tips-engine", extra: [("call", AppLog.stem(lastFile))] + AppLog.runtimeExtra)     // 0.24.1 (F7): date, versions, call id
         let log = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/tips-engine.log"))
