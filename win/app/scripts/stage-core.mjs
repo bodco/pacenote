@@ -32,6 +32,7 @@ export function stageCore(out = join(APP, "src-tauri", "core"), repo = REPO) {
   }
   for (const f of ["core.lock", "python.json", "voices.json"]) copyFileSync(join(repo, "win", "component", f), join(out, f));
   stageAudiocap(out, repo);
+  stageMedia(out, repo);
   const version = JSON.parse(readFileSync(join(APP, "package.json"), "utf8")).version;
   const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
   writeFileSync(join(out, "VERSION"), `${version}-${commit}\n`);
@@ -45,7 +46,22 @@ export function stageAudiocap(out, repo = REPO) {
   execFileSync("cargo", ["build", "--release", "--locked", "--manifest-path", join(crate, "Cargo.toml")], { cwd: crate, stdio: "inherit" });
   const dst = join(out, "recorder", "bin", "audiocap.exe");
   mkdirSync(dirname(dst), { recursive: true });
-  copyFileSync(join(crate, "target", "release", "audiocap.exe"), dst);
+  copyFileSync(join(cargoTarget(crate), "release", "audiocap.exe"), dst);
+}
+
+// W14: recorder/bin/pnmedia.exe, the call recording helper (win/media: screen or window, mixed sound, MP4, and the
+// PowerPoint follow). The shell copies it to <data>/bin with the recorder files and runs it from there.
+export function stageMedia(out, repo = REPO) {
+  const crate = join(repo, "win", "media");
+  execFileSync("cargo", ["build", "--release", "--locked", "--manifest-path", join(crate, "Cargo.toml")], { cwd: crate, stdio: "inherit" });
+  const dst = join(out, "recorder", "bin", "pnmedia.exe");
+  mkdirSync(dirname(dst), { recursive: true });
+  copyFileSync(join(cargoTarget(crate), "release", "pnmedia.exe"), dst);
+}
+
+// Where cargo puts its build: CARGO_TARGET_DIR when set (a build on another drive), else the crate's target folder.
+export function cargoTarget(crate, env = process.env) {
+  return env.CARGO_TARGET_DIR ? env.CARGO_TARGET_DIR : join(crate, "target");
 }
 
 // W4 step 6: the Mac's tips window (app/Resources/tips) and its fonts, as the shell's page assets public/tips and

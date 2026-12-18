@@ -80,7 +80,7 @@ def parse(text: str) -> Tuple[str, List[dict]]:
 
 
 def _clean(s) -> str:
-    return str(s or "").replace("—", "-").strip()
+    return str(s or "").replace(chr(0x2014), "-").strip()
 
 
 def markdown(c: dict) -> str:

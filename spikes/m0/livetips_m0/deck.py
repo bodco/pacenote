@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import re
 import sys
 import zipfile
@@ -243,9 +244,10 @@ def read(path: str, decks: str) -> dict:
         slides = outline_slides(text)
     if not slides:
         raise DeckError("empty")
-    d = Path(decks) / deck_id(path)
+    did = deck_id(path)
+    d = Path(decks) / did
     d.mkdir(parents=True, exist_ok=True)
-    info = {"file": path, "format": FORMATS.get(ext, "Text"), "slides": slides,
+    info = {"id": did, "file": path, "format": FORMATS.get(ext, "Text"), "slides": slides,
             "readAt": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"), "dir": str(d)}
     (d / "deck.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
     return info
@@ -320,6 +322,23 @@ def plain_talk(info: dict, minutes: int, owners: Optional[Dict[int, str]] = None
     return o
 
 
+def adopt(base: str, transcript: str) -> dict:
+    """The talk prepared before the call (<base>.slides.json, .deck.json, .outline.json) as the call's own files, as
+    the Mac's adoptPrep does at the start; the recorder and the tips window pick them up by themselves."""
+    t = str(transcript)
+    stem = t[:-3] if t.endswith(".md") else t
+    files = {}
+    for ext in (".slides.json", ".deck.json", ".outline.json"):
+        src = Path(call_layout.sidecar(base, ext))
+        if src.is_file():
+            dst = call_layout.sidecar_mk(stem, ext)
+            tmp = dst.with_name(dst.name + ".tmp")
+            shutil.copyfile(src, tmp)
+            os.replace(tmp, dst)
+            files[ext] = str(dst)
+    return {"ok": bool(files), "files": files}
+
+
 def write_talk(info: dict, stem: str, minutes: int, owners: Optional[Dict[int, str]] = None, qa_min: int = 0,
                speakers: Optional[List[str]] = None) -> dict:
     """<stem>.slides.json and <stem>.deck.json (call_layout.sidecar: the call's work folder, as on the Mac)."""
@@ -336,6 +355,9 @@ def write_talk(info: dict, stem: str, minutes: int, owners: Optional[Dict[int, s
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="livetips_m0.deck")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    ad = sub.add_parser("adopt")
+    ad.add_argument("--base", required=True, help="the talk prepared before the call, without .slides.json")
+    ad.add_argument("--md", required=True, help="the call's transcript")
     r = sub.add_parser("read")
     r.add_argument("--file", required=True)
     r.add_argument("--decks", required=True)
@@ -352,6 +374,10 @@ def main(argv=None) -> int:
             info = read(a.file, a.decks)
             print(json.dumps({"ok": True, **info}, ensure_ascii=False))
             return 0
+        if a.cmd == "adopt":
+            out = adopt(a.base, a.md)
+            print(json.dumps(out, ensure_ascii=False))
+            return 0 if out["ok"] else 1
         info = json.loads(Path(a.deck).read_text(encoding="utf-8"))
         owners: Dict[int, str] = {}
         for line in a.owners:

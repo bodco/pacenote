@@ -44,6 +44,7 @@ def test_pptx_in_show_order_without_hidden_slides_and_with_notes(tmp_path):
     assert info["slides"][0]["notes"] == "Say the dates"
     assert info["slides"][2]["src"] == 4                  # PowerPoint counts the hidden slide during the show
     assert "src" not in info["slides"][0]
+    assert info["id"] and Path(info["dir"]).name == info["id"]   # the shell names the deck by this id
     assert info["format"] == "PowerPoint"
     assert (Path(info["dir"]) / "deck.json").exists()
 
@@ -94,6 +95,19 @@ def test_plain_talk_even_budgets_and_owners(tmp_path):
     assert d["slides"][1]["who"] == "other" and d["slides"][1]["speaker"] == "Mike"
     assert Path(str(stem) + ".deck.json").exists()
     assert deck.plain_talk({"slides": [{"n": n, "title": "x"} for n in range(1, 60)]}, 5)["slides"][0]["sec"] == 30
+
+
+def test_a_prepared_talk_becomes_the_calls_own(tmp_path):
+    base = tmp_path / "decks" / "abc" / "talk"
+    base.parent.mkdir(parents=True)
+    deck.write_talk({"slides": [{"n": 1, "title": "A", "text": ""}]}, str(base), 5)
+    call = tmp_path / "live" / "2026-12-18-1000-demo" / "2026-12-18-1000-demo.app.md"
+    call.parent.mkdir(parents=True)
+    r = deck.adopt(str(base), str(call))
+    assert r["ok"] and set(r["files"]) == {".slides.json", ".deck.json"}
+    got = Path(r["files"][".slides.json"])
+    assert got.exists() and json.loads(got.read_text(encoding="utf-8"))["slides"][0]["title"] == "A"
+    assert not deck.adopt(str(tmp_path / "none"), str(call))["ok"]
 
 
 def test_the_recorder_reads_the_plain_talk(tmp_path):

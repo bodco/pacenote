@@ -8,7 +8,10 @@ pub mod history;
 pub mod hotkeys;
 pub mod job;
 pub mod line;
+pub mod modes;
+pub mod rec;
 pub mod setup;
+pub mod slice7;
 pub mod tips;
 pub mod secret;
 pub mod sidecar;
@@ -360,6 +363,7 @@ impl Live {
             self.transcript = Some(tips::Tail::new(file));
             self.speakers = Some(speakers::Watch::new(file));
             self.engine = self.start_engine(python, core, file, tips_file, s, &ui);
+            slice7::call_started(app, &self.data, &self.req, s, python, core); // W14: talk, recording, consent, PowerPoint
         }
         let raw = s.to_string();
         if raw != self.last_status {
@@ -426,6 +430,7 @@ impl Live {
 
     /// After the recorder: the engine gets a moment to write its last tips, then it stops.
     fn end(&mut self) {
+        slice7::call_ended(); // W14: the recording's last part is saved, the PowerPoint follow ends
         if let Some(mut c) = self.engine.take() {
             let t = std::time::Instant::now();
             while t.elapsed() < std::time::Duration::from_secs(20) {
@@ -636,7 +641,10 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
     let data = line::data_dir(&line::current(), line::appdata())?;
     match tips::action(&msg) {
         tips::Action::EndCall => end_call(call.0.clone(), call::STOP_GRACE),
-        tips::Action::Mute(on) => tips::set_muted(&data, on),
+        tips::Action::Mute(on) => {
+            slice7::muted(on); // W14: the recording leaves the microphone out too
+            tips::set_muted(&data, on)
+        }
         tips::Action::Ask(text) => {
             let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
             match inbox {
@@ -660,6 +668,7 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
             Ok(())
         }
         tips::Action::Ignore => Ok(()),
+        a @ (tips::Action::Rec(_) | tips::Action::Presenting(_) | tips::Action::StopFollow | tips::Action::AttachDeck) => slice7::action(&app, &data, a),
     }
 }
 
@@ -751,6 +760,7 @@ fn end_call(slot: Arc<Mutex<Option<Child>>>, grace: std::time::Duration) -> Resu
         return Err("No call is running".into());
     }
     call::request_stop(&data)?;
+    slice7::call_ending(); // W14: the recording's part is finished now, not after the recorder's drain
     std::thread::spawn(move || {
         let t = std::time::Instant::now();
         while t.elapsed() < grace {
@@ -893,6 +903,7 @@ fn stop_call_for_quit(app: &AppHandle) {
         return;
     }
     let _ = call::request_stop(&data);
+    slice7::call_ended();
     let t = std::time::Instant::now();
     while t.elapsed() < std::time::Duration::from_secs(20) {
         let done = match slot.lock() {
@@ -961,9 +972,14 @@ pub fn run() {
         .manage(Installing::default())
         .manage(Call::default())
         .manage(TipsPage::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai,
+            slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
+            slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
+            slice7::pn_sales_methods, slice7::pn_cards, slice7::pn_call_sales])
+        .register_uri_scheme_protocol("pnrec", |_ctx, req| slice7::protocol(&req))
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
+            slice7::init(app.handle());
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;
             let start = MenuItem::with_id(app, "start", "Start call...", true, None::<&str>)?;
             let end = MenuItem::with_id(app, "end", "End call", false, None::<&str>)?;
