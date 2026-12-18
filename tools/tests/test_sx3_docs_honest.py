@@ -32,8 +32,8 @@ def test_released_0_33_0_no_longer_promises_storage_modes():
     assert "read-only copy" not in rel and "single source of truth" not in rel
 
 
-def test_unreleased_has_one_single_line_storage_entry_saying_on_by_default():
-    got = storage_bullets(section(CHANGELOG, "Unreleased"))
+def test_released_0_34_1_has_one_single_line_storage_entry_saying_on_by_default():
+    got = storage_bullets(section(CHANGELOG, "0.34.1"))
     assert len(got) == 1
     entry = got[0].rstrip(chr(10))
     assert chr(10) not in entry, "one line"

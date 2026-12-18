@@ -531,3 +531,9 @@ items:
     title_uk: "Підключення Notion більше не зависає"
     body_en: "A connect that never comes back from the browser ends after 2 minutes with Try again, and Cancel stops it at once."
     body_uk: "Підключення, яке так і не повернулося з браузера, завершується за 2 хвилини з кнопкою «Спробувати ще», а «Скасувати» зупиняє його одразу."
+  - id: storage_modes_on
+    version: 0.34.1
+    title_en: "Choose where each project is kept"
+    title_uk: "Обирайте, де зберігати кожен проєкт"
+    body_en: "Each project can stay on this Mac only, live on the Pacenote server, or live on the server with a read-only copy here. Your projects stay on this Mac until you choose otherwise, and nothing moves without a dry run and your OK."
+    body_uk: "Кожен проєкт може лишатися лише на цьому Маку, жити на сервері Pacenote або жити на сервері з копією тут лише для читання. Ваші проєкти лишаються на цьому Маку, поки ви не оберете інше, і нічого не переноситься без пробного прогону та вашого підтвердження."
