@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import ntpath
 import os
 import re
 import sys
@@ -263,7 +264,7 @@ def window_score(c: dict) -> int:
     """0 when the window is not a call; higher is more likely the call. c: exe, title, width, height."""
     if float(c.get("width") or 0) < 320 or float(c.get("height") or 0) < 200:
         return 0
-    exe = os.path.basename(str(c.get("exe") or "")).lower()
+    exe = ntpath.basename(str(c.get("exe") or "")).lower()   # a Windows path on every OS (the core runs in WSL tests too)
     t = str(c.get("title") or "").lower()
     if exe in APPS:
         if exe == "slack.exe":
