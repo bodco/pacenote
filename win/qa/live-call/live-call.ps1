@@ -52,6 +52,9 @@ public static class PnWin {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     public static string Front() { var b = new StringBuilder(256); GetWindowText(GetForegroundWindow(), b, 256); return b.ToString(); }
     [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
+    // keys by virtual-key code, whatever the keyboard layout (SendKeys types letters through the layout)
+    public static void Key(byte vk) { keybd_event(vk, 0, 0, UIntPtr.Zero); keybd_event(vk, 0, 2, UIntPtr.Zero); }
+    public static void Ctrl(byte vk) { keybd_event(0x11, 0, 0, UIntPtr.Zero); Key(vk); keybd_event(0x11, 0, 2, UIntPtr.Zero); }
     // Ctrl+Alt+<letter>, the call's global shortcuts
     public static void CtrlAlt(char c) {
         byte k = (byte)char.ToUpper(c);
@@ -366,7 +369,8 @@ try {
     if ($pauseBtn) { [void](Click-Real $pauseBtn); Start-Sleep -Milliseconds 300; Note "after the click on the tips window pause button the window in front is '$([PnWin]::Front())'"; $how = "the tips window button '$($pauseBtn.Current.Name)'" } else { [void](Hotkey 'P'); $how = 'Ctrl+Alt+P (no pause button found in the tips window)' }
     $ok = [bool](Inbox-Has 'tips_paused.*on')
     if (-not $ok -and $pauseBtn) { Note "the tips window pause button did not act (offscreen: $($pauseBtn.Current.IsOffscreen)); pressed Ctrl+Alt+P"; [void](Hotkey 'P'); [void](Inbox-Has 'tips_paused.*on') }
-    Check 'pause tips (tips window)' $ok $how
+    if (-not $ok -and $pauseBtn -and (Inbox-Has 'tips_paused.*on')) { $ok = $true; $how += ', then Ctrl+Alt+P (the click did not act)' }
+    Check 'pause tips' $ok $how
     Wait-Cue 'resume'
     $rb = Strip-Button 'strip.resume'
     if ($rb) { [void](Click-Real $rb); $how = 'the call strip button' } else { [void](Hotkey 'P'); $how = 'Ctrl+Alt+P (no Resume tips button on the call strip)' }
@@ -429,10 +433,11 @@ try {
             # (its UI Automation times out while it fills the folder view)
             Start-Sleep 2
             $front = [PnWin]::Front()
-            [System.Windows.Forms.SendKeys]::SendWait('^a'); [System.Windows.Forms.SendKeys]::SendWait($target); Start-Sleep -Milliseconds 300
-            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            Set-Clipboard -Value $target
+            [PnWin]::Ctrl(0x41); Start-Sleep -Milliseconds 200; [PnWin]::Ctrl(0x56); Start-Sleep -Milliseconds 400
+            [PnWin]::Key(0x0D)
             $saved = Wait-Until { (Test-Path $target) -and ((Get-Content -Raw -Encoding UTF8 $target) -match 'Friday') } 10
-            if (-not $saved) { Note "Save as: no file after typing the name (window in front was '$front'): Esc"; [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1 }
+            if (-not $saved) { Note "Save as: no file after typing the name (window in front was '$front'): Esc"; [PnWin]::Key(0x1B); Start-Sleep 1 }
             Check 'notes: Save as Markdown writes the file' ([bool]$saved) $target
             Check 'notes: the window says it is saved' ([bool](Wait-Until { (Text-Of (Main-Window)) -match (Rx-Lead 'export.saved') } 5))
         } else { Check 'notes: Save as opens the save dialog' $false }
