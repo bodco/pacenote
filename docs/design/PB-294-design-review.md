@@ -1,6 +1,7 @@
 # PB-294 design review: Windows tips window (no dead controls)
 
-Reviewer role: Design. Branch `team/PB-294-win-tips-window`, commit 6fea36d9.
+Reviewer role: Design. Branch `team/PB-294-win-tips-window`, first reviewed at commit 6fea36d9, re-reviewed at HEAD
+ad9a82ed (see "Re-review 2026-12-18").
 
 ## What was reviewed
 
@@ -17,6 +18,18 @@ The r1 fix changed only a stricter End call check in `tips-window.test.js` and t
 that the `tips.rs` tests and a live Windows call have not run). No UI, token, text or state changed, so the findings
 below stand. The gate screenshot folder was not readable from this session either; the verdict rests on code, texts and
 the owner rules, and the release pass list below covers what screenshots must show.
+
+## Re-review 2026-12-18 (HEAD ad9a82ed)
+- `git diff --stat ce6eece7..HEAD` shows only this review doc: no UI, token, text or state change since r1.
+- Screenshots: `private/team/shots/` has no PNG and `qa/win-1712/` does not exist (also not under the Drive path).
+  Not a blocker (L37); the release pass list below stands.
+- Hide lists: the `UNSUPPORTED_HIDE` ids (`#homeBtn`, `#recCtl`, `#briefBar`, `#projBar`) exist in `index.html`. Every
+  name in `UNSUPPORTED_ACTS` and `UNSUPPORTED_MENU` was checked by grep against `tips.js`: all are present, so no typo
+  leaves a visible dead button. The `tips.rs` test that does the same has not run here (Rust not verified).
+- Warning toast: `.toast.warn` uses `var(--k-onme)`, an orange-brown token: `#9A4600` in the light theme, `#FFB340` in
+  the dark one. Not red; a toast is not an action anyway.
+- `NEEDS-PB-294.md` is in the branch diff, although it says "scratch, do not commit". Non-blocking: drop it before
+  merge and move the PB-295 `uiLang` dependency to the board as a tracked follow-up.
 
 ## Findings
 
