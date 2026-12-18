@@ -50,9 +50,9 @@ the owner rules, and the release pass list below covers what screenshots must sh
 
 - HELP NOW reaches the no-key line on both routes: the button posts `help`, which `tips.rs` maps to `Action::Ask("sos")`,
   and Ctrl+Alt+H calls `LiveTips.help()` in the page (`hotkeys.rs`), so it posts the same `help`. `Ask` and `Thread` are
-  guarded by `no_engine_line`, so no dead control in the no-key state.
+  guarded by `no_engine_reply` (named `no_engine_line` before r5), so no dead control in the no-key state.
 - Follow-up (non-blocking): `start_engine` returns `None` also when the key store errors or the engine fails to spawn,
-  so a user who has a key could read "Tips need a Claude API key". Rare; distinguish the cases in a later chore.
+  so a user who has a key could read "Tips need a Claude API key". Rare; distinguish the cases in a later chore. Resolved in r5: `no_engine_reply` tells no key from a failed engine.
 
 ## Re-review 2026-12-18 (HEAD 24bca36a)
 - `git diff b2eeea74..HEAD` for `win/`, `app/Resources/tips/` and both `windows.md` docs is empty. The only
