@@ -5402,7 +5402,7 @@
  "storage.orgNoLocal": "Your organization keeps its projects on the Pacenote server, so This Mac only is not available here.",
  "storage.orgNoLocal.row": "Not available: your organization keeps its projects on the Pacenote server. Days left for a project already kept here to move: {days}.",
  "storage.orgNoLocal.firstRun": "Projects of an organization that does not allow This Mac only stay as they are if you choose it.",
- "storage.orgNoLocal.banner": "Your organization no longer allows This Mac only for {project}. Choose where to keep it within {days} days; until then it works on this Mac as before.",
+ "storage.orgNoLocal.banner": "Your organization no longer allows This Mac only for {project}. Choose where to keep it. Days left: {days}; until then it works on this Mac as before.",
  "storage.toServer.m": "Pacenote uploads {n} files ({size}) and checks each one on the server. Calls, transcripts and other files Pacenote made are removed from this Mac only after the server confirms them. Your own files stay where they are.",
  "storage.toCopy.m": "Pacenote uploads {n} files ({size}) and checks each one on the server. Nothing is removed from this Mac: Pacenote's files stay in the folder as a read-only copy.",
  "storage.toLocal.m": "Pacenote downloads your calls and files of this project ({size}) to this Mac, checks each one, and then deletes them from the server. Your team will no longer see them. Recordings that already expired cannot be downloaded: {n}.",

@@ -66,7 +66,11 @@ enum StorageServerSyncService {
         if let m = StorageFirstRunWindow.savedDefault, d.bool(forKey: defaultDirtyKey) || !d.bool(forKey: defaultSyncedKey) {
             await pushAccountDefault(m); return          // chosen here and not agreed yet: the server does not replace it
         }
+        let asked = StorageFirstRunWindow.savedDefault
         guard let (data, code) = try? await PacenoteAccount.shared.api("GET", "/v1/me/storage"), code == 200 else { return }
+        // a default chosen here while the answer was on its way wins: its own PUT is running or already done
+        guard StorageServerSync.serverDefaultApplies(asked: asked, now: StorageFirstRunWindow.savedDefault, dirty: d.bool(forKey: defaultDirtyKey))
+        else { return }
         guard let m = StorageServerSync.accountDefault(server: StorageServerSync.parseAccountDefault(data), cached: StorageFirstRunWindow.savedDefault)
         else { return }
         if m != StorageFirstRunWindow.savedDefault { d.set(m.rawValue, forKey: StorageFirstRunWindow.defaultKey) }
@@ -160,6 +164,8 @@ enum StorageServerSyncService {
     static func projectCreated(_ p: Project) {
         guard SX3Flag.on(SettingsWindow.model.config), PacenoteAccount.shared.signedIn, p.storageMode.onServer else { return }
         remember(p.slug, .local)
+        // like start(): nothing goes to the server while a call runs; the next start sends the mode (lastSynced is M1)
+        guard !CallEngine.shared.isRunning else { return }
         Task { @MainActor in await reconcile(p) }
     }
 

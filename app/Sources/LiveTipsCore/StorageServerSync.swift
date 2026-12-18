@@ -63,6 +63,12 @@ public enum StorageServerSync {
     /// The account default the Mac shows: the server's answer wins, the cache stays when the server said nothing.
     public static func accountDefault(server: StorageMode?, cached: StorageMode?) -> StorageMode? { server ?? cached }
 
+    /// PB-285: the server's answer to `GET /v1/me/storage` may replace the cache only when nothing was chosen on this
+    /// Mac while it was on its way (`asked` is the cache when the request left, `now` the cache when the answer came).
+    public static func serverDefaultApplies(asked: StorageMode?, now: StorageMode?, dirty: Bool) -> Bool {
+        !dirty && asked == now
+    }
+
     // MARK: the project mode
 
     /// Local mode `local`, the server's `server` and the mode the two last agreed on (`lastSynced`, the cache):

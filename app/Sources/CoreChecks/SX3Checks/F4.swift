@@ -109,6 +109,21 @@ func sx3F4Sources() {
     expect(svc.contains("defaultSyncedKey") && svc.contains("!d.bool(forKey: defaultSyncedKey)") && svc.contains("StorageSwitchWindow.changed"), "SX3 F4: an unsynced default is sent first, a switch here updates the agreement")
     expect(first.contains("policyFor: StorageServerSyncService.policy(for:)") && !first.contains("showOrgNoLocalNote"), "SX3 F4: the first-start list gets the policy per project")
     sx3F4OwnFiles(page: page, own: src("OwnFilesView.swift"), shots: src("SheetShotsProjectStorage.swift"))
+    sx3F4Races(svc: svc)
+}
+
+/// PB-285 fix round 2: a default chosen here while the GET was on its way is not replaced by the server's answer, and a
+/// project made during a call is not sent to the server until the next start.
+func sx3F4Races(svc: String) {
+    expect(StorageServerSync.serverDefaultApplies(asked: .local, now: .local, dirty: false), "SX3 F4: nothing chosen meanwhile, the server's default applies")
+    expect(!StorageServerSync.serverDefaultApplies(asked: .local, now: .server, dirty: false), "SX3 F4: a default chosen during the GET (already saved) wins")
+    expect(!StorageServerSync.serverDefaultApplies(asked: .local, now: .local, dirty: true), "SX3 F4: a default still being saved wins")
+    expect(!StorageServerSync.serverDefaultApplies(asked: nil, now: .serverCopy, dirty: false), "SX3 F4: a first choice made during the GET wins")
+    expect(svc.contains("StorageServerSync.serverDefaultApplies(asked: asked, now: StorageFirstRunWindow.savedDefault"),
+           "SX3 F4: the account default read uses the race check")
+    let created = svc.components(separatedBy: "static func projectCreated(").last ?? ""
+    expect(created.contains("remember(p.slug, .local)") && created.contains("guard !CallEngine.shared.isRunning else { return }"),
+           "SX3 F4: a project made during a call is remembered as M1 and sent at the next start, not during the call")
 }
 
 /// PB-285 fix round 1: "Removed from your folder, still on the server" was a view nobody opened. The page of an M3
