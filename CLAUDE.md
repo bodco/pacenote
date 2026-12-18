@@ -42,6 +42,9 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs). `npm run build:<line>` signs updates only
     for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed,
     `scripts/publish-win.mjs <line> [--go]` puts the installer and the feed next to the line's Mac download (release only).
+    In `win/app/src`: `notes.tsx` is the notes view (Copy, Save as Markdown); `i18n/` holds the window's own en/uk
+    strings, and a string the Mac has comes from `app/Resources/i18n` by the keys in `i18n/shared.json` (picked by
+    `vite.config.ts` at build time).
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.

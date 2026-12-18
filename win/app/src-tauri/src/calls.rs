@@ -147,6 +147,17 @@ pub fn notes(project: &Path, id: &str) -> Result<String, String> {
     fs::read_to_string(&file).map_err(|e| format!("notes: {e}"))
 }
 
+/// C3: the file name the Save dialog offers for a call's notes: the transcript's stem and ` notes.md`, with the
+/// characters Windows does not allow in a file name replaced. `None` for an id `notes` would refuse.
+pub fn save_name(id: &str) -> Option<String> {
+    if !plain_id(id) || !is_transcript(id) {
+        return None;
+    }
+    let stem = id.strip_suffix(".md").unwrap_or(id);
+    let clean: String = stem.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '-' } else { c }).collect();
+    Some(format!("{} notes.md", clean.trim_matches(|c: char| c == ' ' || c == '.')))
+}
+
 /// The tray menu's words in the window's language.
 #[derive(Debug, PartialEq)]
 pub struct TrayTexts {
@@ -168,6 +179,13 @@ pub fn tray_texts(lang: &str, product: &str) -> TrayTexts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_save_dialog_offers_the_stem_and_refuses_odd_ids() {
+        assert_eq!(save_name("2026-12-16-2121-weekly.app.md").as_deref(), Some("2026-12-16-2121-weekly.app notes.md"));
+        assert_eq!(save_name("..\\secret.md"), None);
+        assert_eq!(save_name("notes.txt"), None);
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pn-calls-{name}-{}", std::process::id()));
