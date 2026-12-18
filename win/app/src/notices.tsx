@@ -58,7 +58,7 @@ export function NoticeBar({ t, view }: { t: T; view: NoticeView }) {
           <span>{n.text}</span>
           <div className="row">
             {n.actLabel && <button onClick={() => act(n, "act")}>{n.actLabel}</button>}
-            <button className="ghost" aria-label={t("app.close")} onClick={() => act(n, "close")}>{t("app.close")}</button>
+            <button className="ghost" aria-label={t("w15.common.close")} onClick={() => act(n, "close")}>{t("w15.common.close")}</button>
           </div>
         </div>
       ))}

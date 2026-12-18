@@ -38,8 +38,8 @@ export function ExportPanel({ c, id, close }: { c: Ctx; id: string; close: () =>
   }, [id, chosen, withTranscript]);
   const save = () => {
     setBusy(true);
-    invoke<{ path: string }>("pn_call_export", { id, op: "save", format, text, title: d?.title ?? "Call" }).then(
-      (r) => setMsg(t("w15.export.saved", { path: r.path })),
+    invoke<{ path?: string; cancelled?: boolean }>("pn_call_export", { id, op: "save", format, text, title: d?.title ?? "Call" }).then(
+      (r) => { if (r.path) setMsg(t("w15.export.saved", { path: r.path })); },
       (e) => setMsg(String(e)),
     ).finally(() => setBusy(false));
   };

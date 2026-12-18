@@ -273,9 +273,20 @@ def safe_name(title: str) -> str:
     return s[:80]
 
 
-def save(text: str, fmt: str, out_dir, title: str) -> Path:
+def save(text: str, fmt: str, out_dir, title: str, path=None) -> Path:
+    """Writes the export: to `path` (the place the Save dialog gave; it asked about overwriting), else into `out_dir`
+    under the title's name with " (2)" and on when the name is taken."""
     if fmt not in ("md", "docx"):
         raise ValueError("unknown format")
+    if path:
+        p = Path(path)
+        if p.suffix.lower() != "." + fmt:
+            p = p.with_name(p.name + "." + fmt)
+        if fmt == "md":
+            p.write_text(text, encoding="utf-8")
+        else:
+            write_docx(parse(text), p)
+        return p
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     base = safe_name(title)
@@ -301,6 +312,7 @@ def main(argv=None) -> int:
     ap.add_argument("--format", default="docx")
     ap.add_argument("--out")
     ap.add_argument("--title", default="Call")
+    ap.add_argument("--path")
     a = ap.parse_args(argv)
     try:
         if a.op == "draft":
@@ -309,9 +321,9 @@ def main(argv=None) -> int:
             inc = None if a.sections is None else [s for s in a.sections.split("\x1f") if s]
             out = {"ok": True, **draft(a.file, inc, a.transcript, a.transcript_label)}
         else:
-            if not a.out:
-                raise ValueError("--out is needed")
-            out = {"ok": True, "path": str(save(sys.stdin.read(), a.format, a.out, a.title))}
+            if not (a.out or a.path):
+                raise ValueError("--out or --path is needed")
+            out = {"ok": True, "path": str(save(sys.stdin.read(), a.format, a.out, a.title, a.path))}
     except Exception as e:  # noqa: BLE001
         out = {"ok": False, "error": str(e)}
     print(json.dumps(out, ensure_ascii=False))

@@ -25,6 +25,17 @@ def lines(p):
     return [json.loads(l) for l in Path(p).read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
+def test_the_rating_value_is_the_macs_and_a_bad_rating_writes_nothing(tmp_path, monkeypatch):
+    # the cases of the shell's old rating() (slice 1, B12), now answered by the core
+    call, md, inbox = _call(tmp_path, monkeypatch)
+    wa.handle({"action": "rate", "key": "t:12", "verdict": "not_useful", "reasons": ["late", "boring", "too_long"], "comment": " a|b "}, call)
+    wa.handle({"action": "rate", "key": "k", "verdict": "partly", "comment": "x" * 400}, call)
+    wa.handle({"action": "rate", "key": "t:1", "verdict": "great"}, call)
+    wa.handle({"action": "rate", "key": "", "verdict": "used"}, call)
+    wa.handle({"action": "said", "id": 4, "key": "t:4"}, call)
+    assert [l["value"] for l in lines(inbox)] == ["not_useful|t:12|r=late,too_long|c=a/b", "partly|k|c=" + "x" * 300, "used|t:4"]
+
+
 def test_a_rating_is_tip_feedback_for_the_engine_and_a_record_for_learning(tmp_path, monkeypatch):
     call, md, inbox = _call(tmp_path, monkeypatch)
     wa.handle({"action": "rate", "verdict": "not_useful", "key": "k1", "reasons": ["late", "bogus"],

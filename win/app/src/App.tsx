@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import type { CallView, Quality } from "./call";
 import type { Choice } from "./choice";
-import { problemOf, type CallRow, type Ctx, type NotesState, type Overview, type Problem, type Update } from "./ctx";
+import { problemOf, type CallRow, type Ctx, type MeetingPrefs, type NotesState, type Overview, type Problem, type Update } from "./ctx";
 import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
@@ -15,11 +15,14 @@ import { NoticeBar, useNotices } from "./notices";
 import { applyAppearance } from "./w15settings";
 import type { SettingsView } from "./settingsmodel";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
+import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
+import { prepBaseFor } from "./prep";
 
 type Screen = "home" | "settings";
 
 type LinkEvent = { kind: "call"; id: string } | { kind: "start"; title?: string | null };
+const UPDATE_EVERY_MS = 12 * 60 * 60 * 1000;
 
 export function App() {
   const [lang, setLangState] = useState<Lang>(initialLang);
@@ -51,6 +54,8 @@ export function App() {
   const [upd, setUpd] = useState<Update | null>(null);
   const [updBusy, setUpdBusy] = useState(false);
   const noticeView = useNotices();
+  const [meetingOffer, setMeetingOffer] = useState<string | null>(null);
+  const [meetingPrefs, setMeetingPrefsState] = useState<MeetingPrefs | null>(null);
 
   // A problem keeps its i18n key, not words: the banner is translated when drawn, so it follows a language change.
   const report = (what: string, e: unknown) => setErr(problemOf(what, e));
@@ -65,6 +70,20 @@ export function App() {
     document.documentElement.lang = lang;
     optional("pn_set_lang", { lang }).catch(() => {});
   }, [lang]);
+
+  // 18.12: like the Mac (Sparkle), a build with an update key looks for an update by itself: at start and every 12
+  // hours, quietly (no error on screen when offline). It only says so; installing stays the user's click.
+  useEffect(() => {
+    const look = () =>
+      invoke<Update>("pn_update_check").then(
+        (u) => { if (u.enabled) setUpd((old) => (u.available || !old ? u : old)); },
+        () => {},
+      );
+    look();
+    const id = setInterval(look, UPDATE_EVERY_MS);
+    return () => clearInterval(id);
+  }, []);
+
 
   const refreshChoice = () => invoke<Choice>("pn_speech_model").then(setChoice, (e) => report("problem.overview", e));
   const loadRecent = () => {
@@ -97,6 +116,8 @@ export function App() {
     optional<LinkEvent | null>("pn_take_link").then((r) => { if (r.available && r.value) takeLink(r.value); }, () => {});
     // W15 (H13): the saved look (light, dark or as Windows)
     optional<SettingsView>("pn_settings_get").then((r) => r.available && applyAppearance(r.value.settings.appearance), () => {});
+    optional<{ app: string | null }>("pn_meeting_offer").then((r) => r.available && setMeetingOffer(r.value.app), () => {});
+    optional<MeetingPrefs>("pn_meeting_prefs").then((r) => r.available && setMeetingPrefsState(r.value), () => {});
     invoke<CallView | null>("pn_call_state").then((v) => {
       if (v) {
         setInCall(true);
@@ -132,6 +153,7 @@ export function App() {
           setScreen(e.payload);
         }
       }),
+      listen<{ app: string | null }>("pn://meeting-suggest", (e) => setMeetingOffer(e.payload.app)),
       listen<{ text: string }>("pn://setup-line", (e) => {
         const p = parseProgress(e.payload.text);
         if (p) setProgress(p);
@@ -194,14 +216,17 @@ export function App() {
     },
     reload: load,
     recent, title, setTitle, meLang, setMeLang,
-    startCall: () => {
+    startCall: (titleIfEmpty) => {
       setErr(null);
+      setMeetingOffer(null);
       setLastFile(null);
       setNotes(null);
       setQuality(null);
       setAfterCall(false);
       setInCall(true);
-      invoke("pn_call_start", { args: { title, meLang, uiLang: lang } }).catch((e) => {
+      const name = title.trim() || titleIfEmpty || title;
+      if (name !== title) setTitle(name);
+      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined } }).catch((e) => {
         setInCall(false);
         report("problem.start", e);
       });
@@ -214,6 +239,16 @@ export function App() {
         setEnding(false);
         report("problem.stop", e);
       });
+    },
+    meetingOffer,
+    dismissOffer: () => {
+      setMeetingOffer(null);
+      optional("pn_meeting_dismiss").catch(() => {});
+    },
+    meetingPrefs,
+    setMeetingPrefs: (p) => {
+      setMeetingPrefsState(p);
+      invoke("pn_meeting_prefs_set", { prefs: p }).catch((e) => report("problem.meetingPrefs", e));
     },
     inCall, lastFile, quality, notes, version,
     update: {
@@ -265,7 +300,7 @@ export function App() {
       {err && (
         <div className="banner" role="alert">
           <ProblemText t={t} what={err.what} detail={err.detail} testId="problem-banner" />
-          <button onClick={() => setErr(null)}>{t("app.close")}</button>
+          <button onClick={() => setErr(null)}>{t("common.close")}</button>
         </div>
       )}
       <NoticeBar t={t} view={noticeView} />

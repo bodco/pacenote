@@ -16,7 +16,6 @@ use std::process::{Command, Stdio};
 /// The page's actions the core answers (window_actions.ACTIONS).
 pub const CORE: &[&str] = &[
     "said", "rate", "edit", "onme-toggle", "onme-fix", "agenda-undo", "agenda", "commitment-done", "onme-mine", "name-speaker", "hide", "pin",
-    "correct-context",
 ];
 
 pub fn is_core(action: &str, item: &str) -> bool {

@@ -37,26 +37,50 @@ Prod and Dev install side by side and never share data, keys or updates.
 1. On Home, type the call's title, choose your language and press Start call (the tray menu has Start call and End
    call too). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call opens
    its call page (see Earlier calls). Settings holds the key, the speech engine (with Remove), the speed test,
-   updates, the interface language (English or Ukrainian, the tray follows it and the call's service lines use it) and
-   About with the version, the data folder and the server.
-2. Pacenote records two channels: your microphone (the Windows default input, followed when you plug in a headset) and
+   updates, the interface language (English or Ukrainian, kept for this line only, so Prod and Dev can differ; the
+   tray, the tips window of the next call and the call's service lines follow it) and About with the version, the
+   data folder and the server.
+2. Brief before the call: under Start call, Prepare writes a short brief for the call with your Claude API key (the
+   same preparation the Mac app makes with an API key and no Claude Code: the brief, your update, the cards and the
+   fact book, from your earlier calls of the same title and what you type in "What you know about the call"). It
+   takes a minute or two and shows its step; the brief then shows in the window and is kept in the call's folder
+   (`live\<date>-<title>\.work\prep-...brief.md`). Start the call with the same title and the brief joins it: the
+   tips use it, and the tips window shows its checklist and your update. A brief made for another title never joins.
+   Prepare again makes a new one. Without a key Prepare is off.
+3. Pacenote records two channels: your microphone (the Windows default input, followed when you plug in a headset) and
    what the computer plays (the other side of the call, captured from the sound output, no virtual driver).
-3. The tips window opens at the top right of the screen, on top of other windows, and is hidden from screen sharing
+4. The tips window opens at the top right of the screen, on top of other windows, and is hidden from screen sharing
    and screenshots. It is the Mac's tips window: the transcript, the tips, HELP NOW and typed questions, pause, mute
    and End call. It does not take the focus from the meeting when it opens or when a tip arrives; click into it to
-   type a question.
-4. While a call runs, three shortcuts work from any app: Ctrl+Alt+H for HELP NOW, Ctrl+Alt+P to pause or resume the
-   tips and the transcript, Ctrl+Alt+M to turn your microphone off or on (the Mac's Control-Option-H, P and M). They
-   are free again after the call. If another app already holds one, the call goes on without it and a notice says
-   which. Settings > Shortcuts changes the keys (Ctrl, Alt, Shift or Win with a letter or a digit).
-5. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
+   type a question. A tip's buttons work as on the Mac: rate it, Shorter, Said and Correct context reach the tips
+   engine (a correction takes effect at once; Windows makes no new preparation after it).
+   Next to it a low call strip stays on top during the call, hidden from screen sharing too: Show tips, pause,
+   HELP NOW, microphone and End call. A click on it never takes the focus from the meeting. Drag it by the bar at its
+   left end; it keeps that place for the next call and comes back onto the screen when a display is unplugged.
+5. While a call runs, three shortcuts work from any app: Ctrl+Alt+H for HELP NOW, Ctrl+Alt+P to pause or resume the
+   tips and the transcript, Ctrl+Alt+M to turn your microphone off or on (the Mac's Control-Option-H, P and M). Change
+   them in Settings > Call shortcuts: press Change and the new keys (with Ctrl, Alt or Win), or Default. Pacenote
+   refuses keys that another action or another app already uses and says so; a change during a call works at once,
+   and the tips window and the strip name the new keys. They are free again after the call. If another app takes one
+   later, the call goes on without it and a notice says which.
+6. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
    transcript lags. "Can't hear the other side" means the call's sound gave only silence for 45 s while an app was
    playing: check which output the call app uses.
-6. End call writes the end of the transcript. The main window then says how long the call was, how many lines and tips
+7. End call writes the end of the transcript. The main window then says how long the call was, how many lines and tips
    it had and how often HELP NOW was pressed (counted on the PC, nothing is sent); with a key, the notes of the call
    follow within a minute and appear in the same window, read from the local file and drawn by the app (a link in
-   the notes is shown as text, it never opens). Open folder shows the call's files in Explorer, as the tray's Open last
-   call folder does.
+   the notes is shown as text, it never opens). Under the notes, here and for an earlier call opened from Home, Copy
+   puts their Markdown on the clipboard and Save as Markdown asks where to save a `.md` file. Open folder shows the
+   call's files in Explorer, as the tray's Open last call folder does.
+8. Hanging up ends the call. When the meeting app (Zoom, Teams, a browser with Meet) has held the microphone for 10 s
+   and then lets go, and the computer's sound has also been quiet for a minute (a webinar you only watch holds no
+   microphone), the tips window asks "The meeting has ended? Stopping the call in 5 s" with Keep recording and Stop
+   now, and a notification says the same. The microphone or the sound coming back hides the question. A call with no
+   meeting app (in person) is never stopped this way. Settings > Meetings > Stop the call when the meeting ends (on).
+9. With no call running, Zoom or Microsoft Teams taking the microphone shows a notification and a banner on Home:
+   "Zoom is using the microphone" with Start tips (an untitled call is named "Zoom meeting") and Not now, once per
+   meeting. Pacenote never starts recording by itself. Settings > Meetings > Suggest starting tips when a meeting app
+   takes the microphone (on). A meeting in the browser is not offered yet: that needs the calendar.
 
 The transcript and its notes are in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
@@ -74,7 +98,7 @@ Every call in the recent list opens its call page:
   app (a long text is copied and you paste it).
 - Open folder shows this call's files in Explorer.
 - Export... builds a document from the notes: choose Word or Markdown and the sections (and the transcript if you want
-  it), edit the text, then save. The file goes to `Documents\Pacenote\Exports` and Explorer shows it. Edits change only
+  it), edit the text, then save where the Windows Save dialog says. Edits change only
   the export, never the notes. Notion and Google Docs export come with those integrations.
 - Delete call... says how many files of the call go and their size, then moves them to the Recycle Bin (restore them
   from there), the call's folder too when it holds only this call; its tasks leave the tracker. Never during a call.
@@ -132,7 +156,6 @@ tray asks first.
 
 - Tips: how often tips come (off, fewer, normal, more), the agreement check, hedges, answer any question, speakers,
   hide the tips window from screen sharing by default, the floating call controls and web sources for questions.
-- Shortcuts: the three keys of a call, checked so two actions never share one.
 - Your names: the names and spellings people use for you, so the notes and the On you list know which lines are yours.
 - Call agent: on or off, its model, a spending limit per call and whether it may act on its own.
 - Spending: a soft and a hard limit per call and a monthly limit for the AI.
@@ -165,18 +188,26 @@ asks once which app opens Pacenote links; Prod takes them when Prod and Dev are 
 
 ## Updates
 
-A build with an update key checks the line's feed (Prod and Dev each have their own) when you press Check for updates,
-installs a signed update and restarts. Updates never install during a call. A local build without a key says so.
+Prod and Dev each have their own signed feed, next to the line's Mac download: Prod at
+`https://pacenote.bodco.pm/win/latest.json`, Dev in the `updates/win/` folder of the Dev server.
+The app looks for an update by itself at start and every 12 hours, and when you press Check for updates. It says when
+one is there; Install update checks the signature, installs it and restarts. Updates never install during a call. A
+local build without a key says so. The installer itself is on the download page, next to the Mac button of each line.
 
 ## Not on Windows yet
 
-Projects and the project registry, preparation before the call, Notion, Google and the calendar, Google sign-in,
-organizations, installing the meaning search model, recording the call's sound or screen, moving a call to another
-project, exporting to Notion or Google Docs, and the team views. See docs/parity.md for the plan.
+Projects and the project registry, the Meeting Sheet, preparation through another AI, preparing again during a
+call, Notion, Google and the calendar (so the offer to start tips has no meeting title and skips browser meetings, and
+a meeting does not open from a calendar row yet), Google sign-in, organizations, installing the meaning search model,
+recording the call's sound or screen, moving a call to another project, exporting to Notion or Google Docs, and the
+team views. See docs/parity.md for the plan.
 
 ## Files and logs
 
 `%APPDATA%\LiveTips` (Dev: `LiveTips-dev`): `logs\recorder.log`, `logs\tips-engine.log`, `logs\notes.log`,
-`logs\quality.log`, `logs\window.log` (the tips window's messages), `state\status.json` (the running call),
+`logs\quality.log`, `logs\prep.log` (the preparation's errors), `logs\window.log` (the tips window's messages), `state\status.json` (the running call),
+`state\shortcuts.json` (your call shortcuts), `state\strip.json` (where the call strip sits),
+`state\mic-holders.json` (the apps holding the microphone during a call, names only), `state\meeting.json` (the two
+Meetings settings),
 `config.json` (your recorder settings, kept across updates), `settings.json` (the app's settings), `edits.jsonl` (your
 ratings and card edits).

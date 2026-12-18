@@ -12,11 +12,14 @@ pub mod hotkeys;
 pub mod job;
 pub mod line;
 pub mod notices;
+pub mod prep;
+pub mod meeting;
 pub mod setup;
 pub mod tips;
 pub mod secret;
 pub mod settings;
 pub mod sidecar;
+pub mod strip;
 pub mod speakers;
 pub mod winact;
 
@@ -68,9 +71,136 @@ impl TipsPage {
     }
 }
 
-/// W15 (B9): the call's shortcuts as they were registered (Settings can move them).
+/// True while a preparation runs (one at a time, as PrepRunner on the Mac).
 #[derive(Default)]
-struct BoundKeys(Mutex<Vec<hotkeys::Bound>>);
+struct Prepping(Arc<AtomicBool>);
+/// The call's shortcuts as the person set them (hotkeys.rs, `<data>\state\shortcuts.json`).
+struct Shortcuts(Mutex<hotkeys::Keys>);
+
+impl Shortcuts {
+    fn now(&self) -> hotkeys::Keys {
+        self.0.lock().map(|k| k.clone()).unwrap_or_default()
+    }
+}
+
+/// D9: the meeting app that holds the microphone now and was offered (its pid and name), for a window that opens later.
+#[derive(Default)]
+struct Offer(Mutex<Option<(u32, String)>>);
+
+/// The window's language (pn_set_lang), for the toasts.
+static UI_LANG: Mutex<String> = Mutex::new(String::new());
+
+fn window_lang() -> String {
+    UI_LANG.lock().map(|l| l.clone()).ok().filter(|l| !l.is_empty()).unwrap_or_else(ui_lang)
+}
+
+/// A Windows toast (tauri-plugin-notification). The installed app has its AUMID from the NSIS install; a click on the
+/// toast does not reach the shell yet (the plugin has no click callback on desktop), so the window shows the same.
+fn toast(app: &AppHandle, title: &str, body: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    if let Err(e) = app.notification().builder().title(title).body(body).show() {
+        if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
+            tips::log_window(&data, &format!("toast not shown: {e}"));
+        }
+    }
+}
+
+/// D9, D10 (meeting.rs): every 2 s during a call the holders list for the recorder's meeting-end rule; with no call,
+/// every 20 s the offer to start tips when a meeting app takes the microphone. Never records by itself.
+fn meeting_watch(app: AppHandle, slot: Arc<Mutex<Option<Child>>>, bundled: Option<PathBuf>) {
+    let shell_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let me = std::process::id();
+    let mut asked: std::collections::HashSet<u32> = Default::default();
+    let mut tick = 0u64;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(meeting::STEP_S));
+        tick += 1;
+        let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { continue };
+        let prefs = meeting::load_prefs(&data);
+        let in_call = slot.lock().map(|g| g.is_some()).unwrap_or(false);
+        if in_call {
+            set_offer(&app, None);
+            if prefs.stop_on_end {
+                if let Some(exe) = meeting::audiocap(bundled.as_deref(), &data) {
+                    let h = meeting::holders_now(&exe).map(|l| meeting::without_ours(l, &data, shell_dir.as_deref(), me));
+                    let _ = meeting::write_holders(&data, h.as_deref());
+                }
+            } else {
+                meeting::clear_holders(&data);
+            }
+            continue;
+        }
+        meeting::clear_holders(&data);
+        if tick % meeting::SUGGEST_EVERY != 0 {
+            continue;
+        }
+        if !prefs.suggest {
+            set_offer(&app, None);
+            continue;
+        }
+        let Some(exe) = meeting::audiocap(bundled.as_deref(), &data) else { continue };
+        let Some(h) = meeting::holders_now(&exe).map(|l| meeting::without_ours(l, &data, shell_dir.as_deref(), me)) else { continue };
+        let current = app.state::<Offer>().0.lock().ok().and_then(|g| g.clone());
+        if let Some((pid, _)) = current {
+            if !h.iter().any(|x| x.pid == pid) {
+                set_offer(&app, None); // the meeting app let go: the banner goes
+            }
+        }
+        if let Some((pid, name)) = meeting::next_offer(&h, &asked) {
+            asked.insert(pid);
+            tips::log_window(&data, &format!("meeting suggest: {name} holds the microphone, offering to start tips"));
+            set_offer(&app, Some((pid, name.to_string())));
+            let t = meeting::texts(&window_lang(), name);
+            toast(&app, &t.suggest_title, t.suggest_body);
+        }
+    }
+}
+
+fn set_offer(app: &AppHandle, offer: Option<(u32, String)>) {
+    let st = app.state::<Offer>();
+    let Ok(mut g) = st.0.lock() else { return };
+    if g.as_ref().map(|o| o.0) == offer.as_ref().map(|o| o.0) {
+        return;
+    }
+    let name = offer.as_ref().map(|o| o.1.clone());
+    *g = offer;
+    let _ = app.emit("pn://meeting-suggest", MeetingOffer { app: name });
+}
+
+#[derive(Clone, Serialize)]
+struct MeetingOffer {
+    app: Option<String>,
+}
+
+/// The offer on Home now (a window opened after the toast), or None.
+#[tauri::command]
+fn pn_meeting_offer(offer: State<'_, Offer>) -> MeetingOffer {
+    MeetingOffer { app: offer.0.lock().ok().and_then(|g| g.as_ref().map(|o| o.1.clone())) }
+}
+
+/// Not now on the Home banner: the banner goes, this process is not asked about again.
+#[tauri::command]
+fn pn_meeting_dismiss(app: AppHandle) {
+    set_offer(&app, None);
+}
+
+#[tauri::command]
+fn pn_meeting_prefs() -> Result<meeting::Prefs, String> {
+    Ok(meeting::load_prefs(&line::data_dir(&line::current(), line::appdata())?))
+}
+
+#[tauri::command]
+fn pn_meeting_prefs_set(app: AppHandle, prefs: meeting::Prefs) -> Result<(), String> {
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    meeting::save_prefs(&data, &prefs)?;
+    if !prefs.suggest {
+        set_offer(&app, None);
+    }
+    if !prefs.stop_on_end {
+        meeting::clear_holders(&data);
+    }
+    Ok(())
+}
 
 /// The core the installer carries (resources/core), found once at start.
 struct Bundled(Option<PathBuf>);
@@ -266,11 +396,14 @@ fn pn_call_start(
     // (an update brings new modules; a file changed by hand comes back). Byte compare, cheap when nothing changed.
     setup::verify_core(&core.root, &data)?;
     let docs = app.path().document_dir().map_err(|e| e.to_string())?;
-    let mut req = call::start_request(&args, &call::default_project_dir(&docs, &l.product_name))?;
+    let project = call::default_project_dir(&docs, &l.product_name);
+    let mut req = call::start_request(&args, &project)?;
     // PB-121: Tip frequency off starts the call with the Tips switch off (CallEngine.start)
     if settings::tip_frequency(&settings::read(&data)) == "off" {
         req["tip_frequency"] = serde_json::json!("off");
     }
+    // W8: the preparation chosen in Start call joins the call once its transcript is named (CallEngine.adoptPrep)
+    let prep_base = args.prep_base.clone().filter(|b| prep::valid_base(b, &project));
     call::prepare(&data, &req)?;
     let child = call::recorder(&core.python, &data)?.spawn().map_err(|e| format!("cannot start the recorder: {e}"))?;
     let _ = job::adopt(&child);
@@ -278,17 +411,23 @@ fn pn_call_start(
     drop(guard);
     set_call_menu(&app, true);
     set_call_keys(&app, &data, true);
+    let strip_lang = req.get("ui_lang").and_then(|v| v.as_str()).unwrap_or("en").to_string();
     let python = core.python.clone();
     let core_root = core.root.clone();
     let identifier = l.credential_target.clone();
     let identifier2 = l.credential_target.clone();
     std::thread::spawn(move || {
+        // Off the main thread: a window built inside a synchronous command waits for the event loop it blocks.
+        strip::open(&app, &data);
         let mut last: Option<call::CallView> = None;
         let mut live = Live::new(&app, &data, req, identifier);
+        live.prep_base = prep_base;
         let mut tick = 0u64;
         let ok = loop {
             tick += 1;
-            if let Some(s) = call::read_status(&data) {
+            let status = call::read_status(&data);
+            strip::tick(&app, &data, status.as_ref(), &strip_lang, &app.state::<Shortcuts>().now());
+            if let Some(s) = status {
                 let v = call::view(&s);
                 if last.as_ref() != Some(&v) {
                     let _ = app.emit("pn://call-status", v.clone());
@@ -320,6 +459,7 @@ fn pn_call_start(
         if let Some(s) = call::read_status(&data) {
             live.feed(&app, &s, &python, &core_root); // the last lines and the stopped status
         }
+        strip::hide(&app);
         live.end();
         notices::call_ended(&app);
         set_call_menu(&app, false);
@@ -349,11 +489,13 @@ struct Live {
     /// W15 (B23): the engine's `<stem>.app.threads.jsonl`, the Questions tab's events
     threads: Option<tips::Tail>,
     last_status: String,
+    prep_base: Option<String>,
+    last_meet: String,
 }
 
 impl Live {
     fn new(_app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new() }
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), prep_base: None }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -374,8 +516,11 @@ impl Live {
             open_tips(app);
             let ui = self.req.get("ui_lang").and_then(|v| v.as_str()).unwrap_or("en").to_string();
             page.push(app, format!("window.LiveTips && LiveTips.setLang('{}')", if ui == "uk" { "uk" } else { "en" }));
+            // A panel reloaded from an earlier call keeps its first LT_PREFS: the keys as they are now (B9).
+            page.push(app, format!("window.LiveTips && LiveTips.setKeys({})", app.state::<Shortcuts>().now().display_json()));
             self.tips = Some(tips::Tail::new(tips_file));
             self.transcript = Some(tips::Tail::new(file));
+            self.adopt_prep(python, core, file);
             self.speakers = Some(speakers::Watch::new(file));
             self.threads = winact::threads_file(tips_file).map(tips::Tail::new);
             self.engine = self.start_engine(app, python, core, file, tips_file, s, &ui);
@@ -384,6 +529,18 @@ impl Live {
         if raw != self.last_status {
             page.push(app, format!("window.setStatus({raw})"));
             self.last_status = raw;
+        }
+        // D10: the recorder's meeting-end question (status.json meeting_end) in the page's banner, and a toast once
+        let meet = meeting::meet_end_js(s);
+        if meet != self.last_meet {
+            if self.last_meet.ends_with("(null)") || self.last_meet.is_empty() {
+                if !meet.ends_with("(null)") {
+                    let t = meeting::texts(&window_lang(), "");
+                    toast(app, t.end_title, t.end_body);
+                }
+            }
+            page.push(app, meet.clone());
+            self.last_meet = meet;
         }
         if let Some(t) = self.tips.as_mut() {
             let lines = tips::json_objects(t.lines());
@@ -457,6 +614,27 @@ impl Live {
         }
     }
 
+    /// The chosen preparation's files next to the transcript before the tips engine starts (the core copies them).
+    fn adopt_prep(&self, python: &std::path::Path, core: &std::path::Path, file: &str) {
+        let Some(base) = self.prep_base.as_deref() else { return };
+        let mut c = prep::adopt_command(python, core, &self.data, base, std::path::Path::new(file));
+        match c.spawn() {
+            Ok(mut child) => {
+                let _ = job::adopt(&child);
+                let t = std::time::Instant::now();
+                while matches!(child.try_wait(), Ok(None)) && t.elapsed() < std::time::Duration::from_secs(20) {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                let ok = matches!(child.try_wait(), Ok(Some(s)) if s.success());
+                if !ok {
+                    let _ = child.kill();
+                }
+                tips::log_window(&self.data, if ok { "preparation joined the call" } else { "preparation did not join the call" });
+            }
+            Err(e) => tips::log_window(&self.data, &format!("preparation did not join the call: {e}")),
+        }
+    }
+
     /// After the recorder: the engine gets a moment to write its last tips, then it stops.
     fn end(&mut self) {
         if let Some(mut c) = self.engine.take() {
@@ -471,6 +649,43 @@ impl Live {
             let _ = c.wait();
         }
     }
+}
+
+/// Prepares the call named in Start call (W8, parity D3): the core's prepcall on the Claude API key, its progress as
+/// `pn://prep-line`. Returns the brief's text and the base `pn_call_start` takes as `prepBase`.
+#[tauri::command]
+async fn pn_prepare(app: AppHandle, args: prep::PrepArgs, bundled: State<'_, Bundled>, prepping: State<'_, Prepping>) -> Result<prep::Prepared, String> {
+    let busy = prepping.0.clone();
+    if busy.swap(true, Ordering::SeqCst) {
+        return Err("A preparation is already running".into());
+    }
+    let bundled = bundled.0.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || run_prep(&app, bundled, &args)).await.map_err(|e| e.to_string());
+    busy.store(false, Ordering::SeqCst);
+    out?
+}
+
+fn run_prep(app: &AppHandle, bundled: Option<PathBuf>, args: &prep::PrepArgs) -> Result<prep::Prepared, String> {
+    let l = line::current();
+    let data = line::data_dir(&l, line::appdata())?;
+    let core = sidecar::probe_here(bundled)?;
+    let key = secret::get(&secret::target(&l.credential_target))?.ok_or("Add your Claude API key in Settings to prepare a call")?;
+    let project = project_dir(app)?;
+    std::fs::create_dir_all(&project).map_err(|e| format!("{}: {e}", project.display()))?;
+    let mut child = prep::command(&core.python, &core.root, &data, &project, args, &key)?.spawn().map_err(|e| format!("cannot start the preparation: {e}"))?;
+    let _ = job::adopt(&child);
+    let mut last = None;
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some(s) = prep::step_of(&line) {
+                let _ = app.emit("pn://prep-line", s);
+            } else if let Some(r) = prep::result_of(&line) {
+                last = Some(r);
+            }
+        }
+    }
+    let _ = child.wait();
+    prep::prepared(&args.title, &last.ok_or("The preparation stopped without a result (logs/prep.log)")?, &project)
 }
 
 #[derive(Serialize)]
@@ -633,7 +848,7 @@ fn open_tips(app: &AppHandle) {
         .content_protected(settings::flag(&settings::read(&line::data_dir(&line::current(), line::appdata()).unwrap_or_default()), "stealthDefault", true))
         .focused(false)
         .initialization_script(tips::BRIDGE)
-        .initialization_script(&tips::prefs_script_with(&ui_lang(), &hotkeys::display_json_of(&hotkeys::bound(&settings::read(&line::data_dir(&line::current(), line::appdata()).unwrap_or_default())))))
+        .initialization_script(&tips::prefs_script(&ui_lang(), &app.state::<Shortcuts>().now()))
         .build();
     if let Err(e) = r {
         eprintln!("tips window: {e}");
@@ -642,7 +857,7 @@ fn open_tips(app: &AppHandle) {
 
 /// Shows the tips panel without taking the focus from the meeting (SW_SHOWNOACTIVATE; the Mac's nonactivatingPanel).
 /// A click into the panel still gives it the focus, so a question can be typed.
-fn show_quietly(w: &tauri::WebviewWindow) {
+pub(crate) fn show_quietly(w: &tauri::WebviewWindow) {
     #[cfg(windows)]
     if let Ok(h) = w.hwnd() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
@@ -667,25 +882,97 @@ fn ui_lang() -> String {
 fn set_call_keys(app: &AppHandle, data: &std::path::Path, on: bool) {
     use tauri_plugin_global_shortcut::GlobalShortcutExt;
     let gs = app.global_shortcut();
-    let state = app.state::<BoundKeys>();
-    let keys: Vec<hotkeys::Bound> = if on {
-        let b = hotkeys::bound(&settings::read(data));
-        if let Ok(mut g) = state.0.lock() {
-            *g = b.clone();
-        }
-        b
-    } else {
-        state.0.lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default()
-    };
-    for k in &keys {
-        let r = if on { gs.register(k.accel.as_str()) } else { gs.unregister(k.accel.as_str()) };
+    for accel in app.state::<Shortcuts>().now().0 {
+        let r = hotkeys::parse(&accel).map_err(|e| e.to_string()).and_then(|k| if on { gs.register(k) } else { gs.unregister(k) }.map_err(|e| e.to_string()));
         if let Err(e) = r {
-            tips::log_window(data, &format!("shortcut {} {}: {e}", k.accel, if on { "not registered" } else { "not released" }));
+            tips::log_window(data, &format!("shortcut {accel} {}: {e}", if on { "not registered" } else { "not released" }));
             if on {
                 let t = notices::texts(&ui_lang());
-                notices::post(app, &t.shortcut_taken.replace("{key}", &k.display), notices::Level::Warning, None);
+                notices::post(app, &t.shortcut_taken.replace("{key}", &accel), notices::Level::Warning, None);
             }
         }
+    }
+}
+
+/// The shortcuts for Settings (B9).
+#[tauri::command]
+fn pn_shortcuts(keys: State<'_, Shortcuts>) -> Vec<hotkeys::Row> {
+    keys.now().rows()
+}
+
+/// Changes one shortcut (B9): checked, tried with Windows (a combination another app holds is refused as "taken"),
+/// saved in the line's folder and, during a call, registered at once in place of the old one.
+#[tauri::command]
+fn pn_shortcut_set(app: AppHandle, name: String, accel: String, keys: State<'_, Shortcuts>, call: State<'_, Call>) -> Result<Vec<hotkeys::Row>, hotkeys::Refusal> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let refuse = |code: &'static str| hotkeys::Refusal { code, other: None };
+    let data = line::data_dir(&line::current(), line::appdata()).map_err(|_| refuse("save"))?;
+    let mut cur = keys.0.lock().map_err(|_| refuse("save"))?;
+    let next = cur.with(&name, &accel)?;
+    let (old, new) = (cur.get(&name).unwrap_or("").to_string(), next.get(&name).unwrap_or("").to_string());
+    if old != new {
+        let in_call = call.0.lock().map(|g| g.is_some()).unwrap_or(false);
+        let gs = app.global_shortcut();
+        let (old_k, new_k) = (hotkeys::parse(&old).ok(), hotkeys::parse(&new).map_err(|_| refuse("invalid"))?);
+        if gs.register(new_k).is_err() {
+            return Err(refuse("taken"));
+        }
+        if let Err(e) = hotkeys::save(&data, &next) {
+            let _ = gs.unregister(new_k);
+            tips::log_window(&data, &format!("shortcuts not saved: {e}"));
+            return Err(refuse("save"));
+        }
+        if !in_call {
+            let _ = gs.unregister(new_k); // tried only: registered with the next call
+        } else if let Some(k) = old_k {
+            let _ = gs.unregister(k);
+        }
+        tips::log_window(&data, &format!("shortcut {name}: {old} -> {new}"));
+    }
+    *cur = next;
+    let js = format!("window.LiveTips && LiveTips.setKeys({})", cur.display_json());
+    let rows = cur.rows();
+    drop(cur);
+    if app.get_webview_window("tips").is_some() {
+        app.state::<TipsPage>().push(&app, js);
+    }
+    Ok(rows)
+}
+
+/// A button of the call strip (strip.rs, B8). HELP NOW and the microphone go through the tips page as the shortcuts
+/// do; pause writes the inbox as the Mac strip does; the grip moves the strip.
+#[tauri::command]
+fn pn_strip(app: AppHandle, window: tauri::WebviewWindow, act: String, call: State<'_, Call>, page: State<'_, TipsPage>, keys: State<'_, Shortcuts>) -> Result<(), String> {
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    match act.as_str() {
+        "ready" => {
+            let muted = data.join("control").join("mic_muted").exists();
+            let v = strip::view(call::read_status(&data).as_ref(), muted, &ui_lang(), &keys.now());
+            strip::push_view(&app, &window, v, true);
+            Ok(())
+        }
+        "drag" => window.start_dragging().map_err(|e| e.to_string()),
+        "tips" => {
+            if let Some(w) = app.get_webview_window("tips") {
+                show_quietly(&w);
+            }
+            Ok(())
+        }
+        "help" => {
+            page.push(&app, hotkeys::KEYS[0].js.to_string());
+            Ok(())
+        }
+        "mute" => {
+            page.push(&app, hotkeys::KEYS[2].js.to_string());
+            Ok(())
+        }
+        "pause" => {
+            let s = call::read_status(&data).ok_or("No call is running")?;
+            let (inbox, line) = strip::pause_line(&tips::hms(), &s).ok_or("Pause works while the call is recording")?;
+            tips::append_line(&inbox, &line)
+        }
+        "end" => end_call(call.0.clone(), call::STOP_GRACE),
+        _ => Err("Unknown strip action".into()),
     }
 }
 
@@ -717,6 +1004,14 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
                 None => Err("No call is running".into()),
             }
         }
+        tips::Action::Correct(text) => {
+            let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
+            match inbox {
+                Some(p) => tips::correction_lines(&tips::hms(), &text).iter().try_for_each(|l| tips::append_line(&p, l)),
+                None => Err("No call is running".into()),
+            }
+        }
+        tips::Action::MeetEnd(item) => meeting::answer(&data, &item),
         tips::Action::Ready => {
             page.flush(&app);
             Ok(())
@@ -922,6 +1217,54 @@ fn pn_call_notes(app: AppHandle, id: String) -> Result<String, String> {
     calls::notes(&project_dir(&app)?, &id)
 }
 
+/// C3: Save as Markdown. The shell reads the notes by the call's id (the page sends no path and no text), asks where
+/// with the Windows Save dialog over the main window and writes them there. `None` when the person cancels.
+#[tauri::command]
+fn pn_notes_save(app: AppHandle, id: String) -> Result<Option<String>, String> {
+    let text = calls::notes(&project_dir(&app)?, &id)?;
+    let name = calls::save_name(&id).ok_or("Unknown call")?;
+    let Some(path) = save_dialog(app.get_webview_window("main").as_ref(), &name, "md") else { return Ok(None) };
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()))
+}
+
+/// The Windows Save dialog over `owner`, for a Markdown ("md") or Word ("docx") file named `name` at first.
+#[cfg(windows)]
+fn save_dialog(owner: Option<&tauri::WebviewWindow>, name: &str, kind: &str) -> Option<PathBuf> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{GetSaveFileNameW, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+    let mut file = vec![0u16; 1024];
+    for (i, c) in name.encode_utf16().take(file.len() - 1).enumerate() {
+        file[i] = c;
+    }
+    let (filter, ext) = if kind == "docx" {
+        ("Word (*.docx)\0*.docx\0All files (*.*)\0*.*\0\0", "docx\0")
+    } else {
+        ("Markdown (*.md)\0*.md\0All files (*.*)\0*.*\0\0", "md\0")
+    };
+    let filter: Vec<u16> = filter.encode_utf16().collect();
+    let ext: Vec<u16> = ext.encode_utf16().collect();
+    let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+    ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    if let Some(h) = owner.and_then(|w| w.hwnd().ok()) {
+        ofn.hwndOwner = h.0 as _;
+    }
+    ofn.lpstrFilter = filter.as_ptr();
+    ofn.lpstrFile = file.as_mut_ptr();
+    ofn.nMaxFile = file.len() as u32;
+    ofn.lpstrDefExt = ext.as_ptr();
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if unsafe { GetSaveFileNameW(&mut ofn) } == 0 {
+        return None;
+    }
+    let len = file.iter().position(|&c| c == 0).unwrap_or(file.len());
+    Some(PathBuf::from(String::from_utf16_lossy(&file[..len])))
+}
+
+#[cfg(not(windows))]
+fn save_dialog(_owner: Option<&tauri::WebviewWindow>, _name: &str, _kind: &str) -> Option<PathBuf> {
+    None
+}
+
 /// The interface language of the window: the tray menu follows it.
 /// Runs a core one-shot to its end (in the job, so it ends with the shell) and gives its JSON answer.
 fn one_shot(mut c: std::process::Command) -> Result<serde_json::Value, String> {
@@ -1028,7 +1371,6 @@ async fn pn_call_export(
     title: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let md = calls::transcript(&project_dir(&app)?, &id)?;
-    let out = project_dir(&app)?.join("Exports");
     let (core, data) = core_and_data(&bundled)?;
     let label = if ui_lang() == "uk" { "\u{0422}\u{0440}\u{0430}\u{043d}\u{0441}\u{043a}\u{0440}\u{0438}\u{043f}\u{0442}" } else { "Transcript" };
     match op.as_str() {
@@ -1050,19 +1392,29 @@ async fn pn_call_export(
                 return Err("Unknown format".into());
             }
             let body = text.unwrap_or_default();
-            let v = off_main(move || {
+            let title = title.unwrap_or_else(|| "Call".into());
+            // C3: where it goes, as the Mac's NSSavePanel asks; Cancel writes nothing
+            let name = format!("{}.{fmt}", export_name(&title));
+            let Some(path) = save_dialog(app.get_webview_window("main").as_ref(), &name, &fmt) else {
+                return Ok(serde_json::json!({"ok": true, "cancelled": true}));
+            };
+            off_main(move || {
                 let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.doc_export");
-                c.args(["save", "--format", &fmt, "--title", &title.unwrap_or_else(|| "Call".into())]).arg("--out").arg(&out);
+                c.args(["save", "--format", &fmt, "--title", &title]).arg("--path").arg(&path);
                 winact::run_text(c, &body)
             })
-            .await?;
-            if let Some(p) = v.get("path").and_then(|x| x.as_str()) {
-                let _ = open_call(std::path::Path::new(p), "folder");
-            }
-            Ok(v)
+            .await
         }
         _ => Err("Unknown step".into()),
     }
+}
+
+/// A file name from the call's title: no characters Windows refuses, at most 80, "Call" when nothing is left.
+fn export_name(title: &str) -> String {
+    let s: String = title.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { ' ' } else { c }).collect();
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let s: String = s.trim_matches('.').chars().take(80).collect();
+    if s.trim().is_empty() { "Call".into() } else { s.trim().to_string() }
 }
 
 /// W15 (A14): the speakers were changed after the notes were written (`<stem>.speakers.json` edited_at newer than the
@@ -1112,11 +1464,14 @@ async fn pn_settings_get(bundled: State<'_, Bundled>) -> Result<serde_json::Valu
     .await
 }
 
-/// W15 (H3): saves a change. Start at login writes or removes the Run key; new shortcuts apply at once during a call.
+/// W15 (H3): saves a change. Start at login writes or removes the Run key. The call's shortcuts are not here: they
+/// live in `state/shortcuts.json` (pn_shortcut_set, Settings > Call shortcuts).
 #[tauri::command]
-async fn pn_settings_set(app: AppHandle, bundled: State<'_, Bundled>, patch: serde_json::Value) -> Result<serde_json::Value, String> {
+async fn pn_settings_set(bundled: State<'_, Bundled>, mut patch: serde_json::Value) -> Result<serde_json::Value, String> {
     let (core, data) = core_and_data(&bundled)?;
-    let keys_changed = patch.get("hotkeys").is_some();
+    if let Some(o) = patch.as_object_mut() {
+        o.remove("hotkeys");
+    }
     let data2 = data.clone();
     let mut v = off_main(move || settings::run(&core.python, &core.root, &data2, "set", Some(&patch)).map(|v| (v, patch)).map(|(mut v, p)| {
         v["patch"] = p;
@@ -1127,11 +1482,6 @@ async fn pn_settings_set(app: AppHandle, bundled: State<'_, Bundled>, patch: ser
     if let Some(on) = v["patch"].get("startAtLogin").and_then(|x| x.as_bool()) {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         settings::set_autostart(&name, &exe, on)?;
-    }
-    let running = app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(false);
-    if keys_changed && running {
-        set_call_keys(&app, &data, false);
-        set_call_keys(&app, &data, true);
     }
     v["startAtLogin"] = serde_json::json!(settings::autostart_on(&name));
     Ok(v)
@@ -1311,6 +1661,9 @@ fn pn_take_link(app: AppHandle) -> Option<serde_json::Value> {
 
 #[tauri::command]
 fn pn_set_lang(app: AppHandle, lang: String) -> Result<(), String> {
+    if let Ok(mut l) = UI_LANG.lock() {
+        *l = if lang == "uk" { "uk".into() } else { "en".into() };
+    }
     let m = app.try_state::<CallMenu>().ok_or("The tray is not ready")?;
     let t = calls::tray_texts(&lang, &line::current().product_name);
     m.open.set_text(&t.open).map_err(|e| e.to_string())?;
@@ -1377,12 +1730,13 @@ pub fn run() {
                 open_link(app, &u);
             }
         }))
+        .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
                     if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
                         let name = shortcut.into_string();
-                        let js = app.state::<BoundKeys>().0.lock().ok().and_then(|g| hotkeys::js_in(&name, &g));
+                        let js = app.state::<Shortcuts>().now().js_for(shortcut);
                         if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
                             let shown = app.get_webview_window("tips").is_some();
                             tips::log_window(&data, &format!("shortcut {name} pressed (tips window {})", if shown { "open" } else { "not open" }));
@@ -1401,13 +1755,19 @@ pub fn run() {
         .manage(Running::default())
         .manage(Installing::default())
         .manage(Call::default())
+        .manage(Prepping::default())
         .manage(TipsPage::default())
+        .manage(strip::StripState::default())
         .manage(notices::State::default())
-        .manage(BoundKeys::default())
         .manage(PendingLink(std::sync::Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting])
+        .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
+        .manage(Offer::default())
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting])
         .setup(move |app| {
-            app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
+            let core = sidecar::bundled_core(app.path().resource_dir().ok());
+            app.manage(Bundled(core.clone()));
+            let (handle, slot) = (app.handle().clone(), app.state::<Call>().0.clone());
+            std::thread::spawn(move || meeting_watch(handle, slot, core));
             notices::start_timer(app.handle().clone());
             // W15 (D15): pacenote:// opens this app (per user, no admin; Prod always claims it), and a first start
             // with a link opens it once the window asks for it (pn_take_link)
@@ -1486,6 +1846,13 @@ pub fn run() {
 
 #[cfg(test)]
 mod w15_tests {
+    #[test]
+    fn an_export_is_named_after_the_call_without_what_windows_refuses() {
+        assert_eq!(super::export_name("Weekly sync: Mike / Emily?"), "Weekly sync Mike Emily");
+        assert_eq!(super::export_name(" ... "), "Call");
+        assert_eq!(super::export_name(&"x".repeat(200)).len(), 80);
+    }
+
     #[test]
     fn a_meeting_opens_only_through_chrome_or_a_meeting_link() {
         assert!(super::meeting_open(&serde_json::json!({"argv": ["C:\\Windows\\System32\\calc.exe", "x"]})).is_err());

@@ -18,14 +18,10 @@ pub const BRIDGE: &str = r#"(function () {
 })();"#;
 
 /// The page's remembered settings before its own script runs (`window.LT_PREFS`, as Prompter.swift sets them): the
-/// interface language and the Windows shortcuts, so the page names Ctrl+Alt+H and not the Mac's Control-Option-H.
-pub fn prefs_script(ui_lang: &str) -> String {
-    prefs_script_with(ui_lang, &crate::hotkeys::display_json())
-}
-
-/// W15 (B9): the keys as Settings has them.
-pub fn prefs_script_with(ui_lang: &str, keys: &Value) -> String {
-    let prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": keys});
+/// interface language and the person's Windows shortcuts, so the page names Ctrl+Alt+H (or the combination chosen in
+/// Settings) and not the Mac's Control-Option-H.
+pub fn prefs_script(ui_lang: &str, keys: &crate::hotkeys::Keys) -> String {
+    let prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": keys.display_json()});
     format!("window.LT_PREFS = {prefs};")
 }
 
@@ -251,7 +247,8 @@ pub fn find_notes(md: &Path) -> Option<PathBuf> {
     [dir.join(&want), dir.join(".work").join(&want)].into_iter().find(|p| p.exists())
 }
 
-/// What a message of the page asks the shell to do. Slice 1 acts on the call itself; the rest is logged.
+/// What a message of the page asks the shell to do. Slice 1 acts on the call itself and the tip actions; the rest is
+/// logged.
 #[derive(Debug, PartialEq)]
 pub enum Action {
     EndCall,
@@ -260,6 +257,9 @@ pub enum Action {
     Ask(String),
     /// A window setting for the recorder and the engine (pause, languages, who is who), as the Mac writes it.
     Setting(String, Value),
+    /// "Correct context": the correction goes to the engine at once. Windows has no live prep yet, so the old agenda
+    /// comes back right after it (the Mac writes context_restore_agenda when its new prep cannot start).
+    Correct(String),
     Ready,
     /// W15: learning and register actions, answered by the core's `livetips_m0.window_actions` (winact.rs).
     Core(Value),
@@ -276,6 +276,8 @@ pub enum Action {
     /// W15 (D16): a button of the open question (id, button).
     AskAnswer(String, String),
     Log(String),
+    /// D10: the answer to the meeting-end question, "keep" or "stop" (the recorder reads control/meetend)
+    MeetEnd(String),
     Ignore,
 }
 
@@ -296,14 +298,19 @@ pub fn action(m: &Value) -> Action {
             }
             _ => Action::Ignore,
         },
+        // Prompter.swift handleAction: "shorter" is a typed ask the engine answers as usual (the card says "Shorter").
+        "shorter" => match m.get("say").and_then(|v| v.as_str()) {
+            Some(say) if !say.is_empty() => Action::Ask(format!("shorter: one sentence I can say now, same facts: {say}").chars().take(2000).collect()),
+            _ => Action::Ignore,
+        },
+        // "said" and "rate" go to the core (winact.rs): the same tip_feedback plus the learning record (EditLog)
+        "correct-context" => match m.get("text").and_then(|v| v.as_str()) {
+            Some(t) if !t.trim().is_empty() => Action::Correct(t.to_string()),
+            _ => Action::Ignore,
+        },
         "ready" => Action::Ready,
         a if crate::winact::is_core(a, item) => Action::Core(m.clone()),
         "thread" => Action::Thread(m.clone()),
-        "shorter" => match m.get("say").and_then(|v| v.as_str()).map(str::trim) {
-            // No engine change: a typed ask the engine answers as usual (Prompter.swift `shorter`).
-            Some(s) if !s.is_empty() => Action::Ask(format!("shorter: one sentence I can say now, same facts: {}", s.chars().take(1500).collect::<String>())),
-            _ => Action::Ignore,
-        },
         "open-source" => Action::OpenSource(m.get("ref").and_then(|v| v.as_str()).unwrap_or("").to_string()),
         "menu" if item == "home" => Action::Main("home".into()),
         "menu" if item == "settings" => Action::Main("settings".into()),
@@ -311,6 +318,7 @@ pub fn action(m: &Value) -> Action {
         "sys" if item == "check" => Action::SoundSettings,
         "notice" => Action::Notice(m.get("id").and_then(|v| v.as_str()).unwrap_or("").into(), if item == "act" { "act".into() } else { "close".into() }),
         "ask-answer" => Action::AskAnswer(m.get("id").and_then(|v| v.as_str()).unwrap_or("").into(), m.get("b").and_then(|v| v.as_str()).unwrap_or("").into()),
+        "meetend" if item == "keep" || item == "stop" => Action::MeetEnd(item.to_string()),
         "usage" | "size" | "pref" | "presenting" => Action::Ignore,
         "jserror" => Action::Log(format!(
             "page error in {}: {}",
@@ -319,6 +327,12 @@ pub fn action(m: &Value) -> Action {
         )),
         other => Action::Log(format!("not on Windows yet: {other} {item}").trim_end().to_string()),
     }
+}
+
+/// The two inbox lines of a context correction: {"kind": "context_correction", "text", "t"}, then
+/// {"kind": "context_restore_agenda", "t"} (no live prep on Windows, see Action::Correct).
+pub fn correction_lines(t: &str, text: &str) -> [String; 2] {
+    [json!({"kind": "context_correction", "text": text, "t": t}).to_string(), json!({"kind": "context_restore_agenda", "t": t}).to_string()]
 }
 
 pub fn hms() -> String {
@@ -460,15 +474,13 @@ mod tests {
         assert_eq!(action(&json!({"action": "ask", "text": "  What did we agree on pricing? "})), Action::Ask("What did we agree on pricing?".into()));
         assert_eq!(action(&json!({"action": "ask", "text": " "})), Action::Ignore);
         assert_eq!(action(&json!({"action": "ready"})), Action::Ready);
+        assert_eq!(action(&json!({"action": "meetend", "item": "keep"})), Action::MeetEnd("keep".into()));
+        assert_eq!(action(&json!({"action": "meetend", "item": "stop"})), Action::MeetEnd("stop".into()));
+        assert!(matches!(action(&json!({"action": "meetend", "item": "x"})), Action::Log(_)));
         assert_eq!(action(&json!({"action": "usage", "e": "x"})), Action::Ignore);
         assert!(matches!(action(&json!({"action": "rate", "verdict": "used", "key": "k"})), Action::Core(_)));
         assert!(matches!(action(&json!({"action": "menu", "item": "clear-speakers"})), Action::Core(_)));
         assert!(matches!(action(&json!({"action": "thread", "id": "q", "text": "x"})), Action::Thread(_)));
-        assert_eq!(
-            action(&json!({"action": "shorter", "say": "We ship on Friday if QA passes"})),
-            Action::Ask("shorter: one sentence I can say now, same facts: We ship on Friday if QA passes".into())
-        );
-        assert_eq!(action(&json!({"action": "shorter", "say": ""})), Action::Ignore);
         assert_eq!(action(&json!({"action": "open-source", "ref": "a.md"})), Action::OpenSource("a.md".into()));
         assert_eq!(action(&json!({"action": "menu", "item": "home"})), Action::Main("home".into()));
         assert_eq!(action(&json!({"action": "after", "item": "callpage"})), Action::Main("call".into()));
@@ -477,7 +489,32 @@ mod tests {
         assert_eq!(action(&json!({"action": "notice", "id": "3"})), Action::Notice("3".into(), "close".into()));
         assert_eq!(action(&json!({"action": "ask-answer", "id": "4", "b": "end"})), Action::AskAnswer("4".into(), "end".into()));
         assert_eq!(action(&json!({"action": "zoom", "step": 1})), Action::Log("not on Windows yet: zoom".into()));
+        assert_eq!(action(&json!({"action": "liveprep", "a": "start"})), Action::Log("not on Windows yet: liveprep".into()));
         assert!(matches!(action(&json!({"action": "jserror", "where": "feed", "msg": "boom"})), Action::Log(s) if s.contains("boom")));
+    }
+
+    #[test]
+    fn tip_actions_reach_the_engine_as_on_the_mac() {
+        // rate and said: the core writes tip_feedback and the learning record (window_actions.py, its tests check the value)
+        for m in [json!({"action": "rate", "key": "t:1", "verdict": "used"}), json!({"action": "said", "id": 4, "key": "t:4"})] {
+            assert!(matches!(action(&m), Action::Core(_)), "{m}");
+        }
+        // shorter: a typed ask with the tip's text
+        assert_eq!(
+            action(&json!({"action": "shorter", "id": 5, "say": "We can start with ten seats."})),
+            Action::Ask("shorter: one sentence I can say now, same facts: We can start with ten seats.".into())
+        );
+        assert_eq!(action(&json!({"action": "shorter", "say": ""})), Action::Ignore);
+        // correct context: the correction, then the old agenda back (no live prep on Windows)
+        assert_eq!(action(&json!({"action": "correct-context", "text": "Emily joins, not Mike"})), Action::Correct("Emily joins, not Mike".into()));
+        assert_eq!(action(&json!({"action": "correct-context", "text": "  "})), Action::Ignore);
+        assert_eq!(
+            correction_lines("10:31:40", "Emily joins"),
+            [
+                "{\"kind\":\"context_correction\",\"t\":\"10:31:40\",\"text\":\"Emily joins\"}".to_string(),
+                "{\"kind\":\"context_restore_agenda\",\"t\":\"10:31:40\"}".to_string()
+            ]
+        );
     }
 
     #[test]
@@ -518,10 +555,14 @@ mod tests {
 
     #[test]
     fn prefs_name_the_windows_keys() {
-        let s = prefs_script("uk");
+        let keys = crate::hotkeys::Keys::default();
+        let s = prefs_script("uk", &keys);
         assert!(s.starts_with("window.LT_PREFS = {") && s.ends_with("};"));
         assert!(s.contains("\"ui_lang\":\"uk\"") && s.contains("\"help\":\"Ctrl+Alt+H\""));
-        assert!(prefs_script("de").contains("\"ui_lang\":\"en\""));
+        assert!(prefs_script("de", &keys).contains("\"ui_lang\":\"en\""));
+        // B9: a combination changed in Settings is the one the page names
+        let mine = keys.with("help", "Ctrl+Shift+F9").unwrap();
+        assert!(prefs_script("en", &mine).contains("\"help\":\"Ctrl+Shift+F9\""));
     }
 
     #[test]

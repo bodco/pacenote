@@ -1,6 +1,7 @@
 //! W15 (parity H2, H3, B9, B13, H9): the person's settings. The schema is shared (`rules/settings.schema.json`) and the
 //! core reads and writes the file (`livetips_m0.app_settings`, `<data>/settings.json`); the shell only runs it and does
-//! the OS part of a change: the call's shortcuts, the tips window's capture exclusion, start at login (the Run key).
+//! the OS part of a change: the tips window's capture exclusion, start at login (the Run key). The call's shortcuts
+//! are not here: hotkeys.rs keeps them in `state/shortcuts.json`.
 //!
 //! The core always writes every key with a valid value, so the shell reads the few values it needs straight from the
 //! file; without a file they are the schema's defaults (checked against the schema in the tests below).
@@ -10,38 +11,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-pub const DEFAULT_KEYS: [(&str, &str); 3] = [("help", "Ctrl+Alt+H"), ("pause", "Ctrl+Alt+P"), ("mute", "Ctrl+Alt+M")];
-
 pub fn read(data: &Path) -> Value {
     std::fs::read(data.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
-}
-
-/// The call's shortcut of an action: the saved one, else the default.
-pub fn hotkey(st: &Value, name: &str) -> String {
-    let def = DEFAULT_KEYS.iter().find(|(n, _)| *n == name).map(|(_, k)| *k).unwrap_or("");
-    st.pointer(&format!("/hotkeys/{name}")).and_then(|v| v.as_str()).filter(|s| valid_key(s)).unwrap_or(def).to_string()
-}
-
-/// A modifier set and one letter or digit, as the schema's pattern; at least two modifiers when Win is not one, so a
-/// call never takes a plain Alt+letter from the meeting app.
-pub fn valid_key(s: &str) -> bool {
-    let parts: Vec<&str> = s.split('+').collect();
-    let Some((key, mods)) = parts.split_last() else { return false };
-    let order = ["Ctrl", "Alt", "Shift", "Win"];
-    let mut last = -1i32;
-    for m in mods {
-        match order.iter().position(|o| o == m) {
-            Some(i) if i as i32 > last => last = i as i32,
-            _ => return false,
-        }
-    }
-    let one = key.len() == 1 && key.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
-    one && (mods.len() >= 2 || mods.contains(&"Win"))
-}
-
-/// The plugin's accelerator for a saved key ("Win" is "Super" there).
-pub fn accel(s: &str) -> String {
-    s.replace("Win", "Super")
 }
 
 pub fn flag(st: &Value, key: &str, default: bool) -> bool {
@@ -149,9 +120,8 @@ mod tests {
     #[test]
     fn the_shells_defaults_are_the_schemas() {
         let s = schema();
-        for (name, key) in DEFAULT_KEYS {
-            assert_eq!(s["properties"]["hotkeys"]["properties"][name]["default"], key, "{name}");
-            assert_eq!(hotkey(&Value::Null, name), key);
+        for k in crate::hotkeys::KEYS {
+            assert_eq!(s["properties"]["hotkeys"]["properties"][k.name]["default"], k.accel, "{}", k.name);
         }
         assert_eq!(s["properties"]["tipFrequency"]["default"], tip_frequency(&Value::Null));
         assert_eq!(s["properties"]["stealthDefault"]["default"], flag(&Value::Null, "stealthDefault", true));
@@ -159,19 +129,9 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_key_wins_a_bad_one_falls_back() {
-        let st = json!({"hotkeys": {"help": "Ctrl+Shift+J", "pause": "Alt+P", "mute": "Win+M"}, "tipFrequency": "off"});
-        assert_eq!(hotkey(&st, "help"), "Ctrl+Shift+J");
-        assert_eq!(hotkey(&st, "pause"), "Ctrl+Alt+P", "one modifier without Win is refused");
-        assert_eq!(hotkey(&st, "mute"), "Win+M");
-        assert_eq!(accel("Win+M"), "Super+M");
-        assert_eq!(tip_frequency(&st), "off");
-        for bad in ["", "H", "Ctrl+Alt+", "Alt+Ctrl+H", "Ctrl+Alt+HH", "Ctrl+Alt+h", "Ctrl+Ctrl+H", "Ctrl+Alt+F1"] {
-            assert!(!valid_key(bad), "{bad}");
-        }
-        for ok in ["Ctrl+Alt+H", "Ctrl+Shift+9", "Ctrl+Alt+Shift+Win+Z", "Win+K"] {
-            assert!(valid_key(ok), "{ok}");
-        }
+    fn a_saved_frequency_wins_a_bad_one_falls_back() {
+        assert_eq!(tip_frequency(&json!({"tipFrequency": "off"})), "off");
+        assert_eq!(tip_frequency(&json!({"tipFrequency": "loud"})), "normal");
     }
 
     #[test]

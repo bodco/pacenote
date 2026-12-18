@@ -2,14 +2,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Lang, T } from "./i18n";
 import { optional } from "./optional";
-import { aliases, amount, AGENT_MODELS, clashes, FREQUENCIES, KEY_NAMES, keyFromEvent, type Settings, type SettingsView } from "./settingsmodel";
+import { aliases, amount, AGENT_MODELS, FREQUENCIES, type Settings, type SettingsView } from "./settingsmodel";
 import "./w15.css";
 import { HelpCard } from "./w15help";
 
-type Patch = Partial<Omit<Settings, "budget" | "callAgent" | "hotkeys">> & {
+type Patch = Partial<Omit<Settings, "budget" | "callAgent">> & {
   budget?: Partial<Settings["budget"]>;
   callAgent?: Partial<Settings["callAgent"]>;
-  hotkeys?: Partial<Settings["hotkeys"]>;
 };
 
 export function useSettings() {
@@ -57,39 +56,12 @@ function Check({ label, on, set, hint }: { label: string; on: boolean; set: (v: 
   );
 }
 
-function KeyBox({ t, name, value, set }: { t: T; name: string; value: string; set: (v: string) => void }) {
-  const [listening, setListening] = useState(false);
-  return (
-    <p className="row">
-      <span className="grow">{t(`w15.keys.${name}`)}</span>
-      <button
-        aria-label={t("w15.keys.change", { action: t(`w15.keys.${name}`) })}
-        onClick={() => setListening(true)}
-        onBlur={() => setListening(false)}
-        onKeyDown={(e) => {
-          if (!listening) return;
-          e.preventDefault();
-          if (e.key === "Escape") return setListening(false);
-          const k = keyFromEvent(e);
-          if (k) {
-            set(k);
-            setListening(false);
-          }
-        }}
-      >
-        {listening ? t("w15.keys.press") : value}
-      </button>
-    </p>
-  );
-}
-
 export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; onAppearance?: (mode: string) => void }) {
   const { view, available, error, save } = useSettings();
   const [names, setNames] = useState<string | null>(null);
   if (!available) return null;
   if (!view) return <p className="muted">{t("w15.settings.loading")}</p>;
   const s = view.settings;
-  const keyClash = clashes(s.hotkeys);
   return (
     <>
       {error && <p className="bad" role="alert">{t("w15.settings.notSaved", { what: error })}</p>}
@@ -108,11 +80,6 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
         <Check label={t("w15.tips.web")} on={s.threadWeb} set={(v) => save({ threadWeb: v })} />
         <Check label={t("w15.tips.stealth")} hint={t("w15.tips.stealthHint")} on={s.stealthDefault} set={(v) => save({ stealthDefault: v })} />
         <Check label={t("w15.tips.speakers")} on={s.speakersEnabled} set={(v) => save({ speakersEnabled: v })} />
-      </Card>
-      <Card id="h-keys" title={t("w15.keys.title")}>
-        <p className="muted">{t("w15.keys.hint")}</p>
-        {KEY_NAMES.map((k) => <KeyBox key={k} t={t} name={k} value={s.hotkeys[k]} set={(v) => save({ hotkeys: { [k]: v } })} />)}
-        {keyClash.length > 0 && <p className="bad">{t("w15.keys.clash")}</p>}
       </Card>
       <Card id="h-names" title={t("w15.names.title")}>
         <label>
