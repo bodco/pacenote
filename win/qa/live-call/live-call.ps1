@@ -425,20 +425,16 @@ try {
         $dlg = Wait-Until { $w = Windows-Of $proc.Id | Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1; if (-not $w) { $m = Main-Window; if ($m) { $w = $m.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition($AE::ClassNameProperty, '#32770'))) } }; $w } 15
         if ($dlg) {
             $target = Join-Path $Shots "$runId-notes.md"
-            # the file name box: an Edit with id 1001 (its ComboBox shares the id), else the dialog's first Edit
-            Start-Sleep 1; $edits = @($dlg.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))))
-            $fn = @($edits | Where-Object { $_.Current.AutomationId -eq '1001' }) + $edits | Select-Object -First 1
-            $btn = { param($id) $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, $id))) }
-            if (-not $fn) { Check 'notes: Save as dialog has a file name box' $false "$($edits.Count) edits"; [void](Press (& $btn '2')) }
-            else {
-            # the dialog's UI Automation answers slowly while it fills its folder view: ask again
-            $set = $false; for ($i = 0; $i -lt 4 -and -not $set; $i++) { try { $fn.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($target); $set = $true } catch { Start-Sleep 2 } }
-            if ($set) { try { [void](Press (& $btn '1')) } catch { $set = $false } }
-            if (-not $set) { Note 'the Save as dialog did not take the file name (UI Automation timed out): cancelled it'; try { [void](Press (& $btn '2')) } catch {} }
+            # the dialog opens in front with the file name box focused, as for a person: type the name and Enter
+            # (its UI Automation times out while it fills the folder view)
+            Start-Sleep 2
+            $front = [PnWin]::Front()
+            [System.Windows.Forms.SendKeys]::SendWait('^a'); [System.Windows.Forms.SendKeys]::SendWait($target); Start-Sleep -Milliseconds 300
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
             $saved = Wait-Until { (Test-Path $target) -and ((Get-Content -Raw -Encoding UTF8 $target) -match 'Friday') } 10
+            if (-not $saved) { Note "Save as: no file after typing the name (window in front was '$front'): Esc"; [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1 }
             Check 'notes: Save as Markdown writes the file' ([bool]$saved) $target
             Check 'notes: the window says it is saved' ([bool](Wait-Until { (Text-Of (Main-Window)) -match (Rx-Lead 'export.saved') } 5))
-            }
         } else { Check 'notes: Save as opens the save dialog' $false }
     } else { Check 'notes: Save as Markdown button' $false }
 
