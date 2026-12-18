@@ -41,13 +41,13 @@ def fake_build(calls):
 
 def test_request_has_the_mac_keys(tmp_path):
     r = SC.request(_req(tmp_path, event={"id": "evt@1", "end": "2026-12-18T15:30:00+02:00"},
-                        sources=[{"path": str(tmp_path)}, {"uri": "https://acme.com"}, {"text": "notes", "title": "Paste"}]))
+                        sources=[{"path": str(tmp_path)}, {"uri": "https://acme.com"}, {"text": "notes", "title": "Paste"}, {"type": "web_page", "uri": "https://acme.com/team", "path": "C:/x.txt", "parent_uri": "https://acme.com", "secret": 1}]))
     assert r["meeting"]["title"] == "Sync with Mike" and r["meeting"]["event_id"] == "evt@1"
     assert r["meeting"]["end"].startswith("2026-12-18T15:30"), "B25: the calendar end reaches meeting_ref"
     assert r["language"] == "en" and r["languages"] == ["en", "uk"]
     assert r["base"].replace("\\", "/").endswith("live/2026-12-18-sync-with-mike/prep-2026-12-18-1500-sync-with-mike")
     assert r["reuse"] is True and r["on_too_much"] == "passes" and r["timeout"] == 1500
-    assert [s.get("type") for s in r["sources"]] == ["folder", None, "text"]
+    assert [s.get("type") for s in r["sources"]] == ["folder", None, "text", "web_page"] and "secret" not in r["sources"][3]
     assert any(d.startswith("Read(") and "support" in d for d in r["deny_read"])
     live = SC.request(_req(tmp_path, live={"transcript": str(tmp_path / "x.md")}, correction="It is Friday"))
     assert live["reuse"] is False and live["control_wait_s"] == 0

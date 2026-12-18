@@ -148,6 +148,10 @@ def request(req: dict, now: dt.datetime | None = None) -> dict:
     for s in req.get("sources") or []:
         if not isinstance(s, dict):
             continue
+        if s.get("type") == "web_page" and s.get("uri"):     # a page read by Research a site (webfetch)
+            sources.append({k: s[k] for k in ("type", "uri", "title", "path", "parent_uri", "empty", "cut", "why")
+                            if k in s})
+            continue
         if s.get("uri"):
             sources.append({"uri": s["uri"], **({"title": s["title"]} if s.get("title") else {})})
         elif s.get("text"):
@@ -160,9 +164,6 @@ def request(req: dict, now: dt.datetime | None = None) -> dict:
                 if s.get("days"):
                     item["days"] = int(s["days"])
             sources.append(item)
-        if isinstance(s, dict) and s.get("parent_uri") and sources:
-            sources[-1]["parent_uri"] = s["parent_uri"]
-            sources[-1]["type"] = "web_page"
     live = req.get("live") or {}
     if live.get("transcript"):
         sources.append({"path": live["transcript"], "type": "transcript", "title": "The call so far"})
