@@ -4,8 +4,8 @@
 // Prod: the installer and latest.json go to the site source (public/pacenote/win/, served as
 // https://pacenote.bodco.pm/win/), and pacenote-builds.json gets standard.win. The site is built and published
 // separately, with the release (pacenote-ship). Dev: both files go to the Dev server's /opt/pacenote/updates/win/
-// (https://pacenote-volya-api.bodco.pm/updates/win/), the same folder Caddy serves the Mac Dev DMG from, and
-// pacenote-builds.json gets volya.win. Run it after `npm run build:<line>` and `node scripts/feed.mjs <line>`.
+// (the line's `updates` address), the same folder Caddy serves the Mac Dev DMG from, and
+// pacenote-builds.json gets the Dev build's win. Run it after `npm run build:<line>` and `node scripts/feed.mjs <line>`.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -15,7 +15,8 @@ import { parseEnv } from "./build-line.mjs";
 import { APP, loadLine } from "./line-config.mjs";
 
 export const SITE = process.env.PN_SITE_SOURCE || join(homedir(), "code", "Bodco", "Control Tower", "Claude outputs", "tower.bodco.pm");
-const BUILD_KEY = { prod: "standard", dev: "volya" };
+// pacenote-builds.json names a build by its variant (app/variants), the Prod variant "pacenote" as "standard"
+const buildKey = (variant) => (variant === "pacenote" ? "standard" : variant);
 
 /// The feed must name an installer in the feed's own folder, of the version it says, signed.
 export function checkFeed(feed, updates, file) {
@@ -28,9 +29,9 @@ export function checkFeed(feed, updates, file) {
 }
 
 /// pacenote-builds.json with this line's Windows build set; the rest stays as it was.
-export function withWin(builds, id, win) {
-  const key = BUILD_KEY[id];
-  if (!key) throw new Error(`unknown line ${id}`);
+export function withWin(builds, variant, win) {
+  const key = buildKey(variant);
+  if (!builds[key]) throw new Error(`no build ${key} in pacenote-builds.json`);
   return { ...builds, [key]: { ...builds[key], win } };
 }
 
@@ -45,7 +46,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (!existsSync(exe)) throw new Error(`no ${file} in ${dir}`);
   const url = checkFeed(feed, line.updates, file);
   const buildsFile = join(SITE, "src", "data", "pacenote-builds.json");
-  const builds = withWin(JSON.parse(readFileSync(buildsFile, "utf8")), id, { version: feed.version, url, bytes: statSync(exe).size });
+  const builds = withWin(JSON.parse(readFileSync(buildsFile, "utf8")), line.variant, { version: feed.version, url, bytes: statSync(exe).size });
   if (id === "prod") {
     const out = join(SITE, "public", "pacenote", "win");
     console.log(`${go ? "" : "would "}copy ${file} and latest.json to ${out}`);
@@ -61,7 +62,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       execFileSync("scp", [...ssh, exe, join(dir, "latest.json"), `${host}:/opt/pacenote/updates/win/`], { stdio: "inherit" });
     }
   }
-  console.log(`${go ? "" : "would "}set ${BUILD_KEY[id]}.win in pacenote-builds.json: ${feed.version}, ${url}`);
+  console.log(`${go ? "" : "would "}set ${buildKey(line.variant)}.win in pacenote-builds.json: ${feed.version}, ${url}`);
   if (go) writeFileSync(buildsFile, JSON.stringify(builds, null, 2) + "\n");
   if (!go) console.log("nothing done: add --go to publish");
 }

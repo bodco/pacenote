@@ -67,10 +67,11 @@ describe("publishing a Windows build", async () => {
   });
 
   it("puts the Windows build next to the line's Mac build", () => {
-    const b = { standard: { version: "0.28.0" }, volya: { version: "0.27.2", url: "u", bytes: 1 } };
+    const dev = loadLine("dev").line.variant;
+    const b = { standard: { version: "0.28.0" }, [dev]: { version: "0.27.2", url: "u", bytes: 1 } };
     const w = { version: "0.2.0", url: "x", bytes: 2 };
-    expect(withWin(b, "dev", w)).toEqual({ ...b, volya: { ...b.volya, win: w } });
-    expect(withWin(b, "prod", w).standard).toEqual({ version: "0.28.0", win: w });
-    expect(() => withWin(b, "qa", w)).toThrow(/unknown line/);
+    expect(withWin(b, dev, w)).toEqual({ ...b, [dev]: { ...b[dev], win: w } });
+    expect(withWin(b, loadLine("prod").line.variant, w).standard).toEqual({ version: "0.28.0", win: w });
+    expect(() => withWin(b, "qa", w)).toThrow(/no build qa/);
   });
 });
