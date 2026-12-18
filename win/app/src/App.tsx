@@ -162,14 +162,16 @@ export function App() {
     },
     reload: load,
     recent, title, setTitle, meLang, setMeLang,
-    startCall: () => {
+    startCall: (over?: string) => {
+      const callTitle = over ?? title;
+      if (over !== undefined) setTitle(over);
       setErr(null);
       setLastFile(null);
       setNotes(null);
       setQuality(null);
       setAfterCall(false);
       setInCall(true);
-      invoke("pn_call_start", { args: { title, meLang, uiLang: lang } }).catch((e) => {
+      invoke("pn_call_start", { args: { title: callTitle, meLang, uiLang: lang } }).catch((e) => {
         setInCall(false);
         report("problem.start", e);
       });

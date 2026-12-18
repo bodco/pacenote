@@ -3,6 +3,7 @@
 
 pub mod call;
 pub mod calls;
+pub mod gcal;
 pub mod hotkeys;
 pub mod job;
 pub mod line;
@@ -60,7 +61,7 @@ impl TipsPage {
 }
 
 /// The core the installer carries (resources/core), found once at start.
-struct Bundled(Option<PathBuf>);
+pub struct Bundled(Option<PathBuf>);
 
 /// True while the speech engine is being installed (no speed test meanwhile: the venv may be swapped).
 #[derive(Default)]
@@ -842,7 +843,7 @@ pub fn run() {
         .manage(Installing::default())
         .manage(Call::default())
         .manage(TipsPage::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started])
         .setup(move |app| {
             app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;

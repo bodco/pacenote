@@ -8,6 +8,8 @@ import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
 import { Markdown } from "./markdown";
 import { optional } from "./optional";
+import { UpNext } from "./UpNext";
+import { GoogleCalendar } from "./GoogleCalendar";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 
 /** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
@@ -209,6 +211,7 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
         {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
         {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
       </form>
+      <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
       <h2>{t("home.recent.title")}</h2>
       {c.recent.length === 0 ? (
         <p className="muted" data-testid="recent-empty">{t("home.recent.empty")}</p>
@@ -296,6 +299,7 @@ export function Settings({ c }: { c: Ctx }) {
           <KeyForm c={c} />
         )}
       </section>
+      <GoogleCalendar c={c} />
       <EngineCard c={c} />
       <section className="card" aria-labelledby="h-model">
         <h2 id="h-model">{t("settings.model.title")}</h2>

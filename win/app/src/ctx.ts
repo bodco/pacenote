@@ -30,7 +30,8 @@ export type Ctx = {
   setTitle: (s: string) => void;
   meLang: string;
   setMeLang: (s: string) => void;
-  startCall: () => void;
+  /** Starts a call; `title` overrides the typed title (a call started from Up next). */
+  startCall: (title?: string) => void;
   openCall: (what: "notes" | "folder") => void;
   call: CallView | null;
   now: number;

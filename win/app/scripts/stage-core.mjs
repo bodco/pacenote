@@ -45,7 +45,12 @@ export function stageAudiocap(out, repo = REPO) {
   execFileSync("cargo", ["build", "--release", "--locked", "--manifest-path", join(crate, "Cargo.toml")], { cwd: crate, stdio: "inherit" });
   const dst = join(out, "recorder", "bin", "audiocap.exe");
   mkdirSync(dirname(dst), { recursive: true });
-  copyFileSync(join(crate, "target", "release", "audiocap.exe"), dst);
+  copyFileSync(join(audiocapTarget(crate), "release", "audiocap.exe"), dst);
+}
+
+// Cargo builds into CARGO_TARGET_DIR when it is set (a build folder on another disk), else into the crate's target/.
+export function audiocapTarget(crate, env = process.env) {
+  return env.CARGO_TARGET_DIR ? env.CARGO_TARGET_DIR : join(crate, "target");
 }
 
 // W4 step 6: the Mac's tips window (app/Resources/tips) and its fonts, as the shell's page assets public/tips and
