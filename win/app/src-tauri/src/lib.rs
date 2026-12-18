@@ -859,9 +859,12 @@ async fn pn_calls_search(app: AppHandle, bundled: State<'_, Bundled>, q: String)
 #[tauri::command]
 async fn pn_call_followup(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<serde_json::Value, String> {
     let md = calls::transcript(&project_dir(&app)?, &id)?;
-    let key = secret::get(&secret::target(&line::current().credential_target))?.ok_or("No Claude key is saved")?;
+    let key = secret::get(&secret::target(&line::current().credential_target))?;
+    if key.is_none() && tips::find_claude_cli(std::env::var_os("PATH")).is_none() {
+        return Err("No Claude key is saved and Claude Code is not on this computer".into());
+    }
     let (core, data) = core_and_data(&bundled)?;
-    off_main(move || one_shot(history::followup_cmd(&core.python, &core.root, &data, &md, &key))).await
+    off_main(move || one_shot(history::followup_cmd(&core.python, &core.root, &data, &md, key.as_deref()))).await
 }
 
 /// W10: opens a new email in the default mail app with the draft (a mailto link the shell builds). Returns whether

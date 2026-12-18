@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
 import { copyText, filterLines, followupOf, pageOf, type Followup, type Page } from "./history";
 import { optional } from "./optional";
+import { noAi } from "./account";
 import { NotesBody, ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
 
@@ -74,7 +75,7 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
       );
     });
   };
-  if (c.hasKey === false && !draft) return <p className="muted">{t("callpage.followup.noKey")}</p>;
+  if (noAi(c) && !draft) return <p className="muted">{t("callpage.followup.noKey")}</p>;
   return (
     <div>
       <p className="muted">{t("callpage.followup.body")}</p>

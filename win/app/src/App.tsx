@@ -10,6 +10,7 @@ import { problemOf, type CallRow, type Ctx, type NotesState, type Overview, type
 import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
+import type { AiWay } from "./account";
 import { CallPage } from "./callpage";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
 import { parseProgress, type Progress } from "./setup";
@@ -41,6 +42,11 @@ export function App() {
   const [notes, setNotes] = useState<NotesState | null>(null);
   const [now, setNow] = useState(Date.now());
   const [hasKey, setHasKey] = useState<boolean | null>(null);
+  const [aiReady, setAiReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (hasKey === null) return;
+    optional<AiWay>("pn_ai_way").then((r) => setAiReady(r.available ? r.value.route !== "none" : null), () => setAiReady(null));
+  }, [hasKey]);
   const [recent, setRecent] = useState<CallRow[]>([]);
   const [version, setVersion] = useState<string | null>(null);
   const [upd, setUpd] = useState<Update | null>(null);
@@ -130,7 +136,7 @@ export function App() {
   }, []);
 
   const ctx: Ctx = {
-    t, lang, setLang, ov, hasKey,
+    t, lang, setLang, ov, hasKey, aiReady,
     saveKey: (key) =>
       invoke("pn_key_set", { key }).then(
         () => setHasKey(true),

@@ -35,17 +35,16 @@ pub fn search_cmd(python: &Path, core: &Path, data: &Path, project: &Path, q: &s
 }
 
 /// `python -m livetips_m0.followup --md <transcript>` on Sonnet (the Mac's default), the key in the child's
-/// environment only. Nothing is sent by email: the window shows the draft to edit, copy or open in the mail app.
-pub fn followup_cmd(python: &Path, core: &Path, data: &Path, md: &Path, key: &str) -> Command {
+/// environment only; without a key it goes through Claude Code (route `code`, as the tips engine and the notes). Nothing is sent by email: the window shows the draft to edit, copy or open in the mail app.
+pub fn followup_cmd(python: &Path, core: &Path, data: &Path, md: &Path, key: Option<&str>) -> Command {
     let mut c = one_shot(python, core, data, "livetips_m0.followup");
     c.arg("--md").arg(md).args(["--lang", "auto", "--model", "claude-sonnet-5-5"])
-        .env("CLAUDE_API", key)
         .env_remove("ANTHROPIC_API_KEY")
         .env("LT_AI_JOB", "after")
-        .env("LT_AI_ROUTE", "api")
         .env("LT_AI_AUTO", "0")
         .env("LT_AI_STAGE", "followup")
         .env("LT_AI_STATE", data.join("state").join("ai-state.json"));
+    crate::tips::ai_env(&mut c, key);
     c
 }
 
@@ -141,8 +140,12 @@ mod tests {
         let s = search_cmd(py, core, data, Path::new("C:\\p"), "budget");
         let args: Vec<_> = s.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args, ["-m", "livetips_m0.call_history", "search", "--root", "C:\\p", "--q", "budget", "--k", "20"]);
-        let f = followup_cmd(py, core, data, md, "k");
+        let f = followup_cmd(py, core, data, md, Some("k"));
         assert_eq!(env(&f, "CLAUDE_API"), Some(Some("k".into())));
+        assert_eq!(env(&f, "LT_AI_ROUTE"), Some(Some("api".into())));
         assert_eq!(env(&f, "ANTHROPIC_API_KEY"), Some(None));
+        let f = followup_cmd(py, core, data, md, None);
+        assert_eq!(env(&f, "LT_AI_ROUTE"), Some(Some("code".into())), "no key: the follow-up goes through Claude Code");
+        assert_eq!(env(&f, "CLAUDE_API"), Some(None));
     }
 }

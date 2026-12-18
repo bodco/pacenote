@@ -161,7 +161,7 @@ pub fn ai_route(key: Option<&str>) -> &'static str {
     }
 }
 
-fn ai_env(c: &mut Command, key: Option<&str>) {
+pub(crate) fn ai_env(c: &mut Command, key: Option<&str>) {
     let route = ai_route(key);
     c.env("LT_AI_ROUTE", route);
     match key.filter(|_| route == "api") {

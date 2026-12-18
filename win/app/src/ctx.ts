@@ -17,6 +17,8 @@ export type Ctx = {
   setLang: (l: Lang) => void;
   ov: Overview | null;
   hasKey: boolean | null;
+  /** W12: the AI is reachable, by the key or by Claude Code (`pn_ai_way`); null until known or in an older build. */
+  aiReady?: boolean | null;
   saveKey: (key: string) => Promise<void>;
   clearKey: () => void;
   choice: Choice | null;
