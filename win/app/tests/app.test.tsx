@@ -96,7 +96,7 @@ describe("Home and Settings", () => {
     answers.pn_calls_list = [{ id: "2026-12-16-2121-weekly.app.md", title: "Weekly sync with Mike", date: "2026-12-16", time: "21:21", minutes: 34, hasNotes: true }];
     answers.pn_call_notes = "# Notes\n- <script>window.__x=1</script>\n- <img src=x onerror=\"window.__x=1\">\n- [click](javascript:alert(1))\n- **Emily** sends the plan";
     render(<App />);
-    fireEvent.click(await screen.findByLabelText("Open the notes of Weekly sync with Mike"));
+    fireEvent.click(await screen.findByLabelText("Open the call Weekly sync with Mike"));
     const body = await screen.findByTestId("notes-body");
     expect(body.querySelector("script, img, a")).toBeNull();
     expect(body.textContent).toContain("<script>window.__x=1</script>");
@@ -183,7 +183,7 @@ describe("problems speak the window's language, raw text only under Details", ()
     answers.pn_calls_list = [{ id: "2026-12-16-2121-weekly.app.md", title: "Weekly sync with Mike", date: "2026-12-16", time: "21:21", minutes: 34, hasNotes: true }];
     answers.pn_call_notes = new Error("Access is denied. (os error 5)");
     render(<App />);
-    fireEvent.click(await screen.findByLabelText("Open the notes of Weekly sync with Mike"));
+    fireEvent.click(await screen.findByLabelText("Open the call Weekly sync with Mike"));
     const box = await screen.findByTestId("notes-error");
     expect(box.textContent).toContain("Could not open the notes.");
     rawOnlyInDetails(box, "Access is denied. (os error 5)");
