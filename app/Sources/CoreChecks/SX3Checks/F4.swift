@@ -106,10 +106,46 @@ func sx3F4Sources() {
     expect(page.contains("StorageServerSyncService.policy(for: p)") && page.contains("OrgNoLocalBanner(") && page.contains("policy: data.policy"),
            "SX3 F4: the project page gets the policy and shows the banner")
     expect(wiz.contains("didSet { if sx3 { fixModeForPolicy() } }") && wiz.contains(".onAppear { m.fixModeForPolicy() }"), "SX3 F4: the wizard re-checks the mode when the organization changes and when the storage step opens")
-    expect(svc.contains("defaultSyncedKey") && svc.contains("!d.bool(forKey: defaultSyncedKey)") && svc.contains("StorageSwitchWindow.changed"), "SX3 F4: an unsynced default is sent first, a switch here updates the agreement")
+    expect(svc.contains("defaultSyncedKey") && !svc.contains("!d.bool(forKey: defaultSyncedKey)") && svc.contains("StorageServerSync.defaultToPush(")
+           && svc.contains("StorageSwitchWindow.changed"), "SX3 F4: only a confirmed unsent default is sent first (PB-311), a switch here updates the agreement")
     expect(first.contains("policyFor: StorageServerSyncService.policy(for:)") && !first.contains("showOrgNoLocalNote"), "SX3 F4: the first-start list gets the policy per project")
     sx3F4OwnFiles(page: page, own: src("OwnFilesView.swift"), shots: src("SheetShotsProjectStorage.swift"))
     sx3F4Races(svc: svc)
+    sx3F4NoAutoDefault(svc: svc, first: first, pane: pane)
+}
+
+/// PB-311 (bug): with SX3 on and no default a person chose, the start sent a cached value (left by an earlier build or a
+/// flag flip) with PUT /v1/me/storage. Only a confirmed choice is sent; a cache without the marker reads as M1.
+func sx3F4NoAutoDefault(svc: String, first: String, pane: String) {
+    typealias S = StorageServerSync
+    // nothing chosen: zero PUTs, the default reads as This Mac only
+    expect(S.defaultToPush(cached: nil, confirmed: false, dirty: false) == nil, "PB-311: no cached default, nothing is sent")
+    expect(S.defaultToPush(cached: .serverCopy, confirmed: false, dirty: false) == nil, "PB-311: a stale cached default (never synced) is not sent")
+    expect(S.defaultToPush(cached: .serverCopy, confirmed: false, dirty: true) == nil, "PB-311: a stale cached default marked dirty by a failed send is not sent")
+    expect(S.trustedDefault(cached: .serverCopy, confirmed: false) == nil
+           && StorageWizardDefault.mode(accountDefault: S.trustedDefault(cached: .serverCopy, confirmed: false)) == .local,
+           "PB-311: a cached default nobody confirmed reads as This Mac only")
+    // a confirmed choice is still sent once, and only until it reached the server
+    expect(S.defaultToPush(cached: .serverCopy, confirmed: true, dirty: true) == .serverCopy, "PB-311: a confirmed choice not yet on the server is sent")
+    expect(S.defaultToPush(cached: .server, confirmed: true, dirty: false) == nil, "PB-311: a confirmed choice already on the server is not sent again")
+    expect(S.trustedDefault(cached: .server, confirmed: true) == .server, "PB-311: a confirmed or server-given default is kept")
+    // wiring: the marker is set only by a choice (accountDefaultChosen) or the server's answer, the start drops an
+    // unconfirmed cache, the push refuses a value without the marker, the screens read the gated default
+    let refresh = svc.components(separatedBy: "static func refreshAccountDefault()").last?.components(separatedBy: "static func pushAccountDefault(").first ?? ""
+    let push = svc.components(separatedBy: "static func pushAccountDefault(").last?.components(separatedBy: "static func accountDefaultChosen(").first ?? ""
+    let chosen = svc.components(separatedBy: "static func accountDefaultChosen(").last?.components(separatedBy: "// MARK:").first ?? ""
+    expect(refresh.contains("if !confirmed, StorageFirstRunWindow.cachedDefault != nil") && refresh.contains("d.removeObject(forKey: StorageFirstRunWindow.defaultKey)")
+           && refresh.contains("StorageServerSync.defaultToPush(cached: StorageFirstRunWindow.cachedDefault, confirmed: confirmed"),
+           "PB-311: the start drops an unconfirmed cache and sends only what defaultToPush allows")
+    expect(refresh.components(separatedBy: "pushAccountDefault(").count == 2, "PB-311: the start has a single route to the PUT")
+    expect(push.contains("UserDefaults.standard.bool(forKey: StorageFirstRunWindow.defaultConfirmedKey) else { return }"), "PB-311: the PUT refuses a default without the marker")
+    expect(chosen.contains("set(true, forKey: StorageFirstRunWindow.defaultConfirmedKey)"), "PB-311: a choice made here sets the marker")
+    expect(svc.components(separatedBy: "set(true, forKey: StorageFirstRunWindow.defaultConfirmedKey)").count == 3
+           && !first.contains("set(true, forKey: defaultConfirmedKey)") && !pane.contains("defaultConfirmedKey"),
+           "PB-311: only a choice and the server's answer set the marker")
+    expect(svc.components(separatedBy: "pushAccountDefault(").count == 4, "PB-311: pushAccountDefault is called only from the start and from a choice")
+    expect(first.contains("StorageServerSync.trustedDefault(cached: cachedDefault, confirmed: UserDefaults.standard.bool(forKey: defaultConfirmedKey))"),
+           "PB-311: the saved default the wizard, Settings and the move list read is gated on the marker")
 }
 
 /// PB-285 fix round 2: a default chosen here while the GET was on its way is not replaced by the server's answer, and a
