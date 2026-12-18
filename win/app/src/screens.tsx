@@ -11,6 +11,7 @@ import { LocalAiCard } from "./localai";
 import { Markdown } from "./markdown";
 import { optional } from "./optional";
 import { CallSearch, WeekStats } from "./search";
+import { PrepareCard } from "./prepare";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 
 /** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
@@ -219,6 +220,7 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
         {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
         <AccountNote t={t} goSettings={goSettings} />
       </form>
+      <PrepareCard c={c} />
       <h2>{t("home.recent.title")}</h2>
       {c.recent.length === 0 ? (
         <p className="muted" data-testid="recent-empty">{t("home.recent.empty")}</p>
