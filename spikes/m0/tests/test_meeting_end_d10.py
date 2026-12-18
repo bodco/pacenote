@@ -55,12 +55,12 @@ def test_b_both_quiet_asks_then_stops_after_the_grace():
     assert run(q, 18, 10, lambda t: [], lambda t: 100)[0]
 
 
-def test_c_59_seconds_of_quiet_is_not_enough_60_is():
+def test_c_19_seconds_of_quiet_is_not_enough_20_is():
     p = M.MeetingEndPolicy()
     meeting_then(p)
-    stopped, asked, _, _ = run(p, 12, 100, lambda t: [], lambda t: 59)
+    stopped, asked, _, _ = run(p, 12, 100, lambda t: [], lambda t: 19)
     assert not stopped and not asked
-    assert M.system_is_quiet(60) and not M.system_is_quiet(59)
+    assert M.system_is_quiet(20) and not M.system_is_quiet(19)
     assert not M.system_is_quiet(None) and not M.system_is_quiet("x") and not M.system_is_quiet(True)
 
 

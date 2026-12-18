@@ -1,7 +1,7 @@
 //! D9 and D10 (docs/parity.md): who holds the microphone, for the core's meeting-end rule and for the offer to start
 //! tips. The shell only lists the holders (`audiocap.exe sessions`, WASAPI capture sessions) and writes them to
 //! `state/mic-holders.json` every 2 s during a call; the decision (PB-269: held 10 s, released 4 s, ask 5 s, quiet
-//! system sound 60 s) runs in the recorder (recorder/src/meeting_end.py). With no call, every 20 s a meeting app
+//! system sound 20 s) runs in the recorder (recorder/src/meeting_end.py). With no call, every 20 s a meeting app
 //! (Zoom, Teams) holding the microphone gives one offer per process: a toast and a banner on Home. It never records
 //! by itself. Both are on by default and switch off in Settings (`state/meeting.json`).
 

@@ -10,7 +10,8 @@ public struct MeetingEndPolicy {
     public static let meetingSeen: TimeInterval = 10   // another app held the microphone this long: there is a meeting
     public static let releasedFor: TimeInterval = 4    // it let go for this long (and the system was quiet): ask
     public static let grace: TimeInterval = 5          // then stop, unless the microphone comes back or the PM keeps recording
-    public static let systemQuiet: TimeInterval = 60   // the system channel had no sound for this long
+    /// 18.12 (owner): 60 s made every hang-up look broken (he pressed End call first), 20 s still outlasts a webinar's pause
+    public static let systemQuiet: TimeInterval = 20   // the system channel had no sound for this long
 
     public enum Action: Equatable { case none, ask(left: Int), stop }
     /// What app.log should say (names are added by the caller).

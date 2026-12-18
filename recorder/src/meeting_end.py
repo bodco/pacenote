@@ -22,7 +22,7 @@ STEP = 2.0
 MEETING_SEEN = 10.0     # another app held the microphone this long: there is a meeting
 RELEASED_FOR = 4.0      # it let go for this long (and the system was quiet): ask
 GRACE = 5.0             # then stop, unless the microphone comes back or the person keeps recording
-SYSTEM_QUIET = 60.0     # the system channel had no sound for this long
+SYSTEM_QUIET = 20.0     # the system channel had no sound for this long (18.12: was 60 s, every hang-up looked broken)
 HOLDERS_MAX_AGE = 6.0   # an older holders file is unknown (the shell's poller stopped)
 
 # Processes that are never the meeting. Mac: the speech service (corespeechd) and the screen capture service (replayd).
