@@ -71,7 +71,8 @@ foreach ($x in $turns) {
 }
 $total = $t + [int]($sr * 2)
 $me = [PnMix]::Room($total, 1); $them = [PnMix]::Room($total, 2)
-foreach ($p in $pcm) { [PnMix]::Put($(if ($p[1] -eq 'me') { $me } else { $them }), $p[2], $p[0]) }
+# never through $(...) or an if expression: PowerShell would hand Put a copy of the track
+foreach ($p in $pcm) { if ($p[1] -eq 'me') { [PnMix]::Put($me, $p[2], $p[0]) } else { [PnMix]::Put($them, $p[2], $p[0]) } }
 New-Item -ItemType Directory -Force $Out | Out-Null
 [PnMix]::Wav((Join-Path $Out 'me.wav'), $me)
 [PnMix]::Wav((Join-Path $Out 'them.wav'), $them)
