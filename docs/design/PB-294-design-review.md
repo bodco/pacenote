@@ -1,7 +1,8 @@
 # PB-294 design review: Windows tips window (no dead controls)
 
-Reviewer role: Design. Branch `team/PB-294-win-tips-window`, first reviewed at commit 6fea36d9, re-reviewed at HEAD
-ad9a82ed (see "Re-review 2026-12-18").
+Reviewer role: Design. Branch `team/PB-294-win-tips-window`, first reviewed at commit 6fea36d9, last re-reviewed at HEAD
+3285dcc6 (see the "Re-review 2026-12-18" sections). The Findings below are current to that HEAD; the failed-engine
+toast (EN and UK, with log file names) is described in the re-review for efc629f5 and is an error state, not main path.
 
 ## What was reviewed
 
@@ -74,6 +75,24 @@ the owner rules, and the release pass list below covers what screenshots must sh
   would not be caught on the page side (the Rust test covers it).
 - `NEEDS-PB-294.md` is still in the diff and still says "do not commit"; drop it before merge.
 - Rest of the diff since 24bca36a is main merged in; no tips window UI, token or state change.
+
+## Re-review 2026-12-18 (HEAD 3285dcc6)
+- Screenshots: no folder named for this task in `private/team/shots/` and no `qa/win-1712/`. The one gate there,
+  `gate-rel-0340-shots` (338 PNGs, no manifest to say which branch), was opened: `tips/diff/ready.png` shows the Mac
+  tips page ("Transcribed on this Mac", Home and More buttons, Mac HELP shortcut), so it runs without the Windows prefs
+  and this branch's hidden controls and toasts are not in it. Its diff (Ready vs Waiting copy, yellow Start listening,
+  square buttons, no red action) is a different change, not judged here. Not a blocker (L37); the Windows tips window
+  itself still needs the release pass list below.
+- Waiting state: `no_engine_reply` returns `None` for `Waiting` and `Running`, so HELP NOW goes to the inbox. The panel
+  opens and the engine state is stored in the same first-status step (`lib.rs`), so the window is not usable before the
+  state is known; the reset at call start only stops the last call's line from answering. No dead control found.
+- `git diff 108819b4..HEAD` for `app/` and `win/`: the page test now also pins the failed-engine toast (EN and UK) and
+  the Rust test checks that the page test holds the same line; `lib.rs` resets the engine state to "waiting" at the
+  start of a new call, so last call's "no key" or "failed" line cannot answer HELP NOW in the next call. No UI, token,
+  text or state change; the visible texts are the ones reviewed at efc629f5 (same warn toast, not red, not native).
+- Earlier note (2) is resolved: the page test now pins the failed-engine line. Note (1) stands: file paths
+  (`logs\window.log`) in a user toast are developer-facing; non-blocking, error state only.
+- `NEEDS-PB-294.md` is still in the diff; drop it before merge.
 
 ## Findings
 
