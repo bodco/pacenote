@@ -39,8 +39,10 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     In `win/app/src-tauri/src`: `call.rs` starts and stops the recorder (`control/start.json`), `tips.rs` runs the
     tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
     and the notes, `secret.rs` keeps the Claude key in Credential Manager, `hotkeys.rs` holds the call's
-    global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs). `npm run build:<line>` signs updates only
-    for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed,
+    global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs), `prep.rs` starts the brief before the
+    call (the core's `livetips_m0.prepcall`, the Mac's Claude API way) and its adoption into the call; the window's
+    Prepare is `src/prepare.tsx` with its state in `src/prep.ts`.
+    `npm run build:<line>` signs updates only for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed,
     `scripts/publish-win.mjs <line> [--go]` puts the installer and the feed next to the line's Mac download (release only).
     In `win/app/src`: `notes.tsx` is the notes view (Copy, Save as Markdown); `i18n/` holds the window's own en/uk
     strings, and a string the Mac has comes from `app/Resources/i18n` by the keys in `i18n/shared.json` (picked by

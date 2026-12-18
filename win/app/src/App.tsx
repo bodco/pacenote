@@ -13,6 +13,7 @@ import { optional } from "./optional";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
 import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
+import { prepBaseFor } from "./prep";
 
 type Screen = "home" | "settings";
 
@@ -186,7 +187,7 @@ export function App() {
       setQuality(null);
       setAfterCall(false);
       setInCall(true);
-      invoke("pn_call_start", { args: { title, meLang, uiLang: lang } }).catch((e) => {
+      invoke("pn_call_start", { args: { title, meLang, uiLang: lang, prepBase: prepBaseFor(title) ?? undefined } }).catch((e) => {
         setInCall(false);
         report("problem.start", e);
       });
