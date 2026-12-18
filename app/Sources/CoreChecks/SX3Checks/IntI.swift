@@ -90,7 +90,7 @@ func sx3IntIReplacedVersions() {
     defer { try? FileManager.default.removeItem(at: support) }
     let over = StorageLocalStores.overwritten(in: support)
     expect(over.path == support.appendingPathComponent("sx3/overwritten").path, "SX3 IntI: Replaced versions is <support>/sx3/overwritten (\(over.path))")
-    touch(over.path + "/3f2a1c5e-0000-4000-8000-000000000001/live/2026-12-17-weekly-sync/notes.md.0123456789abcdef", String(repeating: "n", count: 700))
+    touch(over.path + "/project-one/live/2026-12-17-weekly-sync/notes.md.0123456789abcdef", String(repeating: "n", count: 700))
     expect(StorageLocalStores.size(of: over) == 700, "SX3 IntI: the size counts the engine's per-project folders")
     let host = (try? String(contentsOf: intcRepo.appendingPathComponent("spikes/m0/livetips_m0/sx3/host.py"), encoding: .utf8)) ?? ""
     expect(host.contains("session.support / \"sx3\" / \"overwritten\" / self.project_id"), "SX3 IntI: the engine's folder is the one the app reads")
