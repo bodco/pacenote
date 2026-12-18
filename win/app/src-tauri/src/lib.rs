@@ -84,7 +84,7 @@ fn toast(app: &AppHandle, title: &str, body: &str) {
 
 /// D9, D10 (meeting.rs): every 2 s during a call the holders list for the recorder's meeting-end rule; with no call,
 /// every 20 s the offer to start tips when a meeting app takes the microphone. Never records by itself.
-fn meeting_watch(app: AppHandle, slot: Arc<Mutex<Option<Child>>>) {
+fn meeting_watch(app: AppHandle, slot: Arc<Mutex<Option<Child>>>, bundled: Option<PathBuf>) {
     let shell_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
     let me = std::process::id();
     let mut asked: std::collections::HashSet<u32> = Default::default();
@@ -98,8 +98,8 @@ fn meeting_watch(app: AppHandle, slot: Arc<Mutex<Option<Child>>>) {
         if in_call {
             set_offer(&app, None);
             if prefs.stop_on_end {
-                let h = meeting::holders_now(&data).map(|l| meeting::without_ours(l, &data, shell_dir.as_deref(), me));
-                if data.join("bin").join("audiocap.exe").is_file() {
+                if let Some(exe) = meeting::audiocap(bundled.as_deref(), &data) {
+                    let h = meeting::holders_now(&exe).map(|l| meeting::without_ours(l, &data, shell_dir.as_deref(), me));
                     let _ = meeting::write_holders(&data, h.as_deref());
                 }
             } else {
@@ -115,7 +115,8 @@ fn meeting_watch(app: AppHandle, slot: Arc<Mutex<Option<Child>>>) {
             set_offer(&app, None);
             continue;
         }
-        let Some(h) = meeting::holders_now(&data).map(|l| meeting::without_ours(l, &data, shell_dir.as_deref(), me)) else { continue };
+        let Some(exe) = meeting::audiocap(bundled.as_deref(), &data) else { continue };
+        let Some(h) = meeting::holders_now(&exe).map(|l| meeting::without_ours(l, &data, shell_dir.as_deref(), me)) else { continue };
         let current = app.state::<Offer>().0.lock().ok().and_then(|g| g.clone());
         if let Some((pid, _)) = current {
             if !h.iter().any(|x| x.pid == pid) {
@@ -982,9 +983,10 @@ pub fn run() {
         .manage(Offer::default())
         .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_set_lang, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set])
         .setup(move |app| {
-            app.manage(Bundled(sidecar::bundled_core(app.path().resource_dir().ok())));
+            let core = sidecar::bundled_core(app.path().resource_dir().ok());
+            app.manage(Bundled(core.clone()));
             let (handle, slot) = (app.handle().clone(), app.state::<Call>().0.clone());
-            std::thread::spawn(move || meeting_watch(handle, slot));
+            std::thread::spawn(move || meeting_watch(handle, slot, core));
             let open = MenuItem::with_id(app, "open", format!("Open {}", l.product_name), true, None::<&str>)?;
             let start = MenuItem::with_id(app, "start", "Start call...", true, None::<&str>)?;
             let end = MenuItem::with_id(app, "end", "End call", false, None::<&str>)?;

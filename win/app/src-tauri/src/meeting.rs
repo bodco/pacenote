@@ -138,12 +138,15 @@ pub fn texts(lang: &str, app: &str) -> Texts {
     }
 }
 
-/// `<data>\bin\audiocap.exe sessions`, without a console window. None when it is missing or Windows cannot say.
-pub fn holders_now(data: &Path) -> Option<Vec<Holder>> {
-    let exe = data.join("bin").join("audiocap.exe");
-    if !exe.is_file() {
-        return None;
-    }
+/// The audiocap.exe to ask: the installer's own copy (`<core>\recorder\bin`), which is this build's even before the
+/// first call after an update copies it to `<data>\bin` (an older copy there has no `sessions`), else `<data>\bin`.
+pub fn audiocap(bundled: Option<&Path>, data: &Path) -> Option<PathBuf> {
+    let own = bundled.map(|b| b.join("recorder").join("bin").join("audiocap.exe")).filter(|p| p.is_file());
+    own.or_else(|| Some(data.join("bin").join("audiocap.exe")).filter(|p| p.is_file()))
+}
+
+/// `audiocap.exe sessions`, without a console window. None when it is missing or Windows cannot say.
+pub fn holders_now(exe: &Path) -> Option<Vec<Holder>> {
     let mut c = Command::new(exe);
     c.arg("sessions");
     #[cfg(windows)]
@@ -275,6 +278,20 @@ mod tests {
         assert!(answer(&d, "maybe").is_err());
         assert_eq!(meet_end_js(&json!({"meeting_end": {"left": 3}})), "window.LiveTips && LiveTips.setMeetEnd({left: 3})");
         assert_eq!(meet_end_js(&json!({"state": "recording"})), "window.LiveTips && LiveTips.setMeetEnd(null)");
+    }
+
+    #[test]
+    fn the_installers_audiocap_comes_first() {
+        let d = tmp("audiocap");
+        let (core, data) = (d.join("core"), d.join("data"));
+        assert_eq!(audiocap(Some(&core), &data), None);
+        fs::create_dir_all(data.join("bin")).unwrap();
+        fs::write(data.join("bin").join("audiocap.exe"), b"old").unwrap();
+        assert_eq!(audiocap(Some(&core), &data), Some(data.join("bin").join("audiocap.exe")));
+        fs::create_dir_all(core.join("recorder").join("bin")).unwrap();
+        fs::write(core.join("recorder").join("bin").join("audiocap.exe"), b"new").unwrap();
+        assert_eq!(audiocap(Some(&core), &data), Some(core.join("recorder").join("bin").join("audiocap.exe")));
+        assert_eq!(audiocap(None, &data), Some(data.join("bin").join("audiocap.exe")));
     }
 
     #[test]
