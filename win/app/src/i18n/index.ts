@@ -1,6 +1,9 @@
-// The window's words (PB-295): en.json and uk.json hold the same keys (tests/i18n.test.ts checks it).
+// The window's words (PB-295): en.json and uk.json hold the same keys (tests/i18n.test.ts checks it). H12: a string the
+// Mac already has is used under the Mac's key from app/Resources/i18n (the keys in shared.json, see vite.config.ts),
+// so the two clients say it the same way; en.json and uk.json hold only what the Mac does not.
 import en from "./en.json";
 import uk from "./uk.json";
+import mac from "virtual:pn-mac-i18n";
 // W12: the account's words in their own tables (account.en.json, account.uk.json), merged here
 import accountEn from "./account.en.json";
 import accountUk from "./account.uk.json";
@@ -10,14 +13,14 @@ export const LANGS: Lang[] = ["en", "uk"];
 export type Vars = Record<string, string | number>;
 export type T = (key: string, vars?: Vars) => string;
 
-const TABLES: Record<Lang, Record<string, string>> = { en: { ...en, ...accountEn }, uk: { ...uk, ...accountUk } };
+const TABLES: Record<Lang, Record<string, string>> = { en: { ...mac.en, ...en, ...accountEn }, uk: { ...mac.uk, ...uk, ...accountUk } };
 const STORE_KEY = "pn.lang";
 
 export function isLang(v: unknown): v is Lang {
   return v === "en" || v === "uk";
 }
 
-/** The saved choice, else the Windows display language (Ukrainian -> uk), else English. */
+/** The saved choice (per line: each line has its own identifier, so its own WebView2 profile and storage), else the Windows display language (Ukrainian -> uk), else English. */
 export function initialLang(): Lang {
   try {
     const saved = globalThis.localStorage?.getItem(STORE_KEY);

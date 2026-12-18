@@ -71,7 +71,7 @@ export function GoogleCalendar({ c }: { c: Ctx }) {
                       {confirm === a.email ? (
                         <span role="alertdialog" aria-label={t("google.remove")}>
                           {t("google.confirm")} <button onClick={() => remove(a.email)}>{t("app.remove")}</button>
-                          <button onClick={() => setConfirm(null)}>{t("app.cancel")}</button>
+                          <button onClick={() => setConfirm(null)}>{t("common.cancel")}</button>
                         </span>
                       ) : (
                         <button onClick={() => setConfirm(a.email)}>{t("google.remove")}</button>

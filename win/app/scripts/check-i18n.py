@@ -14,5 +14,6 @@ for f in glob.glob(base + "src/**/*", recursive=True) + glob.glob(base + "tests/
 used = set()
 for f in glob.glob(base + "src/*.ts*"):
     used |= set(re.findall(r'\bt\(\s*"([\w.]+)"', open(f, encoding="utf-8").read()))
-print("missing", [k for k in used if k not in en])
+shared = set(json.load(open(base + "src/i18n/shared.json", encoding="utf-8")))
+print("missing", [k for k in used if k not in en and k not in shared])
 print("unused", [k for k in en if k not in used and not k.startswith(("call.state", "lang."))])

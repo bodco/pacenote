@@ -18,9 +18,10 @@ pub const BRIDGE: &str = r#"(function () {
 })();"#;
 
 /// The page's remembered settings before its own script runs (`window.LT_PREFS`, as Prompter.swift sets them): the
-/// interface language and the Windows shortcuts, so the page names Ctrl+Alt+H and not the Mac's Control-Option-H.
-pub fn prefs_script(ui_lang: &str) -> String {
-    let prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": crate::hotkeys::display_json()});
+/// interface language and the person's Windows shortcuts, so the page names Ctrl+Alt+H (or the combination chosen in
+/// Settings) and not the Mac's Control-Option-H.
+pub fn prefs_script(ui_lang: &str, keys: &crate::hotkeys::Keys) -> String {
+    let prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": keys.display_json()});
     format!("window.LT_PREFS = {prefs};")
 }
 
@@ -246,7 +247,8 @@ pub fn find_notes(md: &Path) -> Option<PathBuf> {
     [dir.join(&want), dir.join(".work").join(&want)].into_iter().find(|p| p.exists())
 }
 
-/// What a message of the page asks the shell to do. Slice 1 acts on the call itself; the rest is logged.
+/// What a message of the page asks the shell to do. Slice 1 acts on the call itself and the tip actions; the rest is
+/// logged.
 #[derive(Debug, PartialEq)]
 pub enum Action {
     EndCall,
@@ -255,6 +257,9 @@ pub enum Action {
     Ask(String),
     /// A window setting for the recorder and the engine (pause, languages, who is who), as the Mac writes it.
     Setting(String, Value),
+    /// "Correct context": the correction goes to the engine at once. Windows has no live prep yet, so the old agenda
+    /// comes back right after it (the Mac writes context_restore_agenda when its new prep cannot start).
+    Correct(String),
     Ready,
     Log(String),
     /// D10: the answer to the meeting-end question, "keep" or "stop" (the recorder reads control/meetend)
@@ -279,6 +284,20 @@ pub fn action(m: &Value) -> Action {
             }
             _ => Action::Ignore,
         },
+        // Prompter.swift handleAction: "shorter" is a typed ask the engine answers as usual (the card says "Shorter").
+        "shorter" => match m.get("say").and_then(|v| v.as_str()) {
+            Some(say) if !say.is_empty() => Action::Ask(format!("shorter: one sentence I can say now, same facts: {say}").chars().take(2000).collect()),
+            _ => Action::Ignore,
+        },
+        "said" => Action::Setting("tip_feedback".into(), Value::String(format!("used|{}", m.get("key").and_then(|v| v.as_str()).unwrap_or("")))),
+        "rate" => match rating(m) {
+            Some(v) => Action::Setting("tip_feedback".into(), Value::String(v)),
+            None => Action::Ignore,
+        },
+        "correct-context" => match m.get("text").and_then(|v| v.as_str()) {
+            Some(t) if !t.trim().is_empty() => Action::Correct(t.to_string()),
+            _ => Action::Ignore,
+        },
         "ready" => Action::Ready,
         "meetend" if item == "keep" || item == "stop" => Action::MeetEnd(item.to_string()),
         "usage" | "size" | "pref" => Action::Ignore,
@@ -289,6 +308,36 @@ pub fn action(m: &Value) -> Action {
         )),
         other => Action::Log(format!("not on Windows yet: {other} {item}").trim_end().to_string()),
     }
+}
+
+/// The tip_feedback value of a rating (0.9.4, rules/learning.yaml > tip_rating), as Prompter.swift builds it:
+/// `<verdict>|<key>[|r=<reasons>][|c=<comment>]`; verdict used, partly or not_useful, known reasons only, the comment
+/// without "|" and at most 300 characters.
+pub fn rating(m: &Value) -> Option<String> {
+    let v = m.get("verdict").and_then(|x| x.as_str()).filter(|v| ["used", "partly", "not_useful"].contains(v))?;
+    let key = m.get("key").and_then(|x| x.as_str()).filter(|k| !k.is_empty())?;
+    const KNOWN: [&str; 5] = ["wrong_fact", "late", "too_long", "off_topic", "not_for_client"];
+    let reasons: Vec<&str> = m
+        .get("reasons")
+        .and_then(|x| x.as_array())
+        .map(|a| a.iter().filter_map(|r| r.as_str()).filter(|r| KNOWN.contains(r)).collect())
+        .unwrap_or_default();
+    let comment = m.get("comment").and_then(|x| x.as_str()).unwrap_or("").replace('|', "/");
+    let comment = comment.trim();
+    let mut out = format!("{v}|{key}");
+    if !reasons.is_empty() {
+        out += &format!("|r={}", reasons.join(","));
+    }
+    if !comment.is_empty() {
+        out += &format!("|c={}", comment.chars().take(300).collect::<String>());
+    }
+    Some(out)
+}
+
+/// The two inbox lines of a context correction: {"kind": "context_correction", "text", "t"}, then
+/// {"kind": "context_restore_agenda", "t"} (no live prep on Windows, see Action::Correct).
+pub fn correction_lines(t: &str, text: &str) -> [String; 2] {
+    [json!({"kind": "context_correction", "text": text, "t": t}).to_string(), json!({"kind": "context_restore_agenda", "t": t}).to_string()]
 }
 
 pub fn hms() -> String {
@@ -434,8 +483,39 @@ mod tests {
         assert_eq!(action(&json!({"action": "meetend", "item": "stop"})), Action::MeetEnd("stop".into()));
         assert!(matches!(action(&json!({"action": "meetend", "item": "x"})), Action::Log(_)));
         assert_eq!(action(&json!({"action": "usage", "e": "x"})), Action::Ignore);
-        assert_eq!(action(&json!({"action": "rate", "id": 3})), Action::Log("not on Windows yet: rate".into()));
+        assert_eq!(action(&json!({"action": "liveprep", "a": "start"})), Action::Log("not on Windows yet: liveprep".into()));
         assert!(matches!(action(&json!({"action": "jserror", "where": "feed", "msg": "boom"})), Action::Log(s) if s.contains("boom")));
+    }
+
+    #[test]
+    fn tip_actions_reach_the_engine_as_on_the_mac() {
+        // rate: the engine's tip_feedback value, unknown reasons dropped, "|" in the comment kept out of the format
+        let r = json!({"action": "rate", "id": 3, "key": "t:12", "verdict": "not_useful", "reasons": ["late", "boring", "too_long"], "comment": " a|b "});
+        assert_eq!(action(&r), Action::Setting("tip_feedback".into(), json!("not_useful|t:12|r=late,too_long|c=a/b")));
+        assert_eq!(action(&json!({"action": "rate", "key": "t:1", "verdict": "used"})), Action::Setting("tip_feedback".into(), json!("used|t:1")));
+        assert_eq!(action(&json!({"action": "rate", "key": "t:1", "verdict": "great"})), Action::Ignore);
+        assert_eq!(action(&json!({"action": "rate", "key": "", "verdict": "used"})), Action::Ignore);
+        let long = "x".repeat(400);
+        assert!(matches!(action(&json!({"action": "rate", "key": "k", "verdict": "partly", "comment": long})),
+            Action::Setting(_, Value::String(s)) if s == format!("partly|k|c={}", "x".repeat(300))));
+        // said: the tip was used
+        assert_eq!(action(&json!({"action": "said", "id": 4, "key": "t:4"})), Action::Setting("tip_feedback".into(), json!("used|t:4")));
+        // shorter: a typed ask with the tip's text
+        assert_eq!(
+            action(&json!({"action": "shorter", "id": 5, "say": "We can start with ten seats."})),
+            Action::Ask("shorter: one sentence I can say now, same facts: We can start with ten seats.".into())
+        );
+        assert_eq!(action(&json!({"action": "shorter", "say": ""})), Action::Ignore);
+        // correct context: the correction, then the old agenda back (no live prep on Windows)
+        assert_eq!(action(&json!({"action": "correct-context", "text": "Emily joins, not Mike"})), Action::Correct("Emily joins, not Mike".into()));
+        assert_eq!(action(&json!({"action": "correct-context", "text": "  "})), Action::Ignore);
+        assert_eq!(
+            correction_lines("10:31:40", "Emily joins"),
+            [
+                "{\"kind\":\"context_correction\",\"t\":\"10:31:40\",\"text\":\"Emily joins\"}".to_string(),
+                "{\"kind\":\"context_restore_agenda\",\"t\":\"10:31:40\"}".to_string()
+            ]
+        );
     }
 
     #[test]
@@ -476,10 +556,14 @@ mod tests {
 
     #[test]
     fn prefs_name_the_windows_keys() {
-        let s = prefs_script("uk");
+        let keys = crate::hotkeys::Keys::default();
+        let s = prefs_script("uk", &keys);
         assert!(s.starts_with("window.LT_PREFS = {") && s.ends_with("};"));
         assert!(s.contains("\"ui_lang\":\"uk\"") && s.contains("\"help\":\"Ctrl+Alt+H\""));
-        assert!(prefs_script("de").contains("\"ui_lang\":\"en\""));
+        assert!(prefs_script("de", &keys).contains("\"ui_lang\":\"en\""));
+        // B9: a combination changed in Settings is the one the page names
+        let mine = keys.with("help", "Ctrl+Shift+F9").unwrap();
+        assert!(prefs_script("en", &mine).contains("\"help\":\"Ctrl+Shift+F9\""));
     }
 
     #[test]

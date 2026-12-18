@@ -43,7 +43,10 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     (`<credentialTarget>/pacenote_session`) and runs the core's `livetips_m0.pn_account` (sign-in, signed entitlements,
     checked with `ed25519_pure.py`), `speakers.rs` pushes `<stem>.speakers.json` to the tips page, Local AI rows come
     from `livetips_m0.local_ai`; without a Claude key the AI goes through Claude Code (route `code`, `tips::ai_route`), `hotkeys.rs` holds the call's
-    global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs), `meeting.rs` lists who holds the
+    global shortcuts (Ctrl+Alt+H, P, M by default, changeable in Settings and kept in `<data>\state\shortcuts.json`,
+    registered only while a call runs), `strip.rs` the floating call strip (its page is `strip.html` + `src/strip.ts`),
+    `prep.rs` starts the brief before the call (the core's `livetips_m0.prepcall`, the Mac's Claude API way) and its
+    adoption into the call; the window's Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. `meeting.rs` lists who holds the
     microphone (`audiocap.exe sessions`) into `state/mic-holders.json` for the meeting-end rule (D10, the rule itself
     is `recorder/src/meeting_end.py`, run by the recorder) and offers to start tips when a meeting app takes the
     microphone (D9). `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
@@ -54,7 +57,11 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `src/GoogleCalendar.tsx` (Settings). The Google Desktop OAuth client is baked in at build time from
     `PACENOTE_GOOGLE_CLIENT_ID` and `PACENOTE_GOOGLE_CLIENT_SECRET` (secrets file, read by `build-line.mjs`); without
     them the build has no Google sign-in. `npm run build:<line>` signs updates only
-    for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
+    for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed,
+    `scripts/publish-win.mjs <line> [--go]` puts the installer and the feed next to the line's Mac download (release only).
+    In `win/app/src`: `notes.tsx` is the notes view (Copy, Save as Markdown); `i18n/` holds the window's own en/uk
+    strings, and a string the Mac has comes from `app/Resources/i18n` by the keys in `i18n/shared.json` (picked by
+    `vite.config.ts` at build time).
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.
