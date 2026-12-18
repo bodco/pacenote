@@ -192,6 +192,7 @@ class Watch:
         self.log = log
         self.active = False       # a holders file was seen in this call
         self.asked = False        # the ask is on the tips page now
+        self.unknown = False      # the holders list was unknown at the last tick (logged once per episode)
 
     def _answer(self) -> str:
         try:
@@ -227,6 +228,9 @@ class Watch:
                 self.policy.asking = False
             return None, None
         self.active = True
+        if holders is None and not self.unknown:
+            self.log("meeting end: the holders list is unknown or stale, counted as held")
+        self.unknown = holders is None
         o = self.policy.tick(holders, call_silent_s, now)
         for n in o.notes:
             self.log(NOTE_LOG[n].format(names=names(holders)))
