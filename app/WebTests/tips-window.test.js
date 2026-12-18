@@ -516,6 +516,13 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       const p = await b.evaluate(`window.__posts.filter((m) => m.action === 'menu').map((m) => m.item)`);
       assert.deepStrictEqual(p, ['end-call']);
     });
+    // the Windows shell calls these guarded (`window.toastMsg && ...`): a renamed hook would fail silently there
+    await test('windows prefs: the no-key line and ask threads reach the page through the hooks the shell calls', async () => {
+      assert.strictEqual(await b.evaluate(`typeof window.toastMsg === 'function' && typeof window.addThreadEvents === 'function' && typeof window.addItems === 'function'`), true);
+      await b.evaluate(`window.toastMsg && window.toastMsg("Tips need a Claude API key. Add it in the main Pacenote window."); true`); await sleep(80);
+      assert.ok(/Claude API key/.test(await b.evaluate(`document.getElementById('toast').textContent`)));
+      assert.ok(/show/.test(await b.evaluate(`document.getElementById('toast').className`)));
+    });
     await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   } finally {
     try { b.ws.close(); } catch (e) {}
