@@ -2588,7 +2588,9 @@ write**. While it is on, Pacenote reads HubSpot as before (tasks, deals, contact
 HubSpot without your confirmation. A new task (by hand or after a call), a tick or reopen of a task, Remove of a task,
 a note and the HubSpot step of "Delete call…" wait in a list above the task settings: each row says what would be
 written (a task's subject, the new status or the id, never a note's text), with **Confirm** and **Skip**. Confirm sends
-the write once (also after a restart) and only to the HubSpot account it was made for; a new task then links its item.
+the write once (also after a restart) and only to the HubSpot account it was made for; a new task then links its item,
+and a confirmed note or task of a call goes into that call's sync log, so its Undo and "Delete call…" find it. A note
+or task whose call was deleted while it waited is dropped on Confirm, nothing sent.
 Skip drops it and sends nothing. Writes that cannot wait in the list (deal fields, the Call log, contacts, companies,
 Leads, Meetings, Emails, an Undo that restores fields) are not made while safe mode is on, and the line says so; an
 Undo that deletes what Pacenote created waits in the list as a delete. Safe mode is on for a new
@@ -4088,11 +4090,14 @@ mode: a preparation needs the server, while a call still records and its files w
 them. Signing in alone sends nothing from your calls: what goes to the server depends on the project's mode (below).
 Audio is never sent to an AI; voice prints never leave your Mac.
 
-**Status: coming, not available yet.** Storage modes are built but switched off (`features.sx3`) in released builds
-until the follow-ups PB-279 to PB-283 land. Today the app shows no storage settings and no choice of mode: every project
-is kept on this Mac only, and a storage mode sends nothing to the Pacenote server (the account and the optional Sync
-setting work as before). The rest of this section, and every mention of a project "kept on the Pacenote
-server" in this document, describes the modes as they will work once they ship.
+**Status: available, on by default (PB-285).** Storage modes are on for everyone who is signed in, unless `features.sx3` is set
+to `false` in config.json. Your existing projects stay on this Mac only: nothing moves to the Pacenote server and no
+data of a project is sent for its mode until you choose a mode for that project (the first-start screen or the project's
+storage page; the account default applies only to new projects, or to all of them when you tick "same mode for all my
+projects"). One case follows the server without asking: if you already moved a project to the Pacenote server on
+another Mac and its folder on this Mac is empty, this Mac takes the server mode too. Nothing is uploaded at that moment (the folder is empty), and from then on
+the project is kept on the server on this Mac as well. An app older than the server's minimum version never writes to a project kept on
+the server; it shows "Update Pacenote".
 
 **Where a project is kept (storage modes).** You choose for each project (with an account default and a one-click
 "same mode for all my projects"; an organization can forbid the first mode for its projects): **on this Mac only** (as

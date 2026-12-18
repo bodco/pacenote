@@ -5550,5 +5550,6 @@
  "hsafe.kind.callDelete": "Delete Call {id}",
  "hsafe.kind.delete": "Delete {object} {id}",
  "hsafe.linked": "This commitment is already linked to a task; nothing was sent.",
- "hsafe.offline": "HubSpot did not answer; it still waits here. Try Confirm again later."
+ "hsafe.offline": "HubSpot did not answer; it still waits here. Try Confirm again later.",
+ "hsafe.callGone": "The call of this write was deleted; nothing was sent."
 }

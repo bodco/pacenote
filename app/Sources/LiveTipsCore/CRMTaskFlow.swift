@@ -565,8 +565,8 @@ public final class CRMTaskFlow {
             guard unlinked() != nil else { return nil }
             let at = portal
             // PB-212: in safe mode the create is held; its Confirm links this item (linkConfirmed)
-            hs.holdContext = ["folder": c.folder, "item": c.id, "portal": at, "stem": logStem]
-            let t = try await hs.createTask(properties, associations: refs)
+            let hold = ["folder": c.folder, "item": c.id, "portal": at, "stem": logStem, "source": "auto"]
+            let t = try await HubSpotHold.$context.withValue(hold) { try await hs.createTask(properties, associations: refs) }
             guard !t.id.isEmpty else { return nil }
             link(c, t.id, at: at)
             if at == portal { tasks.append(t) }
@@ -585,14 +585,8 @@ public final class CRMTaskFlow {
         guard w.kind == "task.create", !taskId.isEmpty, let f = w.context["folder"], let i = w.context["item"],
               let c = CommitmentRegister.load(folder: f).first(where: { $0.id == i }),
               c.status == "open", c.crmTask.isEmpty, c.notionPage.isEmpty else { return }
-        let at = w.context["portal"] ?? portal
-        link(c, taskId, at: at)
-        // an after-call task gets its line in the call's sync log, as afterCall writes it (Delete call finds it there)
-        if let stem = w.context["stem"], !stem.isEmpty,
-           !CRMSyncLog.append([CRMSyncEntry(object: "tasks", action: "create", source: "auto", hubspotId: taskId, fields: ["hs_task_subject"],
-                                            portal: at, label: w.subject)], stem: stem) {
-            error = "HubSpot: the call's sync log could not be saved; the task was made."
-        }
+        link(c, taskId, at: w.context["portal"] ?? portal)
+        // the call's sync log line is written by confirmHeld for every confirmed create (fix round 1), linked or not
     }
 
     private func link(_ c: Commitment, _ id: String, at: String? = nil) {

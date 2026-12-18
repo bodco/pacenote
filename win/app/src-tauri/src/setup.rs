@@ -25,6 +25,34 @@ pub struct Pin {
     pub url: String,
     pub sha256: String,
     pub size: u64,
+    /// What the page calls it ("the voice model"); empty for Python.
+    #[serde(default)]
+    pub name: String,
+    /// W12: the file name in <data>/models (the voice model only).
+    #[serde(default)]
+    pub file: String,
+}
+
+impl Pin {
+    fn label(&self) -> &str {
+        if self.name.is_empty() {
+            "Python"
+        } else {
+            &self.name
+        }
+    }
+}
+
+/// W12 (parity A13): the voice model's pin (win/component/voices.json), when this build carries one.
+pub fn read_voices_pin(core: &Path) -> Option<Pin> {
+    let t = fs::read_to_string(core.join("voices.json")).ok()?;
+    serde_json::from_str::<Pin>(&t).ok().filter(|p| !p.file.is_empty() && !p.file.contains(['\\', '/', ':']))
+}
+
+/// Where the recorder looks for the voice model: <data>/models/<file> (transcriber.py DEFAULTS speaker_model, ROOT =
+/// the line's folder on Windows).
+pub fn voice_model(data: &Path, pin: &Pin) -> PathBuf {
+    data.join("models").join(&pin.file)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -39,6 +67,8 @@ pub struct Status {
     pub ready: bool,
     /// What an install would do now, for the page ("Python 3.13.18, about 22 MB, and 42 packages").
     pub todo: Vec<String>,
+    /// W12: what an install would add that calls do not need (the voice model for speaker names).
+    pub extras: Vec<String>,
 }
 
 pub fn python_exe(data: &Path) -> PathBuf {
@@ -100,7 +130,13 @@ pub fn status(data: &Path, core: &Path) -> Result<Status, String> {
     {
         todo.push("the recorder".into());
     }
-    Ok(Status { ready: todo.is_empty(), todo })
+    let mut extras = vec![];
+    if let Some(v) = read_voices_pin(core) {
+        if !voice_model(data, &v).exists() {
+            extras.push(format!("{}, about {} MB", v.label(), v.size / 1_000_000));
+        }
+    }
+    Ok(Status { ready: todo.is_empty(), todo, extras })
 }
 
 /// One line of progress for the page: plain text, or "PROGRESS <done> <total> <B|pkg>" as setup.sh prints.
@@ -120,7 +156,7 @@ pub fn fetch_verified(mut r: impl Read, out: &Path, pin: &Pin, say: Say) -> Resu
         f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         done += n as u64;
         if done > pin.size {
-            return Err("the Python download is larger than expected: refused".into());
+            return Err(format!("the {} download is larger than expected: refused", pin.label()));
         }
         if last.elapsed() > Duration::from_millis(500) {
             say(format!("PROGRESS {done} {} B", pin.size));
@@ -129,7 +165,7 @@ pub fn fetch_verified(mut r: impl Read, out: &Path, pin: &Pin, say: Say) -> Resu
     }
     say(format!("PROGRESS {done} {} B", pin.size));
     if done != pin.size || hex(&h.finalize()) != pin.sha256 {
-        return Err("checksum mismatch for Python: refused (the file on the server changed)".into());
+        return Err(format!("checksum mismatch for {}: refused (the file on the server changed)", pin.label()));
     }
     Ok(())
 }
@@ -206,7 +242,7 @@ fn download(pin: &Pin, out: &Path, say: Say) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_secs(2));
     }
-    Err(format!("Python could not be downloaded: {last}"))
+    Err(format!("{} could not be downloaded: {last}", pin.label()))
 }
 
 fn install_python(data: &Path, pin: &Pin, stage: &Path, say: Say) -> Result<(), String> {
@@ -281,6 +317,22 @@ pub fn install(data: &Path, core: &Path, say: Say) -> Result<(), String> {
             install_packages(data, &lock_path, say)?;
             have.lock = lock.clone();
             write_installed(data, &have)?;
+        }
+        // W12: the voice model for speaker names (optional: a failed download leaves the call working without names)
+        if let Some(v) = read_voices_pin(core) {
+            let model = voice_model(data, &v);
+            if !model.exists() {
+                say(format!("Downloading {}...", v.label()));
+                let part = stage.join(&v.file);
+                let got = download(&v, &part, say).and_then(|_| {
+                    fs::create_dir_all(model.parent().unwrap_or(data)).map_err(|e| e.to_string())?;
+                    fs::rename(&part, &model).or_else(|_| fs::copy(&part, &model).map(|_| ())).map_err(|e| format!("{}: {e}", model.display()))
+                });
+                match got {
+                    Ok(()) => say(format!("{} is installed", v.label())),
+                    Err(e) => say(format!("{e}. Calls work without speaker names; Install again later.")),
+                }
+            }
         }
         let put = verify_core(core, data)?;
         if !put.is_empty() {
@@ -364,7 +416,7 @@ mod tests {
     }
 
     fn pin_of(bytes: &[u8]) -> Pin {
-        Pin { version: "3.13.18".into(), url: "x".into(), sha256: sha256_hex(bytes), size: bytes.len() as u64 }
+        Pin { version: "3.13.18".into(), url: "x".into(), sha256: sha256_hex(bytes), size: bytes.len() as u64, name: String::new(), file: String::new() }
     }
 
     #[test]
@@ -381,6 +433,33 @@ mod tests {
         // every pinned package is followed by at least one hash (pip --require-hashes refuses otherwise)
         assert_eq!(lock.matches("==").count(), pins.len());
         assert!(lock.matches("--hash=sha256:").count() >= pins.len());
+    }
+
+    #[test]
+    fn the_voice_model_is_pinned_and_asked_for_until_it_is_in_the_models_folder() {
+        let comp = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("component");
+        let v = read_voices_pin(&comp).unwrap();
+        assert!(v.url.starts_with("https://github.com/k2-fsa/sherpa-onnx/releases/download/") && v.url.ends_with(&v.file));
+        assert_eq!((v.sha256.len(), v.label()), (64, "the voice model"));
+        // the same file name the recorder looks for (transcriber.py DEFAULTS speaker_model)
+        let tr = fs::read_to_string(comp.join("..").join("..").join("recorder").join("src").join("transcriber.py")).unwrap();
+        assert!(tr.contains(&format!("\"speaker_model\": \"models/{}\"", v.file)));
+        let (data, core) = (tmp("vm-data"), tmp("vm-core"));
+        fs::copy(comp.join("voices.json"), core.join("voices.json")).unwrap();
+        fs::write(core.join("python.json"), r#"{"version":"3.13.18","url":"u","sha256":"s","size":22000000}"#).unwrap();
+        fs::write(core.join("core.lock"), "").unwrap();
+        let st = status(&data, &core).unwrap();
+        assert_eq!(st.extras, ["the voice model, about 26 MB"]);
+        assert!(!st.todo.iter().any(|t| t.contains("voice")), "calls never wait for the voice model");
+        fs::create_dir_all(data.join("models")).unwrap();
+        fs::write(voice_model(&data, &v), "patched in place by the recorder").unwrap();
+        assert!(status(&data, &core).unwrap().extras.is_empty());
+        let mut bad = v.clone();
+        bad.sha256 = "0".repeat(64);
+        bad.size = 4;
+        let e = fetch_verified(&b"abcd"[..], &data.join("x"), &bad, &mut |_| {}).unwrap_err();
+        assert!(e.contains("the voice model"), "{e}");
+        let _ = (fs::remove_dir_all(&data), fs::remove_dir_all(&core));
     }
 
     #[test]

@@ -112,6 +112,7 @@ final class HubSpotSafeModeStore: ObservableObject {
         queue.portalMessage = L("hsafe.portal")
         queue.linkedMessage = L("hsafe.linked")
         queue.offlineMessage = L("hsafe.offline")
+        queue.callGoneMessage = L("hsafe.callGone")
         queue.onChange = { Task { @MainActor in HubSpotSafeModeStore.shared.reload() } }
         reload()
     }
@@ -131,7 +132,8 @@ final class HubSpotSafeModeStore: ObservableObject {
         }
     }
 
-    /// Confirm: sent once (it leaves the queue first); a new task then links its commitment and the lists refresh.
+    /// Confirm: sent once (it leaves the queue first); a note or a task of a call gets its line in that call's sync log
+    /// (confirmHeld), a new task then links its commitment and the lists refresh.
     func confirm(_ w: HubSpotHeldWrite) {
         guard sending == nil else { return }
         guard let hs = CRMService.shared.connector() as? HubSpotConnector else { line = L("crm.notConnected"); return }
@@ -141,7 +143,8 @@ final class HubSpotSafeModeStore: ObservableObject {
                 let r = try await hs.confirmHeld(w.id, queue: queue)
                 if r.write.kind == "task.create" { HubSpotTasks.shared.linkConfirmed(r.write, taskId: (r.answer["id"] as? String) ?? "") }
                 if r.write.object == "tasks" { HubSpotTasks.shared.refresh() }
-                line = L("hsafe.sent")
+                CRMSyncLogStore.shared.version += 1       // fix round 1: the call's sync log has the new line
+                line = CRMSyncRecorder.status(L("hsafe.sent"), saved: r.logged)
             } catch { line = (error as? CRMError)?.message ?? error.localizedDescription }
             sending = nil
             reload()

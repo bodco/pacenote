@@ -56,7 +56,9 @@ final class HubSpotTasks: ObservableObject {
             if why == HubSpotSafeModeStore.shared.queue.heldMessage { n.toast = .init(text: L("hsafe.heldToast")) }
             else { n.toast = .init(text: L("htask.refused", ["reason": why]), isError: true) }
         case .removed(let undo): n.toast = .init(text: L("htask.removed"), undo: undo)
+        case .removeRefused(let why, _) where why == HubSpotSafeModeStore.shared.queue.heldMessage: n.toast = .init(text: L("hsafe.heldToast"))
         case .removeRefused(let why, let url): n.toast = .init(text: L("htask.removeRefused", ["reason": why]), openURL: url, isError: true)
+        case .undoRefused(_, let why) where why == HubSpotSafeModeStore.shared.queue.heldMessage: n.toast = .init(text: L("hsafe.heldToast"))
         case .undoRefused(let count, let why): n.toast = .init(text: L("htask.undoRefused", ["n": "\(count)", "reason": why]), isError: true)
         case .accountChanged: n.toast = .init(text: L("htask.accountChanged"), isError: true)
         case .relinkCall: n.toast = .init(text: L("htask.relinkCall"), isError: true)

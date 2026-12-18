@@ -118,6 +118,9 @@ safe_mode:
     Takes the write out of the file first, then sends it once past the gate, and only while the key opens the portal it
     was held for (else it goes back with a line). HubSpot's "no" puts it back with the answer; no answer at all does not
     (it may have arrived). A confirmed task create links its register item when the item is still open and unlinked.
+    A confirmed note or task of a call (held with HubSpotHold.context "stem": Apply in Update HubSpot, the tasks after
+    the call) gets its create line in that call's sync log, as an unheld write does, so Undo and Delete call find it;
+    one whose call was deleted meanwhile (no transcript, no sync log) is dropped and nothing is sent.
   skip: drops the write; nothing is sent
   shown: the kind, a task's subject or new status, or the HubSpot id; never a note's text
 scopes: >-

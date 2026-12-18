@@ -118,11 +118,11 @@ func sx3PolicyAndFlag() {
     expect(!p.allows(.local) && p.allows(.server) && p.allows(.serverCopy) && none.allows(.local), "SX3 T1: a policy that forbids M1 allows M2 and M3 only")
     expect(AccountStorageDefault.mode(["default_storage_mode": "server_copy"]) == .serverCopy && AccountStorageDefault.mode(["default_storage_mode": "x"]) == .local
            && AccountStorageDefault.mode(nil) == .local && AccountStorageDefault.mode(["default_storage_mode": 3]) == .local, "SX3 T1: the account default decodes, unknown = M1")
-    // the flag: off by default, on only with an explicit true, never written by reading
+    // the flag: on by default (PB-285), off only with an explicit false, never written by reading
     var cfg = AppConfig()
-    expect(!SX3Flag.on(cfg), "SX3 T1: the flag sx3 is off by default")
+    expect(SX3Flag.on(cfg), "SX3 T1: the flag sx3 is on by default (PB-285)")
     cfg.features = ["evidence_store": true]
-    expect(!SX3Flag.on(cfg), "SX3 T1: another flag does not turn it on")
+    expect(SX3Flag.on(cfg), "SX3 T1: another flag does not turn it off")
     cfg.features = ["sx3": false]
     expect(!SX3Flag.on(cfg), "SX3 T1: an explicit false is off")
     cfg.features = ["sx3": true]

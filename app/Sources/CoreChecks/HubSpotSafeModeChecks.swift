@@ -7,9 +7,15 @@ import LiveTipsCore
 /// The fake with a Call search that finds nothing (the Call step searches by the Pacenote call id after a 404).
 final class SafeModeCallSearch: CRMTransport {
     let inner: FakeHubSpotTasks
+    var notes = 0
     init(_ inner: FakeHubSpotTasks) { self.inner = inner }
     func send(_ method: String, _ path: String, _ body: [String: Any]?) async throws -> (Int, [String: Any], [String: String]) {
         if method == "POST" && path == "/crm/v3/objects/calls/search" { return (200, ["results": [[String: Any]]()], [:]) }
+        // fix round 1: a note gets an id and HubSpot's revision, as HubSpot answers a create
+        if method == "POST" && path == "/crm/v3/objects/notes" {
+            inner.log.append("POST /crm/v3/objects/notes"); notes += 1
+            return (201, ["id": "N\(notes)", "updatedAt": "2026-12-18T10:00:00Z"], [:])
+        }
         return try await inner.send(method, path, body)
     }
 }
@@ -113,6 +119,50 @@ func hubSpotSafeModeChecks() async {
     let retried = await CallDeleteHubSpot.run(ids: ids, connector: callConnector())
     expect(retried == .alreadyGone && restarted.pending.isEmpty && hs.writes().count == mark + 1,
            "pb212: Retry of the call delete step after its Confirm finishes, nothing held again")
+
+    // 3b. fix round 1: a note and a task row held by Apply keep their call; Confirm writes that call's sync log line,
+    // so Delete call lists them (and the log's Undo finds them); a write held without a call gets no call; a call
+    // deleted while its note waited gets nothing
+    let stem = folder + "/2026-12-18-1100-orbit"
+    FileManager.default.createFile(atPath: stem + ".md", contents: Data("# Orbit".utf8))
+    let q2 = HubSpotSafeMode(path: queuePath)
+    let net = SafeModeCallSearch(hs)
+    let apply = HubSpotConnector(transport: net, ownerId: "9", sleep: { _ in }); apply.safeMode = q2
+    let hold = ["stem": stem, "portal": "111", "source": "click"]
+    _ = try? await HubSpotHold.$context.withValue(hold) { try await apply.createNote(text: "Summary of the call", associations: [CRMRef("deals", "D1")]) }
+    _ = try? await HubSpotHold.$context.withValue(hold) { try await apply.createTask(subject: "Send the proposal", due: nil, associations: []) }
+    _ = try? await apply.createNote(text: "Another summary", associations: [])
+    let gone = folder + "/2026-12-17-0900-orbit"
+    _ = try? await HubSpotHold.$context.withValue(["stem": gone, "portal": "111"]) { try await apply.createNote(text: "Old summary", associations: []) }
+    let held3 = await q2.current()
+    let ofCall = held3.filter { $0.context["stem"] == stem }
+    expect(ofCall.map(\.kind).sorted() == ["note", "task.create"] && held3.filter { $0.context["stem"] == nil }.count == 1
+           && hs.writes().count == mark + 1, "pb212 r1: Apply's held note and task keep their call, nothing else does, nothing sent")
+    let confirmer = HubSpotConnector(transport: net, ownerId: "9", sleep: { _ in })
+    var logged: [Bool] = []
+    for w in ofCall { if let r = try? await confirmer.confirmHeld(w.id, queue: q2) { logged.append(r.logged) } }
+    let log = CRMSyncLog.load(path: CRMSyncLog.path(stem: stem))
+    let listed = CallDelete.hubspotExtras(log, connected: "111")
+    let noteRow = listed.first { $0.type == "notes" }
+    expect(logged == [true, true] && hs.writes().count == mark + 3, "pb212 r1: both confirmed writes are sent once and logged")
+    expect(noteRow?.id == "N1" && noteRow?.portal == "111" && noteRow?.revision == "2026-12-18T10:00:00Z" && noteRow?.name == ""
+           && listed.contains { $0.type == "tasks" && !$0.id.isEmpty && $0.name == "Send the proposal" },
+           "pb212 r1: Delete call lists the confirmed note and task (\(listed.map { $0.type + "/" + $0.id }))")
+    let logText = (try? String(contentsOfFile: CRMSyncLog.path(stem: stem), encoding: .utf8)) ?? ""
+    expect(!logText.isEmpty && !logText.contains("Summary of the call"), "pb212 r1: the sync log never holds the note's text")
+    let oldNote = held3.first { $0.context["stem"] == gone }!
+    let refused = try? await confirmer.confirmHeld(oldNote.id, queue: q2)
+    let afterGone = await q2.current()
+    expect(refused == nil && hs.writes().count == mark + 3 && !afterGone.contains { $0.id == oldNote.id }
+           && !FileManager.default.fileExists(atPath: CRMSyncLog.path(stem: gone)),
+           "pb212 r1: a held note of a deleted call is dropped on Confirm, nothing sent, no log made")
+    for w in afterGone { _ = await q2.skip(w.id) }
+    // and Apply in Update HubSpot holds its note and its task row with the call (source: the app target)
+    let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
+    let crmFlow = (try? String(contentsOf: appDir.appendingPathComponent("CRMFlow.swift"), encoding: .utf8)) ?? ""
+    expect(crmFlow.contains("let hold = [\"stem\": base, \"portal\": l.portalId, \"source\": source]")
+           && crmFlow.components(separatedBy: "HubSpotHold.$context.withValue(hold)").count - 1 == 2,
+           "pb212 r1: Apply's note and task row are held with their call")
 
     // 4. safe mode off: the writes go as today
     safeOn = false

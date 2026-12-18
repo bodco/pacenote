@@ -35,8 +35,8 @@ Prod and Dev install side by side and never share data, keys or updates.
 ## A call
 
 1. On Home, type the call's title, choose your language and press Start call (the tray menu has Start call and End
-   call too). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call with
-   notes opens them inside the window. Settings holds the key, the speech engine (with Remove), the speed test,
+   call too). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call opens
+   its call page (see Earlier calls). Settings holds the key, the speech engine (with Remove), the speed test,
    updates, the interface language (English or Ukrainian, the tray follows it and the call's service lines use it) and
    About with the version, the data folder and the server.
 2. Pacenote records two channels: your microphone (the Windows default input, followed when you plug in a headset) and
@@ -61,6 +61,49 @@ Prod and Dev install side by side and never share data, keys or updates.
 The transcript and its notes are in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
 
+## Earlier calls
+
+Every call in the recent list opens its call page:
+
+- Summary: the call's numbers (length, lines, tips, HELP NOW) and its notes, drawn inside the window.
+- Transcript: every line with its time and speaker, and a box to find words in it.
+- Tips: the tips that were shown during the call, with the sentence to say when a tip had one.
+- Follow-up: Write a follow-up email makes a draft email to the people on the call with your Claude key (the same
+  draft the Mac writes). Nothing is sent: edit the subject and the text, then Copy, or Open in mail, which opens a new
+  email in your default mail app (a long text is copied and you paste it).
+- Open folder shows this call's files in Explorer.
+
+Under the recent calls, This week counts the calls, minutes and tips of the last 7 days, and Search the calls finds
+words in the transcripts and notes of all your calls in `Documents\Pacenote`, best match first, on the PC (nothing is
+sent). A result opens its call page.
+
+## Pacenote account
+
+Settings > Pacenote account signs you in with the email and password of your Pacenote account (the same account as on
+the Mac), creates a new one with the 8-digit code from the email, resets a forgotten password, and asks for the 6-digit
+code of your authenticator app (or a recovery code) when two-step sign-in is on. Google sign-in is not on Windows yet:
+an account that only has Google gets a password on the Mac first. The card then shows your plan, a trial's days left
+and what the plan keeps closed; Home says so in one line when you are signed out or the plan has no live tips. The
+plan comes signed by the server and is checked on the PC with the line's key; offline nothing is taken away. The
+session stays in Windows Credential Manager (`<line>/pacenote_session`), the password is never kept.
+
+You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
+Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which
+way the AI goes.
+
+## Speaker names
+
+Install in Settings adds the voice model (about 26 MB, checked against its pinned SHA-256) to `models\`. The next call
+splits the other side into speakers by voice and the tips window lets you name them; the names you give teach the
+voice library in `voices\voices.json`, which stays on this PC and later only suggests names. Calls work without the
+model, with one label for the other side.
+
+## Local AI
+
+Settings > Local AI shows what runs on this PC: the meaning search model (bge-m3 on ONNX Runtime, on the CPU; a GPU
+the computer has is named but not used yet; the model itself is not installed by Windows yet), Ollama (running, with
+its models, installed, or missing) and that live tips always use the cloud AI. Nothing starts or downloads from there.
+
 ## Updates
 
 A build with an update key checks the line's feed (Prod and Dev each have their own) when you press Check for updates,
@@ -68,8 +111,8 @@ installs a signed update and restarts. Updates never install during a call. A lo
 
 ## Not on Windows yet
 
-Projects and the project registry, preparation before the call, Notion, Google and the calendar, speaker names,
-Local AI and the meaning search, the call agent, recording the call's sound or screen, the tips window's settings,
+Projects and the project registry, preparation before the call, Notion, Google and the calendar, Google sign-in,
+organizations, installing the meaning search model, the call agent, recording the call's sound or screen, the tips window's settings,
 ratings and edits (they are logged), and the menu's other items. See docs/parity.md for the plan.
 
 ## Files and logs

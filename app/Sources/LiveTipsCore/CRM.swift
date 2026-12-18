@@ -379,15 +379,13 @@ public final class HubSpotConnector: CRMConnector {
     /// PB-212: HubSpot safe mode (HubSpotSafeMode.swift). Set: every write is held for the person's Confirm (or refused
     /// when it cannot be queued) and nothing that changes HubSpot is sent; reads go as before.
     public var safeMode: HubSpotSafeMode?
-    /// PB-212: what a held write keeps for the app after its Confirm (the register item of a new task).
-    public var holdContext: [String: String] = [:]
 
     /// 429: Retry-After or 1, 2, 4 s, three times; other errors become one line (403 names the missing scope).
     /// `gated` false only for the Confirm of a held write (confirmHeld).
     public func call(_ method: String, _ path: String, _ body: [String: Any]? = nil, gated: Bool = true) async throws -> [String: Any] {
         if gated, let g = safeMode, HubSpotSafeMode.isWrite(method, path) {
             // the portal the caller checked before this write: Confirm sends it only while the key opens that portal
-            var ctx = holdContext
+            var ctx = HubSpotHold.context      // PB-212 fix round 1: task-local, set only around the write it is for
             let seen = revLock.withLock { lastPortal }
             if (ctx["portal"] ?? "").isEmpty { ctx["portal"] = seen.isEmpty ? ((try? await portalId()) ?? "") : seen }
             if await g.hold(method, path, body, context: ctx) != nil {

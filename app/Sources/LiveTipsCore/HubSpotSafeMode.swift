@@ -41,6 +41,7 @@ public final class HubSpotSafeMode: @unchecked Sendable {
     public var portalMessage = "The HubSpot key now opens another account; nothing was sent."
     public var linkedMessage = "This commitment is already linked to a task; nothing was sent."
     public var offlineMessage = "HubSpot did not answer; it still waits here. Try Confirm again later."
+    public var callGoneMessage = "The call of this write was deleted; nothing was sent."
     /// Called after the queue changed (held, confirmed, skipped), on a background thread.
     public var onChange: (() -> Void)?
 
@@ -202,16 +203,46 @@ public final class HubSpotSafeMode: @unchecked Sendable {
     }
 }
 
+/// PB-212 fix round 1: what a write held while `context` is set keeps for its Confirm: "stem" (the call whose sync log
+/// gets the line once it is sent, so Delete call and Undo find it), "portal", "source" ("click", "retry", "auto") and,
+/// for a task from the commitment list, "folder" and "item". Task-local, so it never rides along on another write.
+public enum HubSpotHold {
+    @TaskLocal public static var context: [String: String] = [:]
+}
+
+extension HubSpotSafeMode {
+    /// The call's sync log line of a confirmed create (a note or a task), as Apply and the after-call tasks write it;
+    /// nil for any other write or one held without a call. A note's line never holds its text.
+    public static func logLine(_ w: HubSpotHeldWrite, id: String, revision: String, at: Date = Date()) -> CRMSyncEntry? {
+        guard w.kind == "note" || w.kind == "task.create", let stem = w.context["stem"], !stem.isEmpty, !id.isEmpty else { return nil }
+        let source = w.context["source"].flatMap { $0.isEmpty ? nil : $0 } ?? "click"
+        return CRMSyncEntry(at: at, object: w.object, action: "create", source: source, hubspotId: id,
+                            fields: w.kind == "note" ? ["hs_note_body"] : ["hs_task_subject"], revision: revision,
+                            portal: w.context["portal"] ?? "", label: w.kind == "note" ? "" : w.subject)
+    }
+
+    /// The call a held create was made for is gone (Delete call took its transcript and its sync log): its Confirm
+    /// sends nothing, so a deleted call's summary or task never reaches HubSpot afterwards.
+    static func callGone(_ w: HubSpotHeldWrite) -> Bool {
+        guard w.kind == "note" || w.kind == "task.create", let stem = w.context["stem"], !stem.isEmpty else { return false }
+        let fm = FileManager.default
+        return !fm.fileExists(atPath: stem + ".md") && !fm.fileExists(atPath: CRMSyncLog.path(stem: stem))
+    }
+}
+
 extension HubSpotConnector {
     /// Confirm of one held write: it leaves the queue first, then goes out once, past the gate. HubSpot's "no" puts it
     /// back with the answer; no answer at all puts back an update or a delete (safe to send again), not a create (it
-    /// may have arrived), and says to check in HubSpot.
-    public func confirmHeld(_ id: String, queue q: HubSpotSafeMode) async throws -> (write: HubSpotHeldWrite, answer: [String: Any]) {
+    /// may have arrived), and says to check in HubSpot. A sent create of a call gets its line in that call's sync log
+    /// (`logged` false: the write was made, the line could not be saved).
+    public func confirmHeld(_ id: String, queue q: HubSpotSafeMode) async throws -> (write: HubSpotHeldWrite, answer: [String: Any], logged: Bool) {
         guard let w = await q.take(id) else { throw CRMError(code: 0, message: q.goneMessage) }
         defer { q.onChange?() }
         let body = w.body.isEmpty ? nil : (try? JSONSerialization.jsonObject(with: Data(w.body.utf8))) as? [String: Any]
         // a task for an item that got linked meanwhile (to a twin, or to Notion) would be a second task: dropped
         if await q.itemLinked(w) { throw CRMError(code: 0, message: q.linkedMessage) }
+        // the call was deleted while this waited: dropped, nothing sent
+        if HubSpotSafeMode.callGone(w) { throw CRMError(code: 0, message: q.callGoneMessage) }
         // the ids belong to the portal the write was held for: another portal (or none that answers) sends nothing
         if let at = w.context["portal"], !at.isEmpty {
             let now: String
@@ -223,9 +254,12 @@ extension HubSpotConnector {
             }
         }
         do {
-            return (w, try await call(w.method, w.path, body, gated: false))
+            let answer = try await call(w.method, w.path, body, gated: false)
+            let made = (answer["id"].map { "\($0)" }) ?? ""
+            guard let line = HubSpotSafeMode.logLine(w, id: made, revision: revision(type: w.object, id: made)) else { return (w, answer, true) }
+            return (w, answer, CRMSyncLog.append([line], stem: w.context["stem"] ?? ""))
         } catch let e as CRMError where e.code == 404 && w.method == "DELETE" {
-            return (w, [:])                                          // gone already: what the delete wanted
+            return (w, [:], true)                                    // gone already: what the delete wanted
         } catch let e as CRMError where e.code > 0 {
             var back = w; back.error = e.message
             await q.putBack(back)
