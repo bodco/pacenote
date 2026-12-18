@@ -53,6 +53,13 @@ the owner rules, and the release pass list below covers what screenshots must sh
 - Follow-up (non-blocking): `start_engine` returns `None` also when the key store errors or the engine fails to spawn,
   so a user who has a key could read "Tips need a Claude API key". Rare; distinguish the cases in a later chore.
 
+## Re-review 2026-12-18 (HEAD 24bca36a)
+- `git diff b2eeea74..HEAD` for `win/`, `app/Resources/tips/` and both `windows.md` docs is empty. The only
+  task-related change is a page test in `tips-window.test.js` that pins the toast and the thread hooks the shell calls
+  (checks the no-key text shows in the existing `#toast`); no UI, token, text or state change.
+- Screenshots: no PNG under `private/team/shots/` for this task and no `qa/win-1712/`. Not a blocker (L37); the release
+  pass list below stands.
+
 ## Findings
 
 ### Reads as Pacenote - OK
