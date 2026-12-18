@@ -176,6 +176,8 @@ def test_426_maps_to_upgrade_required(rig):
     out = rig.tr.upload(rig.spec(rig.source()))
     assert (out.state, out.reason) == ("pending", "upgrade_required") and out.problem.min_version == "0.30.0"
     assert out.problem.message == "Update Pacenote" and rig.sleeps == []
+    # PB-285: a client below the server min_client_version writes no M2 or M3 data at all
+    assert rig.server.objects == {} and rig.server.sessions == {}
 
 
 def test_503_returns_the_retry_after_and_does_not_sleep(rig):

@@ -4077,11 +4077,11 @@ mode: a preparation needs the server, while a call still records and its files w
 them. Signing in alone sends nothing from your calls: what goes to the server depends on the project's mode (below).
 Audio is never sent to an AI; voice prints never leave your Mac.
 
-**Status: coming, not available yet.** Storage modes are built but switched off (`features.sx3`) in released builds
-until the follow-ups PB-279 to PB-283 land. Today the app shows no storage settings and no choice of mode: every project
-is kept on this Mac only, and a storage mode sends nothing to the Pacenote server (the account and the optional Sync
-setting work as before). The rest of this section, and every mention of a project "kept on the Pacenote
-server" in this document, describes the modes as they will work once they ship.
+**Status: available, on by default (PB-285).** Storage modes are on for everyone who is signed in, unless `features.sx3` is set
+to `false` in config.json. Your existing projects stay on this Mac only: nothing moves to the Pacenote server and no
+data of a project is sent for its mode until you choose a mode for that project (the first-start screen, the project's
+storage page or the account default). An app older than the server's minimum version never writes to a project kept on
+the server; it shows "Update Pacenote".
 
 **Where a project is kept (storage modes).** You choose for each project (with an account default and a one-click
 "same mode for all my projects"; an organization can forbid the first mode for its projects): **on this Mac only** (as

@@ -79,8 +79,9 @@ while any of F1 to F5 is open, whatever the other rows say. Nobody marks a row b
 | F4 | PB-282 | Real screens for choosing and switching a mode | choosing a mode on the real screens moves the project, GUI steps 1-7 | CoreChecks `IntS` and the GUI test |
 | F5 | PB-283 | Graph upload | the graph is uploaded and the graph counts match | pytest on the graph upload |
 
-Until all five pass, `features.sx3` stays off in released builds and the CHANGELOG, README and user docs call the storage
-modes "coming" (PB-284).
+`features.sx3` is on by default from PB-285 (only an explicit `false` in the config turns it off; nothing in the app
+writes it, and the Prod line has no separate default) and the CHANGELOG, README and user docs no longer call the modes "coming".
+The staging proof of the server routes and the GUI steps stay open owner rows.
 
 ## Owner rows
 

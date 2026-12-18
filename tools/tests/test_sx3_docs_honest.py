@@ -1,7 +1,7 @@
 """PB-284 (SX3 F6): CHANGELOG, README and the user docs say only what users can see.
 
-While `features.sx3` is off (every released build), storage modes are coming, not shipped: no storage settings, every
-project stays on this Mac. These checks read text only; they never start the app or the engine.
+From PB-285 `features.sx3` is on by default: storage modes are shipped, no text may call them "coming", and an existing
+project stays on this Mac until the person chooses. These checks read text only; they never start the app or the engine.
 """
 import re
 from pathlib import Path
@@ -32,38 +32,35 @@ def test_released_0_33_0_no_longer_promises_storage_modes():
     assert "read-only copy" not in rel and "single source of truth" not in rel
 
 
-def test_unreleased_has_one_single_line_storage_entry_naming_the_followups():
+def test_unreleased_has_one_single_line_storage_entry_saying_on_by_default():
     got = storage_bullets(section(CHANGELOG, "Unreleased"))
     assert len(got) == 1
-    entry = got[0].rstrip("\n")
-    assert "\n" not in entry, "one line"
-    for n in ("PB-279", "PB-283", "features.sx3", "PB-122"):
+    entry = got[0].rstrip(chr(10))
+    assert chr(10) not in entry, "one line"
+    for n in ("PB-285", "features.sx3", "PB-122", "on by default"):
         assert n in entry
-    assert "not" in entry.lower() and "this Mac" in entry
+    assert "coming" not in entry.lower() and "this Mac only" in entry and "Update Pacenote" in entry
 
 
 def test_the_too_old_server_entry_stays_released():
     assert "Update Pacenote" in section(CHANGELOG, "0.33.0")
 
 
-def test_user_docs_state_the_modes_are_coming_in_en_and_uk():
+def test_user_docs_say_the_modes_are_available_in_en_and_uk():
     en = DOCS["en"].read_text(encoding="utf-8")
     uk = DOCS["uk"].read_text(encoding="utf-8")
     a = en[en.index("### 14.1z3"):][:6000]
     b = uk[uk.index("### 14.1z3"):][:6000]
-    for text in (a, b):
-        assert "features.sx3" in text
-        assert "PB-279" in text and "PB-283" in text
-    assert "coming" in a.lower() and "not available" in a.lower()
-    assert "незабаром" in b.lower() and "недоступн" in b.lower()
+    assert "available, on by default" in a and "coming, not available" not in a
+    assert "доступно, увімкнено за замовчуванням" in b and "незабаром, поки недоступно" not in b
     assert "this Mac only" in a and "лише на цьому Маку" in b
 
 
-def test_readmes_say_coming_in_en_and_uk():
+def test_readmes_do_not_call_the_modes_coming_in_en_and_uk():
     en = READMES["en"].read_text(encoding="utf-8")
     uk = READMES["uk"].read_text(encoding="utf-8")
-    assert "coming" in en[:2500].lower() and "features.sx3" not in en       # the flag is a developer detail
-    assert "незабаром" in uk[:2800].lower()
+    assert "coming" not in en[:2500].lower() and "features.sx3" not in en
+    assert "незабаром" not in uk[:2800].lower() and "Coming with the storage" not in en
 
 
 def test_no_em_dash_in_the_files_this_task_touches():
