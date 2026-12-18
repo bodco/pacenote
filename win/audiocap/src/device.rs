@@ -261,6 +261,19 @@ mod tests {
         assert!(is_blocked(&upper), "{upper}"); // a localized message: the code decides
     }
 
+    /// The real error types on the activation path (Device::get_iaudioclient returns WasapiError::Windows of a
+    /// windows::core::Error), not a hand-written text: wasapi 0.28 prints "Windows returned an error: {0}" and
+    /// windows-result 0.4 prints the HRESULT as {:#010X}, so the code reaches open_error whatever the message language.
+    #[test]
+    fn the_real_wasapi_error_for_e_accessdenied_is_a_blocked_microphone() {
+        let hr = windows::core::HRESULT(0x8007_0005_u32 as i32);
+        let e = wasapi::WasapiError::Windows(windows::core::Error::from_hresult(hr));
+        assert!(e.to_string().contains("0x80070005"), "{e}");
+        assert!(is_blocked(&open_error(false, "audio client", &e)), "{e}");
+        let other = wasapi::WasapiError::Windows(windows::core::Error::from_hresult(windows::core::HRESULT(0x8889_0004_u32 as i32)));
+        assert!(!is_blocked(&open_error(false, "audio client", &other)), "{other}");
+    }
+
     #[test]
     fn other_errors_and_the_loopback_are_not_taken_for_a_blocked_microphone() {
         let e = open_error(false, "audio client", Mock("Device invalidated (0x88890004)"));
