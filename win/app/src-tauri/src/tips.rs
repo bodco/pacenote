@@ -126,7 +126,7 @@ pub struct EngineFiles<'a> {
 }
 
 /// `python -m livetips_m0.live ...` from <core>/spikes/m0, the key in the child's environment only.
-pub fn engine(python: &Path, core: &Path, data: &Path, f: &EngineFiles, key: &str) -> Result<Command, String> {
+pub fn engine(python: &Path, core: &Path, data: &Path, f: &EngineFiles, key: Option<&str>) -> Result<Command, String> {
     let dir = core.join("spikes").join("m0");
     let log = fs::OpenOptions::new()
         .create(true)
@@ -140,10 +140,9 @@ pub fn engine(python: &Path, core: &Path, data: &Path, f: &EngineFiles, key: &st
         .arg("--state-dir").arg(f.state).arg("--tips-out").arg(f.tips_out).arg("--inbox").arg(f.inbox)
         .current_dir(&dir);
     crate::sidecar::core_env(&mut c, data);
-    c.env("CLAUDE_API", key)
-        .env_remove("ANTHROPIC_API_KEY")
+    ai_env(&mut c, key);
+    c.env_remove("ANTHROPIC_API_KEY")
         .env("LT_AI_JOB", "tips")
-        .env("LT_AI_ROUTE", "api")
         .env("LT_AI_AUTO", "0")
         .env("LT_AI_STAGE", "live")
         .env("LT_AI_STATE", f.state.join("ai-state.json"))
@@ -152,9 +151,34 @@ pub fn engine(python: &Path, core: &Path, data: &Path, f: &EngineFiles, key: &st
     Ok(c)
 }
 
+/// W12: the way to Claude (routing.py routes). With the line's key: the API. Without one: Claude Code (`claude -p`) on
+/// the person's own Claude account, as the Mac does, so a call needs no key of its own; the core finds the CLI on PATH.
+pub fn ai_route(key: Option<&str>) -> &'static str {
+    if key.is_some_and(|k| !k.is_empty()) {
+        "api"
+    } else {
+        "code"
+    }
+}
+
+fn ai_env(c: &mut Command, key: Option<&str>) {
+    let route = ai_route(key);
+    c.env("LT_AI_ROUTE", route);
+    match key.filter(|_| route == "api") {
+        Some(k) => c.env("CLAUDE_API", k),
+        None => c.env_remove("CLAUDE_API"),
+    };
+}
+
+/// Where Claude Code is on this computer (claude.exe, or the npm shim claude.cmd, on PATH), for Settings.
+pub fn find_claude_cli(path: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    let path = path?;
+    std::env::split_paths(&path).find_map(|d| ["claude.exe", "claude.cmd"].iter().map(|n| d.join(n)).find(|p| p.is_file()))
+}
+
 /// The call's notes after the call (CallEngine.writeCallNotes): `python -m livetips_m0.callnotes` on Sonnet, the key
 /// in the child's environment only, output to logs/notes.log.
-pub fn notes(python: &Path, core: &Path, data: &Path, md: &Path, key: &str) -> Result<Command, String> {
+pub fn notes(python: &Path, core: &Path, data: &Path, md: &Path, key: Option<&str>) -> Result<Command, String> {
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -165,10 +189,9 @@ pub fn notes(python: &Path, core: &Path, data: &Path, md: &Path, key: &str) -> R
     c.args(["-m", "livetips_m0.callnotes", "--md"]).arg(md).args(["--model", "claude-sonnet-5-5", "--lang", "auto", "--aliases", ""])
         .current_dir(core.join("spikes").join("m0"));
     crate::sidecar::core_env(&mut c, data);
-    c.env("CLAUDE_API", key)
-        .env_remove("ANTHROPIC_API_KEY")
+    ai_env(&mut c, key);
+    c.env_remove("ANTHROPIC_API_KEY")
         .env("LT_AI_JOB", "after")
-        .env("LT_AI_ROUTE", "api")
         .env("LT_AI_AUTO", "0")
         .env("LT_AI_STAGE", "after_notes")
         .env("LT_AI_STATE", data.join("state").join("ai-state.json"))
@@ -310,6 +333,35 @@ pub fn log_window(data: &Path, s: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn envs(c: &Command) -> std::collections::HashMap<String, Option<String>> {
+        c.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect()
+    }
+
+    #[test]
+    fn without_a_key_the_ai_goes_through_claude_code_and_no_key_is_set() {
+        let d = tmp("route");
+        fs::create_dir_all(d.join("logs")).unwrap();
+        let md = d.join("c.md");
+        let c = notes(Path::new("python"), &d, &d, &md, None).unwrap();
+        let e = envs(&c);
+        assert_eq!(e["LT_AI_ROUTE"].as_deref(), Some("code"));
+        assert_eq!(e["CLAUDE_API"], None, "CLAUDE_API is removed, never inherited");
+        let c = notes(Path::new("python"), &d, &d, &md, Some("sk-ant-test")).unwrap();
+        let e = envs(&c);
+        assert_eq!(e["LT_AI_ROUTE"].as_deref(), Some("api"));
+        assert_eq!(e["CLAUDE_API"].as_deref(), Some("sk-ant-test"));
+        assert_eq!(ai_route(Some("")), "code");
+    }
+
+    #[test]
+    fn claude_code_is_found_on_path_as_exe_or_npm_shim() {
+        let d = tmp("cli");
+        assert_eq!(find_claude_cli(Some(d.clone().into_os_string())), None);
+        fs::write(d.join("claude.cmd"), "@echo off").unwrap();
+        assert_eq!(find_claude_cli(Some(d.clone().into_os_string())), Some(d.join("claude.cmd")));
+        assert_eq!(find_claude_cli(None), None);
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pn-tips-{name}-{}", std::process::id()));
@@ -476,7 +528,7 @@ mod real {
         let out = data.join("runs").join("real-tips");
         let status = state.join("status.json");
         let f = EngineFiles { config: &cfg_path, md: &md, status: &status, tips_out: &tips_out, inbox: &inbox, out: &out, state: &state };
-        let mut eng = engine(&py, &core, &data, &f, &key).unwrap().spawn().unwrap();
+        let mut eng = engine(&py, &core, &data, &f, Some(&key)).unwrap().spawn().unwrap();
         crate::job::adopt(&eng).unwrap();
         let mut tail = Tail::new(&tips_out);
         let mut items = vec![];

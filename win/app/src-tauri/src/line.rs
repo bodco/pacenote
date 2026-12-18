@@ -20,6 +20,9 @@ pub struct Line {
     /// W4 step 8: the updater's public key; empty when this build does not update itself.
     #[serde(default)]
     pub updater_pubkey: String,
+    /// W12 (slice 5): kid -> raw Ed25519 public key of the variant's signed entitlements (app/variants > entitlementKeys).
+    #[serde(default)]
+    pub entitlement_keys: std::collections::BTreeMap<String, String>,
 }
 
 const BAKED: &str = include_str!("../line.gen.json");
@@ -58,6 +61,7 @@ mod tests {
             updates: String::new(),
             support: String::new(),
             updater_pubkey: String::new(),
+            entitlement_keys: Default::default(),
         }
     }
 

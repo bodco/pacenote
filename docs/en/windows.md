@@ -77,6 +77,33 @@ Under the recent calls, This week counts the calls, minutes and tips of the last
 words in the transcripts and notes of all your calls in `Documents\Pacenote`, best match first, on the PC (nothing is
 sent). A result opens its call page.
 
+## Pacenote account
+
+Settings > Pacenote account signs you in with the email and password of your Pacenote account (the same account as on
+the Mac), creates a new one with the 8-digit code from the email, resets a forgotten password, and asks for the 6-digit
+code of your authenticator app (or a recovery code) when two-step sign-in is on. Google sign-in is not on Windows yet:
+an account that only has Google gets a password on the Mac first. The card then shows your plan, a trial's days left
+and what the plan keeps closed; Home says so in one line when you are signed out or the plan has no live tips. The
+plan comes signed by the server and is checked on the PC with the line's key; offline nothing is taken away. The
+session stays in Windows Credential Manager (`<line>/pacenote_session`), the password is never kept.
+
+You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
+Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which
+way the AI goes.
+
+## Speaker names
+
+Install in Settings adds the voice model (about 26 MB, checked against its pinned SHA-256) to `models\`. The next call
+splits the other side into speakers by voice and the tips window lets you name them; the names you give teach the
+voice library in `voices\voices.json`, which stays on this PC and later only suggests names. Calls work without the
+model, with one label for the other side.
+
+## Local AI
+
+Settings > Local AI shows what runs on this PC: the meaning search model (bge-m3 on ONNX Runtime, on the CPU; a GPU
+the computer has is named but not used yet; the model itself is not installed by Windows yet), Ollama (running, with
+its models, installed, or missing) and that live tips always use the cloud AI. Nothing starts or downloads from there.
+
 ## Updates
 
 A build with an update key checks the line's feed (Prod and Dev each have their own) when you press Check for updates,
@@ -84,8 +111,8 @@ installs a signed update and restarts. Updates never install during a call. A lo
 
 ## Not on Windows yet
 
-Projects and the project registry, preparation before the call, Notion, Google and the calendar, speaker names,
-Local AI and the meaning search, the call agent, recording the call's sound or screen, the tips window's settings,
+Projects and the project registry, preparation before the call, Notion, Google and the calendar, Google sign-in,
+organizations, installing the meaning search model, the call agent, recording the call's sound or screen, the tips window's settings,
 ratings and edits (they are logged), and the menu's other items. See docs/parity.md for the plan.
 
 ## Files and logs
