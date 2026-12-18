@@ -37,6 +37,9 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `win/component/voices.json` pins the voice model for speaker names (downloaded into `<data>\models` by `setup.rs`).
     `win/audiocap/` is the Windows `audiocap.exe` (Rust, WASAPI; `cargo test` there, `-- --ignored` for the real
     devices); `stage-core.mjs` builds it into the installer, the shell copies it to `<data>\bin` with the recorder.
+    `win/media/` is `pnmedia.exe` (Rust: call recording with Windows Graphics Capture, WASAPI and Media Foundation,
+    the window list and previews, PowerPoint follow and slide pictures through COM; `cargo test`, `-- --ignored` for
+    the real screen and encoders), staged and copied the same way. Build both with `CARGO_TARGET_DIR` set when C: is full.
     In `win/app/src-tauri/src`: `call.rs` starts and stops the recorder (`control/start.json`), `tips.rs` runs the
     tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
     and the notes, `secret.rs` keeps the Claude key in Credential Manager, `account.rs` keeps the Pacenote account's session there
@@ -45,7 +48,11 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     from `livetips_m0.local_ai`; without a Claude key the AI goes through Claude Code (route `code`, `tips::ai_route`), `hotkeys.rs` holds the call's
     global shortcuts (Ctrl+Alt+H, P, M, registered only while a call runs). `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
     call page, search and follow-up one-shots of the core (`livetips_m0.call_history`, `followup`); in `win/app/src`
-    `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. `npm run build:<line>` signs updates only
+    `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. Slice 7 (W14): `rec.rs` runs a
+    recording (pnmedia, the consent, the `pnrec` player scheme), `modes.rs` the deck, talk, rehearsal, Sales and answer
+    cards one-shots of the core (`livetips_m0.deck`, `talk`, `rehearse`, `sales`, `answer_cards`, `recording`),
+    `slice7.rs` their commands and the call hooks; in `win/app/src` `modesview.tsx` and `modes.ts` their screens, with
+    the words in `i18n/modes.{en,uk}.json`. `npm run build:<line>` signs updates only
     for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed.
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
