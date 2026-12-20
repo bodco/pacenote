@@ -116,6 +116,26 @@ describe("Home", () => {
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_page")).toBe(true));
   });
 
+  it("shows On you and their promises from the register and ticks one done (B14, E4)", async () => {
+    const item = { id: "c-1", text: "send the deck", owner: "me", due: "Friday", call: ROW.id, created: "2026-12-20T10:00:00Z", status: "open", proposal: false };
+    const theirs = { ...item, id: "c-2", text: "review the plan", owner: "Emily", due: "", proposal: true };
+    answers.pn_register = (a: unknown) => {
+      const { op } = a as { op: string };
+      return op === "done" ? { ok: true, mine: [], theirs: [theirs], done: [{ ...item, status: "done" }] } : { ok: true, mine: [item], theirs: [theirs], done: [] };
+    };
+    render(<App />);
+    const card = await screen.findByTestId("on-you");
+    expect(card.textContent).toContain("send the deck");
+    expect(card.textContent).toContain("due Friday");
+    expect(within(screen.getByTestId("on-them")).getByText("Emily:")).toBeTruthy();
+    fireEvent.click(within(card).getByLabelText("Mark done: send the deck"));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_register" && (c.args as { op: string }).op === "done")).toBe(true));
+    expect(calls.find((c) => c.cmd === "pn_register" && (c.args as { op: string }).op === "done")?.args).toEqual({ op: "done", id: "c-1" });
+    expect(await within(card).findByText("Nothing open from recent calls.")).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId("on-them")).getByRole("button", { name: "Open the call" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_page")).toBe(true));
+  });
+
   it("transcribes a chosen recording into a call and opens its page (A17)", async () => {
     answers.pn_transcribe_pick = "C:\\Users\\Mike\\Music\\Interview with Emily.m4a";
     answers.pn_transcribe_start = { stage: "done", id: ROW.id, md: "x" };

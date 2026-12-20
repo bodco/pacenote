@@ -9,6 +9,7 @@ import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type
 import { AccountCard, AccountNote, ReadyBanner } from "./accountview";
 import { W15SettingsCards } from "./w15settings";
 import { DictionaryCard } from "./dictionary";
+import { OnYouCard } from "./onyou";
 import { LocalAiCard } from "./localai";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
 import { Markdown } from "./markdown";
@@ -259,6 +260,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
       </form>
       <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
       <PrepareCard c={c} />
+      <OnYouCard t={t} report={c.report} open={(call) => { if (c.recent.some((r) => r.id === call)) openNotes(call); }} />
       <h2>{t("home.recentCalls")}</h2>
       {c.recent.length === 0 ? (
         <p className="muted" data-testid="recent-empty">{t("home.recent.empty")}</p>

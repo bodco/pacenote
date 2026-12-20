@@ -110,6 +110,14 @@ do), unless another call started since. Continue starts the same call again with
 the same file after a `--- call continued HH:MM:SS ---` line, with the same title and languages, and the notes are
 written again for the whole call when it ends. A call whose transcript was moved or deleted cannot be continued.
 
+## On you
+
+On you on Home lists what you promised on recent calls, newest first, with its due day, and under Promised to you
+what others promised you. Tick an item when it is done (Closed keeps the last ten, untick to reopen), Not a
+commitment removes one, Open the call opens its call page, and a "we will try" waits for your OK until you agree it.
+The list is the project's commitments register (`Documents\Pacenote\live\commitments.jsonl`), the same file the tips
+window fills and the Mac reads; rehearsals never show.
+
 ## Earlier calls
 
 Every call in the recent list opens its call page:

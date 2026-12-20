@@ -112,5 +112,14 @@
   "callSettings.role.observer",
   "callSettings.role.interviewer",
   "callSettings.role.coach",
-  "start.transcriptHint"
+  "start.transcriptHint",
+  "home.onYou",
+  "home.onYou.empty",
+  "reg.markDoneA11y",
+  "reg.promised",
+  "reg.due",
+  "reg.drop",
+  "reg.openCall",
+  "tracker.g.waiting",
+  "tracker.g.closed"
 ]
