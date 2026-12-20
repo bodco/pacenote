@@ -111,7 +111,9 @@ written again for the whole call when it ends. A call whose transcript was moved
 
 Every call in the recent list opens its call page:
 
-- Summary: the call's numbers (length, lines, tips, HELP NOW) and its notes, drawn inside the window.
+- Summary: the call's numbers (length, lines, tips, HELP NOW), its Decisions and Risks and its notes, drawn inside the
+  window. Decisions and Risks are edited row by row: change a line, remove it with x or type a new one and press Enter.
+  An edit is kept with the call (its history stays) and wins over the notes for that list from then on.
 - Transcript: every line with its time and speaker, and a box to find words in it.
 - Tips: the tips that were shown during the call, with the sentence to say when a tip had one.
 - Follow-up: Write a follow-up email makes a draft email to the people on the call (the same draft the Mac writes),

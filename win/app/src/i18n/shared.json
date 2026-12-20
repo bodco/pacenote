@@ -94,5 +94,12 @@
   "dict.sugg.heard",
   "dict.sugg.add",
   "dict.sugg.dismiss",
-  "dict.sugg.footer"
+  "dict.sugg.footer",
+  "page.tab.decisions",
+  "page.tab.risks",
+  "page.empty.decisions",
+  "page.empty.decisions.body",
+  "page.empty.risks",
+  "page.empty.risks.body",
+  "page.add.ph"
 ]

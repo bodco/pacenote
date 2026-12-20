@@ -109,5 +109,8 @@
   "w15.tr.open": "Open the call",
   "w15.tr.failed": "The transcription did not finish (see logs/window.log).",
   "problem.transcribe": "Could not choose the file.",
-  "w15.tr.duringCall": "Transcribe works when no call is running."
+  "w15.tr.duringCall": "Transcribe works when no call is running.",
+  "w15.lists.remove": "Remove",
+  "w15.lists.saveFailed": "Pacenote could not save this change. Your text is still here; try again.",
+  "problem.callLists": "Could not save the call's lists."
 }

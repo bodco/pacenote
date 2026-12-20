@@ -12,6 +12,7 @@ import { ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
 import { DeletePanel, ExportPanel, ReviseBox, RewriteBar } from "./w15callpage";
 import { ContinueButton } from "./continue";
+import { CallListsPanel } from "./calllists";
 
 type Tab = "summary" | "transcript" | "tips" | "followup";
 const TABS: Tab[] = ["summary", "transcript", "tips", "followup"];
@@ -141,6 +142,7 @@ export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back
             {page?.quality && <p data-testid="quality"><b>{summaryText(t, page.quality)}</b></p>}
             <CallRecording t={t} id={id} report={c.report} />
             <CallSales t={t} id={id} report={c.report} />
+            {page && <CallListsPanel t={t} id={id} lists={page.lists} report={c.report} />}
             {row && !row.hasNotes ? <p className="muted">{t("notes.empty")}</p> : <NotesBody c={c} id={id} />}
           </>
         )}

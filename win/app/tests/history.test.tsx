@@ -52,7 +52,8 @@ describe("the shapes of the core's answers", () => {
     const p = pageOf(PAGE);
     expect(p.lines.length).toBe(2);
     expect(p.quality).toEqual({ minutes: 34, lines: 2, tips: 1, help_now: 0 });
-    expect(pageOf(null)).toEqual({ title: "", start: "", lines: [], tips: [], quality: null, cut: false });
+    expect(pageOf(null)).toEqual({ title: "", start: "", lines: [], tips: [], quality: null, cut: false, lists: { decisions: [], risks: [] } });
+    expect(pageOf({ lists: { decisions: [{ text: "Ship" }, { text: "" }, 5], risks: "x" } }).lists).toEqual({ decisions: [{ t: "", text: "Ship", by: "" }], risks: [] });
     expect(pageOf({ lines: "x", tips: [{ gist: 5 }] }).tips[0]?.gist).toBe("");
     expect(qualityOf({})).toBeNull();
     expect(hitsOf({ hits: [{ id: "a.md", t: "1" }, { title: "no id" }] }).map((h) => h.id)).toEqual(["a.md"]);
@@ -177,6 +178,24 @@ describe("the call page", () => {
     expect((await screen.findByTestId("quality")).textContent).toContain("34 min");
     expect((await screen.findByTestId("notes-body")).textContent).toContain("Mike sends the plan");
     expect(calls.find((c) => c.cmd === "pn_call_page")?.args).toEqual({ id: ROW.id });
+  });
+
+  it("edits the decisions row by row through the core, the risks stay (E2)", async () => {
+    answers.pn_call_page = { ...PAGE, lists: { decisions: [{ t: "", text: "Ship on Friday", by: "Mike" }], risks: [], decisions_from: "live", risks_from: "none" } };
+    answers.pn_call_lists_edit = (a: unknown) => ({ ok: true, lists: { decisions: (a as { items: unknown[] }).items, risks: [] } });
+    await open();
+    const box = await screen.findByTestId("list-decisions");
+    expect(within(screen.getByTestId("list-risks")).getByText(/No risks recorded/)).toBeTruthy();
+    const add = within(box).getByLabelText("Decisions: Type and press Return");
+    fireEvent.change(add, { target: { value: "Move the demo to May" } });
+    fireEvent.keyDown(add, { key: "Enter" });
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_lists_edit")).toBe(true));
+    expect(calls.find((c) => c.cmd === "pn_call_lists_edit")?.args).toEqual({ id: ROW.id, list: "decisions",
+      items: [{ t: "", text: "Ship on Friday", by: "Mike" }, { t: "", text: "Move the demo to May", by: "" }] });
+    await waitFor(() => expect(within(screen.getByTestId("list-decisions")).getAllByRole("button", { name: "Remove" }).length).toBe(2));
+    fireEvent.click(within(screen.getByTestId("list-decisions")).getAllByRole("button", { name: "Remove" })[0]);
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "pn_call_lists_edit").length).toBe(2));
+    expect((calls.filter((c) => c.cmd === "pn_call_lists_edit")[1].args as { items: unknown[] }).items).toEqual([{ t: "", text: "Move the demo to May", by: "" }]);
   });
 
   it("a call without notes says they are not written yet, no error and no read", async () => {

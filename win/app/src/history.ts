@@ -5,7 +5,16 @@ import type { CallRow } from "./ctx";
 
 export type Line = { t: string; who: string; text: string };
 export type Tip = { t: string; kind: string; gist: string; detail: string; phrase: string };
-export type Page = { title: string; start: string; lines: Line[]; tips: Tip[]; quality: Quality | null; cut: boolean };
+export type ListItem = { t: string; text: string; by: string };
+export type CallLists = { decisions: ListItem[]; risks: ListItem[] };
+export type Page = { title: string; start: string; lines: Line[]; tips: Tip[]; quality: Quality | null; cut: boolean; lists: CallLists };
+
+/** W15 (E2): the Decisions and Risks of the page (call_lists' rule), empty when the core sent none. */
+export function listsOf(v: unknown): CallLists {
+  const o = obj(v);
+  const items = (a: unknown) => list(a).map((x) => { const i = obj(x); return { t: str(i.t), text: str(i.text), by: str(i.by) }; }).filter((i) => i.text);
+  return { decisions: items(o.decisions), risks: items(o.risks) };
+}
 export type Hit = { id: string; title: string; date: string; t: string; text: string };
 export type Followup = { subject: string; body: string };
 export type Week = { calls: number; minutes: number; tips: number };
@@ -33,6 +42,7 @@ export function pageOf(v: unknown): Page {
     tips: list(p.tips).map((x) => { const o = obj(x); return { t: str(o.t), kind: str(o.kind), gist: str(o.gist), detail: str(o.detail), phrase: str(o.phrase) }; }),
     quality: qualityOf(p.quality),
     cut: p.cut === true,
+    lists: listsOf(p.lists),
   };
 }
 
