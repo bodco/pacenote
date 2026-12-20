@@ -8,6 +8,7 @@ import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
 import { AccountCard, AccountNote } from "./accountview";
 import { LocalAiCard } from "./localai";
+import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
 import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
 import { optional } from "./optional";
@@ -15,6 +16,8 @@ import { PrepareCard } from "./prepare";
 import { CallSearch, WeekStats } from "./search";
 import { LivePrep } from "./liveprep";
 import { ProjectBar, ProjectsSettings } from "./projects";
+import { UpNext } from "./UpNext";
+import { GoogleCalendar } from "./GoogleCalendar";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 import { ShortcutsCard } from "./ShortcutsCard";
 
@@ -230,11 +233,13 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
           </select>
           <button type="submit" className="primary" disabled={!canStart}>{t("home.call.start")}</button>
         </div>
+        {c.modes && <StartOptions t={t} lang={c.lang} m={c.modes} report={c.report} />}
         {needsEngine && <p className="note">{t("home.call.needsEngine")} <button type="button" className="link" onClick={goSettings}>{t("nav.settings")}</button></p>}
         {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
         {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
         <AccountNote t={t} goSettings={goSettings} />
       </form>
+      <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
       <PrepareCard c={c} />
       <h2>{t("home.recentCalls")}</h2>
       {c.recent.length === 0 ? (
@@ -327,8 +332,11 @@ export function Settings({ c }: { c: Ctx }) {
         )}
       </section>
       <ProjectsSettings c={c} />
+      <GoogleCalendar c={c} />
       <EngineCard c={c} />
       <LocalAiCard t={t} />
+      <RecordingSettings t={t} report={c.report} />
+      <AnswerCards t={t} report={c.report} />
       <section className="card" aria-labelledby="h-model">
         <h2 id="h-model">{t("settings.model.title")}</h2>
         <SpeedTest c={c} />
@@ -404,6 +412,7 @@ export function CallScreen({ c }: { c: Ctx }) {
         {warn && <p className="warn">{warn}</p>}
         {call && call.errors.length > 0 && <ProblemText t={t} what="problem.call" detail={call.errors} testId="problem-call" />}
       </div>
+      {c.modes && <RecLine t={t} m={c.modes} report={c.report} />}
       <button className="primary" disabled={c.ending} onClick={c.endCall}>{c.ending ? t("call.ending") : t("call.end")}</button>
       <LivePrep c={c} />
     </main>

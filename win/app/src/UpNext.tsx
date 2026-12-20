@@ -1,0 +1,72 @@
+// Home's Up next (parity D8): the calls of the connected Google calendars from 3 h ago to 36 h ahead, Now first.
+// Start begins the call with the event's title and tells the shell which event it came from, so the event leaves the
+// list once its recording takes over (PB-197). A past call without a recording stays as Missed for 2 hours.
+import { useEffect, useState } from "react";
+import type { Ctx } from "./ctx";
+import { optional } from "./optional";
+import { groups, parseUpNext, REFRESH_MS, startsIn, whenText, type UpEvent, type UpNextData } from "./calendar";
+
+export function UpNext({ c, canStart, goSettings }: { c: Ctx; canStart: boolean; goSettings: () => void }) {
+  const { t } = c;
+  const [data, setData] = useState<UpNextData | null>(null);
+  const [off, setOff] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const load = () => {
+    setBusy(true);
+    optional<unknown>("pn_upnext").then(
+      (r) => { setBusy(false); if (r.available) setData(parseUpNext(r.value)); else setOff(true); },
+      (e) => { setBusy(false); c.report("problem.upnext", e); },
+    );
+  };
+  useEffect(() => {
+    load();
+    const id = setInterval(load, REFRESH_MS);
+    return () => clearInterval(id);
+  }, []);
+
+  if (off || !data || !data.enabled) return null;
+  const now = new Date(c.now || Date.now());
+  const g = groups(data.events);
+  const start = (e: UpEvent) => {
+    optional("pn_upnext_started", { key: e.key }).catch(() => {});
+    c.startCall(undefined, e.title || t("upnext.untitled"));
+  };
+  const row = (e: UpEvent) => {
+    const soon = e.place === "up_next" ? startsIn(e, now) : null;
+    return (
+      <li key={e.key} className="callrow upnext" data-testid="upnext-row">
+        <span className="ctitle">{e.title || t("upnext.untitled")}</span>
+        <span className="muted">
+          {whenText(t, c.lang, e, now)}
+          {e.place === "now" ? `, ${t("upnext.now")}` : soon !== null ? `, ${t("upnext.in", { n: soon })}` : ""}
+          {e.place === "missed" ? `, ${t("upnext.missed")}` : ""}
+        </span>
+        {e.place !== "missed" && (
+          <button className={e.place === "now" ? "primary" : ""} disabled={!canStart} onClick={() => start(e)}
+            aria-label={t("upnext.start", { title: e.title || t("upnext.untitled") })}>
+            {t("home.call.start")}
+          </button>
+        )}
+      </li>
+    );
+  };
+  const list = [...g.now, ...g.next, ...g.missed];
+  return (
+    <section aria-labelledby="h-upnext">
+      <div className="row">
+        <h2 id="h-upnext">{t("upnext.title")}</h2>
+        <button className="link" disabled={busy} onClick={load}>{busy ? t("upnext.refreshing") : t("upnext.refresh")}</button>
+      </div>
+      {list.length > 0 ? (
+        <ul className="calls">{list.map(row)}</ul>
+      ) : data.empty ? (
+        <p className="muted" data-testid="upnext-empty">
+          {t(`upnext.empty.${data.empty}`)} <button className="link" onClick={goSettings}>{t("upnext.empty.open")}</button>
+        </p>
+      ) : (
+        <p className="muted" data-testid="upnext-empty">{t("upnext.empty.none", { accounts: data.accounts.map((a) => a.email).join(", ") })}</p>
+      )}
+    </section>
+  );
+}
