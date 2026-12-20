@@ -90,7 +90,7 @@ pub fn json_objects(lines: Vec<String>) -> Vec<String> {
 pub fn sidecar_config(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &str) -> Value {
     let langs = req.get("langs").cloned().filter(|v| v.as_array().is_some_and(|a| !a.is_empty())).unwrap_or(json!(["en"]));
     let ledger = data.join("state").join("spend-ledger.jsonl");
-    json!({
+    let mut c = json!({
         "variant": "app", "provider": "anthropic", "api_key_env": "CLAUDE_API",
         "models": {"classify": "claude-haiku-5-5", "tip": "claude-haiku-5-5"}, "cache_ttl": "1h", "direct_route": true,
         "periodic_classify_s": 20, "max_parallel_calls": 4, "max_tokens": {"classify": 60, "tip": 900},
@@ -105,7 +105,17 @@ pub fn sidecar_config(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &st
         "ai": {"routes": {"prep": "api", "tips": "api", "after": "api"}, "auto": false,
                "state": data.join("state").join("ai-state.json").display().to_string()},
         "agent": {"enabled": false}, "hedge": {"enabled": true}, "deep_lookup": false, "local_ai": false,
-    })
+    });
+    // W14 (B17, B18): the meeting concept of the call and Sales mode, as CallEngine.startSidecar passes them
+    for k in ["call_type", "audience", "hiring_role", "call_kind"] {
+        if let Some(v) = req.get(k).and_then(|v| v.as_str()).filter(|v| !v.is_empty()) {
+            c[k] = json!(v);
+        }
+    }
+    if let Some(s) = req.get("sales").filter(|s| s.get("enabled").and_then(|v| v.as_bool()) == Some(true)) {
+        c["sales"] = s.clone();
+    }
+    c
 }
 
 /// The tips language of the call (CallEngine.tipsLang): the person's language when it is uk or en, else the window's.
@@ -162,7 +172,7 @@ pub fn ai_route(key: Option<&str>) -> &'static str {
     }
 }
 
-fn ai_env(c: &mut Command, key: Option<&str>) {
+pub fn ai_env(c: &mut Command, key: Option<&str>) {
     let route = ai_route(key);
     c.env("LT_AI_ROUTE", route);
     match key.filter(|_| route == "api") {
@@ -261,6 +271,14 @@ pub enum Action {
     /// comes back right after it (the Mac writes context_restore_agenda when its new prep cannot start).
     Correct(String),
     Ready,
+    /// W14: the Rec menu of the page (A18-A20): start, pause, resume, stop, source, settings.
+    Rec(Value),
+    /// W14: the slide cards are shown or hidden (B18): the slide pictures go to the page.
+    Presenting(bool),
+    /// W14: the PowerPoint follow is turned off for this call (B19).
+    StopFollow,
+    /// W14: Attach presentation during the call (B18).
+    AttachDeck,
     Log(String),
     /// D10: the answer to the meeting-end question, "keep" or "stop" (the recorder reads control/meetend)
     MeetEnd(String),
@@ -300,6 +318,10 @@ pub fn action(m: &Value) -> Action {
         },
         "ready" => Action::Ready,
         "meetend" if item == "keep" || item == "stop" => Action::MeetEnd(item.to_string()),
+        "rec" => Action::Rec(m.clone()),
+        "presenting" => Action::Presenting(m.get("on").and_then(|v| v.as_bool()).unwrap_or(false)),
+        "stop-follow" => Action::StopFollow,
+        "attach-deck" => Action::AttachDeck,
         "usage" | "size" | "pref" => Action::Ignore,
         "jserror" => Action::Log(format!(
             "page error in {}: {}",
@@ -457,6 +479,11 @@ mod tests {
         assert!(c["budget"]["ledger"].as_str().unwrap().ends_with("spend-ledger.jsonl"));
         assert!(!c.to_string().contains("sk-"), "no key in the file");
         assert_eq!(sidecar_config(&json!({}), &json!({}), Path::new("C:/d"), "en")["langs"], json!(["en"]));
+        assert!(c.get("sales").is_none() && c.get("call_type").is_none());
+        let s = sidecar_config(&json!({"call_type": "presentation", "sales": {"enabled": true, "method": "bant", "planned_min": 30}}), &json!({}), Path::new("C:/d"), "en");
+        assert_eq!(s["call_type"], "presentation");
+        assert_eq!(s["sales"]["method"], "bant");
+        assert!(sidecar_config(&json!({"sales": {"enabled": false}}), &json!({}), Path::new("C:/d"), "en").get("sales").is_none());
         assert_eq!(tips_lang(&json!({"me_lang": "uk"}), "en"), "uk");
         assert_eq!(tips_lang(&json!({"me_lang": "de"}), "uk"), "uk");
     }
@@ -482,6 +509,10 @@ mod tests {
         assert_eq!(action(&json!({"action": "meetend", "item": "keep"})), Action::MeetEnd("keep".into()));
         assert_eq!(action(&json!({"action": "meetend", "item": "stop"})), Action::MeetEnd("stop".into()));
         assert!(matches!(action(&json!({"action": "meetend", "item": "x"})), Action::Log(_)));
+        assert_eq!(action(&json!({"action": "rec", "a": "pause"})), Action::Rec(json!({"action": "rec", "a": "pause"})));
+        assert_eq!(action(&json!({"action": "presenting", "on": true})), Action::Presenting(true));
+        assert_eq!(action(&json!({"action": "stop-follow"})), Action::StopFollow);
+        assert_eq!(action(&json!({"action": "attach-deck"})), Action::AttachDeck);
         assert_eq!(action(&json!({"action": "usage", "e": "x"})), Action::Ignore);
         assert_eq!(action(&json!({"action": "liveprep", "a": "start"})), Action::Log("not on Windows yet: liveprep".into()));
         assert!(matches!(action(&json!({"action": "jserror", "where": "feed", "msg": "boom"})), Action::Log(s) if s.contains("boom")));
