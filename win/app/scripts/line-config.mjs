@@ -59,16 +59,21 @@ export function shellValues({ line, variant }) {
     support: variant.support ?? "",
     // W4 step 8: the updater's public key (win/lines/<id>.json "updaterPubkey"); empty: this build does not update itself
     updaterPubkey: line.updaterPubkey ?? "",
+    // W12 (slice 5): the public keys the signed entitlements are checked with (kid -> raw Ed25519 key), the Mac's own
+    entitlementKeys: variant.entitlementKeys ?? {},
   };
 }
 
 export function tauriOverlay({ line }) {
   const updater = line.updaterPubkey
-    ? { plugins: { updater: { pubkey: line.updaterPubkey, endpoints: [line.updates], windows: { installMode: "passive" } } } }
+    ? { plugins: { updater: { pubkey: line.updaterPubkey, endpoints: [line.updates], windows: { installMode: "passive" },
+        // a local test feed only (testOverride below); a shipped build always checks its https feed
+        ...(line.testFeed ? { dangerousInsecureTransportProtocol: true } : {}) } } }
     : {};
   return {
     ...updater,
-    version: appVersion(),
+    // PB-290: the Mac's version from CHANGELOG.md; a local update test (PN_TEST_VERSION) gives another one
+    version: line.testVersion || appVersion(),
     identifier: line.identifier,
     productName: line.productName,
     app: {
@@ -85,8 +90,17 @@ export function tauriOverlay({ line }) {
   };
 }
 
+/// An update test on this PC (never a release): PN_TEST_FEED points the build at a local feed, PN_TEST_VERSION gives
+/// it another version, so one build can update to the next one end to end.
+export function testOverride(loaded, env = process.env) {
+  const line = { ...loaded.line };
+  if (env.PN_TEST_FEED) Object.assign(line, { updates: env.PN_TEST_FEED, testFeed: true });
+  if (env.PN_TEST_VERSION) line.testVersion = env.PN_TEST_VERSION;
+  return { ...loaded, line };
+}
+
 export function writeLine(id, outDir = join(APP, "src-tauri")) {
-  const loaded = loadLine(id);
+  const loaded = testOverride(loadLine(id));
   writeFileSync(join(outDir, "line.gen.conf.json"), JSON.stringify(tauriOverlay(loaded), null, 2) + "\n");
   mkdirSync(join(outDir, "gen"), { recursive: true }); // gen/ is already ignored by git
   writeFileSync(join(outDir, "gen", "hooks.gen.nsh"), installerHooks(loaded));

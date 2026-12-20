@@ -60,7 +60,7 @@ xcrun swift "$HERE/buildtools/make_icon.swift" "$ICONSET" $VARIANT_MARK >/dev/nu
 # the Setup window copies the core into the app folder and installs Python modules and models.
 LT="$HERE/../recorder"
 CORE="$APP/Contents/Resources/core"; mkdir -p "$CORE/src" "$CORE/bin"
-cp "$LT/src/transcriber.py" "$LT/src/semantic.py" "$LT/src/fromfile.py" "$LT/src/fetchlink.py" "$LT/src/call_layout.py" "$LT/src/rehearsal_memory.py" "$LT/src/translate.py" "$LT/src/asr_choice.py" "$LT/src/heard_variants.py" "$LT/src/language_offer.py" "$CORE/src/"
+cp "$LT/src/transcriber.py" "$LT/src/semantic.py" "$LT/src/fromfile.py" "$LT/src/fetchlink.py" "$LT/src/call_layout.py" "$LT/src/rehearsal_memory.py" "$LT/src/translate.py" "$LT/src/asr_choice.py" "$LT/src/heard_variants.py" "$LT/src/language_offer.py" "$LT/src/meeting_end.py" "$CORE/src/"
 cp "$LT/bin/lt" "$LT/bin/read_delta.py" "$CORE/bin/"
 cp "$LT/config.json" "$CORE/config.json"
 xcrun swiftc -O -target "$SWIFT_TARGET" -o "$CORE/bin/audiocap" "$LT/src/audiocap.swift" \

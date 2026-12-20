@@ -35,6 +35,8 @@ button.link { border: 0; background: none; color: var(--brand); text-decoration:
 .problem summary { cursor: pointer; }
 .problem pre { margin: var(--space-1) 0 0; font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .big { font-size: 20px; }
+textarea { font: inherit; color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface); padding: 6px 10px; width: 100%; margin-bottom: var(--space-2); resize: vertical; }
+.brief { max-height: 420px; overflow: auto; border-top: 1px solid var(--separator); padding-top: var(--space-2); }
 .bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
 .bar span { display: block; height: 100%; background: var(--accent-fill); }
 .calls { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
@@ -47,3 +49,10 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .md ul, .md ol { margin: 0 0 var(--space-3); padding-left: var(--space-5); }
 .md code { font-family: var(--font-mono); background: var(--surface-2); padding: 0 4px; border-radius: 4px; }
 @media (prefers-reduced-motion: no-preference) { button { transition: background-color .12s; } }
+.tabs { margin-top: var(--space-2); }
+.lines { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); }
+.lines li { overflow-wrap: anywhere; }
+.field { display: grid; gap: var(--space-1); margin-bottom: var(--space-2); }
+.field input, .field textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.snippet { flex: 1 1 100%; color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
+.stats { grid-template-columns: max-content max-content; }

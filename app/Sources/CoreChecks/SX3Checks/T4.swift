@@ -72,9 +72,20 @@ func sx3CheckT4() async {
     expect(!StorageFirstRun.due(flagOn: false, signedIn: true, confirmedBefore: false) && !StorageFirstRun.due(flagOn: true, signedIn: false, confirmedBefore: false),
            "SX3 T4: nothing shows with the flag off or signed out")
     var cfg = AppConfig()
-    expect(!StorageFirstRun.due(flagOn: SX3Flag.on(cfg), signedIn: true, confirmedBefore: false), "SX3 T4: the default config (flag off) shows nothing")
-    cfg.features = ["sx3": true]
-    expect(StorageFirstRun.due(flagOn: SX3Flag.on(cfg), signedIn: true, confirmedBefore: false), "SX3 T4: the flag on shows the screen once")
+    expect(StorageFirstRun.due(flagOn: SX3Flag.on(cfg), signedIn: true, confirmedBefore: false), "SX3 T4: the default config (flag on, PB-285) shows the screen once")
+    cfg.features = ["sx3": false]
+    expect(!StorageFirstRun.due(flagOn: SX3Flag.on(cfg), signedIn: true, confirmedBefore: false), "SX3 T4: an explicit false shows nothing")
+
+    // PB-285: with the flag on by default an existing install keeps every M1 project as it is until the person chooses
+    let m1 = Project(name: "Orbit", slug: "orbit", root: "/Users/example/Projects/Orbit")
+    expect(CallSync.mode(of: m1, flagOn: SX3Flag.on(AppConfig())) == .local && !WorkspaceService.applies(m1, flagOn: SX3Flag.on(AppConfig()))
+           && CallSync.syncs(m1, flagOn: SX3Flag.on(AppConfig())) == CallSync.syncs(m1, flagOn: false),
+           "SX3 PB-285: a project with no stored mode is M1 with the flag on by default: no workspace, no sync of its own")
+    var firstRun = StorageFirstRun(audience: .existing)
+    let notAnswered = !firstRun.answered
+    let confirmed = firstRun.confirm(projects: [StorageFirstRunProject(slug: "orbit", mode: .local)])
+    expect(notAnswered && confirmed.moveSlugs.isEmpty && firstRun.answered,
+           "SX3 PB-285: confirming the first-start screen moves no project unless the person ticked all")
 
     // the wizard default: the account default (unknown = M1, as AccountStorageDefault), never M1 where the organization forbids it
     expect(StorageWizardDefault.mode(accountDefault: .serverCopy) == .serverCopy && StorageWizardDefault.mode(accountDefault: .server) == .server
