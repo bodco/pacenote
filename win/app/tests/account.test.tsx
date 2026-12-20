@@ -173,3 +173,15 @@ describe("Local AI rows", () => {
     expect(translator("uk")("localai.title")).toBe("Локальний AI");
   });
 });
+
+describe("the no-AI notes (win-qa-live bug: Claude Code without a key was told it needs a key)", () => {
+  it("say nothing when Claude Code carries the AI, and fall back to the key in a build without pn_ai_way", async () => {
+    const { noAi } = await import("../src/account");
+    expect(noAi({ hasKey: false, aiReady: true })).toBe(false);
+    expect(noAi({ hasKey: false, aiReady: false })).toBe(true);
+    expect(noAi({ hasKey: false, aiReady: null })).toBe(true);
+    expect(noAi({ hasKey: false })).toBe(true);
+    expect(noAi({ hasKey: true, aiReady: null })).toBe(false);
+    expect(noAi({ hasKey: null, aiReady: null })).toBe(false);
+  });
+});

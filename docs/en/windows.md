@@ -109,8 +109,8 @@ Every call in the recent list opens its call page:
 - Summary: the call's numbers (length, lines, tips, HELP NOW) and its notes, drawn inside the window.
 - Transcript: every line with its time and speaker, and a box to find words in it.
 - Tips: the tips that were shown during the call, with the sentence to say when a tip had one.
-- Follow-up: Write a follow-up email makes a draft email to the people on the call with your Claude key (the same
-  draft the Mac writes). Nothing is sent: edit the subject and the text, then Copy, or Open in mail, which opens a new
+- Follow-up: Write a follow-up email makes a draft email to the people on the call with your Claude key, or through
+  Claude Code without one (the same draft the Mac writes). Nothing is sent: edit the subject and the text, then Copy, or Open in mail, which opens a new
   email in your default mail app (a long text is copied and you paste it).
 - Recording and Sales: the call's recording, played inside the window, and the Sales section of a sales call
   (see Recording the call and Sales mode).

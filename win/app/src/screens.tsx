@@ -9,6 +9,7 @@ import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type
 import { AccountCard, AccountNote } from "./accountview";
 import { LocalAiCard } from "./localai";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
+import { noAi } from "./account";
 import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
 import { optional } from "./optional";
@@ -236,7 +237,7 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
         {c.modes && <StartOptions t={t} lang={c.lang} m={c.modes} report={c.report} />}
         {needsEngine && <p className="note">{t("home.call.needsEngine")} <button type="button" className="link" onClick={goSettings}>{t("nav.settings")}</button></p>}
         {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
-        {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
+        {noAi(c) && <p className="muted">{t("home.call.needsKey")}</p>}
         <AccountNote t={t} goSettings={goSettings} />
       </form>
       <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
@@ -429,7 +430,7 @@ export function AfterCall({ c, home }: { c: Ctx; home: () => void }) {
       {c.quality && <p data-testid="quality"><b>{summaryText(t, c.quality)}</b></p>}
       {writing && <p aria-live="polite">{t("after.writing")}</p>}
       {c.notes?.error && <ProblemText t={t} what="problem.notesWrite" detail={c.notes.error} testId="problem-notes" />}
-      {c.hasKey === false && !c.notes && <p className="muted">{t("after.noKey")}</p>}
+      {noAi(c) && !c.notes && <p className="muted">{t("after.noKey")}</p>}
       {c.notes?.ok && <section className="card"><h2>{t("notes.title")}</h2><NotesBody c={c} id={id} /></section>}
       <div className="row actions">
         <button onClick={() => c.openCall("folder")}>{t("after.folder")}</button>

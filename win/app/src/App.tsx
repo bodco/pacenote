@@ -10,6 +10,7 @@ import { problemOf, type CallRow, type Ctx, type MeetingPrefs, type NotesState, 
 import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
+import type { AiWay } from "./account";
 import { CallPage } from "./callpage";
 import { startArgs } from "./modes";
 import { RecPicker, TalkScreen, useModes } from "./modesview";
@@ -17,7 +18,6 @@ import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./
 import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
 import { prepBaseFor, setPrepared } from "./prep";
-import type { AiWay } from "./account";
 
 type Screen = "home" | "settings";
 
