@@ -23,6 +23,12 @@ from .replay import build_engine, call_context, finish_run_info, run_info
 from .transcript import hms_to_s, mute_marker, parse_line
 
 
+def register_dir_of(md) -> str:
+    """W15 (B14): the commitments register's folder, <project>/live: the transcript's folder, or the live folder above
+    its call folder (live/<date-slug>/), where Home, the Mac's Register and Mark done read it."""
+    return str(call_layout.live_folder(md))
+
+
 def now_sod() -> float:
     n = dt.datetime.now()
     return n.hour * 3600 + n.minute * 60 + n.second + n.microsecond / 1e6
@@ -646,8 +652,8 @@ def run(cfg, md: Path, out: Path, status: Path = None, idle_min: float = 6.0, po
     ctx_ex.shutdown(wait=False)
     wait_for(md)
     t_md = time.monotonic()
-    if cfg.get("variant") == "app":           # Pacenote 0.8: the register next to the transcript
-        cfg.setdefault("register_dir", str(md.parent))
+    if cfg.get("variant") == "app":           # Pacenote 0.8: the project's register (<project>/live)
+        cfg.setdefault("register_dir", register_dir_of(md))
     cfg.setdefault("call_md", str(md))         # 0.8.7: the Sales summary goes next to the transcript
     context, context_s = ctx_f.result()
     t_ctx = time.monotonic()
