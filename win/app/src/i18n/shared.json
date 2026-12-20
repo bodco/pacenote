@@ -121,5 +121,8 @@
   "reg.drop",
   "reg.openCall",
   "tracker.g.waiting",
-  "tracker.g.closed"
+  "tracker.g.closed",
+  "memory.ask",
+  "memory.searching",
+  "memory.notFound"
 ]

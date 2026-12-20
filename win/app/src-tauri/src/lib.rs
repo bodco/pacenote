@@ -1806,6 +1806,31 @@ async fn pn_ask_about(bundled: State<'_, Bundled>, question: String, lang: Strin
     .await
 }
 
+/// W15 (C6): a question in plain words over this project's calls (`livetips_m0.memory`, the Mac's Call memory): the
+/// word match finds the passages, Claude (the key or Claude Code) answers with one quote; `id` names the call.
+#[tauri::command]
+async fn pn_calls_ask(app: AppHandle, bundled: State<'_, Bundled>, q: String, lang: String) -> Result<serde_json::Value, String> {
+    let q: String = q.trim().chars().take(300).collect();
+    if q.chars().count() < 3 {
+        return Err("Type a question".into());
+    }
+    let project = project_dir(&app)?;
+    let (core, data) = core_and_data(&bundled)?;
+    let key = aijobs::key_or_code(&line::current().credential_target)?;
+    off_main(move || {
+        let mut c = aijobs::command(&core.python, &core.root, &data, "livetips_m0.memory", key.as_deref(), "prep", "memory");
+        c.arg("--root").arg(&project).args(["--q", &q, "--lang", if lang == "uk" { "uk" } else { "en" }]);
+        let mut v = one_shot(c)?;
+        let id = v.get("file").and_then(|f| f.as_str()).and_then(|f| std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()));
+        if let Some(o) = v.as_object_mut() {
+            o.remove("file");
+            o.insert("id".into(), serde_json::json!(id.unwrap_or_default()));
+        }
+        Ok(v)
+    })
+    .await
+}
+
 /// W15 (D11): open a meeting in the right place. Without `way`: the ways this PC has, ranked by what worked
 /// (`livetips_m0.meeting_launch plan`); with `auto` the first opens at once. With `way`: opens that one and remembers
 /// it; `wrong` marks the last start of the series with that way as the wrong place.
@@ -2039,7 +2064,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started,
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
             slice7::pn_sales_methods, slice7::pn_cards, slice7::pn_call_sales])

@@ -46,6 +46,14 @@ export function pageOf(v: unknown): Page {
   };
 }
 
+/** W15 (C6): the call memory's answer (livetips_m0.memory through pn_calls_ask). */
+export type Answer = { ok: boolean; found: boolean; answer: string; quote: string; id: string; t: string; title: string; date: string; error?: string };
+export function answerOf(v: unknown): Answer {
+  const o = obj(v);
+  return { ok: o.ok !== false, found: o.found !== false && !!str(o.answer), answer: str(o.answer), quote: str(o.quote), id: str(o.id),
+    t: str(o.t), title: str(o.title), date: str(o.date), error: o.ok === false ? str(o.error) : undefined };
+}
+
 export function hitsOf(v: unknown): Hit[] {
   return list(obj(v).hits)
     .map((h) => { const o = obj(h); return { id: str(o.id), title: str(o.title), date: str(o.date), t: str(o.t), text: str(o.text) }; })

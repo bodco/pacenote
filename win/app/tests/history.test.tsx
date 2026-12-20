@@ -151,6 +151,28 @@ describe("Home", () => {
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_page")).toBe(true));
   });
 
+  it("asks the calls in plain words and opens the call of the answer (C6)", async () => {
+    answers.pn_calls_ask = { ok: true, found: true, answer: "Emily sends the invoice on Friday.", quote: "I will send the invoice on Friday",
+      id: OLD.id, t: "10:06:29", title: "Old call with Emily", date: "2026-01-02" };
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Words to find in the calls"), { target: { value: "who sends the invoice?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    const card = await screen.findByTestId("memory-answer");
+    expect(card.textContent).toContain("Emily sends the invoice on Friday.");
+    expect(within(card).getByText("I will send the invoice on Friday")).toBeTruthy();
+    expect(calls.find((c) => c.cmd === "pn_calls_ask")?.args).toEqual({ q: "who sends the invoice?", lang: "en" });
+    fireEvent.click(within(card).getByRole("button", { name: /Old call with Emily, 2026-01-02 10:06:29/ }));
+    expect(await screen.findByRole("heading", { name: "Old call with Emily" })).toBeTruthy();
+  });
+
+  it("says when the calls do not answer the question (C6)", async () => {
+    answers.pn_calls_ask = { ok: true, found: false, answer: "", quote: "", id: "", t: "", title: "", date: "" };
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Words to find in the calls"), { target: { value: "the budget" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    expect((await screen.findByTestId("memory-answer")).textContent).toContain("Nothing about this in the calls of this project.");
+  });
+
   it("searches the calls through the core and opens a hit", async () => {
     answers.pn_calls_search = { ok: true, hits: [{ id: OLD.id, title: "Old call with Emily", date: "2026-01-02", t: "", text: "- Emily sends the invoice" }] };
     render(<App />);

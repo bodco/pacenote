@@ -144,7 +144,9 @@ Every call in the recent list opens its call page:
 
 Under the recent calls, This week counts the calls, minutes and tips of the last 7 days, and Search the calls finds
 words in the transcripts and notes of all your calls in `Documents\Pacenote`, best match first, on the PC (nothing is
-sent). A result opens its call page.
+sent). A result opens its call page. Ask answers a question in plain words from the same calls ("what did we agree
+about the export?"): one or two sentences with the quote and the moment it was said, which opens that call. The
+question and the passages found go to Claude (your key, or Claude Code without one).
 
 Insights under This week shows a period as on the Mac: today, this week, last week, this month, the last 30 days or
 days you choose, compared with the same days one period back. Four numbers (calls, time on calls, prepared calls,
