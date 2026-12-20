@@ -80,5 +80,19 @@
   "tr.progress",
   "tr.stop",
   "tr.doneTitle",
-  "tr.another"
+  "tr.another",
+  "dict.head",
+  "dict.col.word",
+  "dict.col.heard",
+  "dict.word.placeholder",
+  "dict.heard.placeholder",
+  "dict.add",
+  "dict.remove",
+  "dict.empty",
+  "dict.footer",
+  "dict.sugg.head",
+  "dict.sugg.heard",
+  "dict.sugg.add",
+  "dict.sugg.dismiss",
+  "dict.sugg.footer"
 ]

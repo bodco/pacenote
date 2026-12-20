@@ -194,6 +194,11 @@ tray asks first.
 - General: start Pacenote when you sign in to Windows (it starts in the tray) and the look (light, dark or the Windows
   setting).
 
+- Dictionary: company, product and people names the transcript gets wrong. The correct words go to the speech model
+  first; each "heard as" variant (comma-separated) is replaced by the correct word in the transcript. Suggested from
+  past calls lists spellings Pacenote found in the project's past transcripts: Add puts one into the dictionary,
+  Dismiss hides it for good. The dictionary is kept in `config.json` in the data folder and works from the next call.
+
 The settings are kept in `settings.json` in the data folder and reach the tips engine at the start of each call.
 
 ## Help and diagnostics

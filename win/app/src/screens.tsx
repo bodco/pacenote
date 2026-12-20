@@ -8,6 +8,7 @@ import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
 import { AccountCard, AccountNote, ReadyBanner } from "./accountview";
 import { W15SettingsCards } from "./w15settings";
+import { DictionaryCard } from "./dictionary";
 import { LocalAiCard } from "./localai";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
 import { Markdown } from "./markdown";
@@ -351,6 +352,7 @@ export function Settings({ c }: { c: Ctx }) {
       </section>
       <GoogleCalendar c={c} />
       <W15SettingsCards t={t} lang={c.lang} />
+      <DictionaryCard t={t} />
       <EngineCard c={c} />
       <LocalAiCard t={t} />
       <RecordingSettings t={t} report={c.report} />
