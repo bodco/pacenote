@@ -46,7 +46,7 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
     and the notes, `secret.rs` keeps the Claude key in Credential Manager, `account.rs` keeps the Pacenote account's session there
     (`<credentialTarget>/pacenote_session`) and runs the core's `livetips_m0.pn_account` (sign-in, signed entitlements,
-    checked with `ed25519_pure.py`), `speakers.rs` pushes `<stem>.speakers.json` to the tips page, Local AI rows come
+    checked with `ed25519_pure.py`); its op `console_handoff` opens the web console in the window `console` (`pn_console_open`), `speakers.rs` pushes `<stem>.speakers.json` to the tips page, Local AI rows come
     from `livetips_m0.local_ai`; without a Claude key the AI goes through Claude Code (route `code`, `tips::ai_route`), `hotkeys.rs` holds the call's
     global shortcuts (Ctrl+Alt+H, P, M by default, changeable in Settings and kept in `<data>\state\shortcuts.json`,
     registered only while a call runs), `strip.rs` the floating call strip (its page is `strip.html` + `src/strip.ts`),

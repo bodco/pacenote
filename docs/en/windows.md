@@ -176,6 +176,10 @@ and what the plan keeps closed; Home says so in one line when you are signed out
 plan comes signed by the server and is checked on the PC with the line's key; offline nothing is taken away. The
 session stays in Windows Credential Manager (`<line>/pacenote_session`), the password is never kept.
 
+Console opens the web console in its own window, signed in with this PC's session (no Google there): the
+organization's people, teams and projects when you run something in it, else your own use and the plans. The window
+keeps nothing on disk, links that leave the console open in your browser, and signing out closes it.
+
 You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
 Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which
 way the AI goes. With neither a key nor Claude Code, Home says before the call that it will only be recorded and

@@ -11,6 +11,7 @@ const sent: Record<string, unknown>[] = [];
 let reply: (req: Record<string, unknown>) => unknown = () => ({ ok: true, signed_in: false });
 let aiWay: unknown = { key: false, claudeCode: true, route: "code" };
 let localAi: unknown = null;
+let consoleAnswer: unknown = { ok: true, opened: true };
 const heard: Record<string, (e: { payload: unknown }) => void> = {};
 vi.mock("@tauri-apps/api/event", () => ({
   listen: async (name: string, f: (e: { payload: unknown }) => void) => { heard[name] = f; return () => {}; },
@@ -19,6 +20,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (cmd: string, args?: { req: Record<string, unknown> }) => {
     if (cmd === "pn_ai_way") return aiWay;
     if (cmd === "pn_local_ai") return localAi;
+    if (cmd === "pn_console_open") { sent.push({ cmd, ...(args as object) }); return consoleAnswer; }
     if (cmd === "pn_local_ai_install") { sent.push({ cmd }); return null; }
     if (cmd !== "pn_account") throw `Command ${cmd} not found`;
     sent.push(args!.req);
@@ -89,6 +91,19 @@ describe("Settings > Pacenote account", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
     expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
+  });
+
+  it("opens the console in its own window and says why it did not (G6)", async () => {
+    reply = () => ({ ok: true, signed_in: true, account: { ...me, orgs: [{ id: "t1", name: "Acme", kind: "team", role: "admin", plan: "team", manages: true }] }, rights: rights() });
+    render(<AccountCard t={t} lang="en" />);
+    const box = await screen.findByTestId("console");
+    expect(box.textContent).toContain("Your organization's people, teams and projects.");
+    fireEvent.click(screen.getByRole("button", { name: "Console" }));
+    await waitFor(() => expect(sent).toContainEqual({ cmd: "pn_console_open", next: null }));
+    consoleAnswer = { ok: true, console_error: { key: "console.err.server", args: { code: "503" } } };
+    fireEvent.click(await screen.findByRole("button", { name: "Console" }));
+    expect((await screen.findByTestId("console-error")).textContent).toBe("The server answered 503. Try again in a minute.");
+    consoleAnswer = { ok: true, opened: true };
   });
 
   it("shows the server's problem in words", async () => {

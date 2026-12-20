@@ -1214,6 +1214,12 @@ fn pn_key_clear() -> Result<(), String> {
 async fn pn_account(app: AppHandle, bundled: State<'_, Bundled>, req: serde_json::Value) -> Result<serde_json::Value, String> {
     let bundled = bundled.0.clone();
     let version = app.package_info().version.to_string();
+    // W15 (G6): signing out ends the console's session too (its window has no data on disk)
+    if req.get("op").and_then(|v| v.as_str()) == Some("logout") {
+        if let Some(w) = app.get_webview_window("console") {
+            let _ = w.destroy();
+        }
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let core = sidecar::probe_here(bundled)?;
         let l = line::current();
@@ -1441,6 +1447,48 @@ async fn pn_call_lists_edit(app: AppHandle, bundled: State<'_, Bundled>, id: Str
         winact::run_text(c, &serde_json::json!({ "list": list, "items": items }).to_string())
     })
     .await
+}
+
+/// W15 (parity G6): the web console inside the app (the Mac's Console tab). A one-time link from the server
+/// (`console_handoff`, the app's own sign-in, 60 s, one use) opens in its own window with no data kept on disk
+/// (incognito); the console's own pages stay there, any other link opens in the browser. `next`: a console page.
+#[tauri::command]
+async fn pn_console_open(app: AppHandle, bundled: State<'_, Bundled>, next: Option<String>) -> Result<serde_json::Value, String> {
+    let l = line::current();
+    if l.console.is_empty() {
+        return Err("This build has no console".into());
+    }
+    let (core, data) = core_and_data(&bundled)?;
+    let version = app.package_info().version.to_string();
+    let l2 = l.clone();
+    let req = serde_json::json!({"op": "console_handoff", "next": next.unwrap_or_default()});
+    let v = off_main(move || account::run(&core.python, &core.root, &data, &l2, &version, &req)).await?;
+    let Some(url) = v.get("url").and_then(|u| u.as_str()).and_then(|u| u.parse::<tauri::Url>().ok()) else {
+        return Ok(v); // signed_in false or console_error: the page says why
+    };
+    if let Some(w) = app.get_webview_window("console") {
+        let _ = w.navigate(url);
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(serde_json::json!({"ok": true, "opened": true}));
+    }
+    let console = l.console.clone();
+    WebviewWindowBuilder::new(&app, "console", WebviewUrl::External(url))
+        .title(format!("{} Console", l.product_name))
+        .inner_size(1100.0, 760.0)
+        .min_inner_size(640.0, 420.0)
+        .incognito(true)
+        .on_navigation(move |u| match account::console_nav(u.as_str(), &console) {
+            account::ConsoleNav::Allow => true,
+            account::ConsoleNav::Browser => {
+                let _ = std::process::Command::new("explorer.exe").arg(u.as_str()).spawn();
+                false
+            }
+            account::ConsoleNav::Ignore => false,
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({"ok": true, "opened": true}))
 }
 
 /// W15 (C13): the call analysis of a saved call against a standard (`livetips_m0.call_analysis_run`, the Mac's
@@ -2207,7 +2255,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started,
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
             slice7::pn_sales_methods, slice7::pn_cards, slice7::pn_call_sales])

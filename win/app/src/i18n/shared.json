@@ -185,5 +185,13 @@
   "set.appearance.broadsheetDesc",
   "set.appearance.volya",
   "set.appearance.volyaDesc",
-  "setup.step.localai.why"
+  "setup.step.localai.why",
+  "console.tab",
+  "console.note",
+  "console.note.me",
+  "console.opening",
+  "console.failed",
+  "console.err.signIn",
+  "console.err.old",
+  "console.err.server"
 ]

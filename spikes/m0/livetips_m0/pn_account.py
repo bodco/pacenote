@@ -31,6 +31,7 @@ import sys
 import time
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -252,7 +253,10 @@ def me_summary(o: dict) -> Optional[dict]:
         if isinstance(g, dict) and isinstance(g.get("id"), str):
             orgs.append({"id": g["id"].lower(), "name": g.get("name") or "", "kind": g.get("kind") or "",
                          "role": g.get("org_role") or "", "plan": g.get("plan") or "",
-                         "etag": g.get("entitlements_etag") or ""})
+                         "etag": g.get("entitlements_etag") or "",
+                         # W15 (G6): Org.canManage (B6b contract 6), for where the console opens
+                         "manages": (g.get("kind") == "team") and ((g.get("org_role") in ("owner", "admin"))
+                                                                    or g.get("c_level") is True or bool(g.get("leads_teams")))})
     personal = next((g for g in orgs if g["kind"] == "personal"), None)
     default = (o.get("default_org_id") or "").lower()
     if not any(g["id"] == default for g in orgs):
@@ -527,6 +531,43 @@ def refreshed(srv: Server, s: Optional[dict], now: float) -> Tuple[Optional[dict
     return session_from(t, "", "", now, s), t["access"], None
 
 
+def console_path(me: Optional[dict]) -> str:
+    """Me.consolePath: the default organization when the person runs it, else the first one they run, else /me."""
+    orgs = (me or {}).get("orgs") or []
+    d = next((g for g in orgs if g["id"] == (me or {}).get("default_org") and g.get("manages")), None)
+    d = d or next((g for g in orgs if g.get("manages")), None)
+    return "/org/" + d["id"] if d else "/me"
+
+
+def safe_next(p: str) -> str:
+    """A console page by its path (the server's safe_next rule): one leading slash, no scheme, no host."""
+    p = (p or "").strip()
+    return p if p.startswith("/") and not p.startswith("//") and "\\" not in p and len(p) <= 300 else ""
+
+
+def console_handoff(srv: "Server", s: Optional[dict], nxt: str, console: str, now: float) -> dict:
+    """W15 (parity G6): the Console window's one-time link (ConsoleSession.open: POST /v1/console/handoff with the
+    app's access token, 60 s, one use). The refreshed session always comes back to be saved (the refresh token turns
+    over), so a refusal is `console_error`, never ok false. Only a link on the line's console host is given."""
+    s2, access, early = refreshed(srv, s, now)
+    if early is not None:
+        return early
+    page = safe_next(nxt)
+    if not page:
+        st, o, _ = srv.call("GET", "/v1/me", token=access)
+        page = console_path(me_summary(o) if st == 200 else None)
+    st, o, _ = srv.call("POST", "/v1/console/handoff", {"next": page}, token=access)
+    url = o.get("url") if st == 200 and isinstance(o, dict) else None
+    host = urllib.parse.urlparse(console or "").hostname or ""
+    u = urllib.parse.urlparse(url) if isinstance(url, str) else None
+    if u and u.scheme == "https" and host and (u.hostname or "").lower() == host.lower():
+        return {"ok": True, "session": s2, "url": url}
+    if st == 200:
+        return {"ok": True, "session": s2, "console_error": {"key": "console.failed", "args": {}}}
+    return {"ok": True, "session": s2, "console_error": {"key": "console.err.old", "args": {}} if st == 404
+            else {"key": "console.err.server", "args": {"code": str(st)}}}
+
+
 def run(req: dict, api: str, keys: dict, data: Path, version: str, now: Optional[float] = None) -> dict:
     now = time.time() if now is None else now
     op = req.get("op", "")
@@ -602,6 +643,8 @@ def run(req: dict, api: str, keys: dict, data: Path, version: str, now: Optional
             out = account_and_rights(srv, data, keys, access, s2, now)
             out["signed_in"] = True
             return out
+        if op == "console_handoff":
+            return console_handoff(srv, s, req.get("next", ""), req.get("console", ""), now)
         if op == "logout":
             try:
                 s2, access, _ = refreshed(srv, s, now)

@@ -14,6 +14,32 @@ function ErrorLine({ t, e }: { t: T; e: AccountError | null }) {
   return <p className="error" role="alert" data-testid="account-error">{t(e.key, e.args)}</p>;
 }
 
+/** W15 (parity G6): the web console in its own window, signed in with this computer's session (a one-time link). */
+function ConsoleButton({ t, runs }: { t: T; runs: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [why, setWhy] = useState("");
+  const open = () => {
+    setBusy(true);
+    setWhy("");
+    optional<{ opened?: boolean; signed_in?: boolean; console_error?: { key: string; args?: Record<string, string | number> } }>("pn_console_open", { next: null }).then(
+      (r) => {
+        if (!r.available) return;
+        const v = r.value;
+        if (v.console_error) setWhy(t(v.console_error.key, v.console_error.args));
+        else if (v.signed_in === false) setWhy(t("console.err.signIn"));
+      },
+      (e) => setWhy(t("console.failed") + ": " + String(e)),
+    ).finally(() => setBusy(false));
+  };
+  return (
+    <div data-testid="console">
+      <p className="muted">{t(runs ? "console.note" : "console.note.me")}</p>
+      <button type="button" disabled={busy} onClick={open}>{busy ? t("console.opening") : t("console.tab")}</button>
+      {why && <p className="error" role="alert" data-testid="console-error">{why}</p>}
+    </div>
+  );
+}
+
 function RightsView({ t, r, offline }: { t: T; r: Rights; offline: boolean }) {
   const locked = lockedShown(r);
   return (
@@ -111,6 +137,7 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
         <p>{t("account.signedInAs", { who: a.name ? `${a.name} (${a.email})` : a.email })}</p>
         {state.rights && <RightsView t={t} r={state.rights} offline={!!state.offline} />}
         <AiWayLine t={t} />
+        {!state.offline && <ConsoleButton t={t} runs={(a.orgs ?? []).some((g) => g.manages)} />}
         <ErrorLine t={t} e={err} />
         <button disabled={busy} onClick={() => send({ op: "logout" }, (x) => setState({ ok: true, signed_in: false, rights: x.rights }))}>{t("account.signOut")}</button>
       </section>
