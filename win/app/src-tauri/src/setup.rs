@@ -351,7 +351,7 @@ pub fn install(data: &Path, core: &Path, say: Say) -> Result<(), String> {
 pub const RECORDER_FILES: &[&str] = &[
     "src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py",
     "src/rehearsal_memory.py", "src/translate.py", "src/asr_choice.py", "src/whisper_fw.py", "src/prompter.html",
-    "bin/read_delta.py", "bin/audiocap.exe",
+    "bin/read_delta.py", "bin/audiocap.exe", "bin/lt",
 ];
 
 /// RECORDER_FILES plus every .py and .html file in <rec>/src, sorted, each once.

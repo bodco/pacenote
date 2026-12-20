@@ -147,6 +147,22 @@ shown, and one meeting in two of your accounts shows once. When Up next is empty
 calendar boxes not allowed, Sign in again, every calendar off) and opens Settings. Outlook and other calendars are not
 read on Windows yet.
 
+## Notion
+
+Settings > Notion > Connect with Notion opens Notion's consent page in your default browser, through the Pacenote
+server, as on the Mac (sign in with your Pacenote account first). Choose the workspace and the pages to share, allow,
+and go back to Pacenote. Pacenote then makes a "Pacenote" page at the top of the workspace with a Meetings database
+under it, or finds the ones it made before. The access stays in Windows Credential Manager on this PC. Under Advanced
+you can paste an internal integration key instead (make one at notion.so/profile/integrations and share your Meetings
+database with it), then Choose the Meetings database.
+
+After a call, once its notes are written, Pacenote puts the call's page into the Meetings database: the summary,
+decisions, action items and the transcript as a sub-page, or adds them to the page your calendar already made for the
+meeting. Home then shows Open in Notion, or why the page was not written. Untick "Write the call's page to Notion after
+the call" to stop it. Only text goes to Notion. Disconnect forgets Notion on this PC; to end Pacenote's access in
+Notion too, open Settings > Connections in Notion. The decisions and risks registers, the Tasks database and the local
+copy of Notion are not on Windows yet.
+
 ## Updates
 
 Prod and Dev each have their own signed feed, next to the line's Mac download: Prod at
@@ -158,7 +174,7 @@ local build without a key says so. The installer itself is on the download page,
 ## Not on Windows yet
 
 Projects and the project registry, the Meeting Sheet, preparation through another AI, preparing again during a
-call, Notion, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
+call, Notion's registers (decisions, risks, tasks) and its local copy, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
 tips (it skips browser meetings), Google sign-in, organizations, installing the meaning search model, the call
 agent, recording the call's sound or screen, the tips window's settings, card edits (they are logged) and keeping
 ratings for learning, and the menu's other items. See docs/parity.md for the plan.
@@ -171,4 +187,5 @@ ratings for learning, and the menu's other items. See docs/parity.md for the pla
 `state\mic-holders.json` (the apps holding the microphone during a call, names only), `state\meeting.json` (the two
 Meetings settings),
 `config.json` (your recorder settings, kept across updates), `google\accounts.json` (the connected Google addresses
-and the ticked calendars, no token), `state\upnext-started.json` (the calls started from Up next).
+and the ticked calendars, no token), `state\upnext-started.json` (the calls started from Up next), `state\notion.json`
+(the Notion workspace name, the Meetings database and the after-call switch, no token), `logs\notion.log`.
