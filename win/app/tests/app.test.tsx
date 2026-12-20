@@ -64,6 +64,22 @@ describe("first run", () => {
     expect((await screen.findByTestId("mic-result")).textContent).toBe("The microphone works.");
   });
 
+  it("shows the microphone's Windows privacy state live, and the key field even with a saved key (H6)", async () => {
+    answers.pn_diagnostics = { ok: true, mic: "denied" };
+    localStorage.setItem("pn.firstrun.step", "3");
+    const first = render(<App />);
+    expect((await screen.findByTestId("mic-access")).textContent).toContain("Windows blocks the microphone");
+    answers.pn_diagnostics = { ok: true, mic: "allowed" };
+    await waitFor(() => expect(screen.getByTestId("mic-access").textContent).toBe("Windows lets apps use the microphone."), { timeout: 4500 });
+    first.unmount();
+    answers.pn_key_status = true;
+    localStorage.setItem("pn.firstrun.step", "4");
+    render(<App />);
+    await screen.findByRole("heading", { name: "Claude API key" });
+    expect(await screen.findByText("Saved in Windows Credential Manager for this computer.")).toBeTruthy();
+    expect(document.querySelector('input[type="password"]')).toBeTruthy();
+  });
+
   it("resumes where it stopped, and a finished guide opens Home", async () => {
     localStorage.setItem("pn.firstrun.step", "4");
     const first = render(<App />);

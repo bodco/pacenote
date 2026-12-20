@@ -201,14 +201,16 @@ def bundle(root: Path, out_dir: Path, facts: dict | None = None) -> Path:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("op", choices=["check", "text", "bundle"])
+    ap.add_argument("op", choices=["check", "text", "bundle", "mic"])
     ap.add_argument("--root", required=True)
     ap.add_argument("--out")
     a = ap.parse_args(argv)
     try:
         raw = sys.stdin.read() if not sys.stdin.isatty() else ""
         facts = json.loads(raw) if raw.strip() else {}
-        if a.op == "check":
+        if a.op == "mic":  # H6 (PB-207): the onboarding's live microphone state, read again every few seconds
+            out = {"ok": True, "mic": mic_privacy()}
+        elif a.op == "check":
             out = {"ok": True, "rows": check(Path(a.root), facts)}
         elif a.op == "text":
             out = {"ok": True, "text": text(Path(a.root), facts)}

@@ -83,3 +83,12 @@ def test_the_one_shot_answers_json(tmp_path):
     p = subprocess.run([sys.executable, "-m", "livetips_m0.diagnostics", "bundle", "--root", str(tmp_path)], input="{}",
                        cwd=m0, capture_output=True, text=True)
     assert json.loads(p.stdout)["ok"] is False
+
+
+def test_the_mic_op_answers_the_privacy_state_alone(monkeypatch, capsys, tmp_path):
+    """H6 (PB-207): the first run reads the microphone's state every few seconds without the whole check."""
+    monkeypatch.setattr(d, "mic_privacy", lambda: "denied")
+    monkeypatch.setattr(d, "check", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no full check")))
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO(""))
+    assert d.main(["mic", "--root", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "mic": "denied"}

@@ -136,6 +136,16 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
       (e) => { c.report("problem.mic", e); },
     ).finally(() => setMicBusy(false));
   };
+  // W15 (H6, PB-207): the microphone's Windows privacy state, live while the step is open (the Mac's PermissionsStep)
+  const [micAccess, setMicAccess] = useState<string | null>(null);
+  useEffect(() => {
+    if (name !== "mic") return;
+    let on = true;
+    const read = () => optional<{ mic?: string }>("pn_diagnostics", { op: "mic" }).then((r) => { if (on && r.available) setMicAccess(r.value?.mic ?? null); }, () => {});
+    read();
+    const id = window.setInterval(read, 3000);
+    return () => { on = false; window.clearInterval(id); };
+  }, [name]);
   const openPrivacy = () => {
     optional("pn_open_privacy_settings").then((r) => setPriv(r.available), (e) => c.report("problem.privacy", e));
   };
@@ -168,6 +178,9 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
         <section key="mic">
           <Title id="h">{t("firstrun.mic.title")}</Title>
           <p>{t("firstrun.mic.body")}</p>
+          {(micAccess === "allowed" || micAccess === "denied") && (
+            <p className={micAccess === "denied" ? "bad" : ""} data-testid="mic-access" aria-live="polite">{t(`w15.firstrun.mic.${micAccess}`)}</p>
+          )}
           <div className="row">
             <button className="primary" disabled={micBusy} onClick={checkMic}>{t("firstrun.mic.check")}</button>
             <button onClick={openPrivacy}>{t("firstrun.mic.privacy")}</button>
@@ -184,7 +197,9 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
         <section key="key">
           <Title id="h">{t("firstrun.key.title")}</Title>
           <p>{t("firstrun.key.body")}</p>
-          {c.hasKey ? <p>{t("settings.key.saved")}</p> : <KeyForm c={c} onSaved={() => go(step + 1)} />}
+          {/* PB-209: the key field is always there, a saved key can be replaced */}
+          {c.hasKey && <p>{t("settings.key.saved")}</p>}
+          <KeyForm c={c} onSaved={() => go(step + 1)} />
         </section>
       )}
       {name === "ready" && (

@@ -1559,7 +1559,7 @@ async fn pn_stats(
 /// W15 (F10, H11): the system check rows ("check") or the redacted diagnostics text ("text"), from the core.
 #[tauri::command]
 async fn pn_diagnostics(app: AppHandle, bundled: State<'_, Bundled>, op: String) -> Result<serde_json::Value, String> {
-    if op != "check" && op != "text" {
+    if op != "check" && op != "text" && op != "mic" {
         return Err("Unknown diagnostics".into());
     }
     let (core, data) = core_and_data(&bundled)?;

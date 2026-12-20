@@ -100,5 +100,7 @@
   "w15.revise.label": "Change the draft",
   "w15.revise.placeholder": "For example: shorter, more formal, add the next call date",
   "w15.revise.go": "Revise",
-  "w15.revise.busy": "Revising..."
+  "w15.revise.busy": "Revising...",
+  "w15.firstrun.mic.allowed": "Windows lets apps use the microphone.",
+  "w15.firstrun.mic.denied": "Windows blocks the microphone for apps. Open privacy settings and turn on microphone access for desktop apps."
 }

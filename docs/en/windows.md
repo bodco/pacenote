@@ -26,9 +26,11 @@ per platform is in [docs/parity.md](../parity.md).
 4. The speed test says in plain words whether this computer keeps up with live speech (calls stay on Small on Windows;
    if it does not keep up, the transcript lags and nothing is lost).
 5. The microphone step checks that Windows lets Pacenote use the microphone and opens Windows privacy settings when it
-   does not. A build without this check says "Not available in this build" and goes on.
+   does not. While the step is open it shows, live, whether Windows lets apps use the microphone, so turning access on
+   in privacy settings shows at once. A build without this check says "Not available in this build" and goes on.
 6. The Claude API key is kept in Windows Credential Manager for this computer and reaches only the tips engine and the
-   notes, never a file or a log. You can add or remove it later in Settings.
+   notes, never a file or a log. The field is there even when a key is saved, to replace it. You can add or remove it
+   later in Settings.
 
 Prod and Dev install side by side and never share data, keys or updates.
 
