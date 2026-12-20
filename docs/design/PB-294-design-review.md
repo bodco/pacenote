@@ -1,7 +1,7 @@
 # PB-294 design review: Windows tips window (no dead controls)
 
 Reviewer role: Design. Branch `team/PB-294-win-tips-window`, first reviewed at commit 6fea36d9, last re-reviewed at HEAD
-3285dcc6 (see the "Re-review 2026-12-18" sections). The Findings below are current to that HEAD; the failed-engine
+3d332711 (see the re-review sections). The Findings below are current to 3285dcc6 except where the 2026-12-21 section says otherwise; the failed-engine
 toast (EN and UK, with log file names) is described in the re-review for efc629f5 and is an error state, not main path.
 
 ## What was reviewed
@@ -94,6 +94,35 @@ the owner rules, and the release pass list below covers what screenshots must sh
   (`logs\window.log`) in a user toast are developer-facing; non-blocking, error state only.
 - `NEEDS-PB-294.md` is still in the diff; drop it before merge.
 
+## Re-review 2026-12-21 (HEAD 3d332711)
+- Screenshots: `Glob **/*.png` over `private/team/shots/` finds nothing, and `qa/win-1712/` does not exist. Not a
+  blocker (L37); the release pass list below stands, with items 7 to 9 added. The Rust tests were not run here.
+- Since 3285dcc6 the task-related change is commit acd15199: `correct-context` and `meetend-keep`/`meetend-stop` were
+  taken out of `UNSUPPORTED_ACTS` and `UNSUPPORTED_POSTS` because the shell now acts on them (`Action::Correct`,
+  `Action::MeetEnd`, `meeting.rs` sends `setMeetEnd`). A Rust test is meant to pin that a wired control is never hidden.
+- **Blocking: the Correct context button is still invisible on Windows.** `tips.js` renders it at the end of
+  `renderBriefBar` (line 400) into `#briefBar`, and `#briefBar` is in `UNSUPPORTED_HIDE`, so the whole box is
+  `display:none`. The commit message and the test comment say the control is kept visible; it is not. The test
+  `a_wired_control_is_not_hidden` checks only the act lists, never the hidden boxes, so it passes while the button
+  is hidden. Result: the user cannot reach a feature the shell serves, and the hint toast ("Enter the participant, goal
+  ...") never shows; only typing `/context ...` by hand works. The box also holds the Retry and Prepare now buttons
+  (`liveprep`), which must stay hidden, so the box cannot just be unhidden. Fix, any one of: (a) render the Correct
+  context button outside `#briefBar` when `LT_PREFS.platform` is "windows" (for example next to the ask field), (b) on
+  Windows draw only that button in `#briefBar` and keep `liveprep` out, and take `#briefBar` out of
+  `UNSUPPORTED_HIDE`, (c) or put it back into the hidden lists and say in CHANGELOG and docs that Windows has no
+  Correct context yet. Extend the test to check that no wired control sits inside a box of `UNSUPPORTED_HIDE`.
+- Meeting-end question (D10), checked in code: the page's own `#meetend` section is inserted after the header, outside
+  every hidden box, so it is visible. Style: strip `#E8590C` (orange, not red, owner decision 2026-11-10), buttons
+  `.sbtn` with 6 px corners (the Mac page's own style, not the pill shape; the "square" rule is the Mac page's
+  existing look, unchanged), `role="alert"`. Texts EN "Keep recording" / "Stop now", UK "Не зупиняти" / "Зупинити зараз".
+  The same question is also shown on the call card (`tc-alert warn`): message in the warning color, the two actions
+  are blue `tc-link` links, not red. White on `#E8590C` is about 3.6:1, below 4.5:1 for 12 px text; this is the
+  Mac's existing strip and unchanged here, so a note for the design system, not a blocker.
+- The rest of the diff since 3285dcc6 is main merged in (Windows main window, call page, strip, account): other
+  tasks, not judged here. Tips window tokens, EN and UK strings and states are otherwise unchanged. `windows.md` and the
+  CHANGELOG entry still say what is hidden ("the preparation strip") and do not mention Correct context.
+- Earlier note stands: `logs\window.log` in the failed-engine toast is developer-facing; error state only, non-blocking.
+
 ## Findings
 
 ### Reads as Pacenote - OK
@@ -112,9 +141,9 @@ the owner rules, and the release pass list below covers what screenshots must sh
   - UK: "Для підказок потрібен ключ Claude API. Додайте його в головному вікні Pacenote."
   Short, plain, says what to do and where. The two texts say the same. Good.
 - **Busy:** unchanged (the page's own states).
-- **Language offer (PB-267) still works:** its buttons use `lang-*` actions, not hidden ones. `meetend-*`, `notice-*` and
-  `ask-b` are hidden, but the Windows shell never sends a meeting-end, notice or ask state, so nothing the user must
-  answer is hidden. Keep it that way: if a later task makes the shell send one of these, it must remove it from
+- **Language offer (PB-267) still works:** its buttons use `lang-*` actions, not hidden ones. `notice-*` and
+  `ask-b` are hidden, but the Windows shell never sends a notice or ask state. `meetend-*` is visible since acd15199
+  (D10), so nothing the user must answer is hidden. Keep it that way: if a later task makes the shell send a notice or ask state, it must remove it from
   `UNSUPPORTED_ACTS` in the same change.
 
 ### Keyboard focus and contrast
@@ -149,8 +178,18 @@ Screenshots the release pass must show (Windows, light and dark, EN and UK, narr
    the top right, fully visible.
 6. The language-offer card ("Sounds like Ukrainian.") still shows with its three buttons, square, no red.
 
+7. The meeting-end strip after a meeting app lets go of the microphone: visible under the top bar, countdown text
+   readable, both buttons square and reachable by Tab, EN and UK, light and dark; it disappears after an answer.
+8. "Correct context" during a call: the button is visible (after the fix), the typed correction is accepted, the hint
+   toast shows, no leftover empty strip where the hidden brief bar was.
+9. Narrow window: the meeting-end strip text ("The meeting has ended? Stopping the call in N s") is cut with an
+   ellipsis (`white-space:nowrap`); check the UK line is still understandable and the buttons stay on screen.
+
 ## Owner rules check
 Square buttons: no new buttons. No native alert: the no-key line is an in-page toast. No red for actions: warning style
 only. US names only: yes.
 
-Verdict: PASS
+Verdict: CHANGES
+
+Blocking: the Correct context button sits in `#briefBar`, which is hidden on Windows, so the control acd15199 meant to keep visible is
+not visible, and the test that guards it does not look at the hidden boxes (see the 2026-12-21 section for the fix options).
