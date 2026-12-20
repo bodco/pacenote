@@ -3,6 +3,7 @@ import type { CallView, Quality } from "./call";
 import type { Choice } from "./choice";
 import type { Lang, T } from "./i18n";
 import type { Progress, Status } from "./setup";
+import type { ModesCtx } from "./modesview";
 
 export type Line = { line: string; productName: string; identifier: string; api: string };
 export type Core = { python: string; root: string; source: string };
@@ -32,8 +33,9 @@ export type Ctx = {
   setTitle: (s: string) => void;
   meLang: string;
   setMeLang: (s: string) => void;
-  /** Starts the call; `titleIfEmpty` names it when the title field is empty (the D9 offer: "Zoom meeting"). */
-  startCall: (titleIfEmpty?: string) => void;
+  /** Starts the call; `titleIfEmpty` names it when the title field is empty (the D9 offer: "Zoom meeting");
+   * `override` replaces the typed title (a call started from Up next, D8). */
+  startCall: (titleIfEmpty?: string, override?: string) => void;
   /** D9: the meeting app that took the microphone (Home banner), or null. */
   meetingOffer: string | null;
   dismissOffer: () => void;
@@ -53,6 +55,8 @@ export type Ctx = {
   update: { info: Update | null; busy: boolean; check: () => void; install: () => void };
   /** Shows a problem: `what` is the i18n key of a plain lead line, `e` the raw error, shown only under Details. */
   report: (what: string, e: unknown) => void;
+  /** W14, slice 7: recording, Sales and presentation (modesview.tsx); absent in screens tested alone. */
+  modes?: ModesCtx;
 };
 
 /** A problem the window shows: a translated lead (i18n key, translated at render) and the raw text for Details. */

@@ -10,13 +10,16 @@ import accountUk from "./account.uk.json";
 // W15: the sweep's words (notices, settings, diagnostics, the call page's edits)
 import w15En from "./w15.en.json";
 import w15Uk from "./w15.uk.json";
+// W14: recording, Sales and presentation words (modes.en.json, modes.uk.json)
+import modesEn from "./modes.en.json";
+import modesUk from "./modes.uk.json";
 
 export type Lang = "en" | "uk";
 export const LANGS: Lang[] = ["en", "uk"];
 export type Vars = Record<string, string | number>;
 export type T = (key: string, vars?: Vars) => string;
 
-const TABLES: Record<Lang, Record<string, string>> = { en: { ...mac.en, ...en, ...accountEn, ...w15En }, uk: { ...mac.uk, ...uk, ...accountUk, ...w15Uk } };
+const TABLES: Record<Lang, Record<string, string>> = { en: { ...mac.en, ...en, ...accountEn, ...modesEn, ...w15En }, uk: { ...mac.uk, ...uk, ...accountUk, ...modesUk, ...w15Uk } };
 const STORE_KEY = "pn.lang";
 
 export function isLang(v: unknown): v is Lang {

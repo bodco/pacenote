@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
 import { copyText, filterLines, followupOf, pageOf, type Followup, type Page } from "./history";
+import { CallRecording, CallSales } from "./modesview";
 import { optional } from "./optional";
 import { NotesBody } from "./notes";
 import { ProblemText } from "./screens";
@@ -136,6 +137,8 @@ export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back
         {tab === "summary" && (
           <>
             {page?.quality && <p data-testid="quality"><b>{summaryText(t, page.quality)}</b></p>}
+            <CallRecording t={t} id={id} report={c.report} />
+            <CallSales t={t} id={id} report={c.report} />
             {row && !row.hasNotes ? <p className="muted">{t("notes.empty")}</p> : <NotesBody c={c} id={id} />}
           </>
         )}

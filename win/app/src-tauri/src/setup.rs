@@ -125,8 +125,10 @@ pub fn status(data: &Path, core: &Path) -> Result<Status, String> {
         todo.push(format!("{} packages", lock_pins(&String::from_utf8_lossy(&lock)).len()));
     }
     let capture = Path::new("bin").join("audiocap.exe");   // W4 step 4: an installer that carries it, a folder without it
+    let media = Path::new("bin").join("pnmedia.exe");      // W14: the call recording helper (win/media), the same way
     if !data.join("src").join("transcriber.py").exists()
         || (core.join("recorder").join(&capture).exists() && !data.join(&capture).exists())
+        || (core.join("recorder").join(&media).exists() && !data.join(&media).exists())
     {
         todo.push("the recorder".into());
     }
@@ -351,7 +353,7 @@ pub fn install(data: &Path, core: &Path, say: Say) -> Result<(), String> {
 pub const RECORDER_FILES: &[&str] = &[
     "src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py",
     "src/rehearsal_memory.py", "src/translate.py", "src/asr_choice.py", "src/whisper_fw.py", "src/prompter.html",
-    "bin/read_delta.py", "bin/audiocap.exe",
+    "bin/read_delta.py", "bin/audiocap.exe", "bin/pnmedia.exe",
 ];
 
 /// RECORDER_FILES plus every .py and .html file in <rec>/src, sorted, each once.
