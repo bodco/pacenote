@@ -125,6 +125,10 @@ Every call in the recent list opens its call page:
 - Summary: the call's numbers (length, lines, tips, HELP NOW), its Decisions and Risks and its notes, drawn inside the
   window. Decisions and Risks are edited row by row: change a line, remove it with x or type a new one and press Enter.
   An edit is kept with the call (its history stays) and wins over the notes for that list from then on.
+- Series: the other calls of this call's series (calls of the project with the same title), each opens its page.
+  Series picks earlier calls of the project into it by hand (suggestions by a similar title, or search by title or
+  date), takes a call out or renames the series. Nothing is added without your click, and the next brief for that
+  title reads the series' calls and its open commitments.
 - Transcript: every line with its time and speaker, and a box to find words in it.
 - Tips: the tips that were shown during the call, with the sentence to say when a tip had one.
 - Follow-up: Write a follow-up email makes a draft email to the people on the call (the same draft the Mac writes),

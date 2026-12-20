@@ -13,6 +13,7 @@ import { lengthText, summaryText } from "./texts";
 import { DeletePanel, ExportPanel, ReviseBox, RewriteBar } from "./w15callpage";
 import { ContinueButton } from "./continue";
 import { CallListsPanel } from "./calllists";
+import { SeriesPanel } from "./series";
 
 type Tab = "summary" | "transcript" | "tips" | "followup";
 const TABS: Tab[] = ["summary", "transcript", "tips", "followup"];
@@ -105,7 +106,7 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
   );
 }
 
-export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back: () => void; tab?: Tab }) {
+export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: string; back: () => void; tab?: Tab; openOther?: (id: string) => void }) {
   const { t } = c;
   const row = c.recent.find((r) => r.id === id);
   const [tab, setTab] = useState<Tab>(first ?? "summary");
@@ -143,6 +144,7 @@ export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back
             <CallRecording t={t} id={id} report={c.report} />
             <CallSales t={t} id={id} report={c.report} />
             {page && <CallListsPanel t={t} id={id} lists={page.lists} report={c.report} />}
+            <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} />
             {row && !row.hasNotes ? <p className="muted">{t("notes.empty")}</p> : <NotesBody c={c} id={id} />}
           </>
         )}

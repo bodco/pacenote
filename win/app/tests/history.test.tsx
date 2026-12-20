@@ -240,6 +240,30 @@ describe("the call page", () => {
     expect((calls.filter((c) => c.cmd === "pn_call_lists_edit")[1]?.args as { items: unknown[] }).items).toEqual([{ t: "", text: "Move the demo to May", by: "" }]);
   });
 
+  it("shows the call's series, picks a call into it and opens another call of it (D13)", async () => {
+    const row = (id: string, title: string, date: string) => ({ id, title, date, time: "10:00" });
+    const base = { ok: true, id: "", name: "Weekly sync", manual: false, project: "Pacenote",
+      members: [row(ROW.id, "Weekly sync", "2026-12-08"), row("2026-12-01-1000-weekly-sync.app.md", "Weekly sync", "2026-12-01")],
+      suggested: [], earlier: [row(OLD.id, "Old call with Emily", "2026-01-02")] };
+    answers.pn_series = (a: unknown) => {
+      const x = a as { op: string; call?: string };
+      if (x.op === "add") return { ...base, id: "s-1", manual: true, members: [...base.members, row(x.call!, "Old call with Emily", "2026-01-02")], earlier: [] };
+      return base;
+    };
+    await open();
+    const box = await screen.findByTestId("series");
+    expect(within(box).getByRole("heading").textContent).toBe("Series: 2 calls");
+    fireEvent.click(within(box).getByRole("button", { name: "Series" }));
+    const picker = await screen.findByTestId("series-picker");
+    fireEvent.click(within(picker).getByRole("button", { name: "Add: Old call with Emily, 2026-01-02 10:00" }));
+    await waitFor(() => expect(calls.find((c) => c.cmd === "pn_series" && (c.args as { op: string }).op === "add")?.args)
+      .toEqual({ op: "add", id: ROW.id, call: OLD.id }));
+    expect((await screen.findByRole("heading", { name: "Series: Weekly sync" }))).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId("series-picker")).getByRole("button", { name: "Done" }));
+    fireEvent.click(within(screen.getByTestId("series")).getByRole("button", { name: "Old call with Emily, 2026-01-02 10:00" }));
+    expect(await screen.findByRole("heading", { name: "Old call with Emily" })).toBeTruthy();
+  });
+
   it("a call without notes says they are not written yet, no error and no read", async () => {
     render(<App />);
     fireEvent.click(await screen.findByLabelText("Open the call Old call with Emily"));

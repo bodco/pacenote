@@ -124,5 +124,21 @@
   "tracker.g.closed",
   "memory.ask",
   "memory.searching",
-  "memory.notFound"
+  "memory.notFound",
+  "call.page.series",
+  "page.seriesPick",
+  "page.seriesPick.help",
+  "seriesPick.hint",
+  "seriesPick.name",
+  "seriesPick.rename",
+  "seriesPick.in",
+  "seriesPick.none",
+  "seriesPick.takeOut",
+  "seriesPick.add",
+  "seriesPick.suggested",
+  "seriesPick.earlier",
+  "seriesPick.search",
+  "seriesPick.noCalls",
+  "seriesPick.done",
+  "seriesPick.linkNamed"
 ]
