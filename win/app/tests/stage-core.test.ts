@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-ignore: plain ESM build script
-import { audiocapExe, coreFiles, CORE_FILES } from "../scripts/stage-core.mjs";
+import { audiocapExe, cargoTarget, coreFiles, CORE_FILES } from "../scripts/stage-core.mjs";
 // @ts-ignore: plain ESM build script
 import { loadLine, tauriOverlay } from "../scripts/line-config.mjs";
 
@@ -31,6 +31,11 @@ describe("the core the installer carries", () => {
 
   it("is bundled as a resource in both lines", () => {
     for (const id of ["prod", "dev"]) expect(tauriOverlay(loadLine(id)).bundle.resources).toEqual(["core/"]);
+  });
+
+  it("finds the helpers' builds where cargo puts them (CARGO_TARGET_DIR on another drive)", () => {
+    expect(cargoTarget("C:/repo/win/media", {})).toMatch(/media[\\/]target$/);
+    expect(cargoTarget("C:/repo/win/media", { CARGO_TARGET_DIR: "D:/pn-target" })).toMatch(/^D:[\\/]pn-target$/);
   });
 });
 

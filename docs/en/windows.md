@@ -95,6 +95,8 @@ Every call in the recent list opens its call page:
 - Follow-up: Write a follow-up email makes a draft email to the people on the call with your Claude key (the same
   draft the Mac writes). Nothing is sent: edit the subject and the text, then Copy, or Open in mail, which opens a new
   email in your default mail app (a long text is copied and you paste it).
+- Recording and Sales: the call's recording, played inside the window, and the Sales section of a sales call
+  (see Recording the call and Sales mode).
 - Open folder shows this call's files in Explorer.
 
 Under the recent calls, This week counts the calls, minutes and tips of the last 7 days, and Search the calls finds
@@ -128,6 +130,73 @@ Settings > Local AI shows what runs on this PC: the meaning search model (bge-m3
 the computer has is named but not used yet; the model itself is not installed by Windows yet), Ollama (running, with
 its models, installed, or missing) and that live tips always use the cloud AI. Nothing starts or downloads from there.
 
+## Recording the call
+
+Record on Home (Off, Sound, Sound and screen) records the call next to its transcript; Settings > Call recording sets
+the default (Record every call) and the rest:
+
+- Sound: what the computer plays and, when Mix in my microphone is on, your microphone, mixed into one AAC file
+  (`<call>.recording.m4a`, about 43 MB an hour). Sound and screen adds the video (`<call>.recording.mp4`): HEVC where
+  the computer has an HEVC encoder, else H.264, in three qualities (Light, Standard, Sharp, with their size an hour).
+- What to record: the screen, or one window. Record by default > The call's window finds the meeting app's window
+  (Teams, Zoom, Meet in a browser, and the others the Mac knows); when Take the call's window without asking is off,
+  or no call window is found, the picker opens with screen and window previews and the call's window marked. Windows
+  draws a thin yellow frame around what is recorded. Pacenote's own windows are never in the recording.
+- During the call the main window and the tips window show the recording line: the time, Pause and Resume, Change
+  what to record (screen recording) and Stop recording. Turning your microphone off (Ctrl+Alt+M) also takes it out of
+  the recording; a paused part leaves the paused time out. Starting again after Stop adds a new part.
+- Telling the others: Say it aloud speaks the consent text through the computer's voice when listening starts, Copy
+  the text for the meeting chat puts it on the clipboard to paste. When the call is also recorded, the text says so;
+  both texts can be changed in English and Ukrainian. The call's notes keep a line that the others were told.
+- The call page lists the recording's parts with their length and size; Play plays a part inside the window (it is
+  never handed to another app).
+
+Recording uses Windows' own capture (Windows.Graphics.Capture), the sound output (WASAPI) and the system's encoders
+(Media Foundation); nothing is installed for it. It needs Windows 10 version 2004 or later.
+
+## Sales mode
+
+Sales mode on Home turns the call into a sales call with a qualification method (BANT, MEDDIC and the other methods
+of the Mac, the core ones first). During the call the tips track the method's criteria and the deal; after it, the
+call page shows the Sales section: how many criteria are known, the plan's points, the next step and the deal's risks.
+Click a criterion to correct it (open, partly, known); the score is computed again. Settings > Answer cards keeps
+ready answers in `pacenote/answer-cards.md` of the calls' folder (the Mac's file): a question that matches shows your
+answer in the tips.
+
+## Presentations and rehearsal
+
+Meeting > Presentation on Home makes the call a talk. Choose the deck reads a PowerPoint deck (`.pptx`): its slides,
+their text and the speaker notes, and the slide pictures when PowerPoint is installed. PDF and Keynote decks are not
+supported on Windows yet. Minutes and Who presents which slides (for example `1-4 me`, `5-8 Emily`) give the talk its
+times and owners; Your talk shows every slide with its time and what you say, to change them.
+
+During the call the tips follow the talk: the slide you are on, what to say, the time left and when to speed up. When
+the slide show runs in PowerPoint, the tips window follows its slides by itself (hidden slides are counted as
+PowerPoint counts them); Stop following leaves it to you.
+
+Rehearse walks through your slides with a clock, then asks the questions a listener might ask and scores your written
+answers with your Claude key (or Claude Code). The result shows the score, the time against the plan, the slides that
+ran over, and Apply to the talk takes the shorter texts and better answers into the talk. Nothing is recorded.
+
+## Google Calendar and Up next
+
+Settings > Google Calendar > Connect Google Calendar opens Google's sign-in page in your default browser. Choose the
+account, allow the two calendar boxes (see your calendars, see the events) and go back to Pacenote. The access is read
+only: Pacenote never changes your calendar, and nothing goes to the Pacenote server. The access stays in Windows
+Credential Manager on this PC; Pacenote never sees your Google password. You can add more accounts the same way.
+
+Under each account, tick the calendars Up next reads: the main calendar is on, the others are off until you tick them.
+Remove forgets the account here and ends its access at Google. When Google ends the access (a changed password, access
+removed in your Google account), the account says Sign in again.
+
+Home shows Up next: the calls of those calendars from 3 hours ago to 36 hours ahead, refreshed every 5 minutes and with
+Refresh. A call that has started says "now". Start begins the call with the event's title. A call that ended without a
+recording stays as "missed" for 2 hours after its end; a call you started from Up next leaves the list 30 minutes after
+its start, and its recording is in Recent calls. All-day events, cancelled ones and the ones you declined are not
+shown, and one meeting in two of your accounts shows once. When Up next is empty, it says why (no account, the
+calendar boxes not allowed, Sign in again, every calendar off) and opens Settings. Outlook and other calendars are not
+read on Windows yet.
+
 ## Updates
 
 Prod and Dev each have their own signed feed, next to the line's Mac download: Prod at
@@ -139,9 +208,9 @@ local build without a key says so. The installer itself is on the download page,
 ## Not on Windows yet
 
 Projects and the project registry, the Meeting Sheet, preparation through another AI, preparing again during a
-call, Notion, Google and the calendar (so the offer to start tips has no meeting title and skips
-browser meetings), Google sign-in, organizations, installing the meaning search model, the call
-agent, recording the call's sound or screen, the tips window's settings, card edits (they are logged) and keeping
+call, Notion, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
+tips (it skips browser meetings), Google sign-in, organizations, installing the meaning search model, the call
+agent, the tips window's settings, card edits (they are logged) and keeping
 ratings for learning, and the menu's other items. See docs/parity.md for the plan.
 
 ## Files and logs
@@ -151,4 +220,5 @@ ratings for learning, and the menu's other items. See docs/parity.md for the pla
 `state\shortcuts.json` (your call shortcuts), `state\strip.json` (where the call strip sits),
 `state\mic-holders.json` (the apps holding the microphone during a call, names only), `state\meeting.json` (the two
 Meetings settings),
-`config.json` (your recorder settings, kept across updates).
+`config.json` (your recorder settings, kept across updates), `google\accounts.json` (the connected Google addresses
+and the ticked calendars, no token), `state\upnext-started.json` (the calls started from Up next).

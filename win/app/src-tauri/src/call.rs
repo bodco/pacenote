@@ -29,7 +29,30 @@ pub struct StartArgs {
     /// W8: the preparation made in Start call (prep::Prepared.base); the shell adopts it, it is not part of start.json.
     #[serde(default)]
     pub prep_base: Option<String>,
+    /// W14: the meeting type (auto, presentation, ...), as Start call on the Mac writes it.
+    #[serde(default)]
+    pub call_type: Option<String>,
+    /// W14 (B17): Sales mode of this call: {enabled, method, planned_min}.
+    #[serde(default)]
+    pub sales: Option<Value>,
+    /// W14 (A18): what this call records from its start: off, audio or video.
+    #[serde(default)]
+    pub recording: Option<String>,
+    /// W14 (A19): the source chosen in Start call (window:<hwnd>, display:<id>) and its name.
+    #[serde(default)]
+    pub rec_source: Option<String>,
+    #[serde(default)]
+    pub rec_label: Option<String>,
+    /// W14 (B18): the deck read before the call (its id in <data>/decks), its talk becomes the call's.
+    #[serde(default)]
+    pub deck: Option<String>,
+    /// The planned length in minutes (the talk's time and Sales' next step).
+    #[serde(default)]
+    pub planned_min: Option<u32>,
 }
+
+/// The meeting types Start call offers (the Mac's call_type values the engine and the recorder know).
+pub const CALL_TYPES: &[&str] = &["auto", "presentation", "interview", "transcript"];
 
 fn lang(s: &str) -> Option<String> {
     let s = s.trim().to_ascii_lowercase();
@@ -56,7 +79,7 @@ pub fn start_request(a: &StartArgs, project_dir: &Path) -> Result<Value, String>
         _ => "default".to_string(),
     };
     let ui = if a.ui_lang.as_deref() == Some("uk") { "uk" } else { "en" };
-    Ok(json!({
+    let mut r = json!({
         "project_dir": project_dir.display().to_string(),
         "title": title.chars().take(200).collect::<String>(),
         "me_lang": me,
@@ -65,7 +88,33 @@ pub fn start_request(a: &StartArgs, project_dir: &Path) -> Result<Value, String>
         "prompter": false,
         "stem_suffix": ".app",
         "ui_lang": ui,
-    }))
+    });
+    if let Some(t) = a.call_type.as_deref().filter(|t| CALL_TYPES.contains(t) && *t != "auto") {
+        r["call_type"] = json!(t);
+    }
+    if let Some(s) = a.sales.as_ref().filter(|s| s.get("enabled").and_then(|v| v.as_bool()) == Some(true)) {
+        let method: String = s.get("method").and_then(|v| v.as_str()).unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(30).collect();
+        let mut o = json!({"enabled": true, "method": method});
+        if let Some(m) = s.get("planned_min").and_then(|v| v.as_u64()).or(a.planned_min.map(u64::from)) {
+            o["planned_min"] = json!(m.clamp(5, 600));
+        }
+        r["sales"] = o;
+    }
+    if let Some(m) = a.planned_min {
+        r["planned_min"] = json!(m.clamp(5, 600));
+    }
+    match a.recording.as_deref() {
+        Some(k @ ("audio" | "video")) => r["recording"] = json!(k),
+        _ => {}
+    }
+    if let Some(s) = a.rec_source.as_deref().filter(|s| s.starts_with("window:") || s.starts_with("display:")) {
+        r["rec_source"] = json!(s);
+        r["rec_label"] = json!(a.rec_label.clone().unwrap_or_default().chars().take(200).collect::<String>());
+    }
+    if let Some(d) = a.deck.as_deref().filter(|d| !d.is_empty()) {
+        r["deck"] = json!(d);
+    }
+    Ok(r)
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -197,6 +246,32 @@ mod tests {
         let r = start_request(&a, Path::new("C:/calls")).unwrap();
         assert!(r.get("prep_base").is_none(), "the preparation is the shell's, never the recorder's request");
         assert_eq!((r["mic_device"].as_str(), r["ui_lang"].as_str()), (Some("uid:{0.0.1}.{x}"), Some("uk")));
+    }
+
+    #[test]
+    fn modes_and_recording_go_into_the_request_checked() {
+        let mut a = args("Q4 review", "en", &[]);
+        a.call_type = Some("presentation".into());
+        a.sales = Some(serde_json::json!({"enabled": true, "method": "bant; rm", "planned_min": 2}));
+        a.recording = Some("video".into());
+        a.rec_source = Some("window:42".into());
+        a.rec_label = Some("Zoom - Weekly sync".into());
+        a.deck = Some("ab12".into());
+        a.planned_min = Some(30);
+        let r = start_request(&a, Path::new("C:/calls")).unwrap();
+        assert_eq!(r["call_type"], "presentation");
+        assert_eq!(r["sales"], serde_json::json!({"enabled": true, "method": "bantrm", "planned_min": 5}));
+        assert_eq!((r["recording"].as_str(), r["rec_source"].as_str(), r["deck"].as_str()), (Some("video"), Some("window:42"), Some("ab12")));
+        assert_eq!(r["planned_min"], 30);
+        let mut b = args("Call", "en", &[]);
+        b.call_type = Some("auto".into());
+        b.sales = Some(serde_json::json!({"enabled": false}));
+        b.recording = Some("everything".into());
+        b.rec_source = Some("C:/x".into());
+        let r = start_request(&b, Path::new("C:/calls")).unwrap();
+        for k in ["call_type", "sales", "recording", "rec_source", "deck"] {
+            assert!(r.get(k).is_none(), "{k}");
+        }
     }
 
     #[test]
