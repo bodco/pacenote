@@ -282,9 +282,10 @@ pub fn notes(python: &Path, core: &Path, data: &Path, md: &Path, key: Option<&st
 }
 
 /// The call's local numbers after the call (CallEngine.runQuality on the Mac): `python -m livetips_m0.quality --write`,
-/// <stem>.quality.json next to the call. Files in, numbers out: no key and nothing sent (the Mac's --said needs the
-/// built-in bge-m3 server, which Windows has not yet). Errors go to logs/quality.log, the JSON is on stdout.
-pub fn quality(python: &Path, core: &Path, data: &Path, md: &Path, me_label: &str, version: &str) -> Result<Command, String> {
+/// <stem>.quality.json next to the call. Files in, numbers out: no key and nothing sent. `said` (W15, B16): the
+/// built-in bge-m3 server answers on 127.0.0.1, so the core checks which tips the person said (the Mac's --said).
+/// Errors go to logs/quality.log, the JSON is on stdout.
+pub fn quality(python: &Path, core: &Path, data: &Path, md: &Path, me_label: &str, version: &str, said: bool) -> Result<Command, String> {
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -292,6 +293,9 @@ pub fn quality(python: &Path, core: &Path, data: &Path, md: &Path, me_label: &st
         .map_err(|e| format!("quality.log: {e}"))?;
     let mut c = Command::new(python);
     c.args(["-m", "livetips_m0.quality", "--md"]).arg(md).args(["--write", "--me-label", me_label]);
+    if said {
+        c.arg("--said");
+    }
     if !version.is_empty() {
         c.args(["--app-version", version]);
     }

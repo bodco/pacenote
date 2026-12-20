@@ -35,6 +35,8 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     with SHA-256; `core.lock`: packages with hashes, from `core.in`); update both only with
     `node win/app/scripts/lock-core.mjs` (`python <version> <tag>` for Python), never by hand.
     `win/component/voices.json` pins the voice model for speaker names (downloaded into `<data>\models` by `setup.rs`).
+    `win/component/localai.json` pins the Local AI model (bge-m3 int8, installed from Settings > Local AI into
+    `<data>\models\bge-m3-int8`); `embed.rs` starts the core's `embed_server` on 127.0.0.1:11435 when a call needs it.
     `win/audiocap/` is the Windows `audiocap.exe` (Rust, WASAPI; `cargo test` there, `-- --ignored` for the real
     devices); `stage-core.mjs` builds it into the installer, the shell copies it to `<data>\bin` with the recorder.
     `win/media/` is `pnmedia.exe` (Rust: call recording with Windows Graphics Capture, WASAPI and Media Foundation,

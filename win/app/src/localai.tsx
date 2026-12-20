@@ -1,6 +1,9 @@
 // W12 (parity B16, F5): Settings > Local AI. What runs on this computer, picked by its hardware in the core
-// (livetips_m0.local_ai): the built-in embedding engine (bge-m3 on ONNX Runtime) and Ollama. Nothing starts here.
+// (livetips_m0.local_ai): the built-in embedding engine (bge-m3 on ONNX Runtime) and Ollama. W15 (B16): Install
+// downloads the bge-m3 model (pn_local_ai_install, each file checked against its SHA-256); the engine starts when a
+// call needs it (embed.rs).
 import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { optional } from "./optional";
 import type { T } from "./i18n";
 
@@ -37,6 +40,28 @@ export function LocalAiCard({ t }: { t: T }) {
     optional<LocalAi>("pn_local_ai").then((r) => setInfo(r.available ? r.value : null), (e) => { setInfo(null); setErr(String(e)); });
   };
   useEffect(load, []);
+  const [line, setLine] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const offs = [
+      listen<{ text: string }>("pn://localai-line", (e) => {
+        const m = /^PROGRESS (\d+) (\d+)/.exec(e.payload.text);
+        setLine(m ? t("localai.install.progress", { pct: Math.floor((100 * Number(m[1])) / Math.max(1, Number(m[2]))) }) : e.payload.text);
+      }),
+      listen<{ ok: boolean; error: string | null }>("pn://localai-done", (e) => {
+        setBusy(false);
+        setLine(e.payload.ok ? "" : t("localai.install.failed", { why: e.payload.error ?? "" }));
+        load();
+      }),
+    ];
+    return () => offs.forEach((p) => p.then((off) => off(), () => {}));
+  }, []);
+  const install = () => {
+    setBusy(true);
+    setLine(t("localai.install.starting"));
+    optional<null>("pn_local_ai_install").then((r) => { if (!r.available) setBusy(false); }, (e) => { setBusy(false); setLine(String(e)); });
+  };
+  const missing = info?.rows.some((r) => r.id === "embed" && r.state === "model_missing");
   if (info === null && !err) return null;
   return (
     <section className="card" aria-labelledby="h-localai" data-testid="localai-card">
@@ -51,6 +76,13 @@ export function LocalAiCard({ t }: { t: T }) {
           </ul>
         </>
       )}
+      {(missing || busy) && (
+        <p className="row">
+          <button type="button" disabled={busy} onClick={install} data-testid="localai-install">{t("localai.install")}</button>
+          <span className="muted" aria-live="polite">{line || t("setup.step.localai.why")}</span>
+        </p>
+      )}
+      {!missing && !busy && line && <p className="error">{line}</p>}
       <button onClick={load}>{t("localai.check")}</button>
     </section>
   );

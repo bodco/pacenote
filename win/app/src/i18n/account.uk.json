@@ -76,5 +76,9 @@
   "localai.llm.missing": "Локальна модель (Ollama): не встановлена. Підготовка і нотатки йдуть через хмарний AI.",
   "localai.tips": "Поради під час дзвінка завжди через хмарний AI, ніколи через локальну модель.",
   "localai.error": "Не вдалося перевірити локальний AI.",
-  "localai.check": "Перевірити ще раз"
+  "localai.check": "Перевірити ще раз",
+  "localai.install": "Встановити модель (близько 590 МБ)",
+  "localai.install.starting": "Починаю завантаження...",
+  "localai.install.progress": "Завантаження моделі: {pct}%",
+  "localai.install.failed": "Модель не встановлено: {why}"
 }

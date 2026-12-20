@@ -6,6 +6,7 @@ pub mod aijobs;
 pub mod call;
 pub mod calls;
 pub mod diag;
+pub mod embed;
 pub mod links;
 pub mod history;
 pub mod gcal;
@@ -242,6 +243,30 @@ fn pn_overview(bundled: State<'_, Bundled>) -> Result<Overview, String> {
     Ok(Overview { line: l, data_dir: data.display().to_string(), core, core_error, setup })
 }
 
+/// W15 (parity B16, F5): Settings > Local AI > Install: the bge-m3 model's files (win/component/localai.json), each
+/// checked; lines stream as `pn://localai-line`, then `pn://localai-done`.
+#[tauri::command]
+fn pn_local_ai_install(app: AppHandle, bundled: State<'_, Bundled>, installing: State<'_, Installing>) -> Result<(), String> {
+    let core = bundled.0.clone().ok_or("This build carries no speech engine")?;
+    let pin = setup::read_localai_pin(&core).ok_or("This build carries no Local AI model")?;
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    if installing.0.load(Ordering::SeqCst) {
+        return Err("The speech engine is being installed: try again when it is done".into());
+    }
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return Err("The Local AI model is being installed already".into());
+    }
+    std::thread::spawn(move || {
+        let r = setup::install_localai(&data, &pin, &mut |l| {
+            let _ = app.emit("pn://localai-line", BenchLine { text: l });
+        });
+        BUSY.store(false, Ordering::SeqCst);
+        let _ = app.emit("pn://localai-done", BenchDone { ok: r.is_ok(), error: r.err() });
+    });
+    Ok(())
+}
+
 /// Installs or updates the speech engine (setup.rs): lines stream as `pn://setup-line`, then `pn://setup-done`.
 #[tauri::command]
 fn pn_setup(app: AppHandle, bundled: State<'_, Bundled>, running: State<'_, Running>, installing: State<'_, Installing>) -> Result<(), String> {
@@ -428,6 +453,11 @@ fn pn_call_start(
     // W8: the preparation chosen in Start call joins the call once its transcript is named (CallEngine.adoptPrep)
     let prep_base = args.prep_base.clone().filter(|b| prep::valid_base(b, &project));
     call::prepare(&data, &req)?;
+    // W15 (B16): the built-in embedding engine for the call (topic meaning, project memory), when its model is here
+    {
+        let (py, root, d) = (core.python.clone(), core.root.clone(), data.clone());
+        std::thread::spawn(move || embed::ensure(&py, &root, &d, std::time::Duration::from_secs(1)));
+    }
     let child = call::recorder(&core.python, &data)?.spawn().map_err(|e| format!("cannot start the recorder: {e}"))?;
     let _ = job::adopt(&child);
     *guard = Some(child);
@@ -768,7 +798,9 @@ fn write_quality(app: &AppHandle, python: &std::path::Path, core: &std::path::Pa
     let core_cfg: serde_json::Value = std::fs::read(data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let me = core_cfg.get("me_label").and_then(|v| v.as_str()).unwrap_or("Me").to_string();
     let version = app.package_info().version.to_string();
-    let r = tips::quality(python, core, data, md, &me, &version).and_then(|mut c| {
+    // W15 (B16): the built-in engine, when the Local AI model is installed, for the said check
+    let said = embed::ensure(python, core, data, std::time::Duration::from_secs(8));
+    let r = tips::quality(python, core, data, md, &me, &version, said).and_then(|mut c| {
         let child = c.spawn().map_err(|e| e.to_string())?;
         let _ = job::adopt(&child);
         child.wait_with_output().map_err(|e| e.to_string())
@@ -2175,7 +2207,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started,
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
             slice7::pn_sales_methods, slice7::pn_cards, slice7::pn_call_sales])

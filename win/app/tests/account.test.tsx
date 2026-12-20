@@ -10,9 +10,16 @@ import { translator } from "../src/i18n";
 const sent: Record<string, unknown>[] = [];
 let reply: (req: Record<string, unknown>) => unknown = () => ({ ok: true, signed_in: false });
 let aiWay: unknown = { key: false, claudeCode: true, route: "code" };
+let localAi: unknown = null;
+const heard: Record<string, (e: { payload: unknown }) => void> = {};
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (name: string, f: (e: { payload: unknown }) => void) => { heard[name] = f; return () => {}; },
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (cmd: string, args?: { req: Record<string, unknown> }) => {
     if (cmd === "pn_ai_way") return aiWay;
+    if (cmd === "pn_local_ai") return localAi;
+    if (cmd === "pn_local_ai_install") { sent.push({ cmd }); return null; }
     if (cmd !== "pn_account") throw `Command ${cmd} not found`;
     sent.push(args!.req);
     return reply(args!.req);
@@ -157,6 +164,23 @@ describe("Home note", () => {
     const { container } = render(<AccountNote t={t} goSettings={go} />);
     await waitFor(() => expect(sent.length).toBeGreaterThan(0));
     expect(container.textContent).toBe("");
+  });
+});
+
+describe("Local AI install (B16)", () => {
+  it("offers the model while it is missing, shows the download and checks again when it is done", async () => {
+    const { LocalAiCard } = await import("../src/localai");
+    const row = (state: string) => ({ hardware: { cores: 8, ram_gb: 16, providers: ["CPUExecutionProvider"] }, rows: [{ id: "embed", state, backend: "cpu", best: "cpu", threads: 2 }] });
+    localAi = row("model_missing");
+    render(<LocalAiCard t={t} />);
+    fireEvent.click(await screen.findByTestId("localai-install"));
+    await waitFor(() => expect(sent).toContainEqual({ cmd: "pn_local_ai_install" }));
+    heard["pn://localai-line"]!({ payload: { text: "PROGRESS 285000000 570000000 B" } });
+    expect(await screen.findByText("Downloading the model: 50%")).toBeTruthy();
+    localAi = row("ready");
+    heard["pn://localai-done"]!({ payload: { ok: true, error: null } });
+    await waitFor(() => expect(screen.queryByTestId("localai-install")).toBeNull());
+    expect(screen.getByTestId("localai-embed").textContent).toContain("ready");
   });
 });
 

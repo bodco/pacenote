@@ -191,8 +191,11 @@ model, with one label for the other side.
 ## Local AI
 
 Settings > Local AI shows what runs on this PC: the meaning search model (bge-m3 on ONNX Runtime, on the CPU; a GPU
-the computer has is named but not used yet; the model itself is not installed by Windows yet), Ollama (running, with
-its models, installed, or missing) and that live tips always use the cloud AI. Nothing starts or downloads from there.
+the computer has is named but not used yet), Ollama (running, with its models, installed, or missing) and that live
+tips always use the cloud AI. While the model is missing, Install the model downloads it (about 590 MB, the same files
+as on the Mac, each checked before it is used). Then the model runs on this PC when a call needs it: it checks which
+tips you said for the call's numbers and matches topics by meaning, and it stops by itself after 10 minutes without
+use. No text leaves the PC for it. Project memory (indexing the project folders) comes later.
 
 ## The tips window
 
