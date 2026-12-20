@@ -1234,6 +1234,9 @@ fn set_call_menu(app: &AppHandle, on: bool) {
 }
 
 struct CallMenu {
+    /// W15 (B10): the panel's two lines (disabled items): the call, this month's spend
+    status: MenuItem<tauri::Wry>,
+    spend: MenuItem<tauri::Wry>,
     open: MenuItem<tauri::Wry>,
     start: MenuItem<tauri::Wry>,
     end: MenuItem<tauri::Wry>,
@@ -1861,6 +1864,23 @@ fn pn_set_lang(app: AppHandle, lang: String) -> Result<(), String> {
     m.quit.set_text(t.quit).map_err(|e| e.to_string())
 }
 
+/// W15 (B10): the tray's status and spending lines, every 10 s (the Mac's menu bar panel refreshes each second while
+/// it is open; a Windows tray menu has no open event, so a slow timer keeps it current).
+fn tray_status_timer(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        let lang = ui_lang();
+        let running = app.try_state::<Call>().map(|c| c.0.lock().map(|g| g.is_some()).unwrap_or(false)).unwrap_or(false);
+        if let (Some(m), Ok(data)) = (app.try_state::<CallMenu>(), line::data_dir(&line::current(), line::appdata())) {
+            let title = running.then(|| call::read_status(&data).map(|s| call::view(&s).title).unwrap_or_default());
+            let _ = m.status.set_text(calls::tray_status(&lang, title.as_deref()));
+            let month: String = chrono_now().chars().take(7).collect();
+            let cap = settings::read(&data).pointer("/budget/monthlyHardUSD").and_then(|v| v.as_f64()).unwrap_or(100.0);
+            let _ = m.spend.set_text(calls::tray_spend(&lang, calls::month_spend(&data, &month), cap));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(10));
+    });
+}
+
 /// Quit during a call: the recorder gets control/stop and a few seconds to write the transcript's end.
 fn stop_call_for_quit(app: &AppHandle) {
     let Some(c) = app.try_state::<Call>() else { return };
@@ -1993,8 +2013,12 @@ pub fn run() {
             let end = MenuItem::with_id(app, "end", "End call", false, None::<&str>)?;
             let folder = MenuItem::with_id(app, "folder", "Open last call folder", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &start, &end, &folder, &quit])?;
-            app.manage(CallMenu { open: open.clone(), start: start.clone(), end: end.clone(), folder: folder.clone(), quit: quit.clone() });
+            let status = MenuItem::with_id(app, "status", calls::tray_status("en", None), false, None::<&str>)?;
+            let spend = MenuItem::with_id(app, "spend", calls::tray_spend("en", 0.0, 0.0), false, None::<&str>)?;
+            let sep = tauri::menu::PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&status, &spend, &sep, &open, &start, &end, &folder, &quit])?;
+            tray_status_timer(app.handle().clone());
+            app.manage(CallMenu { status: status.clone(), spend: spend.clone(), open: open.clone(), start: start.clone(), end: end.clone(), folder: folder.clone(), quit: quit.clone() });
             let mut tray = TrayIconBuilder::with_id("pn-tray").tooltip(&l.product_name).menu(&menu);
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());

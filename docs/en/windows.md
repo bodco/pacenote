@@ -38,7 +38,7 @@ name, as on the Mac.
 ## A call
 
 1. On Home, type the call's title, choose your language and press Start call (the tray menu has Start call and End
-   call too). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call opens
+   call too, under two lines that say whether a call is running and this month's Claude spend against your limit). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call opens
    its call page (see Earlier calls). Settings holds the key, the speech engine (with Remove), the speed test,
    updates, the interface language (English or Ukrainian, kept for this line only, so Prod and Dev can differ; the
    tray, the tips window of the next call and the call's service lines follow it) and About with the version, the

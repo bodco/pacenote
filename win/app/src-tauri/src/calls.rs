@@ -188,9 +188,53 @@ pub fn tray_texts(lang: &str, product: &str) -> TrayTexts {
     }
 }
 
+/// W15 (B10): the tray menu's status line, the Mac's menu bar panel (a call and its title, or none).
+pub fn tray_status(lang: &str, call: Option<&str>) -> String {
+    let uk = lang == "uk";
+    match call.map(str::trim) {
+        Some(t) if !t.is_empty() => format!("{}{}", if uk { "Дзвінок: " } else { "On a call: " }, t.chars().take(48).collect::<String>()),
+        Some(_) => (if uk { "Дзвінок іде" } else { "A call is running" }).into(),
+        None => (if uk { "Дзвінка немає" } else { "No call running" }).into(),
+    }
+}
+
+/// W15 (B10): the panel's spending line: this month's Claude spend from the tips engine's ledger against the limit.
+pub fn tray_spend(lang: &str, spent: f64, cap: f64) -> String {
+    let head = if lang == "uk" { "Claude цього місяця" } else { "Claude this month" };
+    if cap > 0.0 {
+        format!("{head}: ${spent:.2} {} ${cap:.0}", if lang == "uk" { "з" } else { "of" })
+    } else {
+        format!("{head}: ${spent:.2}")
+    }
+}
+
+/// The month's spend in `state/spend-ledger.jsonl` (cost.Budget's file: {"YYYY-MM": usd}); 0 without it.
+pub fn month_spend(data: &Path, month: &str) -> f64 {
+    fs::read(data.join("state").join("spend-ledger.jsonl"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get(month).and_then(|x| x.as_f64()))
+        .unwrap_or(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tray_says_the_call_and_the_months_spend() {
+        assert_eq!(tray_status("en", Some("Weekly sync with Mike")), "On a call: Weekly sync with Mike");
+        assert_eq!(tray_status("uk", None), "Дзвінка немає");
+        assert_eq!(tray_status("en", Some(" ")), "A call is running");
+        assert_eq!(tray_spend("en", 3.456, 100.0), "Claude this month: $3.46 of $100");
+        assert_eq!(tray_spend("uk", 0.0, 0.0), "Claude цього місяця: $0.00");
+        let d = tmp("ledger");
+        fs::create_dir_all(d.join("state")).unwrap();
+        fs::write(d.join("state").join("spend-ledger.jsonl"), r#"{"2026-12": 3.5, "2026-11": 9}"#).unwrap();
+        assert_eq!(month_spend(&d, "2026-12"), 3.5);
+        assert_eq!(month_spend(&d, "2027-01"), 0.0);
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn the_save_dialog_offers_the_stem_and_refuses_odd_ids() {
