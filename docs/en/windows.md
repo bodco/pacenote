@@ -32,7 +32,8 @@ per platform is in [docs/parity.md](../parity.md).
    notes, never a file or a log. The field is there even when a key is saved, to replace it. You can add or remove it
    later in Settings.
 
-Prod and Dev install side by side and never share data, keys or updates.
+Prod and Dev install side by side and never share data, keys or updates. Dev shows a small Dev label next to its
+name, as on the Mac.
 
 ## A call
 

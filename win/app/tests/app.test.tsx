@@ -122,6 +122,17 @@ describe("Home and Settings", () => {
     expect(calls.find((x) => x.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Weekly with Mike", meLang: "en", uiLang: "en", continueCall: true } });
   });
 
+  it("shows the variant's label next to the product name, and none for Prod (E8)", async () => {
+    answers.pn_overview = { ...overview, line: { ...overview.line, badge: "Dev" } };
+    const r = render(<App />);
+    expect((await screen.findByTestId("variant-badge")).textContent).toBe("Dev");
+    r.unmount();
+    answers.pn_overview = overview;
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    expect(screen.queryByTestId("variant-badge")).toBeNull();
+  });
+
   it("starts a call with the chosen interface language", async () => {
     localStorage.setItem("pn.lang", "uk");
     render(<App />);

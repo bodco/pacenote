@@ -313,6 +313,7 @@ export function App() {
     <div className="shell">
       <header className="top">
         <span className="brand">{ov?.line.productName ?? "Pacenote"}</span>
+        {ov?.line.badge && <span className="badge" data-testid="variant-badge">{ov.line.badge}</span>}
         {showNav && (
           <nav aria-label={t("nav.label")}>
             <button aria-current={screen === "home" && !notesId ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("home"); }}>{t("nav.home")}</button>

@@ -5,7 +5,7 @@ import type { Lang, T } from "./i18n";
 import type { Progress, Status } from "./setup";
 import type { ModesCtx } from "./modesview";
 
-export type Line = { line: string; productName: string; identifier: string; api: string };
+export type Line = { line: string; productName: string; identifier: string; api: string; badge?: string };
 export type Core = { python: string; root: string; source: string };
 export type Overview = { line: Line; dataDir: string; core: Core | null; coreError: string | null; setup: Status | null };
 export type CallRow = { id: string; title: string; date: string; time: string | null; minutes: number | null; tips?: number | null; hasNotes: boolean };

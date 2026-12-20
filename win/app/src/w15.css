@@ -29,3 +29,6 @@ fieldset.row { border: 0; padding: 0; margin: 0 0 var(--space-2); gap: var(--spa
 .bar.on .fill { outline: 2px solid currentColor; }
 .bar .lbl { font-size: 11px; text-align: center; white-space: nowrap; overflow: hidden; }
 .stats-screen ul.calls { padding-left: 18px; }
+
+/* W15 (E8, PB-278): the variant's label next to the product name */
+.badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; border: 1px solid currentColor; opacity: 0.8; vertical-align: middle; }
