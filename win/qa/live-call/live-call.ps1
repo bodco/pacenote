@@ -509,7 +509,11 @@ try {
     if (Click-Name (L 'nav.settings') 'Button' 5) {
         if (Click-Name (L 'settings.about.checkUpdates') 'Button' 10) {
             $u = Wait-Until { $x = Text-Of (Main-Window); $m = [regex]::Match($x, ((L 'settings.updates.latest'), (L 'settings.updates.ready'), (L 'settings.updates.off'), (L 'problem.updateCheck') | ForEach-Object { $_ } | ForEach-Object { [regex]::Escape($_).Replace('\{v}', '\S+') }) -join '|'); if ($m.Success) { $m.Value } } 60
-            Check 'update check answers' ($u -and $u -notmatch (Rx 'problem.updateCheck')) "$u"
+            # the line's feed is published only with its first release: until then the check cannot answer (known)
+            $feed = (Get-Content -Raw -Encoding UTF8 (Join-Path $Here '..\..\lines\dev.json') | ConvertFrom-Json).updates
+            $feedCode = try { (Invoke-WebRequest -Uri $feed -Method Head -UseBasicParsing -TimeoutSec 20).StatusCode } catch { try { [int]$_.Exception.Response.StatusCode } catch { 0 } }
+            if ($u -match (Rx 'problem.updateCheck') -and $feedCode -eq 404) { Note "known: feed not published yet ($feed answers 404), the window says: $u" }
+            else { Check 'update check answers' ($u -and $u -notmatch (Rx 'problem.updateCheck')) "$u (feed: $feedCode)" }
         } else { Check 'Settings: Check for updates button' $false }
         $st = Text-Of (Main-Window)
         Check 'Settings: call shortcuts (HELP NOW, pause, microphone) with Change' (($st -match (Rx 'settings.keys.title')) -and ($st -match (Rx 'settings.keys.mute')) -and [bool](Find-In (Main-Window) (L 'settings.keys.change') 'Button' -Prefix))
