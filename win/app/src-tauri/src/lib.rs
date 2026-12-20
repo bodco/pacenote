@@ -22,6 +22,7 @@ pub mod meeting;
 pub mod modes;
 pub mod rec;
 pub mod setup;
+pub mod sheet;
 pub mod slice7;
 pub mod tips;
 pub mod secret;
@@ -427,8 +428,7 @@ fn pn_call_start(
     // As the Mac's CallEngine does before every call: the recorder in the line's folder matches the installed build
     // (an update brings new modules; a file changed by hand comes back). Byte compare, cheap when nothing changed.
     setup::verify_core(&core.root, &data)?;
-    let docs = app.path().document_dir().map_err(|e| e.to_string())?;
-    let project = call::default_project_dir(&docs, &l.product_name);
+    let project = project_dir(&app)?;
     let req = if args.continue_call {
         // W15 (A16, AC17): the part 1 request, unchanged, plus resume_file; the recorder checks the file again
         let v = resumable(&core.python, &core.root, &data, &["start"], None)?;
@@ -452,6 +452,11 @@ fn pn_call_start(
     let part_started = chrono_now();
     // W8: the preparation chosen in Start call joins the call once its transcript is named (CallEngine.adoptPrep)
     let prep_base = args.prep_base.clone().filter(|b| prep::valid_base(b, &project));
+    // W13 (D2): one call per meeting across host apps; the core holds the meeting's lock while this call runs
+    let meeting_lock = match args.event_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(ev) => Some(hold_meeting(&core, &data, ev, &l.product_name)?),
+        None => None,
+    };
     call::prepare(&data, &req)?;
     // W15 (B16): the built-in embedding engine for the call (topic meaning, project memory), when its model is here
     {
@@ -475,6 +480,8 @@ fn pn_call_start(
         let mut last: Option<call::CallView> = None;
         let mut live = Live::new(&app, &data, req, identifier);
         live.prep_base = prep_base;
+        live.meeting_lock = meeting_lock;
+        live.event_end_ms = args.event_end_ms;
         let mut tick = 0u64;
         let ok = loop {
             tick += 1;
@@ -551,11 +558,15 @@ struct Live {
     last_status: String,
     prep_base: Option<String>,
     last_meet: String,
+    /// W13 (D2): the core's `call_lock hold` child of this call's meeting, ended with the call
+    meeting_lock: Option<Child>,
+    /// W13 (B25): the calendar event's end, so the tips window's time coach counts down to it (status.minutes_left)
+    event_end_ms: Option<i64>,
 }
 
 impl Live {
     fn new(_app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), prep_base: None }
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), prep_base: None, meeting_lock: None, event_end_ms: None }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -586,7 +597,7 @@ impl Live {
             self.engine = self.start_engine(app, python, core, file, tips_file, s, &ui);
             slice7::call_started(app, &self.data, &self.req, s, python, core); // W14: talk, recording, consent, PowerPoint
         }
-        let raw = s.to_string();
+        let raw = with_minutes_left(s, self.event_end_ms, now_ms()).to_string();
         if raw != self.last_status {
             page.push(app, format!("window.setStatus({raw})"));
             self.last_status = raw;
@@ -698,6 +709,15 @@ impl Live {
 
     /// After the recorder: the engine gets a moment to write its last tips, then it stops.
     fn end(&mut self) {
+        if let Some(mut c) = self.meeting_lock.take() {
+            drop(c.stdin.take()); // the core releases the meeting's lock when its stdin closes
+            let t = std::time::Instant::now();
+            while matches!(c.try_wait(), Ok(None)) && t.elapsed() < std::time::Duration::from_secs(3) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            let _ = c.kill();
+            let _ = c.wait();
+        }
         slice7::call_ended(); // W14: the recording's last part is saved, the PowerPoint follow ends
         if let Some(mut c) = self.engine.take() {
             let t = std::time::Instant::now();
@@ -713,10 +733,12 @@ impl Live {
     }
 }
 
-/// Prepares the call named in Start call (W8, parity D3): the core's prepcall on the Claude API key, its progress as
-/// `pn://prep-line`. Returns the brief's text and the base `pn_call_start` takes as `prepBase`.
+/// Prepares the call named in Start call, or the running call (B15): since W13 the Meeting Sheet, as on the Mac (every
+/// preparation is a sheet build or refresh, `livetips_m0.sheetcall prepare`; the brief, cards and facts are derived
+/// from it). The AI is the Claude API key when there is one, else Claude Code (D3). Progress as `pn://prep-line`.
+/// Returns the core's answer with the brief's text; a failure names its cause (PB-192) as an i18n key.
 #[tauri::command]
-async fn pn_prepare(app: AppHandle, args: prep::PrepArgs, bundled: State<'_, Bundled>, prepping: State<'_, Prepping>) -> Result<prep::Prepared, String> {
+async fn pn_prepare(app: AppHandle, args: serde_json::Value, bundled: State<'_, Bundled>, prepping: State<'_, Prepping>) -> Result<serde_json::Value, String> {
     let busy = prepping.0.clone();
     if busy.swap(true, Ordering::SeqCst) {
         return Err("A preparation is already running".into());
@@ -727,27 +749,240 @@ async fn pn_prepare(app: AppHandle, args: prep::PrepArgs, bundled: State<'_, Bun
     out?
 }
 
-fn run_prep(app: &AppHandle, bundled: Option<PathBuf>, args: &prep::PrepArgs) -> Result<prep::Prepared, String> {
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").map(PathBuf::from)
+}
+
+fn run_prep(app: &AppHandle, bundled: Option<PathBuf>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let l = line::current();
     let data = line::data_dir(&l, line::appdata())?;
     let core = sidecar::probe_here(bundled)?;
-    let key = secret::get(&secret::target(&l.credential_target))?.ok_or("Add your Claude API key in Settings to prepare a call")?;
-    let project = project_dir(app)?;
-    std::fs::create_dir_all(&project).map_err(|e| format!("{}: {e}", project.display()))?;
-    let mut child = prep::command(&core.python, &core.root, &data, &project, args, &key)?.spawn().map_err(|e| format!("cannot start the preparation: {e}"))?;
+    let key = secret::get(&secret::target(&l.credential_target))?;
+    let claude = sheet::find_claude(std::env::var_os("PATH"), home_dir());
+    let (rows, _) = sheet::registry(&data);
+    let Some(slug) = sheet::current_slug(&data) else {
+        return Ok(serde_json::json!({"prepared": false, "cause": "no_project", "key": "sheet.noProject.offer"}));
+    };
+    let project = rows.iter().find(|(s, _)| *s == slug).cloned().ok_or("The project is gone")?;
+    std::fs::create_dir_all(&project.1).map_err(|e| format!("{}: {e}", project.1.display()))?;
+    let roots: Vec<PathBuf> = rows.iter().map(|(_, r)| r.clone()).collect();
+    let route = sheet::route(key.as_deref());
+    let mut req = sheet::prepare_request(args, &project, &data, route, key.is_some(), claude.as_deref(), &roots);
+    if let Some(b) = req.get("base").and_then(|v| v.as_str()).map(str::to_string) {
+        if !sheet::valid_in(&b, std::slice::from_ref(&project.1), false) {
+            req.as_object_mut().map(|o| o.remove("base"));
+        }
+    }
+    // B15: Prepare now / again during the call: the live transcript is a source and the sheet joins the call
+    if args.get("live").and_then(|v| v.as_bool()) == Some(true) {
+        let running = app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(false);
+        let s = call::read_status(&data).ok_or("No call is running")?;
+        let file = s.get("file").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let inbox = s.get("inbox_file").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if !running || file.is_empty() {
+            return Err("No call is running".into());
+        }
+        req["live"] = serde_json::json!({"transcript": file, "inbox": inbox});
+    }
+    let path = sheet::write_request(&data, "prepare", &req)?;
+    let mut child = sheet::prepare_cmd(&core.python, &core.root, &data, &path, key.as_deref(), claude.as_deref())?
+        .spawn()
+        .map_err(|e| format!("cannot start the preparation: {e}"))?;
     let _ = job::adopt(&child);
     let mut last = None;
     if let Some(out) = child.stdout.take() {
         for line in BufReader::new(out).lines().map_while(Result::ok) {
-            if let Some(s) = prep::step_of(&line) {
-                let _ = app.emit("pn://prep-line", s);
-            } else if let Some(r) = prep::result_of(&line) {
+            if let Some(r) = sheet::result_of(&line) {
                 last = Some(r);
+            } else if let Some(p) = sheet::progress_of(&line) {
+                let _ = app.emit("pn://prep-line", p);
             }
         }
     }
     let _ = child.wait();
-    prep::prepared(&args.title, &last.ok_or("The preparation stopped without a result (logs/prep.log)")?, &project)
+    let mut res = last.ok_or("The preparation stopped without a result (logs/sheet-build.log)")?;
+    res["title"] = args.get("title").cloned().unwrap_or_default();
+    res["project"] = project.0.clone().into();
+    if res.get("prepared").and_then(|v| v.as_bool()) == Some(true) {
+        let brief = res.get("brief").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        res["briefText"] = prep::read_brief(&brief, &project.1).unwrap_or_default().into();
+        let _ = app.emit("pn://prep-done", res.clone());
+    }
+    Ok(res)
+}
+
+/// The projects' folders the window may hand paths back from.
+fn project_roots(data: &std::path::Path) -> Vec<PathBuf> {
+    sheet::registry(data).0.into_iter().map(|(_, r)| r).collect()
+}
+
+/// A one-shot of the core with its progress lines as `event` and its last JSON object as the answer.
+fn run_lines(app: &AppHandle, mut c: std::process::Command, event: &str) -> Result<serde_json::Value, String> {
+    let mut child = c.spawn().map_err(|e| format!("cannot start the engine: {e}"))?;
+    let _ = job::adopt(&child);
+    let mut out = String::new();
+    if let Some(o) = child.stdout.take() {
+        for line in BufReader::new(o).lines().map_while(Result::ok) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
+                if v.get("progress").is_some() && v.get("pages").is_none() {
+                    let _ = app.emit(event, v);
+                    continue;
+                }
+            }
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    let err = child.wait_with_output().map(|o| String::from_utf8_lossy(&o.stderr).into_owned()).unwrap_or_default();
+    // the sheet sidecar prints one pretty object: take it whole when no single line parses
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(out.trim()) {
+        if v.is_object() {
+            return Ok(v);
+        }
+    }
+    history::result(&out, &err)
+}
+
+/// W13 (D5): the Meeting Sheet's other steps (sources, folder candidates, size, the call's sheet, view, edit,
+/// Versions > Use, the same-day catch-up, research a site, presets). A sheet path must be in a project's calls folder.
+#[tauri::command]
+async fn pn_sheet(app: AppHandle, bundled: State<'_, Bundled>, cmd: String, req: serde_json::Value) -> Result<serde_json::Value, String> {
+    if !sheet::SHEET_CMDS.contains(&cmd.as_str()) {
+        return Err(format!("unknown sheet step {cmd}"));
+    }
+    let (core, data) = core_and_data(&bundled)?;
+    let roots = project_roots(&data);
+    let sheet_arg = |req: &serde_json::Value| -> Result<String, String> {
+        let p = req.get("sheet").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if sheet::valid_in(&p, &roots, true) { Ok(p) } else { Err("The sheet is not in a project's calls folder".into()) }
+    };
+    let mut args: Vec<std::ffi::OsString> = vec![cmd.clone().into()];
+    match cmd.as_str() {
+        "view" => args.extend(["--sheet".into(), sheet_arg(&req)?.into()]),
+        "version" => {
+            let n = req.get("n").and_then(|v| v.as_u64()).ok_or("Which version?")?;
+            args.extend(["--sheet".into(), sheet_arg(&req)?.into(), "--n".into(), n.to_string().into()]);
+        }
+        "edit" => {
+            let op = sheet::write_request(&data, "edit-op", req.get("op").ok_or("No edit")?)?;
+            args.extend(["--sheet".into(), sheet_arg(&req)?.into(), "--op".into(), op.into_os_string(), "--app-root".into(), data.clone().into_os_string()]);
+        }
+        "presets" => args.extend(["--app-root".into(), data.clone().into_os_string()]),
+        _ => {
+            let key = secret::get(&secret::target(&line::current().credential_target))?;
+            let claude = sheet::find_claude(std::env::var_os("PATH"), home_dir());
+            let (rows, _) = sheet::registry(&data);
+            let slug = sheet::current_slug(&data).ok_or("sheet.noProject.offer")?;
+            let project = rows.iter().find(|(s, _)| *s == slug).cloned().ok_or("The project is gone")?;
+            let mut r = sheet::prepare_request(&req, &project, &data, sheet::route(key.as_deref()), key.is_some(), claude.as_deref(), &roots);
+            if cmd == "sameday" {
+                let base = req.get("base").and_then(|v| v.as_str()).unwrap_or("");
+                if !sheet::valid_in(base, std::slice::from_ref(&project.1), false) {
+                    return Err("The sheet is not in the project's calls folder".into());
+                }
+                r = serde_json::json!({"base": base, "route": sheet::route(key.as_deref()), "app_root": data});
+            }
+            let f = sheet::write_request(&data, &cmd, &r)?;
+            args.extend(["--request".into(), f.into_os_string()]);
+            if let Some(w) = req.get("what").and_then(|v| v.as_str()) {
+                args.extend(["--what".into(), w.into()]);
+            }
+        }
+    }
+    let c = sheet::core_cmd(&core.python, &core.root, &data, "sheetcall", &args);
+    off_main(move || run_lines(&app, c, "pn://sheet-line")).await
+}
+
+/// W13 (D12): the projects (list, create with the New project wizard, use, remove, the default folder). The first
+/// list adopts the folder the Windows client recorded into before projects, so its calls stay on Home.
+#[tauri::command]
+async fn pn_projects(app: AppHandle, bundled: State<'_, Bundled>, cmd: String, req: serde_json::Value) -> Result<serde_json::Value, String> {
+    if !sheet::PROJECT_CMDS.contains(&cmd.as_str()) || cmd == "adopt" {
+        return Err(format!("unknown projects step {cmd}"));
+    }
+    let (core, data) = core_and_data(&bundled)?;
+    let docs = app.path().document_dir().map_err(|e| e.to_string())?;
+    let old = call::default_project_dir(&docs, &line::current().product_name);
+    let mut args: Vec<std::ffi::OsString> = vec![cmd.clone().into(), "--support".into(), data.clone().into_os_string()];
+    if let Some(h) = home_dir() {
+        args.extend(["--home".into(), h.into_os_string()]);
+    }
+    match cmd.as_str() {
+        "create" => args.extend(["--request".into(), sheet::write_request(&data, "project", &req)?.into_os_string()]),
+        "use" | "remove" => args.extend(["--slug".into(), req.get("slug").and_then(|v| v.as_str()).unwrap_or("").into()]),
+        _ => {}
+    }
+    let first = cmd == "list" && sheet::registry(&data).0.is_empty() && old.is_dir();
+    let (python, root, product) = (core.python.clone(), core.root.clone(), line::current().product_name);
+    off_main(move || {
+        if first {
+            let a: Vec<std::ffi::OsString> = vec!["adopt".into(), "--support".into(), data.clone().into_os_string(), "--root".into(), old.into_os_string(), "--name".into(), product.into()];
+            let _ = one_shot(sheet::core_cmd(&python, &root, &data, "projects", &a));
+        }
+        one_shot(sheet::core_cmd(&python, &root, &data, "projects", &args))
+    })
+    .await
+}
+
+/// W13 (D6): the brief's freshness, and the PM's corrections (save the whole text, tick a checklist line).
+#[tauri::command]
+async fn pn_brief(app: AppHandle, bundled: State<'_, Bundled>, cmd: String, base: String, text: Option<String>, line: Option<u32>, day: Option<String>) -> Result<serde_json::Value, String> {
+    let (core, data) = core_and_data(&bundled)?;
+    let project = project_dir(&app)?;
+    if !sheet::valid_in(&base, &project_roots(&data), false) {
+        return Err("The brief is not in a project's calls folder".into());
+    }
+    let mut args: Vec<std::ffi::OsString> = vec![cmd.clone().into(), "--base".into(), base.into()];
+    match cmd.as_str() {
+        "check" => args.extend(["--roots".into(), project.clone().into_os_string(), "--call-day".into(), day.unwrap_or_default().into()]),
+        "save" => {
+            let f = data.join("state").join("sheet").join("brief-edit.txt");
+            std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
+            std::fs::write(&f, text.unwrap_or_default()).map_err(|e| e.to_string())?;
+            args.extend(["--text-file".into(), f.into_os_string(), "--support".into(), data.clone().into_os_string()]);
+        }
+        "toggle" => args.extend(["--line".into(), line.unwrap_or(u32::MAX).to_string().into()]),
+        _ => return Err(format!("unknown brief step {cmd}")),
+    }
+    let c = sheet::core_cmd(&core.python, &core.root, &data, "freshness", &args);
+    off_main(move || one_shot(c)).await
+}
+
+/// D2: the core's lock of a meeting (calendar event id) for this call, or the line the window shows.
+fn hold_meeting(core: &sidecar::Core, data: &std::path::Path, event_id: &str, product: &str) -> Result<Child, String> {
+    let mut child = sheet::lock_cmd(&core.python, &core.root, data, event_id, product).spawn().map_err(|e| format!("cannot check the meeting: {e}"))?;
+    let _ = job::adopt(&child);
+    let mut first = String::new();
+    if let Some(o) = child.stdout.take() {
+        let _ = BufReader::new(o).read_line(&mut first);
+    }
+    match sheet::lock_answer(first.trim()) {
+        Ok(()) => Ok(child),
+        Err(holder) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(match holder {
+                Some(h) => format!("call.heldElsewhere:{h}"),
+                None => "call.heldElsewhere.unnamed".into(),
+            })
+        }
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// B25: the status the tips window gets, with the minutes left to the calendar event's end when the call has one
+/// (the Mac's Prompter pushes the same from the live event); the engine's own budget from the sheet or a said line
+/// still wins in feed.js.
+fn with_minutes_left(s: &serde_json::Value, end_ms: Option<i64>, now: i64) -> serde_json::Value {
+    let mut v = s.clone();
+    if let (Some(end), Some(o)) = (end_ms, v.as_object_mut()) {
+        let left = ((end - now) as f64 / 60000.0).ceil().max(0.0) as i64;
+        o.insert("minutes_left".into(), left.into());
+    }
+    v
 }
 
 #[derive(Serialize)]
@@ -1337,8 +1572,13 @@ struct CallMenu {
     quit: MenuItem<tauri::Wry>,
 }
 
-/// The project folder the window lists calls from: Documents\<product name> (call::default_project_dir).
+/// The project folder the window works in: the current project of projects.json (W13, D12), else the folder the
+/// Windows client used before projects, Documents\<product name> (call::default_project_dir).
 fn project_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    if let Some(root) = sheet::current_root(&data) {
+        return Ok(root);
+    }
     let docs = app.path().document_dir().map_err(|e| e.to_string())?;
     Ok(call::default_project_dir(&docs, &line::current().product_name))
 }
@@ -2256,6 +2496,7 @@ pub fn run() {
         .manage(Offer::default())
         .manage(transcribe::Job::default())
         .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started,
+            pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
             slice7::pn_sales_methods, slice7::pn_cards, slice7::pn_call_sales])
@@ -2380,5 +2621,18 @@ mod w15_tests {
         std::fs::write(&sp, format!(r#"{{"edited_at": {later}}}"#)).unwrap();
         assert!(super::notes_stale(&md));
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minutes_left_count_down_to_the_events_end() {
+        let s = serde_json::json!({"state": "recording"});
+        assert_eq!(with_minutes_left(&s, None, 0), s);
+        assert_eq!(with_minutes_left(&s, Some(10 * 60_000 + 1), 0)["minutes_left"], 11);
+        assert_eq!(with_minutes_left(&s, Some(0), 60_000)["minutes_left"], 0);
     }
 }

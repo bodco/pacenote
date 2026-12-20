@@ -57,6 +57,11 @@ export type Ctx = {
   update: { info: Update | null; busy: boolean; check: () => void; install: () => void };
   /** Shows a problem: `what` is the i18n key of a plain lead line, `e` the raw error, shown only under Details. */
   report: (what: string, e: unknown) => void;
+  /** W13: an AI can prepare (a Claude key, or Claude Code signed in on this computer) */
+  aiReady: boolean;
+  /** W13: changes when the current project changes (the window reloads what belongs to the project) */
+  projectKey: string;
+  projectChanged: () => void;
   /** W14, slice 7: recording, Sales and presentation (modesview.tsx); absent in screens tested alone. */
   modes?: ModesCtx;
 };

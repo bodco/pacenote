@@ -51,7 +51,13 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     global shortcuts (Ctrl+Alt+H, P, M by default, changeable in Settings and kept in `<data>\state\shortcuts.json`,
     registered only while a call runs), `strip.rs` the floating call strip (its page is `strip.html` + `src/strip.ts`),
     `prep.rs` starts the brief before the call (the core's `livetips_m0.prepcall`, the Mac's Claude API way) and its
-    adoption into the call; the window's Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. `meeting.rs` lists who holds the
+    adoption into the call; the window's Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. From W13 every Prepare is the Meeting Sheet:
+    `sheet.rs` runs the core's `livetips_m0.sheetcall` (prepare, draft, find, view, edit, version, sameday, site, presets,
+    adopt), `livetips_m0.projects` (`projects.json`, the wizard, PB-208) and `livetips_m0.freshness` (age, brief edits);
+    `livetips_m0.call_lock` holds one call per meeting (D2) and `livetips_m0.prepfail` names a failed preparation (PB-192);
+    in `win/app/src` `sheet.ts` holds the sheet's shapes and helpers, `sheetview.tsx` the sheet, readiness, brief and
+    versions, `projects.tsx` the picker, wizard and Settings list, `liveprep.tsx` Prepare now / again in the call, and
+    the words are in `src/i18n/sheet.en.json` and `sheet.uk.json`. `meeting.rs` lists who holds the
     microphone (`audiocap.exe sessions`) into `state/mic-holders.json` for the meeting-end rule (D10, the rule itself
     is `recorder/src/meeting_end.py`, run by the recorder) and offers to start tips when a meeting app takes the
     microphone (D9). `calls.rs` lists the calls and reads notes by id, `history.rs` runs the

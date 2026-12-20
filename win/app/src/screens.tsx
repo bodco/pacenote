@@ -12,11 +12,14 @@ import { DictionaryCard } from "./dictionary";
 import { OnYouCard } from "./onyou";
 import { LocalAiCard } from "./localai";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
+import { noAi } from "./account";
 import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
 import { optional } from "./optional";
 import { PrepareCard } from "./prepare";
 import { CallSearch, WeekStats } from "./search";
+import { LivePrep } from "./liveprep";
+import { ProjectBar, ProjectsSettings } from "./projects";
 import { UpNext } from "./UpNext";
 import { GoogleCalendar } from "./GoogleCalendar";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
@@ -245,6 +248,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
         </section>
       )}
       <form className="card" onSubmit={(e) => { e.preventDefault(); if (canStart) c.startCall(); }}>
+        <ProjectBar c={c} />
         <div className="row">
           <input aria-label={t("home.call.title")} placeholder={t("home.call.placeholder")} value={c.title} onChange={(e) => c.setTitle(e.target.value)} />
           <select aria-label={t("home.call.lang")} value={c.meLang} onChange={(e) => c.setMeLang(e.target.value)}>
@@ -255,7 +259,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
         {c.modes && <StartOptions t={t} lang={c.lang} m={c.modes} report={c.report} />}
         {needsEngine && <p className="note">{t("home.call.needsEngine")} <button type="button" className="link" onClick={goSettings}>{t("nav.settings")}</button></p>}
         {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
-        {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
+        {noAi(c) && <p className="muted">{t("home.call.needsKey")}</p>}
         <AccountNote t={t} goSettings={goSettings} />
         <ContinueButton c={c} />
         {!needsEngine && <ReadyBanner t={t} goSettings={goSettings} />}
@@ -356,6 +360,7 @@ export function Settings({ c }: { c: Ctx }) {
           <KeyForm c={c} />
         )}
       </section>
+      <ProjectsSettings c={c} />
       <GoogleCalendar c={c} />
       <W15SettingsCards t={t} lang={c.lang} />
       <DictionaryCard t={t} />
@@ -440,6 +445,7 @@ export function CallScreen({ c }: { c: Ctx }) {
       </div>
       {c.modes && <RecLine t={t} m={c.modes} report={c.report} />}
       <button className="primary" disabled={c.ending} onClick={c.endCall}>{c.ending ? t("call.ending") : t("call.end")}</button>
+      <LivePrep c={c} />
     </main>
   );
 }
@@ -454,7 +460,7 @@ export function AfterCall({ c, home }: { c: Ctx; home: () => void }) {
       {c.quality && <p data-testid="quality"><b>{summaryText(t, c.quality)}</b></p>}
       {writing && <p aria-live="polite">{t("after.writing")}</p>}
       {c.notes?.error && <ProblemText t={t} what="problem.notesWrite" detail={c.notes.error} testId="problem-notes" />}
-      {c.hasKey === false && !c.notes && <p className="muted">{t("after.noKey")}</p>}
+      {noAi(c) && !c.notes && <p className="muted">{t("after.noKey")}</p>}
       {c.notes?.ok && <section className="card"><h2>{t("notes.title")}</h2><NotesBody c={c} id={id} /></section>}
       <div className="row actions">
         <button onClick={() => c.openCall("folder")}>{t("after.folder")}</button>

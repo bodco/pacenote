@@ -10,6 +10,7 @@ import { problemOf, type CallRow, type Ctx, type MeetingPrefs, type NotesState, 
 import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
+import type { AiWay } from "./account";
 import { CallPage } from "./callpage";
 import { NoticeBar, useNotices } from "./notices";
 import { applyAppearance, followSystemMode } from "./w15settings";
@@ -19,7 +20,7 @@ import { RecPicker, TalkScreen, useModes } from "./modesview";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
 import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
-import { prepBaseFor } from "./prep";
+import { prepBaseFor, setPrepared } from "./prep";
 import { StatsScreen } from "./stats";
 
 type Screen = "home" | "settings" | "stats";
@@ -73,6 +74,8 @@ export function App() {
   const noticeView = useNotices();
   const [meetingOffer, setMeetingOffer] = useState<string | null>(null);
   const [meetingPrefs, setMeetingPrefsState] = useState<MeetingPrefs | null>(null);
+  const [claudeCode, setClaudeCode] = useState(false);
+  const [projectKey, setProjectKey] = useState("0");
 
   // A problem keeps its i18n key, not words: the banner is translated when drawn, so it follows a language change.
   const report = (what: string, e: unknown) => setErr(problemOf(what, e));
@@ -128,6 +131,7 @@ export function App() {
     load();
     loadRecent();
     invoke<boolean>("pn_key_status").then(setHasKey, () => setHasKey(false));
+    optional<AiWay>("pn_ai_way").then((r) => setClaudeCode(r.available && r.value.claudeCode), () => {});
     getVersion().then(setVersion, () => {});
     // W15 (D15): a link the app was started with
     optional<LinkEvent | null>("pn_take_link").then((r) => { if (r.available && r.value) takeLink(r.value); }, () => {});
@@ -246,7 +250,12 @@ export function App() {
       if (name !== title) setTitle(name);
       invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, ...startArgs(modes.opts) } }).catch((e) => {
         setInCall(false);
-        report("problem.start", e);
+        // D2: one call per meeting; the shell names the window that holds it
+        const raw = e == null ? "" : String(e);
+        if (raw.startsWith("call.heldElsewhere")) {
+          const holder = raw.split(":").slice(1).join(":").trim();
+          report(holder ? t("call.heldElsewhere", { holder }) : t("call.heldElsewhere.unnamed"), null);
+        } else report("problem.start", e);
       });
     },
     continueCall: (name: string) => {
@@ -300,6 +309,13 @@ export function App() {
       },
     },
     report,
+    aiReady: hasKey === true || claudeCode,
+    projectKey,
+    projectChanged: () => {
+      setPrepared(null);
+      loadRecent();
+      setProjectKey(String(Date.now()));
+    },
     modes,
   };
 

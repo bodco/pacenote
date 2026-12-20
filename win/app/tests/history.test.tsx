@@ -349,8 +349,15 @@ describe("the call page", () => {
     answers.pn_key_status = false;
     await open();
     fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
-    expect(screen.getByText("Write a follow-up email")).toBeTruthy();
+    expect(screen.getByText("A follow-up email needs a Claude API key or Claude Code (Settings).")).toBeTruthy();
     cleanup();
+    answers.pn_ai_way = { key: false, claudeCode: true, route: "code" };   // win-qa-live: no key, Claude Code on PATH
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
+    expect(await screen.findByText("Write a follow-up email")).toBeTruthy();
+    expect(screen.queryByText("A follow-up email needs a Claude API key or Claude Code (Settings).")).toBeNull();
+    cleanup();
+    delete answers.pn_ai_way;
     answers.pn_key_status = true;
     answers.pn_call_followup = new Error("claude: 401 invalid x-api-key");
     await open();

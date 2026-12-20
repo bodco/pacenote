@@ -34,6 +34,12 @@ export type Answer = {
 };
 export type AiWay = { key: boolean; claudeCode: boolean; route: "api" | "code" | "none" };
 
+/** No AI for this call: no Claude key and no Claude Code (ctx.aiReady, from `pn_ai_way`). Nothing is said while the
+ * key is not known yet. */
+export function noAi(c: { hasKey: boolean | null; aiReady?: boolean | null }): boolean {
+  return c.hasKey === false && c.aiReady !== true;
+}
+
 /** One request to the account. `null`: this build has no account (the command is missing). */
 export async function account(req: Record<string, unknown>): Promise<Answer | null> {
   const r = await optional<Answer>("pn_account", { req });
