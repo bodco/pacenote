@@ -32,8 +32,9 @@ export type Ctx = {
   setTitle: (s: string) => void;
   meLang: string;
   setMeLang: (s: string) => void;
-  /** Starts the call; `titleIfEmpty` names it when the title field is empty (the D9 offer: "Zoom meeting"). */
-  startCall: (titleIfEmpty?: string) => void;
+  /** Starts the call; `titleIfEmpty` names it when the title field is empty (the D9 offer: "Zoom meeting");
+   * `override` replaces the typed title (a call started from Up next, D8). */
+  startCall: (titleIfEmpty?: string, override?: string) => void;
   /** D9: the meeting app that took the microphone (Home banner), or null. */
   meetingOffer: string | null;
   dismissOffer: () => void;

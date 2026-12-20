@@ -13,6 +13,8 @@ import { NotesBody } from "./notes";
 import { optional } from "./optional";
 import { PrepareCard } from "./prepare";
 import { CallSearch, WeekStats } from "./search";
+import { UpNext } from "./UpNext";
+import { GoogleCalendar } from "./GoogleCalendar";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 import { ShortcutsCard } from "./ShortcutsCard";
 
@@ -232,6 +234,7 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
         {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
         <AccountNote t={t} goSettings={goSettings} />
       </form>
+      <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
       <PrepareCard c={c} />
       <h2>{t("home.recentCalls")}</h2>
       {c.recent.length === 0 ? (
@@ -323,6 +326,7 @@ export function Settings({ c }: { c: Ctx }) {
           <KeyForm c={c} />
         )}
       </section>
+      <GoogleCalendar c={c} />
       <EngineCard c={c} />
       <LocalAiCard t={t} />
       <section className="card" aria-labelledby="h-model">
