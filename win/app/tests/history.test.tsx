@@ -88,6 +88,33 @@ describe("Home", () => {
     expect(dd).toEqual(["1", "34", "3"]);
   });
 
+  it("This week opens the Statistics screen, a day of the bars selects its calls and a call opens its page", async () => {
+    const STATS = {
+      ok: true, range: { start: "2026-12-14", end: "2026-12-21" }, period: { start: "2026-12-14", end: "2026-12-21", kind: "week" },
+      this: { calls: 2, minutes: 75, prepared: 1 }, prev: { calls: 1, minutes: 30 }, busiest: { date: "2026-12-15", minutes: 60, calls: 1 },
+      bars: [{ date: "2026-12-14", minutes: 0, calls: 0 }, { date: "2026-12-15", minutes: 60, calls: 1 }, { date: "2026-12-16", minutes: 15, calls: 1 }],
+      calls: [{ id: ROW.id, title: "Weekly sync with Mike", date: "2026-12-15", time: "10:00", minutes: 60, prepared: true, sales: false }],
+      quality: { talk_share: 0.42, no_decision: 1, unanswered: 2, per_call_prepared: 1.5, per_call_unprepared: 0 },
+      short: { average: 37.5, longest: { title: "Weekly sync with Mike", minutes: 60 }, sales: 0, sales_known: null },
+      ai: { spent: 3.5, cap: 100 },
+    };
+    answers.pn_stats = STATS;
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Insights" }));
+    const st = await screen.findByTestId("stats");
+    expect(calls.find((x) => x.cmd === "pn_stats")?.args).toMatchObject({ period: "week", day: null, sales: false });
+    expect(within(st).getByText("1:15")).toBeTruthy();
+    expect(within(st).getByText("+1 vs last week")).toBeTruthy();
+    expect(within(st).getByText("42%")).toBeTruthy();
+    expect(within(st).getByText("$3.50 of $100")).toBeTruthy();
+    fireEvent.click(within(st).getAllByRole("listitem")[1] as HTMLElement);
+    await waitFor(() => expect(calls.filter((x) => x.cmd === "pn_stats").at(-1)?.args).toMatchObject({ day: "2026-12-15" }));
+    fireEvent.click(within(st).getByRole("button", { name: "Last 30 days" }));
+    await waitFor(() => expect(calls.filter((x) => x.cmd === "pn_stats").at(-1)?.args).toMatchObject({ period: "30", day: null }));
+    fireEvent.click(within(st).getByRole("button", { name: "Weekly sync with Mike" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_page")).toBe(true));
+  });
+
   it("searches the calls through the core and opens a hit", async () => {
     answers.pn_calls_search = { ok: true, hits: [{ id: OLD.id, title: "Old call with Emily", date: "2026-01-02", t: "", text: "- Emily sends the invoice" }] };
     render(<App />);

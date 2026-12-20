@@ -64,7 +64,8 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `livetips_m0.diagnostics` (check, redacted text, support bundle), `links.rs` registers and parses `pacenote://` links (the CallLink and StartLink contract), `aijobs.rs` builds the AI one-shots outside a call
     (Ask about Pacenote `docs_ask`, follow-up with revise) on the key or Claude Code; the call page's Export and Delete
     run `livetips_m0.doc_export` and `livetips_m0.call_files` (`w15callpage.tsx`), Settings cards are `w15settings.tsx`
-    and `w15help.tsx`.
+    and `w15help.tsx`; Insights is `stats.tsx` over `livetips_m0.call_stats` (`pn_stats`), the meeting launcher
+    `livetips_m0.meeting_launch` (`pn_open_meeting`).
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.

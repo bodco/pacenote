@@ -109,6 +109,13 @@ Under the recent calls, This week counts the calls, minutes and tips of the last
 words in the transcripts and notes of all your calls in `Documents\Pacenote`, best match first, on the PC (nothing is
 sent). A result opens its call page.
 
+Insights under This week shows a period as on the Mac: today, this week, last week, this month, the last 30 days or
+days you choose, compared with the same days one period back. Four numbers (calls, time on calls, prepared calls,
+the busiest day), the minutes of every day as bars (click a day to see its calls, click it again to go back), the
+calls of the period (a click opens the call page), how the calls went (your share of the talk, calls without a
+decision, open questions, decisions per call with and without a brief), the period in short and this month's Claude
+spend against your monthly limit. Sales calls only narrows it to calls with a sales picture.
+
 ## Pacenote account
 
 Settings > Pacenote account signs you in with the email and password of your Pacenote account (the same account as on

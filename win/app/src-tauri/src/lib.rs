@@ -1487,6 +1487,51 @@ async fn pn_settings_set(bundled: State<'_, Bundled>, mut patch: serde_json::Val
     Ok(v)
 }
 
+/// W15 (E3): the Statistics screen's numbers. The calls are the shell's own list (the ones Home shows); the core
+/// (`livetips_m0.call_stats`) counts the period, the period before, the days, how the calls went and this month's AI.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn pn_stats(
+    app: AppHandle,
+    bundled: State<'_, Bundled>,
+    period: String,
+    from: Option<String>,
+    to: Option<String>,
+    day: Option<String>,
+    sales: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    if !["week", "lastweek", "month", "30", "today", "custom"].contains(&period.as_str()) {
+        return Err("Unknown period".into());
+    }
+    let is_day = |d: &Option<String>| d.as_deref().is_none_or(|d| d.len() == 10 && d.chars().all(|c| c.is_ascii_digit() || c == '-'));
+    if !(is_day(&from) && is_day(&to) && is_day(&day)) {
+        return Err("Unknown day".into());
+    }
+    let project = project_dir(&app)?;
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || {
+        let rows: Vec<serde_json::Value> = calls::list(&project)
+            .into_iter()
+            .map(|r| serde_json::json!({"id": r.id, "date": r.date, "time": r.time, "title": r.title, "minutes": r.minutes}))
+            .collect();
+        let cfg: serde_json::Value = std::fs::read(data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let me = cfg.get("me_label").and_then(|v| v.as_str()).unwrap_or("Me").to_string();
+        let cap = settings::read(&data).pointer("/budget/monthlyHardUSD").and_then(|v| v.as_f64()).unwrap_or(100.0);
+        let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_stats");
+        c.args(["--period", &period, "--me", &me, "--cap", &cap.to_string()]).arg("--ledger").arg(data.join("state").join("spend-ledger.jsonl"));
+        for (flag, v) in [("--from", &from), ("--to", &to), ("--day", &day)] {
+            if let Some(v) = v {
+                c.args([flag, v]);
+            }
+        }
+        if sales.unwrap_or(false) {
+            c.arg("--sales");
+        }
+        winact::run_text(c, &serde_json::json!({"calls": rows, "root": project}).to_string())
+    })
+    .await
+}
+
 /// W15 (F10, H11): the system check rows ("check") or the redacted diagnostics text ("text"), from the core.
 #[tauri::command]
 async fn pn_diagnostics(app: AppHandle, bundled: State<'_, Bundled>, op: String) -> Result<serde_json::Value, String> {
@@ -1762,7 +1807,7 @@ pub fn run() {
         .manage(PendingLink(std::sync::Mutex::new(None)))
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting])
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats])
         .setup(move |app| {
             let core = sidecar::bundled_core(app.path().resource_dir().ok());
             app.manage(Bundled(core.clone()));

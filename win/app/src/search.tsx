@@ -6,7 +6,7 @@ import { hitsOf, weekStats, type Hit } from "./history";
 import { optional } from "./optional";
 import { ProblemText } from "./screens";
 
-export function WeekStats({ c, today }: { c: Ctx; today?: Date }) {
+export function WeekStats({ c, today, openStats }: { c: Ctx; today?: Date; openStats?: () => void }) {
   const { t } = c;
   const w = weekStats(c.recent, today ?? new Date());
   if (!c.recent.length) return null;
@@ -18,6 +18,7 @@ export function WeekStats({ c, today }: { c: Ctx; today?: Date }) {
         <dt>{t("home.week.minutes")}</dt><dd>{w.minutes}</dd>
         <dt>{t("home.week.tips")}</dt><dd>{w.tips}</dd>
       </dl>
+      {openStats && <p><button className="link" onClick={openStats}>{t("stats.title")}</button></p>}
     </section>
   );
 }

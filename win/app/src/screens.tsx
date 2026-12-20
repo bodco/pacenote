@@ -203,7 +203,7 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
   );
 }
 
-export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: string) => void; goSettings: () => void }) {
+export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes: (id: string) => void; goSettings: () => void; goStats?: () => void }) {
   const { t } = c;
   const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
   const canStart = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy && c.title.trim().length > 0;
@@ -250,7 +250,7 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
           ))}
         </ul>
       )}
-      <WeekStats c={c} />
+      <WeekStats c={c} openStats={goStats} />
       <CallSearch c={c} open={openNotes} />
     </main>
   );
