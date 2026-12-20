@@ -80,13 +80,14 @@ fn find_transcript(live: &Path, id: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// "# Live transcript: <title>" on the first line of the transcript.
+/// "# Live transcript: <title>" (a call) or "# Transcript: <title>" (a transcribed recording, fromfile.py) on the
+/// first line of the transcript.
 fn read_title(md: &Path) -> Option<String> {
     let mut buf = vec![0u8; 2048];
     let n = fs::File::open(md).ok()?.read(&mut buf).ok()?;
     let text = String::from_utf8_lossy(&buf[..n]).into_owned();
     let line = text.lines().next()?;
-    let t = line.strip_prefix("# Live transcript:")?.trim();
+    let t = line.strip_prefix("# Live transcript:").or_else(|| line.strip_prefix("# Transcript:"))?.trim();
     (!t.is_empty()).then(|| t.to_string())
 }
 
@@ -196,6 +197,17 @@ mod tests {
         assert_eq!(save_name("2026-12-16-2121-weekly.app.md").as_deref(), Some("2026-12-16-2121-weekly.app notes.md"));
         assert_eq!(save_name("..\\secret.md"), None);
         assert_eq!(save_name("notes.txt"), None);
+    }
+
+    #[test]
+    fn a_transcribed_recording_shows_its_title() {
+        let d = tmp("recording-title");
+        let md = d.join("2026-12-21-0033-demo-with-mike.md");
+        fs::write(&md, "# Transcript: Demo with Mike\n\n- source: file\n").unwrap();
+        assert_eq!(read_title(&md).as_deref(), Some("Demo with Mike"));
+        fs::write(&md, "# Розшифровка: Демо\n").unwrap();
+        assert_eq!(read_title(&md), None, "only the two English headers the recorder writes");
+        let _ = fs::remove_dir_all(&d);
     }
 
     fn tmp(name: &str) -> PathBuf {
