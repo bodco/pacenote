@@ -52,6 +52,10 @@ try:
 except ImportError:
     LO = None
 try:
+    import meeting_end as MEND      # D10 (Windows): hanging up ends the call; an older app folder has no copy: no watch
+except ImportError:
+    MEND = None
+try:
     import semantic as SEM
     SEM_ERR = None
 except Exception as _e:  # noqa: BLE001
@@ -811,11 +815,25 @@ def launch_prompter(title: str, tips: Path, inbox: Path) -> None:
         log(f"prompter: could not start ({e!r}), tips stay in the chat")
 
 
+def replace_retry(tmp: Path, path: Path, tries: int = 40, wait_s: float = 0.05) -> None:
+    """os.replace that waits out a reader. On Windows the replace fails with PermissionError while another process
+    has the target open without delete sharing (the shell, a QA script, an antivirus scan reading status.json); the
+    reader lets go within milliseconds, so a few short retries keep the call going instead of ending the recorder."""
+    for i in range(tries):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(wait_s)
+
+
 def write_json_atomic(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    replace_retry(tmp, path)
 
 
 # --------------------------------------------------------------------------- VAD + segmentation
@@ -8434,6 +8452,12 @@ def main() -> int:
 
     last_status = 0.0
     heard_at = {"me": now(), "them": now()}     # 0.8.5 (rules/recording.yaml): when each side last had sound
+    # D10 (Windows): the shell writes state/mic-holders.json every 2 s; the PB-269 rule decides here (the Mac app
+    # writes no such file and keeps its own MeetingEndWatch, so this stays out there)
+    meet = MEND.Watch(STATE, CONTROL, log) if MEND is not None else None
+    if meet is not None:
+        meet.clear()
+    meet_t = 0.0
     tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0, "reported_at": 0.0}    # 0.8.7: tap_recovery, once per call
     while not stop_ev.is_set():
         time.sleep(0.5)
@@ -8459,7 +8483,24 @@ def main() -> int:
             except Exception as e:  # noqa: BLE001   (refresh never raises; belt and braces)
                 log(f"prep refresh: {e!r}")
         if stop_file.exists():
+            if meet is not None and meet.active:
+                log(meet.manual_end_note())
             stop_ev.set()
+        if meet is not None and now() - meet_t >= MEND.STEP:
+            meet_t = now()
+            try:
+                m_act, m_ask = meet.tick(status.get("call_silent_s"), now(), time.time())
+            except Exception as e:  # noqa: BLE001   (a broken watch never ends a call)
+                log(f"meeting end: {e!r}")
+                m_act, m_ask = None, None
+            if m_ask:
+                status["meeting_end"] = m_ask
+            else:
+                status.pop("meeting_end", None)
+            if m_act == "stop":
+                status["end_reason"] = "meeting_end"
+                writer.marker(L("мітинг закінчився, дзвінок зупинено", "the meeting ended, the call stopped"))
+                stop_ev.set()
         go_file = CONTROL / "go"
         if go_file.exists():
             try:

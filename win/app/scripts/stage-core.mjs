@@ -4,7 +4,7 @@
 // resource. The Python packages are not here: the shell installs them from core/core.lock on first start.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -12,7 +12,9 @@ const REPO = join(APP, "..", "..");
 
 // Folders (tracked files under them) and single files, as on the Mac: rules/generated is rebuilt, not shipped.
 export const CORE_DIRS = ["recorder/src", "spikes/m0/livetips_m0", "rules"];
-export const CORE_FILES = ["recorder/config.json", "recorder/bin/read_delta.py", "docs/en/live-tips.md", "docs/uk/live-tips.md"];
+// W8: the skill's preparation rules (localprep.skill_rules, talk_rules) that the Claude API preparation reads.
+export const CORE_FILES = ["recorder/config.json", "recorder/bin/read_delta.py", "docs/en/live-tips.md", "docs/uk/live-tips.md",
+  "skill/references/sweep.md", "skill/references/speech.md", "skill/references/talk.md"];
 export const SKIP = [/\.swift$/, /(^|\/)Info\.plist$/, /^rules\/generated\//, /(^|\/)tests?\//, /(^|\/)test_[^/]*\.py$/];
 
 export function coreFiles(tracked) {
@@ -45,7 +47,14 @@ export function stageAudiocap(out, repo = REPO) {
   execFileSync("cargo", ["build", "--release", "--locked", "--manifest-path", join(crate, "Cargo.toml")], { cwd: crate, stdio: "inherit" });
   const dst = join(out, "recorder", "bin", "audiocap.exe");
   mkdirSync(dirname(dst), { recursive: true });
-  copyFileSync(join(crate, "target", "release", "audiocap.exe"), dst);
+  copyFileSync(audiocapExe(crate), dst);
+}
+
+/// Where cargo put audiocap.exe: the crate's own target folder, or CARGO_TARGET_DIR when the build sets one (a build
+/// with its target on another disk, as on the owner's PC where C: is full).
+export function audiocapExe(crate, env = process.env) {
+  const target = env.CARGO_TARGET_DIR ? resolve(crate, env.CARGO_TARGET_DIR) : join(crate, "target");
+  return join(target, "release", "audiocap.exe");
 }
 
 // W4 step 6: the Mac's tips window (app/Resources/tips) and its fonts, as the shell's page assets public/tips and
