@@ -1,6 +1,6 @@
 # PB-212 design review: HubSpot safe mode
 
-Reviewed: commit 8afe8db6. The gate has no screenshots for this task (native screens render only in the pre-release pass, rule L37), so this is a code, i18n and rules review.
+Reviewed: commit f313dcf4 (updated after fix round 1). The gate has no screenshots for this task (native screens render only in the pre-release pass, rule L37), so this is a code, i18n and rules review.
 
 ## What was checked
 
@@ -16,7 +16,7 @@ Reviewed: commit 8afe8db6. The gate has no screenshots for this task (native scr
 | No red for actions | OK. Confirm and Skip are neutral. The held toast is a plain toast (not `isError`), so a held write is not shown as a failure. The status line uses `text3`. |
 | US example names only | OK. No personal names in texts, docs or fixtures. |
 | No em dash | OK. None in the i18n files or the docs EN/UK. |
-| EN/UK parity | OK. All 24 keys exist in both files with the same meaning; `htask.st.*` keys used by the "set to {status}" row exist. |
+| EN/UK parity | OK. All 23 keys exist in both files with the same meaning; `htask.st.*` keys used by the "set to {status}" row exist. |
 
 ## States
 
@@ -25,6 +25,12 @@ Reviewed: commit 8afe8db6. The gate has no screenshots for this task (native scr
 - Narrow window: the buttons sit in an HStack with a Spacer; a long title wraps in the VStack. Needs a look in the release pass.
 - Error: a failed confirm keeps the write in the list with its error as the detail line, and `hsafe.offline` / `hsafe.noAnswer` tell what to do. OK.
 - Busy: the spinner shows on the sending row and both buttons are disabled on every row. OK.
+
+## Fix round 1 (re-checked)
+
+- New text `hsafe.callGone` (a held note or task of a deleted call is not sent) shows in the status line, neutral `text3`, no alert, present in EN and UK. OK.
+- `hsafe.noAnswer` and `hsafe.offline` give the next step (check HubSpot first, or try Confirm again). OK.
+- The hold texts are read once when the store is created, so a language change shows in the held toast only after a restart. Minor, non-blocking.
 
 ## Non-blocking notes
 
