@@ -103,6 +103,24 @@ describe("Home and Settings", () => {
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
   });
 
+  it("finds a setting by its words and hides the other cards (H3 search)", async () => {
+    answers.pn_ai_way = { key: false, claudeCode: false, route: "none" };
+    render(<App />);
+    fireEvent.click(within(await screen.findByTestId("ready-transcript")).getByRole("button", { name: "Connect AI" }));
+    await screen.findByRole("heading", { name: "Settings" });
+    const box = screen.getByRole("searchbox", { name: "Search" });
+    fireEvent.change(box, { target: { value: "UPDATES" } });
+    await waitFor(() => expect(screen.getByTestId("settings-search-count").textContent).toMatch(/^Found: [1-9]/));
+    const upd = screen.getByRole("heading", { name: "Updates" }).closest("section")!;
+    expect(upd.hidden).toBe(false);
+    expect(screen.getByRole("heading", { name: "About", hidden: true }).closest("section")!.hidden).toBe(true);
+    fireEvent.change(box, { target: { value: "zebra quantum" } });
+    await waitFor(() => expect(screen.getByTestId("settings-search-count").textContent).toContain("Nothing found"));
+    fireEvent.keyDown(box, { key: "Escape" });
+    await waitFor(() => expect(upd.hidden).toBe(false));
+    expect(screen.getByRole("heading", { name: "About" }).closest("section")!.hidden).toBe(false);
+  });
+
   it("shows no transcript-only card when the AI way is there", async () => {
     answers.pn_ai_way = { key: true, claudeCode: false, route: "api" };
     render(<App />);

@@ -213,6 +213,9 @@ as soon as you open it. Calls themselves are never slowed.
 
 ## Settings
 
+The Search box on top of Settings (Ctrl+F) keeps only the cards with every word you type; Return goes to the first
+one, Escape clears it.
+
 - Tips: how often tips come (off, fewer, normal, more), the agreement check, hedges, answer any question, speakers,
   hide the tips window from screen sharing by default, the floating call controls and web sources for questions.
 - Your names: the names and spellings people use for you, so the notes and the On you list know which lines are yours.

@@ -144,5 +144,9 @@
   "set.tipsMode",
   "set.tipsMode.window",
   "set.tipsMode.card",
-  "set.tipsMode.help"
+  "set.tipsMode.help",
+  "search.placeholder",
+  "search.clear",
+  "search.results",
+  "search.none"
 ]
