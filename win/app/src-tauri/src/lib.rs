@@ -227,7 +227,7 @@ fn pn_overview(bundled: State<'_, Bundled>) -> Result<Overview, String> {
         Err(e) => (None, Some(e)),
     };
     let setup = match &bundled.0 {
-        Some(b) => Some(setup::status(&data, b)?),
+        Some(b) => Some(setup::refreshed(&data, b)?), // an update's new recorder files, in place
         None => None,
     };
     Ok(Overview { line: l, data_dir: data.display().to_string(), core, core_error, setup })
@@ -377,7 +377,7 @@ fn pn_call_start(
     let l = line::current();
     let data = line::data_dir(&l, line::appdata())?;
     if let Some(b) = &bundled.0 {
-        let st = setup::status(&data, b)?;
+        let st = setup::refreshed(&data, b)?;
         if !st.ready {
             return Err("Install the speech engine first".into());
         }
