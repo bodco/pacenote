@@ -81,3 +81,12 @@ def test_the_recorders_config_follows_speakers_local_ai_and_names(tmp_path):
     (tmp_path / "other").mkdir()
     s.set_values({"speakersEnabled": False}, tmp_path / "other" / "settings.json")
     assert not (tmp_path / "other" / "config.json").exists()
+
+
+def test_live_tips_show_as_the_window_or_the_card(tmp_path):
+    p = tmp_path / "settings.json"
+    assert s.load(p)["tipsWindowMode"] == "window"
+    s.set_values({"tipsWindowMode": "card"}, p)
+    assert s.load(p)["tipsWindowMode"] == "card"
+    p.write_text(json.dumps({"tipsWindowMode": "floating"}), encoding="utf-8")
+    assert s.load(p)["tipsWindowMode"] == "window"

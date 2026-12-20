@@ -9,6 +9,7 @@ export type Settings = {
   speakersEnabled: boolean;
   stealthDefault: boolean;
   floatingCallControls: boolean;
+  tipsWindowMode: "window" | "card";
   threadWeb: boolean;
   nameAliases: string[];
   budget: { callSoftUSD: number; callHardUSD: number; monthlyHardUSD: number };

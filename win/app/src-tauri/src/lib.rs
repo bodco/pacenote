@@ -484,6 +484,7 @@ fn pn_call_start(
         }
         strip::hide(&app);
         live.end();
+        expand_card(&app, false); // B11: the after-call screen needs the full window, without taking the focus
         notices::call_ended(&app);
         set_call_menu(&app, false);
         set_call_keys(&app, &data, false);
@@ -868,21 +869,64 @@ fn open_tips(app: &AppHandle) {
         show_quietly(&w);
         return;
     }
-    let (x, y) = app.primary_monitor().ok().flatten().map(|m| tips::panel_spot(m.work_area(), m.scale_factor(), 440.0 + 16.0)).unwrap_or((40.0, 40.0));
+    let st = settings::read(&line::data_dir(&line::current(), line::appdata()).unwrap_or_default());
+    let card = tips::card_mode(&st); // W15 (B11): the compact card under the camera, Expand opens the window
+    CARD.store(card, std::sync::atomic::Ordering::Relaxed);
+    let mon = app.primary_monitor().ok().flatten();
+    let (x, y) = mon
+        .as_ref()
+        .map(|m| if card { tips::card_spot(m.work_area(), m.scale_factor()) } else { tips::panel_spot(m.work_area(), m.scale_factor(), 440.0 + 16.0) })
+        .unwrap_or((40.0, 40.0));
+    let (w, h, min_h) = if card { (tips::CARD_WIDTH, 160.0, 96.0) } else { (440.0, 680.0, 360.0) };
     let r = WebviewWindowBuilder::new(app, "tips", WebviewUrl::App("tips/index.html".into()))
         .title("Pacenote tips")
-        .inner_size(440.0, 680.0)
+        .inner_size(w, h)
         .position(x, y)
-        .min_inner_size(320.0, 360.0)
+        .min_inner_size(320.0, min_h)
+        .decorations(!card)
         .always_on_top(true)
         .skip_taskbar(true)
-        .content_protected(settings::flag(&settings::read(&line::data_dir(&line::current(), line::appdata()).unwrap_or_default()), "stealthDefault", true))
+        .content_protected(settings::flag(&st, "stealthDefault", true))
         .focused(false)
         .initialization_script(tips::BRIDGE)
-        .initialization_script(&tips::prefs_script(&ui_lang(), &app.state::<Shortcuts>().now()))
+        .initialization_script(&tips::prefs_script(&ui_lang(), &app.state::<Shortcuts>().now(), card))
         .build();
     if let Err(e) = r {
         eprintln!("tips window: {e}");
+    }
+}
+
+/// W15 (B11): the tips window shows as the compact card (Settings > Calls); Expand or the end of the call turns it
+/// into the full window for the rest of the call.
+static CARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn card_size(app: &AppHandle, css: f64) {
+    let Some(w) = app.get_webview_window("tips") else { return };
+    if !CARD.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let work = w.current_monitor().ok().flatten().map(|m| m.work_area().size.height as f64 / m.scale_factor().max(1.0)).unwrap_or(1000.0);
+    let _ = w.set_size(tauri::LogicalSize::new(tips::CARD_WIDTH, tips::card_height(css, work)));
+}
+
+fn expand_card(app: &AppHandle, activate: bool) {
+    if !CARD.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let Some(w) = app.get_webview_window("tips") else { return };
+    let _ = w.set_decorations(true);
+    let _ = w.set_min_size(Some(tauri::LogicalSize::new(320.0, 360.0)));
+    let _ = w.set_size(tauri::LogicalSize::new(440.0, 680.0));
+    if let Some(m) = w.current_monitor().ok().flatten() {
+        let (x, y) = tips::panel_spot(m.work_area(), m.scale_factor(), 440.0 + 16.0);
+        let _ = w.set_position(tauri::LogicalPosition::new(x, y));
+    }
+    app.state::<TipsPage>().push(app, "window.LiveTips && LiveTips.setView && LiveTips.setView('window')".into());
+    if activate {
+        let _ = w.show();
+        let _ = w.set_focus();
+    } else {
+        show_quietly(&w);
     }
 }
 
@@ -1100,6 +1144,14 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
         tips::Action::SoundSettings => std::process::Command::new("explorer.exe").arg("ms-settings:sound").spawn().map(|_| ()).map_err(|e| e.to_string()),
         tips::Action::Log(s) => {
             tips::log_window(&data, &s);
+            Ok(())
+        }
+        tips::Action::CardSize(h) => {
+            card_size(&app, h);
+            Ok(())
+        }
+        tips::Action::Expand => {
+            expand_card(&app, true);
             Ok(())
         }
         tips::Action::Ignore => Ok(()),

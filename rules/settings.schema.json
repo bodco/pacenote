@@ -13,6 +13,7 @@
     "answerAny": {"type": "boolean", "default": true, "description": "HELP NOW answers any question, not only project ones."},
     "speakersEnabled": {"type": "boolean", "default": true, "description": "Split the other side into speakers by voice."},
     "stealthDefault": {"type": "boolean", "default": true, "description": "The tips window is hidden from screen sharing."},
+    "tipsWindowMode": {"type": "string", "enum": ["window", "card"], "default": "window", "description": "How live tips show during a call: the tips window, or the compact card under the camera (one tip at a time, Expand opens the window)."},
     "floatingCallControls": {"type": "boolean", "default": true, "description": "The floating call strip (pause, HELP NOW, end) during a call."},
     "threadWeb": {"type": "boolean", "default": true, "description": "A typed question may search the web."},
     "nameAliases": {"type": "array", "items": {"type": "string", "maxLength": 80}, "maxItems": 20, "default": [], "description": "Other names the person is called on calls."},

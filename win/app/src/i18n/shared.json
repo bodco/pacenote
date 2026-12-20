@@ -140,5 +140,9 @@
   "seriesPick.search",
   "seriesPick.noCalls",
   "seriesPick.done",
-  "seriesPick.linkNamed"
+  "seriesPick.linkNamed",
+  "set.tipsMode",
+  "set.tipsMode.window",
+  "set.tipsMode.card",
+  "set.tipsMode.help"
 ]

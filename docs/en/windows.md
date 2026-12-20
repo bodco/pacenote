@@ -62,6 +62,8 @@ name, as on the Mac.
    engine (a correction takes effect at once; Windows makes no new preparation after it).
    The call type you pick in the tips window's menu (client call, stand-up, daily, 1:1, rehearsal) is kept for that
    meeting (the same title) and the next call of it starts with it; Reset lets Pacenote decide again.
+   With Settings > Live tips during a call > Compact card, the call opens as a small card at the top centre of the
+   screen, under the camera, with one tip at a time; Expand (or the end of the call) turns it into the full window.
    Next to it a low call strip stays on top during the call, hidden from screen sharing too: Show tips, pause,
    HELP NOW, microphone and End call. A click on it never takes the focus from the meeting. Drag it by the bar at its
    left end; it keeps that place for the next call and comes back onto the screen when a display is unplugged.

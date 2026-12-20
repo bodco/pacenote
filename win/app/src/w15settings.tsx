@@ -74,6 +74,16 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
             </select>
           </label>
         </p>
+        <p>
+          <label>
+            {t("set.tipsMode")}{" "}
+            <select value={s.tipsWindowMode} onChange={(e) => save({ tipsWindowMode: e.target.value as Settings["tipsWindowMode"] })}>
+              <option value="window">{t("set.tipsMode.window")}</option>
+              <option value="card">{t("set.tipsMode.card")}</option>
+            </select>
+          </label>
+          <br /><span className="muted">{t("set.tipsMode.help")}</span>
+        </p>
         <Check label={t("w15.tips.agreement")} hint={t("w15.tips.agreementHint")} on={s.agreementCheck} set={(v) => save({ agreementCheck: v })} />
         <Check label={t("w15.tips.hedge")} on={s.hedgeEnabled} set={(v) => save({ hedgeEnabled: v })} />
         <Check label={t("w15.tips.answerAny")} on={s.answerAny} set={(v) => save({ answerAny: v })} />

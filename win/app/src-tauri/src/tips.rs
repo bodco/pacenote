@@ -20,9 +20,32 @@ pub const BRIDGE: &str = r#"(function () {
 /// The page's remembered settings before its own script runs (`window.LT_PREFS`, as Prompter.swift sets them): the
 /// interface language and the person's Windows shortcuts, so the page names Ctrl+Alt+H (or the combination chosen in
 /// Settings) and not the Mac's Control-Option-H.
-pub fn prefs_script(ui_lang: &str, keys: &crate::hotkeys::Keys) -> String {
-    let prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": keys.display_json()});
+pub fn prefs_script(ui_lang: &str, keys: &crate::hotkeys::Keys, card: bool) -> String {
+    let mut prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": keys.display_json()});
+    if card {
+        prefs["view"] = json!("card"); // B11: the page starts as the compact card (tips.js: body.card)
+    }
     format!("window.LT_PREFS = {prefs};")
+}
+
+/// W15 (B11): Settings > Calls > Live tips during a call, the Mac's tipsWindowMode ("window" or "card"; unknown is
+/// "window").
+pub fn card_mode(st: &Value) -> bool {
+    st.get("tipsWindowMode").and_then(|v| v.as_str()) == Some("card")
+}
+
+/// TipCardPlacement on Windows: the card is 480 wide, centred at the top of the primary screen's work area (where
+/// the camera usually is), 6 px down; its height follows the page, 96 px at least and at most 60 % of the work area.
+pub const CARD_WIDTH: f64 = 480.0;
+pub fn card_height(css: f64, work_height: f64) -> f64 {
+    let cap = (work_height * 0.6).floor().max(96.0);
+    css.ceil().clamp(96.0, cap)
+}
+pub fn card_spot(work: &tauri::PhysicalRect<i32, u32>, scale: f64) -> (f64, f64) {
+    let s = if scale > 0.0 { scale } else { 1.0 };
+    let (left, top, w) = (work.position.x as f64 / s, work.position.y as f64 / s, work.size.width as f64 / s);
+    let width = CARD_WIDTH.min(w - 12.0);
+    (((left + w / 2.0 - width / 2.0).round()).max(left + 6.0), top + 6.0)
 }
 
 /// Where the panel opens: the top right corner of the screen's work area (above the taskbar), 16 px in, in logical
@@ -307,6 +330,10 @@ pub enum Action {
     Log(String),
     /// D10: the answer to the meeting-end question, "keep" or "stop" (the recorder reads control/meetend)
     MeetEnd(String),
+    /// B11: the compact card's content height (CSS px)
+    CardSize(f64),
+    /// B11: the card's Expand
+    Expand,
     Ignore,
 }
 
@@ -352,7 +379,13 @@ pub fn action(m: &Value) -> Action {
         "presenting" => Action::Presenting(m.get("on").and_then(|v| v.as_bool()).unwrap_or(false)),
         "stop-follow" => Action::StopFollow,
         "attach-deck" => Action::AttachDeck,
-        "usage" | "size" | "pref" => Action::Ignore,
+        // B11: the card's content height and its Expand (the full tips window for the rest of the call)
+        "size" => match m.get("h").and_then(|v| v.as_f64()) {
+            Some(h) if h > 0.0 => Action::CardSize(h),
+            _ => Action::Ignore,
+        },
+        "expand" => Action::Expand,
+        "usage" | "pref" => Action::Ignore,
         "jserror" => Action::Log(format!(
             "page error in {}: {}",
             m.get("where").and_then(|v| v.as_str()).unwrap_or("?"),
@@ -599,15 +632,30 @@ mod tests {
     }
 
     #[test]
+    fn the_card_opens_top_centre_and_follows_the_page() {
+        let r = |x, y, w, h| tauri::PhysicalRect { position: tauri::PhysicalPosition::new(x, y), size: tauri::PhysicalSize::new(w, h) };
+        assert_eq!(card_spot(&r(0, 0, 1920, 1040), 1.0), (720.0, 6.0));
+        assert_eq!(card_spot(&r(0, 0, 2560, 1400), 1.25), (784.0, 6.0));
+        assert_eq!(card_spot(&r(0, 0, 400, 800), 1.0), (6.0, 6.0)); // a narrow screen: the card fits inside
+        assert_eq!(card_height(40.0, 1000.0), 96.0);
+        assert_eq!(card_height(250.3, 1000.0), 251.0);
+        assert_eq!(card_height(900.0, 1000.0), 600.0);
+        assert!(card_mode(&json!({"tipsWindowMode": "card"})) && !card_mode(&json!({"tipsWindowMode": "x"})) && !card_mode(&Value::Null));
+        assert!(matches!(action(&json!({"action": "size", "h": 180})), Action::CardSize(h) if h == 180.0));
+        assert!(matches!(action(&json!({"action": "expand"})), Action::Expand));
+        assert!(prefs_script("en", &crate::hotkeys::Keys::default(), true).contains("\"view\":\"card\""));
+    }
+
+    #[test]
     fn prefs_name_the_windows_keys() {
         let keys = crate::hotkeys::Keys::default();
-        let s = prefs_script("uk", &keys);
+        let s = prefs_script("uk", &keys, false);
         assert!(s.starts_with("window.LT_PREFS = {") && s.ends_with("};"));
         assert!(s.contains("\"ui_lang\":\"uk\"") && s.contains("\"help\":\"Ctrl+Alt+H\""));
-        assert!(prefs_script("de", &keys).contains("\"ui_lang\":\"en\""));
+        assert!(prefs_script("de", &keys, false).contains("\"ui_lang\":\"en\""));
         // B9: a combination changed in Settings is the one the page names
         let mine = keys.with("help", "Ctrl+Shift+F9").unwrap();
-        assert!(prefs_script("en", &mine).contains("\"help\":\"Ctrl+Shift+F9\""));
+        assert!(prefs_script("en", &mine, false).contains("\"help\":\"Ctrl+Shift+F9\""));
     }
 
     #[test]
