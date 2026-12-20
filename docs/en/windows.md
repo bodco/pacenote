@@ -43,6 +43,9 @@ name, as on the Mac.
    updates, the interface language (English or Ukrainian, kept for this line only, so Prod and Dev can differ; the
    tray, the tips window of the next call and the call's service lines follow it) and About with the version, the
    data folder and the server.
+   Under the title, Meeting sets the call's type (Regular, Presentation, Interview with your role in it, or Transcript:
+   the transcript and the notes without tips) and Audience who it is with (Auto, Client, Team). A regular meeting
+   starts with the setup of its last call: type a title you used before and its type, audience and role come back.
 2. Brief before the call: under Start call, Prepare writes a short brief for the call with your Claude API key (the
    same preparation the Mac app makes with an API key and no Claude Code: the brief, your update, the cards and the
    fact book, from your earlier calls of the same title and what you type in "What you know about the call"). It

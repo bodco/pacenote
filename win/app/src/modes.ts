@@ -5,7 +5,10 @@ export type RecKind = "off" | "audio" | "video";
 
 /** What Start call adds to the call: the meeting type, Sales mode, the recording and the deck (StartArgs in call.rs). */
 export type StartOpts = {
-  callType: "auto" | "presentation";
+  callType: CallType;
+  /** W15 (D1): who the call is with, and the PM's role in an interview. */
+  audience: Audience;
+  hiringRole: HiringRole;
   sales: boolean;
   method: string;
   minutes: number;
@@ -19,8 +22,23 @@ export type StartOpts = {
 export type DeckSlide = { n: number; title: string; text?: string; notes?: string; src?: number };
 export type Deck = { id: string; file: string; format: string; slides: DeckSlide[]; thumbs?: boolean };
 
+export type CallType = "auto" | "presentation" | "interview" | "transcript";
+export type Audience = "auto" | "client" | "team";
+export type HiringRole = "observer" | "interviewer" | "coach";
+export const CALL_TYPES: CallType[] = ["auto", "presentation", "interview", "transcript"];
+export const AUDIENCES: Audience[] = ["auto", "client", "team"];
+export const HIRING_ROLES: HiringRole[] = ["observer", "interviewer", "coach"];
+
+/** W15 (D1): the setup a regular meeting's last call started with (pn_call_setup), as options to start with. */
+export function setupOf(v: unknown): Pick<StartOpts, "callType" | "audience" | "hiringRole"> | null {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o !== "object") return null;
+  const pick = <K extends string>(x: unknown, all: K[], d: K): K => (all.includes(x as K) ? (x as K) : d);
+  return { callType: pick(o.call_type, CALL_TYPES, "auto"), audience: pick(o.audience, AUDIENCES, "auto"), hiringRole: pick(o.hiring_role, HIRING_ROLES, "observer") };
+}
+
 export const defaultOpts = (recording: RecKind = "off"): StartOpts => ({
-  callType: "auto", sales: false, method: "", minutes: 30, recording, recSource: "", recLabel: "", deck: null,
+  callType: "auto", audience: "auto", hiringRole: "observer", sales: false, method: "", minutes: 30, recording, recSource: "", recLabel: "", deck: null,
 });
 
 /** The extra fields of pn_call_start's args. */
@@ -29,7 +47,9 @@ export function startArgs(o: StartOpts): Record<string, unknown> {
   const minutes = Math.max(5, Math.min(600, Math.round(o.minutes || 30)));
   // the planned length matters only to the time advice of a talk and to Sales (a plain call keeps its request)
   if (o.callType === "presentation" || o.sales) a.plannedMin = minutes;
-  if (o.callType === "presentation") a.callType = "presentation";
+  if (o.callType !== "auto") a.callType = o.callType;
+  if (o.audience !== "auto") a.audience = o.audience;
+  if (o.callType === "interview") a.hiringRole = o.hiringRole;
   if (o.sales) a.sales = { enabled: true, method: o.method, planned_min: minutes };
   if (o.recording !== "off") a.recording = o.recording;
   if (o.recording === "video" && o.recSource) {

@@ -14,7 +14,7 @@ import { CallPage } from "./callpage";
 import { NoticeBar, useNotices } from "./notices";
 import { applyAppearance } from "./w15settings";
 import type { SettingsView } from "./settingsmodel";
-import { startArgs } from "./modes";
+import { setupOf, startArgs } from "./modes";
 import { RecPicker, TalkScreen, useModes } from "./modesview";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
 import { NotesScreen } from "./notes";
@@ -56,6 +56,19 @@ export function App() {
   const [version, setVersion] = useState<string | null>(null);
   const [upd, setUpd] = useState<Update | null>(null);
   const modes = useModes(() => { setNotesId(null); setScreen("settings"); });
+  // W15 (D1): a regular meeting starts with the setup of its last call (type, audience, interview role)
+  useEffect(() => {
+    const name = title.trim();
+    if (!name) return;
+    const h = setTimeout(() => {
+      optional<unknown>("pn_call_setup", { title: name }).then((r) => {
+        const s = r.available ? setupOf(r.value) : null;
+        if (s) modes.setOpts((o) => ({ ...o, ...s }));
+      }, () => {});
+    }, 400);
+    return () => clearTimeout(h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [title]);
   const [updBusy, setUpdBusy] = useState(false);
   const noticeView = useNotices();
   const [meetingOffer, setMeetingOffer] = useState<string | null>(null);

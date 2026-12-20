@@ -101,5 +101,16 @@
   "page.empty.decisions.body",
   "page.empty.risks",
   "page.empty.risks.body",
-  "page.add.ph"
+  "page.add.ph",
+  "callSettings.type.interview",
+  "callSettings.type.transcript",
+  "start.audience",
+  "callSettings.audience.auto",
+  "callSettings.audience.client",
+  "callSettings.audience.team",
+  "callSettings.role",
+  "callSettings.role.observer",
+  "callSettings.role.interviewer",
+  "callSettings.role.coach",
+  "start.transcriptHint"
 ]

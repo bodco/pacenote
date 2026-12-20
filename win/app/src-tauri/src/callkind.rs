@@ -70,6 +70,47 @@ pub fn remember(data: &Path, value: &str, project: &str, title: &str) -> Result<
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
 }
 
+/// W15 (D1): the Start call setup kept per meeting series (the Mac's CallSetup memory of a regular meeting):
+/// {"call_type", "audience", "hiring_role"} of the last call with this title, in `<data>\state\call-setups.json`.
+fn setups_path(data: &Path) -> std::path::PathBuf {
+    data.join("state").join("call-setups.json")
+}
+
+pub fn setup_of(data: &Path, project: &str, title: &str) -> Option<Value> {
+    if project.is_empty() || title_key(title).is_empty() {
+        return None;
+    }
+    let m: Map<String, Value> = std::fs::read(setups_path(data)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    m.get(&series_key(project, title)).filter(|v| v.is_object()).cloned()
+}
+
+/// Keeps the type, audience and role a call started with for its series (at most 500 series, the oldest go first).
+pub fn remember_setup(data: &Path, req: &Value) -> Result<(), String> {
+    let (project, title) = (project_of(req), req.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string());
+    if project.is_empty() || title_key(&title).is_empty() {
+        return Ok(());
+    }
+    let p = setups_path(data);
+    let mut m: Map<String, Value> = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    let s = |k: &str, d: &str| Value::String(req.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string());
+    let k = series_key(&project, &title);
+    m.remove(&k);
+    m.insert(k, serde_json::json!({ "call_type": s("call_type", "auto"), "audience": s("audience", "auto"), "hiring_role": s("hiring_role", "") }));
+    while m.len() > 500 {
+        let first = m.keys().next().cloned();
+        match first {
+            Some(f) => { m.remove(&f); }
+            None => break,
+        }
+    }
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    let tmp = p.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&Value::Object(m)).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
 /// The series' project of a call: the project folder's name (Windows has one project per line for now).
 pub fn project_of(req: &Value) -> String {
     req.get("project_dir")
@@ -98,6 +139,20 @@ mod tests {
         remember(&d, "client_call", "Pacenote", " !! ").unwrap();
         assert!(load(&d).is_empty(), "no project or no title keeps nothing");
         assert_eq!(clean("nonsense"), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_regular_meeting_starts_with_the_setup_of_its_last_call() {
+        let d = std::env::temp_dir().join(format!("pn-callsetup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let req = serde_json::json!({"project_dir": "C:/Users/Mike/Documents/Pacenote", "title": "Interview: Emily", "call_type": "interview", "audience": "client", "hiring_role": "coach"});
+        remember_setup(&d, &req).unwrap();
+        let s = setup_of(&d, "Pacenote", "interview emily").unwrap();
+        assert_eq!((s["call_type"].as_str(), s["audience"].as_str(), s["hiring_role"].as_str()), (Some("interview"), Some("client"), Some("coach")));
+        remember_setup(&d, &serde_json::json!({"project_dir": "C:/x/Pacenote", "title": "Interview: Emily"})).unwrap();
+        assert_eq!(setup_of(&d, "Pacenote", "Interview: Emily").unwrap()["call_type"], "auto", "the last call wins");
+        assert!(setup_of(&d, "Pacenote", "Weekly").is_none() && setup_of(&d, "", "Interview: Emily").is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

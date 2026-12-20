@@ -193,9 +193,9 @@ describe("the call page", () => {
     expect(calls.find((c) => c.cmd === "pn_call_lists_edit")?.args).toEqual({ id: ROW.id, list: "decisions",
       items: [{ t: "", text: "Ship on Friday", by: "Mike" }, { t: "", text: "Move the demo to May", by: "" }] });
     await waitFor(() => expect(within(screen.getByTestId("list-decisions")).getAllByRole("button", { name: "Remove" }).length).toBe(2));
-    fireEvent.click(within(screen.getByTestId("list-decisions")).getAllByRole("button", { name: "Remove" })[0]);
+    fireEvent.click(within(screen.getByTestId("list-decisions")).getAllByRole("button", { name: "Remove" })[0]!);
     await waitFor(() => expect(calls.filter((c) => c.cmd === "pn_call_lists_edit").length).toBe(2));
-    expect((calls.filter((c) => c.cmd === "pn_call_lists_edit")[1].args as { items: unknown[] }).items).toEqual([{ t: "", text: "Move the demo to May", by: "" }]);
+    expect((calls.filter((c) => c.cmd === "pn_call_lists_edit")[1]?.args as { items: unknown[] }).items).toEqual([{ t: "", text: "Move the demo to May", by: "" }]);
   });
 
   it("a call without notes says they are not written yet, no error and no read", async () => {
