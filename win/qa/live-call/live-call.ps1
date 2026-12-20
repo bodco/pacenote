@@ -1,0 +1,546 @@
+﻿# The emulated live call of the Windows client, end to end without hands (run "a" of the live test).
+# The installed Dev app starts with PN_AUDIO_FILE_MIC / PN_AUDIO_FILE_SYSTEM, so audiocap.exe plays me.wav as the
+# microphone and them.wav as the call's sound in real time. The script drives the main window through UI Automation
+# like a person (title, language, Start call, End call, Home, the call page, Follow-up, Copy, search, Settings, the
+# update check), presses the call's global shortcuts at the cues of timeline.json (pause, mute, HELP NOW), checks the
+# recorder's files (status, transcript, inbox, tips, notes, quality) and the tips window through its window state and
+# the shell's window.log (the window is hidden from screen capture, so no screenshot of it).
+# Prints a pass/fail list and writes a markdown report with screenshots of the main window.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File win\qa\live-call\live-call.ps1 [-Ai api|code] [-Session name]
+#
+# -Ai api (default): the owner's Claude key, read by name (CLAUDE_API) from ~/work/Secrets/secrets.env at run time and
+#   put into the Dev line's Credential Manager entry for this run only (the shell reads the key only from there); the
+#   entry is removed at the end unless it was there before. The key is never printed, typed or written to a file.
+# -Ai code: no key; the shell routes the AI through Claude Code on this computer (W12).
+# Shared PC: the run holds private\team\locks\windows-dev.lock and refuses to start while the Dev app runs.
+param(
+    [ValidateSet('api', 'code')][string]$Ai = 'api',
+    [string]$Session = 'win-qa-live',
+    [string]$App = (Join-Path $env:LOCALAPPDATA 'Pacenote Dev\pacenote-win.exe'),
+    [string]$Data = (Join-Path $env:APPDATA 'LiveTips-dev'),
+    [string]$ReportDir = (Join-Path $HOME 'work\Bodco\Pacenote\qa\windows'),
+    [string]$Lock = (Join-Path $HOME 'code\Bodco\Pacenote\private\team\locks\windows-dev.lock'),
+    [string]$Secrets = (Join-Path $HOME 'work\Secrets\secrets.env'),
+    [int]$NotesTimeout = 300,
+    # a Dev installer to put in place under the lock first (other sessions install theirs between runs)
+    [string]$Installer = ''
+)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+if ($PSVersionTable.PSEdition -eq 'Core') { throw 'Run this with Windows PowerShell (powershell.exe): UI Automation and System.Speech are .NET Framework.' }
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class PnWin {
+    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+    // a real left click, as a person makes it (a user gesture for the page: focus, clipboard)
+    public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PT p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    // the process whose top-level window is under the point: a real click lands there, whatever is behind it
+    public static uint PidAt(int x, int y) { uint pid; GetWindowThreadProcessId(GetAncestor(WindowFromPoint(new PT { X = x, Y = y }), 2), out pid); return pid; }
+    public static IntPtr TopAt(int x, int y) { return GetAncestor(WindowFromPoint(new PT { X = x, Y = y }), 2); }
+    public static string TitleOf(IntPtr h) { var b = new StringBuilder(256); GetWindowText(h, b, 256); return b.ToString(); }
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    public static string Front() { var b = new StringBuilder(256); GetWindowText(GetForegroundWindow(), b, 256); return b.ToString(); }
+    [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
+    // keys by virtual-key code, whatever the keyboard layout (SendKeys types letters through the layout)
+    public static void Key(byte vk) { keybd_event(vk, 0, 0, UIntPtr.Zero); keybd_event(vk, 0, 2, UIntPtr.Zero); }
+    public static void Ctrl(byte vk) { keybd_event(0x11, 0, 0, UIntPtr.Zero); Key(vk); keybd_event(0x11, 0, 2, UIntPtr.Zero); }
+    // Ctrl+Alt+<letter>, the call's global shortcuts
+    public static void CtrlAlt(char c) {
+        byte k = (byte)char.ToUpper(c);
+        keybd_event(0x11, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 0, UIntPtr.Zero);
+        keybd_event(k, 0, 0, UIntPtr.Zero); keybd_event(k, 0, 2, UIntPtr.Zero);
+        keybd_event(0x12, 0, 2, UIntPtr.Zero); keybd_event(0x11, 0, 2, UIntPtr.Zero);
+    }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct CRED { public uint Flags, Type; public string Target, Comment; public long Written; public uint BlobSize; public IntPtr Blob; public uint Persist, AttrCount; public IntPtr Attrs; public string Alias, User; }
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredReadW(string t, uint type, uint f, out IntPtr c);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredWriteW(ref CRED c, uint f);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredDeleteW(string t, uint type, uint f);
+    [DllImport("advapi32.dll")] static extern void CredFree(IntPtr p);
+    public static bool CredExists(string t) { IntPtr p; if (!CredReadW(t, 1, 0, out p)) return false; CredFree(p); return true; }
+    public static void CredSet(string t, string user, string value) {
+        byte[] b = Encoding.UTF8.GetBytes(value); IntPtr m = Marshal.AllocHGlobal(b.Length);
+        try {
+            Marshal.Copy(b, 0, m, b.Length);
+            var c = new CRED { Type = 1, Target = t, User = user, BlobSize = (uint)b.Length, Blob = m, Persist = 2 };
+            if (!CredWriteW(ref c, 0)) throw new Exception("CredWrite error " + Marshal.GetLastWin32Error());
+        } finally { for (int i = 0; i < b.Length; i++) { b[i] = 0; Marshal.WriteByte(m, i, 0); } Marshal.FreeHGlobal(m); }
+    }
+    public static void CredDel(string t) { CredDeleteW(t, 1, 0); }
+}
+'@
+
+$AE = [System.Windows.Automation.AutomationElement]
+$Here = $PSScriptRoot
+# The window speaks the person's language: every name is looked up in both (win/app/src/i18n, the tips page's own).
+# The window's own words (win/app/src/i18n), the account's, and the Mac's shared ones (app/Resources/i18n, shared.json)
+$I18n = foreach ($l in 'en', 'uk') {
+    $d = @{}
+    foreach ($f in "..\..\app\src\i18n\$l.json", "..\..\app\src\i18n\account.$l.json", "..\..\..\app\Resources\i18n\$l.json") {
+        $p = Join-Path $Here $f
+        if (Test-Path $p) { (Get-Content -Raw -Encoding UTF8 $p | ConvertFrom-Json).psobject.Properties | ForEach-Object { if (-not $d.ContainsKey($_.Name)) { $d[$_.Name] = $_.Value } } }
+    }
+    $d
+}
+$TipsI18n = @{ 'tips.pause' = @('Pause listening', 'Пауза прослуховування') }
+function L([string]$key, [hashtable]$vars = @{}) {
+    $out = if ($TipsI18n.ContainsKey($key)) { $TipsI18n[$key] } else { foreach ($d in $I18n) { $d[$key] } }
+    foreach ($s in @($out)) { $x = $s; foreach ($k in $vars.Keys) { $x = $x.Replace("{$k}", $vars[$k]) }; $x }
+}
+function Rx([string]$key, [hashtable]$vars = @{}) { '(' + ((L $key $vars | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')' }
+function Rx-Lead([string]$key) { '(' + ((L $key | ForEach-Object { [regex]::Escape(($_ -split '\{')[0].TrimEnd()) }) -join '|') + ')' }
+$Audio = Join-Path $Here 'audio'
+$stamp = Get-Date -Format 'yyyy-MM-dd'
+$runId = Get-Date -Format 'HHmmss'
+$Shots = Join-Path $ReportDir "$stamp-live-call"
+$Report = Join-Path $ReportDir "$stamp-live-call.md"
+$Title = "Pilot rollout with Northwind QA $runId"
+$CredTarget = 'Pacenote Dev/claude_api'
+$checks = New-Object System.Collections.ArrayList
+$notes = New-Object System.Collections.ArrayList
+$shotList = New-Object System.Collections.ArrayList
+$proc = $null; $keyCreated = $false; $haveLock = $false
+
+function Dev-WebViews { @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -match 'io\.github\.bodco\.pacenote\.dev' }) }
+function Log([string]$s) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $s) }
+function Check([string]$name, [bool]$ok, [string]$detail = '') {
+    [void]$checks.Add([pscustomobject]@{ name = $name; ok = $ok; detail = $detail })
+    Write-Host ("  {0}  {1}{2}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $name, $(if ($detail) { ": $detail" } else { '' }))
+}
+function Note([string]$s) { [void]$notes.Add($s); Log $s }
+function Wait-Until([scriptblock]$cond, [int]$seconds, [int]$stepMs = 500) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) { $r = & $cond; if ($r) { return $r }; Start-Sleep -Milliseconds $stepMs }
+    return $null
+}
+
+# ---------- UI Automation ----------
+function Windows-Of([int]$procId) {
+    $c = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $procId)
+    try { return @($AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $c)) } catch { return @() }
+}
+function Main-Window { Windows-Of $proc.Id | Where-Object { $_.Current.Name -notin 'Pacenote tips', 'Pacenote call' -and $_.Current.Name -like 'Pacenote*' } | Select-Object -First 1 }
+function Tips-Window { Windows-Of $proc.Id | Where-Object { $_.Current.Name -eq 'Pacenote tips' } | Select-Object -First 1 }
+function Strip-Window { Windows-Of $proc.Id | Where-Object { $_.Current.Name -eq 'Pacenote call' } | Select-Object -First 1 }
+function Strip-Button([string]$key) { Find-In (Strip-Window) (L $key) 'Button' -Prefix }
+function Find-In($root, [string[]]$name, [string]$type = $null, [switch]$Prefix) {
+    if (-not $root) { return $null }
+    # UI Automation times out now and then on a busy WebView2: that is "not found yet", Wait-Until asks again
+    try { $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) } catch { return $null }
+    $hidden = $null   # a hidden twin (the tips page keeps a second pause button for its card view) only as a fallback
+    foreach ($e in $all) {
+        $n = $e.Current.Name
+        if (-not $n) { continue }
+        $hit = if ($Prefix) { @($name | Where-Object { $n.StartsWith($_) }).Count -gt 0 } else { $name -contains $n }
+        if ($hit -and (-not $type -or $e.Current.ControlType.ProgrammaticName -eq "ControlType.$type")) {
+            if (-not $e.Current.IsOffscreen) { return $e }
+            if (-not $hidden) { $hidden = $e }
+        }
+    }
+    return $hidden
+}
+function Find([string[]]$name, [string]$type = $null, [int]$seconds = 20, [switch]$Prefix, $root = $null) {
+    Wait-Until { $r = if ($root) { $root } else { Main-Window }; Find-In $r $name $type -Prefix:$Prefix } $seconds
+}
+function Press($e) {
+    if (-not $e) { return $false }
+    try { $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return $true } catch {}
+    try { $e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); return $true } catch {}
+    try { $e.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait(' '); return $true } catch { return $false }
+}
+function Click-Real($e) {
+    # a button below the fold has its point off the window: scroll it in first
+    try { $e.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView(); Start-Sleep -Milliseconds 300 } catch {}
+    try { $p = $e.GetClickablePoint() } catch { $r = $e.Current.BoundingRectangle; if ($r.IsEmpty) { return (Press $e) }; $p = New-Object System.Windows.Point(($r.X + $r.Width / 2), ($r.Y + $r.Height / 2)) }
+    $owner = [PnWin]::PidAt([int]$p.X, [int]$p.Y)
+    if ($owner -ne $proc.Id) { $n = (Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName; Note "a click on '$($e.Current.Name)' would land on another window ($n, pid $owner): used Invoke"; return (Press $e) }
+    # the element's own top-level window must be the one under the point (the tips window can lie over the strip)
+    $top = $e; $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    while ($top) { $up = $walker.GetParent($top); if (-not $up -or $up -eq $AE::RootElement) { break }; $top = $up }
+    $at = [PnWin]::TopAt([int]$p.X, [int]$p.Y)
+    if ($top -and $top.Current.NativeWindowHandle -and [IntPtr]$top.Current.NativeWindowHandle -ne $at) { Note "a click on '$($e.Current.Name)' in '$($top.Current.Name)' would land on '$([PnWin]::TitleOf($at))' over it at ($([int]$p.X), $([int]$p.Y)): used Invoke"; return (Press $e) }
+    [PnWin]::Click([int]$p.X, [int]$p.Y); return $true
+}
+function Click-Name([string[]]$name, [string]$type = 'Button', [int]$seconds = 20) {
+    $e = Find $name $type $seconds
+    if (-not $e) { return $false }
+    return (Press $e)
+}
+function Type-Into($e, [string]$text) {
+    # ValuePattern reaches React's onChange in WebView2; typed keys need the window in front, which Windows refuses a
+    # background script
+    try { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($text); return } catch {}
+    $e.SetFocus(); Start-Sleep -Milliseconds 200
+    [System.Windows.Forms.SendKeys]::SendWait('^a{BACKSPACE}')
+    [System.Windows.Forms.SendKeys]::SendWait(($text -replace '([+^%~(){}\[\]])', '{$1}'))
+}
+function Shot([string]$name) {
+    try {
+        $w = Main-Window; if (-not $w) { return }
+        [void][PnWin]::SetForegroundWindow([IntPtr]$w.Current.NativeWindowHandle); Start-Sleep -Milliseconds 400
+        $r = $w.Current.BoundingRectangle
+        $bmp = New-Object System.Drawing.Bitmap([int]$r.Width, [int]$r.Height)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen([int]$r.X, [int]$r.Y, 0, 0, $bmp.Size)
+        $file = "$runId-$name.png"
+        $bmp.Save((Join-Path $Shots $file), [System.Drawing.Imaging.ImageFormat]::Png)
+        $g.Dispose(); $bmp.Dispose()
+        [void]$shotList.Add($file)
+    } catch { Note "screenshot $name failed: $_" }
+}
+function Text-Of($root) {
+    if (-not $root) { return '' }
+    try { $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) } catch { return '' }
+    return (($all | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join "`n")
+}
+
+# ---------- files of the run ----------
+# read with delete sharing, as the shell does: a plain read can make the recorder's replace of the file fail on Windows
+function Read-Shared([string]$p) {
+    $fs = [IO.File]::Open($p, 'Open', 'Read', [IO.FileShare]'ReadWrite, Delete')
+    try { (New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)).ReadToEnd() } finally { $fs.Dispose() }
+}
+function Status { try { Read-Shared (Join-Path $Data 'state\status.json') | ConvertFrom-Json } catch { $null } }
+function Read-Lines([string]$p) { if ($p -and (Test-Path $p)) { @(Get-Content -Encoding UTF8 $p) } else { @() } }
+function Log-Since([string]$file, [datetime]$since) {
+    $p = Join-Path $Data "logs\$file"
+    if (-not (Test-Path $p)) { return @() }
+    $from = $since.ToString('HH:mm:ss')
+    @(Get-Content -Encoding UTF8 $p | Where-Object { $_ -match '^\[?(?:[a-z]+\] )?(\d\d:\d\d:\d\d)' -and $Matches[1] -ge $from })
+}
+function Secret-Value([string]$name) {
+    foreach ($l in Get-Content -Encoding UTF8 $Secrets) {
+        if ($l -match "^\s*(?:export\s+)?$name\s*=\s*(.*)$") { return $Matches[1].Trim().Trim('"').Trim("'") }
+    }
+    return $null
+}
+
+$t0run = Get-Date
+try {
+    # ---------- preconditions ----------
+    if (-not (Test-Path (Join-Path $Audio 'timeline.json'))) {
+        Log 'speaking the script into WAV files (make-audio.ps1)'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Here 'make-audio.ps1') | Out-Host
+    }
+    $tl = Get-Content -Raw -Encoding UTF8 (Join-Path $Audio 'timeline.json') | ConvertFrom-Json
+    # the files must carry speech, not only the quiet room: the loudest second of the first 40 s of each
+    foreach ($f in 'me.wav', 'them.wav') {
+        $bytes = [IO.File]::ReadAllBytes((Join-Path $Audio $f)); $best = 0.0
+        for ($sec = 0; $sec -lt 40; $sec++) {
+            $sum = 0.0; $o = 44 + $sec * 32000
+            for ($i = 0; $i -lt 16000; $i += 4) { $v = [BitConverter]::ToInt16($bytes, $o + 2 * $i) / 32768.0; $sum += $v * $v }
+            $best = [math]::Max($best, [math]::Sqrt($sum / 4000))
+        }
+        Check "audio $f carries speech" ($best -gt 0.02) ("loudest second RMS {0:N3}" -f $best)
+    }
+    if (-not (Test-Path $App)) { throw "The Dev app is not installed: $App" }
+    if (Get-Process pacenote-win -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $App }) { throw 'The Dev app is running: close it (or wait for the session that started it) and run again.' }
+    New-Item -ItemType Directory -Force $Shots | Out-Null
+    if (-not (Wait-Until { -not (Dev-WebViews) } 60)) { throw 'the Dev line WebView2 of an earlier run is still running' }
+    $waited = 0
+    while ($true) {
+        try { $fs = [System.IO.File]::Open($Lock, 'CreateNew', 'Write'); $b = [Text.Encoding]::UTF8.GetBytes("$Session live-call.ps1 $(Get-Date -Format s)"); $fs.Write($b, 0, $b.Length); $fs.Close(); $haveLock = $true; break }
+        catch { if ($waited -ge 1800) { throw "windows-dev.lock is held: $(Get-Content $Lock -ErrorAction SilentlyContinue)" }; if ($waited % 60 -eq 0) { Log "waiting for windows-dev.lock ($(Get-Content $Lock -ErrorAction SilentlyContinue))" }; Start-Sleep 10; $waited += 10 }
+    }
+    Log "lock taken; AI route: $Ai; call: $Title ($($tl.seconds) s of audio)"
+    if ($Installer) {
+        if (-not (Test-Path $Installer)) { throw "no installer at $Installer" }
+        $ip = Start-Process -FilePath $Installer -ArgumentList '/S' -PassThru -Wait
+        Check 'the Dev installer runs (silent)' ($ip.ExitCode -eq 0) "exit $($ip.ExitCode)"
+    }
+    # other sessions install their own Dev builds: the report names the one this run drove
+    $ver = Get-Content (Join-Path (Split-Path $App) 'core\VERSION') -ErrorAction SilentlyContinue
+    Note "installed Dev build: $(if ($ver) { $ver } else { 'unknown (no core\VERSION)' })"
+    if ($Ai -eq 'api') {
+        if ([PnWin]::CredExists($CredTarget)) { Note 'the Dev line already had a Claude key in Credential Manager: used it, left it' }
+        else {
+            $k = Secret-Value 'CLAUDE_API'
+            if (-not $k) { throw 'CLAUDE_API is not in the secrets file' }
+            [PnWin]::CredSet($CredTarget, 'Pacenote Dev', $k); $k = $null; $keyCreated = $true
+        }
+    } elseif ([PnWin]::CredExists($CredTarget)) { throw 'The Dev line has a Claude key in Credential Manager: -Ai code needs none (remove it in Settings first)' }
+
+    # ---------- start the app with the audio files ----------
+    $epoch = Join-Path $env:TEMP "pn-live-call-epoch-$runId.txt"
+    $env:PN_AUDIO_FILE_MIC = Join-Path $Audio 'me.wav'
+    $env:PN_AUDIO_FILE_SYSTEM = Join-Path $Audio 'them.wav'
+    $env:PN_AUDIO_EPOCH_FILE = $epoch
+    $proc = Start-Process -FilePath $App -PassThru
+    Remove-Item Env:PN_AUDIO_FILE_MIC, Env:PN_AUDIO_FILE_SYSTEM, Env:PN_AUDIO_EPOCH_FILE
+    $main = Wait-Until { Main-Window } 40
+    Check 'app starts, main window' ([bool]$main) $(if ($main) { $main.Current.Name })
+    if (-not $main) { throw 'no main window' }
+    # first run guide (a fresh data folder): skip to Home
+    if (Find (L 'app.skip') 'Button' 3) { Note 'the first-run guide was open: skipped through it' ; for ($i = 0; $i -lt 8 -and (Find (L 'app.skip') 'Button' 2); $i++) { [void](Click-Name (L 'app.skip')) } ; [void](Click-Name (L 'firstrun.ready.finish') 'Button' 3) }
+    $titleBox = Find (L 'home.call.title') 'Edit' 90
+    Check 'Home: Start a call form' ([bool]$titleBox)
+    Shot 'home'
+    $homeText = Text-Of (Main-Window)
+    Check 'Home: AI is available (no "needs key" note)' (-not ($homeText -match (Rx 'home.call.needsKey'))) ''
+    $acct = ($homeText -split "`n" | Where-Object { $_ -match 'Pacenote|акаунт|account' } | Select-Object -First 1)
+    Note "Home account line: $acct"
+
+    # ---------- start the call ----------
+    Type-Into $titleBox $Title
+    $lang = Find (L 'home.call.lang') 'ComboBox' 5
+    if ($lang) {
+        try { $lang.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep -Milliseconds 300 } catch {}
+        $en = Find (L 'lang.speak.en') 'ListItem' 5
+        if ($en) { [void](Press $en) } else { $lang.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait('{HOME}') }
+        try { $lang.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() } catch {}
+    }
+    Start-Sleep -Milliseconds 500
+    # ---------- the brief before the call (Prepare) ----------
+    $ctxBox = Find (L 'prep.context') 'Edit' 5
+    Check 'Home: Brief before the call card' ([bool]$ctxBox)
+    if ($ctxBox -and $Ai -eq 'api') {
+        Type-Into $ctxBox 'Emily from Northwind Logistics: pilot rollout, price against Fleetwise, security review with their IT.'
+        Start-Sleep -Milliseconds 400
+        $prepAt = Get-Date
+        if (Click-Name (L 'prep.run') 'Button' 5) {
+            $pr = Wait-Until { $x = Text-Of (Main-Window); if ($x -match (Rx-Lead 'prep.joins')) { 'joins' } elseif ($x -match (Rx-Lead 'prep.otherTitle')) { 'other title' } elseif ($x -match (Rx-Lead 'problem.prepare')) { 'problem' } } 240 1000
+            Check 'Prepare: the brief is ready and joins this call' ($pr -eq 'joins') $(if ($pr) { "$pr after {0:N0} s" -f ((Get-Date) - $prepAt).TotalSeconds } else { 'no answer in 240 s' })
+            Shot 'prepared'
+        } else { Check 'Prepare button' $false }
+    } elseif ($ctxBox) { Note 'Prepare skipped: it runs on the Claude API key only (-Ai code)' }
+    $started = Click-Name (L 'home.call.start')
+    Check 'Start call pressed' $started
+    $tStart = Get-Date
+    # this call's status only: a recorder that died leaves its last status behind
+    $rec = Wait-Until { $s = Status; if ($s -and $s.state -eq 'recording' -and $s.file -and $s.file -match "qa-$runId") { $s } } 180 1000
+    Check 'recorder reaches recording' ([bool]$rec) $(if ($rec) { "after {0:N0} s" -f ((Get-Date) - $tStart).TotalSeconds } else { "state: $((Status).state)" })
+    if (-not $rec) { Shot 'no-recording'; throw 'the call did not start' }
+    $md = $rec.file; $tipsFile = $rec.tips_file; $inbox = $rec.inbox_file
+    $e0 = Wait-Until { if (Test-Path $epoch) { [double](Get-Content $epoch) } } 120
+    $audio0 = if ($e0) { [DateTimeOffset]::FromUnixTimeMilliseconds([int64]($e0 * 1000)).LocalDateTime } else { Get-Date }
+    Check 'audio files feed the recorder (epoch file written)' ([bool]$e0)
+    $tw = Wait-Until { Tips-Window } 30
+    Check 'tips window opens' ([bool]$tw)
+    if ($tw) {
+        $h = [IntPtr]$tw.Current.NativeWindowHandle; $aff = 0; [void][PnWin]::GetWindowDisplayAffinity($h, [ref]$aff)
+        Check 'tips window visible' ([PnWin]::IsWindowVisible($h))
+        Check 'tips window hidden from capture (WDA_EXCLUDEFROMCAPTURE)' ($aff -eq 0x11) ("affinity 0x{0:X}" -f $aff)
+    }
+    $sw = Wait-Until { Strip-Window } 15
+    Check 'call strip window opens' ([bool]$sw)
+    if ($sw) {
+        $h = [IntPtr]$sw.Current.NativeWindowHandle; $aff = 0; [void][PnWin]::GetWindowDisplayAffinity($h, [ref]$aff)
+        Check 'call strip visible and hidden from capture' (([PnWin]::IsWindowVisible($h)) -and $aff -eq 0x11) ("affinity 0x{0:X}" -f $aff)
+        $miss = @('strip.tips', 'strip.pause', 'strip.help', 'strip.mute', 'strip.end' | Where-Object { -not (Strip-Button $_) })
+        Check 'call strip: tips, pause, HELP NOW, microphone, End call buttons' ($miss.Count -eq 0) $(if ($miss) { "missing: $($miss -join ', ')" })
+    }
+    Start-Sleep 3
+    Shot 'call'
+    $callText = Text-Of (Main-Window)
+    Check 'call strip: Recording and End call' (($callText -match (Rx 'call.state.recording')) -and ($callText -match (Rx 'call.end'))) ''
+
+    # ---------- the cues ----------
+    $cueAt = @{}; foreach ($c in $tl.cues) { $cueAt[$c.name] = $audio0.AddSeconds([double]$c.at) }
+    function Wait-Cue([string]$name) { $d = ($cueAt[$name] - (Get-Date)).TotalSeconds; if ($d -gt 0) { Start-Sleep -Milliseconds ([int]($d * 1000)) } }
+    function Inbox-Has([string]$pattern) { Wait-Until { (Read-Lines $inbox) -match $pattern } 5 }
+    $muted = Join-Path $Data 'control\mic_muted'
+    # a shortcut as a person presses it; the shell logs every press it receives, so a lost synthetic key is retried
+    # (and named in the report) instead of being taken for a broken shortcut
+    function Hotkey([char]$k) {
+        for ($try = 1; $try -le 3; $try++) {
+            $at = Get-Date
+            [PnWin]::CtrlAlt($k)
+            if (Wait-Until { @(Log-Since 'window.log' $at.AddSeconds(-1) | Where-Object { $_ -match "shortcut control\+alt\+Key$k pressed" }).Count } 3) {
+                if ($try -gt 1) { Note "Ctrl+Alt+$k reached the app on try $try (a synthetic key was lost)" }
+                return $true
+            }
+        }
+        Note "Ctrl+Alt+${k}: the shell logged no press in 3 tries (window in front: '$([PnWin]::Front())')"; return $false
+    }
+
+    Wait-Cue 'pause'
+    $pauseBtn = if ($tw) { Find-In (Tips-Window) (L 'tips.pause') 'Button' } else { $null }
+    if ($pauseBtn) { [void](Click-Real $pauseBtn); Start-Sleep -Milliseconds 300; Note "after the click on the tips window pause button the window in front is '$([PnWin]::Front())'"; $how = "the tips window button '$($pauseBtn.Current.Name)'" } else { [void](Hotkey 'P'); $how = 'Ctrl+Alt+P (no pause button found in the tips window)' }
+    $ok = [bool](Inbox-Has 'tips_paused.*on')
+    if (-not $ok -and $pauseBtn) { Note "the tips window pause button did not act (offscreen: $($pauseBtn.Current.IsOffscreen)); pressed Ctrl+Alt+P"; [void](Hotkey 'P'); [void](Inbox-Has 'tips_paused.*on') }
+    if (-not $ok -and $pauseBtn -and (Inbox-Has 'tips_paused.*on')) { $ok = $true; $how += ', then Ctrl+Alt+P (the click did not act)' }
+    Check 'pause tips' $ok $how
+    Wait-Cue 'resume'
+    $rb = Strip-Button 'strip.resume'
+    if ($rb) { [void](Click-Real $rb); $how = 'the call strip button' } else { [void](Hotkey 'P'); $how = 'Ctrl+Alt+P (no Resume tips button on the call strip)' }
+    $ok = [bool](Inbox-Has 'tips_paused.*off')
+    if (-not $ok -and $rb) { $rb = Strip-Button 'strip.resume'; if ($rb) { Note 'the call strip Resume button: a second click'; [void](Click-Real $rb); $ok = [bool](Inbox-Has 'tips_paused.*off') } }
+    if (-not $ok -and $rb) { Note 'the call strip Resume button did not act; pressed Ctrl+Alt+P'; [void](Hotkey 'P'); [void](Inbox-Has 'tips_paused.*off') }
+    Check 'resume tips (call strip)' $ok $how
+    Wait-Cue 'mute'
+    [void](Hotkey 'M')
+    Check 'mute the microphone (Ctrl+Alt+M)' ([bool](Wait-Until { Test-Path $muted } 5))
+    Wait-Cue 'unmute'
+    $ub = Strip-Button 'strip.unmute'
+    if ($ub) { [void](Click-Real $ub); $how = 'the call strip button' } else { [void](Hotkey 'M'); $how = 'Ctrl+Alt+M (no microphone-on button on the call strip)' }
+    $ok = [bool](Wait-Until { -not (Test-Path $muted) } 5)
+    if (-not $ok -and $ub) { $ub = Strip-Button 'strip.unmute'; if ($ub) { Note 'the call strip microphone button: a second click'; [void](Click-Real $ub); $ok = [bool](Wait-Until { -not (Test-Path $muted) } 5) } }
+    if (-not $ok) { Note 'unmute did not act the first way; pressed Ctrl+Alt+M'; [void](Hotkey 'M'); [void](Wait-Until { -not (Test-Path $muted) } 5) }
+    Check 'unmute (call strip)' $ok $how
+    Wait-Cue 'help_now'
+    $sosAt = Get-Date; $atSos = (Read-Lines $tipsFile).Count
+    [void](Hotkey 'H')
+    Check 'HELP NOW (Ctrl+Alt+H) reaches the engine inbox' ([bool](Inbox-Has '"sos"'))
+    Start-Sleep 20
+    $midLines = (Read-Lines $tipsFile).Count
+    Wait-Cue 'end'
+    Start-Sleep 6
+    Shot 'call-late'
+    $tipLines = Read-Lines $tipsFile
+    Check 'tips were shown during the call' ($tipLines.Count -ge 2) "$($tipLines.Count) lines in the tips file"
+
+    # ---------- end the call ----------
+    $tEnd = Get-Date
+    Check 'End call pressed' (Click-Name (L 'call.end'))
+    $ended = Wait-Until { Find-In (Main-Window) (L 'after.window') } 120 1000
+    Check 'Call ended screen' ([bool]$ended) $(if ($ended) { "after {0:N0} s" -f ((Get-Date) - $tEnd).TotalSeconds })
+    # as on the Mac, the tips window stays after the call and shows that it ended (the pill), until closed
+    Check 'tips window stays after the call (Mac parity)' ([bool](Tips-Window))
+    $q = Wait-Until { Find-In (Main-Window) (L 'after.summary' | ForEach-Object { ($_ -split '\{')[0] }) -Prefix } 90 1000
+    Check 'quality line' ([bool]$q) $(if ($q) { $q.Current.Name })
+    Shot 'ended'
+    $notesMd = Wait-Until { $d = Split-Path $md; Get-ChildItem -Recurse -Filter '*.notes.md' $d -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $tStart } | Select-Object -First 1 } $NotesTimeout 2000
+    Check 'notes written' ([bool]$notesMd) $(if ($notesMd) { "after {0:N0} s" -f ((Get-Date) - $tEnd).TotalSeconds } else { (Log-Since 'notes.log' $tEnd | Select-Object -Last 2) -join ' | ' })
+    $nv = Wait-Until { Find-In (Main-Window) (L 'notes.title') } 20
+    Shot 'notes'
+    Check 'notes shown in the Call ended view' ([bool]$nv)
+    # Copy and Save as Markdown under the notes (Mac parity: the notes view's Copy and Save as)
+    $nc = Find (L 'after.copy') 'Button' 10
+    if ($nc) {
+        Set-Clipboard -Value 'pn-qa-empty'
+        [void](Click-Real $nc); Start-Sleep 1
+        $clip = Get-Clipboard -Raw
+        Check 'notes: Copy puts the notes on the clipboard' ($clip -match 'Friday') "$($clip.Length) characters"
+    } else { Check 'notes: Copy button' $false }
+    $ns = Find (L 'tr.saveMd') 'Button' 5
+    if ($ns) {
+        [void](Click-Real $ns)
+        $dlg = Wait-Until { $w = Windows-Of $proc.Id | Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1; if (-not $w) { $m = Main-Window; if ($m) { $w = $m.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition($AE::ClassNameProperty, '#32770'))) } }; $w } 15
+        if ($dlg) {
+            $target = Join-Path $Shots "$runId-notes.md"
+            # the dialog opens in front with the file name box focused, as for a person: type the name and Enter
+            # (its UI Automation times out while it fills the folder view)
+            Start-Sleep 2
+            $front = [PnWin]::Front()
+            Set-Clipboard -Value $target
+            [PnWin]::Ctrl(0x41); Start-Sleep -Milliseconds 200; [PnWin]::Ctrl(0x56); Start-Sleep -Milliseconds 400
+            [PnWin]::Key(0x0D)
+            $saved = Wait-Until { (Test-Path $target) -and ((Get-Content -Raw -Encoding UTF8 $target) -match 'Friday') } 10
+            if (-not $saved) { Note "Save as: no file after typing the name (window in front was '$front'): Esc"; [PnWin]::Key(0x1B); Start-Sleep 1 }
+            Check 'notes: Save as Markdown writes the file' ([bool]$saved) $target
+            Check 'notes: the window says it is saved' ([bool](Wait-Until { (Text-Of (Main-Window)) -match (Rx-Lead 'export.saved') } 5))
+        } else { Check 'notes: Save as opens the save dialog' $false }
+    } else { Check 'notes: Save as Markdown button' $false }
+
+    # ---------- what the files say ----------
+    $tr = if (Test-Path $md) { Get-Content -Raw -Encoding UTF8 $md } else { '' }
+    Check 'transcript: the other side (Fleetwise)' ($tr -match 'Fleetwise')
+    Check 'transcript: my side (two year)' ($tr -match 'two.year|2.year')
+    Check 'transcript: the muted line is not there (drilling)' (-not ($tr -match 'drilling'))
+    Check 'transcript: the paused part is not there (Salt Lake)' (-not ($tr -match 'Salt Lake'))
+    $after = @($tipLines | Select-Object -Skip $atSos | Where-Object { $_ -match '"kind"\s*:\s*"(answer|tip)"' })
+    Check 'a tip or answer after HELP NOW' ($after.Count -ge 1) "$($after.Count) after the press ($atSos lines before it, $midLines 20 s after it)"
+    Check 'a tip on the price objection' ([bool]($tipLines -match 'price|pric|discount|Fleetwise|value|objection')) ''
+    $nt = if ($notesMd) { Get-Content -Raw -Encoding UTF8 $notesMd.FullName } else { '' }
+    Check 'notes: the action item (Friday)' ($nt -match 'Friday')
+    Check 'notes: the security package (SOC 2)' ($nt -match 'SOC ?2')
+    $stem = [IO.Path]::GetFileNameWithoutExtension($md)
+    $qj = Get-ChildItem -Recurse -Filter "$stem.quality.json" (Split-Path $md) -ErrorAction SilentlyContinue | Select-Object -First 1
+    Check 'quality.json written' ([bool]$qj)
+    $errs = @(Log-Since 'window.log' $t0run | Where-Object { $_ -match 'page error|not started' })
+    foreach ($x in @(Log-Since 'window.log' $t0run | Where-Object { $_ -match 'not on Windows yet' } | Select-Object -Unique)) { Note "tips page asked for something Windows has not yet: $x" }
+    Check 'tips page log: no page errors' ($errs.Count -eq 0) (($errs | Select-Object -First 3) -join ' | ')
+    $wl = @(Log-Since 'window.log' $t0run | Where-Object { $_ -match 'tips engine started' })
+    Check "tips engine started on route $Ai" ([bool]($wl -match "AI: $Ai")) (($wl | Select-Object -First 1) -join '')
+
+    # ---------- Home history, the call page, follow-up, search ----------
+    Check 'Back to Home' (Click-Name (L 'after.home'))
+    $row = Find (L 'home.recent.open' @{ title = $Title }) 'Button' 20
+    Check 'Home: the call in Recent calls' ([bool]$row)
+    Shot 'home-after'
+    if ($row) {
+        [void](Press $row)
+        $sum = Find (L 'callpage.tab.summary') $null 20
+        Check 'call page opens (tabs)' ([bool]$sum)
+        Shot 'callpage'
+        foreach ($tab in 'transcript', 'tips') { $x = Find (L "callpage.tab.$tab") $null 5; if ($x) { [void](Press $x); Start-Sleep 1; Shot "callpage-$tab" } }
+        $tt = Text-Of (Main-Window)
+        Check 'call page: tips tab lists tips' (-not ($tt -match (Rx 'callpage.tips.empty')))
+        $fu = Find (L 'callpage.tab.followup') $null 5
+        if ($fu) {
+            [void](Press $fu)
+            Check 'Follow-up: Write a follow-up email' (Click-Name (L 'callpage.followup.make') 'Button' 10)
+            $copy = Find (L 'callpage.followup.copy') 'Button' 180
+            Check 'Follow-up: draft written' ([bool]$copy) $(if (-not $copy) { (Text-Of (Main-Window)) -split "`n" | Where-Object { $_ -match ((Rx 'problem.followup') + '|' + (Rx 'callpage.followup.noKey')) } | Select-Object -First 1 })
+            Shot 'followup'
+            if ($copy) {
+                Set-Clipboard -Value 'pn-qa-empty'
+                [void](Click-Real $copy); Start-Sleep 1
+                $clip = Get-Clipboard -Raw
+                Check 'Follow-up: Copy puts the draft on the clipboard' ($clip -and $clip -ne 'pn-qa-empty' -and $clip.Length -gt 80) "$($clip.Length) characters"
+            }
+        } else { Check 'call page: Follow-up tab' $false }
+        [void](Click-Name (L 'notes.back') 'Button' 5)
+    }
+    [void](Click-Name (L 'nav.home') 'Button' 5)
+    $sb = Find (L 'home.search.label') 'Edit' 10
+    if ($sb) {
+        Type-Into $sb 'Fleetwise'
+        [void](Click-Name (L 'home.search.go') 'Button' 5)
+        $hit = Wait-Until { $n = @(L 'home.recent.open' @{ title = $Title }) + @(L 'home.search.open' @{ title = $Title }); $all = @((Main-Window).FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $n -contains $_.Current.Name }); if ($all.Count -ge 2) { $all } } 60
+        Check 'search finds the call (Fleetwise)' ([bool]$hit)
+        Shot 'search'
+    } else { Check 'search box on Home' $false }
+    $wk = Text-Of (Main-Window)
+    Check 'This week: calls and minutes' (($wk -match (Rx 'home.week.title')) -and ($wk -match (Rx 'home.week.minutes')))
+
+    # ---------- Settings: the update check ----------
+    if (Click-Name (L 'nav.settings') 'Button' 5) {
+        if (Click-Name (L 'settings.about.checkUpdates') 'Button' 10) {
+            $u = Wait-Until { $x = Text-Of (Main-Window); $m = [regex]::Match($x, ((L 'settings.updates.latest'), (L 'settings.updates.ready'), (L 'settings.updates.off'), (L 'problem.updateCheck') | ForEach-Object { $_ } | ForEach-Object { [regex]::Escape($_).Replace('\{v}', '\S+') }) -join '|'); if ($m.Success) { $m.Value } } 60
+            Check 'update check answers' ($u -and $u -notmatch (Rx 'problem.updateCheck')) "$u"
+        } else { Check 'Settings: Check for updates button' $false }
+        $st = Text-Of (Main-Window)
+        Check 'Settings: call shortcuts (HELP NOW, pause, microphone) with Change' (($st -match (Rx 'settings.keys.title')) -and ($st -match (Rx 'settings.keys.mute')) -and [bool](Find-In (Main-Window) (L 'settings.keys.change') 'Button' -Prefix))
+        Shot 'settings'
+    } else { Check 'Settings opens' $false }
+} catch {
+    Check 'run finished without an error' $false "$_"
+} finally {
+    if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
+    # the Dev line's WebView2 must be gone too, or the next start shows a blank window while it holds the profile
+    if (-not (Wait-Until { -not (Dev-WebViews) } 30)) { Dev-WebViews | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
+    if ($keyCreated) { [PnWin]::CredDel($CredTarget); Note 'the Claude key was removed from the Dev line Credential Manager entry' }
+    if ($haveLock) { Remove-Item $Lock -ErrorAction SilentlyContinue }
+}
+
+# ---------- report ----------
+$pass = @($checks | Where-Object ok).Count; $fail = $checks.Count - $pass
+$head = git -C $Here rev-parse --short HEAD 2>$null
+$ver = try { (Get-Content (Join-Path (Split-Path $App) 'core\VERSION') -ErrorAction Stop) } catch { '?' }
+$lines = @()
+if (-not (Test-Path $Report)) { $lines += "# Windows: емульований живий дзвінок, $stamp", '', 'Звіт харнесу `win/qa/live-call/live-call.ps1` (прогін "a": WAV-файли замість пристроїв). Вікно підказок приховане від захоплення екрана, тому його перевірено через стан вікна і `window.log`, не скріншотами.', '' }
+$lines += "## Прогін $runId ($Ai): $pass PASS, $fail FAIL", ''
+$lines += "- Збірка Dev: core $ver; харнес з коміту $head; аудіо $($tl.seconds) с, голос $($tl.voice)"
+$lines += "- Дзвінок: $Title; AI: $Ai; тривалість прогону {0:N0} с" -f ((Get-Date) - $t0run).TotalSeconds
+$lines += ''
+$lines += '| Перевірка | Результат | Деталі |', '|---|---|---|'
+foreach ($c in $checks) { $lines += "| $($c.name) | $(if ($c.ok) { 'PASS' } else { '**FAIL**' }) | $(($c.detail -replace '\|', '/') -replace "`r?`n", ' ') |" }
+if ($notes.Count) { $lines += '', 'Нотатки:'; foreach ($n in $notes) { $lines += "- $n" } }
+if ($shotList.Count) { $lines += '', 'Скріншоти головного вікна:'; foreach ($s in $shotList) { $lines += "- ![$s]($stamp-live-call/$s)" } }
+$lines += ''
+[IO.File]::AppendAllText($Report, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($true)))   # Google Drive refuses Add-Content
+Write-Host ''
+Write-Host ("RESULT: {0} PASS, {1} FAIL ({2})" -f $pass, $fail, $Report)
+if ($fail -gt 0) { exit 1 }

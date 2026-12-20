@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-ignore: plain ESM build script
-import { audiocapTarget, coreFiles, CORE_FILES } from "../scripts/stage-core.mjs";
+import { audiocapExe, coreFiles, CORE_FILES } from "../scripts/stage-core.mjs";
 // @ts-ignore: plain ESM build script
 import { loadLine, tauriOverlay } from "../scripts/line-config.mjs";
 
@@ -34,9 +34,10 @@ describe("the core the installer carries", () => {
   });
 });
 
-describe("audiocap build folder", () => {
-  it("follows CARGO_TARGET_DIR when it is set", () => {
-    expect(audiocapTarget("C:\\r\\win\\audiocap", { CARGO_TARGET_DIR: "D:\\pn-target" })).toBe("D:\\pn-target");
-    expect(audiocapTarget("/r/win/audiocap", {}).replace(/\\/g, "/")).toBe("/r/win/audiocap/target");
+describe("audiocap.exe for the installer", () => {
+  it("is taken from CARGO_TARGET_DIR when the build sets one, else from the crate's target folder", () => {
+    const crate = "C:\\repo\\win\\audiocap";
+    expect(audiocapExe(crate, {})).toBe("C:\\repo\\win\\audiocap\\target\\release\\audiocap.exe");
+    expect(audiocapExe(crate, { CARGO_TARGET_DIR: "D:\\pn-target" })).toBe("D:\\pn-target\\release\\audiocap.exe");
   });
 });
