@@ -117,5 +117,6 @@
   "problem.register": "Could not read or change the commitments.",
   "w15.memory.note": "Search finds the words on this PC. Ask answers a question in plain words: the question and the passages found go to Claude.",
   "problem.memory": "The question could not be answered.",
-  "problem.series": "The series could not be changed."
+  "problem.series": "The series could not be changed.",
+  "problem.analysis": "The call could not be analyzed."
 }

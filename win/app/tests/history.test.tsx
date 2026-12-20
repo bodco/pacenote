@@ -264,6 +264,32 @@ describe("the call page", () => {
     expect(await screen.findByRole("heading", { name: "Old call with Emily" })).toBeTruthy();
   });
 
+  it("analyzes the call against a standard on a click and shows the run (C13)", async () => {
+    const presets = [{ key: "regular", name: "Regular", needs_method: false }, { key: "sales", name: "Sales", needs_method: true }, { key: "project", name: "Project", needs_method: false }];
+    const run = { id: "r1", at: "2026-12-20T12:00:00Z", preset: "regular", preset_name: "Regular", for_me_only: false, state: "scored", score: 64,
+      summary: "A short sync.", went_well: ["Clear goal at the start"], next_time: ["Tasks with an owner"],
+      criteria: [{ criterion: "goal", name: "Clear goal at the start", level: 2, explanation: "The goal was said first.", evidence: [{ quote: "Our goal today", t: "10:00:00" }], better: "" },
+        { criterion: "tasks", name: "Tasks with an owner", level: 0, explanation: "No owner.", evidence: [], better: "Who sends it by Friday?" }] };
+    answers.pn_call_analysis = (a: unknown) => (a as { op: string }).op === "run"
+      ? { ok: true, runs: [run], presets, default: "regular", too_short: false, unreadable: false, code: "ok" }
+      : { ok: true, runs: [], presets, default: "regular", too_short: false, unreadable: false };
+    await open();
+    const box = await screen.findByTestId("analysis");
+    expect(within(box).queryByRole("option", { name: "Sales" })).toBeNull();
+    fireEvent.click(within(box).getByRole("button", { name: "Analyse with..." }));
+    const r = await within(box).findByTestId("analysis-run");
+    expect(calls.find((c) => c.cmd === "pn_call_analysis" && (c.args as { op: string }).op === "run")?.args).toEqual({ id: ROW.id, op: "run", preset: null });
+    expect(r.textContent).toContain("64% of the standard");
+    expect(r.textContent).toContain("You could say: Who sends it by Friday?");
+    expect(within(box).getByRole("button", { name: "Analyse again with..." })).toBeTruthy();
+  });
+
+  it("says why a run was not written (C13)", async () => {
+    answers.pn_call_analysis = { ok: true, runs: [], presets: [], default: "regular", too_short: false, unreadable: false, code: "route_failed", why: "overloaded" };
+    await open();
+    expect((await screen.findByTestId("analysis-outcome")).textContent).toBe("The analysis did not finish. Your AI said: overloaded.");
+  });
+
   it("a call without notes says they are not written yet, no error and no read", async () => {
     render(<App />);
     fireEvent.click(await screen.findByLabelText("Open the call Old call with Emily"));

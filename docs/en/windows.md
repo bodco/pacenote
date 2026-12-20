@@ -131,6 +131,11 @@ Every call in the recent list opens its call page:
   Series picks earlier calls of the project into it by hand (suggestions by a similar title, or search by title or
   date), takes a call out or renames the series. Nothing is added without your click, and the next brief for that
   title reads the series' calls and its open commitments.
+- Analysis: Analyse with... scores the call against a standard (Regular by default, or Project and Product, Customer
+  success, Recruiting, Support) on your own AI: a score, what went well, what to say differently next time and each criterion
+  with the words from the call. It is one request on your key or Claude Code (on a key at most $2 a month), the runs
+  stay with the call (the last five), and only you see them. A call under 3 minutes, or with under 10 of your own
+  lines, is too short to judge.
 - Transcript: every line with its time and speaker, and a box to find words in it.
 - Tips: the tips that were shown during the call, with the sentence to say when a tip had one.
 - Follow-up: Write a follow-up email makes a draft email to the people on the call (the same draft the Mac writes),
