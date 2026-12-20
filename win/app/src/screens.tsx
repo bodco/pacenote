@@ -14,6 +14,8 @@ import { NotesBody } from "./notes";
 import { optional } from "./optional";
 import { PrepareCard } from "./prepare";
 import { CallSearch, WeekStats } from "./search";
+import { LivePrep } from "./liveprep";
+import { ProjectBar, ProjectsSettings } from "./projects";
 import { UpNext } from "./UpNext";
 import { GoogleCalendar } from "./GoogleCalendar";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
@@ -223,6 +225,7 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
         </section>
       )}
       <form className="card" onSubmit={(e) => { e.preventDefault(); if (canStart) c.startCall(); }}>
+        <ProjectBar c={c} />
         <div className="row">
           <input aria-label={t("home.call.title")} placeholder={t("home.call.placeholder")} value={c.title} onChange={(e) => c.setTitle(e.target.value)} />
           <select aria-label={t("home.call.lang")} value={c.meLang} onChange={(e) => c.setMeLang(e.target.value)}>
@@ -328,6 +331,7 @@ export function Settings({ c }: { c: Ctx }) {
           <KeyForm c={c} />
         )}
       </section>
+      <ProjectsSettings c={c} />
       <GoogleCalendar c={c} />
       <EngineCard c={c} />
       <LocalAiCard t={t} />
@@ -410,6 +414,7 @@ export function CallScreen({ c }: { c: Ctx }) {
       </div>
       {c.modes && <RecLine t={t} m={c.modes} report={c.report} />}
       <button className="primary" disabled={c.ending} onClick={c.endCall}>{c.ending ? t("call.ending") : t("call.end")}</button>
+      <LivePrep c={c} />
     </main>
   );
 }

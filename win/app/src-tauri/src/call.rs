@@ -29,6 +29,12 @@ pub struct StartArgs {
     /// W8: the preparation made in Start call (prep::Prepared.base); the shell adopts it, it is not part of start.json.
     #[serde(default)]
     pub prep_base: Option<String>,
+    /// W13 (D2): the calendar event of the meeting; one call per event across host apps (the core's call_lock)
+    #[serde(default)]
+    pub event_id: Option<String>,
+    /// W13 (B25): the event's end (ms since 1970), for the time coach's minutes left
+    #[serde(default)]
+    pub event_end_ms: Option<i64>,
     /// W14: the meeting type (auto, presentation, ...), as Start call on the Mac writes it.
     #[serde(default)]
     pub call_type: Option<String>,

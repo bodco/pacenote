@@ -7,6 +7,9 @@ import mac from "virtual:pn-mac-i18n";
 // W12: the account's words in their own tables (account.en.json, account.uk.json), merged here
 import accountEn from "./account.en.json";
 import accountUk from "./account.uk.json";
+// W13: the Meeting Sheet, projects and live preparation words (sheet.en.json, sheet.uk.json)
+import sheetEn from "./sheet.en.json";
+import sheetUk from "./sheet.uk.json";
 // W14: recording, Sales and presentation words (modes.en.json, modes.uk.json)
 import modesEn from "./modes.en.json";
 import modesUk from "./modes.uk.json";
@@ -16,7 +19,10 @@ export const LANGS: Lang[] = ["en", "uk"];
 export type Vars = Record<string, string | number>;
 export type T = (key: string, vars?: Vars) => string;
 
-const TABLES: Record<Lang, Record<string, string>> = { en: { ...mac.en, ...en, ...accountEn, ...modesEn }, uk: { ...mac.uk, ...uk, ...accountUk, ...modesUk } };
+const TABLES: Record<Lang, Record<string, string>> = {
+  en: { ...mac.en, ...en, ...accountEn, ...sheetEn, ...modesEn },
+  uk: { ...mac.uk, ...uk, ...accountUk, ...sheetUk, ...modesUk },
+};
 const STORE_KEY = "pn.lang";
 
 export function isLang(v: unknown): v is Lang {
