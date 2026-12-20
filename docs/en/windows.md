@@ -89,6 +89,13 @@ Prod and Dev install side by side and never share data, keys or updates.
 The transcript and its notes are in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
 
+## Continuing a call
+
+For 60 minutes after a call ends, Home and that call's page show Continue call (as the Mac's menu bar and call page
+do), unless another call started since. Continue starts the same call again with live tips: the transcript goes on in
+the same file after a `--- call continued HH:MM:SS ---` line, with the same title and languages, and the notes are
+written again for the whole call when it ends. A call whose transcript was moved or deleted cannot be continued.
+
 ## Earlier calls
 
 Every call in the recent list opens its call page:

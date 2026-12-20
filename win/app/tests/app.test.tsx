@@ -111,6 +111,17 @@ describe("Home and Settings", () => {
     expect(screen.queryByTestId("ready-transcript")).toBeNull();
   });
 
+  it("offers to continue the last ended call and starts it with continueCall (A16)", async () => {
+    answers.pn_continue_offer = { file: "C:\\Users\\Mike\\Documents\\Pacenote\\live\\2026-12-21-0930-weekly.app.md", title: "Weekly with Mike", until: "2026-12-21T11:00:00", parts: 1 };
+    answers.pn_call_start = null;
+    render(<App />);
+    const box = await screen.findByTestId("continue");
+    expect(box.textContent).toContain('Continue "Weekly with Mike" with live tips. Available until 11:00.');
+    fireEvent.click(within(box).getByRole("button", { name: "Continue call" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_start")).toBe(true));
+    expect(calls.find((x) => x.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Weekly with Mike", meLang: "en", uiLang: "en", continueCall: true } });
+  });
+
   it("starts a call with the chosen interface language", async () => {
     localStorage.setItem("pn.lang", "uk");
     render(<App />);

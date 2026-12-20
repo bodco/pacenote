@@ -11,6 +11,7 @@ import { NotesBody } from "./notes";
 import { ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
 import { DeletePanel, ExportPanel, ReviseBox, RewriteBar } from "./w15callpage";
+import { ContinueButton } from "./continue";
 
 type Tab = "summary" | "transcript" | "tips" | "followup";
 const TABS: Tab[] = ["summary", "transcript", "tips", "followup"];
@@ -124,6 +125,7 @@ export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back
   return (
     <main className="screen" aria-labelledby="h">
       <h1 ref={h} tabIndex={-1} id="h">{title}</h1>
+      <ContinueButton c={c} id={id} />
       {row && <p className="muted">{row.date}{row.time ? ` ${row.time}` : ""}{row.minutes !== null ? `, ${lengthText(t, row.minutes)}` : ""}</p>}
       <div role="tablist" aria-label={t("callpage.tabs")} className="row tabs">
         {TABS.map((x) => (

@@ -64,5 +64,7 @@
   "stats.withoutSheet",
   "ready.transcript.title",
   "ready.transcript.no_ai",
-  "ready.connectAI"
+  "ready.connectAI",
+  "continue.button",
+  "continue.tooltip"
 ]

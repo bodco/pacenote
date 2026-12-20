@@ -36,6 +36,8 @@ export type Ctx = {
   /** Starts the call; `titleIfEmpty` names it when the title field is empty (the D9 offer: "Zoom meeting");
    * `override` replaces the typed title (a call started from Up next, D8). */
   startCall: (titleIfEmpty?: string, override?: string) => void;
+  /** W15 (A16): continue the last ended call (the core keeps its request); `title` is shown while it starts. */
+  continueCall: (title: string) => void;
   /** D9: the meeting app that took the microphone (Home banner), or null. */
   meetingOffer: string | null;
   dismissOffer: () => void;

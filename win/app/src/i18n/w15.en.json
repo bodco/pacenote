@@ -102,5 +102,6 @@
   "w15.revise.go": "Revise",
   "w15.revise.busy": "Revising...",
   "w15.firstrun.mic.allowed": "Windows lets apps use the microphone.",
-  "w15.firstrun.mic.denied": "Windows blocks the microphone for apps. Open privacy settings and turn on microphone access for desktop apps."
+  "w15.firstrun.mic.denied": "Windows blocks the microphone for apps. Open privacy settings and turn on microphone access for desktop apps.",
+  "problem.continue": "Could not continue the call."
 }

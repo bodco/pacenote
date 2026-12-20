@@ -235,6 +235,20 @@ export function App() {
         report("problem.start", e);
       });
     },
+    continueCall: (name: string) => {
+      setErr(null);
+      setMeetingOffer(null);
+      setLastFile(null);
+      setNotes(null);
+      setQuality(null);
+      setAfterCall(false);
+      setInCall(true);
+      setTitle(name);
+      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, continueCall: true } }).catch((e) => {
+        setInCall(false);
+        report("problem.continue", e);
+      });
+    },
     openCall: (what, id) => invoke("pn_open_call", id ? { what, id } : { what }).catch((e) => report("problem.folder", e)),
     call, now, ending,
     endCall: () => {

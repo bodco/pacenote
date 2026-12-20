@@ -19,6 +19,7 @@ import { UpNext } from "./UpNext";
 import { GoogleCalendar } from "./GoogleCalendar";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 import { ShortcutsCard } from "./ShortcutsCard";
+import { ContinueButton } from "./continue";
 
 /** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
 export function Title({ children, id }: { children: ReactNode; id?: string }) {
@@ -251,6 +252,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
         {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
         {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
         <AccountNote t={t} goSettings={goSettings} />
+        <ContinueButton c={c} />
         {!needsEngine && <ReadyBanner t={t} goSettings={goSettings} />}
       </form>
       <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />

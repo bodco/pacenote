@@ -29,6 +29,9 @@ pub struct StartArgs {
     /// W8: the preparation made in Start call (prep::Prepared.base); the shell adopts it, it is not part of start.json.
     #[serde(default)]
     pub prep_base: Option<String>,
+    /// W15 (A16, PB-130): continue the last ended call (its stored request plus `resume_file`, from the core).
+    #[serde(default)]
+    pub continue_call: bool,
     /// W14: the meeting type (auto, presentation, ...), as Start call on the Mac writes it.
     #[serde(default)]
     pub call_type: Option<String>,

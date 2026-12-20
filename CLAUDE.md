@@ -77,7 +77,7 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     (Ask about Pacenote `docs_ask`, follow-up with revise) on the key or Claude Code; the call page's Export and Delete
     run `livetips_m0.doc_export` and `livetips_m0.call_files` (`w15callpage.tsx`), Settings cards are `w15settings.tsx`
     and `w15help.tsx`; Insights is `stats.tsx` over `livetips_m0.call_stats` (`pn_stats`), the meeting launcher
-    `livetips_m0.meeting_launch` (`pn_open_meeting`), `callkind.rs` the call type kept per series (`state/call-kinds.json`).
+    `livetips_m0.meeting_launch` (`pn_open_meeting`), `callkind.rs` the call type kept per series (`state/call-kinds.json`), Continue call `livetips_m0.resumable_call` (`continue.tsx`, `pn_continue_offer`).
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.
