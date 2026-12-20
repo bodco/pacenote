@@ -45,8 +45,6 @@ LIVE_CONTEXT = ("Prepared during the call: the transcript so far ({file}) is one
 CORRECTION = ("Latest explicit correction from the PM for THIS call (overrides conflicting earlier prep):\n{c}\n\n"
               "Earlier context:\n{ctx}")
 # CallEngine.adoptPrep / adoptLatePrep: the files of a sheet the call takes
-SHEET_EXTS = (".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json",
-              ".agenda.json", ".prep-usage.json")
 DEFAULT_PRESET = "client_sync"             # SheetPipeline.preset
 TIMEOUT_S, MIN_CLAUDE = 1500, "2.1.163"
 
@@ -246,7 +244,9 @@ def adopt(base, transcript, late: bool = False, inbox: str = "") -> list:
         brief = CL.sidecar(stem, ".brief.md")
         if brief.exists():
             _atomic_copy(brief, CL.sidecar_mk(stem, ".brief.prev.md"))
-    for ext in SHEET_EXTS:
+    # the list is written out here so the SX3 suffix scan (sx3/classify.py) can read each one
+    for ext in (".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json",
+                ".agenda.json", ".prep-usage.json"):
         src = CL.sidecar(base, ext)
         if not src.exists():
             continue
@@ -631,7 +631,7 @@ def site(req: dict, what: str) -> int:
         plan["limits"] = lim
         r = request(req)
         host = re.sub(r"[^\w.-]", "_", str(plan.get("domain") or "site"))
-        out_dir = CL.sidecar_mk(r["base"], ".web").parent / "web" / host
+        out_dir = CL.sidecar_mk(r["base"], ".sheet.json").parent / "web" / host     # the call's .work folder
         body = {"plan": plan, "out_dir": str(out_dir), "delay": 1.0, "cancel_path": cancel, "progress": True}
     rp = state / f"site-{what}.request.json"
     rp.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
