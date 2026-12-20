@@ -88,6 +88,17 @@ pub fn json_objects(lines: Vec<String>) -> Vec<String> {
 /// sidecar-config.json for `python -m livetips_m0.live`, the Mac app's defaults (Settings.swift, CallEngine.startSidecar)
 /// for what Windows has today: the Claude key, no projects, no Local AI, no call agent.
 pub fn sidecar_config(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &str) -> Value {
+    let mut c = sidecar_base(req, core_cfg, data, tips_lang);
+    // CallEngine.swift: the call's type and audience from the request (PB-250: call_kind, "auto" or a kept type)
+    for k in ["call_type", "audience", "hiring_role", "call_kind"] {
+        if let Some(v) = req.get(k).and_then(|v| v.as_str()).filter(|v| !v.is_empty()) {
+            c[k] = json!(v);
+        }
+    }
+    c
+}
+
+fn sidecar_base(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &str) -> Value {
     let langs = req.get("langs").cloned().filter(|v| v.as_array().is_some_and(|a| !a.is_empty())).unwrap_or(json!(["en"]));
     let ledger = data.join("state").join("spend-ledger.jsonl");
     json!({
@@ -454,6 +465,9 @@ mod tests {
         assert_eq!(sidecar_config(&json!({}), &json!({}), Path::new("C:/d"), "en")["langs"], json!(["en"]));
         assert_eq!(tips_lang(&json!({"me_lang": "uk"}), "en"), "uk");
         assert_eq!(tips_lang(&json!({"me_lang": "de"}), "uk"), "uk");
+        // PB-250: the call's type reaches the engine (call_mode.resolve), an empty one does not
+        let k = sidecar_config(&json!({"call_kind": "pm_standup", "audience": ""}), &json!({}), Path::new("C:/d"), "en");
+        assert_eq!((k["call_kind"].as_str(), k.get("audience")), (Some("pm_standup"), None));
     }
 
     #[test]

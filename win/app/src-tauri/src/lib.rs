@@ -12,6 +12,7 @@ pub mod hotkeys;
 pub mod job;
 pub mod line;
 pub mod notices;
+pub mod callkind;
 pub mod prep;
 pub mod meeting;
 pub mod setup;
@@ -402,6 +403,9 @@ fn pn_call_start(
     if settings::tip_frequency(&settings::read(&data)) == "off" {
         req["tip_frequency"] = serde_json::json!("off");
     }
+    // W15 (B26, PB-250): the call type kept for this meeting series, else "auto" (the engine decides)
+    let kind = callkind::request(&data, &callkind::project_of(&req), req["title"].as_str().unwrap_or(""));
+    req["call_kind"] = serde_json::json!(kind);
     // W8: the preparation chosen in Start call joins the call once its transcript is named (CallEngine.adoptPrep)
     let prep_base = args.prep_base.clone().filter(|b| prep::valid_base(b, &project));
     call::prepare(&data, &req)?;
@@ -998,6 +1002,15 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
             }
         }
         tips::Action::Setting(key, value) => {
+            // W15 (B26): a type picked in the tips window is kept for the series (Prompter.swift, CallModeDefaults)
+            if key == "call_kind" {
+                if let (Some(v), Ok(b)) = (value.as_str(), std::fs::read(data.join("control").join("start.json"))) {
+                    let start: serde_json::Value = serde_json::from_slice(&b).unwrap_or_default();
+                    if let Err(e) = callkind::remember(&data, v, &callkind::project_of(&start), start["title"].as_str().unwrap_or("")) {
+                        tips::log_window(&data, &format!("call type not kept: {e}"));
+                    }
+                }
+            }
             let inbox = call::read_status(&data).and_then(|s| s.get("inbox_file").and_then(|v| v.as_str()).map(PathBuf::from));
             match inbox {
                 Some(p) => tips::append_line(&p, &tips::setting_line(&tips::hms(), &key, &value)),
