@@ -115,6 +115,21 @@ describe("Home", () => {
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_page")).toBe(true));
   });
 
+  it("transcribes a chosen recording into a call and opens its page (A17)", async () => {
+    answers.pn_transcribe_pick = "C:\\Users\\Mike\\Music\\Interview with Emily.m4a";
+    answers.pn_transcribe_start = { stage: "done", id: ROW.id, md: "x" };
+    render(<App />);
+    const card = await screen.findByTestId("transcribe");
+    fireEvent.click(within(card).getByRole("button", { name: /Choose file/ }));
+    expect((await within(card).findByTestId("tr-file")).textContent).toBe("Interview with Emily.m4a");
+    expect((within(card).getByLabelText("Title") as HTMLInputElement).value).toBe("Interview with Emily");
+    fireEvent.click(within(card).getByRole("button", { name: "Transcribe" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_transcribe_start")).toBe(true));
+    expect(calls.find((x) => x.cmd === "pn_transcribe_start")?.args).toEqual({ path: "C:\\Users\\Mike\\Music\\Interview with Emily.m4a", title: "Interview with Emily", langs: ["uk", "en"], speakers: null });
+    fireEvent.click(await within(card).findByRole("button", { name: "Open the call" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_page")).toBe(true));
+  });
+
   it("searches the calls through the core and opens a hit", async () => {
     answers.pn_calls_search = { ok: true, hits: [{ id: OLD.id, title: "Old call with Emily", date: "2026-01-02", t: "", text: "- Emily sends the invoice" }] };
     render(<App />);

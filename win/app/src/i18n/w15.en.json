@@ -103,5 +103,11 @@
   "w15.revise.busy": "Revising...",
   "w15.firstrun.mic.allowed": "Windows lets apps use the microphone.",
   "w15.firstrun.mic.denied": "Windows blocks the microphone for apps. Open privacy settings and turn on microphone access for desktop apps.",
-  "problem.continue": "Could not continue the call."
+  "problem.continue": "Could not continue the call.",
+  "w15.tr.subtitle": "A recording file becomes a transcript like a call: the same speech model and voices. Links are not on Windows yet.",
+  "w15.tr.privacy": "Transcribed on this PC; the audio is never sent anywhere. The transcript joins your calls in Documents\\Pacenote.",
+  "w15.tr.open": "Open the call",
+  "w15.tr.failed": "The transcription did not finish (see logs/window.log).",
+  "problem.transcribe": "Could not choose the file.",
+  "w15.tr.duringCall": "Transcribe works when no call is running."
 }

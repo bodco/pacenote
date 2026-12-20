@@ -20,6 +20,7 @@ import { GoogleCalendar } from "./GoogleCalendar";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 import { ShortcutsCard } from "./ShortcutsCard";
 import { ContinueButton } from "./continue";
+import { TranscribeCard } from "./transcribe";
 
 /** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
 export function Title({ children, id }: { children: ReactNode; id?: string }) {
@@ -275,6 +276,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
       )}
       <WeekStats c={c} openStats={goStats} />
       <CallSearch c={c} open={openNotes} />
+      <TranscribeCard c={c} open={openNotes} />
     </main>
   );
 }

@@ -66,5 +66,19 @@
   "ready.transcript.no_ai",
   "ready.connectAI",
   "continue.button",
-  "continue.tooltip"
+  "continue.tooltip",
+  "tr.window",
+  "tr.choose",
+  "tr.title",
+  "tr.language",
+  "tr.peopleSpeaking",
+  "tr.findOut",
+  "tr.transcribe",
+  "tr.step.prepare",
+  "tr.step.transcribe",
+  "tr.step.voices",
+  "tr.progress",
+  "tr.stop",
+  "tr.doneTitle",
+  "tr.another"
 ]

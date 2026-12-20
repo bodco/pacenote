@@ -89,6 +89,16 @@ Prod and Dev install side by side and never share data, keys or updates.
 The transcript and its notes are in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
 
+## Transcribing a recording
+
+Transcribe a recording on Home turns an audio or video file (m4a, mp3, wav, aac, flac, ogg, opus, wma, mp4, mov, mkv,
+webm, avi, wmv) into a transcript like a call's, with the same speech model and voices. Choose file, check the title,
+the languages spoken (Ukrainian and English together by default, so the speech engine decides) and how many people
+speak (or let it find out), then Transcribe. It shows the step, the time done and the last lines, and Stop ends it.
+Everything runs on this PC; the source file is not changed. The transcript joins your calls in `Documents\Pacenote`
+(Open the call opens its page). Not while a call runs; links (YouTube, Google Drive and the like) are not on Windows
+yet.
+
 ## Continuing a call
 
 For 60 minutes after a call ends, Home and that call's page show Continue call (as the Mac's menu bar and call page
