@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import type { Ctx } from "./ctx";
 import { optional } from "./optional";
 import { groups, parseUpNext, REFRESH_MS, startsIn, whenText, type UpEvent, type UpNextData } from "./calendar";
+import { usePageTimer } from "./pagetimer";
 
 export function UpNext({ c, canStart, goSettings }: { c: Ctx; canStart: boolean; goSettings: () => void }) {
   const { t } = c;
@@ -19,11 +20,8 @@ export function UpNext({ c, canStart, goSettings }: { c: Ctx; canStart: boolean;
       (e) => { setBusy(false); c.report("problem.upnext", e); },
     );
   };
-  useEffect(() => {
-    load();
-    const id = setInterval(load, REFRESH_MS);
-    return () => clearInterval(id);
-  }, []);
+  // W15 (H14a): a page timer (slower on battery, paused while the window is hidden)
+  usePageTimer(load, REFRESH_MS);
 
   if (off || !data || !data.enabled) return null;
   const now = new Date(c.now || Date.now());

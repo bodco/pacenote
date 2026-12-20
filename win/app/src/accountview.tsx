@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { account, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, type Answer, type AccountError, type Rights } from "./account";
 import { optional } from "./optional";
 import type { T } from "./i18n";
+import { usePageTimer } from "./pagetimer";
 
 type Mode = "signIn" | "signUp" | "code" | "forgot" | "reset" | "twoFactor";
 
@@ -39,13 +40,8 @@ export function AiWayLine({ t }: { t: T }) {
  *  recorded and transcribed only; Connect AI opens Settings. Read again every 5 s, as the Mac does. */
 export function ReadyBanner({ t, goSettings }: { t: T; goSettings: () => void }) {
   const [way, setWay] = useState<AiWay | null>(null);
-  useEffect(() => {
-    let on = true;
-    const read = () => optional<AiWay>("pn_ai_way").then((r) => { if (on && r.available) setWay(r.value); }, () => {});
-    read();
-    const id = window.setInterval(read, 5000);
-    return () => { on = false; window.clearInterval(id); };
-  }, []);
+  // W15 (H14a): a page timer, slower on battery and paused while the window is hidden
+  usePageTimer(() => { optional<AiWay>("pn_ai_way").then((r) => { if (r.available) setWay(r.value); }, () => {}); }, 5000);
   if (way?.route !== "none") return null;
   return (
     <section className="card note" role="status" aria-labelledby="h-ready" data-testid="ready-transcript">

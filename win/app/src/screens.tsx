@@ -147,7 +147,8 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
     let on = true;
     const read = () => optional<{ mic?: string }>("pn_diagnostics", { op: "mic" }).then((r) => { if (on && r.available) setMicAccess(r.value?.mic ?? null); }, () => {});
     read();
-    const id = window.setInterval(read, 3000);
+    // W15 (H14a): not while the window is hidden, slower on battery
+    const id = window.setInterval(() => { if (!document.hidden) read(); }, 3000);
     return () => { on = false; window.clearInterval(id); };
   }, [name]);
   const openPrivacy = () => {

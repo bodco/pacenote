@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
 import { optional } from "./optional";
+import { usePageTimer } from "./pagetimer";
 
 export type ContinueOffer = { file: string; title: string; until: string; parts: number };
 
@@ -20,11 +21,11 @@ export function ContinueButton({ c, id }: { c: Ctx; id?: string }) {
   useEffect(() => {
     let on = true;
     const read = () => optional<ContinueOffer | null>("pn_continue_offer").then((r) => { if (on) setO(r.available ? r.value : null); }, () => {});
-    read();
-    const id = window.setInterval(read, 60000);
     const un = listen("pn://continue-offer", read);
-    return () => { on = false; window.clearInterval(id); un.then((f) => f()).catch(() => {}); };
+    return () => { on = false; un.then((f) => f()).catch(() => {}); };
   }, []);
+  // W15 (H14a): the 60 s look is a page timer (slower on battery, paused while hidden)
+  usePageTimer(() => { optional<ContinueOffer | null>("pn_continue_offer").then((r) => setO(r.available ? r.value : null), () => {}); }, 60000);
   if (!o || c.call || (id !== undefined && baseName(o.file) !== id)) return null;
   const tip = t("continue.tooltip", { title: o.title, time: hhmm(o.until) });
   return (

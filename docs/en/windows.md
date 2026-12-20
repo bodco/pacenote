@@ -199,6 +199,12 @@ you speak. A notice with an action has its button, and the tray's tooltip says w
 the call? Quit during a call?) shows in the window you are in, one at a time; End call in the tips window and in the
 tray asks first.
 
+## On battery
+
+On battery the window checks things 5 times less often (the AI way, the calendar, the offer to continue a call, the
+tray's status line while no call runs), and nothing is checked while the window is hidden or minimized; it catches up
+as soon as you open it. Calls themselves are never slowed.
+
 ## Settings
 
 - Tips: how often tips come (off, fewer, normal, more), the agreement check, hedges, answer any question, speakers,
