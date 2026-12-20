@@ -35,6 +35,27 @@ export function AiWayLine({ t }: { t: T }) {
   return <p className={way.route === "none" ? "note" : "muted"} data-testid="ai-way">{t(`account.ai.${way.route}`)}</p>;
 }
 
+/** W15 (D17, PB-190): the Mac's CallReadyBanner before a call. With no AI way (no key, no Claude Code) the call is
+ *  recorded and transcribed only; Connect AI opens Settings. Read again every 5 s, as the Mac does. */
+export function ReadyBanner({ t, goSettings }: { t: T; goSettings: () => void }) {
+  const [way, setWay] = useState<AiWay | null>(null);
+  useEffect(() => {
+    let on = true;
+    const read = () => optional<AiWay>("pn_ai_way").then((r) => { if (on && r.available) setWay(r.value); }, () => {});
+    read();
+    const id = window.setInterval(read, 5000);
+    return () => { on = false; window.clearInterval(id); };
+  }, []);
+  if (way?.route !== "none") return null;
+  return (
+    <section className="card note" role="status" aria-labelledby="h-ready" data-testid="ready-transcript">
+      <h2 id="h-ready">{t("ready.transcript.title")}</h2>
+      <p>{t("ready.transcript.no_ai")}</p>
+      <button type="button" onClick={goSettings}>{t("ready.connectAI")}</button>
+    </section>
+  );
+}
+
 export function AccountCard({ t, lang }: { t: T; lang: string }) {
   const [state, setState] = useState<Answer | null | undefined>(undefined); // undefined: loading, null: not in this build
   const [mode, setMode] = useState<Mode>("signIn");

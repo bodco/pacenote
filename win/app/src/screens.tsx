@@ -6,7 +6,7 @@ import type { Ctx } from "./ctx";
 import { elapsed } from "./call";
 import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
-import { AccountCard, AccountNote } from "./accountview";
+import { AccountCard, AccountNote, ReadyBanner } from "./accountview";
 import { W15SettingsCards } from "./w15settings";
 import { LocalAiCard } from "./localai";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
@@ -251,6 +251,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
         {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
         {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
         <AccountNote t={t} goSettings={goSettings} />
+        {!needsEngine && <ReadyBanner t={t} goSettings={goSettings} />}
       </form>
       <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
       <PrepareCard c={c} />

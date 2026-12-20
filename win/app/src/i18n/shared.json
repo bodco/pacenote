@@ -61,5 +61,8 @@
   "stats.vs.month",
   "stats.vs.period",
   "stats.vs.week",
-  "stats.withoutSheet"
+  "stats.withoutSheet",
+  "ready.transcript.title",
+  "ready.transcript.no_ai",
+  "ready.connectAI"
 ]

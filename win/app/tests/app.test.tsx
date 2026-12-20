@@ -94,6 +94,23 @@ describe("first run", () => {
 describe("Home and Settings", () => {
   beforeEach(() => localStorage.setItem("pn.firstrun.done", "1"));
 
+  it("says before a call that without an AI way it records and transcribes only, and Connect AI opens Settings (D17)", async () => {
+    answers.pn_ai_way = { key: false, claudeCode: false, route: "none" };
+    render(<App />);
+    const card = await screen.findByTestId("ready-transcript");
+    expect(card.textContent).toContain("Only recording and transcript");
+    fireEvent.click(within(card).getByRole("button", { name: "Connect AI" }));
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+  });
+
+  it("shows no transcript-only card when the AI way is there", async () => {
+    answers.pn_ai_way = { key: true, claudeCode: false, route: "api" };
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_ai_way")).toBe(true));
+    expect(screen.queryByTestId("ready-transcript")).toBeNull();
+  });
+
   it("starts a call with the chosen interface language", async () => {
     localStorage.setItem("pn.lang", "uk");
     render(<App />);

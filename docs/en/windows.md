@@ -134,7 +134,8 @@ session stays in Windows Credential Manager (`<line>/pacenote_session`), the pas
 
 You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
 Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which
-way the AI goes.
+way the AI goes. With neither a key nor Claude Code, Home says before the call that it will only be recorded and
+transcribed (no tips, brief or notes), with Connect AI to open Settings; the card goes as soon as an AI way is there.
 
 ## Speaker names
 
