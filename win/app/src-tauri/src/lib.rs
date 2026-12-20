@@ -889,7 +889,7 @@ fn open_tips(app: &AppHandle) {
         .content_protected(settings::flag(&st, "stealthDefault", true))
         .focused(false)
         .initialization_script(tips::BRIDGE)
-        .initialization_script(&tips::prefs_script(&ui_lang(), &app.state::<Shortcuts>().now(), card))
+        .initialization_script(&tips::prefs_script(&ui_lang(), &app.state::<Shortcuts>().now(), card, &tips::look_of(&st)))
         .build();
     if let Err(e) = r {
         eprintln!("tips window: {e}");
@@ -1669,7 +1669,7 @@ async fn pn_settings_get(bundled: State<'_, Bundled>) -> Result<serde_json::Valu
 /// W15 (H3): saves a change. Start at login writes or removes the Run key. The call's shortcuts are not here: they
 /// live in `state/shortcuts.json` (pn_shortcut_set, Settings > Call shortcuts).
 #[tauri::command]
-async fn pn_settings_set(bundled: State<'_, Bundled>, mut patch: serde_json::Value) -> Result<serde_json::Value, String> {
+async fn pn_settings_set(app: AppHandle, bundled: State<'_, Bundled>, mut patch: serde_json::Value) -> Result<serde_json::Value, String> {
     let (core, data) = core_and_data(&bundled)?;
     if let Some(o) = patch.as_object_mut() {
         o.remove("hotkeys");
@@ -1686,6 +1686,11 @@ async fn pn_settings_set(bundled: State<'_, Bundled>, mut patch: serde_json::Val
         settings::set_autostart(&name, &exe, on)?;
     }
     v["startAtLogin"] = serde_json::json!(settings::autostart_on(&name));
+    // W15 (H13): a new style or mode applies at once in the tips window too, as on the Mac
+    if v["patch"].get("appearance").is_some() || v["patch"].get("appearanceStyle").is_some() {
+        let look = tips::look_of(&settings::read(&data));
+        app.state::<TipsPage>().push(&app, tips::look_js(&look));
+    }
     Ok(v)
 }
 

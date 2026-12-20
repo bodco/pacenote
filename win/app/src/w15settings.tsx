@@ -31,11 +31,34 @@ export function useSettings() {
 }
 
 /** The look of the window: the saved mode, or the system's. */
-export function applyAppearance(mode: string | undefined) {
+/** H13: the styles Settings offers (the Mac's PNStyle.pickable); Classic stays readable, not offered. */
+export const STYLES = ["roadbook", "broadsheet", "volya"] as const;
+
+/** W15 (H13): the style (data-style) and the mode (data-theme) of tokens.css, as the Mac's tips page sets them: Classic
+ * is the :root (no attribute); the other styles have a block per mode, so the mode is explicit, "system" following
+ * Windows. */
+export function applyAppearance(mode: string | undefined, style: string | undefined = currentStyle()) {
   const root = globalThis.document?.documentElement;
   if (!root) return;
+  const st = style === "classic" || (STYLES as readonly string[]).includes(style ?? "") ? style! : "broadsheet";
+  if (st === "classic") delete root.dataset.style;
+  else root.dataset.style = st;
+  root.dataset.mode = mode === "light" || mode === "dark" ? mode : "system";
   if (mode === "light" || mode === "dark") root.dataset.theme = mode;
-  else delete root.dataset.theme;
+  else if (st === "classic") delete root.dataset.theme;
+  else root.dataset.theme = globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function currentStyle(): string {
+  return globalThis.document?.documentElement.dataset.style ?? "classic";
+}
+
+/** "As Windows" follows a change of the Windows mode while the window is open. */
+export function followSystemMode() {
+  globalThis.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
+    const root = globalThis.document?.documentElement;
+    if (root?.dataset.mode === "system") applyAppearance("system", currentStyle());
+  });
 }
 
 function Card({ id, title, children }: { id: string; title: string; children: ReactNode }) {
@@ -143,11 +166,21 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
         <p>
           <label>
             {t("w15.general.appearance")}{" "}
-            <select value={s.appearance} onChange={(e) => { save({ appearance: e.target.value as Settings["appearance"] }); applyAppearance(e.target.value); onAppearance?.(e.target.value); }}>
+            <select value={s.appearance} onChange={(e) => { save({ appearance: e.target.value as Settings["appearance"] }); applyAppearance(e.target.value, s.appearanceStyle); onAppearance?.(e.target.value); }}>
               {(["system", "light", "dark"] as const).map((m) => <option key={m} value={m}>{t(`w15.general.look.${m}`)}</option>)}
             </select>
           </label>
         </p>
+        <p>
+          <label>
+            {t("set.appearance.style")}{" "}
+            <select value={s.appearanceStyle} onChange={(e) => { save({ appearanceStyle: e.target.value as Settings["appearanceStyle"] }); applyAppearance(s.appearance, e.target.value); }}>
+              {s.appearanceStyle === "classic" && <option value="classic">{t("set.appearance.classic")}</option>}
+              {STYLES.map((st) => <option key={st} value={st}>{t(`set.appearance.${st}`)}{st === "broadsheet" ? ` (${t("set.appearance.default")})` : ""}</option>)}
+            </select>
+          </label>
+        </p>
+        <p className="muted">{t(`set.appearance.${s.appearanceStyle}Desc`)} {t("set.appearance.hint")}</p>
       </Card>
       <HelpCard t={t} lang={lang} />
     </>

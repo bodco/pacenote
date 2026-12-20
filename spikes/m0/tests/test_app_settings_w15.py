@@ -90,3 +90,12 @@ def test_live_tips_show_as_the_window_or_the_card(tmp_path):
     assert s.load(p)["tipsWindowMode"] == "card"
     p.write_text(json.dumps({"tipsWindowMode": "floating"}), encoding="utf-8")
     assert s.load(p)["tipsWindowMode"] == "window"
+
+
+def test_the_style_is_broadsheet_by_default_and_only_a_known_one_is_kept(tmp_path):
+    p = tmp_path / "settings.json"
+    assert s.load(p)["appearanceStyle"] == "broadsheet"
+    s.set_values({"appearanceStyle": "roadbook"}, p)
+    assert s.load(p)["appearanceStyle"] == "roadbook"
+    p.write_text(json.dumps({"appearanceStyle": "neon"}), encoding="utf-8")
+    assert s.load(p)["appearanceStyle"] == "broadsheet"

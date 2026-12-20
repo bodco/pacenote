@@ -20,12 +20,48 @@ pub const BRIDGE: &str = r#"(function () {
 /// The page's remembered settings before its own script runs (`window.LT_PREFS`, as Prompter.swift sets them): the
 /// interface language and the person's Windows shortcuts, so the page names Ctrl+Alt+H (or the combination chosen in
 /// Settings) and not the Mac's Control-Option-H.
-pub fn prefs_script(ui_lang: &str, keys: &crate::hotkeys::Keys, card: bool) -> String {
-    let mut prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": keys.display_json()});
+pub fn prefs_script(ui_lang: &str, keys: &crate::hotkeys::Keys, card: bool, look: &Look) -> String {
+    let mut prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": keys.display_json(), "ui_style": look.style});
     if card {
         prefs["view"] = json!("card"); // B11: the page starts as the compact card (tips.js: body.card)
     }
-    format!("window.LT_PREFS = {prefs};")
+    format!("window.LT_PREFS = {prefs};{}", look_on_load(look))
+}
+
+/// W15 (H13): Settings > General > Appearance, the Mac's appearanceStyle (the style) and appearance (the mode).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Look {
+    pub style: &'static str,
+    /// "auto" (as Windows), "light" or "dark": tips.js setTheme.
+    pub theme: &'static str,
+}
+
+/// The look in `<data>/settings.json`; an unknown style is the line's default (Broadsheet, app/variants/pacenote.json).
+pub fn look_of(st: &Value) -> Look {
+    let style = match st.get("appearanceStyle").and_then(|v| v.as_str()) {
+        Some("roadbook") => "roadbook",
+        Some("volya") => "volya",
+        Some("classic") => "classic",
+        _ => "broadsheet",
+    };
+    let theme = match st.get("appearance").and_then(|v| v.as_str()) {
+        Some("light") => "light",
+        Some("dark") => "dark",
+        _ => "auto",
+    };
+    Look { style, theme }
+}
+
+/// The page's own calls for a look (tips.js setStyle, setTheme), for a window already open.
+pub fn look_js(look: &Look) -> String {
+    format!("window.LiveTips && LiveTips.setStyle && (LiveTips.setStyle('{}'), LiveTips.setTheme('{}'))", look.style, look.theme)
+}
+
+fn look_on_load(look: &Look) -> String {
+    if look.theme == "auto" {
+        return String::new(); // the page starts on 'auto'
+    }
+    format!("document.addEventListener('DOMContentLoaded',function(){{{}}});", look_js(look))
 }
 
 /// W15 (B11): Settings > Calls > Live tips during a call, the Mac's tipsWindowMode ("window" or "card"; unknown is
@@ -632,6 +668,18 @@ mod tests {
     }
 
     #[test]
+    fn the_tips_page_starts_in_the_saved_style_and_mode() {
+        let keys = crate::hotkeys::Keys::default();
+        let fresh = prefs_script("en", &keys, false, &look_of(&json!({})));
+        assert!(fresh.contains("\"ui_style\":\"broadsheet\"") && !fresh.contains("setTheme"), "the line's default, the mode as Windows");
+        let dark = look_of(&json!({"appearanceStyle": "roadbook", "appearance": "dark"}));
+        assert_eq!(dark, Look { style: "roadbook", theme: "dark" });
+        let s = prefs_script("en", &keys, false, &dark);
+        assert!(s.contains("\"ui_style\":\"roadbook\"") && s.contains("LiveTips.setTheme('dark')"));
+        assert_eq!(look_of(&json!({"appearanceStyle": "'); alert(1); ('"})).style, "broadsheet", "only a known style reaches the page");
+    }
+
+    #[test]
     fn the_card_opens_top_centre_and_follows_the_page() {
         let r = |x, y, w, h| tauri::PhysicalRect { position: tauri::PhysicalPosition::new(x, y), size: tauri::PhysicalSize::new(w, h) };
         assert_eq!(card_spot(&r(0, 0, 1920, 1040), 1.0), (720.0, 6.0));
@@ -643,19 +691,20 @@ mod tests {
         assert!(card_mode(&json!({"tipsWindowMode": "card"})) && !card_mode(&json!({"tipsWindowMode": "x"})) && !card_mode(&Value::Null));
         assert!(matches!(action(&json!({"action": "size", "h": 180})), Action::CardSize(h) if h == 180.0));
         assert!(matches!(action(&json!({"action": "expand"})), Action::Expand));
-        assert!(prefs_script("en", &crate::hotkeys::Keys::default(), true).contains("\"view\":\"card\""));
+        let look = look_of(&json!({}));
+        assert!(prefs_script("en", &crate::hotkeys::Keys::default(), true, &look).contains("\"view\":\"card\""));
     }
 
     #[test]
     fn prefs_name_the_windows_keys() {
         let keys = crate::hotkeys::Keys::default();
-        let s = prefs_script("uk", &keys, false);
+        let s = prefs_script("uk", &keys, false, &look_of(&json!({})));
         assert!(s.starts_with("window.LT_PREFS = {") && s.ends_with("};"));
         assert!(s.contains("\"ui_lang\":\"uk\"") && s.contains("\"help\":\"Ctrl+Alt+H\""));
-        assert!(prefs_script("de", &keys, false).contains("\"ui_lang\":\"en\""));
+        assert!(prefs_script("de", &keys, false, &look_of(&json!({}))).contains("\"ui_lang\":\"en\""));
         // B9: a combination changed in Settings is the one the page names
         let mine = keys.with("help", "Ctrl+Shift+F9").unwrap();
-        assert!(prefs_script("en", &mine, false).contains("\"help\":\"Ctrl+Shift+F9\""));
+        assert!(prefs_script("en", &mine, false, &look_of(&json!({}))).contains("\"help\":\"Ctrl+Shift+F9\""));
     }
 
     #[test]

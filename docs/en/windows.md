@@ -226,8 +226,9 @@ one, Escape clears it.
 - Your names: the names and spellings people use for you, so the notes and the On you list know which lines are yours.
 - Call agent: on or off, its model, a spending limit per call and whether it may act on its own.
 - Spending: a soft and a hard limit per call and a monthly limit for the AI.
-- General: start Pacenote when you sign in to Windows (it starts in the tray) and the look (light, dark or the Windows
-  setting).
+- General: start Pacenote when you sign in to Windows (it starts in the tray), the mode (light, dark or the Windows
+  setting) and the style (Broadsheet by default, Roadbook or Volya), as on the Mac. Both apply at once in the main
+  window and the tips window.
 
 - Dictionary: company, product and people names the transcript gets wrong. The correct words go to the speech model
   first; each "heard as" variant (comma-separated) is replaced by the correct word in the transcript. Suggested from

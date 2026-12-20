@@ -12,7 +12,7 @@ import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
 import { CallPage } from "./callpage";
 import { NoticeBar, useNotices } from "./notices";
-import { applyAppearance } from "./w15settings";
+import { applyAppearance, followSystemMode } from "./w15settings";
 import type { SettingsView } from "./settingsmodel";
 import { setupOf, startArgs } from "./modes";
 import { RecPicker, TalkScreen, useModes } from "./modesview";
@@ -132,7 +132,8 @@ export function App() {
     // W15 (D15): a link the app was started with
     optional<LinkEvent | null>("pn_take_link").then((r) => { if (r.available && r.value) takeLink(r.value); }, () => {});
     // W15 (H13): the saved look (light, dark or as Windows)
-    optional<SettingsView>("pn_settings_get").then((r) => r.available && applyAppearance(r.value.settings.appearance), () => {});
+    optional<SettingsView>("pn_settings_get").then((r) => r.available && applyAppearance(r.value.settings.appearance, r.value.settings.appearanceStyle), () => {});
+    followSystemMode();
     optional<{ app: string | null }>("pn_meeting_offer").then((r) => r.available && setMeetingOffer(r.value.app), () => {});
     optional<MeetingPrefs>("pn_meeting_prefs").then((r) => r.available && setMeetingPrefsState(r.value), () => {});
     invoke<CallView | null>("pn_call_state").then((v) => {

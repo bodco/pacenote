@@ -7,6 +7,7 @@
   "properties": {
     "uiLanguage": {"type": "string", "enum": ["en", "uk"], "default": "en", "description": "The interface language."},
     "appearance": {"type": "string", "enum": ["system", "light", "dark"], "default": "system", "description": "Settings > General: the mode."},
+    "appearanceStyle": {"type": "string", "enum": ["roadbook", "broadsheet", "volya", "classic"], "default": "broadsheet", "description": "Settings > General: the style (the Mac's appearanceStyle; Classic is read, not offered)."},
     "tipFrequency": {"type": "string", "enum": ["fewer", "normal", "more", "off"], "default": "normal", "description": "PB-121: the gap between automatic tips (rules/diet.yaml > tip_frequency); off starts a call with tips switched off."},
     "agreementCheck": {"type": "boolean", "default": true, "description": "PB-149: say when the call contradicts an agreement."},
     "hedgeEnabled": {"type": "boolean", "default": true, "description": "A second model checks a tip before it is shown."},

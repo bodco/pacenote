@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import en from "../src/i18n/w15.en.json";
 import uk from "../src/i18n/w15.uk.json";
@@ -39,5 +40,21 @@ describe("W15 delete call", () => {
     expect(sizeText(512)).toBe("512 B");
     expect(sizeText(14_000)).toBe("14 KB");
     expect(sizeText(1_400_000)).toBe("1.4 MB");
+  });
+});
+
+describe("W15 appearance (H13)", () => {
+  it("sets the style and an explicit mode for tokens.css, Classic on the plain root", async () => {
+    const { applyAppearance } = await import("../src/w15settings");
+    const root = document.documentElement;
+    applyAppearance("dark", "roadbook");
+    expect([root.dataset.style, root.dataset.theme]).toEqual(["roadbook", "dark"]);
+    applyAppearance("system", "broadsheet");
+    expect(root.dataset.style).toBe("broadsheet");
+    expect(["light", "dark"]).toContain(root.dataset.theme);
+    applyAppearance("system", "classic");
+    expect([root.dataset.style, root.dataset.theme]).toEqual([undefined, undefined]);
+    applyAppearance("light", "made-up");
+    expect([root.dataset.style, root.dataset.theme]).toEqual(["broadsheet", "light"]);
   });
 });

@@ -173,5 +173,16 @@
   "analysis.run_with",
   "analysis.runs",
   "analysis.run_label",
-  "analysis.run_label.for_me"
+  "analysis.run_label.for_me",
+  "set.appearance.style",
+  "set.appearance.hint",
+  "set.appearance.default",
+  "set.appearance.classic",
+  "set.appearance.classicDesc",
+  "set.appearance.roadbook",
+  "set.appearance.roadbookDesc",
+  "set.appearance.broadsheet",
+  "set.appearance.broadsheetDesc",
+  "set.appearance.volya",
+  "set.appearance.volyaDesc"
 ]
