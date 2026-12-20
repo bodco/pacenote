@@ -288,6 +288,22 @@ try {
     Shot 'home'
     $homeText = Text-Of (Main-Window)
     Check 'Home: AI is available (no "needs key" note)' (-not ($homeText -match (Rx 'home.call.needsKey'))) ''
+    # an installed build that was updated keeps its speech engine: Start call must not wait for a reinstall
+    $needsEngine = $homeText -match (Rx 'home.call.needsEngine')
+    Check 'Home: the speech engine is ready (no "install it first" note)' (-not $needsEngine)
+    if ($needsEngine) {
+        # as a person would: Settings, Install the speech engine, wait, back to Home
+        [void](Click-Name (L 'nav.settings') 'Button' 5)
+        $todo = [regex]::Match((Text-Of (Main-Window)), (Rx-Lead 'firstrun.engine.todo') + '[^\n]*').Value
+        Note "the window asked for the speech engine again: $todo"
+        if (Click-Name (L 'firstrun.engine.install') 'Button' 10) {
+            $ready = Wait-Until { (Text-Of (Main-Window)) -match (Rx 'firstrun.engine.ready') } 900 2000
+            Check 'Settings: the speech engine installs again' ([bool]$ready)
+        } else { Check 'Settings: Install the speech engine button' $false }
+        [void](Click-Name (L 'nav.home') 'Button' 5)
+        $titleBox = Find (L 'home.call.title') 'Edit' 30
+        $homeText = Text-Of (Main-Window)
+    }
     $acct = ($homeText -split "`n" | Where-Object { $_ -match 'Pacenote|акаунт|account' } | Select-Object -First 1)
     Note "Home account line: $acct"
 
