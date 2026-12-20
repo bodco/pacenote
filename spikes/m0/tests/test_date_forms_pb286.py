@@ -30,14 +30,22 @@ AC_FIRE = ("Додамо це до п'ятниці.", "Оновимо до по�
            "Yes, by Friday.", "Let's say we deliver it next week.")
 # the short answer: an agreement word and a deadline, nothing else in the sentence
 SHORT_FIRE = ("Yes, by Friday.", "Sure, by Friday.", "Sure, by the 15th.", "Yes, by tomorrow at the latest.",
-              "Yeah, by end of the week.", "Так, до п'ятниці.", "Звісно, до понеділка.", "Так, не пізніше п'ятниці.",
-              "Yes. By Friday.")
+              "Yeah, by end of the week.", "Так, не пізніше п'ятниці.", "Звісно, не пізніше понеділка.",
+              "Yes. By Friday.", "We'll fix it. Yes, by Friday.", "Yes, before Friday.")
 # a question, a refusal, a date of a reply, no date, a meeting day and the client's own words stay quiet
 SHORT_QUIET = ("Yes, by Friday?", "No, not by Friday.", "Yes, by Friday we'll know more.", "Yes, by email.",
                "Sure, on Friday.", "Yes, by the way, Friday works for the call.", "Yes, by the 3 of us.",
                "Так, до речі.", "Ні, не до п'ятниці.", "Yes. Can you send it? By Friday.",
                # an echo of the client's date and a goodbye ("see you on Monday")
-               "OK, by Friday.", "Добре, до понеділка!", "Домовились, до понеділка.")
+               "OK, by Friday.", "Добре, до понеділка!", "Домовились, до понеділка.",
+               # review r1: a Ukrainian "до" and a day after "yes" is a goodbye too ("see you tomorrow"), whatever the
+               # punctuation; only "не пізніше" makes it a deadline
+               "Так, до завтра!", "Дякую. Так, до завтра!", "Так, до понеділка!", "Так. До завтра!",
+               "Так, до п'ятниці.", "Звісно, до понеділка.", "Так, до завтра.")
+# review r1: an answer or a plan to think it over in the same line takes the date (PB-252 ANSWER, THINK); quiet on main
+ANSWER_QUIET = ("I'll ask the team. Yes, by Friday.", "Let me think about it. Yes, by Friday.",
+                "We will come back to you. Yes, by Friday.", "We'll confirm. Sure, by Monday.",
+                "Yes, by Friday. I'll ask the team.", "We'll review it and fix it. Yes, by Friday.")
 
 
 def test_ac_date_forms_fire_on_both_sheets_and_the_limit(T, tmp_path):
@@ -71,6 +79,16 @@ def test_a_short_answer_that_commits_to_nothing_keeps_the_point(T, tmp_path):
         for text in SHORT_QUIET:
             sl, c, tips = _wire(T, tmp_path, mk())
             c.check(T.Line(channel="me", t=1.0, lang=_uk(text), text=text))
+            assert not _dates_cards(tips), (name, text)
+            c.check(T.Line(channel="me", t=2.0, lang="en", text="Yes, by Friday."))
+            assert len(_dates_cards(tips)) == 1, (name, text)
+
+
+def test_an_answer_in_the_same_line_takes_the_short_yes(T, tmp_path):
+    for name, mk in SHEETS:
+        for text in ANSWER_QUIET:
+            sl, c, tips = _wire(T, tmp_path, mk())
+            c.check(T.Line(channel="me", t=1.0, lang="en", text=text))
             assert not _dates_cards(tips), (name, text)
             c.check(T.Line(channel="me", t=2.0, lang="en", text="Yes, by Friday."))
             assert len(_dates_cards(tips)) == 1, (name, text)

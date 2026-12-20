@@ -3475,27 +3475,32 @@ PM_DATE_CUE = re.compile(r"\b(?:it|that|this|the \w+)(?:['’]ll| will) be (?:li
                          r"\byou(?:['’]ll| will) (?:get|have|see|receive) (?:it|them|this|that|the \w+)\b|"
                          r"\blet['’]?s say (?:we|i)\b|(?<!\w)[а-яіїєґ'’ʼ]{2,}(?:имо|емо|амо)(?!\w)", re.I | re.U)
 # PB-286: the short answer "Yes, by Friday." splits at its comma and names no act. An agreement word and a deadline
-# ("by", "before", "до", "не пізніше" and a date) with nothing else in the sentence is a date promise; "Sure, on Friday"
-# (a meeting day), "Yes, by email" and "Yes, by Friday we'll know more" are not.
+# ("by", "before", "no later than", "не пізніше" and a date) with nothing else in the sentence is a date promise; "Sure, on
+# Friday" (a meeting day), "Yes, by email" and "Yes, by Friday we'll know more" are not. Review r1: never a bare "до"
+# ("Так, до завтра!", "Так, до понеділка" say goodbye in the same words, whatever the punctuation).
 PM_DATE_YES = re.compile(
     # never "ok", "добре", "гаразд", "домовились": "OK, by Friday" echoes the client, "Добре, до понеділка!" is goodbye
     r"^\s*(?:yes|yeah|yep|yup|sure|deal|agreed|absolutely|definitely|of course|no problem|"
     r"так|звісно|звичайно|без проблем)[\s,!.]+"
-    r"(?P<rest>(?:by|before|no later than|до|не пізніше)\s.+?)[\s.!]*$", re.I | re.U)
+    r"(?P<rest>(?:by|before|no later than|не пізніше)\s.+?)[\s.!]*$", re.I | re.U)
 _PM_DATE_FILL = re.compile(r"(?<!\w)(?:by|before|no later than|the|at the latest|latest|до|не пізніше|найпізніше|"
                            r"максимум|включно)(?!\w)", re.I | re.U)
 
 
 def pm_date_yes(text: str) -> bool:
     """PB-286: a sentence of the PM's line that is only "yes" and a deadline (never a question: _pm_sentences); the
-    transcript may cut it in two ("Yes. By Friday.")."""
-    ss = [m.group(0).strip() for m in _PM_SENT.finditer(text or "")]
-    for s in ss + [a + " " + b for a, b in zip(ss, ss[1:])]:
+    transcript may cut it in two ("Yes. By Friday."). Review r1: an answer, a deferral or a plan to think it over
+    anywhere else in the line takes the date (PB-252 ANSWER, THINK: "I'll ask the team. Yes, by Friday.")."""
+    t = text or ""
+    ms = list(_PM_SENT.finditer(t))
+    for a, b in [(m, m) for m in ms] + list(zip(ms, ms[1:])):
+        s = (t[a.start():a.end()].strip() + " " + t[b.start():b.end()].strip()) if a is not b else a.group(0).strip()
         if "?" in s:
             continue                           # a question, also one of the two joined sentences
         m = PM_DATE_YES.match(s)
         if m and PM_DATE.search(m["rest"]) and not re.sub(r"[\s,.!]", "", _PM_DATE_FILL.sub(" ", PM_DATE.sub(" ", m["rest"]))):
-            return True
+            rest = t[:a.start()] + " " + t[b.end():]
+            return not (PM_ANSWER_ACT.search(rest) or pm_defers(rest))
     return False
 
 
