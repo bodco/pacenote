@@ -40,16 +40,32 @@ Prod and Dev install side by side and never share data, keys or updates.
    updates, the interface language (English or Ukrainian, kept for this line only, so Prod and Dev can differ; the
    tray, the tips window of the next call and the call's service lines follow it) and About with the version, the
    data folder and the server.
-2. Brief before the call: under Start call, Prepare writes a short brief for the call with your Claude API key (the
-   same preparation the Mac app makes with an API key and no Claude Code: the brief, your update, the cards and the
-   fact book, from your earlier calls of the same title and what you type in "What you know about the call"). It
-   takes a minute or two and shows its step; the brief then shows in the window and is kept in the call's folder
-   (`live\<date>-<title>\.work\prep-...brief.md`). Start the call with the same title and the brief joins it: the
-   tips use it, and the tips window shows its checklist and your update. A brief made for another title never joins.
-   Prepare again makes a new one. Without a key Prepare is off.
-3. Pacenote records two channels: your microphone (the Windows default input, followed when you plug in a headset) and
+2. Projects: a call belongs to a project, a folder with the project's files (Start call shows the current project,
+   a picker and New project). New project asks for a name, a new folder (made under your projects folder: `~\work`
+   when it exists, else `~\Pacenote Projects`, made by itself) or a folder you already have, a few lines about the
+   project and its links. Settings > Projects lists them; Remove takes a project off the list and leaves its folder
+   and files where they are. Calls of a project are kept in its folder (`live\<date>-<title>`); without a project
+   they stay in `Documents\Pacenote`.
+3. Brief before the call (the Meeting Sheet): under Start call, Quick takes what you know about the call and its
+   sources (one per line: a file or folder, a link, a note) and Prepare brief builds the Meeting Sheet from the
+   project's files, your earlier calls and the sources: the blocks of facts, the readiness, and the brief, cards and
+   facts the call uses. Expert also picks the meeting type and its blocks, checks which sources can be read and
+   whether they fit one pass (too much offers several passes or shortening each source), and researches a site (it
+   lists the site's pages, you tick them, they are read as sources). It uses your Claude key when there is one, else
+   Claude Code signed in on this PC; a failure names the missing piece (no key, Claude Code not signed in, no
+   connection, a limit). With no project, Prepare offers New project and then prepares.
+4. The sheet shows under the button: Sheet (correct a fact by clicking it, add or remove facts, hide, show and order
+   blocks, settle facts the sources disagree on), Readiness (what is missing: ask it on the call, mark it right, look
+   again, or drop it), Brief (tick its checklist, Correct the brief to edit the whole text; your text is what the call
+   uses) and Versions. A line says how old the brief is and how many files changed since; Refresh rebuilds it, never
+   by itself. A sheet made today for the same title shows again instead of a new one. Start the call with the same
+   title and the brief, cards and facts join it. A brief made for another title never joins.
+5. During the call, Prepare now (or Prepare again) builds the sheet again with what was said so far and an optional
+   correction; recording and tips keep going meanwhile, and if it fails the call keeps the previous sheet. A meeting
+   that another Pacenote window already records is not recorded twice: Start call says so.
+6. Pacenote records two channels: your microphone (the Windows default input, followed when you plug in a headset) and
    what the computer plays (the other side of the call, captured from the sound output, no virtual driver).
-4. The tips window opens at the top right of the screen, on top of other windows, and is hidden from screen sharing
+7. The tips window opens at the top right of the screen, on top of other windows, and is hidden from screen sharing
    and screenshots. It is the Mac's tips window: the transcript, the tips, HELP NOW and typed questions, pause, mute
    and End call. It does not take the focus from the meeting when it opens or when a tip arrives; click into it to
    type a question. A tip's buttons work as on the Mac: rate it, Shorter, Said and Correct context reach the tips
@@ -57,32 +73,33 @@ Prod and Dev install side by side and never share data, keys or updates.
    Next to it a low call strip stays on top during the call, hidden from screen sharing too: Show tips, pause,
    HELP NOW, microphone and End call. A click on it never takes the focus from the meeting. Drag it by the bar at its
    left end; it keeps that place for the next call and comes back onto the screen when a display is unplugged.
-5. While a call runs, three shortcuts work from any app: Ctrl+Alt+H for HELP NOW, Ctrl+Alt+P to pause or resume the
+8. While a call runs, three shortcuts work from any app: Ctrl+Alt+H for HELP NOW, Ctrl+Alt+P to pause or resume the
    tips and the transcript, Ctrl+Alt+M to turn your microphone off or on (the Mac's Control-Option-H, P and M). Change
    them in Settings > Call shortcuts: press Change and the new keys (with Ctrl, Alt or Win), or Default. Pacenote
    refuses keys that another action or another app already uses and says so; a change during a call works at once,
    and the tips window and the strip name the new keys. They are free again after the call. If another app takes one
    later, the call goes on without it (`logs\window.log` says which).
-6. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
+9. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
    transcript lags. "Can't hear the other side" means the call's sound gave only silence for 45 s while an app was
    playing: check which output the call app uses.
-7. End call writes the end of the transcript. The main window then says how long the call was, how many lines and tips
+10. End call writes the end of the transcript. The main window then says how long the call was, how many lines and tips
    it had and how often HELP NOW was pressed (counted on the PC, nothing is sent); with a key, the notes of the call
    follow within a minute and appear in the same window, read from the local file and drawn by the app (a link in
    the notes is shown as text, it never opens). Under the notes, here and for an earlier call opened from Home, Copy
    puts their Markdown on the clipboard and Save as Markdown asks where to save a `.md` file. Open folder shows the
    call's files in Explorer, as the tray's Open last call folder does.
-8. Hanging up ends the call. When the meeting app (Zoom, Teams, a browser with Meet) has held the microphone for 10 s
+11. Hanging up ends the call. When the meeting app (Zoom, Teams, a browser with Meet) has held the microphone for 10 s
    and then lets go, and the computer's sound has also been quiet for a minute (a webinar you only watch holds no
    microphone), the tips window asks "The meeting has ended? Stopping the call in 5 s" with Keep recording and Stop
    now, and a notification says the same. The microphone or the sound coming back hides the question. A call with no
    meeting app (in person) is never stopped this way. Settings > Meetings > Stop the call when the meeting ends (on).
-9. With no call running, Zoom or Microsoft Teams taking the microphone shows a notification and a banner on Home:
+12. With no call running, Zoom or Microsoft Teams taking the microphone shows a notification and a banner on Home:
    "Zoom is using the microphone" with Start tips (an untitled call is named "Zoom meeting") and Not now, once per
    meeting. Pacenote never starts recording by itself. Settings > Meetings > Suggest starting tips when a meeting app
    takes the microphone (on). A meeting in the browser is not offered yet: that needs the calendar.
 
-The transcript and its notes are in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`), one folder per call, in the
+The transcript and its notes are in the project's folder, or without a project in `Documents\Pacenote` (Dev:
+`Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
 
 ## Earlier calls
@@ -138,9 +155,9 @@ local build without a key says so. The installer itself is on the download page,
 
 ## Not on Windows yet
 
-Projects and the project registry, the Meeting Sheet, preparation through another AI, preparing again during a
-call, Notion, Google and the calendar (so the offer to start tips has no meeting title and skips
-browser meetings), Google sign-in, organizations, installing the meaning search model, the call
+Notion, Google and the calendar (so the offer to start tips has no meeting title and skips browser meetings,
+and the meeting lock and the time from the calendar apply only to a call started with a meeting), `lt digest` and
+`lt prep-check`, Google sign-in, organizations, installing the meaning search model, the call
 agent, recording the call's sound or screen, the tips window's settings, card edits (they are logged) and keeping
 ratings for learning, and the menu's other items. See docs/parity.md for the plan.
 

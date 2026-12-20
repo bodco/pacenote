@@ -14,7 +14,8 @@ import { CallPage } from "./callpage";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
 import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
-import { prepBaseFor } from "./prep";
+import { prepBaseFor, setPrepared } from "./prep";
+import type { AiWay } from "./account";
 
 type Screen = "home" | "settings";
 
@@ -51,6 +52,8 @@ export function App() {
   const [updBusy, setUpdBusy] = useState(false);
   const [meetingOffer, setMeetingOffer] = useState<string | null>(null);
   const [meetingPrefs, setMeetingPrefsState] = useState<MeetingPrefs | null>(null);
+  const [claudeCode, setClaudeCode] = useState(false);
+  const [projectKey, setProjectKey] = useState("0");
 
   // A problem keeps its i18n key, not words: the banner is translated when drawn, so it follows a language change.
   const report = (what: string, e: unknown) => setErr(problemOf(what, e));
@@ -94,6 +97,7 @@ export function App() {
     load();
     loadRecent();
     invoke<boolean>("pn_key_status").then(setHasKey, () => setHasKey(false));
+    optional<AiWay>("pn_ai_way").then((r) => setClaudeCode(r.available && r.value.claudeCode), () => {});
     getVersion().then(setVersion, () => {});
     optional<{ app: string | null }>("pn_meeting_offer").then((r) => r.available && setMeetingOffer(r.value.app), () => {});
     optional<MeetingPrefs>("pn_meeting_prefs").then((r) => r.available && setMeetingPrefsState(r.value), () => {});
@@ -198,7 +202,12 @@ export function App() {
       if (name !== title) setTitle(name);
       invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined } }).catch((e) => {
         setInCall(false);
-        report("problem.start", e);
+        // D2: one call per meeting; the shell names the window that holds it
+        const raw = e == null ? "" : String(e);
+        if (raw.startsWith("call.heldElsewhere")) {
+          const holder = raw.split(":").slice(1).join(":").trim();
+          report(holder ? t("call.heldElsewhere", { holder }) : t("call.heldElsewhere.unnamed"), null);
+        } else report("problem.start", e);
       });
     },
     openCall: (what, id) => invoke("pn_open_call", id ? { what, id } : { what }).catch((e) => report("problem.folder", e)),
@@ -238,6 +247,13 @@ export function App() {
       },
     },
     report,
+    aiReady: hasKey === true || claudeCode,
+    projectKey,
+    projectChanged: () => {
+      setPrepared(null);
+      loadRecent();
+      setProjectKey(String(Date.now()));
+    },
   };
 
   let body;
