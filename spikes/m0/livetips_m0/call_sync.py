@@ -987,8 +987,11 @@ class Api:
             h["Content-Type"] = "application/json"
         return h
 
-    def raw(self, method: str, path: str, body: Optional[bytes], token: Optional[str]) -> Tuple[int, bytes]:
-        code, d, _ = self.http(method, self.base + path, body, self.headers(token, body is not None))
+    def raw(self, method: str, path: str, body: Optional[bytes], token: Optional[str],
+            extra: Optional[Dict[str, str]] = None) -> Tuple[int, bytes]:
+        h = self.headers(token, body is not None)
+        h.update(extra or {})
+        code, d, _ = self.http(method, self.base + path, body, h)
         if code == 426:
             d = json_bytes({"status": 426, "title": UPDATE_REQUIRED_TEXT, "detail": UPDATE_REQUIRED_TEXT})
         return code, d
@@ -1011,18 +1014,19 @@ class Api:
         return self.access
 
     def call(self, method: str, path: str, body: Optional[bytes] = None,
-             allowed: Optional[Callable[[], bool]] = None) -> Tuple[int, bytes]:
+             allowed: Optional[Callable[[], bool]] = None, headers: Optional[Dict[str, str]] = None) -> Tuple[int, bytes]:
+        """`headers`: extra request headers (If-Match of the organization card and registers, G4)."""
         tok = self.token()
         if allowed is not None and not allowed():
             raise Held()
-        code, d = self.raw(method, path, body, tok)
+        code, d = self.raw(method, path, body, tok, headers)
         if code != 401:
             return code, d
         self.access = None
         tok = self.token()
         if allowed is not None and not allowed():
             raise Held()
-        return self.raw(method, path, body, tok)
+        return self.raw(method, path, body, tok, headers)
 
 
 # MARK: the sync (CallSyncService.sync, run, push)

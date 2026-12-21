@@ -232,6 +232,13 @@ Console opens the web console in its own window, signed in with this PC's sessio
 organization's people, teams and projects when you run something in it, else your own use and the plans. The window
 keeps nothing on disk, links that leave the console open in your browser, and signing out closes it.
 
+Invites and the rest of an organization are in Console. In Settings > Projects, a project's Organization part shows
+where its new calls go, links it to an organization project you are on (linking turns the server sync on; unlinking
+keeps it), and sets its calls private by default where the organization allows private calls. A linked project has the
+shared Organization project card (everyone on the project edits it; if someone saved meanwhile, your changes are kept
+on top of theirs and the fields you both changed are named) and your colleagues' decisions, tasks and risks of that
+project, with status, owner and due date where the server lets you change them, and Delete for everyone.
+
 You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
 Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which
 way the AI goes. With neither a key nor Claude Code, Home says before the call that it will only be recorded and
@@ -446,7 +453,8 @@ local build without a key says so. The installer itself is on the download page,
 ## Not on Windows yet
 
 Notion's registers (decisions, risks, tasks) and its local copy, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
-tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, organizations, the call agent,
+tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, the company playbook and moving a project to another organization,
+the call agent,
 the menu's other items and the other team views. See docs/parity.md for the plan.
 
 ## Files and logs

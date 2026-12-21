@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: organization projects (preview).** In Settings > Projects a project links to an organization project, sets its calls private by default, edits the shared project card and changes colleagues' decisions, tasks and risks where the server allows, as on the Mac; invites stay in Console.
 - **Windows: calls on the phone (preview).** Settings > Google Calendar > Phone sends the ticked calendars' upcoming events and the Meeting Sheet of a prepared call to your account for the Pacenote phone web app, as on the Mac; off until you turn it on.
 - **Windows: the team calendar (preview).** Choose in Settings > Google Calendar > Team which calendars your team lead sees (only the title, time, number of people and call link of each event); a lead's Home shows the team's recent calls and the Team calendar, as on the Mac.
 - **Windows: the Team tab for a lead (preview).** A team lead or C-level sees the calls of their people by period and person, searches them, opens a colleague's call read only and sees an overview of numbers per person, as on the Mac; Settings shows who viewed your calls in the last 90 days. Nothing of the team's calls is kept on the PC.
