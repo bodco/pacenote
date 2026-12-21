@@ -23,6 +23,7 @@ import { parseProgress, type Progress } from "./setup";
 import { prepBaseFor, setPrepared } from "./prep";
 import { StatsScreen } from "./stats";
 import { markScreen } from "./stallwatch";
+import { screenView } from "./screenview";
 
 type Screen = "home" | "settings" | "stats";
 
@@ -347,7 +348,7 @@ export function App() {
 
   // W15 (H14): the screen for the stall watch's lines (an id, never a title)
   const shown = !flow.done ? "firstrun" : inCall ? "call" : afterCall ? "aftercall" : modes.talk ? "talk" : notesId ? "callpage" : screen;
-  useEffect(() => markScreen(shown), [shown]);
+  useEffect(() => { markScreen(shown); screenView(shown); }, [shown]);
 
   let body;
   if (!flow.done) {
