@@ -210,3 +210,19 @@ Merge with main 21.12 (W14, W15): the shell now serves recording, the deck, Home
 the open question, sources and the card's Expand, so `#homeBtn`, `#recCtl` and their controls are no longer hidden on
 Windows. Only `#briefBar` (with Correct context) and `#projBar` stay hidden, plus Open sheet and Switch call in the menu.
 These controls now show on Windows, so they need a look in the release pass.
+
+## Re-review 2026-12-21 (HEAD 56fa6f8f, after merge with main)
+- Screenshots: no PNG in `private/team/shots/` and no `qa/win-1712/`. Not a blocker (PB-296, L37); the release pass
+  list above stands. Code, texts and owner rules were reviewed instead.
+- `app/Resources/tips/` has no change since bf573bf7. In `tips.rs` the hide lists are as described above:
+  `UNSUPPORTED_HIDE` is `#briefBar` and `#projBar`, `correct-context` is in `UNSUPPORTED_ACTS`, and a test also
+  checks that no wired control sits inside a hidden box.
+- Correct context (rescope, PB-312): hidden honestly. Listed as unsupported; `docs/en/windows.md` (line 89) and
+  `docs/uk/windows.md` (line 90) say it is not in the Windows tips window yet and that `/context` still works; the
+  CHANGELOG says it. Not blocking.
+- No new tokens, colors, buttons or texts. The no-key and failed-engine toasts are unchanged (warning style, not red,
+  not native). Meeting-end strip contrast is a Mac design-system note, not a blocker.
+- Release pass addition: Home, recording controls and the other controls the shell now serves (W14/W15) show on
+  Windows; check them for empty, busy and error states, focus ring, and EN and UK wrap.
+
+Verdict: PASS
