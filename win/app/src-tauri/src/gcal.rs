@@ -318,18 +318,41 @@ pub async fn pn_upnext(bundled: tauri::State<'_, crate::Bundled>) -> Result<serd
             return Ok(serde_json::json!({ "enabled": enabled, "accounts": [], "events": [], "empty": "no_account" }));
         };
         let core = crate::sidecar::probe_here(bundled)?;
-        #[cfg(windows)]
-        let with_tokens: Vec<(Account, Option<String>)> =
-            accounts.into_iter().map(|a| { let t = crate::secret::get(&token_target(&cred(), &a.email)).ok().flatten(); (a, t) }).collect();
-        #[cfg(not(windows))]
-        let with_tokens: Vec<(Account, Option<String>)> = accounts.into_iter().map(|a| (a, None)).collect();
-        let req = events_request(&client, &with_tokens, &load_started(&data, now_s()));
-        let mut out = run_core(core_cmd(&core.python, &core.root, &data, "events"), &req, |_| {})?;
+        let mut out = read_events(&core.python, &core.root, &data, &client, accounts)?;
         out["enabled"] = serde_json::Value::Bool(true);
         Ok(out)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The core's `gcal events` for these accounts, their refresh tokens from Credential Manager (Up next, and G5's
+/// team calendar sync).
+pub fn read_events(python: &Path, root: &Path, data: &Path, client: &(String, String), accounts: Vec<Account>) -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    let with_tokens: Vec<(Account, Option<String>)> =
+        accounts.into_iter().map(|a| { let t = crate::secret::get(&token_target(&cred(), &a.email)).ok().flatten(); (a, t) }).collect();
+    #[cfg(not(windows))]
+    let with_tokens: Vec<(Account, Option<String>)> = accounts.into_iter().map(|a| (a, None)).collect();
+    let req = events_request(client, &with_tokens, &load_started(data, now_s()));
+    run_core(core_cmd(python, root, data, "events"), &req, |_| {})
+}
+
+/// G5: the events the team calendar sync may send, or None when a Google account could not be read (an empty set
+/// must never go because of a network error). No Google account: no events, so a shared set is emptied.
+pub fn events_for_share(python: &Path, root: &Path, data: &Path) -> Option<serde_json::Value> {
+    let accounts = load(data);
+    if accounts.is_empty() {
+        return Some(serde_json::json!([]));
+    }
+    let client = client()?;
+    let out = read_events(python, root, data, &client, accounts).ok()?;
+    share_events(&out)
+}
+
+pub fn share_events(out: &serde_json::Value) -> Option<serde_json::Value> {
+    let all_ok = out["accounts"].as_array().map(|a| a.iter().all(|x| x["status"] == "ok")).unwrap_or(false);
+    all_ok.then(|| out["events"].clone()).filter(|e| e.is_array())
 }
 
 /// Remembers that a call was started from this Up next event: its recording now counts for the event (PB-197).
@@ -346,6 +369,14 @@ pub fn pn_upnext_started(key: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_calendar_that_could_not_be_read_sends_nothing() {
+        let ok = serde_json::json!({"accounts": [{"status": "ok"}], "events": [{"title": "A"}]});
+        assert_eq!(share_events(&ok).unwrap().as_array().unwrap().len(), 1);
+        let bad = serde_json::json!({"accounts": [{"status": "ok"}, {"status": "error"}], "events": []});
+        assert!(share_events(&bad).is_none());
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pn-gcal-{name}-{}", std::process::id()));

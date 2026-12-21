@@ -24,7 +24,9 @@ param(
     [string]$Secrets = (Join-Path $HOME 'work\Secrets\secrets.env'),
     [int]$NotesTimeout = 300,
     # a Dev installer to put in place under the lock first (other sessions install theirs between runs)
-    [string]$Installer = ''
+    [string]$Installer = '',
+    # the update path: this older installer first, its recorder without bin\pnmedia.exe (as before W14), then -Installer
+    [string]$UpdateFrom = ''
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -260,6 +262,15 @@ try {
         catch { if ($waited -ge 1800) { throw "windows-dev.lock is held: $(Get-Content $Lock -ErrorAction SilentlyContinue)" }; if ($waited % 60 -eq 0) { Log "waiting for windows-dev.lock ($(Get-Content $Lock -ErrorAction SilentlyContinue))" }; Start-Sleep 10; $waited += 10 }
     }
     Log "lock taken; AI route: $Ai; call: $Title ($($tl.seconds) s of audio)"
+    if ($UpdateFrom) {
+        if (-not ($Installer -and (Test-Path $UpdateFrom))) { throw "-UpdateFrom needs an older installer at $UpdateFrom and -Installer" }
+        $ip = Start-Process -FilePath $UpdateFrom -ArgumentList '/S' -PassThru -Wait
+        Check 'update path: the older Dev build installs' ($ip.ExitCode -eq 0) "exit $($ip.ExitCode); $(Get-Content (Join-Path (Split-Path $App) 'core\VERSION') -ErrorAction SilentlyContinue)"
+        # an install from before W14 had no bin\pnmedia.exe: the update must bring it without a reinstall from Settings
+        $pm = Join-Path $Data 'bin\pnmedia.exe'
+        if (Test-Path $pm) { Move-Item -Force $pm "$pm.qa-before-update" }
+        Note 'update path: bin\pnmedia.exe moved aside, as an install from before W14'
+    }
     if ($Installer) {
         if (-not (Test-Path $Installer)) { throw "no installer at $Installer" }
         $ip = Start-Process -FilePath $Installer -ArgumentList '/S' -PassThru -Wait
@@ -297,6 +308,11 @@ try {
     # an installed build that was updated keeps its speech engine: Start call must not wait for a reinstall
     $needsEngine = $homeText -match (Rx 'home.call.needsEngine')
     Check 'Home: the speech engine is ready (no "install it first" note)' (-not $needsEngine)
+    if ($UpdateFrom) {
+        $pm = Join-Path $Data 'bin\pnmedia.exe'
+        Check 'update path: the update put bin\pnmedia.exe back with no reinstall' ((Test-Path $pm) -and -not $needsEngine)
+        if (Test-Path $pm) { Remove-Item -Force "$pm.qa-before-update" -ErrorAction SilentlyContinue }
+    }
     if ($needsEngine) {
         # as a person would: Settings, Install the speech engine, wait, back to Home
         [void](Click-Name (L 'nav.settings') 'Button' 5)
@@ -363,6 +379,13 @@ try {
         Check 'call strip visible and hidden from capture' (([PnWin]::IsWindowVisible($h)) -and $aff -eq 0x11) ("affinity 0x{0:X}" -f $aff)
         $miss = @('strip.tips', 'strip.pause', 'strip.help', 'strip.mute', 'strip.end' | Where-Object { -not (Strip-Button $_) })
         Check 'call strip: tips, pause, HELP NOW, microphone, End call buttons' ($miss.Count -eq 0) $(if ($miss) { "missing: $($miss -join ', ')" })
+        # the strip keeps itself above the tips window (QA 18.12): nothing lies over its buttons
+        $over = @(foreach ($k in 'strip.tips', 'strip.pause', 'strip.help', 'strip.mute', 'strip.end') {
+            $b = Strip-Button $k; if (-not $b) { continue }
+            $r = $b.Current.BoundingRectangle; if ($r.IsEmpty) { continue }
+            $at = [PnWin]::TopAt([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+            if ($at -ne $h) { "$k under '$([PnWin]::TitleOf($at))'" } })
+        Check 'call strip lies above every other window (tips window included)' ($over.Count -eq 0) ($over -join ', ')
     }
     Start-Sleep 3
     Shot 'call'
@@ -479,6 +502,14 @@ try {
     $nt = if ($notesMd) { Get-Content -Raw -Encoding UTF8 $notesMd.FullName } else { '' }
     Check 'notes: the action item (Friday)' ($nt -match 'Friday')
     Check 'notes: the security package (SOC 2)' ($nt -match 'SOC ?2')
+    $h1 = ($nt -split "`r?`n" | Where-Object { $_ -match '^# ' } | Select-Object -First 1)
+    Check 'notes: the heading is the typed title, not the file slug' ([bool]$h1 -and $h1.Contains($Title)) "$h1"
+    $bad = @([regex]::Matches($nt, '\d{4}-\d{2}-\d{2} the \d+(st|nd|rd|th)|the \d+(st|nd|rd|th) \(\d{4}-\d{2}-\d{2}\)') | ForEach-Object { $_.Value })
+    Check 'notes: each date written once (no "the 7th (2027-01-07)" pairs)' ($bad.Count -eq 0) (($bad | Select-Object -First 3) -join ' | ')
+    # 'next Wednesday' (Emily takes the pricing to Daniel): the first Wednesday after the call day, one date everywhere
+    $wed = $tStart.Date.AddDays(1); while ($wed.DayOfWeek -ne 'Wednesday') { $wed = $wed.AddDays(1) }
+    $dd = @([regex]::Matches($nt, 'Daniel[^\d\r\n]{0,40}(\d{4}-\d{2}-\d{2})') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    Check "notes: 'next Wednesday' is one date, $($wed.ToString('yyyy-MM-dd'))" (($dd.Count -ge 1) -and -not ($dd | Where-Object { $_ -ne $wed.ToString('yyyy-MM-dd') })) (($dd -join ', '))
     $stem = [IO.Path]::GetFileNameWithoutExtension($md)
     $qj = Get-ChildItem -Recurse -Filter "$stem.quality.json" (Split-Path $md) -ErrorAction SilentlyContinue | Select-Object -First 1
     Check 'quality.json written' ([bool]$qj)

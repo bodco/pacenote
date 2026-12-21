@@ -188,6 +188,8 @@ final class CRMService: ObservableObject {
         guard let k = store.get(.hubspotKey) else { return nil }
         let hs = HubSpotConnector(transport: URLSessionTransport(key: k), ownerId: SettingsWindow.model.config.crm.ownerId)
         hs.sync = SettingsWindow.model.config.crm.sync     // H6: field mapping
+        // PB-212: safe mode holds every write of this connector for the person's Confirm (HubSpotSafeModeStore)
+        if SettingsWindow.model.config.crm.safeMode { hs.safeMode = HubSpotSafeModeStore.shared.queue }
         return hs
     }
 

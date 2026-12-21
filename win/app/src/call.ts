@@ -10,6 +10,8 @@ export type CallView = {
   queueS: number;
   behind: boolean;
   callAudio: string | null;
+  /// PB-293: "ok", "blocked" (Windows blocks the microphone) or "zeros" (only digital zeros for 60 s).
+  micAudio: string | null;
   errors: string[];
 };
 
@@ -47,8 +49,12 @@ export function lagLine(v: CallView): string | null {
   return null;
 }
 
-/// The other side gave only digital zeros for 45 s while the output was in use (PB-245 `call_audio` "zeros").
+/// PB-293: Windows blocks the microphone, or the mic gave only digital zeros for 60 s (a quiet room never warns: it is
+/// not exact zeros). PB-245: the other side gave only digital zeros for 45 s while the output was in use.
 export function audioWarning(v: CallView): string | null {
+  if (v.micAudio === "blocked")
+    return "Windows blocks the microphone: open Settings > Privacy & security > Microphone and allow desktop apps";
+  if (v.micAudio === "zeros") return "The microphone gives no sound at all: check that it is on and not muted";
   if (v.callAudio && v.callAudio !== "ok") return "Can't hear the other side: check the sound output of the call app";
   return null;
 }

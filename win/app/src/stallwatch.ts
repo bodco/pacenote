@@ -42,7 +42,6 @@ export function markStall(ms: number) {
 /** Once at start: watches the page's long tasks. Reads invoke only to send the marks, never replaces it (it is
  *  read-only in Tauri 2, and a throw here would leave the window empty). Safe without Tauri. */
 export function installStallWatch(w: Window & { __TAURI_INTERNALS__?: Internals } = window) {
-  if (send) return;
   const internals = w.__TAURI_INTERNALS__;
   const orig = internals?.invoke;
   if (!internals || typeof orig !== "function") return;
