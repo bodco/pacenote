@@ -22,10 +22,11 @@ import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
 import { prepBaseFor, setPrepared } from "./prep";
 import { StatsScreen } from "./stats";
+import { TeamScreen, teamOrgs, type Org } from "./team";
 import { markScreen } from "./stallwatch";
 import { screenView } from "./screenview";
 
-type Screen = "home" | "settings" | "stats";
+type Screen = "home" | "settings" | "stats" | "team";
 
 type LinkEvent = { kind: "call"; id: string } | { kind: "start"; title?: string | null };
 const UPDATE_EVERY_MS = 12 * 60 * 60 * 1000;
@@ -64,6 +65,9 @@ export function App() {
   const [version, setVersion] = useState<string | null>(null);
   const [upd, setUpd] = useState<Update | null>(null);
   const modes = useModes(() => { setNotesId(null); setScreen("settings"); });
+  // E7: the Team tab shows for a team lead or C-level (the organizations whose team they see)
+  const [teamOrgsList, setTeamOrgs] = useState<Org[]>([]);
+  useEffect(() => { teamOrgs().then(setTeamOrgs); }, [screen]);
   // W15 (D1): a regular meeting starts with the setup of its last call (type, audience, interview role)
   useEffect(() => {
     const name = title.trim();
@@ -363,6 +367,8 @@ export function App() {
     body = <CallPage key={`call-${notesId}`} c={ctx} id={notesId} back={() => setNotesId(null)} openOther={setNotesId} />;
   } else if (screen === "settings") {
     body = <Settings key="settings" c={ctx} />;
+  } else if (screen === "team" && teamOrgsList.length > 0) {
+    body = <TeamScreen key="team" t={t} lang={lang} orgs={teamOrgsList} />;
   } else if (screen === "stats") {
     body = <StatsScreen key="stats" c={ctx} back={() => setScreen("home")} open={setNotesId} />;
   } else {
@@ -378,6 +384,9 @@ export function App() {
         {showNav && (
           <nav aria-label={t("nav.label")}>
             <button aria-current={screen === "home" && !notesId ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("home"); }}>{t("nav.home")}</button>
+            {teamOrgsList.length > 0 && (
+              <button aria-current={screen === "team" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("team"); }}>{t("team.tab")}</button>
+            )}
             <button aria-current={screen === "settings" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("settings"); }}>{t("nav.settings")}</button>
           </nav>
         )}

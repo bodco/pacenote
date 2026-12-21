@@ -260,6 +260,21 @@ Console opens the web console in its own window, signed in with this PC's sessio
 organization's people, teams and projects when you run something in it, else your own use and the plans. The window
 keeps nothing on disk, links that leave the console open in your browser, and signing out closes it.
 
+Invites and the rest of an organization are in Console. In Settings > Projects, a project's Organization part shows
+where its new calls go, links it to an organization project you are on (linking turns the server sync on; unlinking
+keeps it), and sets its calls private by default where the organization allows private calls. A linked project has the
+shared Organization project card (everyone on the project edits it; if someone saved meanwhile, your changes are kept
+on top of theirs and the fields you both changed are named) and your colleagues' decisions, tasks and risks of that
+project, with status, owner and due date where the server lets you change them, and Delete for everyone.
+
+Settings > Projects > Where this project is kept moves a project between This PC only and Pacenote server and a copy on
+this PC (a project another computer put on Pacenote server alone can move to the copy or back to this PC). Pacenote
+first counts what would move and says it; nothing is uploaded or removed until you confirm. The move shows its progress,
+and then project memory reads your own calls of the last 90 days in the background, within your daily limit. After each
+call of a project on the server, the copy is checked and the call's memory goes to the server. Export builds a zip of
+your calls and files of the project from the server, where you choose. Pacenote server alone, the first-run choice,
+Delete everywhere and opening a call from the server are not on Windows yet.
+
 You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
 Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which
 way the AI goes. With neither a key nor Claude Code, Home says before the call that it will only be recorded and
@@ -279,7 +294,41 @@ the computer has is named but not used yet), Ollama (running, with its models, i
 tips always use the cloud AI. While the model is missing, Install the model downloads it (about 590 MB, the same files
 as on the Mac, each checked before it is used). Then the model runs on this PC when a call needs it: it checks which
 tips you said for the call's numbers and matches topics by meaning, and it stops by itself after 10 minutes without
-use. No text leaves the PC for it. Project memory (indexing the project folders) comes later.
+use. No text leaves the PC for it.
+
+## Project memory
+
+Settings > Project memory works as on the Mac: Pacenote remembers who and what your calls, notes and files mention, per
+project, in a memory file on this PC (`<data>\evidence`, never inside the project folder). It is on by default. The
+memory is brought up to date after a call's notes, 10 minutes after files in the project folder change (looked at every
+10 minutes), and at most once an hour while the PC is idle and plugged in; never during a call. Update now updates one
+project at once, Pause updates stops the background ones, Delete memory removes a project's memory and keeps your files.
+The background update sends nothing to an AI; before a preparation the AI reads only the few documents closest to its
+meeting, and the Meeting Sheet then lists the related items from the memory. Live tips and the call's notes use the
+same memory.
+
+## Team
+
+A team lead or C-level in a team organization gets a Team tab, as on the Mac: the calls of the people they see in the
+chosen period (7, 30 or 90 days or this quarter), one person or everyone, a search of titles, summaries, decisions,
+tasks and risks, and an overview of numbers per person. A colleague's call opens read only (summary, decisions, tasks,
+risks, and the recording or transcript in the person's Google Drive when they shared it); a private call shows only
+that it happened and how long it was. Nothing of the team's calls is kept on the PC. Settings > Who viewed my calls
+shows who opened your calls in the last 90 days.
+
+Team calendar: in Settings > Google Calendar > Team you choose, calendar by calendar, what your team lead sees. A
+ticked calendar shows all its events, an unticked one nothing, and every calendar starts unticked. Your lead sees only
+the title, time, number of people and call link of each event (the link without its password or account part).
+Pacenote sends the set when it changes, at most every 5 minutes, and removes it when you switch sharing off, untick
+everything or sign out; a Google calendar that could not be read sends nothing. Home tells you about this once. A lead's
+Home has Whose calls (My calls, Team, All): the team's recent calls with a Team tag and the Team calendar of the next 36
+hours with Join.
+
+Phone: in Settings > Google Calendar > Phone you can show your calls in the Pacenote phone web app. It is off until you
+turn it on. Ticked calendars send each event's title, time, number of other people, call link and project to your
+Pacenote account, for your phone only; when a call you prepared in the current project is coming up, its Meeting Sheet
+goes too (never the Verbatim text, researched pages or the brief), only for a project that syncs to the server and is
+not private by default. Turning it off, unticking or signing out removes your events and sheets from the server.
 
 ## The tips window
 
@@ -496,10 +545,9 @@ local build without a key says so. The installer itself is on the download page,
 ## Not on Windows yet
 
 Notion's registers (decisions, risks, tasks), HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
-tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, an organization's shared registers
-(the rest of an organization is in Console), project memory (the
-model is installed, the indexing of the project folders is not), the call agent,
-the menu's other items and the team views. See docs/parity.md for the plan.
+tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, the company playbook and moving a project to another organization,
+the call agent,
+the menu's other items and the other team views. See docs/parity.md for the plan.
 
 ## Files and logs
 

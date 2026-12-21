@@ -236,7 +236,8 @@ class Registry:
             rows.append({"slug": p["slug"], "name": p["name"], "root": p["root"],
                          "missing": bool(p["root"]) and not os.path.isdir(norm(p["root"], home)),
                          "language": p.get("defaultLanguage") or "", "about": p.get("about") or "",
-                         "serverSync": p.get("serverSync") is True})
+                         "serverSync": p.get("serverSync") is True,
+                         "storage_mode": p.get("storage_mode") if p.get("storage_mode") in ("server", "server_copy") else "local"})
         cur = self.last_used if self.by_slug(self.last_used) else ""
         return {"projects": rows, "current": cur}
 
