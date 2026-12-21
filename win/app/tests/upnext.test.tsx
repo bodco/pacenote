@@ -15,7 +15,8 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-import { UpNext } from "../src/UpNext";
+import { UpNext, eventOf } from "../src/UpNext";
+import { LaunchPanel, fromPlan, launchStore, offered, planOf } from "../src/launch";
 import { GoogleCalendar } from "../src/GoogleCalendar";
 import { groups, parseUpNext, signinError, startsIn, whenText, type UpEvent } from "../src/calendar";
 import { translator } from "../src/i18n";
@@ -73,8 +74,38 @@ describe("Up next on Home", () => {
     expect(rows[1]!.textContent).toContain("missed");
     expect(rows[1]!.querySelector("button")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Start the call Weekly sync with Emily" }));
-    expect(c.startCall).toHaveBeenCalledWith(undefined, "Weekly sync with Emily");
+    // W15 (D11): the event's id and end go with the call (one call per meeting, the time coach); no link, no opening
+    expect(c.startCall).toHaveBeenCalledWith(undefined, "Weekly sync with Emily", { id: "k1@1", endMs: Date.parse(at(10, 30, 18)), link: false });
     await waitFor(() => expect(calls.find((x) => x.cmd === "pn_upnext_started")?.args).toEqual({ key: "k1@1" }));
+    expect(calls.some((x) => x.cmd === "pn_open_meeting")).toBe(false);
+  });
+
+  it("opens the meeting where the series opened before, with Wrong place (D11)", async () => {
+    const meet = { ...ev("k3@3", "now", 10, "Design review with Mike"), link: "https://meet.google.com/abc-defg-hij" };
+    const ways = [{ id: "chrome:Profile 1", kind: "chrome", label: "Chrome, Work (mike@example.com)" }, { id: "browser", kind: "browser", label: "Default browser" }];
+    answers = { pn_upnext: { enabled: true, accounts: [], events: [meet], empty: null }, pn_upnext_started: null,
+      pn_open_meeting: { platform: "meet", auto: true, ways, opened: "chrome:Profile 1" } };
+    const c = ctx();
+    render(<><LaunchPanel t={t} /><UpNext c={c} canStart goSettings={() => {}} /></>);
+    fireEvent.click(await screen.findByRole("button", { name: "Start the call Design review with Mike" }));
+    expect(c.startCall).toHaveBeenCalledWith(undefined, "Design review with Mike", expect.objectContaining({ id: "k3@3", link: true }));
+    expect(await screen.findByText("Opened in Chrome, Work (mike@example.com)")).toBeTruthy();
+    expect(calls.find((x) => x.cmd === "pn_open_meeting")?.args).toEqual({ link: meet.link, series: "Design review with Mike" });
+    fireEvent.click(screen.getByRole("button", { name: "Wrong place" }));
+    expect(await screen.findByText("Where should it open instead?")).toBeTruthy();
+    expect(calls.some((x) => x.cmd === "pn_open_meeting" && (x.args as { wrong?: boolean }).wrong === true)).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Default browser" }));
+    expect(await screen.findByText("Opened in Default browser")).toBeTruthy();
+    launchStore.set(null);
+  });
+
+  it("asks where when nothing is remembered and shows four places first", () => {
+    const ways = ["a", "b", "c", "d", "e"].map((id) => ({ id, kind: "chrome", label: id }));
+    const l = fromPlan("Weekly sync", "https://meet.google.com/x", planOf({ auto: false, ways }));
+    expect([l.opened, l.choosing]).toEqual([null, true]);
+    expect(offered(l)).toEqual({ list: ways.slice(0, 4), more: 1 });
+    expect(offered({ ...l, all: true }).more).toBe(0);
+    expect(eventOf({ ...ev("k9@9", "now", 10), end: "bad" }).endMs).toBeNull();
   });
 
   it("says why it is empty and points to Settings", async () => {

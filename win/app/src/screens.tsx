@@ -12,6 +12,8 @@ import { DictionaryCard } from "./dictionary";
 import { OnYouCard } from "./onyou";
 import { LocalAiCard } from "./localai";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
+import { LaunchPanel } from "./launch";
+import { FirstCheck } from "./w15help";
 import { noAi } from "./account";
 import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
@@ -168,6 +170,7 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
           <Title id="h">{t("firstrun.welcome.title")}</Title>
           <p>{t("firstrun.welcome.body")}</p>
           <p className="note">{t("firstrun.welcome.privacy")}</p>
+          <FirstCheck t={t} />
         </section>
       )}
       {name === "engine" && (
@@ -257,6 +260,16 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
           </select>
           <button type="submit" className="primary" disabled={!canStart}>{t("home.call.start")}</button>
         </div>
+        {c.setStandby && (
+          <div className="row">
+            <label>{t("call.startRecording")}{" "}
+              <select data-testid="standby" value={c.standby ? "speaks" : "now"} onChange={(e) => c.setStandby!(e.target.value === "speaks")}>
+                <option value="speaks">{t("call.startRecording.whenSpeaks")}</option>
+                <option value="now">{t("call.startRecording.now")}</option>
+              </select>
+            </label>
+          </div>
+        )}
         {c.modes && <StartOptions t={t} lang={c.lang} m={c.modes} report={c.report} />}
         {needsEngine && <p className="note">{t("home.call.needsEngine")} <button type="button" className="link" onClick={goSettings}>{t("nav.settings")}</button></p>}
         {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
@@ -265,6 +278,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
         <ContinueButton c={c} />
         {!needsEngine && <ReadyBanner t={t} goSettings={goSettings} />}
       </form>
+      <LaunchPanel t={t} />
       <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
       <PrepareCard c={c} />
       <OnYouCard t={t} report={c.report} open={(call) => { if (c.recent.some((r) => r.id === call)) openNotes(call); }} />
@@ -440,6 +454,14 @@ export function CallScreen({ c }: { c: Ctx }) {
         {call?.startedAt && call.state === "recording" ? ` ${elapsed(call.startedAt, c.now)}` : ""}
         {call ? `, ${linesText(t, call.lines)}` : ""}
       </p>
+      {call?.state === "standby" && (
+        <p className="row">
+          <span className="muted">{t("standby.waiting")}</span>
+          {/* W15 (A15): control/go, the same Start as the tips window and the strip */}
+          <button className="primary" data-testid="standby-go" onClick={() => invoke("pn_tips_action", { msg: { action: "start" } }).catch((e) => c.report("problem.start", e))}>{t("standby.startNow")}</button>
+        </p>
+      )}
+      <LaunchPanel t={t} />
       <div aria-live="polite">
         {lag && <p>{lag}</p>}
         {warn && <p className="warn">{warn}</p>}
@@ -460,6 +482,7 @@ export function AfterCall({ c, home }: { c: Ctx; home: () => void }) {
     <main className="screen" aria-labelledby="h">
       <Title id="h">{t("after.window")}</Title>
       {c.quality && <p data-testid="quality"><b>{summaryText(t, c.quality)}</b></p>}
+      {c.finishing && !c.notes && <p className="muted" aria-live="polite" data-testid="tail-finishing">{t("tw.tailFinishing")}</p>}
       {writing && <p aria-live="polite">{t("after.writing")}</p>}
       {c.notes?.error && <ProblemText t={t} what="problem.notesWrite" detail={c.notes.error} testId="problem-notes" />}
       {noAi(c) && !c.notes && <p className="muted">{t("after.noKey")}</p>}
