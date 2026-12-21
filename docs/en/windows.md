@@ -412,7 +412,8 @@ local build without a key says so. The installer itself is on the download page,
 ## Not on Windows yet
 
 Notion's registers (decisions, risks, tasks) and its local copy, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
-tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, organizations, project memory (the
+tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, an organization's shared registers
+(the rest of an organization is in Console), project memory (the
 model is installed, the indexing of the project folders is not), the call agent,
 the menu's other items and the team views. See docs/parity.md for the plan.
 
