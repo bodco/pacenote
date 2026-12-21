@@ -202,6 +202,13 @@ and what the plan keeps closed; Home says so in one line when you are signed out
 plan comes signed by the server and is checked on the PC with the line's key; offline nothing is taken away. The
 session stays in Windows Credential Manager (`<line>/pacenote_session`), the password is never kept.
 
+Two-factor sign-in is set up there too, as on the Mac: Turn on two-factor sign-in shows the key to type into an
+authenticator app (or a link that opens one on this PC), asks for its first code and then shows 10 recovery codes once,
+with Download and Copy; Close waits until you saved them. Replace phone or app, New recovery codes and Turn off ask for
+a current code or a recovery code first. Ask for Windows Hello when Pacenote opens your account keeps the saved sign-in
+closed after each start until Windows Hello (face, fingerprint or PIN) confirms it is you, or you sign in again; the
+switch stays in this PC's Credential Manager and is never sent.
+
 Console opens the web console in its own window, signed in with this PC's session (no Google there): the
 organization's people, teams and projects when you run something in it, else your own use and the plans. The window
 keeps nothing on disk, links that leave the console open in your browser, and signing out closes it.

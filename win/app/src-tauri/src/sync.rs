@@ -52,6 +52,9 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
     if !OPS.contains(&op) {
         return Err(format!("unknown sync step {op}"));
     }
+    if (op == "sync" || op == "remove") && crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked() {
+        return Ok(json!({ "ok": false, "error": "locked", "status": { "kind": "waiting" } }));
+    }
     let target = account::session_target(&line.credential_target);
     #[cfg(windows)]
     let saved = if op == "sync" || op == "remove" { crate::secret::get(&target)? } else { None };

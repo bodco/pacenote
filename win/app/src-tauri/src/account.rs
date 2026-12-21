@@ -9,7 +9,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// The requests the page may send; anything else is refused before Python starts.
-pub const OPS: &[&str] = &["methods", "login", "two_factor", "register", "verify", "resend", "forgot", "reset", "status", "rights", "logout", "console_handoff"];
+pub const OPS: &[&str] = &["methods", "login", "two_factor", "register", "verify", "resend", "forgot", "reset", "status", "rights", "logout", "console_handoff",
+    // W15 (G2): two-factor sign-in in Settings (pn_account two_factor_*)
+    "two_factor_status", "two_factor_setup", "two_factor_confirm", "two_factor_recovery", "two_factor_off"];
 
 /// W15 (parity G6): what the Console window does with a navigation (PacenoteServer.consoleNavigation): pages of the
 /// line's console stay in it, any other web or mail link opens in the browser, anything else is dropped.
@@ -97,6 +99,12 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
     let saved = crate::secret::get(&target)?;
     #[cfg(not(windows))]
     let saved: Option<String> = None;
+    let op = page.get("op").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    // W15 (G2): with the Windows Hello lock on, the saved session waits until it is unlocked in this run
+    if crate::hello::waits(&op, crate::hello::lock_on(&line.credential_target), crate::hello::unlocked(), saved.is_some()) {
+        let email = saved.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()).and_then(|v| v.get("email").and_then(|e| e.as_str()).map(str::to_string)).unwrap_or_default();
+        return Ok(json!({ "ok": false, "locked": true, "email": email }));
+    }
     let name = std::env::var("COMPUTERNAME").unwrap_or_default();
     let mut req = request(page, saved.as_deref(), &name)?;
     if req.get("op").and_then(|v| v.as_str()) == Some("console_handoff") {
@@ -115,6 +123,9 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
         format!("account: the core did not answer ({})", err.lines().last().unwrap_or("no output"))
     })?;
     let (keep, page_answer) = outcome(answer);
+    if matches!(keep, Keep::Save(_)) && !crate::hello::uses_session(&op) {
+        crate::hello::set_unlocked(true); // a new sign-in (password, code, Google) is proof too
+    }
     #[cfg(windows)]
     match keep {
         Keep::Save(s) => crate::secret::set(&target, &line.product_name, &s)?,

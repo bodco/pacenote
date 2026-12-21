@@ -9,6 +9,7 @@ pub mod diag;
 pub mod embed;
 pub mod links;
 pub mod history;
+pub mod hello;
 pub mod gcal;
 pub mod hotkeys;
 pub mod job;
@@ -1475,6 +1476,53 @@ async fn pn_account(app: AppHandle, bundled: State<'_, Bundled>, req: serde_json
     .map_err(|e| e.to_string())?
 }
 
+/// W15 (G2): the Windows Hello lock of the saved session (`hello.rs`): "get" says whether it is on and unlocked,
+/// "set" turns it on or off after Windows Hello confirms the owner, "unlock" opens the saved session for this run.
+#[tauri::command]
+async fn pn_account_lock(app: AppHandle, op: String, on: Option<bool>) -> Result<serde_json::Value, String> {
+    let l = line::current();
+    #[cfg(windows)]
+    let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd = { let _ = &app; 0isize };
+    let reason = if ui_lang() == "uk" { "відкрити ваш акаунт Pacenote" } else { "open your Pacenote account" }.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let id = l.credential_target.clone();
+        let verdict = |r: hello::Verdict| match r {
+            hello::Verdict::Verified => None,
+            hello::Verdict::Cancelled => Some(serde_json::json!({ "ok": false, "cancelled": true })),
+            hello::Verdict::Unavailable => Some(serde_json::json!({ "ok": false, "error": "unavailable" })),
+            hello::Verdict::Failed(e) => Some(serde_json::json!({ "ok": false, "error": e })),
+        };
+        match op.as_str() {
+            "get" => Ok(serde_json::json!({ "ok": true, "on": hello::lock_on(&id), "unlocked": hello::unlocked() })),
+            "unlock" => {
+                if let Some(no) = verdict(hello::verify(hwnd, &reason)) {
+                    return Ok(no);
+                }
+                hello::set_unlocked(true);
+                Ok(serde_json::json!({ "ok": true, "on": true, "unlocked": true }))
+            }
+            "set" => {
+                let on = on.ok_or("on is missing")?;
+                if let Some(no) = verdict(hello::verify(hwnd, &reason)) {
+                    return Ok(no);
+                }
+                #[cfg(windows)]
+                {
+                    let t = hello::lock_target(&id);
+                    if on { secret::set(&t, &l.product_name, "1")? } else { secret::delete(&t)? }
+                }
+                hello::set_unlocked(true);
+                Ok(serde_json::json!({ "ok": true, "on": on, "unlocked": true }))
+            }
+            _ => Err("Unknown step".into()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// W12 (parity B16, F5): the Local AI rows, `python -m livetips_m0.local_ai status` (nothing installed or started).
 #[tauri::command]
 async fn pn_local_ai(bundled: State<'_, Bundled>) -> Result<serde_json::Value, String> {
@@ -1615,6 +1663,15 @@ fn pn_notes_save(app: AppHandle, id: String) -> Result<Option<String>, String> {
     Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()))
 }
 
+/// W15 (G2): Download of the two-factor recovery codes (the Mac's pacenote-recovery-codes.txt). The text comes from
+/// the page, which got the codes in the core's answer; nothing is kept anywhere else.
+#[tauri::command]
+fn pn_recovery_codes_save(app: AppHandle, text: String) -> Result<Option<String>, String> {
+    let Some(path) = save_dialog(app.get_webview_window("main").as_ref(), "pacenote-recovery-codes.txt", "txt") else { return Ok(None) };
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()))
+}
+
 /// The Windows Save dialog over `owner`, for a Markdown ("md") or Word ("docx") file named `name` at first.
 #[cfg(windows)]
 fn save_dialog(owner: Option<&tauri::WebviewWindow>, name: &str, kind: &str) -> Option<PathBuf> {
@@ -1625,6 +1682,8 @@ fn save_dialog(owner: Option<&tauri::WebviewWindow>, name: &str, kind: &str) -> 
     }
     let (filter, ext) = if kind == "docx" {
         ("Word (*.docx)\0*.docx\0All files (*.*)\0*.*\0\0", "docx\0")
+    } else if kind == "txt" {
+        ("Text (*.txt)\0*.txt\0All files (*.*)\0*.*\0\0", "txt\0")
     } else {
         ("Markdown (*.md)\0*.md\0All files (*.*)\0*.*\0\0", "md\0")
     };
@@ -2545,7 +2604,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_project_sync, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started,
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
