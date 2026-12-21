@@ -10,6 +10,7 @@ per platform is in [docs/parity.md](../parity.md).
 - Windows 10 (2004 or newer) or Windows 11, 64-bit, with the WebView2 runtime (part of Windows 11 and of current
   Windows 10).
 - About 1 GB free disk for the speech engine (Python, its packages and the Small speech model), more for longer models.
+  An install or an update checks for about 1.5 GB free first, because the new packages are built beside the old ones.
 - No administrator rights: Pacenote installs for the signed-in user only.
 - A Claude API key for tips and notes. Without it a call is transcribed only.
 
@@ -22,7 +23,17 @@ per platform is in [docs/parity.md](../parity.md).
    Claude API key (you can skip it) and "You are ready". Later starts open Home.
 3. The speech engine step installs Python 3.13 from python-build-standalone and the packages, each checked against a
    pinned SHA-256, into `%APPDATA%\LiveTips` (Dev: `%APPDATA%\LiveTips-dev`). It takes a few minutes and shows its
-   progress. A new Pacenote version with new pins offers to update it in Settings.
+   progress. A new Pacenote version with new pins offers to update it in Settings: the packages are rebuilt from the
+   new list in a side folder and swapped in whole, so nothing old is left behind. If any step fails, or Pacenote is
+   closed half way, the Python and packages that worked before are put back untouched; calls start again once the
+   update has finished, so try it again when the connection is back. Downloads follow `HTTPS_PROXY` / `HTTP_PROXY` or
+   the proxy set in Windows (a proxy auto-config script is not read: set `HTTPS_PROXY` then) and time out instead of
+   hanging. A proxy setting that cannot be used is named, and a network failure says what could not be downloaded,
+   which host could not be reached and to check the connection or the proxy. The free disk is checked first, and the
+   message names the MB needed and free. Settings shows whether the engine is installed, its Python version and its
+   size, and removes it: Python, packages and models, the voice model too; your settings, calls and logs stay, and it
+   is refused while a call, a speed test or a preparation runs. The shell commands behind it are `pn_engine_info`
+   (also a fingerprint of the package list and the downloaded models) and `pn_engine_remove`.
 4. The speed test says in plain words whether this computer keeps up with live speech (calls stay on Small on Windows;
    if it does not keep up, the transcript lags and nothing is lost).
 5. The microphone step checks that Windows lets Pacenote use the microphone and opens Windows privacy settings when it
