@@ -209,6 +209,14 @@ a current code or a recovery code first. Ask for Windows Hello when Pacenote ope
 closed after each start until Windows Hello (face, fingerprint or PIN) confirms it is you, or you sign in again; the
 switch stays in this PC's Credential Manager and is never sent.
 
+## Privacy
+
+Settings > Privacy > Help improve Pacenote is the Mac's switch, on by default as there: it sends which features you
+use, errors by code, how fast things are and, per call, how many tips came and how they were rated (numbers only),
+never the words of a call, names, titles or files. Show what is sent writes the batches waiting to
+`usage\next-batch.json` in the app's folder and shows the file in Explorer. With the switch off nothing is kept or
+sent, and what was waiting is removed.
+
 Console opens the web console in its own window, signed in with this PC's session (no Google there): the
 organization's people, teams and projects when you run something in it, else your own use and the plans. The window
 keeps nothing on disk, links that leave the console open in your browser, and signing out closes it.

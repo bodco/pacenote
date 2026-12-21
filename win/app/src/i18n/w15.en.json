@@ -129,5 +129,7 @@
   "w15.lock.toggle": "Ask for Windows Hello when Pacenote opens your account",
   "w15.lock.sub": "Only when Pacenote starts with your saved sign-in: face, fingerprint or PIN. Kept in this PC's Credential Manager, never sent to the server.",
   "w15.lock.unavailable": "This PC has no Windows Hello (face, fingerprint or PIN) to ask for. Set it up in Windows Settings > Accounts > Sign-in options.",
-  "w15.lock.unlockSub": "Windows Hello opens your saved sign-in. You can also sign in again below."
+  "w15.lock.unlockSub": "Windows Hello opens your saved sign-in. You can also sign in again below.",
+  "w15.telemetry.previewHelp": "Writes the batches waiting to go to usage\\next-batch.json and shows the file in Explorer",
+  "w15.telemetry.shown": "{n} batches waiting, shown in Explorer."
 }

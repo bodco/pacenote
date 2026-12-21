@@ -79,6 +79,28 @@ function Check({ label, on, set, hint }: { label: string; on: boolean; set: (v: 
   );
 }
 
+/** W15 (G7): Settings > Privacy > Help improve Pacenote (the Mac's switch, on by default, D15) over the core's
+ *  analytics consent, and Show what is sent. */
+export function PrivacyCard({ t }: { t: T }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [shown, setShown] = useState<number | null>(null);
+  useEffect(() => {
+    optional<{ ok: boolean; on: boolean }>("pn_analytics", { op: "consent" }).then((r) => r.available && r.value.ok && setOn(r.value.on), () => {});
+  }, []);
+  if (on === null) return null;
+  const set = (v: boolean) => optional<{ ok: boolean; on: boolean }>("pn_analytics", { op: "consent", on: v }).then((r) => r.available && r.value.ok && setOn(r.value.on), () => {});
+  const preview = () => optional<{ ok: boolean; batches: number }>("pn_analytics", { op: "preview" }).then((r) => r.available && r.value.ok && setShown(r.value.batches), () => {});
+  return (
+    <Card id="h-privacy" title={t("usage.privacy")}>
+      <Check label={t("telemetry.toggle")} hint={t("telemetry.toggle.sub")} on={on} set={set} />
+      <p>
+        <button type="button" onClick={preview} title={t("w15.telemetry.previewHelp")}>{t("telemetry.preview")}</button>
+        {shown !== null && <span className="muted" data-testid="telemetry-shown"> {t("w15.telemetry.shown", { n: shown })}</span>}
+      </p>
+    </Card>
+  );
+}
+
 export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; onAppearance?: (mode: string) => void }) {
   const { view, available, error, save } = useSettings();
   const [names, setNames] = useState<string | null>(null);
@@ -182,6 +204,7 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
         </p>
         <p className="muted">{t(`set.appearance.${s.appearanceStyle}Desc`)} {t("set.appearance.hint")}</p>
       </Card>
+      <PrivacyCard t={t} />
       <HelpCard t={t} lang={lang} />
     </>
   );
