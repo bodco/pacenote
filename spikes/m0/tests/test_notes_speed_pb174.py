@@ -180,7 +180,7 @@ def test_a_failed_part_still_fails_the_notes(tmp_path):
     assert not CLY.place("2026-12-06-1000-pilot-sync.notes.md", tmp_path).exists()
 
 
-NOTES = """# Call notes: pilot sync
+NOTES = """# Call notes: Pilot sync
 ## Summary
 Mike and Emily went over the pilot.
 ## Topics

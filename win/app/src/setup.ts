@@ -15,6 +15,30 @@ export function progressLabel(p: Progress): string {
   return `package ${Math.min(p.done, p.total)} of ${p.total}`;
 }
 
+// PB-291: the installed engine as the card shows it. Commands: pn_engine_info -> EngineInfo, and pn_engine_remove
+// (refused with "End the call first" while a call runs; keeps config.json, calls, logs and asr_model.json).
+export type EngineInfo = {
+  /** installed Python version, "" when none */
+  python: string;
+  /** SHA-256 of the core.lock the venv was built from, "" when none */
+  lock: string;
+  /** disk taken by Python, the venv, the downloaded models and any install leftovers, in MB */
+  sizeMb: number;
+  /** downloaded speech models, "Systran/faster-whisper-small" */
+  models: string[];
+  /** Python and the venv are both there (the Settings card reads it through flow.ts engineInfo) */
+  installed?: boolean;
+  /** the same as python, under the name the Settings card reads */
+  version?: string;
+};
+
+/** One line for the card: "Python 3.13.18, 812 MB, models: Systran/faster-whisper-small". */
+export function describeEngine(i: EngineInfo): string {
+  if (!i.python) return "The speech engine is not installed.";
+  const models = i.models.length ? `models: ${i.models.join(", ")}` : "no speech models yet";
+  return `Python ${i.python}, ${i.sizeMb} MB, ${models}`;
+}
+
 /** What the install will do, in one sentence for the button's note. */
 export function describeTodo(s: Status): string {
   return s.ready ? "The speech engine is installed." : `To install: ${s.todo.join(", ")}. Nothing needs admin rights.`;

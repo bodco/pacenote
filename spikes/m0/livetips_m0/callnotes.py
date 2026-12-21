@@ -33,6 +33,14 @@ PART_CHARS = 25_000
 LANGS = call_language.NAMES
 
 
+def call_title(md, text: str = "") -> str:
+    """The call's title as the person typed it: the transcript header's "# Live transcript: <title>" (QA call 21.12:
+    the notes said "zoom live test with northwind", the file name's slug); the slug only for a transcript without it."""
+    m = re.match(r"\ufeff?# Live transcript:[ \t]*(.+)", text or "")
+    t = re.sub(r"\.app$", "", m.group(1).strip()) if m else ""
+    return t or re.sub(r"^\d{4}-\d\d-\d\d-\d{4}-", "", Path(str(md)).name.split(".")[0]).replace("-", " ")
+
+
 def call_lang(text: str, default: str = "uk") -> str:
     """0.9.1 (owner): the notes are written in the language the call was held in, not the app's interface language.
     The majority of the transcript lines' language tags ("[13:01:04] Я (uk): ..."), else the header's first language."""
@@ -1235,7 +1243,7 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
     text = src.read_text(encoding="utf-8", errors="replace")
     lang = notes_lang(md, text, lang, meta)
     L = call_language.language_name(lang)
-    title = re.sub(r"^\d{4}-\d\d-\d\d-\d{4}-", "", md.stem.split(".")[0]).replace("-", " ")
+    title = call_title(md, text)
     ps = parts(text)
     names = names_block(aliases or [], config)
     store = PA.load()      # PB-8: one snapshot for the whole run, so the prompts and the stamp agree
