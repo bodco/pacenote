@@ -233,6 +233,25 @@ describe("D9 and D10: meetings", () => {
     expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Zoom meeting", meLang: "en", uiLang: "en", standby: true } });
   });
 
+  it("D9, the calendar half: a call that begins now is offered by its title and starts with its event, not opened again", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    const event = { key: "k1", id: "ev1", account: "mike@example.com", title: "Weekly sync with Emily", start: "2026-12-21T10:00:00Z",
+      end: "2026-12-21T10:30:00Z", link: "https://meet.google.com/abc", place: "now", people: [] };
+    emit("pn://meeting-suggest", { app: "Google Meet", event });
+    const offer = await screen.findByTestId("meeting-offer");
+    expect(within(offer).getByRole("heading").textContent).toBe("Start tips for Weekly sync with Emily?");
+    answers.pn_call_start = null;
+    answers.pn_upnext_started = null;
+    fireEvent.click(within(offer).getByText("Start tips"));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
+    const args = (calls.find((c) => c.cmd === "pn_call_start")?.args as { args: Record<string, unknown> }).args;
+    expect(args.title).toBe("Weekly sync with Emily");
+    expect(args.eventId).toBe("ev1");
+    expect(calls.some((c) => c.cmd === "pn_open_meeting")).toBe(false);
+    expect(calls.find((c) => c.cmd === "pn_upnext_started")?.args).toEqual({ key: "k1" });
+  });
+
   it("a typed title wins over the offer's name, Not now hides the banner, the shell's null hides it too", async () => {
     answers.pn_meeting_offer = { app: "Microsoft Teams" };
     answers.pn_meeting_dismiss = null;

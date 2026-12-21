@@ -4,6 +4,7 @@ import type { Choice } from "./choice";
 import type { Lang, T } from "./i18n";
 import type { Progress, Status } from "./setup";
 import type { ModesCtx } from "./modesview";
+import type { UpEvent } from "./calendar";
 
 export type Line = { line: string; productName: string; identifier: string; api: string; badge?: string };
 export type Core = { python: string; root: string; source: string };
@@ -48,6 +49,8 @@ export type Ctx = {
   continueCall: (title: string) => void;
   /** D9: the meeting app that took the microphone (Home banner), or null. */
   meetingOffer: string | null;
+  /** D9, the calendar half: the Up next event the offer is for, or null for a meeting app alone. */
+  meetingEvent: UpEvent | null;
   dismissOffer: () => void;
   meetingPrefs: MeetingPrefs | null;
   setMeetingPrefs: (p: MeetingPrefs) => void;

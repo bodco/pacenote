@@ -1,7 +1,7 @@
 // W15 (H14): the page's marks for the stall watch: the screen and the page's long tasks; the shell times the commands
 // (stall.rs, its dispatcher), because Tauri 2's invoke is read-only.
 import { describe, expect, it, vi } from "vitest";
-import { installStallWatch, markAction, markScreen, markStall } from "../src/stallwatch";
+import { installStallWatch, markAction, markScreen, markStall, markSwitch } from "../src/stallwatch";
 
 describe("the stall watch of the page (H14)", () => {
   it("never replaces a read-only invoke and still sends the screen and the long tasks", async () => {
@@ -31,6 +31,17 @@ describe("the stall watch of the page (H14)", () => {
     expect(() => installStallWatch(w)).not.toThrow();
     markScreen("settings");                                 // the marks still go out
     expect(invoke).toHaveBeenCalledWith("pn_ui_mark", { screen: "settings" });
+  });
+
+  it("sends the call page's switch time (PB-164)", () => {
+    const invoke = vi.fn(async () => "ok");
+    const internals = {};
+    Object.defineProperty(internals, "invoke", { value: invoke });
+    installStallWatch({ __TAURI_INTERNALS__: internals } as unknown as Window);
+    markSwitch(84.4);
+    markSwitch(3, true);
+    markSwitch(-1);
+    expect(invoke.mock.calls).toEqual([["pn_ui_mark", { switch: 84 }], ["pn_ui_mark", { switch: 3, cached: true }]]);
   });
 
   it("does nothing outside the app", () => {

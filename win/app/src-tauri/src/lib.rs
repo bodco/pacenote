@@ -104,7 +104,7 @@ impl Shortcuts {
 
 /// D9: the meeting app that holds the microphone now and was offered (its pid and name), for a window that opens later.
 #[derive(Default)]
-struct Offer(Mutex<Option<(u32, String)>>);
+struct Offer(Mutex<Option<(u32, String, Option<serde_json::Value>)>>);
 
 /// The window's language (pn_set_lang), for the toasts.
 static UI_LANG: Mutex<String> = Mutex::new(String::new());
@@ -189,6 +189,8 @@ fn meeting_watch(app: AppHandle, slot: Arc<Mutex<Option<Child>>>, bundled: Optio
     let shell_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
     let me = std::process::id();
     let mut asked: std::collections::HashSet<u32> = Default::default();
+    let mut asked_events: std::collections::HashSet<String> = Default::default();
+    let mut cal: Option<(u64, serde_json::Value)> = None;
     let mut tick = 0u64;
     loop {
         std::thread::sleep(std::time::Duration::from_secs(meeting::STEP_S));
@@ -219,41 +221,63 @@ fn meeting_watch(app: AppHandle, slot: Arc<Mutex<Option<Child>>>, bundled: Optio
         let Some(exe) = meeting::audiocap(bundled.as_deref(), &data) else { continue };
         let Some(h) = meeting::holders_now(&exe).map(|l| meeting::without_ours(l, &data, shell_dir.as_deref(), me)) else { continue };
         let current = app.state::<Offer>().0.lock().ok().and_then(|g| g.clone());
-        if let Some((pid, _)) = current {
+        if let Some((pid, _, _)) = current {
             if !h.iter().any(|x| x.pid == pid) {
                 set_offer(&app, None); // the meeting app let go: the banner goes
+            }
+        }
+        // D9, the calendar half (AutoStart.check): a Google Calendar call that begins now, while another app holds
+        // the microphone (a browser call too), is offered once with its title; the calendar is read every 5 minutes
+        if !h.is_empty() && !gcal::load(&data).is_empty() {
+            let now = gcal::now_s();
+            if cal.as_ref().is_none_or(|(at, _)| now.saturating_sub(*at) >= meeting::CAL_EVERY_S) {
+                let ev = sidecar::probe_here(bundled.clone()).ok().and_then(|core| gcal::events_for_share(&core.python, &core.root, &data));
+                cal = Some((now, ev.unwrap_or(serde_json::Value::Null)));
+            }
+            if let Some((ev, name)) = cal.as_ref().and_then(|(_, ev)| meeting::calendar_offer(ev, &h, now as i64, &asked_events)) {
+                asked_events.insert(ev["key"].as_str().unwrap_or_default().to_string());
+                h.iter().for_each(|x| { asked.insert(x.pid); }); // the same meeting is not offered again by its app
+                let title = ev["title"].as_str().unwrap_or_default().to_string();
+                tips::log_window(&data, &format!("meeting suggest: a calendar call begins and {name} holds the microphone"));
+                set_offer(&app, Some((h[0].pid, name.clone(), Some(ev))));
+                toast(&app, &meeting::event_title(&window_lang(), &title), meeting::texts(&window_lang(), &name).suggest_body);
+                continue;
             }
         }
         if let Some((pid, name)) = meeting::next_offer(&h, &asked) {
             asked.insert(pid);
             tips::log_window(&data, &format!("meeting suggest: {name} holds the microphone, offering to start tips"));
-            set_offer(&app, Some((pid, name.to_string())));
+            set_offer(&app, Some((pid, name.to_string(), None)));
             let t = meeting::texts(&window_lang(), name);
             toast(&app, &t.suggest_title, t.suggest_body);
         }
     }
 }
 
-fn set_offer(app: &AppHandle, offer: Option<(u32, String)>) {
+fn set_offer(app: &AppHandle, offer: Option<(u32, String, Option<serde_json::Value>)>) {
     let st = app.state::<Offer>();
     let Ok(mut g) = st.0.lock() else { return };
-    if g.as_ref().map(|o| o.0) == offer.as_ref().map(|o| o.0) {
+    let id = |o: &Option<(u32, String, Option<serde_json::Value>)>| o.as_ref().map(|o| (o.0, o.2.as_ref().map(|e| e["key"].clone())));
+    if id(&g) == id(&offer) {
         return;
     }
-    let name = offer.as_ref().map(|o| o.1.clone());
+    let view = MeetingOffer { app: offer.as_ref().map(|o| o.1.clone()), event: offer.as_ref().and_then(|o| o.2.clone()) };
     *g = offer;
-    let _ = app.emit("pn://meeting-suggest", MeetingOffer { app: name });
+    let _ = app.emit("pn://meeting-suggest", view);
 }
 
 #[derive(Clone, Serialize)]
 struct MeetingOffer {
     app: Option<String>,
+    /// D9: the calendar call the offer is for (the core's Up next event), or None for a meeting app alone.
+    event: Option<serde_json::Value>,
 }
 
 /// The offer on Home now (a window opened after the toast), or None.
 #[tauri::command]
 fn pn_meeting_offer(offer: State<'_, Offer>) -> MeetingOffer {
-    MeetingOffer { app: offer.0.lock().ok().and_then(|g| g.as_ref().map(|o| o.1.clone())) }
+    let g = offer.0.lock().ok().and_then(|g| g.clone());
+    MeetingOffer { app: g.as_ref().map(|o| o.1.clone()), event: g.and_then(|o| o.2) }
 }
 
 /// Not now on the Home banner: the banner goes, this process is not asked about again.
@@ -1707,6 +1731,13 @@ fn analytics_step(app: &AppHandle, args: &[String]) {
     }
 }
 
+/// W15 (G7): one action event from the shell (AnalyticsTracker.action), off the main thread.
+pub fn track_action(app: &AppHandle, name: &str, scr: &str) {
+    let Ok(args) = analytics::action_args(name, scr) else { return };
+    let app = app.clone();
+    std::thread::spawn(move || analytics_step(&app, &args));
+}
+
 /// app_launch now, then this week's calls of every project and a send after 60 s and every hour (AnalyticsTracker).
 fn analytics_loop(app: AppHandle) {
     analytics_step(&app, &["launch".into()]);
@@ -2205,18 +2236,23 @@ async fn pn_call_followup(
 /// the call's items out of its register (`livetips_m0.call_files`); never while a call runs.
 #[tauri::command]
 async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String) -> Result<serde_json::Value, String> {
-    if op != "select" && op != "delete" {
+    if !["select", "delete", "notion_plan", "notion"].contains(&op.as_str()) {
         return Err("Unknown step".into());
     }
-    if op == "delete" && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
+    if (op == "delete" || op == "notion") && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
         return Err("A call is running: delete it after the call".into());
     }
     let md = calls::transcript(&project_dir(&app)?, &id)?;
     let (core, data) = core_and_data(&bundled)?;
-    off_main(move || {
-        let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_files");
-        c.arg(&op).arg("--file").arg(&md);
-        one_shot(c)
+    off_main(move || match op.as_str() {
+        // W15 (C11): the Notion step, before the files (its record goes to the Recycle Bin with them)
+        "notion_plan" => one_shot(notion::delete_cmd(&core.python, &core.root, &data, "plan", &md)),
+        "notion" => one_shot(notion::delete_now(&core.python, &core.root, &data, &md)),
+        _ => {
+            let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_files");
+            c.arg(&op).arg("--file").arg(&md);
+            one_shot(c)
+        }
     })
     .await
 }
@@ -2542,6 +2578,26 @@ fn judge_leftovers(app: AppHandle) {
     });
 }
 
+/// PB-257 (CallEngine.scheduleNightJudge): on the owner's PC (`qualityEveryCall` in settings.json) the calls a day or
+/// week cap sent to the night are read again from 01:05 local time (`quality_judge --leftover` lists them only inside
+/// the night window, or when too old to close them as expired) and judged one by one while no call is on. A check a
+/// minute against the wall clock, so a PC asleep at 01:05 does it on a wake before 06:00.
+fn night_judge_loop(app: AppHandle) {
+    let mut last: Option<String> = None;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        let Ok((_, data)) = core_and_data(&app.state::<Bundled>()) else { continue };
+        if !settings::flag(&settings::read(&data), "qualityEveryCall", false) {
+            continue;
+        }
+        if let Some(night) = judge::night_due(&chrono_now(), last.as_deref()) {
+            tips::log_window(&data, &format!("judge: the night pass of {night}"));
+            last = Some(night);
+            judge_leftovers(app.clone());
+        }
+    }
+}
+
 /// W15 (H14): the page's marks for the stall watch: the screen it shows, an action that ended (a command and its
 /// milliseconds), or a long task of the webview's own main thread (written as a stall line at once).
 /// W15 (H14): each command's own time on the main thread, for the stall line's last action. The page cannot time its
@@ -2560,8 +2616,13 @@ where
 }
 
 #[tauri::command]
-async fn pn_ui_mark(screen: Option<String>, action: Option<String>, ms: Option<u64>, stall: Option<u64>) -> Result<(), String> {
+async fn pn_ui_mark(screen: Option<String>, action: Option<String>, ms: Option<u64>, stall: Option<u64>, switch: Option<u64>, cached: Option<bool>) -> Result<(), String> {
     stall::mark(screen.as_deref(), action.as_deref().zip(ms));
+    if let Some(ms) = switch.filter(|ms| *ms < 600_000) {
+        // H14 (PB-164): the call page's switch time, for tools/stall_report.py --switches
+        let data = line::data_dir(&line::current(), line::appdata())?;
+        stall::write(&data, &stall::switch_line(ms, cached.unwrap_or(false)));
+    }
     if let Some(ms) = stall.filter(|ms| *ms > stall::BUDGET_MS && *ms < 600_000) {
         let data = line::data_dir(&line::current(), line::appdata())?;
         stall::write(&data, &stall::stall_line(ms));
@@ -3153,6 +3214,9 @@ pub fn run() {
             std::thread::spawn(move || finish_left_tails(tails_core));
             // W15 (C4): the quality judge's leftovers from before
             judge_leftovers(app.handle().clone());
+            // PB-257: the owner's night pass from 01:05
+            let nhandle = app.handle().clone();
+            std::thread::spawn(move || night_judge_loop(nhandle));
             // W15 (H14): the stall watch, a probe a second to the main thread, stalls and a heartbeat in logs/app.log
             if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
                 let h = app.handle().clone();

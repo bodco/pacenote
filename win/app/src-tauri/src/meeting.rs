@@ -112,12 +112,87 @@ pub fn next_offer(holders: &[Holder], asked: &HashSet<u32>) -> Option<(u32, &'st
     holders.iter().find_map(|h| meeting_app(&h.exe).filter(|_| !asked.contains(&h.pid)).map(|a| (h.pid, a)))
 }
 
+/// D9, the calendar half (AutoStart.candidates): a call begins now when it started up to 5 minutes ago or starts in
+/// the next 5 minutes.
+pub const CAL_WINDOW_S: i64 = 300;
+/// The calendar is read again for the offer at most this often (the core asks Google each time).
+pub const CAL_EVERY_S: u64 = 300;
+
+/// An ISO time with a zone (`2026-12-21T10:00:00+02:00`, `...Z`, fractions allowed) as Unix seconds; None for an
+/// all-day date or anything else.
+pub fn iso_secs(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[10] != b'T' {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| s.get(r).and_then(|x| x.parse::<i64>().ok());
+    let (y, mo, d, h, mi, se) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
+    let mut i = 19;
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        while b.get(i).is_some_and(|c| c.is_ascii_digit()) {
+            i += 1;
+        }
+    }
+    let off = match b.get(i)? {
+        b'Z' => 0,
+        b'+' | b'-' => {
+            let sign = if b[i] == b'-' { -1 } else { 1 };
+            sign * (n(i + 1..i + 3)? * 3600 + n(i + 4..i + 6)? * 60)
+        }
+        _ => return None,
+    };
+    let yy = if mo <= 2 { y - 1 } else { y };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3600 + mi * 60 + se - off)
+}
+
+/// The app an event's call runs in, by its link, for the offer's words.
+pub fn link_app(link: &str) -> Option<&'static str> {
+    let l = link.to_ascii_lowercase();
+    if l.contains("zoom.") {
+        Some("Zoom")
+    } else if l.contains("teams.microsoft") || l.contains("teams.live") {
+        Some("Microsoft Teams")
+    } else if l.contains("meet.google") {
+        Some("Google Meet")
+    } else {
+        None
+    }
+}
+
+/// D9, the calendar half (AutoStart.check): with the microphone held by another app (a browser call too: Google
+/// Meet), the first Up next event that begins now and was not offered yet. Its key goes to `asked`; the answer is
+/// the event as the core gave it and the name of the app for the words.
+pub fn calendar_offer(events: &Value, holders: &[Holder], now: i64, asked: &HashSet<String>) -> Option<(Value, String)> {
+    if holders.is_empty() {
+        return None;
+    }
+    let e = events.as_array()?.iter().find(|e| {
+        let key = e["key"].as_str().unwrap_or_default();
+        !key.is_empty() && !asked.contains(key) && e["start"].as_str().and_then(iso_secs).is_some_and(|s| (s - now).abs() <= CAL_WINDOW_S)
+    })?;
+    let by_holder = holders.iter().find_map(|h| meeting_app(&h.exe));
+    let app = e["link"].as_str().and_then(link_app).or(by_holder).unwrap_or("A meeting app");
+    Some((e.clone(), app.to_string()))
+}
+
 /// The words of the toasts, in the window's language.
 pub struct Texts {
     pub suggest_title: String,
     pub suggest_body: &'static str,
     pub end_title: &'static str,
     pub end_body: &'static str,
+}
+
+/// D9: the toast's title for a calendar call (the Mac's auto.title).
+pub fn event_title(lang: &str, title: &str) -> String {
+    let t = if title.trim().is_empty() { if lang == "uk" { "цього мітингу" } else { "this meeting" } } else { title.trim() };
+    if lang == "uk" { format!("Почати підказки для {t}?") } else { format!("Start tips for {t}?") }
 }
 
 pub fn texts(lang: &str, app: &str) -> Texts {
@@ -204,6 +279,38 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn iso_times_with_a_zone_are_unix_seconds() {
+        assert_eq!(iso_secs("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(iso_secs("2026-12-21T08:00:00Z"), Some(1797840000));
+        assert_eq!(iso_secs("2026-12-21T10:00:00+02:00"), iso_secs("2026-12-21T08:00:00Z"));
+        assert_eq!(iso_secs("2026-12-21T08:00:00.500Z"), iso_secs("2026-12-21T08:00:00Z"));
+        assert_eq!(iso_secs("2026-12-21T03:00:00-05:00"), iso_secs("2026-12-21T08:00:00Z"));
+        assert_eq!(iso_secs("2026-12-21"), None);
+        assert_eq!(iso_secs("2000-03-01T00:00:00Z"), Some(951_868_800));
+    }
+
+    #[test]
+    fn a_calendar_call_that_begins_now_is_offered_once_while_the_microphone_is_held() {
+        let now = iso_secs("2026-12-21T10:02:00Z").unwrap();
+        let ev = json!([
+            {"key": "a", "id": "1", "title": "Later", "start": "2026-12-21T11:00:00Z", "end": "2026-12-21T12:00:00Z", "link": null},
+            {"key": "b", "id": "2", "title": "Weekly sync with Mike", "start": "2026-12-21T10:00:00Z", "end": "2026-12-21T10:30:00Z", "link": "https://meet.google.com/abc"},
+        ]);
+        let chrome = vec![h(7, "chrome.exe", "C:\\Chrome\\chrome.exe")];
+        let mut asked = HashSet::new();
+        assert_eq!(calendar_offer(&ev, &[], now, &asked), None); // nobody holds the microphone
+        let (e, app) = calendar_offer(&ev, &chrome, now, &asked).unwrap();
+        assert_eq!((e["title"].as_str(), app.as_str()), (Some("Weekly sync with Mike"), "Google Meet"));
+        asked.insert("b".to_string());
+        assert_eq!(calendar_offer(&ev, &chrome, now, &asked), None);
+        let late = iso_secs("2026-12-21T10:06:00Z").unwrap();
+        assert_eq!(calendar_offer(&ev, &chrome, late, &HashSet::new()), None); // more than 5 minutes after its start
+        let zoom = vec![h(8, "Zoom.exe", "C:\\Zoom\\Zoom.exe")];
+        let ev2 = json!([{"key": "c", "title": "Demo", "start": "2026-12-21T10:05:00Z", "link": null}]);
+        assert_eq!(calendar_offer(&ev2, &zoom, now, &HashSet::new()).map(|x| x.1), Some("Zoom".to_string()));
     }
 
     #[test]

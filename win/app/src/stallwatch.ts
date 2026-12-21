@@ -39,6 +39,12 @@ export function markStall(ms: number) {
   if (ms > BUDGET_MS) mark({ stall: Math.round(ms) });
 }
 
+/** PB-164 (SwitchTiming): the call page opened and its data is on screen after `ms`; the shell writes
+ *  "call page: switch <ms> ms" to app.log, the line `tools/stall_report.py --switches` reads. */
+export function markSwitch(ms: number, cached = false) {
+  if (ms >= 0 && ms < 600_000) mark(cached ? { switch: Math.round(ms), cached } : { switch: Math.round(ms) });
+}
+
 /** Once at start: watches the page's long tasks. Reads invoke only to send the marks, never replaces it (it is
  *  read-only in Tauri 2, and a throw here would leave the window empty). Safe without Tauri. */
 export function installStallWatch(w: Window & { __TAURI_INTERNALS__?: Internals } = window) {

@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import type { CallView, Quality } from "./call";
 import type { Choice } from "./choice";
+import type { UpEvent } from "./calendar";
 import { problemOf, type CallEvent, type CallRow, type Ctx, type MeetingPrefs, type NotesState, type Overview, type Problem, type Update } from "./ctx";
 import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
@@ -24,7 +25,7 @@ import { prepBaseFor, setPrepared } from "./prep";
 import { StatsScreen } from "./stats";
 import { TeamScreen, teamOrgs, type Org } from "./team";
 import { markScreen } from "./stallwatch";
-import { screenView } from "./screenview";
+import { action, screenView } from "./screenview";
 
 type Screen = "home" | "settings" | "stats" | "team";
 
@@ -84,6 +85,7 @@ export function App() {
   const [updBusy, setUpdBusy] = useState(false);
   const noticeView = useNotices();
   const [meetingOffer, setMeetingOffer] = useState<string | null>(null);
+  const [meetingEvent, setMeetingEvent] = useState<UpEvent | null>(null);
   const [meetingPrefs, setMeetingPrefsState] = useState<MeetingPrefs | null>(null);
   const [claudeCode, setClaudeCode] = useState(false);
   const [projectKey, setProjectKey] = useState("0");
@@ -149,7 +151,7 @@ export function App() {
     // W15 (H13): the saved look (light, dark or as Windows)
     optional<SettingsView>("pn_settings_get").then((r) => r.available && applyAppearance(r.value.settings.appearance, r.value.settings.appearanceStyle), () => {});
     followSystemMode();
-    optional<{ app: string | null }>("pn_meeting_offer").then((r) => r.available && setMeetingOffer(r.value.app), () => {});
+    optional<{ app: string | null; event?: UpEvent | null }>("pn_meeting_offer").then((r) => { if (r.available) { setMeetingOffer(r.value.app); setMeetingEvent(r.value.event ?? null); } }, () => {});
     optional<MeetingPrefs>("pn_meeting_prefs").then((r) => r.available && setMeetingPrefsState(r.value), () => {});
     invoke<CallView | null>("pn_call_state").then((v) => {
       if (v) {
@@ -192,7 +194,7 @@ export function App() {
           setScreen(e.payload);
         }
       }),
-      listen<{ app: string | null }>("pn://meeting-suggest", (e) => setMeetingOffer(e.payload.app)),
+      listen<{ app: string | null; event?: UpEvent | null }>("pn://meeting-suggest", (e) => { setMeetingOffer(e.payload.app); setMeetingEvent(e.payload.event ?? null); }),
       listen<{ text: string }>("pn://setup-line", (e) => {
         const p = parseProgress(e.payload.text);
         if (p) setProgress(p);
@@ -264,6 +266,7 @@ export function App() {
     startCall: (titleIfEmpty?: string, override?: string, event?: CallEvent) => {
       setErr(null);
       setMeetingOffer(null);
+      setMeetingEvent(null);
       setLastFile(null);
       setNotes(null);
       setQuality(null);
@@ -288,6 +291,7 @@ export function App() {
     continueCall: (name: string) => {
       setErr(null);
       setMeetingOffer(null);
+      setMeetingEvent(null);
       setLastFile(null);
       setNotes(null);
       setQuality(null);
@@ -307,14 +311,17 @@ export function App() {
     call, now, ending,
     endCall: () => {
       setEnding(true);
+      action("end_call", "home"); // G7: the main window's End call
       invoke("pn_call_stop").catch((e) => {
         setEnding(false);
         report("problem.stop", e);
       });
     },
     meetingOffer,
+    meetingEvent,
     dismissOffer: () => {
       setMeetingOffer(null);
+      setMeetingEvent(null);
       optional("pn_meeting_dismiss").catch(() => {});
     },
     meetingPrefs,
