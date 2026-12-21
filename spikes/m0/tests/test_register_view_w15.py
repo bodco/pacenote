@@ -33,3 +33,22 @@ def test_a_tick_moves_an_item_to_done_and_back(tmp_path):
             raise AssertionError("refused")
         except ValueError:
             pass
+
+
+def test_items_written_in_call_folders_show_and_a_tick_lands_where_the_item_is(tmp_path):
+    """A call writes its register in its call folder (as on main); On you reads every register of the project."""
+    from livetips_m0 import commitments as C, register_view as V
+    live = tmp_path / "live"
+    folder = live / "2026-12-21-weekly"
+    folder.mkdir(parents=True)
+    C.record_call(folder, call="2026-12-21-1000-weekly.app.md", project="Acme", title="Weekly", people={}, theirs=[],
+                  actions=[{"what": "send the plan to Emily", "due": "Friday"}])
+    C.record_call(live, call="2026-12-14-1000-weekly.app.md", project="Acme", title="Weekly", people={}, theirs=[],
+                  actions=[{"what": "book the demo room", "due": ""}])
+    v = V.view(live)
+    texts = sorted(i["text"] for i in v["mine"])
+    assert texts == ["book the demo room", "send the plan to Emily"]
+    cid = next(i["id"] for i in v["mine"] if i["text"] == "send the plan to Emily")
+    v = V.act(live, "done", cid)
+    assert [i["text"] for i in v["done"]] == ["send the plan to Emily"]
+    assert [i["status"] for i in C.load(folder)] == ["done"] and C.load(live)[0]["status"] != "done"

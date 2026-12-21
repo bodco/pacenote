@@ -1,4 +1,5 @@
 """W15 (parity A16, PB-130): continue an ended call on Windows (resumable_call.py; ResumableCallCore.swift)."""
+import os
 import datetime as dt
 import io
 import json
@@ -23,7 +24,8 @@ def test_the_ended_call_is_offered_for_60_minutes_with_its_request_plus_resume_f
     assert o == {"file": md, "title": "Weekly with Mike", "until": "2026-12-21T11:00:00", "parts": 1}
     r = rc.start_request(data, T0 + dt.timedelta(minutes=5))
     assert r == {**req, "title": "Weekly with Mike", "resume_file": md}, "the part 1 request, renamed, plus resume_file"
-    assert rc.offer(data, T0, page=md.upper()) is not None, "Windows paths compare without case"
+    if os.name == "nt":
+        assert rc.offer(data, T0, page=md.upper()) is not None, "Windows paths compare without case"
     assert rc.offer(data, T0, page=md + "x") is None, "another call's page shows no button"
     assert rc.offer(data, T0 + dt.timedelta(minutes=60)) is None and rc.load(data) is None, "the window passed: the offer ends"
 
