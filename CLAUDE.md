@@ -44,7 +44,7 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     the real screen and encoders), staged and copied the same way. Build both with `CARGO_TARGET_DIR` set when C: is full.
     In `win/app/src-tauri/src`: `call.rs` starts and stops the recorder (`control/start.json`), `tips.rs` runs the
     tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
-    and the notes, `secret.rs` keeps the Claude key in Credential Manager, `account.rs` keeps the Pacenote account's session there
+    and the notes, `secret.rs` keeps the Claude key in Credential Manager, `ai.rs` the OpenAI and Gemini keys (`/openai_api`, `/gemini_api`) and Settings > AI through the core's `livetips_m0.ai_setup` (routes per job, the switch, health, model lists; its plan `state/ai-plan.json` reaches every AI child through `tips::ai_env`, the card is `src/aiview.tsx`), `account.rs` keeps the Pacenote account's session there
     (`<credentialTarget>/pacenote_session`) and runs the core's `livetips_m0.pn_account` (sign-in, signed entitlements,
     checked with `ed25519_pure.py`); its op `console_handoff` opens the web console in the window `console` (`pn_console_open`), `speakers.rs` pushes `<stem>.speakers.json` to the tips page, Local AI rows come
     from `livetips_m0.local_ai`; without a Claude key the AI goes through Claude Code (route `code`, `tips::ai_route`), `hotkeys.rs` holds the call's

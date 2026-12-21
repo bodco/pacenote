@@ -242,6 +242,20 @@ as on the Mac, each checked before it is used). Then the model runs on this PC w
 tips you said for the call's numbers and matches topics by meaning, and it stops by itself after 10 minutes without
 use. No text leaves the PC for it. Project memory (indexing the project folders) comes later.
 
+## AI
+
+Settings > AI chooses the AI of each job (preparation, during the call, after the call) from the ones you connected,
+as on the Mac: the Claude API key, your Claude account (Claude Code), your ChatGPT account (the Codex CLI), an OpenAI or
+Gemini key, or a local model through Ollama (never for live tips, it is too slow for a call). Paste an OpenAI or Gemini
+key there; it is kept in Windows Credential Manager and only reaches the AI process that needs it. Sign in opens the
+Claude or ChatGPT sign-in in a console window. A newly connected account takes the preparation and after the call; a
+job whose AI goes away moves to one that is there. With Switch to the next AI automatically on, a job that hits a usage
+limit, no credit, a rejected key or a sign-out goes to the next AI in the order you set, and back once its own answers.
+The dot next to the title is green when every job has a working AI, amber when an AI no job uses is out, red when a
+key was rejected, the credit is gone or a job has no AI; the lines under it say which and what to do. Check now asks
+one AI a one-word question. The OpenAI and Gemini model of each job comes from the provider's own list (with your key,
+kept for 6 hours), newest first; a model with no known price is marked.
+
 ## The tips window
 
 The tips window's buttons work as on the Mac: rate a tip (used, partly, not useful, with a reason), edit or hide a

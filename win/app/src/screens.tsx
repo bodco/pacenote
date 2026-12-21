@@ -11,6 +11,7 @@ import { W15SettingsCards } from "./w15settings";
 import { DictionaryCard } from "./dictionary";
 import { OnYouCard } from "./onyou";
 import { LocalAiCard } from "./localai";
+import { AiCard } from "./aiview";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
 import { noAi } from "./account";
 import { Markdown } from "./markdown";
@@ -353,6 +354,7 @@ export function Settings({ c }: { c: Ctx }) {
       <Title id="h">{t("settings.title")}</Title>
       <SettingsSearch t={t} within={page} />
       <AccountCard t={t} lang={c.lang} />
+      <AiCard t={t} lang={c.lang} />
       <section className="card" aria-labelledby="h-key">
         <h2 id="h-key">{t("settings.key.title")}</h2>
         {c.hasKey ? (
