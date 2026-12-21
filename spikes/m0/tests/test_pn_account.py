@@ -74,6 +74,7 @@ class Fake:
         self.refresh_status = 200
         self.records = [ent_record()]
         self.sessions = 0
+        self.handoff = (200, {"url": "https://console.example.com/auth/app?t=one-time"})
 
     def answer(self, method, path, body, auth):
         self.seen.append((method, path, body, auth))
@@ -112,6 +113,8 @@ class Fake:
                          "offline_grace_days": 14, "beta": {"all_plans_free": True}}
         if path == "/v1/catalog":
             return 404, {}
+        if path == "/v1/console/handoff":
+            return self.handoff
         return 404, {}
 
 
@@ -298,3 +301,26 @@ def test_main_reads_stdin_and_prints_one_json(server, tmp_path, monkeypatch, cap
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps({"op": "methods"}).encode())))
     assert A.main(["--api", server.api, "--keys", json.dumps(KEYS)]) == 0
     assert json.loads(capsys.readouterr().out) == {"ok": True, "google": True, "email": True}
+
+
+def test_the_console_gets_a_one_time_link_on_its_own_host_and_the_turned_over_session(server, tmp_path):
+    s = {"refresh_token": "pnr_old", "email": "mike@example.com", "user_id": USER, "device_id": DEVICE}
+    out = run(server, tmp_path, op="console_handoff", session=s, console="https://console.example.com")
+    assert out["ok"] and out["url"] == "https://console.example.com/auth/app?t=one-time"
+    assert out["session"]["refresh_token"].startswith("pnr_rotated_"), "the refreshed session is saved"
+    body = next(b for m, p, b, a in server.seen if p == "/v1/console/handoff")
+    assert body == {"next": "/me"} and next(a for m, p, b, a in server.seen if p == "/v1/console/handoff").startswith("Bearer ")
+    assert run(server, tmp_path, op="console_handoff", session=s, console="https://console.example.com", next="/org/x")["url"]
+    assert next(b for m, p, b, a in reversed(server.seen) if p == "/v1/console/handoff") == {"next": "/org/x"}
+    server.handoff = (200, {"url": "https://evil.example.org/auth/app?t=1"})
+    out = run(server, tmp_path, op="console_handoff", session=s, console="https://console.example.com")
+    assert "url" not in out and out["console_error"]["key"] == "console.failed" and out["session"]
+    server.handoff = (404, {})
+    assert run(server, tmp_path, op="console_handoff", session=s, console="https://console.example.com")["console_error"]["key"] == "console.err.old"
+    assert run(server, tmp_path, op="console_handoff", console="https://console.example.com") == {"ok": True, "signed_in": False}
+
+
+def test_the_console_opens_on_the_organization_the_person_runs():
+    me = {"default_org": "p1", "orgs": [{"id": "p1", "manages": False}, {"id": "t1", "manages": True}]}
+    assert A.console_path(me) == "/org/t1" and A.console_path(None) == "/me"
+    assert A.safe_next("//evil.example.org") == "" and A.safe_next("https://x") == "" and A.safe_next("/org/t1") == "/org/t1"

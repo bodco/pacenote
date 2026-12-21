@@ -52,7 +52,8 @@ describe("the shapes of the core's answers", () => {
     const p = pageOf(PAGE);
     expect(p.lines.length).toBe(2);
     expect(p.quality).toEqual({ minutes: 34, lines: 2, tips: 1, help_now: 0 });
-    expect(pageOf(null)).toEqual({ title: "", start: "", lines: [], tips: [], quality: null, cut: false });
+    expect(pageOf(null)).toEqual({ title: "", start: "", lines: [], tips: [], quality: null, cut: false, lists: { decisions: [], risks: [], agenda: [] } });
+    expect(pageOf({ lists: { decisions: [{ text: "Ship" }, { text: "" }, 5], risks: "x" } }).lists).toEqual({ decisions: [{ t: "", text: "Ship", by: "" }], risks: [], agenda: [] });
     expect(pageOf({ lines: "x", tips: [{ gist: 5 }] }).tips[0]?.gist).toBe("");
     expect(qualityOf({})).toBeNull();
     expect(hitsOf({ hits: [{ id: "a.md", t: "1" }, { title: "no id" }] }).map((h) => h.id)).toEqual(["a.md"]);
@@ -86,6 +87,90 @@ describe("Home", () => {
     const week = await screen.findByTestId("week");
     const dd = within(week).getAllByRole("definition").map((d) => d.textContent);
     expect(dd).toEqual(["1", "34", "3"]);
+  });
+
+  it("This week opens the Statistics screen, a day of the bars selects its calls and a call opens its page", async () => {
+    const STATS = {
+      ok: true, range: { start: "2026-12-14", end: "2026-12-21" }, period: { start: "2026-12-14", end: "2026-12-21", kind: "week" },
+      this: { calls: 2, minutes: 75, prepared: 1 }, prev: { calls: 1, minutes: 30 }, busiest: { date: "2026-12-15", minutes: 60, calls: 1 },
+      bars: [{ date: "2026-12-14", minutes: 0, calls: 0 }, { date: "2026-12-15", minutes: 60, calls: 1 }, { date: "2026-12-16", minutes: 15, calls: 1 }],
+      calls: [{ id: ROW.id, title: "Weekly sync with Mike", date: "2026-12-15", time: "10:00", minutes: 60, prepared: true, sales: false }],
+      quality: { talk_share: 0.42, no_decision: 1, unanswered: 2, per_call_prepared: 1.5, per_call_unprepared: 0 },
+      short: { average: 37.5, longest: { title: "Weekly sync with Mike", minutes: 60 }, sales: 0, sales_known: null },
+      ai: { spent: 3.5, cap: 100 },
+    };
+    answers.pn_stats = STATS;
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Insights" }));
+    const st = await screen.findByTestId("stats");
+    expect(calls.find((x) => x.cmd === "pn_stats")?.args).toMatchObject({ period: "week", day: null, sales: false });
+    expect(within(st).getByText("1:15")).toBeTruthy();
+    expect(within(st).getByText("+1 vs last week")).toBeTruthy();
+    expect(within(st).getByText("42%")).toBeTruthy();
+    expect(within(st).getByText("$3.50 of $100")).toBeTruthy();
+    fireEvent.click(within(st).getAllByRole("listitem")[1] as HTMLElement);
+    await waitFor(() => expect(calls.filter((x) => x.cmd === "pn_stats").at(-1)?.args).toMatchObject({ day: "2026-12-15" }));
+    fireEvent.click(within(st).getByRole("button", { name: "Last 30 days" }));
+    await waitFor(() => expect(calls.filter((x) => x.cmd === "pn_stats").at(-1)?.args).toMatchObject({ period: "30", day: null }));
+    fireEvent.click(within(st).getByRole("button", { name: "Weekly sync with Mike" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_page")).toBe(true));
+  });
+
+  it("shows On you and their promises from the register and ticks one done (B14, E4)", async () => {
+    const item = { id: "c-1", text: "send the deck", owner: "me", due: "Friday", call: ROW.id, created: "2026-12-20T10:00:00Z", status: "open", proposal: false };
+    const theirs = { ...item, id: "c-2", text: "review the plan", owner: "Emily", due: "", proposal: true };
+    answers.pn_register = (a: unknown) => {
+      const { op } = a as { op: string };
+      return op === "done" ? { ok: true, mine: [], theirs: [theirs], done: [{ ...item, status: "done" }] } : { ok: true, mine: [item], theirs: [theirs], done: [] };
+    };
+    render(<App />);
+    const card = await screen.findByTestId("on-you");
+    expect(card.textContent).toContain("send the deck");
+    expect(card.textContent).toContain("due Friday");
+    expect(within(screen.getByTestId("on-them")).getByText("Emily:")).toBeTruthy();
+    fireEvent.click(within(card).getByLabelText("Mark done: send the deck"));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_register" && (c.args as { op: string }).op === "done")).toBe(true));
+    expect(calls.find((c) => c.cmd === "pn_register" && (c.args as { op: string }).op === "done")?.args).toEqual({ op: "done", id: "c-1" });
+    expect(await within(card).findByText("Nothing open from recent calls.")).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId("on-them")).getByRole("button", { name: "Open the call" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_page")).toBe(true));
+  });
+
+  it("transcribes a chosen recording into a call and opens its page (A17)", async () => {
+    answers.pn_transcribe_pick = "C:\\Users\\Mike\\Music\\Interview with Emily.m4a";
+    answers.pn_transcribe_start = { stage: "done", id: ROW.id, md: "x" };
+    render(<App />);
+    const card = await screen.findByTestId("transcribe");
+    fireEvent.click(within(card).getByRole("button", { name: /Choose file/ }));
+    expect((await within(card).findByTestId("tr-file")).textContent).toBe("Interview with Emily.m4a");
+    expect((within(card).getByLabelText("Title") as HTMLInputElement).value).toBe("Interview with Emily");
+    fireEvent.click(within(card).getByRole("button", { name: "Transcribe" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_transcribe_start")).toBe(true));
+    expect(calls.find((x) => x.cmd === "pn_transcribe_start")?.args).toEqual({ path: "C:\\Users\\Mike\\Music\\Interview with Emily.m4a", title: "Interview with Emily", langs: ["uk", "en"], speakers: null });
+    fireEvent.click(await within(card).findByRole("button", { name: "Open the call" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_page")).toBe(true));
+  });
+
+  it("asks the calls in plain words and opens the call of the answer (C6)", async () => {
+    answers.pn_calls_ask = { ok: true, found: true, answer: "Emily sends the invoice on Friday.", quote: "I will send the invoice on Friday",
+      id: OLD.id, t: "10:06:29", title: "Old call with Emily", date: "2026-01-02" };
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Words to find in the calls"), { target: { value: "who sends the invoice?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    const card = await screen.findByTestId("memory-answer");
+    expect(card.textContent).toContain("Emily sends the invoice on Friday.");
+    expect(within(card).getByText("I will send the invoice on Friday")).toBeTruthy();
+    expect(calls.find((c) => c.cmd === "pn_calls_ask")?.args).toEqual({ q: "who sends the invoice?", lang: "en" });
+    fireEvent.click(within(card).getByRole("button", { name: /Old call with Emily, 2026-01-02 10:06:29/ }));
+    expect(await screen.findByRole("heading", { name: "Old call with Emily" })).toBeTruthy();
+  });
+
+  it("says when the calls do not answer the question (C6)", async () => {
+    answers.pn_calls_ask = { ok: true, found: false, answer: "", quote: "", id: "", t: "", title: "", date: "" };
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Words to find in the calls"), { target: { value: "the budget" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    expect((await screen.findByTestId("memory-answer")).textContent).toContain("Nothing about this in the calls of this project.");
   });
 
   it("searches the calls through the core and opens a hit", async () => {
@@ -135,6 +220,92 @@ describe("the call page", () => {
     expect((await screen.findByTestId("quality")).textContent).toContain("34 min");
     expect((await screen.findByTestId("notes-body")).textContent).toContain("Mike sends the plan");
     expect(calls.find((c) => c.cmd === "pn_call_page")?.args).toEqual({ id: ROW.id });
+  });
+
+  it("edits the decisions row by row through the core, the risks stay (E2)", async () => {
+    answers.pn_call_page = { ...PAGE, lists: { decisions: [{ t: "", text: "Ship on Friday", by: "Mike" }], risks: [], decisions_from: "live", risks_from: "none" } };
+    answers.pn_call_lists_edit = (a: unknown) => ({ ok: true, lists: { decisions: (a as { items: unknown[] }).items, risks: [] } });
+    await open();
+    const box = await screen.findByTestId("list-decisions");
+    expect(within(screen.getByTestId("list-risks")).getByText(/No risks recorded/)).toBeTruthy();
+    const add = within(box).getByLabelText("Decisions: Type and press Return");
+    fireEvent.change(add, { target: { value: "Move the demo to May" } });
+    fireEvent.keyDown(add, { key: "Enter" });
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_lists_edit")).toBe(true));
+    expect(calls.find((c) => c.cmd === "pn_call_lists_edit")?.args).toEqual({ id: ROW.id, list: "decisions",
+      items: [{ t: "", text: "Ship on Friday", by: "Mike" }, { t: "", text: "Move the demo to May", by: "" }] });
+    await waitFor(() => expect(within(screen.getByTestId("list-decisions")).getAllByRole("button", { name: "Remove" }).length).toBe(2));
+    fireEvent.click(within(screen.getByTestId("list-decisions")).getAllByRole("button", { name: "Remove" })[0]!);
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "pn_call_lists_edit").length).toBe(2));
+    expect((calls.filter((c) => c.cmd === "pn_call_lists_edit")[1]?.args as { items: unknown[] }).items).toEqual([{ t: "", text: "Move the demo to May", by: "" }]);
+  });
+
+  it("moves an agenda item through its states and adds one, through the core (E2)", async () => {
+    answers.pn_call_page = { ...PAGE, lists: { decisions: [], risks: [], agenda: [{ text: "Budget", state: "todo" }, { text: "Hiring", state: "done" }] } };
+    answers.pn_call_lists_edit = (a: unknown) => ({ ok: true, lists: { decisions: [], risks: [], agenda: (a as { items: unknown[] }).items } });
+    await open();
+    const box = await screen.findByTestId("list-agenda");
+    expect(within(box).getByText("1 of 2 discussed")).toBeTruthy();
+    fireEvent.click(within(box).getByRole("button", { name: "Budget: not raised" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_lists_edit")).toBe(true));
+    expect(calls.find((c) => c.cmd === "pn_call_lists_edit")?.args).toEqual({ id: ROW.id, list: "agenda",
+      items: [{ text: "Budget", state: "now" }, { text: "Hiring", state: "done" }] });
+    const add = within(await screen.findByTestId("list-agenda")).getByLabelText("Agenda: Type and press Return");
+    fireEvent.change(add, { target: { value: "Roadmap" } });
+    fireEvent.keyDown(add, { key: "Enter" });
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "pn_call_lists_edit").length).toBe(2));
+    expect((calls.filter((c) => c.cmd === "pn_call_lists_edit")[1]?.args as { items: unknown[] }).items).toEqual(
+      [{ text: "Budget", state: "now" }, { text: "Hiring", state: "done" }, { text: "Roadmap", state: "todo" }]);
+  });
+
+  it("shows the call's series, picks a call into it and opens another call of it (D13)", async () => {
+    const row = (id: string, title: string, date: string) => ({ id, title, date, time: "10:00" });
+    const base = { ok: true, id: "", name: "Weekly sync", manual: false, project: "Pacenote",
+      members: [row(ROW.id, "Weekly sync", "2026-12-08"), row("2026-12-01-1000-weekly-sync.app.md", "Weekly sync", "2026-12-01")],
+      suggested: [], earlier: [row(OLD.id, "Old call with Emily", "2026-01-02")] };
+    answers.pn_series = (a: unknown) => {
+      const x = a as { op: string; call?: string };
+      if (x.op === "add") return { ...base, id: "s-1", manual: true, members: [...base.members, row(x.call!, "Old call with Emily", "2026-01-02")], earlier: [] };
+      return base;
+    };
+    await open();
+    const box = await screen.findByTestId("series");
+    expect(within(box).getByRole("heading").textContent).toBe("Series: 2 calls");
+    fireEvent.click(within(box).getByRole("button", { name: "Series" }));
+    const picker = await screen.findByTestId("series-picker");
+    fireEvent.click(within(picker).getByRole("button", { name: "Add: Old call with Emily, 2026-01-02 10:00" }));
+    await waitFor(() => expect(calls.find((c) => c.cmd === "pn_series" && (c.args as { op: string }).op === "add")?.args)
+      .toEqual({ op: "add", id: ROW.id, call: OLD.id }));
+    expect((await screen.findByRole("heading", { name: "Series: Weekly sync" }))).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId("series-picker")).getByRole("button", { name: "Done" }));
+    fireEvent.click(within(screen.getByTestId("series")).getByRole("button", { name: "Old call with Emily, 2026-01-02 10:00" }));
+    expect(await screen.findByRole("heading", { name: "Old call with Emily" })).toBeTruthy();
+  });
+
+  it("analyzes the call against a standard on a click and shows the run (C13)", async () => {
+    const presets = [{ key: "regular", name: "Regular", needs_method: false }, { key: "sales", name: "Sales", needs_method: true }, { key: "project", name: "Project", needs_method: false }];
+    const run = { id: "r1", at: "2026-12-20T12:00:00Z", preset: "regular", preset_name: "Regular", for_me_only: false, state: "scored", score: 64,
+      summary: "A short sync.", went_well: ["Clear goal at the start"], next_time: ["Tasks with an owner"],
+      criteria: [{ criterion: "goal", name: "Clear goal at the start", level: 2, explanation: "The goal was said first.", evidence: [{ quote: "Our goal today", t: "10:00:00" }], better: "" },
+        { criterion: "tasks", name: "Tasks with an owner", level: 0, explanation: "No owner.", evidence: [], better: "Who sends it by Friday?" }] };
+    answers.pn_call_analysis = (a: unknown) => (a as { op: string }).op === "run"
+      ? { ok: true, runs: [run], presets, default: "regular", too_short: false, unreadable: false, code: "ok" }
+      : { ok: true, runs: [], presets, default: "regular", too_short: false, unreadable: false };
+    await open();
+    const box = await screen.findByTestId("analysis");
+    expect(within(box).queryByRole("option", { name: "Sales" })).toBeNull();
+    fireEvent.click(within(box).getByRole("button", { name: "Analyse with..." }));
+    const r = await within(box).findByTestId("analysis-run");
+    expect(calls.find((c) => c.cmd === "pn_call_analysis" && (c.args as { op: string }).op === "run")?.args).toEqual({ id: ROW.id, op: "run", preset: null });
+    expect(r.textContent).toContain("64% of the standard");
+    expect(r.textContent).toContain("You could say: Who sends it by Friday?");
+    expect(within(box).getByRole("button", { name: "Analyse again with..." })).toBeTruthy();
+  });
+
+  it("says why a run was not written (C13)", async () => {
+    answers.pn_call_analysis = { ok: true, runs: [], presets: [], default: "regular", too_short: false, unreadable: false, code: "route_failed", why: "overloaded" };
+    await open();
+    expect((await screen.findByTestId("analysis-outcome")).textContent).toBe("The analysis did not finish. Your AI said: overloaded.");
   });
 
   it("a call without notes says they are not written yet, no error and no read", async () => {
@@ -192,7 +363,7 @@ describe("the call page", () => {
     expect(calls.find((c) => c.cmd === "pn_call_followup")?.args).toEqual({ id: ROW.id });
   });
 
-  it("the follow-up needs a key, and a failed draft gets a plain lead", async () => {
+  it("the follow-up works without a key (Claude Code stands in, W15), and a failed draft gets a plain lead", async () => {
     answers.pn_key_status = false;
     await open();
     fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
@@ -211,6 +382,55 @@ describe("the call page", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
     fireEvent.click(screen.getByText("Write a follow-up email"));
     expect((await screen.findByTestId("followup-error")).textContent).toContain("Could not write the follow-up email.");
+  });
+
+  it("W15: a pacenote://call link the app started with opens that call's page", async () => {
+    let given = false;
+    answers.pn_take_link = () => (given ? null : ((given = true), { kind: "call", id: ROW.id }));
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Weekly sync with Mike" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Summary" })).toBeTruthy();
+  });
+
+  it("W15: a pacenote://start link fills the title on Home and never starts a call", async () => {
+    answers.pn_take_link = { kind: "start", title: "Pricing review" };
+    render(<App />);
+    expect(await screen.findByDisplayValue("Pricing review")).toBeTruthy();
+    expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(false);
+  });
+
+  it("W15: Delete call says what goes and sends the call's id only", async () => {
+    answers.pn_call_delete = { key: "k", files: ["a", "b"], folder: "f", bytes: 1_400_000, state: "deleted" };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    expect(await screen.findByText(/2 files of this call \(1.4 MB\)/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Delete"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
+  });
+
+  it("W15: Change project moves the call to the project picked, by its slug, and goes back", async () => {
+    answers.pn_projects = { projects: [
+      { slug: "acme", name: "Acme", root: "C:/p/acme", missing: false, language: "", about: "" },
+      { slug: "globex", name: "Globex", root: "C:/p/globex", missing: false, language: "", about: "" },
+      { slug: "gone", name: "Gone", root: "C:/p/gone", missing: true, language: "", about: "" },
+    ], current: "acme" };
+    answers.pn_call_move = { ok: true, project: "Globex", moved: 4 };
+    await open();
+    fireEvent.click(screen.getByText("Change project\u2026"));
+    const to = (await screen.findByTestId("move-to")) as HTMLSelectElement;
+    expect([...to.options].map((o) => o.value)).toEqual(["globex"]);
+    fireEvent.click(screen.getByText("Change"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_move", { id: expect.any(String), slug: "globex", title: expect.any(String) }));
+    await waitFor(() => expect(screen.queryByTestId("move")).toBeNull());
+  });
+
+  it("W15: a refused move says why and keeps the call", async () => {
+    answers.pn_projects = { projects: [{ slug: "globex", name: "Globex", root: "C:/p/globex", missing: false, language: "", about: "" }], current: "" };
+    answers.pn_call_move = { ok: false, code: "collision", error: "already in the new project: a.md" };
+    await open();
+    fireEvent.click(screen.getByText("Change project\u2026"));
+    fireEvent.click(await screen.findByText("Change"));
+    expect((await screen.findByTestId("move-error")).textContent).toBe("The call was not moved: already in the new project: a.md. Nothing changed.");
   });
 
   it("speaks Ukrainian", async () => {

@@ -1,0 +1,188 @@
+// W15 (parity H3, B9, B13, H9, H13): the Settings cards past slice 1, over the shared settings (settingsmodel.ts).
+import { useEffect, useState, type ReactNode } from "react";
+import type { Lang, T } from "./i18n";
+import { optional } from "./optional";
+import { aliases, amount, AGENT_MODELS, FREQUENCIES, type Settings, type SettingsView } from "./settingsmodel";
+import "./w15.css";
+import { HelpCard } from "./w15help";
+
+type Patch = Partial<Omit<Settings, "budget" | "callAgent">> & {
+  budget?: Partial<Settings["budget"]>;
+  callAgent?: Partial<Settings["callAgent"]>;
+};
+
+export function useSettings() {
+  const [view, setView] = useState<SettingsView | null>(null);
+  const [available, setAvailable] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    optional<SettingsView>("pn_settings_get").then((r) => (r.available ? setView(r.value) : setAvailable(false)), (e) => setError(String(e)));
+  }, []);
+  const save = (patch: Patch) =>
+    optional<SettingsView & { rejected?: string[] }>("pn_settings_set", { patch }).then(
+      (r) => {
+        if (!r.available) return setAvailable(false);
+        setView({ settings: r.value.settings, startAtLogin: r.value.startAtLogin });
+        setError(r.value.rejected?.length ? r.value.rejected.join(", ") : null);
+      },
+      (e) => setError(String(e)),
+    );
+  return { view, available, error, save };
+}
+
+/** The look of the window: the saved mode, or the system's. */
+/** H13: the styles Settings offers (the Mac's PNStyle.pickable); Classic stays readable, not offered. */
+export const STYLES = ["roadbook", "broadsheet", "volya"] as const;
+
+/** W15 (H13): the style (data-style) and the mode (data-theme) of tokens.css, as the Mac's tips page sets them: Classic
+ * is the :root (no attribute); the other styles have a block per mode, so the mode is explicit, "system" following
+ * Windows. */
+export function applyAppearance(mode: string | undefined, style: string | undefined = currentStyle()) {
+  const root = globalThis.document?.documentElement;
+  if (!root) return;
+  const st = style === "classic" || (STYLES as readonly string[]).includes(style ?? "") ? style! : "broadsheet";
+  if (st === "classic") delete root.dataset.style;
+  else root.dataset.style = st;
+  root.dataset.mode = mode === "light" || mode === "dark" ? mode : "system";
+  if (mode === "light" || mode === "dark") root.dataset.theme = mode;
+  else if (st === "classic") delete root.dataset.theme;
+  else root.dataset.theme = globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function currentStyle(): string {
+  return globalThis.document?.documentElement.dataset.style ?? "classic";
+}
+
+/** "As Windows" follows a change of the Windows mode while the window is open. */
+export function followSystemMode() {
+  globalThis.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
+    const root = globalThis.document?.documentElement;
+    if (root?.dataset.mode === "system") applyAppearance("system", currentStyle());
+  });
+}
+
+function Card({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <section className="card" aria-labelledby={id} data-search={title.toLowerCase()}>
+      <h2 id={id}>{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Check({ label, on, set, hint }: { label: string; on: boolean; set: (v: boolean) => void; hint?: string }) {
+  return (
+    <p>
+      <label><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} /> {label}</label>
+      {hint && <><br /><span className="muted">{hint}</span></>}
+    </p>
+  );
+}
+
+export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; onAppearance?: (mode: string) => void }) {
+  const { view, available, error, save } = useSettings();
+  const [names, setNames] = useState<string | null>(null);
+  if (!available) return null;
+  if (!view) return <p className="muted">{t("w15.settings.loading")}</p>;
+  const s = view.settings;
+  return (
+    <>
+      {error && <p className="bad" role="alert">{t("w15.settings.notSaved", { what: error })}</p>}
+      <Card id="h-tips" title={t("w15.tips.title")}>
+        <p>
+          <label>
+            {t("w15.tips.frequency")}{" "}
+            <select value={s.tipFrequency} onChange={(e) => save({ tipFrequency: e.target.value as Settings["tipFrequency"] })}>
+              {FREQUENCIES.map((f) => <option key={f} value={f}>{t(`w15.tips.freq.${f}`)}</option>)}
+            </select>
+          </label>
+        </p>
+        <p>
+          <label>
+            {t("set.tipsMode")}{" "}
+            <select value={s.tipsWindowMode} onChange={(e) => save({ tipsWindowMode: e.target.value as Settings["tipsWindowMode"] })}>
+              <option value="window">{t("set.tipsMode.window")}</option>
+              <option value="card">{t("set.tipsMode.card")}</option>
+            </select>
+          </label>
+          <br /><span className="muted">{t("set.tipsMode.help")}</span>
+        </p>
+        <Check label={t("w15.tips.agreement")} hint={t("w15.tips.agreementHint")} on={s.agreementCheck} set={(v) => save({ agreementCheck: v })} />
+        <Check label={t("w15.tips.hedge")} on={s.hedgeEnabled} set={(v) => save({ hedgeEnabled: v })} />
+        <Check label={t("w15.tips.answerAny")} on={s.answerAny} set={(v) => save({ answerAny: v })} />
+        <Check label={t("w15.tips.web")} on={s.threadWeb} set={(v) => save({ threadWeb: v })} />
+        <Check label={t("w15.tips.stealth")} hint={t("w15.tips.stealthHint")} on={s.stealthDefault} set={(v) => save({ stealthDefault: v })} />
+        <Check label={t("w15.tips.speakers")} on={s.speakersEnabled} set={(v) => save({ speakersEnabled: v })} />
+      </Card>
+      <Card id="h-names" title={t("w15.names.title")}>
+        <label>
+          {t("w15.names.label")}
+          <input
+            value={names ?? s.nameAliases.join(", ")}
+            onChange={(e) => setNames(e.target.value)}
+            onBlur={() => { if (names !== null) save({ nameAliases: aliases(names) }); setNames(null); }}
+            placeholder="Mike, Mikey"
+          />
+        </label>
+        <p className="muted">{t("w15.names.hint")}</p>
+      </Card>
+      <Card id="h-agent" title={t("w15.agent.title")}>
+        <p className="muted">{t("w15.agent.hint")}</p>
+        <Check label={t("w15.agent.on")} on={s.callAgent.enabled} set={(v) => save({ callAgent: { enabled: v } })} />
+        {s.callAgent.enabled && (
+          <>
+            <p>
+              <label>
+                {t("w15.agent.model")}{" "}
+                <select value={s.callAgent.model} onChange={(e) => save({ callAgent: { model: e.target.value } })}>
+                  {AGENT_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </label>
+            </p>
+            <p>
+              <label>
+                {t("w15.agent.max")}{" "}
+                <input type="number" step="0.05" min={0.05} max={20} defaultValue={s.callAgent.maxUSDPerCall}
+                  onBlur={(e) => save({ callAgent: { maxUSDPerCall: amount(e.target.value, s.callAgent.maxUSDPerCall, 0.05, 20) } })} />
+              </label>
+            </p>
+            <Check label={t("w15.agent.proactive")} on={s.callAgent.proactive} set={(v) => save({ callAgent: { proactive: v } })} />
+          </>
+        )}
+      </Card>
+      <Card id="h-spend" title={t("w15.spend.title")}>
+        {(["callSoftUSD", "callHardUSD", "monthlyHardUSD"] as const).map((k) => (
+          <p key={k}>
+            <label>
+              {t(`w15.spend.${k}`)}{" "}
+              <input type="number" step="0.5" defaultValue={s.budget[k]}
+                onBlur={(e) => save({ budget: { [k]: amount(e.target.value, s.budget[k], k === "monthlyHardUSD" ? 1 : 0.1, k === "monthlyHardUSD" ? 5000 : 200) } })} />
+            </label>
+          </p>
+        ))}
+      </Card>
+      <Card id="h-general" title={t("w15.general.title")}>
+        <Check label={t("w15.general.login")} hint={t("w15.general.loginHint")} on={view.startAtLogin} set={(v) => save({ startAtLogin: v })} />
+        <p>
+          <label>
+            {t("w15.general.appearance")}{" "}
+            <select value={s.appearance} onChange={(e) => { save({ appearance: e.target.value as Settings["appearance"] }); applyAppearance(e.target.value, s.appearanceStyle); onAppearance?.(e.target.value); }}>
+              {(["system", "light", "dark"] as const).map((m) => <option key={m} value={m}>{t(`w15.general.look.${m}`)}</option>)}
+            </select>
+          </label>
+        </p>
+        <p>
+          <label>
+            {t("set.appearance.style")}{" "}
+            <select value={s.appearanceStyle} onChange={(e) => { save({ appearanceStyle: e.target.value as Settings["appearanceStyle"] }); applyAppearance(s.appearance, e.target.value); }}>
+              {s.appearanceStyle === "classic" && <option value="classic">{t("set.appearance.classic")}</option>}
+              {STYLES.map((st) => <option key={st} value={st}>{t(`set.appearance.${st}`)}{st === "broadsheet" ? ` (${t("set.appearance.default")})` : ""}</option>)}
+            </select>
+          </label>
+        </p>
+        <p className="muted">{t(`set.appearance.${s.appearanceStyle}Desc`)} {t("set.appearance.hint")}</p>
+      </Card>
+      <HelpCard t={t} lang={lang} />
+    </>
+  );
+}

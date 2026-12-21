@@ -5,12 +5,39 @@ import { useEffect, useState } from "react";
 import { account, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, type Answer, type AccountError, type Rights } from "./account";
 import { optional } from "./optional";
 import type { T } from "./i18n";
+import { usePageTimer } from "./pagetimer";
 
 type Mode = "signIn" | "signUp" | "code" | "forgot" | "reset" | "twoFactor";
 
 function ErrorLine({ t, e }: { t: T; e: AccountError | null }) {
   if (!e) return null;
   return <p className="error" role="alert" data-testid="account-error">{t(e.key, e.args)}</p>;
+}
+
+/** W15 (parity G6): the web console in its own window, signed in with this computer's session (a one-time link). */
+function ConsoleButton({ t, runs }: { t: T; runs: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [why, setWhy] = useState("");
+  const open = () => {
+    setBusy(true);
+    setWhy("");
+    optional<{ opened?: boolean; signed_in?: boolean; console_error?: { key: string; args?: Record<string, string | number> } }>("pn_console_open", { next: null }).then(
+      (r) => {
+        if (!r.available) return;
+        const v = r.value;
+        if (v.console_error) setWhy(t(v.console_error.key, v.console_error.args));
+        else if (v.signed_in === false) setWhy(t("console.err.signIn"));
+      },
+      (e) => setWhy(t("console.failed") + ": " + String(e)),
+    ).finally(() => setBusy(false));
+  };
+  return (
+    <div data-testid="console">
+      <p className="muted">{t(runs ? "console.note" : "console.note.me")}</p>
+      <button type="button" disabled={busy} onClick={open}>{busy ? t("console.opening") : t("console.tab")}</button>
+      {why && <p className="error" role="alert" data-testid="console-error">{why}</p>}
+    </div>
+  );
 }
 
 function RightsView({ t, r, offline }: { t: T; r: Rights; offline: boolean }) {
@@ -33,6 +60,22 @@ export function AiWayLine({ t }: { t: T }) {
   }, []);
   if (!way) return null;
   return <p className={way.route === "none" ? "note" : "muted"} data-testid="ai-way">{t(`account.ai.${way.route}`)}</p>;
+}
+
+/** W15 (D17, PB-190): the Mac's CallReadyBanner before a call. With no AI way (no key, no Claude Code) the call is
+ *  recorded and transcribed only; Connect AI opens Settings. Read again every 5 s, as the Mac does. */
+export function ReadyBanner({ t, goSettings }: { t: T; goSettings: () => void }) {
+  const [way, setWay] = useState<AiWay | null>(null);
+  // W15 (H14a): a page timer, slower on battery and paused while the window is hidden
+  usePageTimer(() => { optional<AiWay>("pn_ai_way").then((r) => { if (r.available) setWay(r.value); }, () => {}); }, 5000);
+  if (way?.route !== "none") return null;
+  return (
+    <section className="card note" role="status" aria-labelledby="h-ready" data-testid="ready-transcript">
+      <h2 id="h-ready">{t("ready.transcript.title")}</h2>
+      <p>{t("ready.transcript.no_ai")}</p>
+      <button type="button" onClick={goSettings}>{t("ready.connectAI")}</button>
+    </section>
+  );
 }
 
 export function AccountCard({ t, lang }: { t: T; lang: string }) {
@@ -94,6 +137,7 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
         <p>{t("account.signedInAs", { who: a.name ? `${a.name} (${a.email})` : a.email })}</p>
         {state.rights && <RightsView t={t} r={state.rights} offline={!!state.offline} />}
         <AiWayLine t={t} />
+        {!state.offline && <ConsoleButton t={t} runs={(a.orgs ?? []).some((g) => g.manages)} />}
         <ErrorLine t={t} e={err} />
         <button disabled={busy} onClick={() => send({ op: "logout" }, (x) => setState({ ok: true, signed_in: false, rights: x.rights }))}>{t("account.signOut")}</button>
       </section>

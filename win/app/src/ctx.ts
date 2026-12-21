@@ -5,7 +5,7 @@ import type { Lang, T } from "./i18n";
 import type { Progress, Status } from "./setup";
 import type { ModesCtx } from "./modesview";
 
-export type Line = { line: string; productName: string; identifier: string; api: string };
+export type Line = { line: string; productName: string; identifier: string; api: string; badge?: string };
 export type Core = { python: string; root: string; source: string };
 export type Overview = { line: Line; dataDir: string; core: Core | null; coreError: string | null; setup: Status | null };
 export type CallRow = { id: string; title: string; date: string; time: string | null; minutes: number | null; tips?: number | null; hasNotes: boolean };
@@ -36,6 +36,8 @@ export type Ctx = {
   /** Starts the call; `titleIfEmpty` names it when the title field is empty (the D9 offer: "Zoom meeting");
    * `override` replaces the typed title (a call started from Up next, D8). */
   startCall: (titleIfEmpty?: string, override?: string) => void;
+  /** W15 (A16): continue the last ended call (the core keeps its request); `title` is shown while it starts. */
+  continueCall: (title: string) => void;
   /** D9: the meeting app that took the microphone (Home banner), or null. */
   meetingOffer: string | null;
   dismissOffer: () => void;

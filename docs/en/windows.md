@@ -26,20 +26,26 @@ per platform is in [docs/parity.md](../parity.md).
 4. The speed test says in plain words whether this computer keeps up with live speech (calls stay on Small on Windows;
    if it does not keep up, the transcript lags and nothing is lost).
 5. The microphone step checks that Windows lets Pacenote use the microphone and opens Windows privacy settings when it
-   does not. A build without this check says "Not available in this build" and goes on.
+   does not. While the step is open it shows, live, whether Windows lets apps use the microphone, so turning access on
+   in privacy settings shows at once. A build without this check says "Not available in this build" and goes on.
 6. The Claude API key is kept in Windows Credential Manager for this computer and reaches only the tips engine and the
-   notes, never a file or a log. You can add or remove it later in Settings.
+   notes, never a file or a log. The field is there even when a key is saved, to replace it. You can add or remove it
+   later in Settings.
 
-Prod and Dev install side by side and never share data, keys or updates.
+Prod and Dev install side by side and never share data, keys or updates. Dev shows a small Dev label next to its
+name, as on the Mac.
 
 ## A call
 
 1. On Home, type the call's title, choose your language and press Start call (the tray menu has Start call and End
-   call too). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call opens
+   call too, under two lines that say whether a call is running and this month's Claude spend against your limit). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call opens
    its call page (see Earlier calls). Settings holds the key, the speech engine (with Remove), the speed test,
    updates, the interface language (English or Ukrainian, kept for this line only, so Prod and Dev can differ; the
    tray, the tips window of the next call and the call's service lines follow it) and About with the version, the
    data folder and the server.
+   Under the title, Meeting sets the call's type (Regular, Presentation, Interview with your role in it, or Transcript:
+   the transcript and the notes without tips) and Audience who it is with (Auto, Client, Team). A regular meeting
+   starts with the setup of its last call: type a title you used before and its type, audience and role come back.
 2. Projects: a call belongs to a project, a folder with the project's files (Start call shows the current project,
    a picker and New project). New project asks for a name, a new folder (made under your projects folder: `~\work`
    when it exists, else `~\Pacenote Projects`, made by itself) or a folder you already have, a few lines about the
@@ -70,6 +76,10 @@ Prod and Dev install side by side and never share data, keys or updates.
    and End call. It does not take the focus from the meeting when it opens or when a tip arrives; click into it to
    type a question. A tip's buttons work as on the Mac: rate it, Shorter, Said and Correct context reach the tips
    engine (a correction takes effect at once; Windows makes no new preparation after it).
+   The call type you pick in the tips window's menu (client call, stand-up, daily, 1:1, rehearsal) is kept for that
+   meeting (the same title) and the next call of it starts with it; Reset lets Pacenote decide again.
+   With Settings > Live tips during a call > Compact card, the call opens as a small card at the top centre of the
+   screen, under the camera, with one tip at a time; Expand (or the end of the call) turns it into the full window.
    Next to it a low call strip stays on top during the call, hidden from screen sharing too: Show tips, pause,
    HELP NOW, microphone and End call. A click on it never takes the focus from the meeting. Drag it by the bar at its
    left end; it keeps that place for the next call and comes back onto the screen when a display is unplugged.
@@ -78,7 +88,7 @@ Prod and Dev install side by side and never share data, keys or updates.
    them in Settings > Call shortcuts: press Change and the new keys (with Ctrl, Alt or Win), or Default. Pacenote
    refuses keys that another action or another app already uses and says so; a change during a call works at once,
    and the tips window and the strip name the new keys. They are free again after the call. If another app takes one
-   later, the call goes on without it (`logs\window.log` says which).
+   later, the call goes on without it and a notice says which.
 9. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
    transcript lags. "Can't hear the other side" means the call's sound gave only silence for 45 s while an app was
    playing: check which output the call app uses.
@@ -102,23 +112,81 @@ The transcript and its notes are in the project's folder, or without a project i
 `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
 
+## Transcribing a recording
+
+Transcribe a recording on Home turns an audio or video file (m4a, mp3, wav, aac, flac, ogg, opus, wma, mp4, mov, mkv,
+webm, avi, wmv) into a transcript like a call's, with the same speech model and voices. Choose file, check the title,
+the languages spoken (Ukrainian and English together by default, so the speech engine decides) and how many people
+speak (or let it find out), then Transcribe. It shows the step, the time done and the last lines, and Stop ends it.
+Everything runs on this PC; the source file is not changed. The transcript joins your calls in `Documents\Pacenote`
+(Open the call opens its page). Not while a call runs; links (YouTube, Google Drive and the like) are not on Windows
+yet.
+
+## Continuing a call
+
+For 60 minutes after a call ends, Home and that call's page show Continue call (as the Mac's menu bar and call page
+do), unless another call started since. Continue starts the same call again with live tips: the transcript goes on in
+the same file after a `--- call continued HH:MM:SS ---` line, with the same title and languages, and the notes are
+written again for the whole call when it ends. A call whose transcript was moved or deleted cannot be continued.
+
+## On you
+
+On you on Home lists what you promised on recent calls, newest first, with its due day, and under Promised to you
+what others promised you. Tick an item when it is done (Closed keeps the last ten, untick to reopen), Not a
+commitment removes one, Open the call opens its call page, and a "we will try" waits for your OK until you agree it.
+The list is the project's commitments register (`Documents\Pacenote\live\commitments.jsonl`), the same file the tips
+window fills and the Mac reads; rehearsals never show.
+
 ## Earlier calls
 
 Every call in the recent list opens its call page:
 
-- Summary: the call's numbers (length, lines, tips, HELP NOW) and its notes, drawn inside the window.
+- Summary: the call's numbers (length, lines, tips, HELP NOW), its Decisions and Risks and its notes, drawn inside the
+  window. Decisions and Risks are edited row by row: change a line, remove it with x or type a new one and press Enter.
+  An edit is kept with the call (its history stays) and wins over the notes for that list from then on. The Agenda
+  shows how many points were discussed; a click on a point's state moves it on (not raised, raised, discussed,
+  skipped), and its lines are edited, removed and added the same way.
+- Series: the other calls of this call's series (calls of the project with the same title), each opens its page.
+  Series picks earlier calls of the project into it by hand (suggestions by a similar title, or search by title or
+  date), takes a call out or renames the series. Nothing is added without your click, and the next brief for that
+  title reads the series' calls and its open commitments.
+- Analysis: Analyse with... scores the call against a standard (Regular by default, or Project and Product, Customer
+  success, Recruiting, Support) on your own AI: a score, what went well, what to say differently next time and each criterion
+  with the words from the call. It is one request on your key or Claude Code (on a key at most $2 a month), the runs
+  stay with the call (the last five), and only you see them. A call under 3 minutes, or with under 10 of your own
+  lines, is too short to judge.
 - Transcript: every line with its time and speaker, and a box to find words in it.
 - Tips: the tips that were shown during the call, with the sentence to say when a tip had one.
-- Follow-up: Write a follow-up email makes a draft email to the people on the call with your Claude key, or through
-  Claude Code without one (the same draft the Mac writes). Nothing is sent: edit the subject and the text, then Copy, or Open in mail, which opens a new
-  email in your default mail app (a long text is copied and you paste it).
+- Follow-up: Write a follow-up email makes a draft email to the people on the call (the same draft the Mac writes),
+  with your Claude key or through Claude Code. Nothing is sent: edit the subject and the text, or type what to change
+  ("shorter", "more formal") and press Revise, then Copy, or Open in mail, which opens a new email in your default mail
+  app (a long text is copied and you paste it).
 - Recording and Sales: the call's recording, played inside the window, and the Sales section of a sales call
   (see Recording the call and Sales mode).
 - Open folder shows this call's files in Explorer.
+- Export... builds a document from the notes: choose Word or Markdown and the sections (and the transcript if you want
+  it), edit the text, then save where the Windows Save dialog says. Edits change only
+  the export, never the notes. Notion and Google Docs export come with those integrations.
+- Change project... moves the call to another project of yours: the transcript, the notes, the tips, the recording and
+  the call's tasks go to the same call folder in the new project, and the call leaves its series. A file with the same
+  name already there stops the move before anything moves. Never during a call.
+- Delete call... says how many files of the call go and their size, then moves them to the Recycle Bin (restore them
+  from there), the call's folder too when it holds only this call; its tasks leave the tracker. Never during a call.
+- When you rename the speakers after the notes were written, the Summary and Transcript tabs say the notes still use
+  the old names and offer Rewrite notes, which writes them again with the new names.
 
 Under the recent calls, This week counts the calls, minutes and tips of the last 7 days, and Search the calls finds
 words in the transcripts and notes of all your calls in `Documents\Pacenote`, best match first, on the PC (nothing is
-sent). A result opens its call page.
+sent). A result opens its call page. Ask answers a question in plain words from the same calls ("what did we agree
+about the export?"): one or two sentences with the quote and the moment it was said, which opens that call. The
+question and the passages found go to Claude (your key, or Claude Code without one).
+
+Insights under This week shows a period as on the Mac: today, this week, last week, this month, the last 30 days or
+days you choose, compared with the same days one period back. Four numbers (calls, time on calls, prepared calls,
+the busiest day), the minutes of every day as bars (click a day to see its calls, click it again to go back), the
+calls of the period (a click opens the call page), how the calls went (your share of the talk, calls without a
+decision, open questions, decisions per call with and without a brief), the period in short and this month's Claude
+spend against your monthly limit. Sales calls only narrows it to calls with a sales picture.
 
 ## Pacenote account
 
@@ -130,9 +198,14 @@ and what the plan keeps closed; Home says so in one line when you are signed out
 plan comes signed by the server and is checked on the PC with the line's key; offline nothing is taken away. The
 session stays in Windows Credential Manager (`<line>/pacenote_session`), the password is never kept.
 
+Console opens the web console in its own window, signed in with this PC's session (no Google there): the
+organization's people, teams and projects when you run something in it, else your own use and the plans. The window
+keeps nothing on disk, links that leave the console open in your browser, and signing out closes it.
+
 You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
 Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which
-way the AI goes.
+way the AI goes. With neither a key nor Claude Code, Home says before the call that it will only be recorded and
+transcribed (no tips, brief or notes), with Connect AI to open Settings; the card goes as soon as an AI way is there.
 
 ## Speaker names
 
@@ -144,8 +217,76 @@ model, with one label for the other side.
 ## Local AI
 
 Settings > Local AI shows what runs on this PC: the meaning search model (bge-m3 on ONNX Runtime, on the CPU; a GPU
-the computer has is named but not used yet; the model itself is not installed by Windows yet), Ollama (running, with
-its models, installed, or missing) and that live tips always use the cloud AI. Nothing starts or downloads from there.
+the computer has is named but not used yet), Ollama (running, with its models, installed, or missing) and that live
+tips always use the cloud AI. While the model is missing, Install the model downloads it (about 590 MB, the same files
+as on the Mac, each checked before it is used). Then the model runs on this PC when a call needs it: it checks which
+tips you said for the call's numbers and matches topics by meaning, and it stops by itself after 10 minutes without
+use. No text leaves the PC for it. Project memory (indexing the project folders) comes later.
+
+## The tips window
+
+The tips window's buttons work as on the Mac: rate a tip (used, partly, not useful, with a reason), edit or hide a
+card, pin it, mark that you said it, Shorter, the agenda and the On you list (tick, undo, mark as mine), naming a
+speaker, correcting the call's context, the Questions tab and opening a source of a tip (a file in its app, a link in
+the browser). Ratings and edits are kept on the PC in `edits.jsonl` and next to the call, so the tips learn from them
+as on the Mac. The window's menu opens Home, Settings and the Windows sound settings.
+
+## Notices and questions
+
+What Pacenote has to tell you comes as a notice in the main window, never a Windows alert: the AI way is missing, the
+tips engine stopped, the notes were not written (with Try again), a shortcut is taken, the microphone is muted while
+you speak. A notice with an action has its button, and the tray's tooltip says when one is waiting. A question (End
+the call? Quit during a call?) shows in the window you are in, one at a time; End call in the tips window and in the
+tray asks first.
+
+## On battery
+
+On battery the window checks things 5 times less often (the AI way, the calendar, the offer to continue a call, the
+tray's status line while no call runs), and nothing is checked while the window is hidden or minimized; it catches up
+as soon as you open it. Calls themselves are never slowed.
+
+## Settings
+
+The Search box on top of Settings (Ctrl+F) keeps only the cards with every word you type; Return goes to the first
+one, Escape clears it.
+
+- Tips: how often tips come (off, fewer, normal, more), the agreement check, hedges, answer any question, speakers,
+  hide the tips window from screen sharing by default, the floating call controls and web sources for questions.
+- Your names: the names and spellings people use for you, so the notes and the On you list know which lines are yours.
+- Call agent: on or off, its model, a spending limit per call and whether it may act on its own.
+- Spending: a soft and a hard limit per call and a monthly limit for the AI.
+- General: start Pacenote when you sign in to Windows (it starts in the tray), the mode (light, dark or the Windows
+  setting) and the style (Broadsheet by default, Roadbook or Volya), as on the Mac. Both apply at once in the main
+  window and the tips window.
+
+- Dictionary: company, product and people names the transcript gets wrong. The correct words go to the speech model
+  first; each "heard as" variant (comma-separated) is replaced by the correct word in the transcript. Suggested from
+  past calls lists spellings Pacenote found in the project's past transcripts: Add puts one into the dictionary,
+  Dismiss hides it for good. The dictionary is kept in `config.json` in the data folder and works from the next call.
+
+The settings are kept in `settings.json` in the data folder and reach the tips engine at the start of each call.
+
+## Help and diagnostics
+
+Settings > Help and diagnostics:
+
+- Ask about Pacenote: a question in plain words, answered from this guide and the help cards (with your key or Claude
+  Code; without either, the closest help card answers). Only the question goes to the AI.
+- System check: Windows, the speech engine, the recorder, the speech model, the audio helper (a helper that does not
+  answer counts as not working), microphone access (with a button to Windows privacy settings), the AI way and free
+  disk space, each with a plain state.
+- Copy diagnostics puts a short text on the clipboard: versions, the check and the last lines of the logs. Save a support
+  bundle writes `Pacenote-diagnostics-<date>.zip` (the logs and the state files) to `Documents` and shows it in
+  Explorer. Both cut your user folder and anything that looks like a key, hold no transcript and no call, and are never
+  sent: you choose whom to give them.
+
+## Links
+
+`pacenote://call/<id>` (Copy link on the Mac, or a Notion page) opens that call's page when the call is on this PC.
+`pacenote://start?title=...` opens Home with the title filled in; it never starts recording, you press Start call.
+A project or a meeting in the link is not on Windows yet, so a new call opens without it and a notice says so. An
+invitation link brings Pacenote forward and says to answer it on the Mac for now. A damaged link opens nothing. Windows
+asks once which app opens Pacenote links; Prod takes them when Prod and Dev are both installed.
 
 ## Recording the call
 
@@ -225,9 +366,9 @@ local build without a key says so. The installer itself is on the download page,
 ## Not on Windows yet
 
 Notion, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
-tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, organizations, installing the
-meaning search model, the call agent, the tips window's settings, card edits (they are logged) and keeping
-ratings for learning, and the menu's other items. See docs/parity.md for the plan.
+tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, organizations, project memory (the
+model is installed, the indexing of the project folders is not), the call agent,
+the menu's other items and the team views. See docs/parity.md for the plan.
 
 ## Files and logs
 
@@ -236,5 +377,6 @@ ratings for learning, and the menu's other items. See docs/parity.md for the pla
 `state\shortcuts.json` (your call shortcuts), `state\strip.json` (where the call strip sits),
 `state\mic-holders.json` (the apps holding the microphone during a call, names only), `state\meeting.json` (the two
 Meetings settings),
-`config.json` (your recorder settings, kept across updates), `google\accounts.json` (the connected Google addresses
-and the ticked calendars, no token), `state\upnext-started.json` (the calls started from Up next).
+`config.json` (your recorder settings, kept across updates), `settings.json` (the app's settings), `edits.jsonl` (your
+ratings and card edits), `google\accounts.json` (the connected Google addresses and the ticked calendars, no token),
+`state\upnext-started.json` (the calls started from Up next).

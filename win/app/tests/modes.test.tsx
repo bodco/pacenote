@@ -25,7 +25,7 @@ const emit = (name: string, payload: unknown) => act(() => handlers[name]?.({ pa
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
-import { mmss, preselect, sourcesOf, startArgs, defaultOpts, methodsOf, mineSeconds } from "../src/modes";
+import { mmss, preselect, setupOf, sourcesOf, startArgs, defaultOpts, methodsOf, mineSeconds } from "../src/modes";
 
 const overview = {
   line: { line: "dev", productName: "Pacenote Dev", identifier: "x", api: "" },
@@ -58,6 +58,14 @@ describe("the data of slice 7", () => {
     expect(startArgs({ ...defaultOpts(), sales: true, method: "bant", minutes: 900 })).toEqual({ plannedMin: 600, sales: { enabled: true, method: "bant", planned_min: 600 } });
     const deck = { id: "abc", file: "C:\\d\\talk.pptx", format: "pptx", slides: [] };
     expect(startArgs({ ...defaultOpts(), callType: "presentation", minutes: 20, deck })).toEqual({ plannedMin: 20, callType: "presentation", deck: "abc" });
+  });
+
+  it("sends the type, the audience and the interview role of Start call, and reads a series' setup (D1)", () => {
+    expect(startArgs({ ...defaultOpts(), callType: "interview", audience: "client", hiringRole: "coach" })).toEqual({ callType: "interview", audience: "client", hiringRole: "coach" });
+    expect(startArgs({ ...defaultOpts(), callType: "transcript", hiringRole: "coach" })).toEqual({ callType: "transcript" });
+    expect(setupOf({ call_type: "interview", audience: "team", hiring_role: "interviewer" })).toEqual({ callType: "interview", audience: "team", hiringRole: "interviewer" });
+    expect(setupOf({ call_type: "boss", audience: 5 })).toEqual({ callType: "auto", audience: "auto", hiringRole: "observer" });
+    expect(setupOf(null)).toBeNull();
   });
 
   it("preselects the call's window, else the main screen", () => {
@@ -117,6 +125,19 @@ describe("Start call", () => {
     expect((calls.find((c) => c.cmd === "pn_call_start")!.args as { args: unknown }).args).toMatchObject({
       recording: "audio", plannedMin: 30, sales: { enabled: true, method: "bant", planned_min: 30 },
     });
+  });
+
+  it("a regular meeting starts with its last setup, and the interview role goes with the start (D1)", async () => {
+    answers.pn_call_setup = { call_type: "interview", audience: "client", hiring_role: "interviewer" };
+    answers.pn_call_start = null;
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Interview with Emily" } });
+    await waitFor(() => expect((screen.getByLabelText("Meeting") as HTMLSelectElement).value).toBe("interview"));
+    expect(calls.find((c) => c.cmd === "pn_call_setup")?.args).toEqual({ title: "Interview with Emily" });
+    fireEvent.change(screen.getByLabelText(/My role/), { target: { value: "coach" } });
+    fireEvent.click(screen.getByText("Start call", { selector: "button" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
+    expect((calls.find((c) => c.cmd === "pn_call_start")!.args as { args: unknown }).args).toMatchObject({ callType: "interview", audience: "client", hiringRole: "coach" });
   });
 
   it("reads a deck and prepares its talk", async () => {
