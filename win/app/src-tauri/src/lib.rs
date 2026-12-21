@@ -35,6 +35,7 @@ pub mod sidecar;
 pub mod strip;
 pub mod speakers;
 pub mod stall;
+pub mod judge;
 pub mod winact;
 
 use serde::Serialize;
@@ -466,6 +467,8 @@ fn pn_call_start(
     if installing.0.load(Ordering::SeqCst) {
         return Err("Wait for the speech engine to finish installing".into());
     }
+    // W15 (C4): never during a call: a running judge stops, and its call goes back to the queue once
+    judge::stop(None);
     if let Ok(mut g) = running.0.lock() {
         if let Some(c) = g.as_mut() {
             if c.try_wait().map_err(|e| e.to_string())?.is_none() {
@@ -665,6 +668,10 @@ fn pn_call_start(
                     tips::log_window(&data, &format!("sync: {e}"));
                 }
                 let _ = app.emit("pn://call-sync", ());
+            }
+            // W15 (C4): the quality judge, 60 s later, one call at a time and never during a call
+            if lines > 0 || had_tail {
+                judge_after_call(&app, &file, minutes, &part_req);
             }
             // W15 (G7): call_ended once, then call_quality, tip_scored and call_usage from the call's files
             analytics_step(&app, &["call".into(), "--file".into(), file.clone(), "--ended".into(), analytics::ended(minutes).to_string()]);
@@ -1639,7 +1646,11 @@ async fn pn_analytics(app: AppHandle, bundled: State<'_, Bundled>, op: String, o
     let (core, data) = core_and_data(&bundled)?;
     let version = app.package_info().version.to_string();
     let preview = op == "preview";
+    let off = op == "consent" && on == Some(false);
     let r = off_main(move || analytics::run(&core.python, &core.root, &data, &line::current(), &version, &ui_lang(), &args)).await?;
+    if off {
+        judge::stop(Some("analytics_off")); // W15 (C4): Help improve Pacenote off stops a running judge at once
+    }
     if preview {
         // Show what is sent: the batches waiting, in usage\next-batch.json, shown in Explorer (the Mac's Finder)
         if let Some(p) = r.get("path").and_then(|p| p.as_str()) {
@@ -2268,6 +2279,99 @@ async fn pn_call_speakers(app: AppHandle, bundled: State<'_, Bundled>, id: Strin
     .await
 }
 
+/// W15 (C4): the quality judge's turn: the first waiting call, unless one runs or a call is on (CallEngine.pumpJudge).
+/// It runs in the background with its output in logs/judge.log and calls the next one when it ends.
+fn judge_pump(app: AppHandle) {
+    std::thread::spawn(move || {
+        let call_on = app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true);
+        let Some(job) = judge::QUEUE.lock().ok().and_then(|mut q| q.next(call_on)) else { return };
+        let Ok((core, data)) = core_and_data(&app.state::<Bundled>()) else { return };
+        let st = settings::read(&data);
+        let key = secret::get(&secret::target(&line::current().credential_target)).ok().flatten().filter(|k| !k.is_empty());
+        let route = tips::ai_route(key.as_deref());
+        let available = key.is_some() || tips::find_claude_cli(std::env::var_os("PATH")).is_some();
+        let why = judge::job_why(judge::app_why(judge::share_quality(&st), judge::analytics_on(&st), route, available), &job);
+        let cfg: serde_json::Value = std::fs::read(data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let me = cfg.get("me_label").and_then(|v| v.as_str()).unwrap_or("Me").to_string();
+        let mut a = judge::args(&job, &why, &me, &data.join("state"));
+        if settings::flag(&st, "qualityEveryCall", false) {
+            a.push("--owner".into()); // PB-257: every own call of 5 minutes or more
+        }
+        let mut c = judge::command(&core.python, &core.root, &data, &a, key.as_deref(), why.is_empty(), &judge::call_tag(&job.file));
+        let _ = std::fs::create_dir_all(data.join("logs"));
+        if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(data.join("logs").join("judge.log")) {
+            if let Ok(f2) = f.try_clone() {
+                c.stdout(f).stderr(f2);
+            }
+        }
+        let status = match c.spawn() {
+            Ok(mut child) => {
+                let _ = job::adopt(&child);
+                if let Ok(mut q) = judge::QUEUE.lock() {
+                    q.running = Some((job.clone(), child.id()));
+                }
+                child.wait().ok().and_then(|s| s.code())
+            }
+            Err(e) => {
+                tips::log_window(&data, &format!("judge: not started ({e})"));
+                if let Ok(mut q) = judge::QUEUE.lock() {
+                    q.running = None;
+                }
+                return;
+            }
+        };
+        let mark = judge::QUEUE.lock().ok().and_then(|mut q| q.finished(&job, status));
+        if let Some(w) = mark {
+            // a Privacy switch went off: the run's scores are marked not to be sent (quality_judge --mark)
+            let mut m = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.quality_judge");
+            m.args(["--md", &job.file, "--mark", &w]);
+            let _ = one_shot(m);
+        }
+        judge_pump(app);
+    });
+}
+
+/// W15 (C4): a call ended: it joins the judge's queue, whose turn comes 60 s later (the notes go first).
+fn judge_after_call(app: &AppHandle, file: &str, minutes: u64, req: &serde_json::Value) {
+    let ended = judge::now_iso();
+    let p = judge::Pending { file: file.to_string(), ended, facts: judge::facts(minutes, req), stops: 0, why: String::new() };
+    if let Ok(mut q) = judge::QUEUE.lock() {
+        q.add(p);
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(judge::DELAY_AFTER_CALL_S));
+        judge_pump(app);
+    });
+}
+
+/// W15 (C4): at start, the calls a quit left without a final quality state go back to the queue with their real end
+/// (`quality_judge --leftover`, the current project's live folder); the judge closes the old ones as expired.
+fn judge_leftovers(app: AppHandle) {
+    std::thread::spawn(move || {
+        let Ok((core, data)) = core_and_data(&app.state::<Bundled>()) else { return };
+        let Ok(root) = project_dir(&app) else { return };
+        let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.quality_judge");
+        c.arg("--leftover").arg(root.join("live")).arg("--state-dir").arg(data.join("state"));
+        let Ok(child) = c.spawn() else { return };
+        let _ = job::adopt(&child);
+        let Ok(o) = child.wait_with_output() else { return };
+        let rows: serde_json::Value = String::from_utf8_lossy(&o.stdout).lines().rev().find_map(|l| serde_json::from_str(l.trim()).ok()).unwrap_or_default();
+        let found = judge::leftovers(&rows);
+        if found.is_empty() {
+            return;
+        }
+        tips::log_window(&data, &format!("judge: {} calls from before go back to the queue", found.len()));
+        if let Ok(mut q) = judge::QUEUE.lock() {
+            for p in found {
+                q.add(p);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(judge::DELAY_AFTER_CALL_S));
+        judge_pump(app);
+    });
+}
+
 /// W15 (H14): the page's marks for the stall watch: the screen it shows, an action that ended (a command and its
 /// milliseconds), or a long task of the webview's own main thread (written as a stall line at once).
 #[tauri::command]
@@ -2347,6 +2451,13 @@ async fn pn_settings_set(app: AppHandle, bundled: State<'_, Bundled>, mut patch:
         settings::set_autostart(&name, &exe, on)?;
     }
     v["startAtLogin"] = serde_json::json!(settings::autostart_on(&name));
+    // W15 (C4): Rate tips or Help improve Pacenote turned off stops a running judge at once (CallEngine.stopJudge)
+    let off = |k: &str| v["patch"].get(k).and_then(|x| x.as_bool()) == Some(false);
+    if off("shareQuality") {
+        judge::stop(Some("off"));
+    } else if off("shareUsage") || off("usageLog") {
+        judge::stop(Some("analytics_off"));
+    }
     // W15 (H13): a new style or mode applies at once in the tips window too, as on the Mac
     if v["patch"].get("appearance").is_some() || v["patch"].get("appearanceStyle").is_some() {
         let look = tips::look_of(&settings::read(&data));
@@ -2854,6 +2965,8 @@ pub fn run() {
             std::thread::spawn(move || analytics_loop(ahandle));
             // W15 (A22, A25): a dead call's status closed, a quit's tail finished (CallEngine.finishLeftTails)
             std::thread::spawn(move || finish_left_tails(tails_core));
+            // W15 (C4): the quality judge's leftovers from before
+            judge_leftovers(app.handle().clone());
             // W15 (H14): the stall watch, a probe a second to the main thread, stalls and a heartbeat in logs/app.log
             if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
                 let h = app.handle().clone();

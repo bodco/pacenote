@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: Rate tips on some calls.** Settings > Privacy has the Mac's switch: with Help improve Pacenote on, your AI scores a prepared call's tips a minute after its notes, one call at a time and never during a call; the scores stay on this PC.
 - **Windows: the first screen checks this PC.** Before anything installs, the welcome step runs the system check quietly and offers Copy diagnostics when something is not right, as on the Mac.
 - **Windows: a slow window leaves a trace.** When the window is busy for more than a quarter second, `logs\app.log` says how long, on which screen and after which action, as on the Mac, so a report can name the cause.
 - **Windows: fix the speakers on the call page.** The Transcript tab names the speakers, merges two that are the same person, sets Team or Client and Remember this voice, and moves a line to the right person with Said by..., as on the Mac.

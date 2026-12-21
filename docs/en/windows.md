@@ -236,6 +236,13 @@ never the words of a call, names, titles or files. Show what is sent writes the 
 `usage\next-batch.json` in the app's folder and shows the file in Explorer. With the switch off nothing is kept or
 sent, and what was waiting is removed.
 
+Rate tips on some calls (under it, on by default as on the Mac) lets your AI (the Claude key or Claude Code) score up
+to 20 tips of a prepared call of 10 minutes or more against its transcript, a few times a week. It runs a minute after
+the notes, one call at a time and never during a call (a call that starts stops it, and it tries that call once more
+later); a call left waiting when Pacenote quit is picked up at the next start. The transcript goes only to that AI and
+the scores stay on this PC (`<call>.quality.json`, `logs\judge.log`). It works only with Help improve Pacenote on, and
+turning either off stops it at once.
+
 Console opens the web console in its own window, signed in with this PC's session (no Google there): the
 organization's people, teams and projects when you run something in it, else your own use and the plans. The window
 keeps nothing on disk, links that leave the console open in your browser, and signing out closes it.

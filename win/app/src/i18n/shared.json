@@ -295,5 +295,6 @@
   "transcript.spk.team",
   "transcript.spk.client",
   "transcript.spk.noVoices",
-  "transcript.spk.failed"
+  "transcript.spk.failed",
+  "quality.toggle"
 ]
