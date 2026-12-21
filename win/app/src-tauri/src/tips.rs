@@ -32,9 +32,10 @@ pub fn prefs_script(ui_lang: &str, keys: &crate::hotkeys::Keys) -> String {
 
 /// Controls of the shared page that the Windows shell has nothing behind yet (PB-294). The page hides them and ignores
 /// a click on them when `LT_PREFS.platform` is "windows"; without these prefs (the Mac) it behaves as before. Each name
-/// is a `data-act` of tips.js; a test keeps the list and the page in step.
+/// is a `data-act` of tips.js; a test keeps the list and the page in step. "correct-context" is here because its button
+/// is drawn inside the hidden #briefBar; the typed `/context` correction still reaches the engine (follow-up PB-312).
 pub const UNSUPPORTED_ACTS: &[&str] = &[
-    "liveprep", "liveprep-cancel", "after", "commit-done", "home", "project-change", "start", "open-brief",
+    "liveprep", "liveprep-cancel", "correct-context", "after", "commit-done", "home", "project-change", "start", "open-brief",
     "brief-edit", "brief-save", "brief-cancel", "prepare-next", "open-next", "rec-menu", "rec-start", "rec-pause", "rec-resume", "rec-stop", "rec-source",
     "rec-settings", "rec-arm", "rec-arm-pick", "dk-auto", "dk-close", "dk-comp", "dk-next", "dk-prev", "dk-reset", "dk-seg",
     "dk-snd", "dk-split", "dk-start", "dk-swap", "dk-take", "stop-follow", "sys-restart", "sys-check", "attach-deck", "lang-more", "card-expand",
@@ -803,12 +804,12 @@ mod tests {
         }
     }
 
-    /// A control whose message the shell acts on is never hidden: Correct context (W7) and the meeting-end question's
-    /// Keep recording and Stop now (D10) work on Windows, so they stay out of UNSUPPORTED_ACTS. Also every
-    /// `case 'x': post('y'` of the page whose post acts keeps its control.
+    /// A control whose message the shell acts on is never hidden: the meeting-end question's Keep recording and Stop now
+    /// (D10) work on Windows, so they stay out of UNSUPPORTED_ACTS. Correct context is hidden with #briefBar (PB-312),
+    /// its typed `/context` stays wired. Also every `case 'x': post('y'` of the page whose post acts keeps its control.
     #[test]
     fn a_wired_control_is_not_hidden() {
-        for a in ["correct-context", "meetend-keep", "meetend-stop", "rate", "said", "shorter"] {
+        for a in ["meetend-keep", "meetend-stop", "rate", "said", "shorter"] {
             assert!(!UNSUPPORTED_ACTS.contains(&a), "{a} works on Windows but is hidden");
         }
         let page = include_str!("../../../../app/Resources/tips/tips.js");
@@ -820,6 +821,37 @@ mod tests {
             let acts = !matches!(action(&json!({"action": post, "item": item, "id": "x", "key": "k", "text": "t", "say": "s", "verdict": "used", "state": "open"})), Action::Log(_) | Action::Ignore);
             assert!(!(acts && post != "menu" && UNSUPPORTED_ACTS.contains(&act)), "{act} posts {post}, which the shell handles, but is hidden");
         }
+    }
+
+    /// A box of UNSUPPORTED_HIDE is hidden as a whole, so every control drawn in it is hidden too, wired or not: each
+    /// literal `data-act` the page writes into such a box (its render function in tips.js, its own element in
+    /// index.html) must be in UNSUPPORTED_ACTS, or the shell would claim a control the person never sees (PB-294 r9).
+    #[test]
+    fn no_wired_control_sits_in_a_hidden_box() {
+        let page = include_str!("../../../../app/Resources/tips/tips.js");
+        let html = include_str!("../../../../app/Resources/tips/index.html");
+        let acts_in = |text: &str| -> Vec<String> {
+            text.split("data-act=\"").skip(1).filter_map(|p| p.split('"').next())
+                .filter(|a| !a.is_empty() && a.chars().all(|c| c.is_ascii_lowercase() || c == '-')).map(str::to_string).collect()
+        };
+        for h in UNSUPPORTED_HIDE {
+            let id = &h[1..];
+            let mut found = vec![];
+            if let Some(start) = page.find(&format!("$('{id}')")) {
+                let body: Vec<&str> = page[start..].lines().take_while(|l| l.trim_end() != "  }").collect();
+                found.extend(acts_in(&body.join("\n")));
+            }
+            if let Some(start) = html.find(&format!("id=\"{id}\"")) {
+                let tag = &html[start..start + html[start..].find('>').unwrap_or(0)];
+                found.extend(acts_in(tag));
+            }
+            assert!(!found.is_empty(), "no control found in {h}, the scan missed it");
+            for a in &found {
+                assert!(UNSUPPORTED_ACTS.contains(&a.as_str()), "{a} is drawn in the hidden box {h} but is not listed unsupported");
+            }
+        }
+        // the typed /context path still posts the correction, so the wired action is not dead code
+        assert!(page.contains("post('correct-context'"));
     }
 
     #[test]

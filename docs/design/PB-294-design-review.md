@@ -193,3 +193,7 @@ Verdict: CHANGES
 
 Blocking: the Correct context button sits in `#briefBar`, which is hidden on Windows, so the control acd15199 meant to keep visible is
 not visible, and the test that guards it does not look at the hidden boxes (see the 2026-12-21 section for the fix options).
+
+Resolved 21.12: Correct context hidden on Windows, moved to PB-312. The button is in `UNSUPPORTED_ACTS`, the typed
+`/context` correction still works, and the test `no_wired_control_sits_in_a_hidden_box` keeps every control drawn in a
+hidden box on the unsupported list. This supersedes release-pass item 8 (the button is not shown on Windows).

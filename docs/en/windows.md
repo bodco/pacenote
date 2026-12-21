@@ -52,8 +52,9 @@ Prod and Dev install side by side and never share data, keys or updates.
 4. The tips window opens at the top right of the screen, on top of other windows, and is hidden from screen sharing
    and screenshots. It is the Mac's tips window: the transcript, the tips, HELP NOW and typed questions, pause, mute
    and End call. It does not take the focus from the meeting when it opens or when a tip arrives; click into it to
-   type a question. A tip's buttons work as on the Mac: rate it, Shorter, Said and Correct context reach the tips
-   engine (a correction takes effect at once; Windows makes no new preparation after it).
+   type a question. A tip's buttons work as on the Mac: rate it, Shorter and Said reach the tips engine.
+   The Correct context button is not in the Windows tips window yet (PB-312); typing `/context` and the correction
+   works (it takes effect at once; Windows makes no new preparation after it).
    Controls that need something Windows does not have yet (recording the call, presentation mode,
    the preparation strip, Home and Settings from the window, the Meeting Sheet) are not shown there.
    Without a Claude API key and without Claude Code, HELP NOW and a typed question show a line that tips need the key
