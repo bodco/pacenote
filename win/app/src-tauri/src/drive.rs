@@ -156,6 +156,39 @@ pub fn after_call(app: &AppHandle, data: &Path, md: &Path) {
     });
 }
 
+/// A Word file made into a Google Doc in My Drive of the Drive account (the core's `livetips_m0.gdocs`), then opened
+/// in the browser. Answers the core's line: {ok, link, account} or {ok: false, error}.
+pub fn google_doc(core: &crate::sidecar::Core, data: &Path, docx: &Path, title: &str) -> Result<Value, String> {
+    let client = gcal::client().ok_or("Google sign-in is off in this build")?;
+    let (d, f) = (data.display().to_string(), docx.display().to_string());
+    let req = request(&client, &gcal::with_tokens(gcal::load(data)));
+    let v = clean(gcal::run_core(gcal::module_cmd(&core.python, &core.root, data, "livetips_m0.gdocs", &["export", "--data", &d, "--file", &f, "--title", title]), &req, |_| {})?);
+    if let Some(link) = v["link"].as_str().filter(|l| drive_url(l)) {
+        let _ = gcal::open_url(link);
+    }
+    Ok(v)
+}
+
+/// Export > Google Doc of a call's notes (C3): the edited export text as Word, made into a Google Doc.
+#[tauri::command]
+pub async fn pn_google_doc(bundled: State<'_, crate::Bundled>, text: String, title: String) -> Result<Value, String> {
+    let bundled = bundled.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = crate::sidecar::probe_here(bundled)?;
+        let data = gcal::data_dir()?;
+        let dir = data.join("tmp").join(format!("gdoc-{}-{}", std::process::id(), gcal::now_s()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let docx = dir.join("notes.docx");
+        let mut c = crate::history::module_cmd(&core.python, &core.root, &data, "livetips_m0.doc_export");
+        c.args(["save", "--format", "docx", "--title", &title]).arg("--path").arg(&docx);
+        let r = crate::winact::run_text(c, &text).and_then(|_| google_doc(&core, &data, &docx, &title));
+        let _ = std::fs::remove_dir_all(&dir);
+        r
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

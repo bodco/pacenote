@@ -26,7 +26,7 @@ export function ExportPanel({ c, id, close }: { c: Ctx; id: string; close: () =>
   const [d, setD] = useState<Draft | null>(null);
   const [chosen, setChosen] = useState<string[] | null>(null);
   const [withTranscript, setWithTranscript] = useState(false);
-  const [format, setFormat] = useState<"docx" | "md">("docx");
+  const [format, setFormat] = useState<"docx" | "md" | "gdoc">("docx");
   const [text, setText] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -38,6 +38,15 @@ export function ExportPanel({ c, id, close }: { c: Ctx; id: string; close: () =>
   }, [id, chosen, withTranscript]);
   const save = () => {
     setBusy(true);
+    if (format === "gdoc") {
+      // F1, C3: the edited text as a Google Doc in the Drive account's My Drive, opened in the browser
+      optional<{ ok: boolean; account?: string; error?: string }>("pn_google_doc", { text, title: d?.title ?? "Call" }).then((r) => {
+        if (!r.available) return;
+        const e = r.value.error;
+        setMsg(r.value.ok ? t("w15.export.gdocDone", { email: r.value.account ?? "" }) : t(`drive.error.${e === "no_account" || e === "reconnect" || e === "offline" ? e : "drive"}`));
+      }, (e) => setMsg(String(e))).finally(() => setBusy(false));
+      return;
+    }
     invoke<{ path?: string; cancelled?: boolean }>("pn_call_export", { id, op: "save", format, text, title: d?.title ?? "Call" }).then(
       (r) => { if (r.path) setMsg(t("w15.export.saved", { path: r.path })); },
       (e) => setMsg(String(e)),
@@ -48,7 +57,7 @@ export function ExportPanel({ c, id, close }: { c: Ctx; id: string; close: () =>
     <section className="card" aria-labelledby="h-export" data-testid="export">
       <h2 id="h-export">{t("w15.export.title")}</h2>
       <div className="row" role="radiogroup" aria-label={t("w15.export.format")}>
-        {(["docx", "md"] as const).map((f) => (
+        {(["docx", "md", "gdoc"] as const).map((f) => (
           <label key={f}><input type="radio" name="fmt" checked={format === f} onChange={() => setFormat(f)} /> {t(`w15.export.${f}`)}</label>
         ))}
       </div>

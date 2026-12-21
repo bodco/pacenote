@@ -63,7 +63,8 @@ name, as on the Mac.
 4. The sheet shows under the button: Sheet (correct a fact by clicking it, add or remove facts, hide, show and order
    blocks, settle facts the sources disagree on), Readiness (what is missing: ask it on the call, mark it right, look
    again, or drop it), Brief (tick its checklist, Correct the brief to edit the whole text; your text is what the call
-   uses) and Versions. A line says how old the brief is and how many files changed since; Refresh rebuilds it, never
+   uses), Versions and Export (PDF, Google Doc, Word, Markdown or Copy as rich text; sources as footnotes or a link
+   next to each fact; all blocks, a choice, or For a colleague without My focus and Red lines). A line says how old the brief is and how many files changed since; Refresh rebuilds it, never
    by itself. A sheet made today for the same title shows again instead of a new one. Start the call with the same
    title and the brief, cards and facts join it. A brief made for another title never joins.
 5. During the call, Prepare now (or Prepare again) builds the sheet again with what was said so far and an optional
@@ -164,9 +165,10 @@ Every call in the recent list opens its call page:
 - Recording and Sales: the call's recording, played inside the window, and the Sales section of a sales call
   (see Recording the call and Sales mode).
 - Open folder shows this call's files in Explorer.
-- Export... builds a document from the notes: choose Word or Markdown and the sections (and the transcript if you want
-  it), edit the text, then save where the Windows Save dialog says. Edits change only
-  the export, never the notes. Notion and Google Docs export come with those integrations.
+- Export... builds a document from the notes: choose Word, Markdown or Google Doc and the sections (and the transcript
+  if you want it), edit the text, then save where the Windows Save dialog says, or Make a Google Doc in the Drive
+  account's My Drive (see Google Drive), which opens in your browser. Edits change only the export, never the notes.
+  Notion export comes later.
 - Pacenote server: with Settings > Projects > Sync to Pacenote server on for the call's project (off by default) and
   a Pacenote account signed in, the call's notes, decisions, tasks, risks, its Meeting Sheet and its numbers go to the
   server after the call, as on the Mac; never the audio, the transcript, the tips or the participants' emails. The
@@ -404,6 +406,9 @@ The copy goes up in 8 MB pieces and goes on from the last piece Google confirmed
 move the Pacenote folder in Drive (to a shared drive, or share it with a colleague): Pacenote keeps writing into it by
 its id. If the folder is deleted or you lose access, the call's page says so and offers Create a new folder; Use
 default in Settings forgets the folder so the next copy makes My Drive > Pacenote again.
+
+The PDF of a Meeting Sheet is printed by Microsoft Edge, which comes with Windows, in the background without a
+print dialog, the way the Mac makes it with WebKit.
 
 ## Updates
 
