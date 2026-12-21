@@ -124,5 +124,10 @@
   "w15.move.none": "There is no other project yet. Add one with New project or in Settings > Projects.",
   "w15.move.hint": "The transcript, the notes, the tips, the recording and the call's tasks move with it; it leaves its series. Not during a call.",
   "problem.sync": "The call could not be synced.",
-  "w15.sync.hint": "The call's notes, decisions, tasks, risks, the Meeting Sheet and its numbers go to your Pacenote account after the call. Never the audio, the transcript or the tips. Needs a Pacenote account."
+  "w15.sync.hint": "The call's notes, decisions, tasks, risks, the Meeting Sheet and its numbers go to your Pacenote account after the call. Never the audio, the transcript or the tips. Needs a Pacenote account.",
+  "w15.2fa.openApp": "Open in an authenticator app on this PC",
+  "w15.lock.toggle": "Ask for Windows Hello when Pacenote opens your account",
+  "w15.lock.sub": "Only when Pacenote starts with your saved sign-in: face, fingerprint or PIN. Kept in this PC's Credential Manager, never sent to the server.",
+  "w15.lock.unavailable": "This PC has no Windows Hello (face, fingerprint or PIN) to ask for. Set it up in Windows Settings > Accounts > Sign-in options.",
+  "w15.lock.unlockSub": "Windows Hello opens your saved sign-in. You can also sign in again below."
 }

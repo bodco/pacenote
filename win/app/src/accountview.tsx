@@ -6,6 +6,7 @@ import { account, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, typ
 import { optional } from "./optional";
 import type { T } from "./i18n";
 import { usePageTimer } from "./pagetimer";
+import { LockRow, TwoFactorSection, UnlockPanel } from "./twofactor";
 
 type Mode = "signIn" | "signUp" | "code" | "forgot" | "reset" | "twoFactor";
 
@@ -90,9 +91,8 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
   const [err, setErr] = useState<AccountError | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
-  useEffect(() => {
-    account({ op: "status" }).then(setState, (e) => { setState({ ok: false }); setErr({ key: "account.err.server", args: { code: 0, msg: String(e) }, type: "", status: 0 }); });
-  }, []);
+  const load = () => account({ op: "status" }).then(setState, (e) => { setState({ ok: false }); setErr({ key: "account.err.server", args: { code: 0, msg: String(e) }, type: "", status: 0 }); });
+  useEffect(() => { load(); }, []);
 
   if (state === undefined) return <section className="card"><h2>{t("account.title")}</h2><p className="muted">{t("account.loading")}</p></section>;
   if (state === null) return null; // a build without pn_account
@@ -138,6 +138,8 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
         {state.rights && <RightsView t={t} r={state.rights} offline={!!state.offline} />}
         <AiWayLine t={t} />
         {!state.offline && <ConsoleButton t={t} runs={(a.orgs ?? []).some((g) => g.manages)} />}
+        {!state.offline && <TwoFactorSection t={t} lang={lang} email={a.email} />}
+        <LockRow t={t} />
         <ErrorLine t={t} e={err} />
         <button disabled={busy} onClick={() => send({ op: "logout" }, (x) => setState({ ok: true, signed_in: false, rights: x.rights }))}>{t("account.signOut")}</button>
       </section>
@@ -157,6 +159,8 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
     setInfo(t("account.codeSent", { email }));
   };
 
+  // W15 (G2): the saved sign-in waits for Windows Hello
+  const locked = (state as { locked?: boolean; email?: string }).locked ? String((state as { email?: string }).email ?? "") : null;
   let form;
   if (mode === "signIn") {
     form = (
@@ -227,6 +231,7 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
     <section className="card" aria-labelledby="h-account" data-testid="account-card">
       <h2 id="h-account">{t("account.title")}</h2>
       <p className="muted">{t("account.why")}</p>
+      {locked !== null && <UnlockPanel t={t} email={locked} onUnlocked={load} />}
       {info && <p aria-live="polite">{info}</p>}
       <ErrorLine t={t} e={err} />
       {form}

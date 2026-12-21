@@ -80,5 +80,6 @@
   "localai.install": "Install the model (about 590 MB)",
   "localai.install.starting": "Starting the download...",
   "localai.install.progress": "Downloading the model: {pct}%",
-  "localai.install.failed": "The model was not installed: {why}"
+  "localai.install.failed": "The model was not installed: {why}",
+  "account.err.notSignedIn": "Not signed in to Pacenote."
 }

@@ -80,5 +80,6 @@
   "localai.install": "Встановити модель (близько 590 МБ)",
   "localai.install.starting": "Починаю завантаження...",
   "localai.install.progress": "Завантаження моделі: {pct}%",
-  "localai.install.failed": "Модель не встановлено: {why}"
+  "localai.install.failed": "Модель не встановлено: {why}",
+  "account.err.notSignedIn": "Ви не увійшли в Pacenote."
 }
