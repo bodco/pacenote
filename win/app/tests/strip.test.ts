@@ -41,4 +41,16 @@ describe("call strip", () => {
     expect(root.querySelector<HTMLButtonElement>('[data-act="help"]')!.disabled).toBe(true);
     expect(root.querySelector(".mark")!.className).toContain("idle");
   });
+
+  it("offers Start now while the call waits in standby (A15)", () => {
+    const b = buttons({ ...rec, state: "standby", canPause: false });
+    expect(b.map((x) => x.act)).toEqual(["tips", "go", "help", "mute", "end"]);
+    expect([b[1]!.label, b[1]!.disabled]).toEqual(["Start now", false]);
+    expect(buttons({ ...rec, state: "standby", lang: "uk" })[1]!.label).toBe("Почати зараз");
+    const root = document.createElement("div");
+    const sent: string[] = [];
+    render(root, { ...rec, state: "standby", canPause: false }, (a) => sent.push(a));
+    root.querySelector<HTMLButtonElement>('[data-act="go"]')!.click();
+    expect(sent).toEqual(["go"]);
+  });
 });

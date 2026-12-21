@@ -69,7 +69,7 @@ describe("Prepare in Start call", () => {
     answers.pn_call_start = null;
     fireEvent.click(screen.getByText("Start call", { selector: "button" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
-    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "en", uiLang: "en", prepBase: BASE } });
+    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "en", uiLang: "en", prepBase: BASE, standby: true } });
   });
 
   it("never hands another call's brief to the call", async () => {
@@ -81,7 +81,7 @@ describe("Prepare in Start call", () => {
     answers.pn_call_start = null;
     fireEvent.click(screen.getByText("Start call", { selector: "button" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
-    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Pricing review with Emily", meLang: "en", uiLang: "en" } });
+    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Pricing review with Emily", meLang: "en", uiLang: "en", standby: true } });
   });
 
   it("needs the key and a title, and a failed preparation shows a problem", async () => {

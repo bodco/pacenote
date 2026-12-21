@@ -36,6 +36,17 @@ describe("installer version", () => {
     expect(src).not.toContain('package.json"), "utf8")).version');
     expect(src).not.toMatch(/^(<<<<<<<|=======|>>>>>>>)/m);
   });
+
+  // The merge with main (21.12, round 7) left markers in CHANGELOG.md and docs/parity.md: both sides stay, one H8 row.
+  it("CHANGELOG.md and docs/parity.md hold no merge markers, and H8 keeps main's status with the PB-290 note", () => {
+    for (const f of ["CHANGELOG.md", join("docs", "parity.md")]) {
+      expect(readFileSync(join(REPO, f), "utf8"), f).not.toMatch(/^(<<<<<<<|=======|>>>>>>>)/m);
+    }
+    const rows = readFileSync(join(REPO, "docs", "parity.md"), "utf8").split("\n").filter((r) => r.startsWith("| H8 |"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain("**Windows:");
+    expect(rows[0]).toContain("PB-290");
+  });
 });
 
 describe("written line files", () => {

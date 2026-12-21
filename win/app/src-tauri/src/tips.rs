@@ -336,6 +336,8 @@ pub fn find_notes(md: &Path) -> Option<PathBuf> {
 #[derive(Debug, PartialEq)]
 pub enum Action {
     EndCall,
+    /// W15 (A15): Start in standby (the page's `start`): control/go.
+    Go,
     Mute(bool),
     /// A line for the engine's inbox: HELP NOW ("sos") or a typed question.
     Ask(String),
@@ -405,6 +407,7 @@ pub fn action(m: &Value) -> Action {
             _ => Action::Ignore,
         },
         "ready" => Action::Ready,
+        "start" => Action::Go,
         a if crate::winact::is_core(a, item) => Action::Core(m.clone()),
         "thread" => Action::Thread(m.clone()),
         "open-source" => Action::OpenSource(m.get("ref").and_then(|v| v.as_str()).unwrap_or("").to_string()),
@@ -588,6 +591,7 @@ mod tests {
         assert_eq!(action(&json!({"action": "ask", "text": "  What did we agree on pricing? "})), Action::Ask("What did we agree on pricing?".into()));
         assert_eq!(action(&json!({"action": "ask", "text": " "})), Action::Ignore);
         assert_eq!(action(&json!({"action": "ready"})), Action::Ready);
+        assert_eq!(action(&json!({"action": "start"})), Action::Go, "A15: Start in standby is control/go");
         assert_eq!(action(&json!({"action": "meetend", "item": "keep"})), Action::MeetEnd("keep".into()));
         assert_eq!(action(&json!({"action": "meetend", "item": "stop"})), Action::MeetEnd("stop".into()));
         assert!(matches!(action(&json!({"action": "meetend", "item": "x"})), Action::Log(_)));

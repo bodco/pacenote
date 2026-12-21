@@ -56,6 +56,20 @@ describe("first run", () => {
     expect(localStorage.getItem("pn.firstrun.done")).toBe("1");
   });
 
+  it("checks this PC quietly on the first screen and offers Copy diagnostics when one is not right (F10)", async () => {
+    answers.pn_diagnostics = { ok: true, text: "Pacenote 0.1.0 diagnostics",
+      rows: [{ id: "windows", state: "ok", detail: "Windows 11" }, { id: "audio_helper", state: "fail", detail: "blocked by Smart App Control", fix: "settings" }] };
+    render(<App />);
+    const box = await screen.findByTestId("first-check");
+    expect(box.querySelectorAll("li")).toHaveLength(2);
+    expect(box.textContent).toContain("blocked by Smart App Control");
+    expect(box.textContent).not.toContain("Windows 11");
+    expect(box.textContent).toContain("Audio helper (microphone and call sound)");
+    expect(screen.getByText("Next")).toBeTruthy();
+    fireEvent.click(screen.getByText("Copy diagnostics"));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_diagnostics" && (c.args as { op: string }).op === "text")).toBe(true));
+  });
+
   it("uses the mic check when this build has it", async () => {
     answers.pn_mic_check = { ok: true };
     localStorage.setItem("pn.firstrun.step", "3");
@@ -160,7 +174,7 @@ describe("Home and Settings", () => {
     fireEvent.click(screen.getByText("Почати дзвінок", { selector: "button" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
     const start = calls.find((c) => c.cmd === "pn_call_start");
-    expect(start?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "uk", uiLang: "uk" } });
+    expect(start?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "uk", uiLang: "uk", standby: true } });
     expect(document.documentElement.lang).toBe("uk");
     expect(calls.some((c) => c.cmd === "pn_set_lang")).toBe(true);
   });
@@ -216,7 +230,7 @@ describe("D9 and D10: meetings", () => {
     answers.pn_call_start = null;
     fireEvent.click(within(offer).getByText("Start tips"));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
-    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Zoom meeting", meLang: "en", uiLang: "en" } });
+    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Zoom meeting", meLang: "en", uiLang: "en", standby: true } });
   });
 
   it("a typed title wins over the offer's name, Not now hides the banner, the shell's null hides it too", async () => {
@@ -322,6 +336,21 @@ describe("problems speak the window's language, raw text only under Details", ()
     const box = await screen.findByTestId("notes-error");
     expect(box.textContent).toContain("Could not open the notes.");
     rawOnlyInDetails(box, "Access is denied. (os error 5)");
+  });
+
+  it("starts right away when the person picks it, and says the transcript is finished in the background (A15, A22)", async () => {
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
+    fireEvent.change(screen.getByTestId("standby"), { target: { value: "now" } });
+    expect(localStorage.getItem("pn.standby")).toBe("0");
+    answers.pn_call_start = null;
+    fireEvent.click(screen.getByText("Start call", { selector: "button" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
+    expect((calls.find((c) => c.cmd === "pn_call_start")!.args as { args: { standby: boolean } }).args.standby).toBe(false);
+    emit("pn://call-done", { ok: true, file: "C:\\Docs\\2026-12-16-2121-weekly.app.md", error: null, finishing: true });
+    expect((await screen.findByTestId("tail-finishing")).textContent).toContain("You can start the next call");
+    emit("pn://call-finished", null);
+    await waitFor(() => expect(screen.queryByTestId("tail-finishing")).toBeNull());
   });
 
   it("notes that cannot be written get a plain lead", async () => {
