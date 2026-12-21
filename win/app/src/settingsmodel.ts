@@ -20,6 +20,7 @@ export type Settings = {
   consentTextUK: string;
   usageLog: boolean;
   shareUsage: boolean;
+  shareQuality?: boolean;
   qualityEveryCall: boolean;
   appearance: "system" | "light" | "dark";
   appearanceStyle: "roadbook" | "broadsheet" | "volya" | "classic";

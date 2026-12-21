@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 let consent = true;
-const invoke = vi.fn(async (cmd: string, args?: { op: string; on?: boolean }) => {
+let settings: Record<string, unknown> | null = null;
+const invoke = vi.fn(async (cmd: string, args?: { op: string; on?: boolean; patch?: Record<string, unknown> }) => {
+  if (cmd === "pn_settings_get" && settings) return { settings, startAtLogin: false };
+  if (cmd === "pn_settings_set" && settings) { settings = { ...settings, ...args!.patch }; return { settings, startAtLogin: false }; }
   if (cmd !== "pn_analytics") throw new Error(`Command ${cmd} not found`);
   if (args!.op === "consent") {
     if (args!.on !== undefined) consent = args!.on;
@@ -18,7 +21,7 @@ import { PrivacyCard } from "../src/w15settings";
 import { translator } from "../src/i18n";
 
 const t = translator("en");
-afterEach(() => { cleanup(); invoke.mockClear(); consent = true; });
+afterEach(() => { cleanup(); invoke.mockClear(); consent = true; settings = null; });
 
 describe("Help improve Pacenote", () => {
   it("is on by default as on the Mac, turns off through the core and shows what is sent", async () => {
@@ -30,6 +33,19 @@ describe("Help improve Pacenote", () => {
     await waitFor(() => expect(box.checked).toBe(false));
     fireEvent.click(screen.getByText("Show what is sent"));
     expect((await screen.findByTestId("telemetry-shown")).textContent).toContain("2 batches waiting");
+  });
+
+  it("Rate tips is on by default, saved in settings.json and says when Help improve Pacenote is off (C4)", async () => {
+    settings = { tipFrequency: "normal" };
+    render(<PrivacyCard t={t} />);
+    const rate = (await screen.findByLabelText("Rate tips on some calls")) as HTMLInputElement;
+    expect(rate.checked).toBe(true);
+    expect(screen.queryByTestId("rate-needs-analytics")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Help improve Pacenote"));
+    expect((await screen.findByTestId("rate-needs-analytics")).textContent).toContain("no tips are rated");
+    fireEvent.click(rate);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_settings_set", { patch: { shareQuality: false } }));
+    await waitFor(() => expect(rate.checked).toBe(false));
   });
 
   it("is not shown in a build without analytics", async () => {

@@ -64,6 +64,14 @@ pub struct StartArgs {
     /// The planned length in minutes (the talk's time and Sales' next step).
     #[serde(default)]
     pub planned_min: Option<u32>,
+    /// W15 (A15): Start recording when the other side speaks (the window opens first, `control/go` starts it now), as
+    /// the Mac's Start call (MenuBar standby).
+    #[serde(default)]
+    pub standby: Option<bool>,
+    /// W15 (A15, PB-268): the call comes from a calendar event with a meeting link, so the PM's own speech starts a
+    /// standby call too.
+    #[serde(default)]
+    pub meeting_event: Option<bool>,
 }
 
 /// The meeting types Start call offers (the Mac's call_type values the engine and the recorder know).
@@ -138,7 +146,42 @@ pub fn start_request(a: &StartArgs, project_dir: &Path) -> Result<Value, String>
     if let Some(d) = a.deck.as_deref().filter(|d| !d.is_empty()) {
         r["deck"] = json!(d);
     }
+    // W15 (A15): standby is sent only when on (a request without it records at once, as before)
+    if a.standby == Some(true) {
+        r["standby"] = json!(true);
+        if a.meeting_event == Some(true) {
+            r["meeting_event"] = json!(true);
+        }
+    }
     Ok(r)
+}
+
+/// W15 (A15): Start in the tips window or the strip during standby: `control/go` (Prompter.startClicked).
+pub fn request_go(data: &Path) -> Result<(), String> {
+    let control = data.join("control");
+    fs::create_dir_all(&control).map_err(|e| e.to_string())?;
+    fs::write(control.join("go"), b"").map_err(|e| format!("control/go: {e}"))
+}
+
+/// W15 (A22, PB-262): the recorder saved the call and transcribes its tail in the background (status stopped with
+/// `finishing`): the call ends for the window now (CallTail.savedWithTail).
+pub fn saved_with_tail(s: &Value) -> bool {
+    s.get("state").and_then(|v| v.as_str()) == Some("stopped") && s.get("finishing").and_then(|v| v.as_bool()) == Some(true)
+}
+
+/// W15 (A22): `transcriber.py --finish-tails` for the tail a quit left (CallEngine.finishLeftTails), to recorder.log.
+pub fn tail_finisher(python: &Path, data: &Path) -> Result<Command, String> {
+    let script = data.join("src").join("transcriber.py");
+    if !script.exists() {
+        return Err("The recorder is not installed yet".into());
+    }
+    let mut f = Command::new(python);
+    f.arg(&script).arg("--finish-tails").current_dir(data);
+    crate::sidecar::core_env(&mut f, data);
+    let log = fs::OpenOptions::new().create(true).append(true).open(data.join("logs").join("recorder.log")).map_err(|e| format!("recorder.log: {e}"))?;
+    let log2 = log.try_clone().map_err(|e| e.to_string())?;
+    f.stdout(log).stderr(log2);
+    Ok(f)
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -368,6 +411,35 @@ mod real {
         assert!(r.get("audience").is_none() && r.get("hiring_role").is_none(), "auto and no interview send nothing");
         a.audience = Some("boss; rm".into());
         assert!(start_request(&a, p).unwrap().get("audience").is_none());
+    }
+
+    #[test]
+    fn standby_is_sent_only_when_on_and_a_meeting_event_only_with_it() {
+        let p = Path::new("C:/p");
+        let mut a = StartArgs { title: "Weekly sync".into(), me_lang: "en".into(), ..Default::default() };
+        let r = start_request(&a, p).unwrap();
+        assert!(r.get("standby").is_none() && r.get("meeting_event").is_none());
+        a.meeting_event = Some(true);
+        assert!(start_request(&a, p).unwrap().get("meeting_event").is_none(), "no standby, no meeting_event");
+        a.standby = Some(true);
+        let r = start_request(&a, p).unwrap();
+        assert_eq!((r["standby"].as_bool(), r["meeting_event"].as_bool()), (Some(true), Some(true)));
+    }
+
+    #[test]
+    fn a_saved_call_with_a_tail_ends_for_the_window() {
+        assert!(saved_with_tail(&json!({"state": "stopped", "finishing": true, "file": "x.md"})));
+        assert!(!saved_with_tail(&json!({"state": "stopped", "finishing": false})));
+        assert!(!saved_with_tail(&json!({"state": "stopped"})));
+        assert!(!saved_with_tail(&json!({"state": "stopping", "finishing": true})));
+    }
+
+    #[test]
+    fn go_starts_a_standby_call() {
+        let d = std::env::temp_dir().join(format!("pn-go-{}", std::process::id()));
+        request_go(&d).unwrap();
+        assert!(d.join("control").join("go").exists());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -50,6 +50,7 @@
     "consentTextUK": {"type": "string", "maxLength": 400, "default": "Привіт усім, помічник на моєму комп'ютері транскрибує цей дзвінок для моїх нотаток. Скажіть, якщо краще його вимкнути."},
     "usageLog": {"type": "boolean", "default": true, "description": "Writes the usage log in the logs folder."},
     "shareUsage": {"type": "boolean", "default": true, "description": "Product analytics (rules/analytics.yaml), only when signed in."},
+    "shareQuality": {"type": "boolean", "default": true, "description": "PB-93: Rate tips on some calls. With Help improve Pacenote the quality judge runs after a call and its scores may go (AppConfig.shareQuality)."},
     "qualityEveryCall": {"type": "boolean", "default": false, "description": "PB-257: the quality judge after every own call of 5 minutes or more. On the Mac a hidden defaults key (QualityJudge.ownerKey), not AppConfig."},
     "hotkeys": {
       "type": "object",
