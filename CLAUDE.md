@@ -50,8 +50,8 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     from `livetips_m0.local_ai`; without a Claude key the AI goes through Claude Code (route `code`, `tips::ai_route`), `hotkeys.rs` holds the call's
     global shortcuts (Ctrl+Alt+H, P, M by default, changeable in Settings and kept in `<data>\state\shortcuts.json`,
     registered only while a call runs), `strip.rs` the floating call strip (its page is `strip.html` + `src/strip.ts`),
-    `prep.rs` starts the brief before the call (the core's `livetips_m0.prepcall`, the Mac's Claude API way) and its
-    adoption into the call; the window's Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. From W13 every Prepare is the Meeting Sheet:
+    `prep.rs` adopts the chosen preparation into the call (`livetips_m0.prepcall adopt`) and checks its base and
+    brief; the window's Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. From W13 every Prepare is the Meeting Sheet:
     `sheet.rs` runs the core's `livetips_m0.sheetcall` (prepare, draft, find, view, edit, version, sameday, site, presets,
     adopt), `livetips_m0.projects` (`projects.json`, the wizard, PB-208) and `livetips_m0.freshness` (age, brief edits);
     `livetips_m0.call_lock` holds one call per meeting (D2) and `livetips_m0.prepfail` names a failed preparation (PB-192);

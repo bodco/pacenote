@@ -26,7 +26,7 @@ pub struct StartArgs {
     /// The window language, for the service lines of the transcript.
     #[serde(default)]
     pub ui_lang: Option<String>,
-    /// W8: the preparation made in Start call (prep::Prepared.base); the shell adopts it, it is not part of start.json.
+    /// W8: the preparation made in Start call (the sheet's base, checked by prep::valid_base); the shell adopts it, it is not part of start.json.
     #[serde(default)]
     pub prep_base: Option<String>,
     /// W13 (D2): the calendar event of the meeting; one call per event across host apps (the core's call_lock)
