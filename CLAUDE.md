@@ -68,7 +68,9 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `src/GoogleCalendar.tsx` (Settings). `notion.rs` keeps Notion (the OAuth pair in `<credentialTarget>/notion_oauth`, a
     pasted key in `/notion_token`, choices in `<data>/state/notion.json`), runs the core's `livetips_m0.notion_link`
     (Connect with Notion through the server, token check and refresh) and after the notes `livetips_m0.wrapup_notion`
-    with `<data>\bin\lt` and NOTION_TOKEN in that child only; the page part is `src/Notion.tsx`. The Google Desktop OAuth client is baked in at build time from
+    with `<data>\bin\lt` and NOTION_TOKEN in that child only; the page part is `src/Notion.tsx`. `drive.rs` copies a call's recording to
+    Google Drive through the core's `livetips_m0.gdrive` (the D7 accounts with drive.file added by a second consent,
+    `gcal::signin` with `extra`; folder ids in `<data>/drive-folders.json`); the page part is `src/Drive.tsx`. The Google Desktop OAuth client is baked in at build time from
     `PACENOTE_GOOGLE_CLIENT_ID` and `PACENOTE_GOOGLE_CLIENT_SECRET` (secrets file, read by `build-line.mjs`); without
     them the build has no Google sign-in. Slice 7 (W14): `rec.rs` runs a
     recording (pnmedia, the consent, the `pnrec` player scheme), `modes.rs` the deck, talk, rehearsal, Sales and answer

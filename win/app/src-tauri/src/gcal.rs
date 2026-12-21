@@ -131,8 +131,13 @@ pub fn events_request(client: &(String, String), accounts: &[(Account, Option<St
 }
 
 pub fn core_cmd(python: &Path, root: &Path, data: &Path, sub: &str) -> Command {
+    module_cmd(python, root, data, "livetips_m0.gcal", &[sub])
+}
+
+/// `python -m <module> <args>` in the core's folder with its environment and a stdin for the request.
+pub fn module_cmd(python: &Path, root: &Path, data: &Path, module: &str, args: &[&str]) -> Command {
     let mut c = Command::new(python);
-    c.args(["-m", "livetips_m0.gcal", sub]).current_dir(root.join("spikes").join("m0"));
+    c.args(["-m", module]).args(args).current_dir(root.join("spikes").join("m0"));
     crate::sidecar::core_env(&mut c, data);
     c.env("PYTHONDONTWRITEBYTECODE", "1").stdin(Stdio::piped());
     c
@@ -190,7 +195,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
 
 // ------------------------------------------------------------------ commands
 
-fn data_dir() -> Result<PathBuf, String> {
+pub fn data_dir() -> Result<PathBuf, String> {
     let d = crate::line::data_dir(&crate::line::current(), crate::line::appdata())?;
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     Ok(d)
@@ -202,8 +207,10 @@ fn cred() -> String {
 
 #[derive(Serialize)]
 pub struct AccountView {
-    email: String,
-    calendar: bool,
+    pub email: String,
+    pub calendar: bool,
+    /// The account allowed drive.file (the recording's copy, the Google Doc export).
+    pub drive: bool,
 }
 
 #[derive(Serialize)]
@@ -218,8 +225,14 @@ const CALENDAR_SCOPES: [&str; 2] = [
     "https://www.googleapis.com/auth/calendar.events.readonly",
 ];
 
-fn view(a: &Account) -> AccountView {
-    AccountView { email: a.email.clone(), calendar: CALENDAR_SCOPES.iter().all(|s| a.scopes.iter().any(|x| x == s)) }
+pub const DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
+
+pub fn view(a: &Account) -> AccountView {
+    AccountView {
+        email: a.email.clone(),
+        calendar: CALENDAR_SCOPES.iter().all(|s| a.scopes.iter().any(|x| x == s)),
+        drive: a.scopes.iter().any(|x| x == DRIVE_SCOPE),
+    }
 }
 
 #[tauri::command]
@@ -234,39 +247,49 @@ pub fn pn_google_status() -> Result<Status, String> {
 #[tauri::command]
 pub async fn pn_google_signin(bundled: tauri::State<'_, crate::Bundled>, hint: Option<String>) -> Result<AccountView, String> {
     let bundled = bundled.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let client = client().ok_or("Google sign-in is off in this build")?;
-        let core = crate::sidecar::probe_here(bundled)?;
-        let data = data_dir()?;
-        let input = serde_json::json!({ "client": { "client_id": client.0, "client_secret": client.1 }, "hint": hint });
-        let mut open_err = None;
-        let r = run_core(core_cmd(&core.python, &core.root, &data, "signin"), &input, |v| {
-            if let Some(u) = v.get("open").and_then(|u| u.as_str()) {
-                if let Err(e) = open_browser(u) {
-                    open_err = Some(e);
-                }
+    tauri::async_runtime::spawn_blocking(move || signin(bundled, hint, &[])).await.map_err(|e| e.to_string())?
+}
+
+/// The sign-in itself, also for a second consent that adds a scope group (`extra`: "drive", "links") to an account:
+/// Google keeps the scopes it already gave (include_granted_scopes) and hands back one new refresh token for all.
+pub fn signin(bundled: Option<PathBuf>, hint: Option<String>, extra: &[&str]) -> Result<AccountView, String> {
+    let client = client().ok_or("Google sign-in is off in this build")?;
+    let core = crate::sidecar::probe_here(bundled)?;
+    let data = data_dir()?;
+    let input = serde_json::json!({ "client": { "client_id": client.0, "client_secret": client.1 }, "hint": hint, "extra": extra });
+    let mut open_err = None;
+    let r = run_core(core_cmd(&core.python, &core.root, &data, "signin"), &input, |v| {
+        if let Some(u) = v.get("open").and_then(|u| u.as_str()) {
+            if let Err(e) = open_browser(u) {
+                open_err = Some(e);
             }
-        })?;
-        if let Some(e) = open_err {
-            return Err(e);
         }
-        if r.get("ok").and_then(|b| b.as_bool()) != Some(true) {
-            let why = r.get("error").and_then(|e| e.as_str()).unwrap_or("failed");
-            return Err(format!("google_{why}"));
-        }
-        let email = clean_email(r.get("email").and_then(|e| e.as_str()).unwrap_or(""))?;
-        let token = r.get("refresh_token").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).ok_or("Google gave no refresh token")?;
-        let scopes: Vec<String> = r.get("scopes").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default();
-        #[cfg(windows)]
-        crate::secret::set(&token_target(&cred(), &email), &email, token)?;
-        #[cfg(not(windows))]
-        let _ = token;
-        let list = upsert(load(&data), &email, scopes);
-        save(&data, &list)?;
-        Ok(view(list.iter().find(|a| a.email == email).unwrap()))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?;
+    if let Some(e) = open_err {
+        return Err(e);
+    }
+    if r.get("ok").and_then(|b| b.as_bool()) != Some(true) {
+        let why = r.get("error").and_then(|e| e.as_str()).unwrap_or("failed");
+        return Err(format!("google_{why}"));
+    }
+    let email = clean_email(r.get("email").and_then(|e| e.as_str()).unwrap_or(""))?;
+    let token = r.get("refresh_token").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).ok_or("Google gave no refresh token")?;
+    let scopes: Vec<String> = r.get("scopes").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default();
+    #[cfg(windows)]
+    crate::secret::set(&token_target(&cred(), &email), &email, token)?;
+    #[cfg(not(windows))]
+    let _ = token;
+    let list = upsert(load(&data), &email, scopes);
+    save(&data, &list)?;
+    Ok(view(list.iter().find(|a| a.email == email).unwrap()))
+}
+
+/// Each account with its refresh token from Credential Manager (None when it is not there), for a core step.
+pub fn with_tokens(accounts: Vec<Account>) -> Vec<(Account, Option<String>)> {
+    #[cfg(windows)]
+    return accounts.into_iter().map(|a| { let t = crate::secret::get(&token_target(&cred(), &a.email)).ok().flatten(); (a, t) }).collect();
+    #[cfg(not(windows))]
+    accounts.into_iter().map(|a| (a, None)).collect()
 }
 
 /// Forget an account here and revoke its token at Google (rules/google.yaml > auth.remove). A failed revoke still
@@ -318,12 +341,7 @@ pub async fn pn_upnext(bundled: tauri::State<'_, crate::Bundled>) -> Result<serd
             return Ok(serde_json::json!({ "enabled": enabled, "accounts": [], "events": [], "empty": "no_account" }));
         };
         let core = crate::sidecar::probe_here(bundled)?;
-        #[cfg(windows)]
-        let with_tokens: Vec<(Account, Option<String>)> =
-            accounts.into_iter().map(|a| { let t = crate::secret::get(&token_target(&cred(), &a.email)).ok().flatten(); (a, t) }).collect();
-        #[cfg(not(windows))]
-        let with_tokens: Vec<(Account, Option<String>)> = accounts.into_iter().map(|a| (a, None)).collect();
-        let req = events_request(&client, &with_tokens, &load_started(&data, now_s()));
+        let req = events_request(&client, &with_tokens(accounts), &load_started(&data, now_s()));
         let mut out = run_core(core_cmd(&core.python, &core.root, &data, "events"), &req, |_| {})?;
         out["enabled"] = serde_json::Value::Bool(true);
         Ok(out)

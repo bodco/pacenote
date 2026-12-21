@@ -23,6 +23,7 @@ import { ProjectBar, ProjectsSettings } from "./projects";
 import { UpNext } from "./UpNext";
 import { GoogleCalendar } from "./GoogleCalendar";
 import { NotionAfterCall, NotionCard } from "./Notion";
+import { DriveCard } from "./Drive";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 import { ShortcutsCard } from "./ShortcutsCard";
 import { ContinueButton } from "./continue";
@@ -369,6 +370,7 @@ export function Settings({ c }: { c: Ctx }) {
       <EngineCard c={c} />
       <LocalAiCard t={t} />
       <RecordingSettings t={t} report={c.report} />
+      <DriveCard c={c} />
       <AnswerCards t={t} report={c.report} />
       <section className="card" aria-labelledby="h-model">
         <h2 id="h-model">{t("settings.model.title")}</h2>

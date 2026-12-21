@@ -390,6 +390,21 @@ the call" to stop it. Only text goes to Notion. Disconnect forgets Notion on thi
 Notion too, open Settings > Connections in Notion. The decisions and risks registers, the Tasks database and the local
 copy of Notion are not on Windows yet.
 
+## Google Drive
+
+Settings > Google Drive copies a call's recording to your own Google Drive, into My Drive > Pacenote > the project, so
+you can share it; the original stays on this PC. Allow Drive for one of your Google accounts first: Google asks you
+once in the browser, for access to the files Pacenote makes only (Pacenote sees nothing else in your Drive), and the
+calendar access stays as it was. Then choose the account, tick "Copy each recording to Drive after the call" (or use
+Copy to Drive on the call's page), and choose whether the transcript goes too: Off, With the recording, or For every
+call. The transcript is a Markdown file with the call's header and the spoken lines, next to the video, and it is
+updated in place when it changes.
+
+The copy goes up in 8 MB pieces and goes on from the last piece Google confirmed after a dropped connection. You may
+move the Pacenote folder in Drive (to a shared drive, or share it with a colleague): Pacenote keeps writing into it by
+its id. If the folder is deleted or you lose access, the call's page says so and offers Create a new folder; Use
+default in Settings forgets the folder so the next copy makes My Drive > Pacenote again.
+
 ## Updates
 
 Prod and Dev each have their own signed feed, next to the line's Mac download: Prod at
@@ -400,7 +415,7 @@ local build without a key says so. The installer itself is on the download page,
 
 ## Not on Windows yet
 
-Notion's registers (decisions, risks, tasks) and its local copy, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
+Notion's registers (decisions, risks, tasks) and its local copy, HubSpot, Google Docs, the Outlook calendar, the meeting title in the offer to start
 tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, organizations, project memory (the
 model is installed, the indexing of the project folders is not), the call agent,
 the menu's other items and the team views. See docs/parity.md for the plan.
@@ -415,4 +430,5 @@ Meetings settings),
 `config.json` (your recorder settings, kept across updates), `settings.json` (the app's settings), `edits.jsonl` (your
 ratings and card edits), `google\accounts.json` (the connected Google addresses and the ticked calendars, no token),
 `state\upnext-started.json` (the calls started from Up next), `state\notion.json` (the
-Notion workspace name, the Meetings database and the after-call switch, no token), `logs\notion.log`.
+Notion workspace name, the Meetings database and the after-call switch, no token), `logs\notion.log`,
+`drive-folders.json` (the ids of the Drive folders Pacenote made, per Google account, no token).
