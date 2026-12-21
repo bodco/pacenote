@@ -1,6 +1,8 @@
 // W13 (parity D12, PB-208, PB-196): projects on Windows. The core keeps them in projects.json with the Mac's rules
 // (livetips_m0.projects); this is the picker in Start call, the New project wizard and the list in Settings.
 import { useEffect, useState } from "react";
+import { ProjectOrgSection } from "./orgs";
+import { ProjectStorage } from "./storage";
 import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
 import { projectsCall, useProjects, type Projects } from "./sheet";
@@ -116,6 +118,8 @@ export function ProjectsSettings({ c }: { c: Ctx }) {
   const { t } = c;
   const p = useProjects();
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [org, setOrg] = useState<string | null>(null);
+  const [kept, setKept] = useState<string | null>(null);
   useEffect(() => {
     if (!p) projectsCall("list").catch(() => {});
   }, [p]);
@@ -146,6 +150,15 @@ export function ProjectsSettings({ c }: { c: Ctx }) {
               ) : (
                 <button type="button" className="link" disabled={c.inCall} onClick={() => setConfirm(x.slug)}>{t("projects.remove")}</button>
               )}
+              <button type="button" className="link" aria-expanded={org === x.slug} onClick={() => setOrg(org === x.slug ? null : x.slug)}>
+                {t("proj.org.head")}
+              </button>
+              {org === x.slug && <ProjectOrgSection t={t} slug={x.slug} projectName={x.name} />}
+              <button type="button" className="link" aria-expanded={kept === x.slug} onClick={() => setKept(kept === x.slug ? null : x.slug)}>
+                {t("storage.title")}
+              </button>
+              {kept === x.slug && <ProjectStorage t={t} slug={x.slug} mode={x.storage_mode ?? "local"} inCall={c.inCall}
+                onChanged={() => { projectsCall("list").catch(() => {}); }} />}
             </li>
           ))}
         </ul>

@@ -1,0 +1,154 @@
+//! G8, G9: where a project is kept and its graph on the server, the Mac's SX3Service. One op of the core's
+//! `livetips_m0.sx3_drive` per run (it runs the SX3 worker in its own process and answers the worker's token and mode
+//! events itself); this file keeps the dedup key in Credential Manager (`<credentialTarget>/sx3_dedup_key`, the Mac's
+//! Keychain item), passes the saved session, forwards the progress lines to the window and keeps the session the core
+//! gives back. The key and the token go to the core on stdin only and never into a log.
+
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+
+use crate::account;
+
+pub const MODULE: &str = "livetips_m0.sx3_drive";
+pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", "graph", "export"];
+
+pub fn key_target(identifier: &str) -> String {
+    format!("{identifier}/sx3_dedup_key")
+}
+
+/// 32 bytes in base64 (SX3Engine.validDedupKey): 44 characters, one `=` at the end.
+pub fn valid_key(s: &str) -> bool {
+    s.len() == 44 && s.ends_with('=') && !s[..43].contains('=')
+        && s[..43].chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/')
+}
+
+/// Whether a project's calls are kept on the server (projects.json `storage_mode`), so the after-call op is worth a run.
+pub fn on_server(data: &Path, slug: &str) -> bool {
+    let Ok(t) = std::fs::read_to_string(data.join("projects.json")) else { return false };
+    let v: Value = serde_json::from_str(&t).unwrap_or_default();
+    let rows = v["projects"].as_array().cloned().unwrap_or_default();
+    rows.iter().any(|p| p["slug"] == slug && matches!(p["storage_mode"].as_str(), Some("server") | Some("server_copy")))
+}
+
+/// The core's stdin: the op, the project, the page's arguments, the saved session and the key. A `session` or key the
+/// page sends is never used.
+pub fn request(op: &str, slug: &str, args: &Value, session: Option<&str>, key: &str) -> Value {
+    let mut a = args.as_object().cloned().unwrap_or_default();
+    a.remove("session");
+    a.remove("dedup_key");
+    let mut r = json!({ "op": op, "slug": slug, "args": Value::Object(a), "dedup_key": key });
+    if let Some(s) = session.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| v.is_object()) {
+        r["session"] = s;
+    }
+    r
+}
+
+/// The lines of one run: progress events, then the answer (the line with `done`).
+pub fn read_lines(out: impl BufRead, mut on_event: impl FnMut(Value)) -> Option<Value> {
+    let mut answer = None;
+    for l in out.lines().map_while(Result::ok) {
+        let Ok(mut v) = serde_json::from_str::<Value>(&l) else { continue };
+        if v["done"] == true {
+            v.as_object_mut().map(|o| o.remove("done"));
+            answer = Some(v);
+        } else if v.is_object() {
+            on_event(v);
+        }
+    }
+    answer
+}
+
+fn spawn(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, req: &Value, on_event: impl FnMut(Value)) -> Result<Value, String> {
+    let mut child = crate::server::command(python, core, data, MODULE, &line.api, version).spawn().map_err(|e| format!("storage: {e}"))?;
+    let _ = crate::job::adopt(&child);
+    if let Some(mut i) = child.stdin.take() {
+        i.write_all(req.to_string().as_bytes()).map_err(|e| format!("storage: {e}"))?;
+    }
+    let out = child.stdout.take().ok_or("storage: no output")?;
+    let answer = read_lines(BufReader::new(out), on_event);
+    let _ = child.wait();
+    answer.ok_or_else(|| "storage: the core did not answer".to_string())
+}
+
+/// The dedup key: the saved one, or a new one saved first and read back. A saved value that is not a key is never
+/// replaced (a new key would make every uploaded file look changed).
+#[cfg(windows)]
+fn dedup_key(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str) -> Result<String, String> {
+    let target = key_target(&line.credential_target);
+    if let Some(k) = crate::secret::get(&target)? {
+        return if valid_key(&k) { Ok(k) } else { Err("storage: the saved dedup key is not readable".into()) };
+    }
+    let k = spawn(python, core, data, line, version, &json!({ "op": "mint" }), |_| {})?["key"].as_str().unwrap_or("").to_string();
+    if !valid_key(&k) {
+        return Err("storage: no dedup key".into());
+    }
+    crate::secret::set(&target, &line.product_name, &k)?;
+    match crate::secret::get(&target)? {
+        Some(back) if back == k => Ok(k),
+        _ => Err("storage: the dedup key was not saved".into()),
+    }
+}
+
+pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, op: &str, slug: &str, args: &Value, on_event: impl FnMut(Value)) -> Result<Value, String> {
+    if !OPS.contains(&op) {
+        return Err("Unknown step".into());
+    }
+    if crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked() {
+        return Ok(json!({ "ok": false, "error": "locked" }));
+    }
+    let target = account::session_target(&line.credential_target);
+    #[cfg(windows)]
+    let (saved, key) = match crate::secret::get(&target)? {
+        None => return Ok(json!({ "ok": false, "error": "not signed in", "signed_in": false })),
+        Some(s) => (Some(s), dedup_key(python, core, data, line, version)?),
+    };
+    #[cfg(not(windows))]
+    let (saved, key): (Option<String>, String) = (None, String::new());
+    let answer = spawn(python, core, data, line, version, &request(op, slug, args, saved.as_deref(), &key), on_event)?;
+    let (keep, page_answer) = account::outcome(answer);
+    #[cfg(windows)]
+    match keep {
+        account::Keep::Save(s) => crate::secret::set(&target, &line.product_name, &s)?,
+        account::Keep::Forget => crate::secret::delete(&target)?,
+        account::Keep::Leave => {}
+    }
+    #[cfg(not(windows))]
+    let _ = (keep, target);
+    Ok(page_answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_is_32_bytes_in_base64() {
+        assert!(valid_key(&format!("{}=", "A".repeat(43))));
+        assert!(!valid_key(&"A".repeat(44)) && !valid_key("short=") && !valid_key(&format!("{}=", "-".repeat(43))));
+    }
+
+    #[test]
+    fn the_page_never_sends_the_session_or_the_key() {
+        let r = request("plan", "nw", &json!({ "to": "server", "session": { "refresh_token": "x" }, "dedup_key": "y" }), None, "K");
+        assert_eq!(r, json!({ "op": "plan", "slug": "nw", "args": { "to": "server" }, "dedup_key": "K" }));
+    }
+
+    #[test]
+    fn progress_lines_go_to_the_window_and_the_done_line_is_the_answer() {
+        let text = "{\"event\":\"progress\",\"files_done\":1}\nnot json\n{\"ok\":true,\"done\":true}\n";
+        let mut seen = vec![];
+        let a = read_lines(text.as_bytes(), |v| seen.push(v));
+        assert_eq!(a, Some(json!({ "ok": true })));
+        assert_eq!(seen, vec![json!({ "event": "progress", "files_done": 1 })]);
+    }
+
+    #[test]
+    fn only_a_project_on_the_server_runs_after_a_call() {
+        let d = std::env::temp_dir().join(format!("pn-sx3-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("projects.json"), r#"{"projects":[{"slug":"a","storage_mode":"server_copy"},{"slug":"b"}]}"#).unwrap();
+        assert!(on_server(&d, "a") && !on_server(&d, "b") && !on_server(&d, "c"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

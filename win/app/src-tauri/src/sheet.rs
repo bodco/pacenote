@@ -51,7 +51,8 @@ pub fn prepare_cmd(python: &Path, core: &Path, data: &Path, request: &Path, key:
     c.env("LT_AI_JOB", "prep")
         .env("LT_AI_ROUTE", route(key))
         .env("LT_AI_AUTO", "0")
-        .env("LT_AI_STATE", data.join("state").join("ai-state.json"));
+        .env("LT_AI_STATE", data.join("state").join("ai-state.json"))
+        .env("LT_EVIDENCE_APPLY", "1"); // B16: the core adds project memory's keys (flag and uid) to the request
     c.stdout(Stdio::piped()).stderr(log);
     Ok(c)
 }

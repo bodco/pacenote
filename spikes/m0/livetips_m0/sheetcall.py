@@ -200,6 +200,11 @@ def request(req: dict, now: dt.datetime | None = None) -> dict:
         out["earlier_sheet"] = early
     if route == "api" and req.get("max_budget_usd"):
         out["max_budget_usd"] = float(req["max_budget_usd"])
+    if isinstance(req.get("features"), dict) and proj.get("evidence_uid"):   # B16: the related evidence block
+        out["features"] = dict(req["features"])
+        out["project"]["evidence_uid"] = str(proj["evidence_uid"])
+        if isinstance(req.get("evidence"), dict):
+            out["evidence"] = req["evidence"]
     return out
 
 
@@ -276,6 +281,9 @@ def prepare(req: dict, emit=_say, build=None) -> dict:
         return {"prepared": False, "cause": "no_project", "key": "sheet.noProject.offer", "error": "no project"}
     if not str(req.get("title") or "").strip():
         return {"prepared": False, "cause": "no_title", "key": "prep.err.title", "error": "Give the call a title"}
+    if os.environ.get("LT_EVIDENCE_APPLY") == "1":    # Windows: project memory's request keys come from the core (B16)
+        from .evidence import app as EVA
+        EVA.apply_prep(req, EVA.support())
     r = request(req)
     refresh = bool(req.get("refresh")) or bool(req.get("live"))
     base = r["base"]
