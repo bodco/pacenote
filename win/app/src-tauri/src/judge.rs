@@ -100,6 +100,23 @@ pub fn now_iso() -> String {
     iso(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))
 }
 
+/// PB-257: the owner's night pass reads the queue again at 01:05 local time (QualityJudge.nextNight, the night window
+/// of rules/quality.yaml > owner > night, start 1, end 6).
+pub const NIGHT_START_HOUR: u32 = 1;
+pub const NIGHT_MINUTE: u32 = 5;
+pub const NIGHT_END_HOUR: u32 = 6;
+
+/// PB-257 (CallEngine.scheduleNightJudge): the night pass is due when the local clock (`YYYY-MM-DDTHH:MM:SS`) is from
+/// 01:05 to before 06:00 and this night's pass has not run yet; the answer is the night's key (its local date). A PC
+/// asleep at 01:05 does it on a wake before 06:00, otherwise the next night, as the Mac's wall-clock deadline.
+pub fn night_due(local: &str, last: Option<&str>) -> Option<String> {
+    let day = local.get(0..10)?;
+    let h: u32 = local.get(11..13)?.parse().ok()?;
+    let m: u32 = local.get(14..16)?.parse().ok()?;
+    let inside = (h, m) >= (NIGHT_START_HOUR, NIGHT_MINUTE) && h < NIGHT_END_HOUR;
+    (inside && last != Some(day)).then(|| day.to_string())
+}
+
 /// QualityJudge.args.
 pub fn args(p: &Pending, app_why: &str, me: &str, state_dir: &Path) -> Vec<String> {
     let mut a: Vec<String> = vec!["-m".into(), "livetips_m0.quality_judge".into(), "--md".into(), p.file.clone(), "--me-label".into(), me.into(), "--app-why".into(), app_why.into(), "--ended".into(), p.ended.clone(), "--state-dir".into(), state_dir.display().to_string()];
@@ -304,6 +321,17 @@ mod tests {
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].facts, ["--minutes", "34", "--brief", "chosen", "--type", "sales"]);
         assert!(leftovers(&json!({"x": 1})).is_empty());
+    }
+
+    #[test]
+    fn the_night_pass_runs_once_a_night_from_01_05_to_before_06_00() {
+        assert_eq!(night_due("2026-12-22T01:04:59", None), None);
+        assert_eq!(night_due("2026-12-22T01:05:00", None).as_deref(), Some("2026-12-22"));
+        assert_eq!(night_due("2026-12-22T03:40:00", Some("2026-12-21")).as_deref(), Some("2026-12-22")); // woke at 03:40
+        assert_eq!(night_due("2026-12-22T03:40:00", Some("2026-12-22")), None); // ran tonight already
+        assert_eq!(night_due("2026-12-22T06:00:00", None), None); // slept through: the next night
+        assert_eq!(night_due("2026-12-22T00:30:00", None), None);
+        assert_eq!(night_due("", None), None);
     }
 
     #[test]

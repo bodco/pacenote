@@ -24,7 +24,7 @@ import { prepBaseFor, setPrepared } from "./prep";
 import { StatsScreen } from "./stats";
 import { TeamScreen, teamOrgs, type Org } from "./team";
 import { markScreen } from "./stallwatch";
-import { screenView } from "./screenview";
+import { action, screenView } from "./screenview";
 
 type Screen = "home" | "settings" | "stats" | "team";
 
@@ -307,6 +307,7 @@ export function App() {
     call, now, ending,
     endCall: () => {
       setEnding(true);
+      action("end_call", "home"); // G7: the main window's End call
       invoke("pn_call_stop").catch((e) => {
         setEnding(false);
         report("problem.stop", e);

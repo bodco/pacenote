@@ -58,6 +58,17 @@ pub fn page_args(op: &str, on: Option<bool>, event: Option<&str>, props: Option<
     Ok(a)
 }
 
+/// W15 (G7): one `action` event (AnalyticsTracker.action) as the core's arguments: the button's name from the catalog
+/// and the screen it was on; the core checks both against rules/analytics.yaml and keeps nothing without consent.
+pub fn action_args(name: &str, scr: &str) -> Result<Vec<String>, String> {
+    page_args("track", None, Some("action"), Some(&json!({ "name": name })), Some(scr))
+}
+
+/// The screen of a question's place: the tips window's, or the main window's Home (AnalyticsTracker's two places).
+pub fn ask_screen(place: &str) -> &'static str {
+    if place == "tips" { "tips_window" } else { "home" }
+}
+
 /// The facts `call --ended` takes at the end of a call (CallEndedFacts): its minutes; the core finds the rest (the
 /// tips shown, the asks, whether it was recorded) in the call's files.
 pub fn ended(minutes: u64) -> Value {
@@ -107,6 +118,13 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_action_is_a_track_of_the_catalog_event_with_its_screen() {
+        assert_eq!(action_args("end_call", "tips_window").unwrap(), vec!["track", "--event", "action", "--props", r#"{"name":"end_call"}"#, "--scr", "tips_window"]);
+        assert_eq!(ask_screen("tips"), "tips_window");
+        assert_eq!(ask_screen("window"), "home");
+    }
 
     #[test]
     fn the_page_s_steps_become_the_core_s_arguments() {

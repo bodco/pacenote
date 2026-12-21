@@ -1707,6 +1707,13 @@ fn analytics_step(app: &AppHandle, args: &[String]) {
     }
 }
 
+/// W15 (G7): one action event from the shell (AnalyticsTracker.action), off the main thread.
+pub fn track_action(app: &AppHandle, name: &str, scr: &str) {
+    let Ok(args) = analytics::action_args(name, scr) else { return };
+    let app = app.clone();
+    std::thread::spawn(move || analytics_step(&app, &args));
+}
+
 /// app_launch now, then this week's calls of every project and a send after 60 s and every hour (AnalyticsTracker).
 fn analytics_loop(app: AppHandle) {
     analytics_step(&app, &["launch".into()]);
@@ -2542,6 +2549,26 @@ fn judge_leftovers(app: AppHandle) {
     });
 }
 
+/// PB-257 (CallEngine.scheduleNightJudge): on the owner's PC (`qualityEveryCall` in settings.json) the calls a day or
+/// week cap sent to the night are read again from 01:05 local time (`quality_judge --leftover` lists them only inside
+/// the night window, or when too old to close them as expired) and judged one by one while no call is on. A check a
+/// minute against the wall clock, so a PC asleep at 01:05 does it on a wake before 06:00.
+fn night_judge_loop(app: AppHandle) {
+    let mut last: Option<String> = None;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        let Ok((_, data)) = core_and_data(&app.state::<Bundled>()) else { continue };
+        if !settings::flag(&settings::read(&data), "qualityEveryCall", false) {
+            continue;
+        }
+        if let Some(night) = judge::night_due(&chrono_now(), last.as_deref()) {
+            tips::log_window(&data, &format!("judge: the night pass of {night}"));
+            last = Some(night);
+            judge_leftovers(app.clone());
+        }
+    }
+}
+
 /// W15 (H14): the page's marks for the stall watch: the screen it shows, an action that ended (a command and its
 /// milliseconds), or a long task of the webview's own main thread (written as a stall line at once).
 /// W15 (H14): each command's own time on the main thread, for the stall line's last action. The page cannot time its
@@ -3153,6 +3180,9 @@ pub fn run() {
             std::thread::spawn(move || finish_left_tails(tails_core));
             // W15 (C4): the quality judge's leftovers from before
             judge_leftovers(app.handle().clone());
+            // PB-257: the owner's night pass from 01:05
+            let nhandle = app.handle().clone();
+            std::thread::spawn(move || night_judge_loop(nhandle));
             // W15 (H14): the stall watch, a probe a second to the main thread, stalls and a heartbeat in logs/app.log
             if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
                 let h = app.handle().clone();

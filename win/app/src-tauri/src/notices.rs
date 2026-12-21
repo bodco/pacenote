@@ -532,10 +532,16 @@ pub fn pn_notice(app: AppHandle, id: String, item: String) -> Result<(), String>
 #[tauri::command]
 pub fn pn_ask_answer(app: AppHandle, id: String, b: String) -> Result<(), String> {
     let id: u64 = id.parse().map_err(|_| "unknown question")?;
-    let got = app.state::<State>().center.lock().map_err(|_| "busy")?.answer(id, &b);
+    let st = app.state::<State>();
+    let (got, place) = {
+        let mut c = st.center.lock().map_err(|_| "busy")?;
+        let place = c.ask.as_ref().filter(|a| a.id == id).map(|a| a.place.clone()).unwrap_or_default();
+        (c.answer(id, &b), place)
+    };
     changed(&app);
     match got.as_ref().map(|(k, b)| (k.as_str(), b.as_str())) {
         Some(("end-call", "end")) => {
+            crate::track_action(&app, "end_call", crate::analytics::ask_screen(&place)); // W15 (G7)
             let slot = app.state::<crate::Call>().0.clone();
             crate::end_call(slot, crate::call::STOP_GRACE)
         }

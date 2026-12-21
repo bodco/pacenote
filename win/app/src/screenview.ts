@@ -1,4 +1,4 @@
-// W15 (G7): the window's screen_view events (the Mac's AnalyticsTracker.screen), through the core's analytics catalog
+// W15 (G7): the window's screen_view and action events (the Mac's AnalyticsTracker.screen), through the core's analytics catalog
 // (rules/analytics.yaml > screens). Only the screen ids go, never what is on the screen; with Help improve Pacenote off
 // the core keeps nothing.
 import { invoke } from "@tauri-apps/api/core";
@@ -20,6 +20,16 @@ export function screenView(shown: string, send: (cmd: string, args: unknown) => 
   if (last) props.from = last;
   last = scr;
   send("pn_analytics", { op: "track", event: "screen_view", props, scr }).catch(() => {});
+}
+
+/** The catalog screen on show now (AnalyticsTracker.lastScreen), "home" before the first one. */
+export function lastScreen(): string {
+  return last ?? "home";
+}
+
+/** One action event (AnalyticsTracker.action): a button's catalog name and the screen it was on, nothing else. */
+export function action(name: string, scr: string = lastScreen(), send: (cmd: string, args: unknown) => Promise<unknown> = (c, a) => invoke(c, a as Record<string, unknown>)) {
+  send("pn_analytics", { op: "track", event: "action", props: { name }, scr }).catch(() => {});
 }
 
 export function resetScreenView() {
