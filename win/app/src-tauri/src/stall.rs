@@ -83,6 +83,11 @@ fn now_ui(now: Instant) -> (String, Option<(String, u64)>) {
 }
 
 /// One stall line now, with the screen and the recent action.
+/// PB-164 (SwitchTiming.line): the call page's switch, as the Mac writes it.
+pub fn switch_line(ms: u64, cached: bool) -> String {
+    format!("call page: switch {ms} ms{}", if cached { " (cached)" } else { "" })
+}
+
 pub fn stall_line(ms: u64) -> String {
     let (screen, action) = now_ui(Instant::now());
     line(ms, &screen, action.as_ref().map(|(a, d)| (a.as_str(), *d)))
@@ -167,6 +172,12 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_switch_line_is_the_one_stall_report_reads() {
+        assert_eq!(switch_line(84, false), "call page: switch 84 ms");
+        assert_eq!(switch_line(3, true), "call page: switch 3 ms (cached)");
+    }
 
     #[test]
     fn a_stall_names_the_screen_and_the_action_that_ended_just_before_it() {

@@ -2592,8 +2592,13 @@ where
 }
 
 #[tauri::command]
-async fn pn_ui_mark(screen: Option<String>, action: Option<String>, ms: Option<u64>, stall: Option<u64>) -> Result<(), String> {
+async fn pn_ui_mark(screen: Option<String>, action: Option<String>, ms: Option<u64>, stall: Option<u64>, switch: Option<u64>, cached: Option<bool>) -> Result<(), String> {
     stall::mark(screen.as_deref(), action.as_deref().zip(ms));
+    if let Some(ms) = switch.filter(|ms| *ms < 600_000) {
+        // H14 (PB-164): the call page's switch time, for tools/stall_report.py --switches
+        let data = line::data_dir(&line::current(), line::appdata())?;
+        stall::write(&data, &stall::switch_line(ms, cached.unwrap_or(false)));
+    }
     if let Some(ms) = stall.filter(|ms| *ms > stall::BUDGET_MS && *ms < 600_000) {
         let data = line::data_dir(&line::current(), line::appdata())?;
         stall::write(&data, &stall::stall_line(ms));
