@@ -87,7 +87,9 @@ $Here = $PSScriptRoot
 # The window's own words (win/app/src/i18n), the account's, and the Mac's shared ones (app/Resources/i18n, shared.json)
 $I18n = foreach ($l in 'en', 'uk') {
     $d = @{}
-    foreach ($f in "..\..\app\src\i18n\$l.json", "..\..\app\src\i18n\account.$l.json", "..\..\..\app\Resources\i18n\$l.json") {
+    # every area keeps its own words file (account.*, sheet.*, modes.*): read them all
+    $own = @(Get-ChildItem (Join-Path $Here '..\..\app\src\i18n') -Filter "*.$l.json" -ErrorAction SilentlyContinue | ForEach-Object { "..\..\app\src\i18n\$($_.Name)" })
+    foreach ($f in @("..\..\app\src\i18n\$l.json") + $own + @("..\..\..\app\Resources\i18n\$l.json")) {
         $p = Join-Path $Here $f
         if (Test-Path $p) { (Get-Content -Raw -Encoding UTF8 $p | ConvertFrom-Json).psobject.Properties | ForEach-Object { if (-not $d.ContainsKey($_.Name)) { $d[$_.Name] = $_.Value } } }
     }
@@ -217,7 +219,9 @@ function Log-Since([string]$file, [datetime]$since) {
     $p = Join-Path $Data "logs\$file"
     if (-not (Test-Path $p)) { return @() }
     $from = $since.ToString('HH:mm:ss')
-    @(Get-Content -Encoding UTF8 $p | Where-Object { $_ -match '^\[?(?:[a-z]+\] )?(\d\d:\d\d:\d\d)' -and $Matches[1] -ge $from })
+    # the logs carry the time of day only: lines written before this run (yesterday's too) are skipped by count
+    $skip = if ($LogBase.ContainsKey($file)) { $LogBase[$file] } else { 0 }
+    @(Get-Content -Encoding UTF8 $p | Select-Object -Skip $skip | Where-Object { $_ -match '^\[?(?:[a-z]+\] )?(\d\d:\d\d:\d\d)' -and $Matches[1] -ge $from })
 }
 function Secret-Value([string]$name) {
     foreach ($l in Get-Content -Encoding UTF8 $Secrets) {
@@ -227,6 +231,8 @@ function Secret-Value([string]$name) {
 }
 
 $t0run = Get-Date
+$LogBase = @{}
+foreach ($lf in @(Get-ChildItem (Join-Path $Data 'logs') -File -ErrorAction SilentlyContinue)) { $LogBase[$lf.Name] = @(Get-Content -Encoding UTF8 $lf.FullName).Count }
 try {
     # ---------- preconditions ----------
     if (-not (Test-Path (Join-Path $Audio 'timeline.json'))) {
@@ -296,8 +302,9 @@ try {
         [void](Click-Name (L 'nav.settings') 'Button' 5)
         $todo = [regex]::Match((Text-Of (Main-Window)), (Rx-Lead 'firstrun.engine.todo') + '[^\n]*').Value
         Note "the window asked for the speech engine again: $todo"
-        if (Click-Name (L 'firstrun.engine.install') 'Button' 10) {
-            $ready = Wait-Until { (Text-Of (Main-Window)) -match (Rx 'firstrun.engine.ready') } 900 2000
+        # Settings names the button settings.engine.install; the first run names it firstrun.engine.install
+        if ((Click-Name (L 'settings.engine.install') 'Button' 10) -or (Click-Name (L 'firstrun.engine.install') 'Button' 3)) {
+            $ready = Wait-Until { $w = Text-Of (Main-Window); ($w -match (Rx 'firstrun.engine.ready')) -or ($w -match (Rx 'settings.engine.installed')) } 900 2000
             Check 'Settings: the speech engine installs again' ([bool]$ready)
         } else { Check 'Settings: Install the speech engine button' $false }
         [void](Click-Name (L 'nav.home') 'Button' 5)
@@ -324,7 +331,8 @@ try {
         Type-Into $ctxBox 'Emily from Northwind Logistics: pilot rollout, price against Fleetwise, security review with their IT.'
         Start-Sleep -Milliseconds 400
         $prepAt = Get-Date
-        if (Click-Name (L 'prep.run') 'Button' 5) {
+        # from W13 the button is the Meeting Sheet's "Prepare brief" (sheet.prepare); older builds say prep.run
+        if ((Click-Name (L 'sheet.prepare') 'Button' 5) -or (Click-Name (L 'prep.run') 'Button' 2)) {
             $pr = Wait-Until { $x = Text-Of (Main-Window); if ($x -match (Rx-Lead 'prep.joins')) { 'joins' } elseif ($x -match (Rx-Lead 'prep.otherTitle')) { 'other title' } elseif ($x -match (Rx-Lead 'problem.prepare')) { 'problem' } } 240 1000
             Check 'Prepare: the brief is ready and joins this call' ($pr -eq 'joins') $(if ($pr) { "$pr after {0:N0} s" -f ((Get-Date) - $prepAt).TotalSeconds } else { 'no answer in 240 s' })
             Shot 'prepared'
