@@ -143,7 +143,9 @@ Every call in the recent list opens its call page:
 
 - Summary: the call's numbers (length, lines, tips, HELP NOW), its Decisions and Risks and its notes, drawn inside the
   window. Decisions and Risks are edited row by row: change a line, remove it with x or type a new one and press Enter.
-  An edit is kept with the call (its history stays) and wins over the notes for that list from then on.
+  An edit is kept with the call (its history stays) and wins over the notes for that list from then on. The Agenda
+  shows how many points were discussed; a click on a point's state moves it on (not raised, raised, discussed,
+  skipped), and its lines are edited, removed and added the same way.
 - Series: the other calls of this call's series (calls of the project with the same title), each opens its page.
   Series picks earlier calls of the project into it by hand (suggestions by a similar title, or search by title or
   date), takes a call out or renames the series. Nothing is added without your click, and the next brief for that
@@ -165,6 +167,9 @@ Every call in the recent list opens its call page:
 - Export... builds a document from the notes: choose Word or Markdown and the sections (and the transcript if you want
   it), edit the text, then save where the Windows Save dialog says. Edits change only
   the export, never the notes. Notion and Google Docs export come with those integrations.
+- Change project... moves the call to another project of yours: the transcript, the notes, the tips, the recording and
+  the call's tasks go to the same call folder in the new project, and the call leaves its series. A file with the same
+  name already there stops the move before anything moves. Never during a call.
 - Delete call... says how many files of the call go and their size, then moves them to the Recycle Bin (restore them
   from there), the call's folder too when it holds only this call; its tasks leave the tracker. Never during a call.
 - When you rename the speakers after the notes were written, the Summary and Transcript tabs say the notes still use
@@ -362,7 +367,7 @@ local build without a key says so. The installer itself is on the download page,
 
 Notion, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
 tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, organizations, project memory (the
-model is installed, the indexing of the project folders is not), moving a call to another project, the call agent,
+model is installed, the indexing of the project folders is not), the call agent,
 the menu's other items and the team views. See docs/parity.md for the plan.
 
 ## Files and logs

@@ -193,5 +193,17 @@
   "console.failed",
   "console.err.signIn",
   "console.err.old",
-  "console.err.server"
+  "console.err.server",
+  "reassign.title",
+  "reassign.menu",
+  "reassign.tips.label",
+  "reassign.tips.change",
+  "reassign.err.move",
+  "call.page.agenda",
+  "page.agenda.progress",
+  "call.page.discussed",
+  "call.page.raised",
+  "call.page.skipped",
+  "call.page.notRaised",
+  "callEdit.agendaChip.help"
 ]

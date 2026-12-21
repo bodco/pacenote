@@ -118,5 +118,9 @@
   "w15.memory.note": "Search finds the words on this PC. Ask answers a question in plain words: the question and the passages found go to Claude.",
   "problem.memory": "The question could not be answered.",
   "problem.series": "The series could not be changed.",
-  "problem.analysis": "The call could not be analyzed."
+  "problem.analysis": "The call could not be analyzed.",
+  "w15.move.to": "Move to",
+  "w15.move.busy": "Moving...",
+  "w15.move.none": "There is no other project yet. Add one with New project or in Settings > Projects.",
+  "w15.move.hint": "The transcript, the notes, the tips, the recording and the call's tasks move with it; it leaves its series. Not during a call."
 }

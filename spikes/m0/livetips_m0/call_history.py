@@ -65,7 +65,12 @@ def lists_of(md: Path) -> dict:
         r = call_lists.read(md)
     except (OSError, ValueError):
         r = call_lists.resolve([], None)
-    return {"decisions": r["decision_items"], "risks": r["risk_items"],
+    from .call_page_edit import agenda_of
+    try:
+        agenda = agenda_of(md)
+    except OSError:
+        agenda = []
+    return {"decisions": r["decision_items"], "risks": r["risk_items"], "agenda": agenda,
             "decisions_from": r["decisions_from"], "risks_from": r["risks_from"]}
 
 

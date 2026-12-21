@@ -12,6 +12,7 @@ import { NotesBody } from "./notes";
 import { ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
 import { DeletePanel, ExportPanel, ReviseBox, RewriteBar } from "./w15callpage";
+import { MovePanel } from "./callmove";
 import { ContinueButton } from "./continue";
 import { CallListsPanel } from "./calllists";
 import { SeriesPanel } from "./series";
@@ -116,7 +117,7 @@ export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: s
   const [page, setPage] = useState<Page | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "unavailable" | "error">("loading");
   const [err, setErr] = useState<string | null>(null);
-  const [panel, setPanel] = useState<"export" | "delete" | null>(null);
+  const [panel, setPanel] = useState<"export" | "delete" | "move" | null>(null);
   const h = useRef<HTMLHeadingElement>(null);
   useEffect(() => h.current?.focus(), []);
   useEffect(() => {
@@ -162,10 +163,12 @@ export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: s
       <div className="row actions">
         <button onClick={() => c.openCall("folder", id)}>{t("after.folder")}</button>
         <button onClick={() => setPanel("export")}>{t("w15.export.open")}</button>
+        <button onClick={() => setPanel("move")}>{t("reassign.menu")}</button>
         <button className="ghost" onClick={() => setPanel("delete")}>{t("w15.delete.open")}</button>
         <button onClick={back}>{t("notes.back")}</button>
       </div>
       {panel === "export" && <ExportPanel c={c} id={id} close={() => setPanel(null)} />}
+      {panel === "move" && <MovePanel c={c} id={id} title={title} close={() => setPanel(null)} moved={() => { c.reload(); back(); }} />}
       {panel === "delete" && <DeletePanel c={c} id={id} close={() => setPanel(null)} deleted={() => { c.reload(); back(); }} />}
     </main>
   );

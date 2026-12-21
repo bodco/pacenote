@@ -52,8 +52,8 @@ describe("the shapes of the core's answers", () => {
     const p = pageOf(PAGE);
     expect(p.lines.length).toBe(2);
     expect(p.quality).toEqual({ minutes: 34, lines: 2, tips: 1, help_now: 0 });
-    expect(pageOf(null)).toEqual({ title: "", start: "", lines: [], tips: [], quality: null, cut: false, lists: { decisions: [], risks: [] } });
-    expect(pageOf({ lists: { decisions: [{ text: "Ship" }, { text: "" }, 5], risks: "x" } }).lists).toEqual({ decisions: [{ t: "", text: "Ship", by: "" }], risks: [] });
+    expect(pageOf(null)).toEqual({ title: "", start: "", lines: [], tips: [], quality: null, cut: false, lists: { decisions: [], risks: [], agenda: [] } });
+    expect(pageOf({ lists: { decisions: [{ text: "Ship" }, { text: "" }, 5], risks: "x" } }).lists).toEqual({ decisions: [{ t: "", text: "Ship", by: "" }], risks: [], agenda: [] });
     expect(pageOf({ lines: "x", tips: [{ gist: 5 }] }).tips[0]?.gist).toBe("");
     expect(qualityOf({})).toBeNull();
     expect(hitsOf({ hits: [{ id: "a.md", t: "1" }, { title: "no id" }] }).map((h) => h.id)).toEqual(["a.md"]);
@@ -240,6 +240,24 @@ describe("the call page", () => {
     expect((calls.filter((c) => c.cmd === "pn_call_lists_edit")[1]?.args as { items: unknown[] }).items).toEqual([{ t: "", text: "Move the demo to May", by: "" }]);
   });
 
+  it("moves an agenda item through its states and adds one, through the core (E2)", async () => {
+    answers.pn_call_page = { ...PAGE, lists: { decisions: [], risks: [], agenda: [{ text: "Budget", state: "todo" }, { text: "Hiring", state: "done" }] } };
+    answers.pn_call_lists_edit = (a: unknown) => ({ ok: true, lists: { decisions: [], risks: [], agenda: (a as { items: unknown[] }).items } });
+    await open();
+    const box = await screen.findByTestId("list-agenda");
+    expect(within(box).getByText("1 of 2 discussed")).toBeTruthy();
+    fireEvent.click(within(box).getByRole("button", { name: "Budget: not raised" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_lists_edit")).toBe(true));
+    expect(calls.find((c) => c.cmd === "pn_call_lists_edit")?.args).toEqual({ id: ROW.id, list: "agenda",
+      items: [{ text: "Budget", state: "now" }, { text: "Hiring", state: "done" }] });
+    const add = within(await screen.findByTestId("list-agenda")).getByLabelText("Agenda: Type and press Return");
+    fireEvent.change(add, { target: { value: "Roadmap" } });
+    fireEvent.keyDown(add, { key: "Enter" });
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "pn_call_lists_edit").length).toBe(2));
+    expect((calls.filter((c) => c.cmd === "pn_call_lists_edit")[1]?.args as { items: unknown[] }).items).toEqual(
+      [{ text: "Budget", state: "now" }, { text: "Hiring", state: "done" }, { text: "Roadmap", state: "todo" }]);
+  });
+
   it("shows the call's series, picks a call into it and opens another call of it (D13)", async () => {
     const row = (id: string, title: string, date: string) => ({ id, title, date, time: "10:00" });
     const base = { ok: true, id: "", name: "Weekly sync", manual: false, project: "Pacenote",
@@ -388,6 +406,31 @@ describe("the call page", () => {
     expect(await screen.findByText(/2 files of this call \(1.4 MB\)/)).toBeTruthy();
     fireEvent.click(screen.getByText("Delete"));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
+  });
+
+  it("W15: Change project moves the call to the project picked, by its slug, and goes back", async () => {
+    answers.pn_projects = { projects: [
+      { slug: "acme", name: "Acme", root: "C:/p/acme", missing: false, language: "", about: "" },
+      { slug: "globex", name: "Globex", root: "C:/p/globex", missing: false, language: "", about: "" },
+      { slug: "gone", name: "Gone", root: "C:/p/gone", missing: true, language: "", about: "" },
+    ], current: "acme" };
+    answers.pn_call_move = { ok: true, project: "Globex", moved: 4 };
+    await open();
+    fireEvent.click(screen.getByText("Change project\u2026"));
+    const to = (await screen.findByTestId("move-to")) as HTMLSelectElement;
+    expect([...to.options].map((o) => o.value)).toEqual(["globex"]);
+    fireEvent.click(screen.getByText("Change"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_move", { id: expect.any(String), slug: "globex", title: expect.any(String) }));
+    await waitFor(() => expect(screen.queryByTestId("move")).toBeNull());
+  });
+
+  it("W15: a refused move says why and keeps the call", async () => {
+    answers.pn_projects = { projects: [{ slug: "globex", name: "Globex", root: "C:/p/globex", missing: false, language: "", about: "" }], current: "" };
+    answers.pn_call_move = { ok: false, code: "collision", error: "already in the new project: a.md" };
+    await open();
+    fireEvent.click(screen.getByText("Change project\u2026"));
+    fireEvent.click(await screen.findByText("Change"));
+    expect((await screen.findByTestId("move-error")).textContent).toBe("The call was not moved: already in the new project: a.md. Nothing changed.");
   });
 
   it("speaks Ukrainian", async () => {
