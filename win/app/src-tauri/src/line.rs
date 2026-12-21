@@ -17,6 +17,9 @@ pub struct Line {
     pub console: String,
     pub updates: String,
     pub support: String,
+    /// W15 (E8, PB-278): the variant's label on Home ("Dev"), empty for Prod.
+    #[serde(default)]
+    pub badge: String,
     /// W4 step 8: the updater's public key; empty when this build does not update itself.
     #[serde(default)]
     pub updater_pubkey: String,
@@ -60,6 +63,7 @@ mod tests {
             console: String::new(),
             updates: String::new(),
             support: String::new(),
+            badge: "Dev".into(),
             updater_pubkey: String::new(),
             entitlement_keys: Default::default(),
         }

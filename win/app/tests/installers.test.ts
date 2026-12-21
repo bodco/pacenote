@@ -27,6 +27,15 @@ describe("installer version", () => {
   it("a CHANGELOG without a release heading is refused", () => {
     expect(() => appVersion("## Unreleased\n- x\n")).toThrow();
   });
+
+  // The merge with main (21.12) met this line: the staged VERSION takes the CHANGELOG version and pnmedia stays staged.
+  it("the staged core's VERSION file uses the same source, next to the pnmedia stage", () => {
+    const src = readFileSync(join(REPO, "win", "app", "scripts", "stage-core.mjs"), "utf8");
+    expect(src).toContain("stageMedia(out, repo);");
+    expect(src).toMatch(/const version = appVersion\(/);
+    expect(src).not.toContain('package.json"), "utf8")).version');
+    expect(src).not.toMatch(/^(<<<<<<<|=======|>>>>>>>)/m);
+  });
 });
 
 describe("written line files", () => {

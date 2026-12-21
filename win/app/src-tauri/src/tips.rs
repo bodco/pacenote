@@ -20,9 +20,68 @@ pub const BRIDGE: &str = r#"(function () {
 /// The page's remembered settings before its own script runs (`window.LT_PREFS`, as Prompter.swift sets them): the
 /// interface language and the person's Windows shortcuts, so the page names Ctrl+Alt+H (or the combination chosen in
 /// Settings) and not the Mac's Control-Option-H.
-pub fn prefs_script(ui_lang: &str, keys: &crate::hotkeys::Keys) -> String {
-    let prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": keys.display_json()});
-    format!("window.LT_PREFS = {prefs};")
+pub fn prefs_script(ui_lang: &str, keys: &crate::hotkeys::Keys, card: bool, look: &Look) -> String {
+    let mut prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": keys.display_json(), "ui_style": look.style});
+    if card {
+        prefs["view"] = json!("card"); // B11: the page starts as the compact card (tips.js: body.card)
+    }
+    format!("window.LT_PREFS = {prefs};{}", look_on_load(look))
+}
+
+/// W15 (H13): Settings > General > Appearance, the Mac's appearanceStyle (the style) and appearance (the mode).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Look {
+    pub style: &'static str,
+    /// "auto" (as Windows), "light" or "dark": tips.js setTheme.
+    pub theme: &'static str,
+}
+
+/// The look in `<data>/settings.json`; an unknown style is the line's default (Broadsheet, app/variants/pacenote.json).
+pub fn look_of(st: &Value) -> Look {
+    let style = match st.get("appearanceStyle").and_then(|v| v.as_str()) {
+        Some("roadbook") => "roadbook",
+        Some("volya") => "volya",
+        Some("classic") => "classic",
+        _ => "broadsheet",
+    };
+    let theme = match st.get("appearance").and_then(|v| v.as_str()) {
+        Some("light") => "light",
+        Some("dark") => "dark",
+        _ => "auto",
+    };
+    Look { style, theme }
+}
+
+/// The page's own calls for a look (tips.js setStyle, setTheme), for a window already open.
+pub fn look_js(look: &Look) -> String {
+    format!("window.LiveTips && LiveTips.setStyle && (LiveTips.setStyle('{}'), LiveTips.setTheme('{}'))", look.style, look.theme)
+}
+
+fn look_on_load(look: &Look) -> String {
+    if look.theme == "auto" {
+        return String::new(); // the page starts on 'auto'
+    }
+    format!("document.addEventListener('DOMContentLoaded',function(){{{}}});", look_js(look))
+}
+
+/// W15 (B11): Settings > Calls > Live tips during a call, the Mac's tipsWindowMode ("window" or "card"; unknown is
+/// "window").
+pub fn card_mode(st: &Value) -> bool {
+    st.get("tipsWindowMode").and_then(|v| v.as_str()) == Some("card")
+}
+
+/// TipCardPlacement on Windows: the card is 480 wide, centred at the top of the primary screen's work area (where
+/// the camera usually is), 6 px down; its height follows the page, 96 px at least and at most 60 % of the work area.
+pub const CARD_WIDTH: f64 = 480.0;
+pub fn card_height(css: f64, work_height: f64) -> f64 {
+    let cap = (work_height * 0.6).floor().max(96.0);
+    css.ceil().clamp(96.0, cap)
+}
+pub fn card_spot(work: &tauri::PhysicalRect<i32, u32>, scale: f64) -> (f64, f64) {
+    let s = if scale > 0.0 { scale } else { 1.0 };
+    let (left, top, w) = (work.position.x as f64 / s, work.position.y as f64 / s, work.size.width as f64 / s);
+    let width = CARD_WIDTH.min(w - 12.0);
+    (((left + w / 2.0 - width / 2.0).round()).max(left + 6.0), top + 6.0)
 }
 
 /// Where the panel opens: the top right corner of the screen's work area (above the taskbar), 16 px in, in logical
@@ -88,9 +147,20 @@ pub fn json_objects(lines: Vec<String>) -> Vec<String> {
 /// sidecar-config.json for `python -m livetips_m0.live`, the Mac app's defaults (Settings.swift, CallEngine.startSidecar)
 /// for what Windows has today: the Claude key, no projects, no Local AI, no call agent.
 pub fn sidecar_config(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &str) -> Value {
+    let mut c = sidecar_base(req, core_cfg, data, tips_lang);
+    // CallEngine.swift: the call's type and audience from the request (PB-250: call_kind, "auto" or a kept type)
+    for k in ["call_type", "audience", "hiring_role", "call_kind"] {
+        if let Some(v) = req.get(k).and_then(|v| v.as_str()).filter(|v| !v.is_empty()) {
+            c[k] = json!(v);
+        }
+    }
+    c
+}
+
+fn sidecar_base(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &str) -> Value {
     let langs = req.get("langs").cloned().filter(|v| v.as_array().is_some_and(|a| !a.is_empty())).unwrap_or(json!(["en"]));
     let ledger = data.join("state").join("spend-ledger.jsonl");
-    json!({
+    let mut c = json!({
         "variant": "app", "provider": "anthropic", "api_key_env": "CLAUDE_API",
         "models": {"classify": "claude-haiku-5-5", "tip": "claude-haiku-5-5"}, "cache_ttl": "1h", "direct_route": true,
         "periodic_classify_s": 20, "max_parallel_calls": 4, "max_tokens": {"classify": 60, "tip": 900},
@@ -105,7 +175,17 @@ pub fn sidecar_config(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &st
         "ai": {"routes": {"prep": "api", "tips": "api", "after": "api"}, "auto": false,
                "state": data.join("state").join("ai-state.json").display().to_string()},
         "agent": {"enabled": false}, "hedge": {"enabled": true}, "deep_lookup": false, "local_ai": false,
-    })
+    });
+    // W14 (B17, B18): the meeting concept of the call and Sales mode, as CallEngine.startSidecar passes them
+    for k in ["call_type", "audience", "hiring_role", "call_kind"] {
+        if let Some(v) = req.get(k).and_then(|v| v.as_str()).filter(|v| !v.is_empty()) {
+            c[k] = json!(v);
+        }
+    }
+    if let Some(s) = req.get("sales").filter(|s| s.get("enabled").and_then(|v| v.as_bool()) == Some(true)) {
+        c["sales"] = s.clone();
+    }
+    c
 }
 
 /// The tips language of the call (CallEngine.tipsLang): the person's language when it is uk or en, else the window's.
@@ -162,7 +242,7 @@ pub fn ai_route(key: Option<&str>) -> &'static str {
     }
 }
 
-fn ai_env(c: &mut Command, key: Option<&str>) {
+pub fn ai_env(c: &mut Command, key: Option<&str>) {
     let route = ai_route(key);
     c.env("LT_AI_ROUTE", route);
     match key.filter(|_| route == "api") {
@@ -202,9 +282,10 @@ pub fn notes(python: &Path, core: &Path, data: &Path, md: &Path, key: Option<&st
 }
 
 /// The call's local numbers after the call (CallEngine.runQuality on the Mac): `python -m livetips_m0.quality --write`,
-/// <stem>.quality.json next to the call. Files in, numbers out: no key and nothing sent (the Mac's --said needs the
-/// built-in bge-m3 server, which Windows has not yet). Errors go to logs/quality.log, the JSON is on stdout.
-pub fn quality(python: &Path, core: &Path, data: &Path, md: &Path, me_label: &str, version: &str) -> Result<Command, String> {
+/// <stem>.quality.json next to the call. Files in, numbers out: no key and nothing sent. `said` (W15, B16): the
+/// built-in bge-m3 server answers on 127.0.0.1, so the core checks which tips the person said (the Mac's --said).
+/// Errors go to logs/quality.log, the JSON is on stdout.
+pub fn quality(python: &Path, core: &Path, data: &Path, md: &Path, me_label: &str, version: &str, said: bool) -> Result<Command, String> {
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -212,6 +293,9 @@ pub fn quality(python: &Path, core: &Path, data: &Path, md: &Path, me_label: &st
         .map_err(|e| format!("quality.log: {e}"))?;
     let mut c = Command::new(python);
     c.args(["-m", "livetips_m0.quality", "--md"]).arg(md).args(["--write", "--me-label", me_label]);
+    if said {
+        c.arg("--said");
+    }
     if !version.is_empty() {
         c.args(["--app-version", version]);
     }
@@ -261,9 +345,35 @@ pub enum Action {
     /// comes back right after it (the Mac writes context_restore_agenda when its new prep cannot start).
     Correct(String),
     Ready,
+    /// W15: learning and register actions, answered by the core's `livetips_m0.window_actions` (winact.rs).
+    Core(Value),
+    /// W15 (B23): a question in its own thread, one inbox line (winact::thread_line).
+    Thread(Value),
+    /// W15 (B23): a source of an answer, opened only inside the project folder or on the web (winact::resolve_source).
+    OpenSource(String),
+    /// W15: the main window, on a screen: "home", "settings" or "call" (the call page of this call).
+    Main(String),
+    /// W15: the state line's Check: the Windows sound settings.
+    SoundSettings,
+    /// W15 (D16): a notice's action or Close (id, "act" | "close").
+    Notice(String, String),
+    /// W15 (D16): a button of the open question (id, button).
+    AskAnswer(String, String),
+    /// W14: the Rec menu of the page (A18-A20): start, pause, resume, stop, source, settings.
+    Rec(Value),
+    /// W14: the slide cards are shown or hidden (B18): the slide pictures go to the page.
+    Presenting(bool),
+    /// W14: the PowerPoint follow is turned off for this call (B19).
+    StopFollow,
+    /// W14: Attach presentation during the call (B18).
+    AttachDeck,
     Log(String),
     /// D10: the answer to the meeting-end question, "keep" or "stop" (the recorder reads control/meetend)
     MeetEnd(String),
+    /// B11: the compact card's content height (CSS px)
+    CardSize(f64),
+    /// B11: the card's Expand
+    Expand,
     Ignore,
 }
 
@@ -289,18 +399,33 @@ pub fn action(m: &Value) -> Action {
             Some(say) if !say.is_empty() => Action::Ask(format!("shorter: one sentence I can say now, same facts: {say}").chars().take(2000).collect()),
             _ => Action::Ignore,
         },
-        "said" => Action::Setting("tip_feedback".into(), Value::String(format!("used|{}", m.get("key").and_then(|v| v.as_str()).unwrap_or("")))),
-        "rate" => match rating(m) {
-            Some(v) => Action::Setting("tip_feedback".into(), Value::String(v)),
-            None => Action::Ignore,
-        },
+        // "said" and "rate" go to the core (winact.rs): the same tip_feedback plus the learning record (EditLog)
         "correct-context" => match m.get("text").and_then(|v| v.as_str()) {
             Some(t) if !t.trim().is_empty() => Action::Correct(t.to_string()),
             _ => Action::Ignore,
         },
         "ready" => Action::Ready,
+        a if crate::winact::is_core(a, item) => Action::Core(m.clone()),
+        "thread" => Action::Thread(m.clone()),
+        "open-source" => Action::OpenSource(m.get("ref").and_then(|v| v.as_str()).unwrap_or("").to_string()),
+        "menu" if item == "home" => Action::Main("home".into()),
+        "menu" if item == "settings" => Action::Main("settings".into()),
+        "after" => Action::Main("call".into()),
+        "sys" if item == "check" => Action::SoundSettings,
+        "notice" => Action::Notice(m.get("id").and_then(|v| v.as_str()).unwrap_or("").into(), if item == "act" { "act".into() } else { "close".into() }),
+        "ask-answer" => Action::AskAnswer(m.get("id").and_then(|v| v.as_str()).unwrap_or("").into(), m.get("b").and_then(|v| v.as_str()).unwrap_or("").into()),
         "meetend" if item == "keep" || item == "stop" => Action::MeetEnd(item.to_string()),
-        "usage" | "size" | "pref" => Action::Ignore,
+        "rec" => Action::Rec(m.clone()),
+        "presenting" => Action::Presenting(m.get("on").and_then(|v| v.as_bool()).unwrap_or(false)),
+        "stop-follow" => Action::StopFollow,
+        "attach-deck" => Action::AttachDeck,
+        // B11: the card's content height and its Expand (the full tips window for the rest of the call)
+        "size" => match m.get("h").and_then(|v| v.as_f64()) {
+            Some(h) if h > 0.0 => Action::CardSize(h),
+            _ => Action::Ignore,
+        },
+        "expand" => Action::Expand,
+        "usage" | "pref" => Action::Ignore,
         "jserror" => Action::Log(format!(
             "page error in {}: {}",
             m.get("where").and_then(|v| v.as_str()).unwrap_or("?"),
@@ -308,30 +433,6 @@ pub fn action(m: &Value) -> Action {
         )),
         other => Action::Log(format!("not on Windows yet: {other} {item}").trim_end().to_string()),
     }
-}
-
-/// The tip_feedback value of a rating (0.9.4, rules/learning.yaml > tip_rating), as Prompter.swift builds it:
-/// `<verdict>|<key>[|r=<reasons>][|c=<comment>]`; verdict used, partly or not_useful, known reasons only, the comment
-/// without "|" and at most 300 characters.
-pub fn rating(m: &Value) -> Option<String> {
-    let v = m.get("verdict").and_then(|x| x.as_str()).filter(|v| ["used", "partly", "not_useful"].contains(v))?;
-    let key = m.get("key").and_then(|x| x.as_str()).filter(|k| !k.is_empty())?;
-    const KNOWN: [&str; 5] = ["wrong_fact", "late", "too_long", "off_topic", "not_for_client"];
-    let reasons: Vec<&str> = m
-        .get("reasons")
-        .and_then(|x| x.as_array())
-        .map(|a| a.iter().filter_map(|r| r.as_str()).filter(|r| KNOWN.contains(r)).collect())
-        .unwrap_or_default();
-    let comment = m.get("comment").and_then(|x| x.as_str()).unwrap_or("").replace('|', "/");
-    let comment = comment.trim();
-    let mut out = format!("{v}|{key}");
-    if !reasons.is_empty() {
-        out += &format!("|r={}", reasons.join(","));
-    }
-    if !comment.is_empty() {
-        out += &format!("|c={}", comment.chars().take(300).collect::<String>());
-    }
-    Some(out)
 }
 
 /// The two inbox lines of a context correction: {"kind": "context_correction", "text", "t"}, then
@@ -457,8 +558,16 @@ mod tests {
         assert!(c["budget"]["ledger"].as_str().unwrap().ends_with("spend-ledger.jsonl"));
         assert!(!c.to_string().contains("sk-"), "no key in the file");
         assert_eq!(sidecar_config(&json!({}), &json!({}), Path::new("C:/d"), "en")["langs"], json!(["en"]));
+        assert!(c.get("sales").is_none() && c.get("call_type").is_none());
+        let s = sidecar_config(&json!({"call_type": "presentation", "sales": {"enabled": true, "method": "bant", "planned_min": 30}}), &json!({}), Path::new("C:/d"), "en");
+        assert_eq!(s["call_type"], "presentation");
+        assert_eq!(s["sales"]["method"], "bant");
+        assert!(sidecar_config(&json!({"sales": {"enabled": false}}), &json!({}), Path::new("C:/d"), "en").get("sales").is_none());
         assert_eq!(tips_lang(&json!({"me_lang": "uk"}), "en"), "uk");
         assert_eq!(tips_lang(&json!({"me_lang": "de"}), "uk"), "uk");
+        // PB-250: the call's type reaches the engine (call_mode.resolve), an empty one does not
+        let k = sidecar_config(&json!({"call_kind": "pm_standup", "audience": ""}), &json!({}), Path::new("C:/d"), "en");
+        assert_eq!((k["call_kind"].as_str(), k.get("audience")), (Some("pm_standup"), None));
     }
 
     #[test]
@@ -482,24 +591,32 @@ mod tests {
         assert_eq!(action(&json!({"action": "meetend", "item": "keep"})), Action::MeetEnd("keep".into()));
         assert_eq!(action(&json!({"action": "meetend", "item": "stop"})), Action::MeetEnd("stop".into()));
         assert!(matches!(action(&json!({"action": "meetend", "item": "x"})), Action::Log(_)));
+        assert_eq!(action(&json!({"action": "rec", "a": "pause"})), Action::Rec(json!({"action": "rec", "a": "pause"})));
+        assert_eq!(action(&json!({"action": "presenting", "on": true})), Action::Presenting(true));
+        assert_eq!(action(&json!({"action": "stop-follow"})), Action::StopFollow);
+        assert_eq!(action(&json!({"action": "attach-deck"})), Action::AttachDeck);
         assert_eq!(action(&json!({"action": "usage", "e": "x"})), Action::Ignore);
+        assert!(matches!(action(&json!({"action": "rate", "verdict": "used", "key": "k"})), Action::Core(_)));
+        assert!(matches!(action(&json!({"action": "menu", "item": "clear-speakers"})), Action::Core(_)));
+        assert!(matches!(action(&json!({"action": "thread", "id": "q", "text": "x"})), Action::Thread(_)));
+        assert_eq!(action(&json!({"action": "open-source", "ref": "a.md"})), Action::OpenSource("a.md".into()));
+        assert_eq!(action(&json!({"action": "menu", "item": "home"})), Action::Main("home".into()));
+        assert_eq!(action(&json!({"action": "after", "item": "callpage"})), Action::Main("call".into()));
+        assert_eq!(action(&json!({"action": "sys", "item": "check"})), Action::SoundSettings);
+        assert_eq!(action(&json!({"action": "notice", "id": "3", "item": "act"})), Action::Notice("3".into(), "act".into()));
+        assert_eq!(action(&json!({"action": "notice", "id": "3"})), Action::Notice("3".into(), "close".into()));
+        assert_eq!(action(&json!({"action": "ask-answer", "id": "4", "b": "end"})), Action::AskAnswer("4".into(), "end".into()));
+        assert_eq!(action(&json!({"action": "zoom", "step": 1})), Action::Log("not on Windows yet: zoom".into()));
         assert_eq!(action(&json!({"action": "liveprep", "a": "start"})), Action::Log("not on Windows yet: liveprep".into()));
         assert!(matches!(action(&json!({"action": "jserror", "where": "feed", "msg": "boom"})), Action::Log(s) if s.contains("boom")));
     }
 
     #[test]
     fn tip_actions_reach_the_engine_as_on_the_mac() {
-        // rate: the engine's tip_feedback value, unknown reasons dropped, "|" in the comment kept out of the format
-        let r = json!({"action": "rate", "id": 3, "key": "t:12", "verdict": "not_useful", "reasons": ["late", "boring", "too_long"], "comment": " a|b "});
-        assert_eq!(action(&r), Action::Setting("tip_feedback".into(), json!("not_useful|t:12|r=late,too_long|c=a/b")));
-        assert_eq!(action(&json!({"action": "rate", "key": "t:1", "verdict": "used"})), Action::Setting("tip_feedback".into(), json!("used|t:1")));
-        assert_eq!(action(&json!({"action": "rate", "key": "t:1", "verdict": "great"})), Action::Ignore);
-        assert_eq!(action(&json!({"action": "rate", "key": "", "verdict": "used"})), Action::Ignore);
-        let long = "x".repeat(400);
-        assert!(matches!(action(&json!({"action": "rate", "key": "k", "verdict": "partly", "comment": long})),
-            Action::Setting(_, Value::String(s)) if s == format!("partly|k|c={}", "x".repeat(300))));
-        // said: the tip was used
-        assert_eq!(action(&json!({"action": "said", "id": 4, "key": "t:4"})), Action::Setting("tip_feedback".into(), json!("used|t:4")));
+        // rate and said: the core writes tip_feedback and the learning record (window_actions.py, its tests check the value)
+        for m in [json!({"action": "rate", "key": "t:1", "verdict": "used"}), json!({"action": "said", "id": 4, "key": "t:4"})] {
+            assert!(matches!(action(&m), Action::Core(_)), "{m}");
+        }
         // shorter: a typed ask with the tip's text
         assert_eq!(
             action(&json!({"action": "shorter", "id": 5, "say": "We can start with ten seats."})),
@@ -555,15 +672,43 @@ mod tests {
     }
 
     #[test]
+    fn the_tips_page_starts_in_the_saved_style_and_mode() {
+        let keys = crate::hotkeys::Keys::default();
+        let fresh = prefs_script("en", &keys, false, &look_of(&json!({})));
+        assert!(fresh.contains("\"ui_style\":\"broadsheet\"") && !fresh.contains("setTheme"), "the line's default, the mode as Windows");
+        let dark = look_of(&json!({"appearanceStyle": "roadbook", "appearance": "dark"}));
+        assert_eq!(dark, Look { style: "roadbook", theme: "dark" });
+        let s = prefs_script("en", &keys, false, &dark);
+        assert!(s.contains("\"ui_style\":\"roadbook\"") && s.contains("LiveTips.setTheme('dark')"));
+        assert_eq!(look_of(&json!({"appearanceStyle": "'); alert(1); ('"})).style, "broadsheet", "only a known style reaches the page");
+    }
+
+    #[test]
+    fn the_card_opens_top_centre_and_follows_the_page() {
+        let r = |x, y, w, h| tauri::PhysicalRect { position: tauri::PhysicalPosition::new(x, y), size: tauri::PhysicalSize::new(w, h) };
+        assert_eq!(card_spot(&r(0, 0, 1920, 1040), 1.0), (720.0, 6.0));
+        assert_eq!(card_spot(&r(0, 0, 2560, 1400), 1.25), (784.0, 6.0));
+        assert_eq!(card_spot(&r(0, 0, 400, 800), 1.0), (6.0, 6.0)); // a narrow screen: the card fits inside
+        assert_eq!(card_height(40.0, 1000.0), 96.0);
+        assert_eq!(card_height(250.3, 1000.0), 251.0);
+        assert_eq!(card_height(900.0, 1000.0), 600.0);
+        assert!(card_mode(&json!({"tipsWindowMode": "card"})) && !card_mode(&json!({"tipsWindowMode": "x"})) && !card_mode(&Value::Null));
+        assert!(matches!(action(&json!({"action": "size", "h": 180})), Action::CardSize(h) if h == 180.0));
+        assert!(matches!(action(&json!({"action": "expand"})), Action::Expand));
+        let look = look_of(&json!({}));
+        assert!(prefs_script("en", &crate::hotkeys::Keys::default(), true, &look).contains("\"view\":\"card\""));
+    }
+
+    #[test]
     fn prefs_name_the_windows_keys() {
         let keys = crate::hotkeys::Keys::default();
-        let s = prefs_script("uk", &keys);
+        let s = prefs_script("uk", &keys, false, &look_of(&json!({})));
         assert!(s.starts_with("window.LT_PREFS = {") && s.ends_with("};"));
         assert!(s.contains("\"ui_lang\":\"uk\"") && s.contains("\"help\":\"Ctrl+Alt+H\""));
-        assert!(prefs_script("de", &keys).contains("\"ui_lang\":\"en\""));
+        assert!(prefs_script("de", &keys, false, &look_of(&json!({}))).contains("\"ui_lang\":\"en\""));
         // B9: a combination changed in Settings is the one the page names
         let mine = keys.with("help", "Ctrl+Shift+F9").unwrap();
-        assert!(prefs_script("en", &mine).contains("\"help\":\"Ctrl+Shift+F9\""));
+        assert!(prefs_script("en", &mine, false, &look_of(&json!({}))).contains("\"help\":\"Ctrl+Shift+F9\""));
     }
 
     #[test]
