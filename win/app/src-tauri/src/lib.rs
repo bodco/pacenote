@@ -12,6 +12,7 @@ pub mod analytics;
 pub mod history;
 pub mod hello;
 pub mod gcal;
+pub mod notion;
 pub mod hotkeys;
 pub mod job;
 pub mod line;
@@ -241,7 +242,7 @@ fn pn_overview(bundled: State<'_, Bundled>) -> Result<Overview, String> {
         Err(e) => (None, Some(e)),
     };
     let setup = match &bundled.0 {
-        Some(b) => Some(setup::status(&data, b)?),
+        Some(b) => Some(setup::refreshed(&data, b)?), // an update's new recorder files, in place
         None => None,
     };
     Ok(Overview { line: l, data_dir: data.display().to_string(), core, core_error, setup })
@@ -415,7 +416,7 @@ fn pn_call_start(
     let l = line::current();
     let data = line::data_dir(&l, line::appdata())?;
     if let Some(b) = &bundled.0 {
-        let st = setup::status(&data, b)?;
+        let st = setup::refreshed(&data, b)?;
         if !st.ready {
             return Err("Install the speech engine first".into());
         }
@@ -541,7 +542,12 @@ fn pn_call_start(
             }
             let _ = app.emit("pn://continue-offer", ());
             write_quality(&app, &python, &core_root, &data, std::path::Path::new(&file));
-            write_notes(&app, &python, &core_root, &data, &identifier2, PathBuf::from(&file));
+            let md = PathBuf::from(&file);
+            let notes_ok = write_notes(&app, &python, &core_root, &data, &identifier2, md.clone());
+            // slice 4 (C8): the call's page in Notion, once its notes are there (nothing when Notion is not connected)
+            if let Some(done) = notion::after_call(&python, &core_root, &data, &md, notes_ok) {
+                let _ = app.emit("pn://call-notion", done);
+            }
             // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless the
             // project syncs and the PM is signed in: the core checks both first)
             let slug = sheet::current_slug(&data);
@@ -1107,19 +1113,20 @@ fn open_call(md: &std::path::Path, what: &str) -> Result<(), String> {
 
 /// After a call: its notes (livetips_m0.callnotes), when the line has a Claude key or Claude Code is installed (W12).
 /// `pn://call-notes` when done.
-fn write_notes(app: &AppHandle, python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, identifier: &str, md: PathBuf) {
+/// True when the call has its notes now (written here or before).
+fn write_notes(app: &AppHandle, python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, identifier: &str, md: PathBuf) -> bool {
     write_notes_as(app, python, core, data, identifier, md, false)
 }
 
 /// `rewrite`: Rewrite notes (A14): the full notes again over the existing ones (`callnotes --rewrite`).
-fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, identifier: &str, md: PathBuf, rewrite: bool) {
+fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, identifier: &str, md: PathBuf, rewrite: bool) -> bool {
     let key = match secret::get(&secret::target(identifier)) {
         Ok(Some(k)) => Some(k),
         Ok(None) if tips::find_claude_cli(std::env::var_os("PATH")).is_some() => None,
-        _ => return,
+        _ => return tips::find_notes(&md).is_some(),
     };
     if !rewrite && tips::find_notes(&md).is_some() {
-        return;
+        return true;
     }
     let _ = app.emit("pn://call-notes", NotesDone { ok: false, path: None, error: None }); // started
     let r = tips::notes(python, core, data, &md, key.as_deref()).and_then(|mut c| {
@@ -1141,6 +1148,7 @@ fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::P
         notices::post(app, t.notes_failed, notices::Level::Error, Some((notices::Act::RetryNotes(md.display().to_string()), t.try_again.into())));
     }
     let _ = app.emit("pn://call-notes", NotesDone { ok, path, error });
+    ok
 }
 
 /// The tips panel: on top, out of the taskbar, hidden from screen capture (WDA_EXCLUDEFROMCAPTURE, as the Mac panel's
@@ -2656,7 +2664,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started,
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,

@@ -394,13 +394,25 @@ pub fn install(data: &Path, core: &Path, say: Say) -> Result<(), String> {
     r
 }
 
+/// status, after putting the recorder in step when that is the only thing missing: an update that brings a new helper
+/// (bin/pnmedia.exe) or module while Python and the packages stay as they were needs no install step from the person,
+/// the same byte copy Start call does (verify_core). Anything else left to do stays for Settings.
+pub fn refreshed(data: &Path, core: &Path) -> Result<Status, String> {
+    let st = status(data, core)?;
+    if st.todo.len() == 1 && st.todo[0] == "the recorder" && python_exe(data).exists() && venv_python(data).exists() {
+        verify_core(core, data)?;
+        return status(data, core);
+    }
+    Ok(st)
+}
+
 /// The recorder files the line's folder runs from (the Mac's verifyCore list, plus the Windows speech backend). Every
 /// other module the installer carries in recorder/src is copied too (recorder_files), so a new import of the
 /// transcriber (PB-255 heard_variants) never misses on Windows.
 pub const RECORDER_FILES: &[&str] = &[
     "src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py",
     "src/rehearsal_memory.py", "src/translate.py", "src/asr_choice.py", "src/whisper_fw.py", "src/prompter.html",
-    "bin/read_delta.py", "bin/audiocap.exe", "bin/pnmedia.exe",
+    "bin/read_delta.py", "bin/audiocap.exe", "bin/pnmedia.exe", "bin/lt",
 ];
 
 /// RECORDER_FILES plus every .py and .html file in <rec>/src, sorted, each once.
@@ -616,6 +628,18 @@ mod tests {
         fs::create_dir_all(core.join("recorder").join("bin")).unwrap();
         fs::write(core.join("recorder").join("bin").join("audiocap.exe"), [0x4d, 0x5a, 0, 0xff]).unwrap();
         assert_eq!(status(&data, &core).unwrap().todo, ["the recorder"]);
+        // QA 20.12: an update that brings a new helper (bin/pnmedia.exe) with Python and the packages as they were
+        // must not block Start call: the recorder is brought in step on the spot, no reinstall
+        fs::write(core.join("recorder").join("bin").join("pnmedia.exe"), [0x4d, 0x5a, 1]).unwrap();
+        let s = refreshed(&data, &core).unwrap();
+        assert!(s.ready, "still to do: {:?}", s.todo);
+        assert_eq!(fs::read(data.join("bin").join("pnmedia.exe")).unwrap(), [0x4d, 0x5a, 1]);
+        let _ = fs::remove_file(data.join("bin").join("audiocap.exe"));
+        fs::write(core.join("core.lock"), "numpy==2.5.6 \\\n    --hash=sha256:cc\n").unwrap();
+        let s = refreshed(&data, &core).unwrap();
+        assert!(!s.ready && s.todo == ["1 packages", "the recorder"], "a packages step is still the person's: {:?}", s.todo);
+        assert!(!data.join("bin").join("audiocap.exe").exists(), "nothing copied while the engine itself needs work");
+        fs::write(core.join("core.lock"), "numpy==2.5.4 \\\n    --hash=sha256:aa\n").unwrap();
         assert_eq!(verify_core(&core, &data).unwrap(), ["bin/audiocap.exe"]);
         assert_eq!(fs::read(data.join("bin").join("audiocap.exe")).unwrap(), [0x4d, 0x5a, 0, 0xff]);
         assert!(status(&data, &core).unwrap().ready);
