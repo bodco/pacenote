@@ -502,6 +502,10 @@ try {
     $nt = if ($notesMd) { Get-Content -Raw -Encoding UTF8 $notesMd.FullName } else { '' }
     Check 'notes: the action item (Friday)' ($nt -match 'Friday')
     Check 'notes: the security package (SOC 2)' ($nt -match 'SOC ?2')
+    $h1 = ($nt -split "`r?`n" | Where-Object { $_ -match '^# ' } | Select-Object -First 1)
+    Check 'notes: the heading is the typed title, not the file slug' ([bool]$h1 -and $h1.Contains($Title)) "$h1"
+    $bad = @([regex]::Matches($nt, '\d{4}-\d{2}-\d{2} the \d+(st|nd|rd|th)|the \d+(st|nd|rd|th) \(\d{4}-\d{2}-\d{2}\)') | ForEach-Object { $_.Value })
+    Check 'notes: each date written once (no "the 7th (2027-01-07)" pairs)' ($bad.Count -eq 0) (($bad | Select-Object -First 3) -join ' | ')
     $stem = [IO.Path]::GetFileNameWithoutExtension($md)
     $qj = Get-ChildItem -Recurse -Filter "$stem.quality.json" (Split-Path $md) -ErrorAction SilentlyContinue | Select-Object -First 1
     Check 'quality.json written' ([bool]$qj)
