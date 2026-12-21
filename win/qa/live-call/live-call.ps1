@@ -220,6 +220,8 @@ function Read-Shared([string]$p) {
 }
 function Status { try { Read-Shared (Join-Path $Data 'state\status.json') | ConvertFrom-Json } catch { $null } }
 function Read-Lines([string]$p) { if ($p -and (Test-Path $p)) { @(Get-Content -Encoding UTF8 $p) } else { @() } }
+# app.log lines carry a date ("2026-12-21 16:32:42 +0200 stall: ..."): only this run's, by count
+function App-Lines { $p = Join-Path $Data 'logs\app.log'; if (-not (Test-Path $p)) { return @() }; $skip = if ($LogBase.ContainsKey('app.log')) { $LogBase['app.log'] } else { 0 }; @(Get-Content -Encoding UTF8 $p | Select-Object -Skip $skip) }
 function Log-Since([string]$file, [datetime]$since) {
     $p = Join-Path $Data "logs\$file"
     if (-not (Test-Path $p)) { return @() }
@@ -542,6 +544,9 @@ try {
         [void](Press $row)
         $sum = Find (L 'callpage.tab.summary') $null 20
         Check 'call page opens (tabs)' ([bool]$sum)
+        # H14 (PB-164): the call page's switch, from the click until its data shows, as the Mac writes it
+        $sw = Wait-Until { $x = @(App-Lines | Where-Object { $_ -match 'call page: switch \d+ ms' }); if ($x.Count) { $x[-1] } } 10
+        Check 'app.log: the call page switch line' ([bool]$sw) "$sw"
         Shot 'callpage'
         foreach ($tab in 'transcript', 'tips') { $x = Find (L "callpage.tab.$tab") $null 5; if ($x) { [void](Press $x); Start-Sleep 1; Shot "callpage-$tab" } }
         $tt = Text-Of (Main-Window)
@@ -589,6 +594,30 @@ try {
         Check 'Settings: call shortcuts (HELP NOW, pause, microphone) with Change' (($st -match (Rx 'settings.keys.title')) -and ($st -match (Rx 'settings.keys.mute')) -and [bool](Find-In (Main-Window) (L 'settings.keys.change') 'Button' -Prefix))
         Shot 'settings'
     } else { Check 'Settings opens' $false }
+
+    # ---------- Delete call (C11): this run's own call to the Recycle Bin; it has no Notion page, so no Notion step ----------
+    [void](Click-Name (L 'nav.home') 'Button' 5)
+    $row = Find (L 'home.recent.open' @{ title = $Title }) 'Button' 20
+    if ($row) {
+        [void](Press $row)
+        if (Click-Name (L 'w15.delete.open') 'Button' 20) {
+            $dlg = Wait-Until { $x = Text-Of (Main-Window); if ($x -match (Rx 'w15.delete.where')) { $x } } 20
+            Check 'Delete call: the dialog opens' ([bool]$dlg)
+            Check 'Delete call: no Notion step for a call without a Notion page' (-not ($dlg -match (Rx 'call.delete.notion')) -and -not ($dlg -match (Rx-Lead 'call.delete.notionUnconfirmed')))
+            Shot 'delete'
+            if ($dlg -match (Rx 'w15.delete.server')) { Note 'Delete call: this call has a copy on the Pacenote server, not deleted by the harness'; [void](Click-Name (L 'w15.common.cancel') 'Button' 5) }
+            else {
+                $ok = Wait-Until { $b = Find-In (Main-Window) (L 'w15.delete.confirm') 'Button'; if ($b -and $b.Current.IsEnabled) { $b } } 20
+                if ($ok) { [void](Press $ok) }
+                $gone = Wait-Until { -not (Test-Path $md) } 30
+                $why = (Text-Of (Main-Window)) -split "`n" | Where-Object { $_ -match ((Rx-Lead 'w15.delete.notionFailed') + '|' + (Rx-Lead 'w15.delete.serverFailed')) } | Select-Object -First 1
+                Check 'Delete call: the call goes to the Recycle Bin, no error' ([bool]$gone -and -not $why) "$why"
+                [void](Click-Name (L 'nav.home') 'Button' 5); Start-Sleep 2
+                Check 'Delete call: Home no longer lists it' (-not (Find (L 'home.recent.open' @{ title = $Title }) 'Button' 3))
+            }
+        } else { Check 'Delete call: the button on the call page' $false }
+    } else { Check 'Delete call: the call on Home' $false }
+    Note 'not emulated: the D9 calendar offer (needs a signed-in Google Calendar; the shell has no fake event route) and the night quality pass (runs from 01:05 only)'
 } catch {
     Check 'run finished without an error' $false "$_"
 } finally {
