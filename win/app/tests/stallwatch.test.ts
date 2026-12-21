@@ -32,6 +32,16 @@ describe("the stall watch of the page (H14)", () => {
     expect(sent.find((s) => s.cmd === "pn_calls_list")?.args).toEqual({ a: 1 });
   });
 
+  it("starts the page when the app's invoke is read-only (Tauri 2 freezes it)", () => {
+    const invoke = vi.fn(async () => "ok");
+    const internals = {};
+    Object.defineProperty(internals, "invoke", { value: invoke, writable: false, configurable: false, enumerable: true });
+    const w = { __TAURI_INTERNALS__: internals } as unknown as Window;
+    expect(() => installStallWatch(w)).not.toThrow();
+    markScreen("settings");                                 // the marks still go out
+    expect(invoke).toHaveBeenCalledWith("pn_ui_mark", { screen: "settings" });
+  });
+
   it("does nothing outside the app", () => {
     expect(() => installStallWatch({} as Window)).not.toThrow();
   });

@@ -52,7 +52,9 @@ export function installStallWatch(w: Window & { __TAURI_INTERNALS__?: Internals 
     return p;
   };
   timed.pnTimed = true;
-  internals.invoke = timed;
+  try {
+    internals.invoke = timed;
+  } catch { /* Tauri 2 makes invoke read-only: commands go untimed, the screen and long task marks still go out */ }
   const PO = (w as unknown as { PerformanceObserver?: typeof PerformanceObserver }).PerformanceObserver;
   try {
     if (PO && (PO.supportedEntryTypes ?? []).includes("longtask")) {
