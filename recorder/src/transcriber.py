@@ -815,11 +815,25 @@ def launch_prompter(title: str, tips: Path, inbox: Path) -> None:
         log(f"prompter: could not start ({e!r}), tips stay in the chat")
 
 
+def replace_retry(tmp: Path, path: Path, tries: int = 40, wait_s: float = 0.05) -> None:
+    """os.replace that waits out a reader. On Windows the replace fails with PermissionError while another process
+    has the target open without delete sharing (the shell, a QA script, an antivirus scan reading status.json); the
+    reader lets go within milliseconds, so a few short retries keep the call going instead of ending the recorder."""
+    for i in range(tries):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(wait_s)
+
+
 def write_json_atomic(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    replace_retry(tmp, path)
 
 
 # --------------------------------------------------------------------------- VAD + segmentation

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pacenote/settings.schema.json",
+  "title": "Pacenote app settings",
+  "description": "The settings a Pacenote client keeps for the person (parity H2). The names are the Mac's AppConfig names (app/Sources/LiveTipsCore/Settings.swift), so a value means the same on both platforms. The Windows client keeps them in <data>/settings.json (livetips_m0/app_settings.py reads and writes it; the recorder's own config.json stays apart). A missing or wrong value reads as its default. Secrets never live here.",
+  "type": "object",
+  "properties": {
+    "uiLanguage": {"type": "string", "enum": ["en", "uk"], "default": "en", "description": "The interface language."},
+    "appearance": {"type": "string", "enum": ["system", "light", "dark"], "default": "system", "description": "Settings > General: the mode."},
+    "appearanceStyle": {"type": "string", "enum": ["roadbook", "broadsheet", "volya", "classic"], "default": "broadsheet", "description": "Settings > General: the style (the Mac's appearanceStyle; Classic is read, not offered)."},
+    "tipFrequency": {"type": "string", "enum": ["fewer", "normal", "more", "off"], "default": "normal", "description": "PB-121: the gap between automatic tips (rules/diet.yaml > tip_frequency); off starts a call with tips switched off."},
+    "agreementCheck": {"type": "boolean", "default": true, "description": "PB-149: say when the call contradicts an agreement."},
+    "hedgeEnabled": {"type": "boolean", "default": true, "description": "A second model checks a tip before it is shown."},
+    "answerAny": {"type": "boolean", "default": true, "description": "HELP NOW answers any question, not only project ones."},
+    "speakersEnabled": {"type": "boolean", "default": true, "description": "Split the other side into speakers by voice."},
+    "stealthDefault": {"type": "boolean", "default": true, "description": "The tips window is hidden from screen sharing."},
+    "tipsWindowMode": {"type": "string", "enum": ["window", "card"], "default": "window", "description": "How live tips show during a call: the tips window, or the compact card under the camera (one tip at a time, Expand opens the window)."},
+    "floatingCallControls": {"type": "boolean", "default": true, "description": "The floating call strip (pause, HELP NOW, end) during a call."},
+    "threadWeb": {"type": "boolean", "default": true, "description": "A typed question may search the web."},
+    "nameAliases": {"type": "array", "items": {"type": "string", "maxLength": 80}, "maxItems": 20, "default": [], "description": "Other names the person is called on calls."},
+    "budget": {
+      "type": "object",
+      "properties": {
+        "callSoftUSD": {"type": "number", "minimum": 0.1, "maximum": 100, "default": 2.0},
+        "callHardUSD": {"type": "number", "minimum": 0.1, "maximum": 200, "default": 5.0},
+        "monthlyHardUSD": {"type": "number", "minimum": 1, "maximum": 5000, "default": 100.0}
+      },
+      "default": {}
+    },
+    "callAgent": {
+      "type": "object",
+      "description": "0.9.6: the call agent (livetips_m0.agent): one session per call for questions the brief does not answer. Off by default.",
+      "properties": {
+        "enabled": {"type": "boolean", "default": false},
+        "tools": {"type": "boolean", "default": true},
+        "model": {"type": "string", "enum": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"], "default": "claude-sonnet-5-5"},
+        "maxUSDPerCall": {"type": "number", "minimum": 0.05, "maximum": 20, "default": 1.0},
+        "proactive": {"type": "boolean", "default": false},
+        "proactiveUSDPerCall": {"type": "number", "minimum": 0.01, "maximum": 5, "default": 0.25}
+      },
+      "default": {}
+    },
+    "localAI": {
+      "type": "object",
+      "properties": {"enabled": {"type": "boolean", "default": true}},
+      "default": {}
+    },
+    "consentSay": {"type": "boolean", "default": false, "description": "Show the consent line to say at the start of a call."},
+    "consentTextEN": {"type": "string", "maxLength": 400, "default": "Hi all, a note-taking assistant on my computer transcribes this call for my notes. Tell me if you would rather I turn it off."},
+    "consentTextUK": {"type": "string", "maxLength": 400, "default": "Привіт усім, помічник на моєму комп'ютері транскрибує цей дзвінок для моїх нотаток. Скажіть, якщо краще його вимкнути."},
+    "usageLog": {"type": "boolean", "default": true, "description": "Writes the usage log in the logs folder."},
+    "shareUsage": {"type": "boolean", "default": true, "description": "Product analytics (rules/analytics.yaml), only when signed in."},
+    "qualityEveryCall": {"type": "boolean", "default": false, "description": "PB-257: the quality judge after every own call of 5 minutes or more. On the Mac a hidden defaults key (QualityJudge.ownerKey), not AppConfig."},
+    "hotkeys": {
+      "type": "object",
+      "description": "Windows: the call's global shortcuts (the Mac's are fixed Control-Option keys). A modifier set and one letter or digit.",
+      "properties": {
+        "help": {"type": "string", "pattern": "^(Ctrl\\+)?(Alt\\+)?(Shift\\+)?(Win\\+)?[A-Z0-9]$", "default": "Ctrl+Alt+H"},
+        "pause": {"type": "string", "pattern": "^(Ctrl\\+)?(Alt\\+)?(Shift\\+)?(Win\\+)?[A-Z0-9]$", "default": "Ctrl+Alt+P"},
+        "mute": {"type": "string", "pattern": "^(Ctrl\\+)?(Alt\\+)?(Shift\\+)?(Win\\+)?[A-Z0-9]$", "default": "Ctrl+Alt+M"}
+      },
+      "default": {}
+    },
+    "startAtLogin": {"type": "boolean", "default": false, "description": "Windows: start Pacenote in the tray when you sign in to Windows (parity H9)."}
+  }
+}

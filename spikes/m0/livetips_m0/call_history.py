@@ -3,7 +3,9 @@ C6 of docs/parity.md). Files in, JSON out: no key, nothing sent, nothing written
 
   python -m livetips_m0.call_history page --md <transcript>
       {"ok", "title", "start", "lines": [{"t", "who", "text"}], "tips": [{"t", "kind", "gist", "detail", "phrase"}],
-       "quality": <the call's .quality.json or null>, "cut": true when the transcript was longer than the page shows}
+       "quality": <the call's .quality.json or null>, "cut": true when the transcript was longer than the page shows,
+       "lists": {"decisions": [{"t", "text", "by"}], "risks": [{"t", "text"}], "decisions_from", "risks_from"}}
+      (the lists by call_lists' one rule; the call page edits them through livetips_m0.call_page_edit)
   python -m livetips_m0.call_history search --root <project folder> --q "<words>" [--k 20]
       {"ok", "hits": [{"id", "title", "date", "t", "text"}]}: the word match of the call memory (memory.word_passages,
       transcripts and their notes, rehearsals left out), best first; `id` is the transcript's file name.
@@ -16,7 +18,7 @@ import json
 from pathlib import Path
 from typing import List, Optional
 
-from . import call_layout, callinfo, memory, quality
+from . import call_layout, call_lists, callinfo, memory, quality
 from .oneshot import emit
 
 MAX_LINES = 5000            # a three-hour call has about 3000 lines; more is a job for the folder
@@ -54,7 +56,22 @@ def page(md: Path) -> dict:
     head = callinfo.header(md)
     ls = callinfo.lines(md, max_chars=10 ** 9)
     return {"ok": True, "title": head["title"], "start": head["start"], "lines": ls[:MAX_LINES],
-            "cut": len(ls) > MAX_LINES, "tips": shown_tips(md), "quality": quality_of(md)}
+            "cut": len(ls) > MAX_LINES, "tips": shown_tips(md), "quality": quality_of(md), "lists": lists_of(md)}
+
+
+def lists_of(md: Path) -> dict:
+    """W15 (E2): the Decisions and Risks the call page shows and edits (CallLists, the PM's edit first)."""
+    try:
+        r = call_lists.read(md)
+    except (OSError, ValueError):
+        r = call_lists.resolve([], None)
+    from .call_page_edit import agenda_of
+    try:
+        agenda = agenda_of(md)
+    except OSError:
+        agenda = []
+    return {"decisions": r["decision_items"], "risks": r["risk_items"], "agenda": agenda,
+            "decisions_from": r["decisions_from"], "risks_from": r["risks_from"]}
 
 
 def search(root: Path, q: str, k: int = 20) -> dict:

@@ -3,7 +3,7 @@
 import { optional } from "./optional";
 
 export type AccountError = { key: string; args: Record<string, string | number>; type: string; status: number };
-export type Org = { id: string; name: string; kind: string; role: string; plan: string };
+export type Org = { id: string; name: string; kind: string; role: string; plan: string; manages?: boolean };
 export type Account = { email: string; name: string; orgs: Org[]; default_org?: string; pending_invites?: number };
 export type Rights = {
   basis: "signedOut" | "live" | "stale" | "soloFallback";
@@ -33,6 +33,12 @@ export type Answer = {
   email?: boolean;
 };
 export type AiWay = { key: boolean; claudeCode: boolean; route: "api" | "code" | "none" };
+
+/** No AI for this call: no Claude key and no Claude Code (ctx.aiReady, from `pn_ai_way`). Nothing is said while the
+ * key is not known yet. */
+export function noAi(c: { hasKey: boolean | null; aiReady?: boolean | null }): boolean {
+  return c.hasKey === false && c.aiReady !== true;
+}
 
 /** One request to the account. `null`: this build has no account (the command is missing). */
 export async function account(req: Record<string, unknown>): Promise<Answer | null> {

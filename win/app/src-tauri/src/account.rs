@@ -9,7 +9,34 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// The requests the page may send; anything else is refused before Python starts.
-pub const OPS: &[&str] = &["methods", "login", "two_factor", "register", "verify", "resend", "forgot", "reset", "status", "rights", "logout"];
+pub const OPS: &[&str] = &["methods", "login", "two_factor", "register", "verify", "resend", "forgot", "reset", "status", "rights", "logout", "console_handoff",
+    // W15 (G2): two-factor sign-in in Settings (pn_account two_factor_*)
+    "two_factor_status", "two_factor_setup", "two_factor_confirm", "two_factor_recovery", "two_factor_off"];
+
+/// W15 (parity G6): what the Console window does with a navigation (PacenoteServer.consoleNavigation): pages of the
+/// line's console stay in it, any other web or mail link opens in the browser, anything else is dropped.
+#[derive(Debug, PartialEq)]
+pub enum ConsoleNav {
+    Allow,
+    Browser,
+    Ignore,
+}
+
+pub fn console_nav(url: &str, console: &str) -> ConsoleNav {
+    let host = |u: &str| u.split_once("://").map(|(_, r)| r.split(['/', '?', '#']).next().unwrap_or("").split('@').next_back().unwrap_or("").to_ascii_lowercase());
+    let scheme = url.split_once(':').map(|(s, _)| s.to_ascii_lowercase()).unwrap_or_default();
+    if scheme == "about" {
+        return ConsoleNav::Allow;
+    }
+    if scheme == "https" && !console.is_empty() && host(url) == host(console) {
+        return ConsoleNav::Allow;
+    }
+    if ["https", "http", "mailto"].contains(&scheme.as_str()) {
+        ConsoleNav::Browser
+    } else {
+        ConsoleNav::Ignore
+    }
+}
 
 pub fn session_target(identifier: &str) -> String {
     format!("{identifier}/pacenote_session")
@@ -72,8 +99,17 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
     let saved = crate::secret::get(&target)?;
     #[cfg(not(windows))]
     let saved: Option<String> = None;
+    let op = page.get("op").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    // W15 (G2): with the Windows Hello lock on, the saved session waits until it is unlocked in this run
+    if crate::hello::waits(&op, crate::hello::lock_on(&line.credential_target), crate::hello::unlocked(), saved.is_some()) {
+        let email = saved.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()).and_then(|v| v.get("email").and_then(|e| e.as_str()).map(str::to_string)).unwrap_or_default();
+        return Ok(json!({ "ok": false, "locked": true, "email": email }));
+    }
     let name = std::env::var("COMPUTERNAME").unwrap_or_default();
-    let req = request(page, saved.as_deref(), &name)?;
+    let mut req = request(page, saved.as_deref(), &name)?;
+    if req.get("op").and_then(|v| v.as_str()) == Some("console_handoff") {
+        req["console"] = serde_json::json!(line.console); // only the line's own console host is ever opened
+    }
     let keys = serde_json::to_value(&line.entitlement_keys).unwrap_or_default();
     let mut child = command(python, core, data, &line.api, &keys, version).spawn().map_err(|e| format!("account: {e}"))?;
     let _ = crate::job::adopt(&child);
@@ -87,6 +123,9 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
         format!("account: the core did not answer ({})", err.lines().last().unwrap_or("no output"))
     })?;
     let (keep, page_answer) = outcome(answer);
+    if matches!(keep, Keep::Save(_)) && !crate::hello::uses_session(&op) {
+        crate::hello::set_unlocked(true); // a new sign-in (password, code, Google) is proof too
+    }
     #[cfg(windows)]
     match keep {
         Keep::Save(s) => crate::secret::set(&target, &line.product_name, &s)?,
@@ -101,6 +140,20 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_console_keeps_its_own_pages_and_sends_the_rest_to_the_browser() {
+        let c = "https://pacenote-admin.bodco.pm";
+        assert_eq!(console_nav("https://pacenote-admin.bodco.pm/org/1", c), ConsoleNav::Allow);
+        assert_eq!(console_nav("about:blank", c), ConsoleNav::Allow);
+        assert_eq!(console_nav("https://pacenote-admin.bodco.pm.evil.example.org/", c), ConsoleNav::Browser);
+        assert_eq!(console_nav("https://evil.example.org/?u=https://pacenote-admin.bodco.pm", c), ConsoleNav::Browser);
+        assert_eq!(console_nav("https://mike@pacenote-admin.bodco.pm/", c), ConsoleNav::Allow);
+        assert_eq!(console_nav("http://pacenote-admin.bodco.pm/", c), ConsoleNav::Browser, "the console is https only");
+        assert_eq!(console_nav("mailto:emily@example.com", c), ConsoleNav::Browser);
+        assert_eq!(console_nav("file:///C:/Windows", c), ConsoleNav::Ignore);
+        assert_eq!(console_nav("https://pacenote-admin.bodco.pm/", ""), ConsoleNav::Browser, "a line without a console");
+    }
 
     #[test]
     fn the_page_never_sets_the_session_and_only_known_requests_run() {

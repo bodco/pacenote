@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { feedJson, installerUrl } from "../scripts/feed.mjs";
-import { parseEnv, signingEnv } from "../scripts/build-line.mjs";
+import { googleEnv, parseEnv, signingEnv } from "../scripts/build-line.mjs";
 import { loadLine, tauriOverlay, testOverride } from "../scripts/line-config.mjs";
 
 const line = { productName: "Pacenote Dev", signingKeyVar: "TAURI_SIGNING_PRIVATE_KEY_DEV", updates: "https://pacenote-volya-api.bodco.pm/updates/win/latest.json" };
@@ -73,5 +73,13 @@ describe("publishing a Windows build", async () => {
     expect(withWin(b, dev, w)).toEqual({ ...b, [dev]: { ...b[dev], win: w } });
     expect(withWin(b, loadLine("prod").line.variant, w).standard).toEqual({ version: "0.28.0", win: w });
     expect(() => withWin(b, "qa", w)).toThrow(/no build qa/);
+  });
+});
+
+describe("the Google client of the build", () => {
+  it("passes both names or none", () => {
+    expect(googleEnv({ PACENOTE_GOOGLE_CLIENT_ID: "id", PACENOTE_GOOGLE_CLIENT_SECRET: "s", OTHER: "x" })).toEqual({ PACENOTE_GOOGLE_CLIENT_ID: "id", PACENOTE_GOOGLE_CLIENT_SECRET: "s" });
+    expect(googleEnv({ PACENOTE_GOOGLE_CLIENT_ID: "id" })).toEqual({});
+    expect(googleEnv({})).toEqual({});
   });
 });

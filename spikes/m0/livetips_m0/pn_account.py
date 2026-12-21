@@ -10,7 +10,9 @@ One JSON request on stdin, one JSON answer on stdout. The password and the refre
 are never printed or logged. Requests: `{"op": ..., ...}`; the shell adds `session` (the saved one, if any),
 `device_name` and `app_version`.
 
-ops: methods, login, two_factor, register, verify, resend, forgot, reset, status, rights, logout.
+ops: methods, login, two_factor, register, verify, resend, forgot, reset, status, rights, logout, console_handoff;
+W15 (G2), two-factor sign-in in Settings: two_factor_status, two_factor_setup, two_factor_confirm,
+two_factor_recovery, two_factor_off.
 
 The answer: `{"ok": bool, ...}`. `session` in an answer is the new session to save (the refresh token rotates on every
 use), `ended: true` means forget the saved session (signed out, or the server ended it). `error` is
@@ -31,6 +33,7 @@ import sys
 import time
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -252,7 +255,10 @@ def me_summary(o: dict) -> Optional[dict]:
         if isinstance(g, dict) and isinstance(g.get("id"), str):
             orgs.append({"id": g["id"].lower(), "name": g.get("name") or "", "kind": g.get("kind") or "",
                          "role": g.get("org_role") or "", "plan": g.get("plan") or "",
-                         "etag": g.get("entitlements_etag") or ""})
+                         "etag": g.get("entitlements_etag") or "",
+                         # W15 (G6): Org.canManage (B6b contract 6), for where the console opens
+                         "manages": (g.get("kind") == "team") and ((g.get("org_role") in ("owner", "admin"))
+                                                                    or g.get("c_level") is True or bool(g.get("leads_teams")))})
     personal = next((g for g in orgs if g["kind"] == "personal"), None)
     default = (o.get("default_org_id") or "").lower()
     if not any(g["id"] == default for g in orgs):
@@ -527,6 +533,232 @@ def refreshed(srv: Server, s: Optional[dict], now: float) -> Tuple[Optional[dict
     return session_from(t, "", "", now, s), t["access"], None
 
 
+def console_path(me: Optional[dict]) -> str:
+    """Me.consolePath: the default organization when the person runs it, else the first one they run, else /me."""
+    orgs = (me or {}).get("orgs") or []
+    d = next((g for g in orgs if g["id"] == (me or {}).get("default_org") and g.get("manages")), None)
+    d = d or next((g for g in orgs if g.get("manages")), None)
+    return "/org/" + d["id"] if d else "/me"
+
+
+def safe_next(p: str) -> str:
+    """A console page by its path (the server's safe_next rule): one leading slash, no scheme, no host."""
+    p = (p or "").strip()
+    return p if p.startswith("/") and not p.startswith("//") and "\\" not in p and len(p) <= 300 else ""
+
+
+def console_handoff(srv: "Server", s: Optional[dict], nxt: str, console: str, now: float) -> dict:
+    """W15 (parity G6): the Console window's one-time link (ConsoleSession.open: POST /v1/console/handoff with the
+    app's access token, 60 s, one use). The refreshed session always comes back to be saved (the refresh token turns
+    over), so a refusal is `console_error`, never ok false. Only a link on the line's console host is given."""
+    s2, access, early = refreshed(srv, s, now)
+    if early is not None:
+        return early
+    page = safe_next(nxt)
+    if not page:
+        st, o, _ = srv.call("GET", "/v1/me", token=access)
+        page = console_path(me_summary(o) if st == 200 else None)
+    st, o, _ = srv.call("POST", "/v1/console/handoff", {"next": page}, token=access)
+    url = o.get("url") if st == 200 and isinstance(o, dict) else None
+    host = urllib.parse.urlparse(console or "").hostname or ""
+    u = urllib.parse.urlparse(url) if isinstance(url, str) else None
+    if u and u.scheme == "https" and host and (u.hostname or "").lower() == host.lower():
+        return {"ok": True, "session": s2, "url": url}
+    if st == 200:
+        return {"ok": True, "session": s2, "console_error": {"key": "console.failed", "args": {}}}
+    return {"ok": True, "session": s2, "console_error": {"key": "console.err.old", "args": {}} if st == 404
+            else {"key": "console.err.server", "args": {"code": str(st)}}}
+
+
+# MARK: W15 (parity G2): two-factor sign-in in Settings (TwoFactor.swift, TwoFactorSettings.swift)
+
+TF_SETUP = "/v1/me/two-factor/setup"
+TF_CONFIRM = "/v1/me/two-factor/confirm"
+TF_RECOVERY = "/v1/me/two-factor/recovery-codes"
+TF_DISABLE = "/v1/me/two-factor"
+TF_ISSUER = "Pacenote"
+
+
+def two_factor_state(o: Any) -> Optional[dict]:
+    """/v1/me `auth.two_factor` (TwoFactor.state). None: a server without two-factor sign-in (the section stays hidden).
+    `prompt` is TwoFactor.prompt: none, offer (after a support reset) or required (an organization asks for it)."""
+    if not isinstance(o, dict) or not isinstance(o.get("enabled"), bool):
+        return None
+    left = o.get("recovery_codes_left")
+    st = {"enabled": o["enabled"], "required": o.get("required") is True, "offer": o.get("offer") is True,
+          "recovery_left": max(0, left) if isinstance(left, int) and not isinstance(left, bool) else 0,
+          "enabled_at": o.get("enabled_at") if parse_iso(o.get("enabled_at")) is not None else ""}
+    st["prompt"] = "none" if st["enabled"] else "required" if st["required"] else "offer" if st["offer"] else "none"
+    return st
+
+
+def base32_clean(s: Any) -> Optional[str]:
+    """A Base32 secret uppercased without spaces, dashes or padding; None when it holds anything else or is shorter
+    than 80 bits (TwoFactor.base32Clean)."""
+    if not isinstance(s, str):
+        return None
+    t = "".join(ch for ch in s.upper() if ch not in " =-")
+    return t if len(t) >= 16 and all(("A" <= ch <= "Z") or ("2" <= ch <= "7") for ch in t) else None
+
+
+def otpauth_uri(secret: str, account: str) -> str:
+    """The standard key URI every authenticator app reads (TwoFactor.otpauthURI)."""
+    label = TF_ISSUER + ":" + urllib.parse.quote(account or "", safe="-._~")
+    return ("otpauth://totp/" + label + "?secret=" + secret + "&issuer=" + TF_ISSUER
+            + "&algorithm=SHA1&digits=6&period=30")
+
+
+def uri_valid(s: Any, secret: str) -> bool:
+    """otpauth://totp with the same secret, and SHA1 / 6 / 30 s when it says anything else (TwoFactor.uriValid)."""
+    if not isinstance(s, str) or not s:
+        return False
+    u = urllib.parse.urlsplit(s)
+    if u.scheme != "otpauth" or u.netloc != "totp":
+        return False
+    q = {k.lower(): v for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True)}
+    if base32_clean(q.get("secret", "")) != secret:
+        return False
+    return (q.get("algorithm", "SHA1").upper() == "SHA1" and q.get("digits", "6") == "6"
+            and q.get("period", "30") == "30")
+
+
+def grouped_key(secret: str) -> str:
+    """The key as typed into an app by hand: groups of 4."""
+    return " ".join(secret[i:i + 4] for i in range(0, len(secret), 4))
+
+
+def two_factor_setup_of(o: Any, account: str) -> Optional[dict]:
+    """POST /v1/me/two-factor/setup as the page needs it (TwoFactor.setup): the id for confirm, the URI for the QR
+    (the server's when it is valid, else built here), the key in groups for typing."""
+    if not isinstance(o, dict) or not isinstance(o.get("setup_id"), str) or not o["setup_id"]:
+        return None
+    secret = base32_clean(o.get("secret"))
+    if secret is None:
+        return None
+    given = o.get("otpauth_uri")
+    uri = given if uri_valid(given, secret) else otpauth_uri(secret, account)
+    return {"setup_id": o["setup_id"], "otpauth_uri": uri, "secret": secret, "secret_grouped": grouped_key(secret)}
+
+
+def recovery_codes(o: Any) -> list:
+    return [c for c in ((o or {}).get("recovery_codes") or []) if isinstance(c, str) and c] if isinstance(o, dict) else []
+
+
+def two_factor_error(st: int, o: Any, h: dict) -> dict:
+    """A refused Settings call (TwoFactor.messageKey with settings: true, then the general texts)."""
+    p = problem_of(st, o, h.get("retry-after"))
+    keys = {"invalid_code": "account.2fa.err.code", "code_expired": "auth.2fa.err.expired",
+            "challenge_expired": "auth.2fa.err.expired", "two_factor_required_by_org": "account.2fa.err.required",
+            "two_factor_off": "account.2fa.err.off"}
+    if p["type"] in keys:
+        n = p.get("attempts_left")
+        return {"key": keys[p["type"]], "args": {"n": n if n is not None else 0}, "type": p["type"], "status": st}
+    return message(p, "methods")
+
+
+def authed(srv: "Server", s: Optional[dict], now: float, method: str, path: str, body: Optional[dict] = None):
+    """An authorized call with a fresh access token; a 401 gets one more refresh and one retry (PacenoteAccount.call).
+    (session to save, (status, body, headers), answer to return instead). Every answer after a turned-over refresh
+    carries that session, also when the network drops afterwards."""
+    s2, access, early = refreshed(srv, s, now)
+    if early is not None:
+        if early.get("ok"):      # signed out, or the server ended the session
+            early = dict(early, ok=False, error={"key": "account.err.notSignedIn", "args": {}, "type": "", "status": 0})
+        return None, None, early
+    try:
+        r = srv.call(method, path, body, token=access)
+        if r[0] == 401:
+            s3, access, early = refreshed(srv, s2, now)
+            if early is not None:
+                if early.get("ended"):
+                    return None, None, dict(early, ok=False, error={"key": "account.err.notSignedIn", "args": {},
+                                                                    "type": "", "status": 0})
+                return s2, None, dict(early, session=s2)
+            s2 = s3
+            r = srv.call(method, path, body, token=access)
+    except Offline as e:
+        return s2, None, dict(local_error("account.err.network", msg=str(e)), session=s2)
+    return s2, r, None
+
+
+def me_two_factor(srv: "Server", s: dict, now: float) -> Tuple[dict, Optional[dict], Optional[bool]]:
+    """GET /v1/me after a change: (session, two_factor state, password sign-in on). The state is None when the
+    server has no two-factor sign-in or the read failed (the page keeps what it had)."""
+    s2, r, early = authed(srv, s, now, "GET", "/v1/me")
+    if early is not None or r is None or r[0] != 200 or not isinstance(r[1], dict):
+        return (s2 or s), None, None
+    auth = r[1].get("auth") if isinstance(r[1].get("auth"), dict) else {}
+    pw = auth.get("password") if isinstance(auth.get("password"), bool) else None
+    return s2, two_factor_state(auth.get("two_factor")), pw
+
+
+def two_factor_settings(op: str, req: dict, srv: "Server", s: Optional[dict], now: float) -> dict:
+    """The Settings ops of two-factor sign-in. Each answer has the session to save (the refresh token turns over).
+    The secret and the recovery codes are only in the answer, never in an error text."""
+    if op == "two_factor_status":
+        s2, r, early = authed(srv, s, now, "GET", "/v1/me")
+        if early is not None:
+            return early
+        st, o, h = r
+        if st != 200 or not isinstance(o, dict):
+            return {"ok": False, "session": s2, "error": two_factor_error(st, o, h)}
+        auth = o.get("auth") if isinstance(o.get("auth"), dict) else {}
+        return {"ok": True, "session": s2, "two_factor": two_factor_state(auth.get("two_factor")),
+                "password": auth.get("password") if isinstance(auth.get("password"), bool) else None}
+    raw_proof = req.get("proof") if isinstance(req.get("proof"), str) else ""
+    pr = proof(raw_proof) if raw_proof.strip() else None
+    if op in ("two_factor_recovery", "two_factor_off") or (op == "two_factor_setup" and (req.get("replace") or raw_proof.strip())):
+        if pr is None:
+            return local_error("account.2fa.proof.bad")
+    if op == "two_factor_setup":
+        s2, r, early = authed(srv, s, now, "POST", TF_SETUP, pr or {})
+        if early is not None:
+            return early
+        st, o, h = r
+        if st not in (200, 201):
+            return {"ok": False, "session": s2, "error": two_factor_error(st, o, h)}
+        setup = two_factor_setup_of(o, (s2 or {}).get("email", ""))
+        if setup is None:
+            return {"ok": False, "session": s2, "error": {"key": "account.err.server", "args": {"code": st, "msg": "setup"},
+                                                          "type": "", "status": st}}
+        return {"ok": True, "session": s2, "setup": setup}
+    if op == "two_factor_confirm":
+        digits = code_digits(req.get("code", ""), 6)
+        if len(digits) != 6:
+            return local_error("auth.2fa.code.field")
+        sid = req.get("setup_id") if isinstance(req.get("setup_id"), str) else ""
+        if not sid:
+            return local_error("account.err.badRequest")
+        call = ("POST", TF_CONFIRM, {"setup_id": sid, "code": digits})
+    elif op == "two_factor_recovery":
+        call = ("POST", TF_RECOVERY, pr)
+    else:      # two_factor_off
+        call = ("DELETE", TF_DISABLE, pr)
+    s2, r, early = authed(srv, s, now, *call)
+    if early is not None:
+        return early
+    st, o, h = r
+    if st not in (200, 201, 204):
+        return {"ok": False, "session": s2, "error": two_factor_error(st, o, h)}
+    out = {"ok": True}
+    if op != "two_factor_off":
+        # the first confirm and every new set bring 10 codes; a replaced phone brings none ([]: the page says done)
+        out["recovery_codes"] = recovery_codes(o)
+    try:
+        s2, state, pw = me_two_factor(srv, s2, now)
+    except Offline:
+        state, pw = None, None
+    out["session"] = s2
+    if state is not None:
+        out["two_factor"] = state
+    if pw is not None:
+        out["password"] = pw
+    return out
+
+
+TWO_FACTOR_OPS = ("two_factor_status", "two_factor_setup", "two_factor_confirm", "two_factor_recovery", "two_factor_off")
+
+
 def run(req: dict, api: str, keys: dict, data: Path, version: str, now: Optional[float] = None) -> dict:
     now = time.time() if now is None else now
     op = req.get("op", "")
@@ -602,6 +834,10 @@ def run(req: dict, api: str, keys: dict, data: Path, version: str, now: Optional
             out = account_and_rights(srv, data, keys, access, s2, now)
             out["signed_in"] = True
             return out
+        if op in TWO_FACTOR_OPS:
+            return two_factor_settings(op, req, srv, s, now)
+        if op == "console_handoff":
+            return console_handoff(srv, s, req.get("next", ""), req.get("console", ""), now)
         if op == "logout":
             try:
                 s2, access, _ = refreshed(srv, s, now)
