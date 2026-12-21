@@ -68,7 +68,8 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `src/GoogleCalendar.tsx` (Settings). `notion.rs` keeps Notion (the OAuth pair in `<credentialTarget>/notion_oauth`, a
     pasted key in `/notion_token`, choices in `<data>/state/notion.json`), runs the core's `livetips_m0.notion_link`
     (Connect with Notion through the server, token check and refresh) and after the notes `livetips_m0.wrapup_notion`
-    with `<data>\bin\lt` and NOTION_TOKEN in that child only; the page part is `src/Notion.tsx`. `drive.rs` copies a call's recording to
+    with `<data>\bin\lt` and NOTION_TOKEN in that child only; the page part is `src/Notion.tsx`. `notionmirror.rs` runs the Notion local copy (`livetips_m0.notion_mirror` over the staged
+    `notion-mirror/mirror.py`, config and state in `<data>\notion-mirror`, the copy in `<work>\_notion`); the page part is `src/NotionMirror.tsx`. `drive.rs` copies a call's recording to
     Google Drive through the core's `livetips_m0.gdrive` (the D7 accounts with drive.file added by a second consent,
     `gcal::signin` with `extra`; folder ids in `<data>/drive-folders.json`); the page part is `src/Drive.tsx`. `sheetexport.rs` exports a Meeting Sheet
     (`livetips_m0.sheet_export`; the PDF is printed by the system's Edge headless; a Google Doc through `livetips_m0.gdocs`),

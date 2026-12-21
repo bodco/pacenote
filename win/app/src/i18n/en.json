@@ -358,5 +358,12 @@
   "google.links.off": "Google links in a call's context are not read yet.",
   "google.links.allow": "Allow reading Google links",
   "google.links.allowed": "{email} can now read Google Docs, Sheets and Slides links.",
-  "google.links.notAllowed": "{email} did not allow reading Google links."
+  "google.links.notAllowed": "{email} did not allow reading Google links.",
+  "mirror.title": "Local copy of Notion",
+  "mirror.caption": "A read-only Markdown copy of the Notion pages Pacenote can see, in your work folder's _notion; add that folder as a source of a brief. It updates every 2 hours from 7:00 to 22:00 at low priority and never during a call. Edit in Notion, not in the copy.",
+  "mirror.on": "Turn on the local copy",
+  "mirror.off": "Turn off",
+  "mirror.folder": "Copy: {path}",
+  "mirror.busy": "The copy waits for the call to end.",
+  "mirror.noWork": "Pacenote has no work folder yet. Make a project first."
 }

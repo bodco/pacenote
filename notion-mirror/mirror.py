@@ -24,7 +24,6 @@ Python 3.9+, standard library only. The token comes from the NOTION_TOKEN enviro
 mirror.config.json); it is never printed or logged. NOTION_MIRROR_CONFIG points to another config
 file; state and logs then live next to it.
 """
-import fcntl
 import json
 import os
 import re
@@ -35,6 +34,21 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+
+try:                        # macOS and Linux
+    import fcntl
+except ImportError:         # Windows (the Pacenote Windows client runs this script too)
+    fcntl = None
+    import msvcrt
+
+
+def try_lock(f):
+    """An exclusive lock on the open file without waiting; OSError when another run holds it."""
+    if fcntl is not None:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("NOTION_MIRROR_CONFIG") or os.path.join(HERE, "mirror.config.json")
@@ -231,7 +245,7 @@ def pick_latest(found):
 def atomic_write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(tmp, "w", encoding="utf-8", newline="") as f:      # LF on Windows too
         f.write(text)
     os.replace(tmp, path)
 
@@ -1180,9 +1194,9 @@ def main():
     if "--status" in args:
         print(open(status_path, encoding="utf-8").read() if os.path.exists(status_path) else "no status yet")
         return 0
-    lock = open(LOCK_PATH, "w")
+    lock = open(LOCK_PATH, "a")         # "a": never truncates a file another run holds locked (Windows)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try_lock(lock)
     except OSError:
         log("another run is in progress, exit")
         return 0

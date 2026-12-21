@@ -396,8 +396,15 @@ After a call, once its notes are written, Pacenote puts the call's page into the
 decisions, action items and the transcript as a sub-page, or adds them to the page your calendar already made for the
 meeting. Home then shows Open in Notion, or why the page was not written. Untick "Write the call's page to Notion after
 the call" to stop it. Only text goes to Notion. Disconnect forgets Notion on this PC; to end Pacenote's access in
-Notion too, open Settings > Connections in Notion. The decisions and risks registers, the Tasks database and the local
-copy of Notion are not on Windows yet.
+Notion too, open Settings > Connections in Notion. The decisions and risks registers and the Tasks database are not on
+Windows yet.
+
+Local copy of Notion: Turn on the local copy (under Notion in Settings) finds the databases Pacenote's connection can
+see and makes a read-only Markdown copy of them and of the pages shared with Pacenote in your work folder's `_notion`
+(the work folder is `work` or `Pacenote Projects` in your user folder). It updates every 2 hours from 7:00 to 22:00 at
+low priority, never during a call; Run now updates it at once, and the row says when it last did and what went wrong
+in plain words. Add the `_notion` folder as a source of a brief to use it. Edit in Notion, not in the copy. Turn off
+stops the updates; the copy stays.
 
 ## Google Drive
 
