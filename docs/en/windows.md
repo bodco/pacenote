@@ -239,6 +239,14 @@ shared Organization project card (everyone on the project edits it; if someone s
 on top of theirs and the fields you both changed are named) and your colleagues' decisions, tasks and risks of that
 project, with status, owner and due date where the server lets you change them, and Delete for everyone.
 
+Settings > Projects > Where this project is kept moves a project between This PC only and Pacenote server and a copy on
+this PC (a project another computer put on Pacenote server alone can move to the copy or back to this PC). Pacenote
+first counts what would move and says it; nothing is uploaded or removed until you confirm. The move shows its progress,
+and then project memory reads your own calls of the last 90 days in the background, within your daily limit. After each
+call of a project on the server, the copy is checked and the call's memory goes to the server. Export builds a zip of
+your calls and files of the project from the server, where you choose. Pacenote server alone, the first-run choice,
+Delete everywhere and opening a call from the server are not on Windows yet.
+
 You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
 Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which
 way the AI goes. With neither a key nor Claude Code, Home says before the call that it will only be recorded and

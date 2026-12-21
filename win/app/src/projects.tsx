@@ -2,6 +2,7 @@
 // (livetips_m0.projects); this is the picker in Start call, the New project wizard and the list in Settings.
 import { useEffect, useState } from "react";
 import { ProjectOrgSection } from "./orgs";
+import { ProjectStorage } from "./storage";
 import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
 import { projectsCall, useProjects, type Projects } from "./sheet";
@@ -118,6 +119,7 @@ export function ProjectsSettings({ c }: { c: Ctx }) {
   const p = useProjects();
   const [confirm, setConfirm] = useState<string | null>(null);
   const [org, setOrg] = useState<string | null>(null);
+  const [kept, setKept] = useState<string | null>(null);
   useEffect(() => {
     if (!p) projectsCall("list").catch(() => {});
   }, [p]);
@@ -152,6 +154,11 @@ export function ProjectsSettings({ c }: { c: Ctx }) {
                 {t("proj.org.head")}
               </button>
               {org === x.slug && <ProjectOrgSection t={t} slug={x.slug} projectName={x.name} />}
+              <button type="button" className="link" aria-expanded={kept === x.slug} onClick={() => setKept(kept === x.slug ? null : x.slug)}>
+                {t("storage.title")}
+              </button>
+              {kept === x.slug && <ProjectStorage t={t} slug={x.slug} mode={x.storage_mode ?? "local"} inCall={c.inCall}
+                onChanged={() => { projectsCall("list").catch(() => {}); }} />}
             </li>
           ))}
         </ul>
