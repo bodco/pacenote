@@ -353,5 +353,10 @@
   "drive.error.token": "Google не видав токен доступу. Спробуйте ще раз.",
   "drive.error.drive": "Диск не прийняв копію. Спробуйте ще раз.",
   "drive.error.no_transcript": "Транскрипту дзвінка немає.",
-  "drive.error.no_client": "Вхід через Google вимкнено в цій збірці."
+  "drive.error.no_client": "Вхід через Google вимкнено в цій збірці.",
+  "google.links.on": "Читає посилання на Google Документи, Таблиці і Презентації дзвінка в його бриф.",
+  "google.links.off": "Посилання Google у контексті дзвінка поки не читаються.",
+  "google.links.allow": "Дозволити читати посилання Google",
+  "google.links.allowed": "{email} тепер може читати посилання на Google Документи, Таблиці і Презентації.",
+  "google.links.notAllowed": "{email} не дозволив читати посилання Google."
 }

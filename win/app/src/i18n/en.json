@@ -353,5 +353,10 @@
   "drive.error.token": "Google did not give an access token. Try again.",
   "drive.error.drive": "Drive did not accept the copy. Try again.",
   "drive.error.no_transcript": "The call's transcript is missing.",
-  "drive.error.no_client": "Google sign-in is off in this build."
+  "drive.error.no_client": "Google sign-in is off in this build.",
+  "google.links.on": "Reads Google Docs, Sheets and Slides links of a call into its brief.",
+  "google.links.off": "Google links in a call's context are not read yet.",
+  "google.links.allow": "Allow reading Google links",
+  "google.links.allowed": "{email} can now read Google Docs, Sheets and Slides links.",
+  "google.links.notAllowed": "{email} did not allow reading Google links."
 }

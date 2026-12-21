@@ -72,7 +72,8 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     Google Drive through the core's `livetips_m0.gdrive` (the D7 accounts with drive.file added by a second consent,
     `gcal::signin` with `extra`; folder ids in `<data>/drive-folders.json`); the page part is `src/Drive.tsx`. `sheetexport.rs` exports a Meeting Sheet
     (`livetips_m0.sheet_export`; the PDF is printed by the system's Edge headless; a Google Doc through `livetips_m0.gdocs`),
-    the page part is `src/sheetexport.tsx`. The Google Desktop OAuth client is baked in at build time from
+    the page part is `src/sheetexport.tsx`. Google links of a preparation are read by `livetips_m0.gdocs` (`read_links`) from
+    `sheetcall.prepare`, with the accounts that allowed them in `PN_GOOGLE` (`gcal::links_env`); `src/GoogleLinks.tsx` allows it. The Google Desktop OAuth client is baked in at build time from
     `PACENOTE_GOOGLE_CLIENT_ID` and `PACENOTE_GOOGLE_CLIENT_SECRET` (secrets file, read by `build-line.mjs`); without
     them the build has no Google sign-in. Slice 7 (W14): `rec.rs` runs a
     recording (pnmedia, the consent, the `pnrec` player scheme), `modes.rs` the deck, talk, rehearsal, Sales and answer

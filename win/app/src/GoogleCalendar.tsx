@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import type { Ctx } from "./ctx";
 import { optional } from "./optional";
+import { GoogleLinksRow } from "./GoogleLinks";
 import { parseUpNext, signinError, type CalAccount, type GoogleStatus } from "./calendar";
 
 export function GoogleCalendar({ c }: { c: Ctx }) {
@@ -78,6 +79,7 @@ export function GoogleCalendar({ c }: { c: Ctx }) {
                       )}
                     </div>
                     {v?.status === "reconnect" && <p className="note">{t("google.reconnect")}</p>}
+                    <GoogleLinksRow c={c} email={a.email} on={!!a.links} done={load} />
                     {(!a.calendar || v?.status === "no_scope") && <p className="note">{t("google.noScopeShort")}</p>}
                     {v?.status === "error" && <p className="note">{t("google.error.read")}</p>}
                     {v && v.calendars.length > 0 && (

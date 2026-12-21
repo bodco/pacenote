@@ -211,6 +211,8 @@ pub struct AccountView {
     pub calendar: bool,
     /// The account allowed drive.file (the recording's copy, the Google Doc export).
     pub drive: bool,
+    /// The account allowed reading Google Docs, Sheets and Slides links into a preparation (F1).
+    pub links: bool,
 }
 
 #[derive(Serialize)]
@@ -226,12 +228,41 @@ const CALENDAR_SCOPES: [&str; 2] = [
 ];
 
 pub const DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
+/// gcal.EXTRA["links"] of the core: what a preparation needs to read Google links (rules/google.yaml > links).
+pub const LINKS_SCOPES: [&str; 3] = [
+    "https://www.googleapis.com/auth/documents.readonly",
+    "https://www.googleapis.com/auth/spreadsheets.readonly",
+    "https://www.googleapis.com/auth/presentations.readonly",
+];
+
+pub fn has_links(a: &Account) -> bool {
+    LINKS_SCOPES.iter().all(|s| a.scopes.iter().any(|x| x == s))
+}
+
+/// The value of PN_GOOGLE for one preparation (F1): the client and only the accounts that allowed reading links,
+/// with their refresh tokens. Set on that child's environment, never written to a file; the core removes it at once.
+pub fn links_env(data: &Path) -> Option<String> {
+    let client = client()?;
+    let accounts: Vec<Account> = load(data).into_iter().filter(has_links).collect();
+    if accounts.is_empty() {
+        return None;
+    }
+    Some(crate::drive::request(&client, &with_tokens(accounts)).to_string())
+}
+
+/// Settings > Google: Allow reading Google links for one account (a second consent with the "links" scopes).
+#[tauri::command]
+pub async fn pn_google_allow_links(bundled: tauri::State<'_, crate::Bundled>, email: Option<String>) -> Result<AccountView, String> {
+    let bundled = bundled.0.clone();
+    tauri::async_runtime::spawn_blocking(move || signin(bundled, email, &["links"])).await.map_err(|e| e.to_string())?
+}
 
 pub fn view(a: &Account) -> AccountView {
     AccountView {
         email: a.email.clone(),
         calendar: CALENDAR_SCOPES.iter().all(|s| a.scopes.iter().any(|x| x == s)),
         drive: a.scopes.iter().any(|x| x == DRIVE_SCOPE),
+        links: has_links(a),
     }
 }
 
@@ -439,5 +470,18 @@ mod tests {
     fn error_tails_hide_token_like_words() {
         let t = tail("Traceback\nGoogleError: 400 ya29.a0AfH6SMBxxxxxxxxxxxxxxxxxxxxxxxx bad");
         assert!(t.contains("...") && !t.contains("ya29"));
+    }
+}
+
+#[cfg(test)]
+mod links_tests {
+    use super::*;
+
+    #[test]
+    fn links_need_all_three_read_scopes() {
+        let mut a = Account { email: "emily@example.com".into(), scopes: LINKS_SCOPES[..2].iter().map(|s| s.to_string()).collect(), ..Default::default() };
+        assert!(!has_links(&a) && !view(&a).links);
+        a.scopes.push(LINKS_SCOPES[2].into());
+        assert!(has_links(&a) && view(&a).links && !view(&a).drive);
     }
 }

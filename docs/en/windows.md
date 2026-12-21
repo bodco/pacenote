@@ -376,6 +376,13 @@ shown, and one meeting in two of your accounts shows once. When Up next is empty
 calendar boxes not allowed, Sign in again, every calendar off) and opens Settings. Outlook and other calendars are not
 read on Windows yet.
 
+Google links in a brief: under each account, Allow reading Google links asks Google once more, for read-only access
+to Docs, Sheets and Slides. Then Prepare reads the Google Docs, Sheets and Slides links of the call's context, its
+sources and the invitation through that account before it builds the Meeting Sheet, keeps their text in the project's
+`live\google` folder and uses those copies as sources. A link no account can open shows in Readiness as No access;
+an uploaded Word or Excel file behind a Docs link shows as not a Google file. Google Picker (Confirm in Google for a
+Drive file) and the Meet record are not on Windows yet.
+
 ## Notion
 
 Settings > Notion > Connect with Notion opens Notion's consent page in your default browser, through the Pacenote
