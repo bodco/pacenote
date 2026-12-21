@@ -2212,18 +2212,23 @@ async fn pn_call_followup(
 /// the call's items out of its register (`livetips_m0.call_files`); never while a call runs.
 #[tauri::command]
 async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String) -> Result<serde_json::Value, String> {
-    if op != "select" && op != "delete" {
+    if !["select", "delete", "notion_plan", "notion"].contains(&op.as_str()) {
         return Err("Unknown step".into());
     }
-    if op == "delete" && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
+    if (op == "delete" || op == "notion") && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
         return Err("A call is running: delete it after the call".into());
     }
     let md = calls::transcript(&project_dir(&app)?, &id)?;
     let (core, data) = core_and_data(&bundled)?;
-    off_main(move || {
-        let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_files");
-        c.arg(&op).arg("--file").arg(&md);
-        one_shot(c)
+    off_main(move || match op.as_str() {
+        // W15 (C11): the Notion step, before the files (its record goes to the Recycle Bin with them)
+        "notion_plan" => one_shot(notion::delete_cmd(&core.python, &core.root, &data, "plan", &md)),
+        "notion" => one_shot(notion::delete_now(&core.python, &core.root, &data, &md)),
+        _ => {
+            let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_files");
+            c.arg(&op).arg("--file").arg(&md);
+            one_shot(c)
+        }
     })
     .await
 }

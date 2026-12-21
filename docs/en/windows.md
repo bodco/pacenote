@@ -234,6 +234,9 @@ Every call in the recent list opens its call page:
   from there), the call's folder too when it holds only this call; its tasks leave the tracker. Never during a call.
   A call with a copy on the Pacenote server offers "Also delete its copy on the Pacenote server" (ticked): the server
   copy goes first, and if the server refuses (signed out, offline), nothing is deleted, so you can try again.
+  A call whose notes Pacenote wrote to Notion offers its Notion page too (ticked): a page Pacenote made goes to
+  Notion's trash, and on your own page only Pacenote's section is removed, the page stays. A page Pacenote cannot
+  confirm as this call's is only named: open it in Notion to delete it. If Notion refuses, nothing is deleted.
 - The Transcript tab lists the call's speakers, as the Mac's call page does: give one a name (a name another speaker
   of this call already has merges the two), pick Team or Client, Same person as... to merge, and Remember this voice
   for the voices library. Said by... on a line moves it to a speaker of this call or to a new person. The changes go

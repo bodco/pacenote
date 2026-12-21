@@ -78,6 +78,19 @@ export function serverCopy(kind: string | undefined): boolean {
   return kind === "synced" || kind === "failed" || kind === "syncing";
 }
 
+/** The call's Notion page as the core's call_delete_notion plan sees it. */
+export type NotionPlan = { exists: boolean; kind: "own_page" | "section" | "unconfirmed" | null; url: string | null };
+
+/** Only Pacenote's own page or its section is deleted; an unconfirmed page is opened in Notion by the PM (D4). */
+export function notionDeletes(p: NotionPlan): boolean {
+  return p.exists && (p.kind === "own_page" || p.kind === "section");
+}
+
+/** The core's no_access reads as the Mac's callEdit.err.noAccess. */
+export function notionWhy(t: (k: string) => string, e: string): string {
+  return e === "no_access" ? t("callEdit.err.noAccess") : e;
+}
+
 export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; close: () => void; deleted: () => void }) {
   const { t } = c;
   const [sel, setSel] = useState<Selection | null>(null);
@@ -85,7 +98,11 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
   const [msg, setMsg] = useState<string | null>(null);
   // W15 (C11, PB-6 server step): a call with a copy on the Pacenote server can lose it in the same step
   const [server, setServer] = useState<boolean | null>(null);
+  // W15 (C11, PB-6 4.4 Notion): the call's own page to Notion's trash, or Pacenote's section on the PM's page
+  const [notion, setNotion] = useState<NotionPlan | null>(null);
+  const [notionOn, setNotionOn] = useState(true);
   useEffect(() => {
+    optional<NotionPlan>("pn_call_delete", { id, op: "notion_plan" }).then((r) => r.available && r.value?.exists && setNotion(r.value), () => {});
     optional<Selection>("pn_call_delete", { id, op: "select" }).then((r) => r.available && setSel(r.value), (e) => setMsg(String(e)));
     optional<{ status?: { kind?: string } }>("pn_call_sync", { id, op: "status" }).then(
       (r) => { if (r.available && serverCopy(r.value?.status?.kind)) setServer(true); },
@@ -96,15 +113,22 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
     () => deleted(),
     (e) => { setMsg(String(e)); setBusy(false); },
   );
+  const withNotion = () => {
+    if (!notion || !notionDeletes(notion) || !notionOn) { local(); return; }
+    invoke<{ state?: string }>("pn_call_delete", { id, op: "notion" }).then(
+      () => local(),
+      (e) => { setMsg(t("w15.delete.notionFailed", { why: notionWhy(t, String(e)) })); setBusy(false); },
+    );
+  };
   const run = () => {
     setBusy(true);
     setMsg(null);
-    if (!server) { local(); return; }
+    if (!server) { withNotion(); return; }
     // the server first: its state file goes to the Recycle Bin with the call, and a failure keeps everything for Retry
     invoke<{ ok?: boolean; error?: string }>("pn_call_sync", { id, op: "remove" }).then(
       (r) => {
         if (r && r.ok === false) { setMsg(t("w15.delete.serverFailed", { why: r.error ?? "" })); setBusy(false); return; }
-        local();
+        withNotion();
       },
       (e) => { setMsg(t("w15.delete.serverFailed", { why: String(e) })); setBusy(false); },
     );
@@ -120,6 +144,12 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
           <input type="checkbox" checked={server} onChange={(e) => setServer(e.target.checked)} /> {t("w15.delete.server")}
         </label>
       )}
+      {notion && notionDeletes(notion) && (
+        <label className="check" data-testid="delete-notion">
+          <input type="checkbox" checked={notionOn} onChange={(e) => setNotionOn(e.target.checked)} /> {t(notion.kind === "section" ? "call.delete.notionSection" : "call.delete.notion")}
+        </label>
+      )}
+      {notion && !notionDeletes(notion) && <p className="muted" data-testid="delete-notion-open">{t("call.delete.notionUnconfirmed")}</p>}
       <div className="row">
         <button className="danger" disabled={busy || !sel || !sel.files.length} onClick={run}>{busy ? t("w15.delete.deleting") : t("w15.delete.confirm")}</button>
         <button onClick={close} autoFocus>{t("w15.common.cancel")}</button>

@@ -10,7 +10,8 @@ CallDeleteLocal.swift and CallReassign.belongs, same rules):
   python -m livetips_m0.call_files select --file <transcript>
   python -m livetips_m0.call_files delete --file <transcript>
 Prints one JSON line: select {ok, key, files, folder, bytes}; delete {ok, state: deleted|already_gone, moved, register}.
-Notion, HubSpot and the server copy are the Mac's other delete steps; on Windows they wait for those integrations.
+Notion (call_delete_notion), the server copy (call_sync remove) and HubSpot are the other delete steps; on Windows
+HubSpot waits for that integration.
 """
 from __future__ import annotations
 
