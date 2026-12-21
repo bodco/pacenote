@@ -38,6 +38,8 @@ pub mod settings;
 pub mod sidecar;
 pub mod strip;
 pub mod speakers;
+pub mod stall;
+pub mod judge;
 pub mod winact;
 
 use serde::Serialize;
@@ -106,6 +108,65 @@ struct Offer(Mutex<Option<(u32, String)>>);
 
 /// The window's language (pn_set_lang), for the toasts.
 static UI_LANG: Mutex<String> = Mutex::new(String::new());
+/// W15 (A22, PB-262): the transcripts whose tail is still being finished in the background (by file name; Continue
+/// waits for them, CallEngine.tailsRunning).
+static TAILS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn tail_name(file: &str) -> String {
+    std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn tail_running(file: &str) -> bool {
+    let n = tail_name(file);
+    !n.is_empty() && TAILS.lock().map(|t| t.contains(&n)).unwrap_or(false)
+}
+
+fn tail_mark(file: &str, on: bool) {
+    let n = tail_name(file);
+    if let Ok(mut t) = TAILS.lock() {
+        t.retain(|x| *x != n);
+        if on && !n.is_empty() {
+            t.push(n);
+        }
+    }
+}
+
+/// W15 (A22, A25): at start, the core closes a dead call's status (PB-172) and says whether a quit left a tail; the
+/// recorder then finishes it in the background (`--finish-tails`), Continue waiting for it meanwhile.
+fn finish_left_tails(bundled: Option<PathBuf>) {
+    let Ok(core) = sidecar::probe_here(bundled) else { return };
+    let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { return };
+    if !setup::venv_python(&data).exists() {
+        return;
+    }
+    let python = setup::venv_python(&data);
+    let mut c = history::module_cmd(&python, &core.root, &data, "livetips_m0.call_tail");
+    c.args(["launch", "--data", &data.to_string_lossy()]);
+    let v = match one_shot(c) {
+        Ok(v) => v,
+        Err(e) => {
+            tips::log_window(&data, &format!("tails: launch check failed: {e}"));
+            return;
+        }
+    };
+    if v["closed"] == true {
+        tips::log_window(&data, "launch: closed the status of a dead call");
+    }
+    if v["finish"] != true {
+        return;
+    }
+    let busy: Vec<String> = v["busy"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    match call::tail_finisher(&python, &data).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
+        Ok(mut child) => {
+            let _ = job::adopt(&child);
+            busy.iter().for_each(|f| tail_mark(f, true));
+            tips::log_window(&data, "launch: finishing the transcript a quit left");
+            let _ = child.wait();
+            busy.iter().for_each(|f| tail_mark(f, false));
+        }
+        Err(e) => tips::log_window(&data, &format!("launch: tail finisher not started ({e})")),
+    }
+}
 
 fn window_lang() -> String {
     UI_LANG.lock().map(|l| l.clone()).ok().filter(|l| !l.is_empty()).unwrap_or_else(ui_lang)
@@ -461,6 +522,8 @@ fn pn_call_start(
     if installing.0.load(Ordering::SeqCst) {
         return Err("Wait for the speech engine to finish installing".into());
     }
+    // W15 (C4): never during a call: a running judge stops, and its call goes back to the queue once
+    judge::stop(None);
     if let Ok(mut g) = running.0.lock() {
         if let Some(c) = g.as_mut() {
             if c.try_wait().map_err(|e| e.to_string())?.is_none() {
@@ -491,7 +554,12 @@ fn pn_call_start(
     let req = if args.continue_call {
         // W15 (A16, AC17): the part 1 request, unchanged, plus resume_file; the recorder checks the file again
         let v = resumable(&core.python, &core.root, &data, &["start"], None)?;
-        v.get("request").filter(|r| r.is_object()).cloned().ok_or("Nothing to continue")?
+        let req = v.get("request").filter(|r| r.is_object()).cloned().ok_or("Nothing to continue")?;
+        // W15 (A22): the transcript of that call is still being finished (eng.tailContinue)
+        if req.get("resume_file").and_then(|f| f.as_str()).is_some_and(tail_running) {
+            return Err("eng.tailContinue".into());
+        }
+        req
     } else {
         // another start ends the offer to continue the last call (ResumableCall.mayRemove(.otherStart))
         let _ = std::fs::remove_file(data.join("state").join("resumable-call.json"));
@@ -516,6 +584,16 @@ fn pn_call_start(
         Some(ev) => Some(hold_meeting(&core, &data, ev, &l.product_name)?),
         None => None,
     };
+    // W15 (A15, PB-268): a standby call starts on the PM's own speech too when another app held the microphone before
+    // the recorder opens it (AutoStart.micInUse on the Mac)
+    let mut req = req;
+    if req.get("standby") == Some(&serde_json::json!(true)) {
+        let held = meeting::audiocap(bundled.0.as_deref(), &data)
+            .and_then(|exe| meeting::holders_now(&exe))
+            .map(|h| !meeting::without_ours(h, &data, std::env::current_exe().ok().as_deref().and_then(|p| p.parent()), std::process::id()).is_empty())
+            .unwrap_or(false);
+        req["meeting_app"] = serde_json::json!(held);
+    }
     call::prepare(&data, &req)?;
     // W15 (B16): the built-in embedding engine for the call (topic meaning, project memory), when its model is here
     {
@@ -544,6 +622,9 @@ fn pn_call_start(
         live.meeting_lock = meeting_lock;
         live.event_end_ms = args.event_end_ms;
         let mut tick = 0u64;
+        // W15 (A22, PB-262): the recorder saved the call and finishes its tail in the background; the call ends for the
+        // window now and the slot is free for the next call, the after-call work waits for the recorder's exit
+        let mut tail: Option<Child> = None;
         let ok = loop {
             tick += 1;
             let status = call::read_status(&data);
@@ -556,6 +637,14 @@ fn pn_call_start(
                 }
                 live.feed(&app, &s, &python, &core_root);
                 notices::feed_status(&app, &s);
+                if call::saved_with_tail(&s) {
+                    if let Ok(mut g) = slot.lock() {
+                        tail = g.take();
+                    }
+                    if tail.is_some() {
+                        break true;
+                    }
+                }
             }
             let look = match slot.lock() {
                 Ok(mut g) => match g.as_mut() {
@@ -574,11 +663,19 @@ fn pn_call_start(
             let _ = tick;
             std::thread::sleep(std::time::Duration::from_millis(500));
         };
-        if let Ok(mut g) = slot.lock() {
-            *g = None;
+        if tail.is_none() {
+            if let Ok(mut g) = slot.lock() {
+                *g = None;
+            }
         }
         if let Some(s) = call::read_status(&data) {
             live.feed(&app, &s, &python, &core_root); // the last lines and the stopped status
+        }
+        if !ok {
+            // A25 (PB-172): a recorder that died never wrote "stopped"; the core closes its status
+            let mut c = history::module_cmd(&python, &core_root, &data, "livetips_m0.call_tail");
+            c.args(["launch", "--data", &data.to_string_lossy()]);
+            let _ = one_shot(c);
         }
         strip::hide(&app);
         live.end();
@@ -586,9 +683,11 @@ fn pn_call_start(
         notices::call_ended(&app);
         set_call_menu(&app, false);
         set_call_keys(&app, &data, false);
-        let file = call::read_status(&data).map(|s| call::view(&s).file).or(last.map(|v| v.file)).unwrap_or_default();
+        let end = call::read_status(&data).map(|s| call::view(&s));
+        let lines = end.as_ref().map(|v| v.lines).or(last.as_ref().map(|v| v.lines)).unwrap_or(0);
+        let file = end.map(|v| v.file).or(last.map(|v| v.file)).unwrap_or_default();
         let error = (!ok).then(|| recorder_tail(&data));
-        let _ = app.emit("pn://call-done", CallDone { ok, file: file.clone(), error });
+        let _ = app.emit("pn://call-done", CallDone { ok, file: file.clone(), error, finishing: tail.is_some() });
         if ok && !file.is_empty() {
             // W15 (A16): the ended call can be continued for 60 minutes (the core's resumable_call keeps the state)
             let part = serde_json::json!({"file": file, "request": part_req, "started": part_started});
@@ -596,24 +695,42 @@ fn pn_call_start(
                 tips::log_window(&data, &format!("continue: state not saved: {e}"));
             }
             let _ = app.emit("pn://continue-offer", ());
-            write_quality(&app, &python, &core_root, &data, std::path::Path::new(&file));
-            let md = PathBuf::from(&file);
-            let notes_ok = write_notes(&app, &python, &core_root, &data, &identifier2, md.clone());
-            // slice 4 (C8): the call's page in Notion, once its notes are there (nothing when Notion is not connected)
-            if let Some(done) = notion::after_call(&python, &core_root, &data, &md, notes_ok) {
-                let _ = app.emit("pn://call-notion", done);
+            let had_tail = tail.is_some();
+            let minutes = call_began.elapsed().as_secs() / 60; // the call's own length, not the tail's
+            if let Some(mut c) = tail {
+                // A22: the notes, the server copy and the quality read the whole transcript: they wait for the tail
+                tail_mark(&file, true);
+                tips::log_window(&data, "call: saved, the transcript is finished in the background");
+                let _ = c.wait();
+                tail_mark(&file, false);
+                let _ = app.emit("pn://call-finished", ());
             }
-            // slice 4 (A21): the recording's copy in Google Drive when Settings say so (a thread of its own, 40 s later)
-            drive::after_call(&app, &data, &md);
-            // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless the
-            // project syncs and the PM is signed in: the core checks both first)
-            let slug = sheet::current_slug(&data);
-            if let Err(e) = sync::run(&python, &core_root, &data, &line::current(), &sync_version, "sync", std::path::Path::new(&file), slug.as_deref()) {
-                tips::log_window(&data, &format!("sync: {e}"));
+            if lines == 0 && !had_tail {
+                // PB-172 (DeadCall.skipsNotes): nothing was recorded, no notes, no Notion page, no quality
+                tips::log_window(&data, "call: no lines, the notes after the call are skipped");
+            } else {
+                write_quality(&app, &python, &core_root, &data, std::path::Path::new(&file));
+                let md = PathBuf::from(&file);
+                let notes_ok = write_notes(&app, &python, &core_root, &data, &identifier2, md.clone());
+                // slice 4 (C8): the call's page in Notion, once its notes are there (nothing when Notion is not connected)
+                if let Some(done) = notion::after_call(&python, &core_root, &data, &md, notes_ok) {
+                    let _ = app.emit("pn://call-notion", done);
+                }
+                // slice 4 (A21): the recording's copy in Google Drive when Settings say so (a thread of its own, 40 s later)
+                drive::after_call(&app, &data, &md);
+                // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless
+                // the project syncs and the PM is signed in: the core checks both first)
+                let slug = sheet::current_slug(&data);
+                if let Err(e) = sync::run(&python, &core_root, &data, &line::current(), &sync_version, "sync", std::path::Path::new(&file), slug.as_deref()) {
+                    tips::log_window(&data, &format!("sync: {e}"));
+                }
+                let _ = app.emit("pn://call-sync", ());
             }
-            let _ = app.emit("pn://call-sync", ());
+            // W15 (C4): the quality judge, 60 s later, one call at a time and never during a call
+            if lines > 0 || had_tail {
+                judge_after_call(&app, &file, minutes, &part_req);
+            }
             // W15 (G7): call_ended once, then call_quality, tip_scored and call_usage from the call's files
-            let minutes = call_began.elapsed().as_secs() / 60;
             analytics_step(&app, &["call".into(), "--file".into(), file.clone(), "--ended".into(), analytics::ended(minutes).to_string()]);
         }
     });
@@ -1403,6 +1520,8 @@ fn pn_strip(app: AppHandle, window: tauri::WebviewWindow, act: String, call: Sta
             tips::append_line(&inbox, &line)
         }
         "end" => end_call(call.0.clone(), call::STOP_GRACE),
+        // W15 (A15): Start now from the strip while the call waits in standby (FloatingCallControls.go)
+        "go" => call::request_go(&data),
         _ => Err("Unknown strip action".into()),
     }
 }
@@ -1455,6 +1574,7 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
             }
         }
         tips::Action::MeetEnd(item) => meeting::answer(&data, &item),
+        tips::Action::Go => call::request_go(&data),
         tips::Action::Ready => {
             page.flush(&app);
             Ok(())
@@ -1592,7 +1712,11 @@ async fn pn_analytics(app: AppHandle, bundled: State<'_, Bundled>, op: String, o
     let (core, data) = core_and_data(&bundled)?;
     let version = app.package_info().version.to_string();
     let preview = op == "preview";
+    let off = op == "consent" && on == Some(false);
     let r = off_main(move || analytics::run(&core.python, &core.root, &data, &line::current(), &version, &ui_lang(), &args)).await?;
+    if off {
+        judge::stop(Some("analytics_off")); // W15 (C4): Help improve Pacenote off stops a running judge at once
+    }
     if preview {
         // Show what is sent: the batches waiting, in usage\next-batch.json, shown in Explorer (the Mac's Finder)
         if let Some(p) = r.get("path").and_then(|p| p.as_str()) {
@@ -1682,6 +1806,8 @@ struct CallDone {
     ok: bool,
     file: String,
     error: Option<String>,
+    /// W15 (A22): the transcript's tail is still being finished in the background (pn://call-finished follows)
+    finishing: bool,
 }
 
 /// The last lines of logs/recorder.log, for a call that stopped by itself.
@@ -2177,6 +2303,156 @@ fn export_name(title: &str) -> String {
     if s.trim().is_empty() { "Call".into() } else { s.trim().to_string() }
 }
 
+/// W15 (A14): the call page's speakers (`view`) and one change of them (`edit` with a step): the core's
+/// `livetips_m0.call_speakers` checks the step and plans it (a name another speaker has is a merge), the recorder's
+/// `fromfile.py edit` applies it (speakers.json, named.md, the voices library); the page gets the new view. Never while
+/// a call runs.
+#[tauri::command]
+async fn pn_call_speakers(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String, step: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    if op != "view" && op != "edit" {
+        return Err("Unknown step".into());
+    }
+    let flags = if op == "edit" { speakers::step_args(step.as_ref().ok_or("Unknown step")?)? } else { vec![] };
+    if op == "edit" && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
+        return Err("A call is running: change the speakers after the call".into());
+    }
+    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || {
+        let cfg: serde_json::Value = std::fs::read(data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let me = cfg.get("me_label").and_then(|v| v.as_str()).unwrap_or("Me").to_string();
+        let view = |core: &sidecar::Core| {
+            let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_speakers");
+            c.arg("view").arg("--md").arg(&md).args(["--me", &me]);
+            one_shot(c)
+        };
+        if op == "view" {
+            return view(&core);
+        }
+        let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_speakers");
+        c.arg("plan").arg("--md").arg(&md).args(&flags);
+        let plan = one_shot(c)?;
+        if plan["ok"] != serde_json::json!(true) {
+            return Ok(plan);
+        }
+        let args: Vec<String> = plan["args"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let python = setup::venv_python(&data);
+        let done = one_shot(speakers::edit_cmd(&python, &data, &md, &args)?)?;
+        if done["ok"] != serde_json::json!(true) {
+            return Ok(serde_json::json!({"ok": false, "error": done["error"].as_str().unwrap_or("edit")}));
+        }
+        let mut v = view(&core)?;
+        v["voicesLearned"] = done["voices"].clone();
+        Ok(v)
+    })
+    .await
+}
+
+/// W15 (C4): the quality judge's turn: the first waiting call, unless one runs or a call is on (CallEngine.pumpJudge).
+/// It runs in the background with its output in logs/judge.log and calls the next one when it ends.
+fn judge_pump(app: AppHandle) {
+    std::thread::spawn(move || {
+        let call_on = app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true);
+        let Some(job) = judge::QUEUE.lock().ok().and_then(|mut q| q.next(call_on)) else { return };
+        let Ok((core, data)) = core_and_data(&app.state::<Bundled>()) else { return };
+        let st = settings::read(&data);
+        let key = secret::get(&secret::target(&line::current().credential_target)).ok().flatten().filter(|k| !k.is_empty());
+        let route = tips::ai_route(key.as_deref());
+        let available = key.is_some() || tips::find_claude_cli(std::env::var_os("PATH")).is_some();
+        let why = judge::job_why(judge::app_why(judge::share_quality(&st), judge::analytics_on(&st), route, available), &job);
+        let cfg: serde_json::Value = std::fs::read(data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let me = cfg.get("me_label").and_then(|v| v.as_str()).unwrap_or("Me").to_string();
+        let mut a = judge::args(&job, &why, &me, &data.join("state"));
+        if settings::flag(&st, "qualityEveryCall", false) {
+            a.push("--owner".into()); // PB-257: every own call of 5 minutes or more
+        }
+        let mut c = judge::command(&core.python, &core.root, &data, &a, key.as_deref(), why.is_empty(), &judge::call_tag(&job.file));
+        let _ = std::fs::create_dir_all(data.join("logs"));
+        if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(data.join("logs").join("judge.log")) {
+            if let Ok(f2) = f.try_clone() {
+                c.stdout(f).stderr(f2);
+            }
+        }
+        let status = match c.spawn() {
+            Ok(mut child) => {
+                let _ = job::adopt(&child);
+                if let Ok(mut q) = judge::QUEUE.lock() {
+                    q.running = Some((job.clone(), child.id()));
+                }
+                child.wait().ok().and_then(|s| s.code())
+            }
+            Err(e) => {
+                tips::log_window(&data, &format!("judge: not started ({e})"));
+                if let Ok(mut q) = judge::QUEUE.lock() {
+                    q.running = None;
+                }
+                return;
+            }
+        };
+        let mark = judge::QUEUE.lock().ok().and_then(|mut q| q.finished(&job, status));
+        if let Some(w) = mark {
+            // a Privacy switch went off: the run's scores are marked not to be sent (quality_judge --mark)
+            let mut m = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.quality_judge");
+            m.args(["--md", &job.file, "--mark", &w]);
+            let _ = one_shot(m);
+        }
+        judge_pump(app);
+    });
+}
+
+/// W15 (C4): a call ended: it joins the judge's queue, whose turn comes 60 s later (the notes go first).
+fn judge_after_call(app: &AppHandle, file: &str, minutes: u64, req: &serde_json::Value) {
+    let ended = judge::now_iso();
+    let p = judge::Pending { file: file.to_string(), ended, facts: judge::facts(minutes, req), stops: 0, why: String::new() };
+    if let Ok(mut q) = judge::QUEUE.lock() {
+        q.add(p);
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(judge::DELAY_AFTER_CALL_S));
+        judge_pump(app);
+    });
+}
+
+/// W15 (C4): at start, the calls a quit left without a final quality state go back to the queue with their real end
+/// (`quality_judge --leftover`, the current project's live folder); the judge closes the old ones as expired.
+fn judge_leftovers(app: AppHandle) {
+    std::thread::spawn(move || {
+        let Ok((core, data)) = core_and_data(&app.state::<Bundled>()) else { return };
+        let Ok(root) = project_dir(&app) else { return };
+        let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.quality_judge");
+        c.arg("--leftover").arg(root.join("live")).arg("--state-dir").arg(data.join("state"));
+        let Ok(child) = c.spawn() else { return };
+        let _ = job::adopt(&child);
+        let Ok(o) = child.wait_with_output() else { return };
+        let rows: serde_json::Value = String::from_utf8_lossy(&o.stdout).lines().rev().find_map(|l| serde_json::from_str(l.trim()).ok()).unwrap_or_default();
+        let found = judge::leftovers(&rows);
+        if found.is_empty() {
+            return;
+        }
+        tips::log_window(&data, &format!("judge: {} calls from before go back to the queue", found.len()));
+        if let Ok(mut q) = judge::QUEUE.lock() {
+            for p in found {
+                q.add(p);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(judge::DELAY_AFTER_CALL_S));
+        judge_pump(app);
+    });
+}
+
+/// W15 (H14): the page's marks for the stall watch: the screen it shows, an action that ended (a command and its
+/// milliseconds), or a long task of the webview's own main thread (written as a stall line at once).
+#[tauri::command]
+async fn pn_ui_mark(screen: Option<String>, action: Option<String>, ms: Option<u64>, stall: Option<u64>) -> Result<(), String> {
+    stall::mark(screen.as_deref(), action.as_deref().zip(ms));
+    if let Some(ms) = stall.filter(|ms| *ms > stall::BUDGET_MS && *ms < 600_000) {
+        let data = line::data_dir(&line::current(), line::appdata())?;
+        stall::write(&data, &stall::stall_line(ms));
+    }
+    Ok(())
+}
+
 /// W15 (A14): the speakers were changed after the notes were written (`<stem>.speakers.json` edited_at newer than the
 /// notes): the call page offers Rewrite notes.
 #[tauri::command]
@@ -2244,6 +2520,13 @@ async fn pn_settings_set(app: AppHandle, bundled: State<'_, Bundled>, mut patch:
         settings::set_autostart(&name, &exe, on)?;
     }
     v["startAtLogin"] = serde_json::json!(settings::autostart_on(&name));
+    // W15 (C4): Rate tips or Help improve Pacenote turned off stops a running judge at once (CallEngine.stopJudge)
+    let off = |k: &str| v["patch"].get(k).and_then(|x| x.as_bool()) == Some(false);
+    if off("shareQuality") {
+        judge::stop(Some("off"));
+    } else if off("shareUsage") || off("usageLog") {
+        judge::stop(Some("analytics_off"));
+    }
     // W15 (H13): a new style or mode applies at once in the tips window too, as on the Mac
     if v["patch"].get("appearance").is_some() || v["patch"].get("appearanceStyle").is_some() {
         let look = tips::look_of(&settings::read(&data));
@@ -2733,7 +3016,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call,
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
@@ -2741,6 +3024,7 @@ pub fn run() {
         .register_uri_scheme_protocol("pnrec", |_ctx, req| slice7::protocol(&req))
         .setup(move |app| {
             let core = sidecar::bundled_core(app.path().resource_dir().ok());
+            let tails_core = core.clone();
             app.manage(Bundled(core.clone()));
             slice7::init(app.handle());
             let (handle, slot) = (app.handle().clone(), app.state::<Call>().0.clone());
@@ -2748,6 +3032,15 @@ pub fn run() {
             std::thread::spawn(move || meeting_watch(handle, slot, core));
             // W15 (G7): app_launch now, then this week's calls and a send after 60 s and every hour (AnalyticsTracker)
             std::thread::spawn(move || analytics_loop(ahandle));
+            // W15 (A22, A25): a dead call's status closed, a quit's tail finished (CallEngine.finishLeftTails)
+            std::thread::spawn(move || finish_left_tails(tails_core));
+            // W15 (C4): the quality judge's leftovers from before
+            judge_leftovers(app.handle().clone());
+            // W15 (H14): the stall watch, a probe a second to the main thread, stalls and a heartbeat in logs/app.log
+            if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
+                let h = app.handle().clone();
+                stall::watch(data, move |f| h.run_on_main_thread(f).is_ok());
+            }
             notices::start_timer(app.handle().clone());
             notionmirror::start_timer(app.handle().clone());
             // W15 (D15): pacenote:// opens this app (per user, no admin; Prod always claims it), and a first start

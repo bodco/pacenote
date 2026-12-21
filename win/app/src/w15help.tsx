@@ -19,6 +19,40 @@ export function answerParts(a: AskAnswer): { key: string; text: string }[] {
   return (["what", "how", "where", "limits"] as const).filter((k) => (a[k] ?? "").trim()).map((k) => ({ key: k, text: a[k]!.trim() }));
 }
 
+/** W15 (F10, PB-205): the first screen's quiet check of this PC before anything installs (SystemCheckView): one line
+ * per check, a failed one with what to do, and Copy diagnostics when one is not right. It never blocks Next. */
+export function FirstCheck({ t }: { t: T }) {
+  const [rows, setRows] = useState<CheckRow[] | null>(null);
+  const [gone, setGone] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    optional<{ rows: CheckRow[] }>("pn_diagnostics", { op: "check" }).then((r) => (r.available && Array.isArray(r.value?.rows) ? setRows(r.value.rows) : setGone(true)), () => setGone(true));
+  }, []);
+  if (gone) return null;
+  if (rows === null) return <p className="muted" aria-live="polite">{t("w15.help.checking")}</p>;
+  const allOk = rows.every((r) => r.state === "ok");
+  return (
+    <div data-testid="first-check">
+      <ul className="checks">
+        {rows.map((r) => (
+          <li key={r.id} className={`chk ${r.state}`}>
+            <span aria-label={t(`w15.help.state.${r.state}`)}>{r.state === "ok" ? "\u2713" : r.state === "warn" ? "!" : "\u00d7"}</span>{" "}
+            <span className={r.state === "ok" ? "muted" : undefined}>{t(`w15.help.row.${r.id}`)}</span>
+            {r.state !== "ok" && r.detail && <span className="muted"> {r.detail}</span>}
+          </li>
+        ))}
+      </ul>
+      {!allOk && (
+        <p className="row">
+          <button onClick={() => copyDiagnostics().then((ok) => setMsg(ok ? t("w15.help.copied") : t("app.unavailable")), (e) => setMsg(String(e)))}>{t("w15.help.copy")}</button>
+          <span className="muted">{t("w15.firstCheck.later")}</span>
+        </p>
+      )}
+      {msg && <p aria-live="polite">{msg}</p>}
+    </div>
+  );
+}
+
 export function HelpCard({ t, lang, onFix }: { t: T; lang: Lang; onFix?: (fix: string) => void }) {
   const [rows, setRows] = useState<CheckRow[] | null>(null);
   const [available, setAvailable] = useState(true);

@@ -20,24 +20,32 @@ import { ContinueButton } from "./continue";
 import { CallListsPanel } from "./calllists";
 import { SeriesPanel } from "./series";
 import { CallAnalysis } from "./callanalysis";
+import { SpeakerLines, SpeakersBlock, useSpeakers } from "./speakers";
 
 type Tab = "summary" | "transcript" | "tips" | "followup";
 const TABS: Tab[] = ["summary", "transcript", "tips", "followup"];
 
-function Transcript({ c, page }: { c: Ctx; page: Page }) {
+function Transcript({ c, page, id }: { c: Ctx; page: Page; id: string }) {
   const { t } = c;
   const [q, setQ] = useState("");
+  const sp = useSpeakers(id, c.report);
+  // W15 (A14): with the call's speakers file the lines carry its names and Said by...; otherwise the page's lines
+  const edit = sp.view?.editable ? sp.view : null;
   const shown = filterLines(page.lines, q);
+  const keep = new Set(filterLines(edit?.lines ?? [], q));
   if (!page.lines.length) return <p className="muted">{t("callpage.transcript.empty")}</p>;
   return (
     <div>
+      {edit && <SpeakersBlock t={t} view={edit} busy={sp.busy} err={sp.err} change={sp.change} />}
       <input type="search" aria-label={t("callpage.transcript.filter")} placeholder={t("callpage.transcript.filter")} value={q} onChange={(e) => setQ(e.target.value)} />
-      {q.trim() && <p className="muted" aria-live="polite">{t("callpage.transcript.found", { n: shown.length, total: page.lines.length })}</p>}
-      <ol className="lines" data-testid="transcript">
-        {shown.map((l, i) => (
-          <li key={`${l.t}-${i}`}><span className="muted">{l.t}</span> <b>{l.who}</b>: {l.text}</li>
-        ))}
-      </ol>
+      {q.trim() && <p className="muted" aria-live="polite">{t("callpage.transcript.found", { n: edit ? keep.size : shown.length, total: edit ? edit.lines.length : page.lines.length })}</p>}
+      {edit ? <SpeakerLines t={t} view={edit} busy={sp.busy} change={sp.change} shown={(l) => keep.has(l)} /> : (
+        <ol className="lines" data-testid="transcript">
+          {shown.map((l, i) => (
+            <li key={`${l.t}-${i}`}><span className="muted">{l.t}</span> <b>{l.who}</b>: {l.text}</li>
+          ))}
+        </ol>
+      )}
       {page.cut && <p className="note">{t("callpage.transcript.cut")}</p>}
     </div>
   );
@@ -162,7 +170,7 @@ export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: s
         {needsPage(tab) && state === "loading" && <p className="muted" aria-live="polite">{t("callpage.loading")}</p>}
         {needsPage(tab) && state === "unavailable" && <p className="muted">{t("app.unavailable")}</p>}
         {needsPage(tab) && state === "error" && <ProblemText t={t} what="problem.callPage" detail={err} testId="callpage-error" />}
-        {tab === "transcript" && page && <Transcript c={c} page={page} />}
+        {tab === "transcript" && page && <Transcript c={c} page={page} id={id} />}
         {tab === "tips" && page && <Tips c={c} page={page} />}
         {tab === "followup" && <FollowupTab c={c} id={id} />}
       </section>

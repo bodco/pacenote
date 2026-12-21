@@ -82,19 +82,40 @@ export function ExportPanel({ c, id, close }: { c: Ctx; id: string; close: () =>
   );
 }
 
+/** The call has a copy on the Pacenote server the delete can remove (call_sync status kinds with a server call). */
+export function serverCopy(kind: string | undefined): boolean {
+  return kind === "synced" || kind === "failed" || kind === "syncing";
+}
+
 export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; close: () => void; deleted: () => void }) {
   const { t } = c;
   const [sel, setSel] = useState<Selection | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  // W15 (C11, PB-6 server step): a call with a copy on the Pacenote server can lose it in the same step
+  const [server, setServer] = useState<boolean | null>(null);
   useEffect(() => {
     optional<Selection>("pn_call_delete", { id, op: "select" }).then((r) => r.available && setSel(r.value), (e) => setMsg(String(e)));
+    optional<{ status?: { kind?: string } }>("pn_call_sync", { id, op: "status" }).then(
+      (r) => { if (r.available && serverCopy(r.value?.status?.kind)) setServer(true); },
+      () => {},
+    );
   }, [id]);
+  const local = () => invoke<{ state: string }>("pn_call_delete", { id, op: "delete" }).then(
+    () => deleted(),
+    (e) => { setMsg(String(e)); setBusy(false); },
+  );
   const run = () => {
     setBusy(true);
-    invoke<{ state: string }>("pn_call_delete", { id, op: "delete" }).then(
-      () => deleted(),
-      (e) => { setMsg(String(e)); setBusy(false); },
+    setMsg(null);
+    if (!server) { local(); return; }
+    // the server first: its state file goes to the Recycle Bin with the call, and a failure keeps everything for Retry
+    invoke<{ ok?: boolean; error?: string }>("pn_call_sync", { id, op: "remove" }).then(
+      (r) => {
+        if (r && r.ok === false) { setMsg(t("w15.delete.serverFailed", { why: r.error ?? "" })); setBusy(false); return; }
+        local();
+      },
+      (e) => { setMsg(t("w15.delete.serverFailed", { why: String(e) })); setBusy(false); },
     );
   };
   return (
@@ -103,6 +124,11 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
       <p id="d-delete">{sel ? t("w15.delete.body", { n: sel.files.length, size: sizeText(sel.bytes) }) : t("callpage.loading")}</p>
       {sel?.folder && <p className="muted">{t("w15.delete.folder")}</p>}
       <p className="muted">{t("w15.delete.where")}</p>
+      {server !== null && (
+        <label className="check" data-testid="delete-server">
+          <input type="checkbox" checked={server} onChange={(e) => setServer(e.target.checked)} /> {t("w15.delete.server")}
+        </label>
+      )}
       <div className="row">
         <button className="danger" disabled={busy || !sel || !sel.files.length} onClick={run}>{busy ? t("w15.delete.deleting") : t("w15.delete.confirm")}</button>
         <button onClick={close} autoFocus>{t("w15.common.cancel")}</button>
@@ -119,11 +145,15 @@ export function RewriteBar({ c, id }: { c: Ctx; id: string }) {
   const [running, setRunning] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    optional<boolean>("pn_notes_stale", { id }).then((r) => r.available && setStale(r.value), () => {});
+    const check = () => optional<boolean>("pn_notes_stale", { id }).then((r) => r.available && setStale(r.value), () => {});
+    check();
+    // W15 (A14): a speakers change on this page makes the notes out of date at once
+    const changed = (e: Event) => { if ((e as CustomEvent).detail === id) check(); };
+    window.addEventListener("pn:speakers-changed", changed);
     const sub = listen<{ ok: boolean; error: string | null }>("pn://call-notes", (e) => {
       if (e.payload.ok) { setRunning(false); setStale(false); } else if (e.payload.error) { setRunning(false); setErr(e.payload.error); }
     });
-    return () => { sub.then((f) => f()); };
+    return () => { sub.then((f) => f()); window.removeEventListener("pn:speakers-changed", changed); };
   }, [id]);
   if (!stale && !running) return null;
   const start = () => {

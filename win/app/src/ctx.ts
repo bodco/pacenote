@@ -13,6 +13,9 @@ export type NotesState = { ok: boolean; path: string | null; error: string | nul
 export type Update = { enabled: boolean; current: string; available: string | null };
 /** D9, D10 (meeting.rs): stop the call when the meeting ends; suggest starting tips when a meeting app takes the mic. */
 export type MeetingPrefs = { stopOnEnd: boolean; suggest: boolean };
+/** W15 (D11): the calendar event a call starts from (Up next): its id holds the meeting's lock (D2), its end feeds the
+ * time coach (B25), a meeting link lets the PM's own speech start a standby call (PB-268). */
+export type CallEvent = { id: string; endMs: number | null; link: boolean };
 
 export type Ctx = {
   t: T;
@@ -35,7 +38,12 @@ export type Ctx = {
   setMeLang: (s: string) => void;
   /** Starts the call; `titleIfEmpty` names it when the title field is empty (the D9 offer: "Zoom meeting");
    * `override` replaces the typed title (a call started from Up next, D8). */
-  startCall: (titleIfEmpty?: string, override?: string) => void;
+  startCall: (titleIfEmpty?: string, override?: string, event?: CallEvent) => void;
+  /** W15 (A15): Start recording when the other side speaks (standby), remembered on this computer as on the Mac. */
+  standby?: boolean;
+  setStandby?: (on: boolean) => void;
+  /** W15 (A22): the ended call's transcript is still being finished in the background. */
+  finishing?: boolean;
   /** W15 (A16): continue the last ended call (the core keeps its request); `title` is shown while it starts. */
   continueCall: (title: string) => void;
   /** D9: the meeting app that took the microphone (Home banner), or null. */

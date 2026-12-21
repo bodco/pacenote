@@ -33,6 +33,14 @@ PART_CHARS = 25_000
 LANGS = call_language.NAMES
 
 
+def call_title(md, text: str = "") -> str:
+    """The call's title as the person typed it: the transcript header's "# Live transcript: <title>" (QA call 21.12:
+    the notes said "zoom live test with northwind", the file name's slug); the slug only for a transcript without it."""
+    m = re.match(r"\ufeff?# Live transcript:[ \t]*(.+)", text or "")
+    t = re.sub(r"\.app$", "", m.group(1).strip()) if m else ""
+    return t or re.sub(r"^\d{4}-\d\d-\d\d-\d{4}-", "", Path(str(md)).name.split(".")[0]).replace("-", " ")
+
+
 def call_lang(text: str, default: str = "uk") -> str:
     """0.9.1 (owner): the notes are written in the language the call was held in, not the app's interface language.
     The majority of the transcript lines' language tags ("[13:01:04] Я (uk): ..."), else the header's first language."""
@@ -210,7 +218,8 @@ without a number on where things stand overall (for example: no blockers, moving
   One line per commitment: a task someone will do after the call; the same task said twice is one line. A status or a
   fact ("the fix is live", "the payments work now") is no action item. Owner: the named person who will do it, else
   "us" or "them" (in {LANG}); never "Speaker 2", never a company or anyone who was not on the call. A day said in
-  words ("tomorrow", "Friday", "next week") is written as its date, read with the calendar below.
+  words ("tomorrow", "Friday", "next week") is written as its date, read with the calendar below; "next Wednesday"
+  is the first Wednesday after the call day, as "Wednesday" is.
 ### Evidence
 - {"list": "decision", "n": 1, "t": "HH:MM:SS", "quote": ""}
 - {"list": "action", "n": 1, "t": "HH:MM:SS", "quote": "", "side": "", "person": true, "status": false}
@@ -1235,7 +1244,7 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
     text = src.read_text(encoding="utf-8", errors="replace")
     lang = notes_lang(md, text, lang, meta)
     L = call_language.language_name(lang)
-    title = re.sub(r"^\d{4}-\d\d-\d\d-\d{4}-", "", md.stem.split(".")[0]).replace("-", " ")
+    title = call_title(md, text)
     ps = parts(text)
     names = names_block(aliases or [], config)
     store = PA.load()      # PB-8: one snapshot for the whole run, so the prompts and the stamp agree

@@ -134,5 +134,12 @@
   "w15.telemetry.shown": "{n} batches waiting, shown in Explorer.",
   "w15.export.gdoc": "Google Doc",
   "w15.export.save.gdoc": "Make a Google Doc",
-  "w15.export.gdocDone": "Created in Google Docs ({email}). It opens in your browser."
+  "w15.export.gdocDone": "Created in Google Docs ({email}). It opens in your browser.",
+  "problem.openMeeting": "Could not open the meeting.",
+  "w15.delete.server": "Also delete its copy on the Pacenote server",
+  "w15.delete.serverFailed": "The copy on the Pacenote server was not deleted ({why}), so nothing was deleted. Try again, or untick the server.",
+  "problem.speakers": "Could not read the speakers of this call.",
+  "w15.firstCheck.later": "You can go on: Settings > Help and diagnostics checks again later.",
+  "w15.quality.sub": "A few times a week, after a prepared call of 10 minutes or more, your AI (the Claude key or Claude Code) scores up to 20 tips against the transcript, a minute after the notes and never during a call. The transcript goes only to that AI; the scores stay on this PC. Works only with Help improve Pacenote on.",
+  "w15.quality.needsAnalytics": "Help improve Pacenote is off, so no tips are rated."
 }

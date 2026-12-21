@@ -79,6 +79,20 @@ function Check({ label, on, set, hint }: { label: string; on: boolean; set: (v: 
   );
 }
 
+/** W15 (C4, PB-93): Rate tips on some calls (shareQuality in settings.json, on by default): with Help improve Pacenote
+ *  the quality judge scores a call's tips after it. Turning it off stops a running judge at once (the shell). */
+function RateTips({ t, analytics }: { t: T; analytics: boolean }) {
+  const { view, save } = useSettings();
+  if (!view) return null;
+  const on = view.settings.shareQuality !== false;
+  return (
+    <>
+      <Check label={t("quality.toggle")} hint={t("w15.quality.sub")} on={on} set={(v) => save({ shareQuality: v })} />
+      {on && !analytics && <p className="muted" data-testid="rate-needs-analytics">{t("w15.quality.needsAnalytics")}</p>}
+    </>
+  );
+}
+
 /** W15 (G7): Settings > Privacy > Help improve Pacenote (the Mac's switch, on by default, D15) over the core's
  *  analytics consent, and Show what is sent. */
 export function PrivacyCard({ t }: { t: T }) {
@@ -93,6 +107,7 @@ export function PrivacyCard({ t }: { t: T }) {
   return (
     <Card id="h-privacy" title={t("usage.privacy")}>
       <Check label={t("telemetry.toggle")} hint={t("telemetry.toggle.sub")} on={on} set={set} />
+      <RateTips t={t} analytics={on} />
       <p>
         <button type="button" onClick={preview} title={t("w15.telemetry.previewHelp")}>{t("telemetry.preview")}</button>
         {shown !== null && <span className="muted" data-testid="telemetry-shown"> {t("w15.telemetry.shown", { n: shown })}</span>}
