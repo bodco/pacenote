@@ -506,5 +506,6 @@
   "call.delete.notion",
   "call.delete.notionSection",
   "call.delete.notionUnconfirmed",
-  "callEdit.err.noAccess"
+  "callEdit.err.noAccess",
+  "auto.title"
 ]

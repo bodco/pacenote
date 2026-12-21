@@ -145,7 +145,10 @@ language (they follow the language of Windows).
 12. With no call running, Zoom or Microsoft Teams taking the microphone shows a notification and a banner on Home:
    "Zoom is using the microphone" with Start tips (an untitled call is named "Zoom meeting") and Not now, once per
    meeting. Pacenote never starts recording by itself. Settings > Meetings > Suggest starting tips when a meeting app
-   takes the microphone (on). A meeting in the browser is not offered yet: that needs the calendar.
+   takes the microphone (on). With a Google Calendar connected, a calendar call that begins now (from 5 minutes
+   before its start to 5 minutes after) is offered by its title while another app, a browser with Google Meet too, uses
+   the microphone: "Start tips for Weekly sync?". Start tips starts the call for that event; the meeting is not opened
+   again.
 
 The transcript and its notes are in the project's folder, or without a project in `Documents\Pacenote` (Dev:
 `Documents\Pacenote Dev`), one folder per call, in the

@@ -104,7 +104,7 @@ impl Shortcuts {
 
 /// D9: the meeting app that holds the microphone now and was offered (its pid and name), for a window that opens later.
 #[derive(Default)]
-struct Offer(Mutex<Option<(u32, String)>>);
+struct Offer(Mutex<Option<(u32, String, Option<serde_json::Value>)>>);
 
 /// The window's language (pn_set_lang), for the toasts.
 static UI_LANG: Mutex<String> = Mutex::new(String::new());
@@ -189,6 +189,8 @@ fn meeting_watch(app: AppHandle, slot: Arc<Mutex<Option<Child>>>, bundled: Optio
     let shell_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
     let me = std::process::id();
     let mut asked: std::collections::HashSet<u32> = Default::default();
+    let mut asked_events: std::collections::HashSet<String> = Default::default();
+    let mut cal: Option<(u64, serde_json::Value)> = None;
     let mut tick = 0u64;
     loop {
         std::thread::sleep(std::time::Duration::from_secs(meeting::STEP_S));
@@ -219,41 +221,63 @@ fn meeting_watch(app: AppHandle, slot: Arc<Mutex<Option<Child>>>, bundled: Optio
         let Some(exe) = meeting::audiocap(bundled.as_deref(), &data) else { continue };
         let Some(h) = meeting::holders_now(&exe).map(|l| meeting::without_ours(l, &data, shell_dir.as_deref(), me)) else { continue };
         let current = app.state::<Offer>().0.lock().ok().and_then(|g| g.clone());
-        if let Some((pid, _)) = current {
+        if let Some((pid, _, _)) = current {
             if !h.iter().any(|x| x.pid == pid) {
                 set_offer(&app, None); // the meeting app let go: the banner goes
+            }
+        }
+        // D9, the calendar half (AutoStart.check): a Google Calendar call that begins now, while another app holds
+        // the microphone (a browser call too), is offered once with its title; the calendar is read every 5 minutes
+        if !h.is_empty() && !gcal::load(&data).is_empty() {
+            let now = gcal::now_s();
+            if cal.as_ref().is_none_or(|(at, _)| now.saturating_sub(*at) >= meeting::CAL_EVERY_S) {
+                let ev = sidecar::probe_here(bundled.clone()).ok().and_then(|core| gcal::events_for_share(&core.python, &core.root, &data));
+                cal = Some((now, ev.unwrap_or(serde_json::Value::Null)));
+            }
+            if let Some((ev, name)) = cal.as_ref().and_then(|(_, ev)| meeting::calendar_offer(ev, &h, now as i64, &asked_events)) {
+                asked_events.insert(ev["key"].as_str().unwrap_or_default().to_string());
+                h.iter().for_each(|x| { asked.insert(x.pid); }); // the same meeting is not offered again by its app
+                let title = ev["title"].as_str().unwrap_or_default().to_string();
+                tips::log_window(&data, &format!("meeting suggest: a calendar call begins and {name} holds the microphone"));
+                set_offer(&app, Some((h[0].pid, name.clone(), Some(ev))));
+                toast(&app, &meeting::event_title(&window_lang(), &title), meeting::texts(&window_lang(), &name).suggest_body);
+                continue;
             }
         }
         if let Some((pid, name)) = meeting::next_offer(&h, &asked) {
             asked.insert(pid);
             tips::log_window(&data, &format!("meeting suggest: {name} holds the microphone, offering to start tips"));
-            set_offer(&app, Some((pid, name.to_string())));
+            set_offer(&app, Some((pid, name.to_string(), None)));
             let t = meeting::texts(&window_lang(), name);
             toast(&app, &t.suggest_title, t.suggest_body);
         }
     }
 }
 
-fn set_offer(app: &AppHandle, offer: Option<(u32, String)>) {
+fn set_offer(app: &AppHandle, offer: Option<(u32, String, Option<serde_json::Value>)>) {
     let st = app.state::<Offer>();
     let Ok(mut g) = st.0.lock() else { return };
-    if g.as_ref().map(|o| o.0) == offer.as_ref().map(|o| o.0) {
+    let id = |o: &Option<(u32, String, Option<serde_json::Value>)>| o.as_ref().map(|o| (o.0, o.2.as_ref().map(|e| e["key"].clone())));
+    if id(&g) == id(&offer) {
         return;
     }
-    let name = offer.as_ref().map(|o| o.1.clone());
+    let view = MeetingOffer { app: offer.as_ref().map(|o| o.1.clone()), event: offer.as_ref().and_then(|o| o.2.clone()) };
     *g = offer;
-    let _ = app.emit("pn://meeting-suggest", MeetingOffer { app: name });
+    let _ = app.emit("pn://meeting-suggest", view);
 }
 
 #[derive(Clone, Serialize)]
 struct MeetingOffer {
     app: Option<String>,
+    /// D9: the calendar call the offer is for (the core's Up next event), or None for a meeting app alone.
+    event: Option<serde_json::Value>,
 }
 
 /// The offer on Home now (a window opened after the toast), or None.
 #[tauri::command]
 fn pn_meeting_offer(offer: State<'_, Offer>) -> MeetingOffer {
-    MeetingOffer { app: offer.0.lock().ok().and_then(|g| g.as_ref().map(|o| o.1.clone())) }
+    let g = offer.0.lock().ok().and_then(|g| g.clone());
+    MeetingOffer { app: g.as_ref().map(|o| o.1.clone()), event: g.and_then(|o| o.2) }
 }
 
 /// Not now on the Home banner: the banner goes, this process is not asked about again.

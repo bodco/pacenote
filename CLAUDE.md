@@ -66,7 +66,7 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     the words are in `src/i18n/sheet.en.json` and `sheet.uk.json`. `meeting.rs` lists who holds the
     microphone (`audiocap.exe sessions`) into `state/mic-holders.json` for the meeting-end rule (D10, the rule itself
     is `recorder/src/meeting_end.py`, run by the recorder) and offers to start tips when a meeting app takes the
-    microphone (D9). `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
+    microphone or a Google Calendar call begins while it is held (D9, `calendar_offer`). `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
     call page, search and follow-up one-shots of the core (`livetips_m0.call_history`, `followup`); in `win/app/src`
     `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. `gcal.rs` keeps the Google
     Calendar accounts (refresh tokens in Credential Manager, `<data>/google/accounts.json` without secrets) and runs
