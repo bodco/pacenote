@@ -1,0 +1,34 @@
+/* W15: the notice banner, the question bar and the sweep's screens. Same tokens as app.css. */
+.banner.notice { background: var(--surface-2, #f3f3f3); align-items: center; }
+.banner.notice.lv-warning { background: var(--warn-soft, #fff4d6); }
+.banner.notice.lv-error { background: var(--danger-soft); }
+.banner.ask { background: var(--surface-2, #f3f3f3); flex-direction: column; }
+.banner .row { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+button.danger { background: var(--danger, #b3261e); color: #fff; }
+button.ghost { background: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+ul.checks { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
+ul.checks li { padding: 2px 0; }
+.chk.ok > span:first-child { color: var(--ok, #2e7d32); }
+.chk.warn > span:first-child { color: var(--warn, #b26a00); }
+.chk.fail > span:first-child { color: var(--danger-text); }
+.grow { flex: 1; }
+textarea { width: 100%; font: inherit; }
+.danger-zone { border-color: var(--danger-text); }
+.err { color: var(--danger-text); }
+fieldset.row { border: 0; padding: 0; margin: 0 0 var(--space-2); gap: var(--space-3); flex-wrap: wrap; }
+
+/* W15 (E3): Statistics */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 12px 0; }
+.kpi dt { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.75; }
+.kpi dd { margin: 4px 0 0; }
+.kpi .big { font-size: 32px; font-weight: 800; }
+.bars { display: flex; align-items: flex-end; gap: 4px; height: 140px; margin: 8px 0 4px; }
+.bar { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; min-width: 10px; }
+.bar .fill { display: block; background: var(--accent, #3b6fd6); border-radius: 3px 3px 0 0; min-height: 1px; }
+.bar.on .fill { outline: 2px solid currentColor; }
+.bar .lbl { font-size: 11px; text-align: center; white-space: nowrap; overflow: hidden; }
+.stats-screen ul.calls { padding-left: 18px; }
+
+/* W15 (E8, PB-278): the variant's label next to the product name */
+.badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; border: 1px solid currentColor; opacity: 0.8; vertical-align: middle; }

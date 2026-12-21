@@ -32,8 +32,9 @@ export function stageCore(out = join(APP, "src-tauri", "core"), repo = REPO) {
     mkdirSync(dirname(join(out, f)), { recursive: true });
     copyFileSync(join(repo, f), join(out, f));
   }
-  for (const f of ["core.lock", "python.json", "voices.json"]) copyFileSync(join(repo, "win", "component", f), join(out, f));
+  for (const f of ["core.lock", "python.json", "voices.json", "localai.json"]) copyFileSync(join(repo, "win", "component", f), join(out, f));
   stageAudiocap(out, repo);
+  stageMedia(out, repo);
   const version = JSON.parse(readFileSync(join(APP, "package.json"), "utf8")).version;
   const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
   writeFileSync(join(out, "VERSION"), `${version}-${commit}\n`);
@@ -50,11 +51,25 @@ export function stageAudiocap(out, repo = REPO) {
   copyFileSync(audiocapExe(crate), dst);
 }
 
-/// Where cargo put audiocap.exe: the crate's own target folder, or CARGO_TARGET_DIR when the build sets one (a build
-/// with its target on another disk, as on the owner's PC where C: is full).
+// W14: recorder/bin/pnmedia.exe, the call recording helper (win/media: screen or window, mixed sound, MP4, and the
+// PowerPoint follow). The shell copies it to <data>/bin with the recorder files and runs it from there.
+export function stageMedia(out, repo = REPO) {
+  const crate = join(repo, "win", "media");
+  execFileSync("cargo", ["build", "--release", "--locked", "--manifest-path", join(crate, "Cargo.toml")], { cwd: crate, stdio: "inherit" });
+  const dst = join(out, "recorder", "bin", "pnmedia.exe");
+  mkdirSync(dirname(dst), { recursive: true });
+  copyFileSync(join(cargoTarget(crate), "release", "pnmedia.exe"), dst);
+}
+
+/// Where cargo puts a crate's build: the crate's own target folder, or CARGO_TARGET_DIR when the build sets one (a
+/// build with its target on another disk, as on the owner's PC where C: is full).
+export function cargoTarget(crate, env = process.env) {
+  return env.CARGO_TARGET_DIR ? resolve(crate, env.CARGO_TARGET_DIR) : join(crate, "target");
+}
+
+/// Where cargo put audiocap.exe.
 export function audiocapExe(crate, env = process.env) {
-  const target = env.CARGO_TARGET_DIR ? resolve(crate, env.CARGO_TARGET_DIR) : join(crate, "target");
-  return join(target, "release", "audiocap.exe");
+  return join(cargoTarget(crate, env), "release", "audiocap.exe");
 }
 
 // W4 step 6: the Mac's tips window (app/Resources/tips) and its fonts, as the shell's page assets public/tips and

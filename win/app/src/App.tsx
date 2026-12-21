@@ -10,14 +10,22 @@ import { problemOf, type CallRow, type Ctx, type MeetingPrefs, type NotesState, 
 import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
+import type { AiWay } from "./account";
 import { CallPage } from "./callpage";
+import { NoticeBar, useNotices } from "./notices";
+import { applyAppearance, followSystemMode } from "./w15settings";
+import type { SettingsView } from "./settingsmodel";
+import { setupOf, startArgs } from "./modes";
+import { RecPicker, TalkScreen, useModes } from "./modesview";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
 import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
-import { prepBaseFor } from "./prep";
+import { prepBaseFor, setPrepared } from "./prep";
+import { StatsScreen } from "./stats";
 
-type Screen = "home" | "settings";
+type Screen = "home" | "settings" | "stats";
 
+type LinkEvent = { kind: "call"; id: string } | { kind: "start"; title?: string | null };
 const UPDATE_EVERY_MS = 12 * 60 * 60 * 1000;
 
 export function App() {
@@ -48,9 +56,26 @@ export function App() {
   const [recent, setRecent] = useState<CallRow[]>([]);
   const [version, setVersion] = useState<string | null>(null);
   const [upd, setUpd] = useState<Update | null>(null);
+  const modes = useModes(() => { setNotesId(null); setScreen("settings"); });
+  // W15 (D1): a regular meeting starts with the setup of its last call (type, audience, interview role)
+  useEffect(() => {
+    const name = title.trim();
+    if (!name) return;
+    const h = setTimeout(() => {
+      optional<unknown>("pn_call_setup", { title: name }).then((r) => {
+        const s = r.available ? setupOf(r.value) : null;
+        if (s) modes.setOpts((o) => ({ ...o, ...s }));
+      }, () => {});
+    }, 400);
+    return () => clearTimeout(h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [title]);
   const [updBusy, setUpdBusy] = useState(false);
+  const noticeView = useNotices();
   const [meetingOffer, setMeetingOffer] = useState<string | null>(null);
   const [meetingPrefs, setMeetingPrefsState] = useState<MeetingPrefs | null>(null);
+  const [claudeCode, setClaudeCode] = useState(false);
+  const [projectKey, setProjectKey] = useState("0");
 
   // A problem keeps its i18n key, not words: the banner is translated when drawn, so it follows a language change.
   const report = (what: string, e: unknown) => setErr(problemOf(what, e));
@@ -90,11 +115,29 @@ export function App() {
       if (o.core && o.setup?.ready !== false) refreshChoice();
     }, (e) => report("problem.overview", e));
 
+  // W15 (D15): what a pacenote:// link opens; the shell already checked it and found the call
+  const takeLink = (l: LinkEvent) => {
+    optional("pn_take_link").catch(() => {});
+    if (l.kind === "call") {
+      loadRecent();
+      setNotesId(l.id);
+    } else {
+      setNotesId(null);
+      setScreen("home");
+      if (l.title) setTitle(l.title);
+    }
+  };
   useEffect(() => {
     load();
     loadRecent();
     invoke<boolean>("pn_key_status").then(setHasKey, () => setHasKey(false));
+    optional<AiWay>("pn_ai_way").then((r) => setClaudeCode(r.available && r.value.claudeCode), () => {});
     getVersion().then(setVersion, () => {});
+    // W15 (D15): a link the app was started with
+    optional<LinkEvent | null>("pn_take_link").then((r) => { if (r.available && r.value) takeLink(r.value); }, () => {});
+    // W15 (H13): the saved look (light, dark or as Windows)
+    optional<SettingsView>("pn_settings_get").then((r) => r.available && applyAppearance(r.value.settings.appearance, r.value.settings.appearanceStyle), () => {});
+    followSystemMode();
     optional<{ app: string | null }>("pn_meeting_offer").then((r) => r.available && setMeetingOffer(r.value.app), () => {});
     optional<MeetingPrefs>("pn_meeting_prefs").then((r) => r.available && setMeetingPrefsState(r.value), () => {});
     invoke<CallView | null>("pn_call_state").then((v) => {
@@ -123,6 +166,15 @@ export function App() {
         if (e.payload.ok) loadRecent();
       }),
       listen<Quality>("pn://call-quality", (e) => setQuality(e.payload)),
+      // W15 (D15): a pacenote:// link: a call page, or the call form with its title
+      listen<LinkEvent>("pn://link", (e) => { takeLink(e.payload); }),
+      // W15: Home or Settings from the tips window's menu (the call goes on)
+      listen<string>("pn://goto", (e) => {
+        if (e.payload === "home" || e.payload === "settings") {
+          setNotesId(null);
+          setScreen(e.payload);
+        }
+      }),
       listen<{ app: string | null }>("pn://meeting-suggest", (e) => setMeetingOffer(e.payload.app)),
       listen<{ text: string }>("pn://setup-line", (e) => {
         const p = parseProgress(e.payload.text);
@@ -196,9 +248,28 @@ export function App() {
       setInCall(true);
       const name = override ?? (title.trim() || titleIfEmpty || title);
       if (name !== title) setTitle(name);
-      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined } }).catch((e) => {
+      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, ...startArgs(modes.opts) } }).catch((e) => {
         setInCall(false);
-        report("problem.start", e);
+        // D2: one call per meeting; the shell names the window that holds it
+        const raw = e == null ? "" : String(e);
+        if (raw.startsWith("call.heldElsewhere")) {
+          const holder = raw.split(":").slice(1).join(":").trim();
+          report(holder ? t("call.heldElsewhere", { holder }) : t("call.heldElsewhere.unnamed"), null);
+        } else report("problem.start", e);
+      });
+    },
+    continueCall: (name: string) => {
+      setErr(null);
+      setMeetingOffer(null);
+      setLastFile(null);
+      setNotes(null);
+      setQuality(null);
+      setAfterCall(false);
+      setInCall(true);
+      setTitle(name);
+      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, continueCall: true } }).catch((e) => {
+        setInCall(false);
+        report("problem.continue", e);
       });
     },
     openCall: (what, id) => invoke("pn_open_call", id ? { what, id } : { what }).catch((e) => report("problem.folder", e)),
@@ -238,6 +309,14 @@ export function App() {
       },
     },
     report,
+    aiReady: hasKey === true || claudeCode,
+    projectKey,
+    projectChanged: () => {
+      setPrepared(null);
+      loadRecent();
+      setProjectKey(String(Date.now()));
+    },
+    modes,
   };
 
   let body;
@@ -247,12 +326,16 @@ export function App() {
     body = <CallScreen key="call" c={ctx} />;
   } else if (afterCall) {
     body = <AfterCall key="after" c={ctx} home={() => setAfterCall(false)} />;
+  } else if (modes.talk) {
+    body = <TalkScreen key={`talk-${modes.talk.id}`} t={t} lang={lang} m={modes} report={report} />;
   } else if (notesId) {
-    body = <CallPage key={`call-${notesId}`} c={ctx} id={notesId} back={() => setNotesId(null)} />;
+    body = <CallPage key={`call-${notesId}`} c={ctx} id={notesId} back={() => setNotesId(null)} openOther={setNotesId} />;
   } else if (screen === "settings") {
     body = <Settings key="settings" c={ctx} />;
+  } else if (screen === "stats") {
+    body = <StatsScreen key="stats" c={ctx} back={() => setScreen("home")} open={setNotesId} />;
   } else {
-    body = <Home key="home" c={ctx} openNotes={setNotesId} goSettings={() => setScreen("settings")} />;
+    body = <Home key="home" c={ctx} openNotes={setNotesId} goSettings={() => setScreen("settings")} goStats={() => setScreen("stats")} />;
   }
 
   const showNav = flow.done && !inCall && !afterCall;
@@ -260,10 +343,11 @@ export function App() {
     <div className="shell">
       <header className="top">
         <span className="brand">{ov?.line.productName ?? "Pacenote"}</span>
+        {ov?.line.badge && <span className="badge" data-testid="variant-badge">{ov.line.badge}</span>}
         {showNav && (
           <nav aria-label={t("nav.label")}>
-            <button aria-current={screen === "home" && !notesId ? "page" : undefined} onClick={() => { setNotesId(null); setScreen("home"); }}>{t("nav.home")}</button>
-            <button aria-current={screen === "settings" ? "page" : undefined} onClick={() => { setNotesId(null); setScreen("settings"); }}>{t("nav.settings")}</button>
+            <button aria-current={screen === "home" && !notesId ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("home"); }}>{t("nav.home")}</button>
+            <button aria-current={screen === "settings" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("settings"); }}>{t("nav.settings")}</button>
           </nav>
         )}
       </header>
@@ -273,7 +357,9 @@ export function App() {
           <button onClick={() => setErr(null)}>{t("common.close")}</button>
         </div>
       )}
+      <NoticeBar t={t} view={noticeView} />
       {body}
+      <RecPicker t={t} m={modes} report={report} />
     </div>
   );
 }

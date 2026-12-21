@@ -49,6 +49,53 @@ pub fn read_voices_pin(core: &Path) -> Option<Pin> {
     serde_json::from_str::<Pin>(&t).ok().filter(|p| !p.file.is_empty() && !p.file.contains(['\\', '/', ':']))
 }
 
+/// W15 (parity B16, F5): the Local AI model's pin (win/component/localai.json): bge-m3 int8, three files.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct LocalAiPin {
+    pub name: String,
+    pub dir: String,
+    pub files: Vec<Pin>,
+}
+
+pub fn read_localai_pin(core: &Path) -> Option<LocalAiPin> {
+    let t = fs::read_to_string(core.join("localai.json")).ok()?;
+    let p = serde_json::from_str::<LocalAiPin>(&t).ok()?;
+    let plain = |s: &str| !s.is_empty() && !s.contains(['\\', '/', ':']) && s != "..";
+    (plain(&p.dir) && !p.files.is_empty() && p.files.iter().all(|f| plain(&f.file))).then_some(p)
+}
+
+/// Where the core's local_ai and embed_server look for it: <data>/models/<dir> (local_ai.EMBED_DIR).
+pub fn localai_dir(data: &Path, pin: &LocalAiPin) -> PathBuf {
+    data.join("models").join(&pin.dir)
+}
+
+pub fn localai_installed(data: &Path, pin: &LocalAiPin) -> bool {
+    let d = localai_dir(data, pin);
+    pin.files.iter().all(|f| fs::metadata(d.join(&f.file)).map(|m| m.len() == f.size).unwrap_or(false))
+}
+
+/// Downloads the files not there yet into a staging folder, each checked against its size and SHA-256, then moves
+/// them into the model folder (setup.sh install:localai). A failed or refused file leaves the others as they were.
+pub fn install_localai(data: &Path, pin: &LocalAiPin, say: Say) -> Result<(), String> {
+    let dir = localai_dir(data, pin);
+    let stage = data.join("stage").join("localai");
+    fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for f in &pin.files {
+        let out = dir.join(&f.file);
+        if fs::metadata(&out).map(|m| m.len() == f.size).unwrap_or(false) {
+            continue;
+        }
+        say(format!("Downloading {}...", f.file));
+        let part = stage.join(&f.file);
+        download(f, &part, say)?;
+        fs::rename(&part, &out).or_else(|_| fs::copy(&part, &out).map(|_| ())).map_err(|e| format!("{}: {e}", out.display()))?;
+        let _ = fs::remove_file(&part);
+    }
+    say(format!("{} is installed", pin.name));
+    Ok(())
+}
+
 /// Where the recorder looks for the voice model: <data>/models/<file> (transcriber.py DEFAULTS speaker_model, ROOT =
 /// the line's folder on Windows).
 pub fn voice_model(data: &Path, pin: &Pin) -> PathBuf {
@@ -125,8 +172,10 @@ pub fn status(data: &Path, core: &Path) -> Result<Status, String> {
         todo.push(format!("{} packages", lock_pins(&String::from_utf8_lossy(&lock)).len()));
     }
     let capture = Path::new("bin").join("audiocap.exe");   // W4 step 4: an installer that carries it, a folder without it
+    let media = Path::new("bin").join("pnmedia.exe");      // W14: the call recording helper (win/media), the same way
     if !data.join("src").join("transcriber.py").exists()
         || (core.join("recorder").join(&capture).exists() && !data.join(&capture).exists())
+        || (core.join("recorder").join(&media).exists() && !data.join(&media).exists())
     {
         todo.push("the recorder".into());
     }
@@ -351,7 +400,7 @@ pub fn install(data: &Path, core: &Path, say: Say) -> Result<(), String> {
 pub const RECORDER_FILES: &[&str] = &[
     "src/transcriber.py", "src/semantic.py", "src/fromfile.py", "src/fetchlink.py", "src/call_layout.py",
     "src/rehearsal_memory.py", "src/translate.py", "src/asr_choice.py", "src/whisper_fw.py", "src/prompter.html",
-    "bin/read_delta.py", "bin/audiocap.exe", "bin/lt",
+    "bin/read_delta.py", "bin/audiocap.exe", "bin/pnmedia.exe", "bin/lt",
 ];
 
 /// RECORDER_FILES plus every .py and .html file in <rec>/src, sorted, each once.
@@ -433,6 +482,29 @@ mod tests {
         // every pinned package is followed by at least one hash (pip --require-hashes refuses otherwise)
         assert_eq!(lock.matches("==").count(), pins.len());
         assert!(lock.matches("--hash=sha256:").count() >= pins.len());
+    }
+
+    #[test]
+    fn the_local_ai_model_is_the_macs_pinned_files_in_the_core_s_folder() {
+        let comp = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("component");
+        let p = read_localai_pin(&comp).unwrap();
+        // the same files and hashes as the Mac's setup.sh install:localai, the folder the core's local_ai reads
+        let sh = fs::read_to_string(comp.join("..").join("..").join("app").join("Resources").join("setup.sh")).unwrap();
+        for f in &p.files {
+            assert!(sh.contains(&format!("{}:{}", f.url.trim_start_matches("https://huggingface.co/Xenova/bge-m3/resolve/main/"), f.sha256)), "{}", f.file);
+        }
+        let la = fs::read_to_string(comp.join("..").join("..").join("spikes").join("m0").join("livetips_m0").join("local_ai.py")).unwrap();
+        assert!(la.contains(&format!("Path(\"models\") / \"{}\"", p.dir)));
+        let data = tmp("la-data");
+        assert!(!localai_installed(&data, &p));
+        fs::create_dir_all(localai_dir(&data, &p)).unwrap();
+        for f in &p.files {
+            fs::write(localai_dir(&data, &p).join(&f.file), "short").unwrap();
+        }
+        assert!(!localai_installed(&data, &p), "a file of another size is not the model");
+        let core = tmp("la-core");
+        fs::write(core.join("localai.json"), r#"{"name":"x","dir":"..","files":[{"version":"v","url":"u","sha256":"s","size":1,"file":"a"}]}"#).unwrap();
+        assert!(read_localai_pin(&core).is_none(), "the folder stays inside models");
     }
 
     #[test]
