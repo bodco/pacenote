@@ -430,6 +430,18 @@ describe("the call page", () => {
     expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(false);
   });
 
+  it("W15 (C11): after Delete call, Home's recent calls no longer list the call", async () => {
+    answers.pn_call_delete = { key: "k", files: ["a"], folder: "", bytes: 1000, state: "deleted" };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    await screen.findByText(/1 files of this call|1 file/);
+    answers.pn_calls_list = [];
+    fireEvent.click(screen.getByText("Delete"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
+    await screen.findByRole("heading", { name: "Start a call" });           // back on Home
+    await waitFor(() => expect(screen.queryByLabelText("Open the call Weekly sync with Mike")).toBeNull());
+  });
+
   it("W15: Delete call says what goes and sends the call's id only", async () => {
     answers.pn_call_delete = { key: "k", files: ["a", "b"], folder: "f", bytes: 1_400_000, state: "deleted" };
     await open();

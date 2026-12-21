@@ -255,7 +255,8 @@ export function App() {
         report("problem.install", e);
       });
     },
-    reload: load,
+    // the overview and the calls: a call the call page deleted or moved leaves Home's lists at once (C11)
+    reload: () => { load(); loadRecent(); },
     recent, title, setTitle, meLang, setMeLang,
     standby,
     setStandby: (on: boolean) => {
