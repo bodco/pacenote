@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Call notes: "next Wednesday" is one date everywhere.** Said on a Monday, it is the Wednesday two days later in Action items as in Promises; an action item no longer got the Wednesday a week later, on Windows and on the Mac.
 - **Call notes: a weekday said with its day of the month is that one date.** "Thursday the 7th" said on December 21 is written as Thursday 2027-01-07, not as the next Thursday with "the 7th" left behind it ("2026-12-24 the 7th (2027-01-07)"), in Decisions, Action items and Promises, on Windows and on the Mac.
 - **Call notes: the heading is the call's title as you typed it.** The notes started with the file name's lowercase words ("Call notes: weekly sync with northwind"); now they take the title from the transcript ("Call notes: Weekly sync with Northwind"), on Windows and on the Mac.
 - **Windows: an update that brings a new recorder helper no longer asks to install the speech engine again (preview).** When only the recorder's files changed (for example the call recording helper), Pacenote copies them in place when it opens, so Start call stays on and nothing is downloaded.

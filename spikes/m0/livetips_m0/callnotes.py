@@ -218,7 +218,8 @@ without a number on where things stand overall (for example: no blockers, moving
   One line per commitment: a task someone will do after the call; the same task said twice is one line. A status or a
   fact ("the fix is live", "the payments work now") is no action item. Owner: the named person who will do it, else
   "us" or "them" (in {LANG}); never "Speaker 2", never a company or anyone who was not on the call. A day said in
-  words ("tomorrow", "Friday", "next week") is written as its date, read with the calendar below.
+  words ("tomorrow", "Friday", "next week") is written as its date, read with the calendar below; "next Wednesday"
+  is the first Wednesday after the call day, as "Wednesday" is.
 ### Evidence
 - {"list": "decision", "n": 1, "t": "HH:MM:SS", "quote": ""}
 - {"list": "action", "n": 1, "t": "HH:MM:SS", "quote": "", "side": "", "person": true, "status": false}

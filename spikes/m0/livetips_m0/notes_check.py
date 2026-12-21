@@ -415,6 +415,19 @@ def dates_in_text(what: str, due: str, day: Optional[_dt.date], may_due: bool = 
     return what, due, n
 
 
+def said_day(quote: str, day: Optional[_dt.date]) -> str:
+    """The one date the relative day words of a quote name ("I take it to Emily next Wednesday" -> its YYYY-MM-DD),
+    read as dates_in_text and Promises read them; "" when the quote names none, a past day, or more than one date."""
+    s = str(quote or "")
+    isos = {to_iso(m.group(0).strip(" ,"), day) for m in TEXT_RELATIVE.finditer(s)
+            if not _no_day(s, m.start()) and not _dated_after(s, m)}
+    isos.discard("")
+    if len(isos) != 1:
+        return ""
+    iso = isos.pop()
+    return "" if day is not None and iso < day.isoformat() else iso
+
+
 def _loose_relative(text: str) -> bool:
     """For counts(): a relative day the wide RELATIVE sees in a text, apart from the undated ones ("in a few days",
     counted apart) and a day used as a word of a name ("tomorrow's demo", "the Friday release notes")."""
@@ -812,6 +825,9 @@ def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool,
                 iso = ""                       # fix round 6: "Fri, Dec 18" is its own date, never re-dated as a weekday
             else:
                 iso = to_iso(due, day) or (str(e.get("due") or "") if re.fullmatch(r"\d{4}-\d\d-\d\d", str(e.get("due") or "")) else "")
+            spoken = said_day(str(e.get("quote") or ""), day)
+            if spoken and iso and iso != spoken:   # the model's own count of the calendar: the said words win
+                iso = spoken                       # (QA 21.12: "next Wednesday" on a Monday is 2 days on, as Promises)
             if iso:
                 stats["dates"] += int(iso != due.strip())
                 due = iso
