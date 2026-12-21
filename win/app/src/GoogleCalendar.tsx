@@ -2,6 +2,7 @@
 // the calendars Up next reads (the primary one is on, the others off until ticked), sign in again, remove. The
 // sign-in happens in the default browser; Pacenote never sees the password, and the token stays in Credential Manager.
 import { useEffect, useState } from "react";
+import { TeamCalendarSettings } from "./teamcal";
 import type { Ctx } from "./ctx";
 import { optional } from "./optional";
 import { parseUpNext, signinError, type CalAccount, type GoogleStatus } from "./calendar";
@@ -96,6 +97,7 @@ export function GoogleCalendar({ c }: { c: Ctx }) {
               })}
             </ul>
           )}
+          {cals.length > 0 && <TeamCalendarSettings t={t} accounts={cals} />}
           <p>
             <button className={status.accounts.length ? "" : "primary"} disabled={waiting} onClick={() => connect()}>
               {status.accounts.length ? t("google.add") : t("google.connect")}

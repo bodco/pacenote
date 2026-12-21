@@ -13,6 +13,7 @@ import { OnYouCard } from "./onyou";
 import { LocalAiCard } from "./localai";
 import { MemoryCard } from "./memory";
 import { ViewsCard } from "./team";
+import { HomeTeam, TeamCalendarLine, WhoseCalls, useTeamHome } from "./teamcal";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
 import { noAi } from "./account";
 import { Markdown } from "./markdown";
@@ -236,6 +237,7 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
 export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes: (id: string) => void; goSettings: () => void; goStats?: () => void }) {
   const { t } = c;
   const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
+  const team = useTeamHome();
   const canStart = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy && c.title.trim().length > 0;
   return (
     <main className="screen" aria-labelledby="h">
@@ -270,8 +272,10 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
       <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
       <PrepareCard c={c} />
       <OnYouCard t={t} report={c.report} open={(call) => { if (c.recent.some((r) => r.id === call)) openNotes(call); }} />
+      <TeamCalendarLine t={t} goSettings={goSettings} />
       <h2>{t("home.recentCalls")}</h2>
-      {c.recent.length === 0 ? (
+      {team.lead && <WhoseCalls t={t} value={team.filter} set={team.setFilter} />}
+      {!team.showsMine ? null : c.recent.length === 0 ? (
         <p className="muted" data-testid="recent-empty">{t("home.recent.empty")}</p>
       ) : (
         <ul className="calls">
@@ -286,6 +290,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
           ))}
         </ul>
       )}
+      <HomeTeam t={t} lang={c.lang} team={team} />
       <WeekStats c={c} openStats={goStats} />
       <CallSearch c={c} open={openNotes} />
       <TranscribeCard c={c} open={openNotes} />

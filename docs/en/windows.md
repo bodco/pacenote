@@ -273,6 +273,14 @@ risks, and the recording or transcript in the person's Google Drive when they sh
 that it happened and how long it was. Nothing of the team's calls is kept on the PC. Settings > Who viewed my calls
 shows who opened your calls in the last 90 days.
 
+Team calendar: in Settings > Google Calendar > Team you choose, calendar by calendar, what your team lead sees. A
+ticked calendar shows all its events, an unticked one nothing, and every calendar starts unticked. Your lead sees only
+the title, time, number of people and call link of each event (the link without its password or account part).
+Pacenote sends the set when it changes, at most every 5 minutes, and removes it when you switch sharing off, untick
+everything or sign out; a Google calendar that could not be read sends nothing. Home tells you about this once. A lead's
+Home has Whose calls (My calls, Team, All): the team's recent calls with a Team tag and the Team calendar of the next 36
+hours with Join.
+
 ## The tips window
 
 The tips window's buttons work as on the Mac: rate a tip (used, partly, not useful, with a reason), edit or hide a

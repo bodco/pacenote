@@ -14,7 +14,13 @@ use crate::account;
 /// The core modules a page may reach, with the steps each one takes.
 pub const MODULES: &[(&str, &[&str])] = &[
     ("livetips_m0.team_calls", &["orgs", "people", "calls", "overview", "search", "call", "views"]),
+    ("livetips_m0.calendar_share", &["settings", "set", "home"]),
 ];
+
+/// G5: the team calendar module; its sync and signout steps run only from the shell (the 5-minute worker, a change
+/// in Settings, signing out), never from the page.
+pub const CALENDAR: &str = "livetips_m0.calendar_share";
+pub const SYNC_EVERY_S: u64 = 300;
 
 pub fn allowed(module: &str, op: &str) -> bool {
     MODULES.iter().any(|(m, ops)| *m == module && ops.contains(&op))
@@ -45,6 +51,43 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
     if !allowed(module, op) {
         return Err("Unknown step".into());
     }
+    run_step(python, core, data, line, version, module, op, args)
+}
+
+/// Is there anything for the team calendar sync to do: a calendar ticked or a set the server holds from this PC (else
+/// no core starts every 5 minutes).
+pub fn calendar_due(data: &Path) -> bool {
+    let Ok(t) = std::fs::read_to_string(data.join("state").join("calendar-share.json")) else { return false };
+    let v: Value = serde_json::from_str(&t).unwrap_or_default();
+    let some = |k: &str| v["team"][k].as_object().map(|o| !o.is_empty()).unwrap_or(false);
+    some("calendars") || some("sent")
+}
+
+/// One team calendar sync (or the sign-out's empty set) with the events the Google calendars have now; skipped when a
+/// calendar could not be read, so a network error never empties what the lead sees.
+pub fn calendar_sync(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, op: &str) -> Result<Value, String> {
+    let events = if op == "signout" { json!([]) } else {
+        match crate::gcal::events_for_share(python, core, data) {
+            Some(e) => e,
+            None => return Ok(json!({ "ok": true, "did": "skipped" })),
+        }
+    };
+    run_step(python, core, data, line, version, CALENDAR, op, &json!({ "events": events }))
+}
+
+/// The 5-minute team calendar sync while the app runs (TeamCalendarSync's timer).
+pub fn start_calendar_worker(python: std::path::PathBuf, core: std::path::PathBuf, data: std::path::PathBuf, version: String) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(SYNC_EVERY_S));
+        if calendar_due(&data) {
+            if let Err(e) = calendar_sync(&python, &core, &data, &crate::line::current(), &version, "sync") {
+                crate::tips::log_window(&data, &format!("team calendar: {e}"));
+            }
+        }
+    });
+}
+
+fn run_step(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, module: &str, op: &str, args: &Value) -> Result<Value, String> {
     if crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked() {
         return Ok(json!({ "ok": false, "error": "locked" }));
     }
@@ -76,6 +119,21 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
     Ok(page_answer)
 }
 
+fn host_of(u: &str) -> Option<String> {
+    let rest = u.strip_prefix("https://")?;
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if auth.contains('@') {
+        return None;
+    }
+    Some(auth.split(':').next().unwrap_or("").to_ascii_lowercase())
+}
+
+/// G5: only https Meet, Zoom or Teams links open from the Team calendar (TeamCalendar.callURL).
+pub fn call_link(u: &str) -> bool {
+    let Some(h) = host_of(u) else { return false };
+    ["meet.google.com", "zoom.us", "teams.microsoft.com", "teams.live.com"].iter().any(|d| h == *d || h.ends_with(&format!(".{d}")))
+}
+
 /// Only Drive and Docs links open from a colleague's call (the server takes no other host).
 pub fn drive_url(u: &str) -> bool {
     let Some(rest) = u.strip_prefix("https://") else { return false };
@@ -86,6 +144,28 @@ pub fn drive_url(u: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_calendar_sync_is_shell_only_and_due_only_with_ticks_or_a_held_set() {
+        assert!(allowed(CALENDAR, "set") && !allowed(CALENDAR, "sync") && !allowed(CALENDAR, "signout"));
+        let d = std::env::temp_dir().join(format!("pn-calshare-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("state")).unwrap();
+        assert!(!calendar_due(&d));
+        std::fs::write(d.join("state").join("calendar-share.json"), r#"{"team":{"calendars":{},"enabled":{"m":false}}}"#).unwrap();
+        assert!(!calendar_due(&d));
+        std::fs::write(d.join("state").join("calendar-share.json"), r#"{"team":{"sent":{"m":{"hash":"h","org":"o","at":1}}}}"#).unwrap();
+        assert!(calendar_due(&d));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_call_links_open_from_the_team_calendar() {
+        assert!(call_link("https://meet.google.com/abc-defg-hij"));
+        assert!(call_link("https://us02web.zoom.us/j/1"));
+        assert!(!call_link("https://zoom.us.evil.example/j/1"));
+        assert!(!call_link("https://user@zoom.us/j/1"));
+        assert!(!call_link("http://zoom.us/j/1"));
+    }
 
     #[test]
     fn only_drive_links_open() {

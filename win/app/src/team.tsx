@@ -19,7 +19,7 @@ type Numbers = { calls: number; private_calls: number; hours: number; sheet_shar
   decisions: number; tasks_open: number; tasks_closed: number; risks: number; recorded: number };
 type Overview = { people: { id: string; name: string; n: Numbers }[]; team: Numbers; weeks: { week: string; n: Numbers }[] };
 type Line = { id: string; text: string; who: string; status: string; due: string };
-type Detail = { id: string; title: string | null; is_private: boolean; start: string | null; duration_s: number; summary: string;
+export type Detail = { id: string; title: string | null; is_private: boolean; start: string | null; duration_s: number; summary: string;
   decisions: Line[]; tasks: Line[]; risks: Line[]; recording: string | null; transcript: string | null };
 type Hit = { call: TeamCall; field: string; section: string; snippet: string };
 export type Answer = { ok: boolean; error?: string; code?: number; offline?: boolean; signed_in?: boolean; key?: string };
@@ -205,7 +205,7 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
   );
 }
 
-function ColleagueCall({ t, lang, d, back }: { t: T; lang: string; d: Detail; back: () => void }) {
+export function ColleagueCall({ t, lang, d, back }: { t: T; lang: string; d: Detail; back: () => void }) {
   const list = (key: string, rows: Line[]) => (
     <>
       <h3>{t(key)}</h3>

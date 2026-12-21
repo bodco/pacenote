@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: the team calendar (preview).** Choose in Settings > Google Calendar > Team which calendars your team lead sees (only the title, time, number of people and call link of each event); a lead's Home shows the team's recent calls and the Team calendar, as on the Mac.
 - **Windows: the Team tab for a lead (preview).** A team lead or C-level sees the calls of their people by period and person, searches them, opens a colleague's call read only and sees an overview of numbers per person, as on the Mac; Settings shows who viewed your calls in the last 90 days. Nothing of the team's calls is kept on the PC.
 - **Windows: project memory (preview).** Settings > Project memory keeps a memory of each project on the PC as the Mac does: it is updated after a call's notes, after files in the project folder change and hourly while the PC is idle and plugged in, never during a call, with Update now, Pause updates and Delete memory. A preparation's Meeting Sheet lists the related items from it, and live tips and the call's notes use it too. The background update sends nothing to an AI.
 - **Windows: an update that brings a new recorder helper no longer asks to install the speech engine again (preview).** When only the recorder's files changed (for example the call recording helper), Pacenote copies them in place when it opens, so Start call stays on and nothing is downloaded.
