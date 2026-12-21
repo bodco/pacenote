@@ -69,6 +69,10 @@ name, as on the Mac.
 5. During the call, Prepare now (or Prepare again) builds the sheet again with what was said so far and an optional
    correction; recording and tips keep going meanwhile, and if it fails the call keeps the previous sheet. A meeting
    that another Pacenote window already records is not recorded twice: Start call says so.
+   Start recording says when the recording begins: When the other side speaks (the default, as on the Mac) opens the
+   tips window first and waits, Right away records at once. While it waits, Start now in the tips window, in the call
+   strip or in the main window starts it; a call from a calendar event with a meeting link, or one started while a
+   meeting app already uses the microphone, also starts when you speak. The choice is kept on this PC.
 6. Pacenote records two channels: your microphone (the Windows default input, followed when you plug in a headset) and
    what the computer plays (the other side of the call, captured from the sound output, no virtual driver).
 7. The tips window opens at the top right of the screen, on top of other windows, and is hidden from screen sharing
@@ -98,6 +102,11 @@ name, as on the Mac.
    the notes is shown as text, it never opens). Under the notes, here and for an earlier call opened from Home, Copy
    puts their Markdown on the clipboard and Save as Markdown asks where to save a `.md` file. Open folder shows the
    call's files in Explorer, as the tray's Open last call folder does.
+   End call ends the call at once, also when the speech model is behind: what is still to transcribe is finished in
+   the background ("Finishing transcript in the background. You can start the next call, nothing is lost."), and the
+   notes follow once it is done. If you quit meanwhile, Pacenote finishes it the next time it starts. A call whose
+   recorder stopped by itself (for example while the speech model loaded) ends too and says why; with no lines it gets
+   no notes.
 11. Hanging up ends the call. When the meeting app (Zoom, Teams, a browser with Meet) has held the microphone for 10 s
    and then lets go, and the computer's sound has also been quiet for a minute (a webinar you only watch holds no
    microphone), the tips window asks "The meeting has ended? Stopping the call in 5 s" with Keep recording and Stop
@@ -127,7 +136,8 @@ yet.
 For 60 minutes after a call ends, Home and that call's page show Continue call (as the Mac's menu bar and call page
 do), unless another call started since. Continue starts the same call again with live tips: the transcript goes on in
 the same file after a `--- call continued HH:MM:SS ---` line, with the same title and languages, and the notes are
-written again for the whole call when it ends. A call whose transcript was moved or deleted cannot be continued.
+written again for the whole call when it ends. A call whose transcript was moved or deleted cannot be continued, and
+one whose transcript is still being finished in the background asks you to try again in a minute.
 
 ## On you
 
@@ -368,7 +378,11 @@ removed in your Google account), the account says Sign in again.
 
 Home shows Up next: the calls of those calendars from 3 hours ago to 36 hours ahead, refreshed every 5 minutes and with
 Refresh. A call that has started says "now". Start begins the call with the event's title. A call that ended without a
-recording stays as "missed" for 2 hours after its end; a call you started from Up next leaves the list 30 minutes after
+recording stays as "missed" for 2 hours after its end; Start also opens the event's Meet, Teams or Zoom link in the
+place this meeting series used before (a Chrome profile, the Meet app, the Teams or Zoom app, or the default browser).
+The first time, Pacenote asks where; "Opened in ..." with Wrong place lets you pick another place, and Pacenote keeps
+your pick for the series. The call keeps the event: a meeting another Pacenote window records is not recorded twice,
+and the tips window's time advice counts down to the event's end. A call you started from Up next leaves the list 30 minutes after
 its start, and its recording is in Recent calls. All-day events, cancelled ones and the ones you declined are not
 shown, and one meeting in two of your accounts shows once. When Up next is empty, it says why (no account, the
 calendar boxes not allowed, Sign in again, every calendar off) and opens Settings. Outlook and other calendars are not

@@ -6,6 +6,13 @@ import type { Ctx } from "./ctx";
 import { optional } from "./optional";
 import { groups, parseUpNext, REFRESH_MS, startsIn, whenText, type UpEvent, type UpNextData } from "./calendar";
 import { usePageTimer } from "./pagetimer";
+import { openMeeting } from "./launch";
+
+/** The call's calendar event from an Up next row. */
+export function eventOf(e: UpEvent): { id: string; endMs: number | null; link: boolean } {
+  const end = Date.parse(e.end);
+  return { id: e.id, endMs: Number.isFinite(end) ? end : null, link: !!e.link };
+}
 
 export function UpNext({ c, canStart, goSettings }: { c: Ctx; canStart: boolean; goSettings: () => void }) {
   const { t } = c;
@@ -28,7 +35,11 @@ export function UpNext({ c, canStart, goSettings }: { c: Ctx; canStart: boolean;
   const g = groups(data.events);
   const start = (e: UpEvent) => {
     optional("pn_upnext_started", { key: e.key }).catch(() => {});
-    c.startCall(undefined, e.title || t("upnext.untitled"));
+    const title = e.title || t("upnext.untitled");
+    // W15 (D11): the event's id holds the meeting's lock (D2) and its end feeds the time coach (B25)
+    c.startCall(undefined, title, eventOf(e));
+    // the meeting opens in the place this series used (MeetingLauncher), or the panel asks where
+    if (e.link) openMeeting(title, e.link, c.report);
   };
   const row = (e: UpEvent) => {
     const soon = e.place === "up_next" ? startsIn(e, now) : null;

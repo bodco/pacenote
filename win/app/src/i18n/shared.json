@@ -266,5 +266,19 @@
   "usage.privacy",
   "telemetry.toggle",
   "telemetry.toggle.sub",
-  "telemetry.preview"
+  "telemetry.preview",
+  "standby.startNow",
+  "standby.waiting",
+  "call.startRecording",
+  "call.startRecording.whenSpeaks",
+  "call.startRecording.now",
+  "tw.tailFinishing",
+  "eng.tailContinue",
+  "launch.opened",
+  "launch.wrong",
+  "launch.where",
+  "launch.whereInstead",
+  "launch.more",
+  "launch.failed",
+  "launch.remember"
 ]

@@ -102,6 +102,65 @@ struct Offer(Mutex<Option<(u32, String)>>);
 
 /// The window's language (pn_set_lang), for the toasts.
 static UI_LANG: Mutex<String> = Mutex::new(String::new());
+/// W15 (A22, PB-262): the transcripts whose tail is still being finished in the background (by file name; Continue
+/// waits for them, CallEngine.tailsRunning).
+static TAILS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn tail_name(file: &str) -> String {
+    std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn tail_running(file: &str) -> bool {
+    let n = tail_name(file);
+    !n.is_empty() && TAILS.lock().map(|t| t.contains(&n)).unwrap_or(false)
+}
+
+fn tail_mark(file: &str, on: bool) {
+    let n = tail_name(file);
+    if let Ok(mut t) = TAILS.lock() {
+        t.retain(|x| *x != n);
+        if on && !n.is_empty() {
+            t.push(n);
+        }
+    }
+}
+
+/// W15 (A22, A25): at start, the core closes a dead call's status (PB-172) and says whether a quit left a tail; the
+/// recorder then finishes it in the background (`--finish-tails`), Continue waiting for it meanwhile.
+fn finish_left_tails(bundled: Option<PathBuf>) {
+    let Ok(core) = sidecar::probe_here(bundled) else { return };
+    let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { return };
+    if !setup::venv_python(&data).exists() {
+        return;
+    }
+    let python = setup::venv_python(&data);
+    let mut c = history::module_cmd(&python, &core.root, &data, "livetips_m0.call_tail");
+    c.args(["launch", "--data", &data.to_string_lossy()]);
+    let v = match one_shot(c) {
+        Ok(v) => v,
+        Err(e) => {
+            tips::log_window(&data, &format!("tails: launch check failed: {e}"));
+            return;
+        }
+    };
+    if v["closed"] == true {
+        tips::log_window(&data, "launch: closed the status of a dead call");
+    }
+    if v["finish"] != true {
+        return;
+    }
+    let busy: Vec<String> = v["busy"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    match call::tail_finisher(&python, &data).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
+        Ok(mut child) => {
+            let _ = job::adopt(&child);
+            busy.iter().for_each(|f| tail_mark(f, true));
+            tips::log_window(&data, "launch: finishing the transcript a quit left");
+            let _ = child.wait();
+            busy.iter().for_each(|f| tail_mark(f, false));
+        }
+        Err(e) => tips::log_window(&data, &format!("launch: tail finisher not started ({e})")),
+    }
+}
 
 fn window_lang() -> String {
     UI_LANG.lock().map(|l| l.clone()).ok().filter(|l| !l.is_empty()).unwrap_or_else(ui_lang)
@@ -436,7 +495,12 @@ fn pn_call_start(
     let req = if args.continue_call {
         // W15 (A16, AC17): the part 1 request, unchanged, plus resume_file; the recorder checks the file again
         let v = resumable(&core.python, &core.root, &data, &["start"], None)?;
-        v.get("request").filter(|r| r.is_object()).cloned().ok_or("Nothing to continue")?
+        let req = v.get("request").filter(|r| r.is_object()).cloned().ok_or("Nothing to continue")?;
+        // W15 (A22): the transcript of that call is still being finished (eng.tailContinue)
+        if req.get("resume_file").and_then(|f| f.as_str()).is_some_and(tail_running) {
+            return Err("eng.tailContinue".into());
+        }
+        req
     } else {
         // another start ends the offer to continue the last call (ResumableCall.mayRemove(.otherStart))
         let _ = std::fs::remove_file(data.join("state").join("resumable-call.json"));
@@ -461,6 +525,16 @@ fn pn_call_start(
         Some(ev) => Some(hold_meeting(&core, &data, ev, &l.product_name)?),
         None => None,
     };
+    // W15 (A15, PB-268): a standby call starts on the PM's own speech too when another app held the microphone before
+    // the recorder opens it (AutoStart.micInUse on the Mac)
+    let mut req = req;
+    if req.get("standby") == Some(&serde_json::json!(true)) {
+        let held = meeting::audiocap(bundled.0.as_deref(), &data)
+            .and_then(|exe| meeting::holders_now(&exe))
+            .map(|h| !meeting::without_ours(h, &data, std::env::current_exe().ok().as_deref().and_then(|p| p.parent()), std::process::id()).is_empty())
+            .unwrap_or(false);
+        req["meeting_app"] = serde_json::json!(held);
+    }
     call::prepare(&data, &req)?;
     // W15 (B16): the built-in embedding engine for the call (topic meaning, project memory), when its model is here
     {
@@ -489,6 +563,9 @@ fn pn_call_start(
         live.meeting_lock = meeting_lock;
         live.event_end_ms = args.event_end_ms;
         let mut tick = 0u64;
+        // W15 (A22, PB-262): the recorder saved the call and finishes its tail in the background; the call ends for the
+        // window now and the slot is free for the next call, the after-call work waits for the recorder's exit
+        let mut tail: Option<Child> = None;
         let ok = loop {
             tick += 1;
             let status = call::read_status(&data);
@@ -501,6 +578,14 @@ fn pn_call_start(
                 }
                 live.feed(&app, &s, &python, &core_root);
                 notices::feed_status(&app, &s);
+                if call::saved_with_tail(&s) {
+                    if let Ok(mut g) = slot.lock() {
+                        tail = g.take();
+                    }
+                    if tail.is_some() {
+                        break true;
+                    }
+                }
             }
             let look = match slot.lock() {
                 Ok(mut g) => match g.as_mut() {
@@ -519,11 +604,19 @@ fn pn_call_start(
             let _ = tick;
             std::thread::sleep(std::time::Duration::from_millis(500));
         };
-        if let Ok(mut g) = slot.lock() {
-            *g = None;
+        if tail.is_none() {
+            if let Ok(mut g) = slot.lock() {
+                *g = None;
+            }
         }
         if let Some(s) = call::read_status(&data) {
             live.feed(&app, &s, &python, &core_root); // the last lines and the stopped status
+        }
+        if !ok {
+            // A25 (PB-172): a recorder that died never wrote "stopped"; the core closes its status
+            let mut c = history::module_cmd(&python, &core_root, &data, "livetips_m0.call_tail");
+            c.args(["launch", "--data", &data.to_string_lossy()]);
+            let _ = one_shot(c);
         }
         strip::hide(&app);
         live.end();
@@ -531,9 +624,11 @@ fn pn_call_start(
         notices::call_ended(&app);
         set_call_menu(&app, false);
         set_call_keys(&app, &data, false);
-        let file = call::read_status(&data).map(|s| call::view(&s).file).or(last.map(|v| v.file)).unwrap_or_default();
+        let end = call::read_status(&data).map(|s| call::view(&s));
+        let lines = end.as_ref().map(|v| v.lines).or(last.as_ref().map(|v| v.lines)).unwrap_or(0);
+        let file = end.map(|v| v.file).or(last.map(|v| v.file)).unwrap_or_default();
         let error = (!ok).then(|| recorder_tail(&data));
-        let _ = app.emit("pn://call-done", CallDone { ok, file: file.clone(), error });
+        let _ = app.emit("pn://call-done", CallDone { ok, file: file.clone(), error, finishing: tail.is_some() });
         if ok && !file.is_empty() {
             // W15 (A16): the ended call can be continued for 60 minutes (the core's resumable_call keeps the state)
             let part = serde_json::json!({"file": file, "request": part_req, "started": part_started});
@@ -541,22 +636,36 @@ fn pn_call_start(
                 tips::log_window(&data, &format!("continue: state not saved: {e}"));
             }
             let _ = app.emit("pn://continue-offer", ());
-            write_quality(&app, &python, &core_root, &data, std::path::Path::new(&file));
-            let md = PathBuf::from(&file);
-            let notes_ok = write_notes(&app, &python, &core_root, &data, &identifier2, md.clone());
-            // slice 4 (C8): the call's page in Notion, once its notes are there (nothing when Notion is not connected)
-            if let Some(done) = notion::after_call(&python, &core_root, &data, &md, notes_ok) {
-                let _ = app.emit("pn://call-notion", done);
+            let had_tail = tail.is_some();
+            let minutes = call_began.elapsed().as_secs() / 60; // the call's own length, not the tail's
+            if let Some(mut c) = tail {
+                // A22: the notes, the server copy and the quality read the whole transcript: they wait for the tail
+                tail_mark(&file, true);
+                tips::log_window(&data, "call: saved, the transcript is finished in the background");
+                let _ = c.wait();
+                tail_mark(&file, false);
+                let _ = app.emit("pn://call-finished", ());
             }
-            // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless the
-            // project syncs and the PM is signed in: the core checks both first)
-            let slug = sheet::current_slug(&data);
-            if let Err(e) = sync::run(&python, &core_root, &data, &line::current(), &sync_version, "sync", std::path::Path::new(&file), slug.as_deref()) {
-                tips::log_window(&data, &format!("sync: {e}"));
+            if lines == 0 && !had_tail {
+                // PB-172 (DeadCall.skipsNotes): nothing was recorded, no notes, no Notion page, no quality
+                tips::log_window(&data, "call: no lines, the notes after the call are skipped");
+            } else {
+                write_quality(&app, &python, &core_root, &data, std::path::Path::new(&file));
+                let md = PathBuf::from(&file);
+                let notes_ok = write_notes(&app, &python, &core_root, &data, &identifier2, md.clone());
+                // slice 4 (C8): the call's page in Notion, once its notes are there (nothing when Notion is not connected)
+                if let Some(done) = notion::after_call(&python, &core_root, &data, &md, notes_ok) {
+                    let _ = app.emit("pn://call-notion", done);
+                }
+                // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless
+                // the project syncs and the PM is signed in: the core checks both first)
+                let slug = sheet::current_slug(&data);
+                if let Err(e) = sync::run(&python, &core_root, &data, &line::current(), &sync_version, "sync", std::path::Path::new(&file), slug.as_deref()) {
+                    tips::log_window(&data, &format!("sync: {e}"));
+                }
+                let _ = app.emit("pn://call-sync", ());
             }
-            let _ = app.emit("pn://call-sync", ());
             // W15 (G7): call_ended once, then call_quality, tip_scored and call_usage from the call's files
-            let minutes = call_began.elapsed().as_secs() / 60;
             analytics_step(&app, &["call".into(), "--file".into(), file.clone(), "--ended".into(), analytics::ended(minutes).to_string()]);
         }
     });
@@ -1337,6 +1446,8 @@ fn pn_strip(app: AppHandle, window: tauri::WebviewWindow, act: String, call: Sta
             tips::append_line(&inbox, &line)
         }
         "end" => end_call(call.0.clone(), call::STOP_GRACE),
+        // W15 (A15): Start now from the strip while the call waits in standby (FloatingCallControls.go)
+        "go" => call::request_go(&data),
         _ => Err("Unknown strip action".into()),
     }
 }
@@ -1389,6 +1500,7 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
             }
         }
         tips::Action::MeetEnd(item) => meeting::answer(&data, &item),
+        tips::Action::Go => call::request_go(&data),
         tips::Action::Ready => {
             page.flush(&app);
             Ok(())
@@ -1616,6 +1728,8 @@ struct CallDone {
     ok: bool,
     file: String,
     error: Option<String>,
+    /// W15 (A22): the transcript's tail is still being finished in the background (pn://call-finished follows)
+    finishing: bool,
 }
 
 /// The last lines of logs/recorder.log, for a call that stopped by itself.
@@ -2672,6 +2786,7 @@ pub fn run() {
         .register_uri_scheme_protocol("pnrec", |_ctx, req| slice7::protocol(&req))
         .setup(move |app| {
             let core = sidecar::bundled_core(app.path().resource_dir().ok());
+            let tails_core = core.clone();
             app.manage(Bundled(core.clone()));
             slice7::init(app.handle());
             let (handle, slot) = (app.handle().clone(), app.state::<Call>().0.clone());
@@ -2679,6 +2794,8 @@ pub fn run() {
             std::thread::spawn(move || meeting_watch(handle, slot, core));
             // W15 (G7): app_launch now, then this week's calls and a send after 60 s and every hour (AnalyticsTracker)
             std::thread::spawn(move || analytics_loop(ahandle));
+            // W15 (A22, A25): a dead call's status closed, a quit's tail finished (CallEngine.finishLeftTails)
+            std::thread::spawn(move || finish_left_tails(tails_core));
             notices::start_timer(app.handle().clone());
             // W15 (D15): pacenote:// opens this app (per user, no admin; Prod always claims it), and a first start
             // with a link opens it once the window asks for it (pn_take_link)

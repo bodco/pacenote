@@ -1,12 +1,12 @@
 // The Pacenote window (PB-295): the first-run guide, Home, Settings, the call and its notes. State and the shell's
 // events live here; the screens are in screens.tsx and the words in i18n/en.json and i18n/uk.json.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import type { CallView, Quality } from "./call";
 import type { Choice } from "./choice";
-import { problemOf, type CallRow, type Ctx, type MeetingPrefs, type NotesState, type Overview, type Problem, type Update } from "./ctx";
+import { problemOf, type CallEvent, type CallRow, type Ctx, type MeetingPrefs, type NotesState, type Overview, type Problem, type Update } from "./ctx";
 import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
@@ -35,6 +35,11 @@ export function App() {
   const [screen, setScreen] = useState<Screen>("home");
   const [notesId, setNotesId] = useState<string | null>(null);
   const [afterCall, setAfterCall] = useState(false);
+  // W15 (A15): standby is on by default, as the Mac's Start call (MenuBar standby)
+  const [standby, setStandbyState] = useState<boolean>(() => { try { return localStorage.getItem("pn.standby") !== "0"; } catch { return true; } });
+  // W15 (A22): the ended call's transcript is finished in the background; a call running now ignores the old notes
+  const [finishing, setFinishing] = useState(false);
+  const inCallRef = useRef(false);
   const [ov, setOv] = useState<Overview | null>(null);
   const [err, setErr] = useState<Problem | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
@@ -150,10 +155,13 @@ export function App() {
     const subs = [
       listen<CallView>("pn://call-status", (e) => {
         setInCall(true);
+        inCallRef.current = true;
         setCall(e.payload);
       }),
-      listen<{ ok: boolean; file: string; error: string | null }>("pn://call-done", (e) => {
+      listen<{ ok: boolean; file: string; error: string | null; finishing?: boolean }>("pn://call-done", (e) => {
         setInCall(false);
+        inCallRef.current = false;
+        setFinishing(!!e.payload.finishing);
         setEnding(false);
         setCall(null);
         setLastFile(e.payload.file || null);
@@ -161,11 +169,14 @@ export function App() {
         loadRecent();
         if (!e.payload.ok) report("problem.callDone", e.payload.error);
       }),
+      // W15 (A22): the tail of the last call is written; its notes come next
+      listen("pn://call-finished", () => setFinishing(false)),
       listen<NotesState>("pn://call-notes", (e) => {
+        if (inCallRef.current) return; // A22: an earlier call's notes, finished while this call runs
         setNotes(e.payload);
         if (e.payload.ok) loadRecent();
       }),
-      listen<Quality>("pn://call-quality", (e) => setQuality(e.payload)),
+      listen<Quality>("pn://call-quality", (e) => { if (!inCallRef.current) setQuality(e.payload); }),
       // W15 (D15): a pacenote:// link: a call page, or the call form with its title
       listen<LinkEvent>("pn://link", (e) => { takeLink(e.payload); }),
       // W15: Home or Settings from the tips window's menu (the call goes on)
@@ -238,7 +249,13 @@ export function App() {
     },
     reload: load,
     recent, title, setTitle, meLang, setMeLang,
-    startCall: (titleIfEmpty?: string, override?: string) => {
+    standby,
+    setStandby: (on: boolean) => {
+      setStandbyState(on);
+      try { localStorage.setItem("pn.standby", on ? "1" : "0"); } catch { /* private mode: this run only */ }
+    },
+    finishing,
+    startCall: (titleIfEmpty?: string, override?: string, event?: CallEvent) => {
       setErr(null);
       setMeetingOffer(null);
       setLastFile(null);
@@ -246,10 +263,14 @@ export function App() {
       setQuality(null);
       setAfterCall(false);
       setInCall(true);
+      inCallRef.current = true;
       const name = override ?? (title.trim() || titleIfEmpty || title);
       if (name !== title) setTitle(name);
-      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, ...startArgs(modes.opts) } }).catch((e) => {
+      const ev = event ? { eventId: event.id, eventEndMs: event.endMs ?? undefined, meetingEvent: event.link } : {};
+      setFinishing(false);
+      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, standby, ...ev, ...startArgs(modes.opts) } }).catch((e) => {
         setInCall(false);
+        inCallRef.current = false;
         // D2: one call per meeting; the shell names the window that holds it
         const raw = e == null ? "" : String(e);
         if (raw.startsWith("call.heldElsewhere")) {
@@ -266,10 +287,14 @@ export function App() {
       setQuality(null);
       setAfterCall(false);
       setInCall(true);
+      inCallRef.current = true;
       setTitle(name);
       invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, continueCall: true } }).catch((e) => {
         setInCall(false);
-        report("problem.continue", e);
+        inCallRef.current = false;
+        // A22: the last call's transcript is still being finished in the background
+        if (String(e) === "eng.tailContinue") report(t("eng.tailContinue"), null);
+        else report("problem.continue", e);
       });
     },
     openCall: (what, id) => invoke("pn_open_call", id ? { what, id } : { what }).catch((e) => report("problem.folder", e)),

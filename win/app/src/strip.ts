@@ -11,7 +11,7 @@ export type StripView = {
   keys: Record<string, string>;
 };
 
-export type StripButton = { act: "tips" | "pause" | "help" | "mute" | "end"; label: string; icon: string; disabled: boolean; on: boolean };
+export type StripButton = { act: "tips" | "pause" | "go" | "help" | "mute" | "end"; label: string; icon: string; disabled: boolean; on: boolean };
 
 const ICONS = {
   tips: '<path d="M4 5h16v10H9l-5 4z"/>',
@@ -28,9 +28,11 @@ const withKey = (label: string, key?: string) => (key ? `${label} (${key})` : la
 export function buttons(v: StripView): StripButton[] {
   const t = translator(v.lang);
   const live = v.state === "recording";
+  // W15 (A15): while the call waits in standby the pause place is Start now (control/go), as the Mac strip
+  const go: StripButton = { act: "go", label: t("standby.startNow"), icon: ICONS.play, disabled: false, on: false };
   return [
     { act: "tips", label: t("strip.tips"), icon: ICONS.tips, disabled: false, on: false },
-    { act: "pause", label: withKey(t(v.paused ? "strip.resume" : "strip.pause"), v.keys.pause), icon: v.paused ? ICONS.play : ICONS.pause, disabled: !v.canPause, on: v.paused },
+    v.state === "standby" ? go : { act: "pause", label: withKey(t(v.paused ? "strip.resume" : "strip.pause"), v.keys.pause), icon: v.paused ? ICONS.play : ICONS.pause, disabled: !v.canPause, on: v.paused },
     { act: "help", label: withKey(t("strip.help"), v.keys.help), icon: "", disabled: !live, on: false },
     { act: "mute", label: withKey(t(v.muted ? "strip.unmute" : "strip.mute"), v.keys.mute), icon: v.muted ? ICONS.micOff : ICONS.mic, disabled: !live, on: v.muted },
     { act: "end", label: t("strip.end"), icon: ICONS.end, disabled: false, on: false },
