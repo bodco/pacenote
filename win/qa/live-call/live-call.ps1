@@ -506,6 +506,10 @@ try {
     Check 'notes: the heading is the typed title, not the file slug' ([bool]$h1 -and $h1.Contains($Title)) "$h1"
     $bad = @([regex]::Matches($nt, '\d{4}-\d{2}-\d{2} the \d+(st|nd|rd|th)|the \d+(st|nd|rd|th) \(\d{4}-\d{2}-\d{2}\)') | ForEach-Object { $_.Value })
     Check 'notes: each date written once (no "the 7th (2027-01-07)" pairs)' ($bad.Count -eq 0) (($bad | Select-Object -First 3) -join ' | ')
+    # 'next Wednesday' (Emily takes the pricing to Daniel): the first Wednesday after the call day, one date everywhere
+    $wed = $tStart.Date.AddDays(1); while ($wed.DayOfWeek -ne 'Wednesday') { $wed = $wed.AddDays(1) }
+    $dd = @([regex]::Matches($nt, 'Daniel[^\d\r\n]{0,40}(\d{4}-\d{2}-\d{2})') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    Check "notes: 'next Wednesday' is one date, $($wed.ToString('yyyy-MM-dd'))" (($dd.Count -ge 1) -and -not ($dd | Where-Object { $_ -ne $wed.ToString('yyyy-MM-dd') })) (($dd -join ', '))
     $stem = [IO.Path]::GetFileNameWithoutExtension($md)
     $qj = Get-ChildItem -Recurse -Filter "$stem.quality.json" (Split-Path $md) -ErrorAction SilentlyContinue | Select-Object -First 1
     Check 'quality.json written' ([bool]$qj)
