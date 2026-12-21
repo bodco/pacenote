@@ -2583,6 +2583,20 @@ chooses Notion or HubSpot for the automatic add; the menus offer both until an i
 which call it came from and links back to it; transcript text is never sent. Undo of the automatic add deletes the new
 tasks and unlinks their items; a task HubSpot does not let you delete stays linked, and the toast says so.
 
+**HubSpot safe mode.** Settings > Integrations > HubSpot > Tasks, **Safe mode: read HubSpot only, confirm every
+write**. While it is on, Pacenote reads HubSpot as before (tasks, deals, contacts, the brief), and no write reaches
+HubSpot without your confirmation. A new task (by hand or after a call), a tick or reopen of a task, Remove of a task,
+a note and the HubSpot step of "Delete call…" wait in a list above the task settings: each row says what would be
+written (a task's subject, the new status or the id, never a note's text), with **Confirm** and **Skip**. Confirm sends
+the write once (also after a restart) and only to the HubSpot account it was made for; a new task then links its item,
+and a confirmed note or task of a call goes into that call's sync log, so its Undo and "Delete call…" find it. A note
+or task whose call was deleted while it waited is dropped on Confirm, nothing sent; while "Delete call…" of its call is
+still running, Confirm sends nothing and says so.
+Skip drops it and sends nothing. Writes that cannot wait in the list (deal fields, the Call log, contacts, companies,
+Leads, Meetings, Emails, an Undo that restores fields) are not made while safe mode is on, and the line says so; an
+Undo that deletes what Pacenote created waits in the list as a delete. Safe mode is on for a new
+install; if you tested a HubSpot key before this version, it starts off, so everything works as before.
+
 **Meetings and follow-up emails on the timeline.** Update HubSpot also has a Meeting row, ticked by default: the call
 page's Summary, Decisions and Next steps, with the link back, go into HubSpot as a Meeting with the call's title, start
 and end, outcome Completed, associated with the matched contacts, the company and the open deal. If HubSpot's own

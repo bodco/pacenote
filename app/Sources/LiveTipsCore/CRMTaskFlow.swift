@@ -536,8 +536,10 @@ public final class CRMTaskFlow {
     /// is linked instead, after a fresh read of its associations. `linkPortal` is the portal the call's CRM link was
     /// made in: refs of another portal, or of a link that does not say, are never sent (the PM refreshes the link).
     @discardableResult
+    /// PB-212: `logStem` is the call whose sync log gets the line of an after-call task (afterCall); a create held by
+    /// safe mode keeps it so its Confirm writes that line.
     public func add(_ c: Commitment, properties: [String: Any], refs: [CRMRef], linkPortal: String,
-                    silent: Bool = false) async -> Added? {
+                    silent: Bool = false, logStem: String = "") async -> Added? {
         guard ready, c.mine, c.notionPage.isEmpty, c.crmTask.isEmpty, let hs = connector() else { return nil }
         let key = c.folder + "|" + c.id
         guard adding.insert(key).inserted else { return nil }
@@ -562,7 +564,9 @@ public final class CRMTaskFlow {
             }
             guard unlinked() != nil else { return nil }
             let at = portal
-            let t = try await hs.createTask(properties, associations: refs)
+            // PB-212: in safe mode the create is held; its Confirm links this item (linkConfirmed)
+            let hold = ["folder": c.folder, "item": c.id, "portal": at, "stem": logStem, "source": "auto"]
+            let t = try await HubSpotHold.$context.withValue(hold) { try await hs.createTask(properties, associations: refs) }
             guard !t.id.isEmpty else { return nil }
             link(c, t.id, at: at)
             if at == portal { tasks.append(t) }
@@ -573,6 +577,16 @@ public final class CRMTaskFlow {
             if !silent { notify(.refused(line(error))) } else { self.error = "HubSpot: " + line(error) }
             return nil
         }
+    }
+
+    /// PB-212: a task create held by safe mode and then confirmed links its register item, when the item is still open
+    /// and linked to nothing (else the task stays in HubSpot unlinked, as a task Pacenote did not make).
+    public func linkConfirmed(_ w: HubSpotHeldWrite, taskId: String) {
+        guard w.kind == "task.create", !taskId.isEmpty, let f = w.context["folder"], let i = w.context["item"],
+              let c = CommitmentRegister.load(folder: f).first(where: { $0.id == i }),
+              c.status == "open", c.crmTask.isEmpty, c.notionPage.isEmpty else { return }
+        link(c, taskId, at: w.context["portal"] ?? portal)
+        // the call's sync log line is written by confirmHeld for every confirmed create (fix round 1), linked or not
     }
 
     private func link(_ c: Commitment, _ id: String, at: String? = nil) {
@@ -593,9 +607,10 @@ public final class CRMTaskFlow {
             $0.mine && $0.status == "open" && $0.notionPage.isEmpty && $0.crmTask.isEmpty && CommitmentRegister.callKey($0.call) == key }
         var made: [(id: String, label: String)] = []        // PB-6 T8: the subject names the task in the sync log
         relinkNeeded = false
+        let logStem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
         for c in list {
             let d = draft(c)
-            if let r = await add(c, properties: d.properties, refs: d.refs, linkPortal: d.portal, silent: true), r.created {   // linked twins are not undone
+            if let r = await add(c, properties: d.properties, refs: d.refs, linkPortal: d.portal, silent: true, logStem: logStem), r.created {   // linked twins are not undone
                 made.append((r.id, (d.properties["hs_task_subject"] as? String) ?? c.text))     // the subject HubSpot got
             }
         }
