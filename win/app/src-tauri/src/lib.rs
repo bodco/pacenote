@@ -2,6 +2,7 @@
 //! The call logic stays in the shared Python core; this crate only does OS work.
 
 pub mod account;
+pub mod ai;
 pub mod aijobs;
 pub mod call;
 pub mod calls;
@@ -684,6 +685,10 @@ impl Live {
             Ok(v) => settings::merge_sidecar(&mut cfg, &v["sidecar"]),
             Err(e) => tips::log_window(&self.data, &format!("settings for the tips engine: {e} (defaults used)")),
         }
+        // B2, B3: Settings > AI (routes, switch, chain, models) as the core planned them
+        if let Some(p) = ai::read_plan(&self.data) {
+            ai::merge_sidecar(&mut cfg, &p);
+        }
         let cfg_path = state.join("sidecar-config.json");
         std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).unwrap_or_default()).ok()?;
         let inbox = s.get("inbox_file").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -787,8 +792,10 @@ fn run_prep(app: &AppHandle, bundled: Option<PathBuf>, args: &serde_json::Value)
     let project = rows.iter().find(|(s, _)| *s == slug).cloned().ok_or("The project is gone")?;
     std::fs::create_dir_all(&project.1).map_err(|e| format!("{}: {e}", project.1.display()))?;
     let roots: Vec<PathBuf> = rows.iter().map(|(_, r)| r.clone()).collect();
-    let route = sheet::route(key.as_deref());
-    let mut req = sheet::prepare_request(args, &project, &data, route, key.is_some(), claude.as_deref(), &roots);
+    // D4: the preparation's AI from Settings > AI (the ChatGPT account, an OpenAI or Gemini key, the local model)
+    let (plan, keys) = (ai::read_plan(&data), ai::provider_keys(&l.credential_target));
+    let route = ai::route_for(plan.as_ref(), "prep", key.as_deref(), &keys);
+    let mut req = sheet::prepare_request(args, &project, &data, &route, ai::has_key_for(&route, key.as_deref(), &keys), claude.as_deref(), &roots);
     if let Some(b) = req.get("base").and_then(|v| v.as_str()).map(str::to_string) {
         if !sheet::valid_in(&b, std::slice::from_ref(&project.1), false) {
             req.as_object_mut().map(|o| o.remove("base"));
@@ -806,7 +813,12 @@ fn run_prep(app: &AppHandle, bundled: Option<PathBuf>, args: &serde_json::Value)
         req["live"] = serde_json::json!({"transcript": file, "inbox": inbox});
     }
     let path = sheet::write_request(&data, "prepare", &req)?;
-    let mut child = sheet::prepare_cmd(&core.python, &core.root, &data, &path, key.as_deref(), claude.as_deref())?
+    let mut cmd = sheet::prepare_cmd(&core.python, &core.root, &data, &path, key.as_deref(), claude.as_deref())?;
+    if let Some(p) = plan.as_ref() {
+        ai::apply(&mut cmd, key.as_deref(), "prep", p, &keys);
+        cmd.env("LT_AI_AUTO", "0");
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("cannot start the preparation: {e}"))?;
     let _ = job::adopt(&child);
@@ -895,13 +907,15 @@ async fn pn_sheet(app: AppHandle, bundled: State<'_, Bundled>, cmd: String, req:
             let (rows, _) = sheet::registry(&data);
             let slug = sheet::current_slug(&data).ok_or("sheet.noProject.offer")?;
             let project = rows.iter().find(|(s, _)| *s == slug).cloned().ok_or("The project is gone")?;
-            let mut r = sheet::prepare_request(&req, &project, &data, sheet::route(key.as_deref()), key.is_some(), claude.as_deref(), &roots);
+            let keys = ai::provider_keys(&line::current().credential_target);
+            let route = ai::route_for(ai::read_plan(&data).as_ref(), "prep", key.as_deref(), &keys);
+            let mut r = sheet::prepare_request(&req, &project, &data, &route, ai::has_key_for(&route, key.as_deref(), &keys), claude.as_deref(), &roots);
             if cmd == "sameday" {
                 let base = req.get("base").and_then(|v| v.as_str()).unwrap_or("");
                 if !sheet::valid_in(base, std::slice::from_ref(&project.1), false) {
                     return Err("The sheet is not in the project's calls folder".into());
                 }
-                r = serde_json::json!({"base": base, "route": sheet::route(key.as_deref()), "app_root": data});
+                r = serde_json::json!({"base": base, "route": route, "app_root": data});
             }
             let f = sheet::write_request(&data, &cmd, &r)?;
             args.extend(["--request".into(), f.into_os_string()]);
@@ -1601,6 +1615,78 @@ async fn pn_local_ai(bundled: State<'_, Bundled>) -> Result<serde_json::Value, S
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The Claude, OpenAI and Gemini keys of this line, by the child's variable names (never logged or returned).
+fn ai_keys(l: &line::Line) -> Result<Vec<(&'static str, String)>, String> {
+    let mut v = vec![];
+    if let Some(k) = secret::get(&secret::target(&l.credential_target))? {
+        v.push(("CLAUDE_API", k));
+    }
+    v.extend(ai::provider_keys(&l.credential_target));
+    Ok(v)
+}
+
+/// One request to the core's `livetips_m0.ai_setup` (ai.rs), the keys in its environment only.
+fn ai_run(bundled: Option<PathBuf>, req: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use std::io::Write;
+    let l = line::current();
+    let core = sidecar::probe_here(bundled)?;
+    let data = line::data_dir(&l, line::appdata())?;
+    let mut child = ai::command(&core.python, &core.root, &data, &ai_keys(&l)?).spawn().map_err(|e| format!("ai_setup: {e}"))?;
+    let _ = job::adopt(&child);
+    if let Some(mut i) = child.stdin.take() {
+        i.write_all(req.to_string().as_bytes()).map_err(|e| format!("ai_setup: {e}"))?;
+    }
+    let out = child.wait_with_output().map_err(|e| format!("ai_setup: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("ai_setup failed").to_string());
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("ai_setup: {e}"))
+}
+
+/// B2, B3, F6, F7, F9: Settings > AI (status, set, catalog, ping, plan) through the core.
+#[tauri::command]
+async fn pn_ai(bundled: State<'_, Bundled>, req: serde_json::Value) -> Result<serde_json::Value, String> {
+    let bundled = bundled.0.clone();
+    let req = ai::request(&req)?;
+    tauri::async_runtime::spawn_blocking(move || ai_run(bundled, &req)).await.map_err(|e| e.to_string())?
+}
+
+/// B2: an OpenAI or Gemini key into Credential Manager, then the AI plan again.
+#[tauri::command]
+async fn pn_ai_key_set(bundled: State<'_, Bundled>, provider: String, key: String) -> Result<serde_json::Value, String> {
+    let k = ai::clean_key(&provider, &key)?;
+    let l = line::current();
+    secret::set(&ai::target(&l.credential_target, &provider).ok_or("Unknown provider")?, &l.product_name, &k)?;
+    let bundled = bundled.0.clone();
+    tauri::async_runtime::spawn_blocking(move || ai_run(bundled, &serde_json::json!({"op": "status"}))).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pn_ai_key_clear(bundled: State<'_, Bundled>, provider: String) -> Result<serde_json::Value, String> {
+    secret::delete(&ai::target(&line::current().credential_target, &provider).ok_or("Unknown provider")?)?;
+    let bundled = bundled.0.clone();
+    tauri::async_runtime::spawn_blocking(move || ai_run(bundled, &serde_json::json!({"op": "status"}))).await.map_err(|e| e.to_string())?
+}
+
+/// F6: the Claude or ChatGPT account sign-in in a console window of its own (`claude auth login`, `codex login`).
+#[tauri::command]
+fn pn_ai_signin(kind: String) -> Result<(), String> {
+    let args = ai::signin_args(&kind).ok_or("Unknown account")?;
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    let plan = ai::read_plan(&data).unwrap_or_default();
+    let cli = plan["clis"][kind.as_str()].as_str().filter(|p| !p.is_empty()).map(PathBuf::from)
+        .or_else(|| if kind == "code" { tips::find_claude_cli(std::env::var_os("PATH")) } else { None })
+        .ok_or(if kind == "code" { "Claude Code is not on this computer" } else { "The Codex CLI is not on this computer" })?;
+    let mut c = std::process::Command::new(cli);
+    c.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0000_0010); // CREATE_NEW_CONSOLE: the sign-in shows its link and asks for its code there
+    }
+    c.spawn().map(|_| ()).map_err(|e| format!("cannot start the sign-in: {e}"))
 }
 
 /// W12: how the AI is reached for a call: the line's key (api), else Claude Code on the person's account (code), else none.
@@ -2664,7 +2750,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open,
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
@@ -2673,6 +2759,17 @@ pub fn run() {
         .setup(move |app| {
             let core = sidecar::bundled_core(app.path().resource_dir().ok());
             app.manage(Bundled(core.clone()));
+            // B3: the AI plan of this start (what is connected now, the routes that follow it)
+            {
+                let core = core.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = ai_run(core, &serde_json::json!({"op": "plan"})) {
+                        if let Ok(d) = line::data_dir(&line::current(), line::appdata()) {
+                            tips::log_window(&d, &format!("AI plan: {e}"));
+                        }
+                    }
+                });
+            }
             slice7::init(app.handle());
             let (handle, slot) = (app.handle().clone(), app.state::<Call>().0.clone());
             let ahandle = app.handle().clone();
