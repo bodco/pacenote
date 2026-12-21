@@ -3,7 +3,7 @@
 //   line.gen.conf.json  merged by `tauri build --config` (identifier, product name, window title, installer)
 //   line.gen.json       read by build.rs and baked into the shell (data folder, server, credential target)
 // Every value that differs between the lines lives in win/lines or app/variants, nowhere else in win/app.
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stageCore, stageTips } from "./stage-core.mjs";
@@ -13,6 +13,21 @@ export const APP = join(here, "..");
 export const REPO = join(APP, "..", "..");
 
 const REQUIRED = ["id", "variant", "identifier", "productName", "dataFolder", "credentialTarget", "updates", "signingKeyVar"];
+
+// PB-290: one version for both installers: the latest released heading of CHANGELOG.md, the version the Mac ships.
+export function appVersion(changelog = readFileSync(join(REPO, "CHANGELOG.md"), "utf8")) {
+  const m = /^## (\d+\.\d+\.\d+) \(/m.exec(changelog);
+  if (!m) throw new Error("CHANGELOG.md has no released version heading (## x.y.z (date))");
+  return m[1];
+}
+
+// PB-290: the NSIS hook text of a line (the template in src-tauri/windows names the data the uninstaller keeps).
+export function installerHooks({ line }, template = readFileSync(join(APP, "src-tauri", "windows", "hooks.template.nsh"), "utf8")) {
+  return template
+    .replaceAll("{{PRODUCT}}", line.productName)
+    .replaceAll("{{DATA}}", line.dataFolder)
+    .replaceAll("{{CRED}}", line.credentialTarget);
+}
 
 export function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
@@ -59,15 +74,16 @@ export function tauriOverlay({ line }) {
     : {};
   return {
     ...updater,
-    ...(line.testVersion ? { version: line.testVersion } : {}),
+    // PB-290: the Mac's version from CHANGELOG.md; a local update test (PN_TEST_VERSION) gives another one
+    version: line.testVersion || appVersion(),
     identifier: line.identifier,
     productName: line.productName,
     app: {
       windows: [{ label: "main", title: line.productName, width: 720, height: 520, minWidth: 480, minHeight: 360, visible: true }],
     },
     bundle: {
-      shortDescription: line.productName,
-      windows: { nsis: { installMode: "currentUser" } },
+      shortDescription: `${line.productName} for Windows (preview)`,
+      windows: { nsis: { installMode: "currentUser", installerHooks: "gen/hooks.gen.nsh" } },
       // W4 step 2b: the core staged by scripts/stage-core.mjs (Python packages are installed on first start)
       resources: ["core/"],
       // W4 step 8: the signed update artifacts (<installer>.exe.sig) only for a line with an updater key
@@ -88,6 +104,8 @@ export function testOverride(loaded, env = process.env) {
 export function writeLine(id, outDir = join(APP, "src-tauri")) {
   const loaded = testOverride(loadLine(id));
   writeFileSync(join(outDir, "line.gen.conf.json"), JSON.stringify(tauriOverlay(loaded), null, 2) + "\n");
+  mkdirSync(join(outDir, "gen"), { recursive: true }); // gen/ is already ignored by git
+  writeFileSync(join(outDir, "gen", "hooks.gen.nsh"), installerHooks(loaded));
   writeFileSync(join(outDir, "line.gen.json"), JSON.stringify(shellValues(loaded), null, 2) + "\n");
   return loaded;
 }

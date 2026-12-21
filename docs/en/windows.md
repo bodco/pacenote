@@ -48,6 +48,22 @@ per platform is in [docs/parity.md](../parity.md).
 Prod and Dev install side by side and never share data, keys or updates. Dev shows a small Dev label next to its
 name, as on the Mac.
 
+The installer's version is the Mac app's version (the latest release in the changelog); Windows stays a preview. The
+data the app saves is `%APPDATA%\LiveTips` (Dev: `LiveTips-dev`), the Claude key in Credential Manager and the calls
+in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`). The installer and the uninstaller never delete these places,
+and the uninstaller lists them when it finishes; delete them yourself if you want them gone. Installing a newer version
+over an older one may run the old uninstaller first: it shows the same list, and the new version uses the data again.
+The uninstaller's "Delete the application data" box removes only the folders named after the app id,
+`%APPDATA%\<app id>` and `%LOCALAPPDATA%\<app id>`, not the places above.
+
+### SmartScreen on an unsigned download
+
+A file downloaded in a browser carries a Mark of the Web (a `Zone.Identifier` stream with `ZoneId=3`). The installer is
+not signed with a purchased certificate, so Windows may show "Windows protected your PC": choose More info, then Run
+anyway. Nothing else should be turned off. This is the standard Windows prompt for an unsigned download; the exact
+screen on a Pacenote installer has not been checked yet, and neither have the button names on a Windows in another
+language (they follow the language of Windows).
+
 ## A call
 
 1. On Home, type the call's title, choose your language and press Start call (the tray menu has Start call and End
