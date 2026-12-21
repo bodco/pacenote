@@ -191,7 +191,7 @@ def test_snapshot_and_client_domains():
                           [{"id": "2", "name": "Emily Clark", "email": "emily@northwind.example", "role": "CTO"}],
                           [{"kind": "note", "when": "2026-10-01", "text": "Intro call", "done": True}], 1_800_000_000)
     assert "Company: Northwind (northwind.example)" in md and "Emily Clark, CTO" in md and "Deal: none linked" in md
-    assert "- Taken: " in md and "—" not in md
+    assert "- Taken: " in md and chr(0x2014) not in md
     assert hubspot.client_domains(["ann@orbit.example", "me@volya.example", "x@gmail.com"], {"volya.example"}) == ["orbit.example"]
 
 

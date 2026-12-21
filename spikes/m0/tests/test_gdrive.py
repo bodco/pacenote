@@ -137,7 +137,7 @@ def test_states_names_and_transcript_text():
     t = D.render("Sync", datetime(2026, 12, 18, 10, 0), 30, "acme", ["Mike"], "")
     assert "_No speech was transcribed._" in t and "- Duration: 30 min" in t and "this PC" in t
     assert D.fnv("a") == "af63dc4c8601ec8c"      # FNV-1a 64 of "a", as DriveTranscript.hash
-    assert "—" not in t
+    assert chr(0x2014) not in t
 
 
 def test_upload_resumes_a_dropped_piece_and_stamps_the_part(tmp_path):

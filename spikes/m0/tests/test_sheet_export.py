@@ -30,7 +30,7 @@ def test_markdown_footnotes_inline_colleague_and_picked():
     assert [b["id"] for b in X.blocks(s, ["b-overview"])] == ["b-overview"]
     html = X.html(s)
     assert "<sup>1</sup>" in html and "<h2>Sources</h2>" in html
-    assert "—" not in html and "—" not in md
+    assert chr(0x2014) not in html and chr(0x2014) not in md
     assert X.esc('<a & "b">') == "&lt;a &amp; &quot;b&quot;&gt;"
 
 
