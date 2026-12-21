@@ -36,7 +36,7 @@ export function itemText(t: T, i: HealthItem, lang: string): string {
   if (i.reason === "limit") {
     return i.until ? t("winai.item.limit", { route, until: new Date(i.until * 1000).toLocaleString(lang) }) : t("winai.item.limitNoTime", { route });
   }
-  return t(`winai.item.${["key_rejected", "no_credit", "signed_out"].includes(i.reason) ? i.reason : "out"}`, { route });
+  return t(`winai.item.${["key_rejected", "no_credit", "signed_out", "spend_alert", "spend_capped"].includes(i.reason) ? i.reason : "out"}`, { route });
 }
 
 /** The AIs a job may be set to: every route but the local model for live tips. */

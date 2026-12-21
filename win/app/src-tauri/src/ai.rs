@@ -131,6 +131,24 @@ pub fn has_key_for(route: &str, key: Option<&str>, keys: &[(&str, String)]) -> b
     keys.iter().any(|(k, v)| *k == var && !v.is_empty())
 }
 
+/// F8 (SpendWatch.notify): the notice of a provider at its alert share or at its monthly limit, in the window's language.
+pub fn spend_text(row: &Value, uk: bool) -> String {
+    let name = match row["provider"].as_str().unwrap_or("") {
+        "openai" => "OpenAI",
+        "gemini" => "Gemini",
+        _ => "Claude",
+    };
+    let spent = format!("{:.2}", row["spent"].as_f64().unwrap_or(0.0));
+    let cap = format!("{:.0}", row["monthlyUSD"].as_f64().unwrap_or(0.0));
+    let pct = format!("{:.0}", row["alertPercent"].as_f64().unwrap_or(80.0));
+    match (row["level"].as_str() == Some("capped"), uk) {
+        (true, false) => format!("{name}: the monthly limit of ${cap} is reached (${spent}). Pacenote stops using this key until next month or a higher limit in Settings > Spending."),
+        (true, true) => format!("{name}: місячний ліміт ${cap} вичерпано (${spent}). Pacenote не користується цим ключем до наступного місяця або вищого ліміту в Налаштування > Витрати."),
+        (false, false) => format!("{name}: {pct}% of the monthly limit is used (${spent} of ${cap})."),
+        (false, true) => format!("{name}: використано {pct}% місячного ліміту (${spent} з ${cap})."),
+    }
+}
+
 /// The env value a command already has, as the shell set it (LT_SUPPORT_DIR, LT_AI_JOB).
 pub fn env_of(c: &Command, name: &str) -> Option<String> {
     c.get_envs().find(|(k, _)| *k == name).and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
@@ -154,7 +172,7 @@ pub fn command(python: &Path, core: &Path, data: &Path, keys: &[(&str, String)])
 }
 
 /// The ops the window may ask for.
-pub const OPS: [&str; 5] = ["plan", "status", "set", "catalog", "ping"];
+pub const OPS: [&str; 6] = ["plan", "status", "set", "catalog", "ping", "alerts"];
 
 /// The request as the core gets it: a known op, only the fields that op reads.
 pub fn request(page: &Value) -> Result<Value, String> {
@@ -240,6 +258,16 @@ mod tests {
         let keys = vec![("GEMINI_API_KEY", "g".to_string())];
         assert!(has_key_for("gemini", None, &keys) && !has_key_for("openai", Some("k"), &keys));
         assert!(has_key_for("api", Some("k"), &[]) && !has_key_for("code", None, &keys));
+    }
+
+    #[test]
+    fn a_spending_alert_names_the_provider_and_the_numbers() {
+        let alert = json!({"provider": "openai", "level": "alert", "spent": 8.0, "monthlyUSD": 10.0, "alertPercent": 80.0});
+        assert_eq!(spend_text(&alert, false), "OpenAI: 80% of the monthly limit is used ($8.00 of $10).");
+        let cap = json!({"provider": "claude", "level": "capped", "spent": 10.5, "monthlyUSD": 10.0, "alertPercent": 80.0});
+        assert!(spend_text(&cap, false).starts_with("Claude: the monthly limit of $10 is reached ($10.50)."));
+        assert!(spend_text(&cap, true).contains("ліміт $10 вичерпано"));
+        assert!(!spend_text(&cap, true).contains('\u{2014}'));
     }
 
     #[test]

@@ -172,3 +172,52 @@ def test_real_provider_lists_with_the_owners_keys(tmp_path):
             continue
         out = A.catalog(tmp_path, provider, key, force=True)
         assert out["source"] == "live" and out["entries"], provider
+
+
+def _ledger(tmp_path, rows):
+    p = tmp_path / "state" / "spend-ledger.jsonl"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    import time as _t
+    month = _t.strftime("%Y-%m")
+    p.write_text("".join(json.dumps({"at": at.replace("M", month), "route": r, "usd": u}) + "\n" for at, r, u in rows), encoding="utf-8")
+
+
+def _budgets(tmp_path, **pb):
+    (tmp_path / "settings.json").write_text(json.dumps({"providerBudgets": pb}), encoding="utf-8")
+
+
+def test_spending_levels_follow_the_mac():
+    b = {"monthlyUSD": 10.0, "alertPercent": 80.0}
+    assert [A.spend_level(x, b) for x in (7.9, 8.0, 10.0)] == ["ok", "alert", "capped"]
+    assert A.spend_level(99, {"monthlyUSD": 0.0, "alertPercent": 80.0}) == "ok"
+    assert A.caps({"claude": {"monthlyUSD": 5.0}, "openai": {"monthlyUSD": 0.0}}) == {"claude": 5.0}
+
+
+def test_spending_rows_alerts_once_a_month_and_the_limit_reaches_every_child(tmp_path):
+    _budgets(tmp_path, claude={"monthlyUSD": 10, "alertPercent": 50}, openai={"monthlyUSD": 2})
+    _ledger(tmp_path, [("M-03T10:00:00", "api", 6.0), ("2001-01-01T00:00:00", "api", 50.0), ("M-04T10:00:00", "openai", 2.5),
+                       ("M-04T11:00:00", "code", 3.0)])
+    env = {"CLAUDE_API": "k", "OPENAI_API_KEY": "o"}
+    rows = {r["provider"]: r for r in A.spending(tmp_path, env)}
+    assert set(rows) == {"claude", "openai"}, "only the providers with a key"
+    assert (rows["claude"]["spent"], rows["claude"]["level"]) == (6.0, "alert")
+    assert rows["openai"]["level"] == "capped"
+    first = A.due_alerts(tmp_path, env, month="2099-01")
+    assert {(a["provider"], a["level"]) for a in first} == {("claude", "alert"), ("openai", "capped")}
+    assert A.due_alerts(tmp_path, env, month="2099-01") == [], "once a month per level"
+    h = A.health(A.normalize({"tips": "openai"}), {"code", "openai", "api"}, {}, spend=list(rows.values()))
+    assert h["level"] == "bad" and {i["reason"] for i in h["items"]} == {"spend_alert", "spend_capped"}
+    e = A.job_env(A.normalize({}), "prep", [], A.caps(A.budgets(tmp_path)))
+    assert json.loads(e["LT_PROVIDER_CAPS"]) == {"claude": 10.0, "openai": 2.0}
+    assert "LT_PROVIDER_CAPS" not in A.job_env(A.normalize({}), "prep", [], {})
+
+
+def test_the_engine_gets_the_provider_caps_from_settings(tmp_path, monkeypatch):
+    from livetips_m0 import app_settings
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(tmp_path))
+    _budgets(tmp_path, gemini={"monthlyUSD": 3, "alertPercent": 90}, claude={"monthlyUSD": -1})
+    side = app_settings.sidecar()
+    assert side["provider_caps"] == {"gemini": 3.0}
+    st, rejected = app_settings.set_values({"providerBudgets": {"claude": {"monthlyUSD": 25}}})
+    assert st["providerBudgets"]["claude"]["monthlyUSD"] == 25 and st["providerBudgets"]["gemini"]["monthlyUSD"] == 3
+    assert app_settings.set_values({"providerBudgets": {"openai": {"alertPercent": 0}}})[1] == ["providerBudgets.openai.alertPercent"]

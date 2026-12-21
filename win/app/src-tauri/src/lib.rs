@@ -2,6 +2,7 @@
 //! The call logic stays in the shared Python core; this crate only does OS work.
 
 pub mod account;
+pub mod agent;
 pub mod ai;
 pub mod aijobs;
 pub mod call;
@@ -269,6 +270,53 @@ fn pn_local_ai_install(app: AppHandle, bundled: State<'_, Bundled>, installing: 
         });
         BUSY.store(false, Ordering::SeqCst);
         let _ = app.emit("pn://localai-done", BenchDone { ok: r.is_ok(), error: r.err() });
+    });
+    Ok(())
+}
+
+/// The call agent's component (agent.rs): pinned in this build, installed, its version.
+#[tauri::command]
+async fn pn_agent_component(bundled: State<'_, Bundled>) -> Result<serde_json::Value, String> {
+    let core = bundled.0.clone();
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    tauri::async_runtime::spawn_blocking(move || agent::status(core.as_deref(), &data)).await.map_err(|e| e.to_string())
+}
+
+/// Settings > Call agent > Install: the Claude Agent SDK from agent.lock into the venv; lines stream as
+/// `pn://agent-line`, then `pn://agent-done`. Never during a call or while the speech engine is installed.
+#[tauri::command]
+fn pn_agent_install(app: AppHandle, bundled: State<'_, Bundled>, installing: State<'_, Installing>, remove: Option<bool>) -> Result<(), String> {
+    let core = bundled.0.clone().ok_or("This build carries no speech engine")?;
+    let lock = agent::lock_path(&core);
+    if !lock.is_file() {
+        return Err("This build carries no call agent".into());
+    }
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    if !setup::venv_python(&data).is_file() {
+        return Err("Install the speech engine first".into());
+    }
+    if installing.0.load(Ordering::SeqCst) {
+        return Err("The speech engine is being installed: try again when it is done".into());
+    }
+    if app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(false) {
+        return Err("End the call first".into());
+    }
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return Err("The call agent is being installed already".into());
+    }
+    let remove = remove == Some(true);
+    std::thread::spawn(move || {
+        let proxy = setup::resolve_proxy();
+        let mut c = if remove { agent::remove_cmd(&data) } else { agent::install_cmd(&data, &lock, proxy.as_deref()) };
+        let r = setup::run_lines(&mut c, &mut |l| {
+            if l.starts_with("Collecting") || l.starts_with("Installing") || l.starts_with("Successfully") || l.starts_with("Uninstalling") {
+                let _ = app.emit("pn://agent-line", BenchLine { text: l.to_string() });
+            }
+        })
+        .map_err(|e| setup::plain_pip_error(&e, proxy.as_deref()).unwrap_or_else(|| setup::shown_pip_text(&e, proxy.as_deref())));
+        BUSY.store(false, Ordering::SeqCst);
+        let _ = app.emit("pn://agent-done", BenchDone { ok: r.is_ok(), error: r.err() });
     });
     Ok(())
 }
@@ -2801,7 +2849,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open,
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
@@ -2810,14 +2858,31 @@ pub fn run() {
         .setup(move |app| {
             let core = sidecar::bundled_core(app.path().resource_dir().ok());
             app.manage(Bundled(core.clone()));
-            // B3: the AI plan of this start (what is connected now, the routes that follow it)
+            // B3: the AI plan of this start (what is connected now, the routes that follow it); F8: the spending alerts
+            // that are due, then every 30 minutes (SpendWatch.check), each once a month per level
             {
                 let core = core.clone();
+                let h = app.handle().clone();
                 std::thread::spawn(move || {
-                    if let Err(e) = ai_run(core, &serde_json::json!({"op": "plan"})) {
+                    let log = |m: String| {
                         if let Ok(d) = line::data_dir(&line::current(), line::appdata()) {
-                            tips::log_window(&d, &format!("AI plan: {e}"));
+                            tips::log_window(&d, &m);
                         }
+                    };
+                    if let Err(e) = ai_run(core.clone(), &serde_json::json!({"op": "plan"})) {
+                        log(format!("AI plan: {e}"));
+                    }
+                    loop {
+                        match ai_run(core.clone(), &serde_json::json!({"op": "alerts"})) {
+                            Ok(v) => {
+                                for row in v["alerts"].as_array().cloned().unwrap_or_default() {
+                                    let level = if row["level"].as_str() == Some("capped") { notices::Level::Error } else { notices::Level::Warning };
+                                    notices::post(&h, &ai::spend_text(&row, ui_lang() == "uk"), level, Some((notices::Act::Settings, notices::texts(&ui_lang()).settings.into())));
+                                }
+                            }
+                            Err(e) => log(format!("spending alerts: {e}")),
+                        }
+                        std::thread::sleep(std::time::Duration::from_secs(1800));
                     }
                 });
             }

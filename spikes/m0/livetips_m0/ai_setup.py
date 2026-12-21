@@ -3,7 +3,7 @@ health of each way, the accounts and the model lists. The Mac keeps this in Swif
 AIChain, AIRoute.env, ModelCatalog, IntegrationHealth); here it is one core module the shell calls with one JSON
 request on stdin and one JSON answer on stdout:
 
-    python -m livetips_m0.ai_setup --data <line folder>        {"op": "plan" | "status" | "set" | "catalog" | "ping"}
+    python -m livetips_m0.ai_setup --data <line folder>        {"op": "plan" | "status" | "set" | "catalog" | "ping" | "alerts"}
 
 The keys (CLAUDE_API, OPENAI_API_KEY, GEMINI_API_KEY) come in the child's environment only, from Windows Credential
 Manager; an answer never holds a key, only whether there is one. The settings live in <data>/state/ai-settings.json
@@ -181,9 +181,10 @@ def enabled_chain(s: dict, local_models: list) -> list:
     return [e["route"] for e in s["chain"] if e["on"] and (e["route"] != "local" or local_models)]
 
 
-def job_env(s: dict, job: str, local_models: list) -> dict:
+def job_env(s: dict, job: str, local_models: list, provider_caps: Optional[dict] = None) -> dict:
     """AIRoute.env without the keys and the CLIs (the shell adds those): what a child of this job gets."""
-    return {"LT_AI_ROUTE": route_of(s, job), "LT_AI_AUTO": "1" if s["autoSwitch"] else "0",
+    extra = {"LT_PROVIDER_CAPS": json.dumps(provider_caps, sort_keys=True)} if provider_caps else {}
+    return {**extra, "LT_AI_ROUTE": route_of(s, job), "LT_AI_AUTO": "1" if s["autoSwitch"] else "0",
             "LT_AI_CHAIN": json.dumps(enabled_chain(s, local_models)),
             "LT_OPENAI_MODEL": model_of(s, "openai", job), "LT_GEMINI_MODEL": model_of(s, "gemini", job),
             "LT_GEMINI_FALLBACK": "1" if s["geminiFallback"] else "0", "LT_LOCAL_MODEL": s["localModel"],
@@ -201,7 +202,7 @@ def sidecar_block(s: dict, local_models: list, state_path: str, claude_cli: Opti
 
 # --- health (IntegrationHealth, KeyRejectedAlert, NoCreditAlert) ------------------------------------------------------
 
-def health(s: dict, conn: set, state: dict, now: Optional[float] = None) -> dict:
+def health(s: dict, conn: set, state: dict, now: Optional[float] = None, spend: Optional[list] = None) -> dict:
     """One level for the window's icon (ok, warn, bad) and the reasons, each with its route. A rejected key and no
     credit on a way a job uses are `bad`; another way that is out, or a job with no AI at all, too; out on a way no
     job uses is `warn`."""
@@ -217,12 +218,90 @@ def health(s: dict, conn: set, state: dict, now: Optional[float] = None) -> dict
         if reason == "limit" and until and float(until) <= now:
             continue
         items.append({"route": r, "reason": reason, "until": until, "used": r in used})
+    for row in spend or []:            # F8: a provider at its alert share or its monthly limit
+        if row["level"] != "ok":
+            items.append({"route": row["route"], "reason": "spend_capped" if row["level"] == "capped" else "spend_alert",
+                          "spent": row["spent"], "cap": row["monthlyUSD"], "pct": row["alertPercent"], "used": row["route"] in used})
     for j in ("prep", "tips", "after"):
         if not any(routing.chain_allowed(r, j) for r in conn):
             items.append({"route": None, "reason": "no_ai", "job": j, "used": True})
-    bad = any(i["used"] and i["reason"] in ("key_rejected", "no_credit", "no_ai", "signed_out") for i in items)
+    bad = any(i["used"] and i["reason"] in ("key_rejected", "no_credit", "no_ai", "signed_out", "spend_capped") for i in items)
     level = "bad" if bad else "warn" if items else "ok"
     return {"level": level, "items": items}
+
+
+# --- spending limits (F8: ProviderLimits, SpendWatch) -----------------------------------------------------------------
+
+PROVIDERS = ("claude", "openai", "gemini")
+PROVIDER_ROUTE = {"claude": "api", "openai": "openai", "gemini": "gemini"}
+
+
+def budgets(data: Path) -> dict:
+    """providerBudgets of <data>/settings.json (the Mac's AppConfig names, rules/settings.schema.json)."""
+    from . import app_settings
+    pb = app_settings.load(data / "settings.json").get("providerBudgets") or {}
+    return {p: {"monthlyUSD": float((pb.get(p) or {}).get("monthlyUSD") or 0),
+                "alertPercent": float((pb.get(p) or {}).get("alertPercent") or 80)} for p in PROVIDERS}
+
+
+def caps(b: dict) -> dict:
+    """ProviderLimits.caps: the set limits only (LT_PROVIDER_CAPS, sidecar provider_caps)."""
+    return {p: v["monthlyUSD"] for p, v in b.items() if v["monthlyUSD"] > 0}
+
+
+def month_spend(data: Path) -> dict:
+    """This month's API spend per provider from state/spend-ledger.jsonl (the accounts' plans are not in it)."""
+    from .cost import ProviderCaps
+    return ProviderCaps({p: 1.0 for p in PROVIDERS}, data / "state" / "spend-ledger.jsonl").month_spent()
+
+
+def spend_level(spent: float, b: dict) -> str:
+    """ProviderLimits.level: ok below the alert share, alert from it, capped at the limit; ok with no limit."""
+    if b["monthlyUSD"] <= 0:
+        return "ok"
+    if spent >= b["monthlyUSD"]:
+        return "capped"
+    return "alert" if spent >= b["monthlyUSD"] * b["alertPercent"] / 100 else "ok"
+
+
+def spending(data: Path, env) -> list:
+    """The rows of Settings > Spending: the providers with a key, their spend this month, limit and level."""
+    b, spent = budgets(data), month_spend(data)
+    out = []
+    for p in PROVIDERS:
+        if not (env.get(KEY_ENV[PROVIDER_ROUTE[p]]) or "").strip():
+            continue
+        sp = round(spent.get(p, 0.0), 4)
+        out.append({"provider": p, "route": PROVIDER_ROUTE[p], "spent": sp, **b[p], "level": spend_level(sp, b[p])})
+    return out
+
+
+def alerts_path(data: Path) -> Path:
+    return data / "state" / "spend-alerts.json"
+
+
+def due_alerts(data: Path, env, month: Optional[str] = None) -> list:
+    """SpendWatch.check: each provider's alert once a month per level (the limit also marks its alert shown)."""
+    month = month or time.strftime("%Y-%m")
+    try:
+        shown = set(json.loads(alerts_path(data).read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        shown = set()
+    out = []
+    for row in spending(data, env):
+        lv = row["level"]
+        key = "%s.%s.%s" % (row["provider"], month, lv)
+        if lv == "ok" or key in shown:
+            continue
+        shown.add(key)
+        if lv == "capped":
+            shown.add("%s.%s.alert" % (row["provider"], month))
+        out.append(row)
+    if out:
+        p = alerts_path(data)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(sorted(k for k in shown if ".%s." % month in k)), encoding="utf-8")
+    return out
 
 
 # --- model catalog (ModelCatalog.swift) ------------------------------------------------------------------------------
@@ -444,7 +523,7 @@ def plan(data: Path, env=None, clis=None, models=None, state=None, state_path=No
     if s != s0:
         write_settings(data, s)
     out = {"connected": [r for r in DEFAULT_ORDER if r in conn],
-           "jobs": {j: job_env(s, j, models or []) for j in JOBS},
+           "jobs": {j: job_env(s, j, models or [], caps(budgets(data))) for j in JOBS},
            "sidecar": sidecar_block(s, models or [], state_path or str(data / "state" / "ai-state.json"), clis.get("code")),
            "clis": {"code": clis.get("code") or "", "codex": clis.get("codex") or ""}}
     p = data / "state" / "ai-plan.json"
@@ -487,8 +566,9 @@ def status(data: Path, env=None, clis=None, models=None, state=None, state_path=
         else:
             w["kind"], w["models"] = "local", list(models or [])
         ways.append(w)
-    return {"ok": True, "settings": s, "ways": ways, "connected": p["connected"],
-            "health": health(s, conn, state or {}, now)}
+    spend = spending(data, env)
+    return {"ok": True, "settings": s, "ways": ways, "connected": p["connected"], "spending": spend,
+            "health": health(s, conn, state or {}, now, spend)}
 
 
 def ping(route: str, data: Path, run=None) -> dict:
@@ -532,6 +612,8 @@ def run(req: dict, data: Path, env=None) -> dict:
                 if not any(e["id"] == sel for e in out["entries"]):
                     out["entries"].append(entry(sel))
         return {"ok": True, **out}
+    if op == "alerts":
+        return {"ok": True, "alerts": due_alerts(data, env)}
     if op == "ping":
         route = req.get("route")
         if route not in ROUTES:

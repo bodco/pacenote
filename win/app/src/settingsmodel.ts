@@ -13,6 +13,7 @@ export type Settings = {
   threadWeb: boolean;
   nameAliases: string[];
   budget: { callSoftUSD: number; callHardUSD: number; monthlyHardUSD: number };
+  providerBudgets?: Record<"claude" | "openai" | "gemini", { monthlyUSD: number; alertPercent: number }>;
   callAgent: { enabled: boolean; tools: boolean; model: string; maxUSDPerCall: number; proactive: boolean; proactiveUSDPerCall: number };
   localAI: { enabled: boolean };
   consentSay: boolean;

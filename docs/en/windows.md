@@ -267,6 +267,18 @@ key was rejected, the credit is gone or a job has no AI; the lines under it say 
 one AI a one-word question. The OpenAI and Gemini model of each job comes from the provider's own list (with your key,
 kept for 6 hours), newest first; a model with no known price is marked.
 
+Settings > Spending also has a monthly limit for each AI key you saved (Claude, OpenAI, Gemini; 0 is none) with the
+share that alerts you (80 % by default). The spend is what this PC's jobs paid through the keys this month (the
+accounts are paid by their plans and are not counted). A notice comes once a month at the alert share and once at the
+limit, and from the limit on Pacenote stops using that key until next month or until you raise the limit; the other
+AIs take over if the switch is on.
+
+The call agent (Settings > Call agent, off by default) keeps one Claude agent for the whole call that looks through
+your project for a question the brief does not answer. It needs its component, the Claude Agent SDK (about 320 MB):
+Install the call agent downloads exactly the pinned packages, each checked against its SHA-256, into the speech
+engine's Python; Remove the call agent takes it out again. It runs on your Claude API key only and never on your
+Claude account; without the component, the key or with Claude's monthly limit reached, the quick lookup answers.
+
 ## The tips window
 
 The tips window's buttons work as on the Mac: rate a tip (used, partly, not useful, with a reason), edit or hide a
@@ -427,7 +439,7 @@ local build without a key says so. The installer itself is on the download page,
 
 Notion's registers (decisions, risks, tasks) and its local copy, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
 tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, organizations, project memory (the
-model is installed, the indexing of the project folders is not), the call agent,
+model is installed, the indexing of the project folders is not),
 the menu's other items and the team views. See docs/parity.md for the plan.
 
 ## Files and logs
