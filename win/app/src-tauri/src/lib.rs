@@ -31,6 +31,7 @@ pub mod sync;
 pub mod slice7;
 pub mod tips;
 pub mod secret;
+pub mod server;
 pub mod settings;
 pub mod sidecar;
 pub mod strip;
@@ -2038,6 +2039,28 @@ async fn pn_call_sync(app: AppHandle, bundled: State<'_, Bundled>, id: String, o
     off_main(move || sync::run(&core.python, &core.root, &data, &line::current(), &version, &op, &md, slug.as_deref())).await
 }
 
+/// E7, G4, G5, H20: one step of a core module against the Pacenote server (`server.rs` lists the modules and steps);
+/// the saved session goes to the core only, the turned-over one is saved again.
+#[tauri::command]
+async fn pn_server(app: AppHandle, bundled: State<'_, Bundled>, module: String, op: String, args: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    if !server::allowed(&module, &op) {
+        return Err("Unknown step".into());
+    }
+    let (core, data) = core_and_data(&bundled)?;
+    let version = app.package_info().version.to_string();
+    let args = args.unwrap_or_default();
+    off_main(move || server::run(&core.python, &core.root, &data, &line::current(), &version, &module, &op, &args)).await
+}
+
+/// E7: a colleague's recording or transcript in Google Drive (TeamCalls.driveURL: only Drive and Docs links open).
+#[tauri::command]
+fn pn_open_drive(url: String) -> Result<(), String> {
+    if !server::drive_url(&url) {
+        return Err("refused to open a link outside Google Drive".into());
+    }
+    gcal::open_url(&url)
+}
+
 /// B16: Settings > Project memory: status, Update now (tick index_now), on or off, Delete; the core decides the rest.
 #[tauri::command]
 async fn pn_memory(bundled: State<'_, Bundled>, op: String, args: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
@@ -2700,7 +2723,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open,
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_open_drive, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,

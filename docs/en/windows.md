@@ -253,6 +253,15 @@ The background update sends nothing to an AI; before a preparation the AI reads 
 meeting, and the Meeting Sheet then lists the related items from the memory. Live tips and the call's notes use the
 same memory.
 
+## Team
+
+A team lead or C-level in a team organization gets a Team tab, as on the Mac: the calls of the people they see in the
+chosen period (7, 30 or 90 days or this quarter), one person or everyone, a search of titles, summaries, decisions,
+tasks and risks, and an overview of numbers per person. A colleague's call opens read only (summary, decisions, tasks,
+risks, and the recording or transcript in the person's Google Drive when they shared it); a private call shows only
+that it happened and how long it was. Nothing of the team's calls is kept on the PC. Settings > Who viewed my calls
+shows who opened your calls in the last 90 days.
+
 ## The tips window
 
 The tips window's buttons work as on the Mac: rate a tip (used, partly, not useful, with a reason), edit or hide a
@@ -413,7 +422,7 @@ local build without a key says so. The installer itself is on the download page,
 
 Notion's registers (decisions, risks, tasks) and its local copy, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
 tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, organizations, the call agent,
-the menu's other items and the team views. See docs/parity.md for the plan.
+the menu's other items and the other team views. See docs/parity.md for the plan.
 
 ## Files and logs
 

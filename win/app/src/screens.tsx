@@ -12,6 +12,7 @@ import { DictionaryCard } from "./dictionary";
 import { OnYouCard } from "./onyou";
 import { LocalAiCard } from "./localai";
 import { MemoryCard } from "./memory";
+import { ViewsCard } from "./team";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
 import { noAi } from "./account";
 import { Markdown } from "./markdown";
@@ -363,6 +364,7 @@ export function Settings({ c }: { c: Ctx }) {
         )}
       </section>
       <ProjectsSettings c={c} />
+      <ViewsCard t={t} lang={c.lang} />
       <GoogleCalendar c={c} />
       <NotionCard c={c} />
       <W15SettingsCards t={t} lang={c.lang} />
