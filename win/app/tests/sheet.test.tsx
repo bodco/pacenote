@@ -193,7 +193,7 @@ describe("the Meeting Sheet", () => {
     fireEvent.click(screen.getByText("Save"));
     await waitFor(() => expect(calls.some((c) => (c.args as { cmd?: string })?.cmd === "edit")).toBe(true));
     expect((calls.find((c) => (c.args as { cmd?: string })?.cmd === "edit")?.args as { req: unknown }).req).toEqual({ sheet: SHEET, op: { op: "edit_fact", fact: "f1", text: "Agree the date: May 5" } });
-    fireEvent.click(screen.getByText("Team"));
+    fireEvent.click(screen.getAllByText("Team").find((e) => e.tagName !== "OPTION")!);
     await waitFor(() => expect(calls.some((c) => String(JSON.stringify(c.args)).includes("\"action\":\"show\""))).toBe(true));
 
     fireEvent.click(screen.getByRole("tab", { name: "Readiness" }));

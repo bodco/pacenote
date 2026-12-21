@@ -6,9 +6,13 @@ import type { Ctx } from "./ctx";
 import { elapsed } from "./call";
 import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
-import { AccountCard, AccountNote } from "./accountview";
+import { AccountCard, AccountNote, ReadyBanner } from "./accountview";
+import { W15SettingsCards } from "./w15settings";
+import { DictionaryCard } from "./dictionary";
+import { OnYouCard } from "./onyou";
 import { LocalAiCard } from "./localai";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
+import { noAi } from "./account";
 import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
 import { optional } from "./optional";
@@ -20,6 +24,9 @@ import { UpNext } from "./UpNext";
 import { GoogleCalendar } from "./GoogleCalendar";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 import { ShortcutsCard } from "./ShortcutsCard";
+import { ContinueButton } from "./continue";
+import { TranscribeCard } from "./transcribe";
+import { SettingsSearch } from "./settingssearch";
 
 /** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
 export function Title({ children, id }: { children: ReactNode; id?: string }) {
@@ -137,6 +144,17 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
       (e) => { c.report("problem.mic", e); },
     ).finally(() => setMicBusy(false));
   };
+  // W15 (H6, PB-207): the microphone's Windows privacy state, live while the step is open (the Mac's PermissionsStep)
+  const [micAccess, setMicAccess] = useState<string | null>(null);
+  useEffect(() => {
+    if (name !== "mic") return;
+    let on = true;
+    const read = () => optional<{ mic?: string }>("pn_diagnostics", { op: "mic" }).then((r) => { if (on && r.available) setMicAccess(r.value?.mic ?? null); }, () => {});
+    read();
+    // W15 (H14a): not while the window is hidden, slower on battery
+    const id = window.setInterval(() => { if (!document.hidden) read(); }, 3000);
+    return () => { on = false; window.clearInterval(id); };
+  }, [name]);
   const openPrivacy = () => {
     optional("pn_open_privacy_settings").then((r) => setPriv(r.available), (e) => c.report("problem.privacy", e));
   };
@@ -169,6 +187,9 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
         <section key="mic">
           <Title id="h">{t("firstrun.mic.title")}</Title>
           <p>{t("firstrun.mic.body")}</p>
+          {(micAccess === "allowed" || micAccess === "denied") && (
+            <p className={micAccess === "denied" ? "bad" : ""} data-testid="mic-access" aria-live="polite">{t(`w15.firstrun.mic.${micAccess}`)}</p>
+          )}
           <div className="row">
             <button className="primary" disabled={micBusy} onClick={checkMic}>{t("firstrun.mic.check")}</button>
             <button onClick={openPrivacy}>{t("firstrun.mic.privacy")}</button>
@@ -185,7 +206,9 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
         <section key="key">
           <Title id="h">{t("firstrun.key.title")}</Title>
           <p>{t("firstrun.key.body")}</p>
-          {c.hasKey ? <p>{t("settings.key.saved")}</p> : <KeyForm c={c} onSaved={() => go(step + 1)} />}
+          {/* PB-209: the key field is always there, a saved key can be replaced */}
+          {c.hasKey && <p>{t("settings.key.saved")}</p>}
+          <KeyForm c={c} onSaved={() => go(step + 1)} />
         </section>
       )}
       {name === "ready" && (
@@ -207,7 +230,7 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
   );
 }
 
-export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: string) => void; goSettings: () => void }) {
+export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes: (id: string) => void; goSettings: () => void; goStats?: () => void }) {
   const { t } = c;
   const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
   const canStart = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy && c.title.trim().length > 0;
@@ -236,11 +259,14 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
         {c.modes && <StartOptions t={t} lang={c.lang} m={c.modes} report={c.report} />}
         {needsEngine && <p className="note">{t("home.call.needsEngine")} <button type="button" className="link" onClick={goSettings}>{t("nav.settings")}</button></p>}
         {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
-        {c.hasKey === false && <p className="muted">{t("home.call.needsKey")}</p>}
+        {noAi(c) && <p className="muted">{t("home.call.needsKey")}</p>}
         <AccountNote t={t} goSettings={goSettings} />
+        <ContinueButton c={c} />
+        {!needsEngine && <ReadyBanner t={t} goSettings={goSettings} />}
       </form>
       <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
       <PrepareCard c={c} />
+      <OnYouCard t={t} report={c.report} open={(call) => { if (c.recent.some((r) => r.id === call)) openNotes(call); }} />
       <h2>{t("home.recentCalls")}</h2>
       {c.recent.length === 0 ? (
         <p className="muted" data-testid="recent-empty">{t("home.recent.empty")}</p>
@@ -257,8 +283,9 @@ export function Home({ c, openNotes, goSettings }: { c: Ctx; openNotes: (id: str
           ))}
         </ul>
       )}
-      <WeekStats c={c} />
+      <WeekStats c={c} openStats={goStats} />
       <CallSearch c={c} open={openNotes} />
+      <TranscribeCard c={c} open={openNotes} />
     </main>
   );
 }
@@ -319,9 +346,11 @@ function EngineCard({ c }: { c: Ctx }) {
 export function Settings({ c }: { c: Ctx }) {
   const { t } = c;
   const { update } = c;
+  const page = useRef<HTMLElement>(null);
   return (
-    <main className="screen" aria-labelledby="h">
+    <main className="screen" aria-labelledby="h" ref={page}>
       <Title id="h">{t("settings.title")}</Title>
+      <SettingsSearch t={t} within={page} />
       <AccountCard t={t} lang={c.lang} />
       <section className="card" aria-labelledby="h-key">
         <h2 id="h-key">{t("settings.key.title")}</h2>
@@ -333,6 +362,8 @@ export function Settings({ c }: { c: Ctx }) {
       </section>
       <ProjectsSettings c={c} />
       <GoogleCalendar c={c} />
+      <W15SettingsCards t={t} lang={c.lang} />
+      <DictionaryCard t={t} />
       <EngineCard c={c} />
       <LocalAiCard t={t} />
       <RecordingSettings t={t} report={c.report} />
@@ -429,7 +460,7 @@ export function AfterCall({ c, home }: { c: Ctx; home: () => void }) {
       {c.quality && <p data-testid="quality"><b>{summaryText(t, c.quality)}</b></p>}
       {writing && <p aria-live="polite">{t("after.writing")}</p>}
       {c.notes?.error && <ProblemText t={t} what="problem.notesWrite" detail={c.notes.error} testId="problem-notes" />}
-      {c.hasKey === false && !c.notes && <p className="muted">{t("after.noKey")}</p>}
+      {noAi(c) && !c.notes && <p className="muted">{t("after.noKey")}</p>}
       {c.notes?.ok && <section className="card"><h2>{t("notes.title")}</h2><NotesBody c={c} id={id} /></section>}
       <div className="row actions">
         <button onClick={() => c.openCall("folder")}>{t("after.folder")}</button>

@@ -7,6 +7,9 @@ import mac from "virtual:pn-mac-i18n";
 // W12: the account's words in their own tables (account.en.json, account.uk.json), merged here
 import accountEn from "./account.en.json";
 import accountUk from "./account.uk.json";
+// W15: the sweep's words (notices, settings, diagnostics, the call page's edits)
+import w15En from "./w15.en.json";
+import w15Uk from "./w15.uk.json";
 // W13: the Meeting Sheet, projects and live preparation words (sheet.en.json, sheet.uk.json)
 import sheetEn from "./sheet.en.json";
 import sheetUk from "./sheet.uk.json";
@@ -20,8 +23,8 @@ export type Vars = Record<string, string | number>;
 export type T = (key: string, vars?: Vars) => string;
 
 const TABLES: Record<Lang, Record<string, string>> = {
-  en: { ...mac.en, ...en, ...accountEn, ...sheetEn, ...modesEn },
-  uk: { ...mac.uk, ...uk, ...accountUk, ...sheetUk, ...modesUk },
+  en: { ...mac.en, ...en, ...accountEn, ...sheetEn, ...modesEn, ...w15En },
+  uk: { ...mac.uk, ...uk, ...accountUk, ...sheetUk, ...modesUk, ...w15Uk },
 };
 const STORE_KEY = "pn.lang";
 

@@ -35,9 +35,18 @@ pub struct StartArgs {
     /// W13 (B25): the event's end (ms since 1970), for the time coach's minutes left
     #[serde(default)]
     pub event_end_ms: Option<i64>,
+    /// W15 (A16, PB-130): continue the last ended call (its stored request plus `resume_file`, from the core).
+    #[serde(default)]
+    pub continue_call: bool,
     /// W14: the meeting type (auto, presentation, ...), as Start call on the Mac writes it.
     #[serde(default)]
     pub call_type: Option<String>,
+    /// W15 (D1): who the call is with (auto, client, team), as Start call on the Mac.
+    #[serde(default)]
+    pub audience: Option<String>,
+    /// W15 (D1): the PM's role in an interview (observer, interviewer, coach).
+    #[serde(default)]
+    pub hiring_role: Option<String>,
     /// W14 (B17): Sales mode of this call: {enabled, method, planned_min}.
     #[serde(default)]
     pub sales: Option<Value>,
@@ -59,6 +68,9 @@ pub struct StartArgs {
 
 /// The meeting types Start call offers (the Mac's call_type values the engine and the recorder know).
 pub const CALL_TYPES: &[&str] = &["auto", "presentation", "interview", "transcript"];
+/// W15 (D1): the audiences and interview roles of Start call (CallSetup.swift, transcriber normalize_meeting).
+pub const AUDIENCES: &[&str] = &["auto", "client", "team"];
+pub const HIRING_ROLES: &[&str] = &["observer", "interviewer", "coach"];
 
 fn lang(s: &str) -> Option<String> {
     let s = s.trim().to_ascii_lowercase();
@@ -97,6 +109,12 @@ pub fn start_request(a: &StartArgs, project_dir: &Path) -> Result<Value, String>
     });
     if let Some(t) = a.call_type.as_deref().filter(|t| CALL_TYPES.contains(t) && *t != "auto") {
         r["call_type"] = json!(t);
+    }
+    if let Some(au) = a.audience.as_deref().filter(|x| AUDIENCES.contains(x) && *x != "auto") {
+        r["audience"] = json!(au);
+    }
+    if r.get("call_type").and_then(|v| v.as_str()) == Some("interview") {
+        r["hiring_role"] = json!(a.hiring_role.as_deref().filter(|x| HIRING_ROLES.contains(x)).unwrap_or("observer"));
     }
     if let Some(s) = a.sales.as_ref().filter(|s| s.get("enabled").and_then(|v| v.as_bool()) == Some(true)) {
         let method: String = s.get("method").and_then(|v| v.as_str()).unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(30).collect();
@@ -332,6 +350,25 @@ mod tests {
 #[cfg(test)]
 mod real {
     use super::*;
+
+    #[test]
+    fn the_audience_and_the_interview_role_go_into_the_request() {
+        let p = Path::new("C:/Users/Mike/Documents/Pacenote");
+        let mut a = StartArgs { title: "Interview with Emily".into(), me_lang: "en".into(), ..Default::default() };
+        a.call_type = Some("interview".into());
+        a.audience = Some("client".into());
+        let r = start_request(&a, p).unwrap();
+        assert_eq!((r["call_type"].as_str(), r["audience"].as_str(), r["hiring_role"].as_str()), (Some("interview"), Some("client"), Some("observer")));
+        a.hiring_role = Some("coach".into());
+        assert_eq!(start_request(&a, p).unwrap()["hiring_role"], "coach");
+        a.call_type = Some("transcript".into());
+        a.audience = Some("auto".into());
+        let r = start_request(&a, p).unwrap();
+        assert_eq!(r["call_type"], "transcript");
+        assert!(r.get("audience").is_none() && r.get("hiring_role").is_none(), "auto and no interview send nothing");
+        a.audience = Some("boss; rm".into());
+        assert!(start_request(&a, p).unwrap().get("audience").is_none());
+    }
 
     #[test]
     #[ignore]

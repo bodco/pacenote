@@ -1,0 +1,11 @@
+{
+  "comment": "W15 (parity B16, F5): the Local AI model, the same files the Mac's app/Resources/setup.sh install:localai downloads (Xenova/bge-m3, the int8 ONNX model and its tokenizer). Settings > Local AI downloads them into <data>/models/bge-m3-int8 on a click and refuses any other size or SHA-256. The core's embed_server (livetips_m0.embed_server) runs it on 127.0.0.1:11435.",
+  "name": "the Local AI model",
+  "version": "bge-m3-int8",
+  "dir": "bge-m3-int8",
+  "files": [
+    {"version": "bge-m3-int8", "name": "the Local AI model", "file": "tokenizer.json", "url": "https://huggingface.co/Xenova/bge-m3/resolve/main/tokenizer.json", "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790", "size": 17082821},
+    {"version": "bge-m3-int8", "name": "the Local AI model", "file": "config.json", "url": "https://huggingface.co/Xenova/bge-m3/resolve/main/config.json", "sha256": "734a79bf12d388c1467a4e3ab625f45de7f6906cffcfb93a1eca1787504bed95", "size": 770},
+    {"version": "bge-m3-int8", "name": "the Local AI model", "file": "model_quantized.onnx", "url": "https://huggingface.co/Xenova/bge-m3/resolve/main/onnx/model_quantized.onnx", "sha256": "0826f8c1ab9edf1801db86c61919d4d108e8bfc0b809ec823ad366882ff0b77d", "size": 569694530}
+  ]
+}

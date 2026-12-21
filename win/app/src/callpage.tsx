@@ -7,9 +7,17 @@ import type { Ctx } from "./ctx";
 import { copyText, filterLines, followupOf, pageOf, type Followup, type Page } from "./history";
 import { CallRecording, CallSales } from "./modesview";
 import { optional } from "./optional";
+import { noAi } from "./account";
 import { NotesBody } from "./notes";
 import { ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
+import { DeletePanel, ExportPanel, ReviseBox, RewriteBar } from "./w15callpage";
+import { MovePanel } from "./callmove";
+import { ServerSyncRow } from "./callsync";
+import { ContinueButton } from "./continue";
+import { CallListsPanel } from "./calllists";
+import { SeriesPanel } from "./series";
+import { CallAnalysis } from "./callanalysis";
 
 type Tab = "summary" | "transcript" | "tips" | "followup";
 const TABS: Tab[] = ["summary", "transcript", "tips", "followup"];
@@ -76,7 +84,7 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
       );
     });
   };
-  if (c.hasKey === false && !draft) return <p className="muted">{t("callpage.followup.noKey")}</p>;
+  if (noAi(c) && !draft) return <p className="muted">{t("callpage.followup.noKey")}</p>;
   return (
     <div>
       <p className="muted">{t("callpage.followup.body")}</p>
@@ -95,6 +103,7 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
             <button onClick={mail}>{t("callpage.followup.mail")}</button>
             <button disabled={busy} onClick={make}>{busy ? t("callpage.followup.making") : t("callpage.followup.again")}</button>
           </div>
+          <ReviseBox c={c} id={id} draft={draft} done={setDraft} />
         </div>
       )}
       {msg && <p aria-live="polite">{msg}</p>}
@@ -102,13 +111,14 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
   );
 }
 
-export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back: () => void; tab?: Tab }) {
+export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: string; back: () => void; tab?: Tab; openOther?: (id: string) => void }) {
   const { t } = c;
   const row = c.recent.find((r) => r.id === id);
   const [tab, setTab] = useState<Tab>(first ?? "summary");
   const [page, setPage] = useState<Page | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "unavailable" | "error">("loading");
   const [err, setErr] = useState<string | null>(null);
+  const [panel, setPanel] = useState<"export" | "delete" | "move" | null>(null);
   const h = useRef<HTMLHeadingElement>(null);
   useEffect(() => h.current?.focus(), []);
   useEffect(() => {
@@ -122,6 +132,7 @@ export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back
   return (
     <main className="screen" aria-labelledby="h">
       <h1 ref={h} tabIndex={-1} id="h">{title}</h1>
+      <ContinueButton c={c} id={id} />
       {row && <p className="muted">{row.date}{row.time ? ` ${row.time}` : ""}{row.minutes !== null ? `, ${lengthText(t, row.minutes)}` : ""}</p>}
       <div role="tablist" aria-label={t("callpage.tabs")} className="row tabs">
         {TABS.map((x) => (
@@ -130,12 +141,17 @@ export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back
           </button>
         ))}
       </div>
+      {(tab === "summary" || tab === "transcript") && <RewriteBar c={c} id={id} />}
       <section className="card" role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === "summary" && (
           <>
             {page?.quality && <p data-testid="quality"><b>{summaryText(t, page.quality)}</b></p>}
             <CallRecording t={t} id={id} report={c.report} />
             <CallSales t={t} id={id} report={c.report} />
+            {page && <CallListsPanel t={t} id={id} lists={page.lists} report={c.report} />}
+            <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} />
+            <CallAnalysis t={t} id={id} report={c.report} />
+            <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report} />
             {row && !row.hasNotes ? <p className="muted">{t("notes.empty")}</p> : <NotesBody c={c} id={id} />}
           </>
         )}
@@ -148,8 +164,14 @@ export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back
       </section>
       <div className="row actions">
         <button onClick={() => c.openCall("folder", id)}>{t("after.folder")}</button>
+        <button onClick={() => setPanel("export")}>{t("w15.export.open")}</button>
+        <button onClick={() => setPanel("move")}>{t("reassign.menu")}</button>
+        <button className="ghost" onClick={() => setPanel("delete")}>{t("w15.delete.open")}</button>
         <button onClick={back}>{t("notes.back")}</button>
       </div>
+      {panel === "export" && <ExportPanel c={c} id={id} close={() => setPanel(null)} />}
+      {panel === "move" && <MovePanel c={c} id={id} title={title} close={() => setPanel(null)} moved={() => { c.reload(); back(); }} />}
+      {panel === "delete" && <DeletePanel c={c} id={id} close={() => setPanel(null)} deleted={() => { c.reload(); back(); }} />}
     </main>
   );
 }

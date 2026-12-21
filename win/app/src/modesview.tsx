@@ -8,7 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Lang, T } from "./i18n";
 import { optional } from "./optional";
 import {
-  critKey, deckOf, defaultOpts, fileName, mb, methodsOf, mineSeconds, mmss, NEXT_STATE, preselect, sourcesOf, winLabel,
+  AUDIENCES, critKey, deckOf, defaultOpts, fileName, HIRING_ROLES, mb, methodsOf, mineSeconds, mmss, NEXT_STATE, preselect, sourcesOf, winLabel,
   type Method, type Part, type Question, type RecKind, type RecSettingsAnswer, type RecView, type RehearsalResult, type SalesSummary,
   type Scored, type Sources, type StartOpts, type Talk,
 } from "./modes";
@@ -18,7 +18,7 @@ export type Pick = { kind: "audio" | "video"; change?: boolean; forStart?: boole
 
 export type ModesCtx = {
   opts: StartOpts;
-  setOpts: (o: StartOpts) => void;
+  setOpts: (o: StartOpts | ((o: StartOpts) => StartOpts)) => void;
   rec: RecView;
   talk: { id: string; mode: "edit" | "rehearse" } | null;
   openTalk: (id: string, mode: "edit" | "rehearse") => void;
@@ -192,13 +192,28 @@ export function StartOptions({ t, lang, m, report }: { t: T; lang: Lang; m: Mode
           <select value={o.callType} onChange={(e) => set({ callType: e.target.value as StartOpts["callType"] })}>
             <option value="auto">{t("m.type.auto")}</option>
             <option value="presentation">{t("m.type.presentation")}</option>
+            <option value="interview">{t("callSettings.type.interview")}</option>
+            <option value="transcript">{t("callSettings.type.transcript")}</option>
           </select>
         </label>
+        <label>{t("start.audience")}{" "}
+          <select value={o.audience} onChange={(e) => set({ audience: e.target.value as StartOpts["audience"] })}>
+            {AUDIENCES.map((a) => <option key={a} value={a}>{t(`callSettings.audience.${a}`)}</option>)}
+          </select>
+        </label>
+        {o.callType === "interview" && (
+          <label>{t("callSettings.role")}{" "}
+            <select value={o.hiringRole} onChange={(e) => set({ hiringRole: e.target.value as StartOpts["hiringRole"] })}>
+              {HIRING_ROLES.map((r) => <option key={r} value={r}>{t(`callSettings.role.${r}`)}</option>)}
+            </select>
+          </label>
+        )}
         <label>{t("m.minutes")}{" "}
           <input type="number" min={5} max={600} step={5} value={o.minutes} onChange={(e) => set({ minutes: Number(e.target.value) || 30 })} style={{ width: "5em" }} />
         </label>
         <label className="check"><input type="checkbox" checked={o.sales} onChange={(e) => set({ sales: e.target.checked })} /> {t("m.sales.toggle")}</label>
       </div>
+      {o.callType === "transcript" && <p className="muted" data-testid="transcript-hint">{t("start.transcriptHint")}</p>}
       {o.sales && (
         <div className="row">
           <label>{t("m.sales.method")}{" "}

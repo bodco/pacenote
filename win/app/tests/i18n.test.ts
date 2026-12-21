@@ -6,6 +6,7 @@ import uk from "../src/i18n/uk.json";
 import { translator } from "../src/i18n";
 import shared from "../src/i18n/shared.json";
 import accountEn from "../src/i18n/account.en.json";
+import w15En from "../src/i18n/w15.en.json";
 import sheetEn from "../src/i18n/sheet.en.json";
 import modesEn from "../src/i18n/modes.en.json";
 
@@ -50,7 +51,7 @@ describe("interface strings", () => {
     for (const f of readdirSync(dir).filter((f) => /\.tsx?$/.test(f))) {
       for (const m of readFileSync(join(dir, f), "utf8").matchAll(/\bt\(\s*"([\w.]+)"/g)) used.add(m[1] as string);
     }
-    const known = new Set([...Object.keys(en), ...Object.keys(accountEn), ...Object.keys(sheetEn), ...Object.keys(modesEn), ...shared]);
+    const known = new Set([...Object.keys(en), ...Object.keys(accountEn), ...Object.keys(sheetEn), ...Object.keys(modesEn), ...Object.keys(w15En), ...shared]);
     expect([...used].filter((k) => !known.has(k))).toEqual([]);
   });
 
