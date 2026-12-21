@@ -189,11 +189,17 @@ Screenshots the release pass must show (Windows, light and dark, EN and UK, narr
 Square buttons: no new buttons. No native alert: the no-key line is an in-page toast. No red for actions: warning style
 only. US names only: yes.
 
-Verdict: CHANGES
+## Re-review 2026-12-21 (HEAD bf573bf7, owner rescope)
+- Screenshots: `private/team/shots/` holds no PNG and `qa/win-1712/` does not exist. Not a blocker (PB-296, L37); the
+  release pass list above stands.
+- Owner rescope 21.12: Correct context is intentionally hidden on Windows in PB-294 (follow-up PB-312). Checked that it
+  is hidden honestly: `correct-context` is in the `UNSUPPORTED_ACTS` list of `tips.rs` (line 38), its button is drawn in
+  the hidden `#briefBar`, and the typed `/context` correction still works. `docs/en/windows.md` and `docs/uk/windows.md`
+  say the same (the button is not in the Windows tips window yet, PB-312; typing `/context` works), the CHANGELOG line
+  says it, and `docs/parity.md` B5 and B12 say it. Not blocking. The earlier blocker is withdrawn; release-pass item 8
+  is replaced by: the Correct context button is not shown and no empty strip is left where the brief bar was.
+- Meeting-end strip contrast (white on `#E8590C`, about 3.6:1) is a Mac design-system note, not a blocker.
+- No UI, token, text or state change in `tips.js` since 3d332711; the texts reviewed above stand.
+- Owner rules: square buttons, no native alert, no red for actions, US names only: no new violations.
 
-Blocking: the Correct context button sits in `#briefBar`, which is hidden on Windows, so the control acd15199 meant to keep visible is
-not visible, and the test that guards it does not look at the hidden boxes (see the 2026-12-21 section for the fix options).
-
-Resolved 21.12: Correct context hidden on Windows, moved to PB-312. The button is in `UNSUPPORTED_ACTS`, the typed
-`/context` correction still works, and the test `no_wired_control_sits_in_a_hidden_box` keeps every control drawn in a
-hidden box on the unsupported list. This supersedes release-pass item 8 (the button is not shown on Windows).
+Verdict: PASS
