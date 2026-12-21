@@ -1,6 +1,7 @@
-// W15 (H14, PB-264): the page's part of the stall watch (stall.rs). The shell probes its own main thread; the page
-// adds what only it knows: the screen it shows, the last command that ended and how long it took (ActionTrail), and
-// its own long tasks (the webview's main thread, over 250 ms). Only short ids go out, never a title or a name.
+// W15 (H14, PB-264): the page's part of the stall watch (stall.rs). The shell probes its own main thread and times each
+// command at its dispatcher (Tauri 2 makes `__TAURI_INTERNALS__.invoke` read-only, so the page never wraps it); the page
+// adds what only it knows: the screen it shows and its own long tasks (the webview's main thread, over 250 ms). Only
+// short ids go out, never a title or a name.
 
 type Invoke = (cmd: string, args?: unknown, opts?: unknown) => Promise<unknown>;
 type Internals = { invoke?: Invoke };
@@ -38,21 +39,14 @@ export function markStall(ms: number) {
   if (ms > BUDGET_MS) mark({ stall: Math.round(ms) });
 }
 
-/** Once at start: times every command the page sends and watches the page's long tasks. Safe without Tauri. */
-export function installStallWatch(w: Window & { __TAURI_INTERNALS__?: Internals } = window, now: () => number = () => performance.now()) {
+/** Once at start: watches the page's long tasks. Reads invoke only to send the marks, never replaces it (it is
+ *  read-only in Tauri 2, and a throw here would leave the window empty). Safe without Tauri. */
+export function installStallWatch(w: Window & { __TAURI_INTERNALS__?: Internals } = window) {
+  if (send) return;
   const internals = w.__TAURI_INTERNALS__;
   const orig = internals?.invoke;
-  if (!internals || typeof orig !== "function" || (orig as { pnTimed?: boolean }).pnTimed) return;
+  if (!internals || typeof orig !== "function") return;
   send = orig.bind(internals);
-  const timed: Invoke & { pnTimed?: boolean } = (cmd, args, opts) => {
-    const t0 = now();
-    const p = (send as Invoke)(cmd, args, opts);
-    const done = () => markAction(cmd, now() - t0);
-    p.then(done, done);
-    return p;
-  };
-  timed.pnTimed = true;
-  internals.invoke = timed;
   const PO = (w as unknown as { PerformanceObserver?: typeof PerformanceObserver }).PerformanceObserver;
   try {
     if (PO && (PO.supportedEntryTypes ?? []).includes("longtask")) {

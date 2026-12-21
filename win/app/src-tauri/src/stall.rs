@@ -59,6 +59,23 @@ pub fn mark(screen: Option<&str>, action: Option<(&str, u64)>) {
     }
 }
 
+/// A command shorter than this on the main thread is not worth a mark.
+pub const ACTION_MIN_MS: u64 = 100;
+
+/// The mark for a command the shell has just dispatched: its own time on the main thread (a sync command runs there,
+/// an async one only starts there). Tauri 2's `__TAURI_INTERNALS__.invoke` is read-only, so the page cannot time its
+/// commands; the shell's dispatcher does it instead (`invoke_handler` in lib.rs).
+pub fn dispatch_mark(cmd: &str, took: Duration) -> Option<(&str, u64)> {
+    let ms = took.as_millis() as u64;
+    (cmd != "pn_ui_mark" && id_ok(cmd) && ms >= ACTION_MIN_MS && ms <= LONGEST_ACTION_MS).then_some((cmd, ms))
+}
+
+pub fn dispatched(cmd: &str, took: Duration) {
+    if let Some(a) = dispatch_mark(cmd, took) {
+        mark(None, Some(a));
+    }
+}
+
 fn now_ui(now: Instant) -> (String, Option<(String, u64)>) {
     let Ok(ui) = UI.lock() else { return (String::new(), None) };
     let action = ui.action.as_ref().filter(|(_, _, at)| at.map(|at| now.saturating_duration_since(at) <= RECENT).unwrap_or(false)).map(|(a, ms, _)| (a.clone(), *ms));
@@ -162,6 +179,15 @@ mod tests {
         mark(Some("Weekly sync with Mike"), Some(("pn_prepare", 60_000)));   // a title and a background job are dropped
         assert_eq!(stall_line(700), "stall: main thread busy 700 ms (screen callpage, last action pn_call_page 420 ms)");
         assert!(!id_ok("a b") && !id_ok("") && !id_ok(&"x".repeat(41)) && id_ok("update.live_check"));
+    }
+
+    #[test]
+    fn a_dispatched_command_is_a_mark_only_when_it_held_the_main_thread() {
+        assert_eq!(dispatch_mark("pn_calls_list", Duration::from_millis(598)), Some(("pn_calls_list", 598)));
+        assert_eq!(dispatch_mark("pn_call_state", Duration::from_millis(3)), None);         // quick: no mark
+        assert_eq!(dispatch_mark("pn_ui_mark", Duration::from_millis(400)), None);          // the marks themselves
+        assert_eq!(dispatch_mark("plugin:event|listen x", Duration::from_millis(400)), None); // not an id
+        assert_eq!(dispatch_mark("pn_prepare", Duration::from_secs(30)), None);              // not the main thread's work
     }
 
     #[test]
