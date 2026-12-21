@@ -250,6 +250,8 @@ pub struct CallView {
     pub queue_s: f64,
     pub behind: bool,
     pub call_audio: Option<String>,
+    /// PB-293: "ok", "blocked" (Windows blocks the microphone) or "zeros" (only digital zeros for 60 s).
+    pub mic_audio: Option<String>,
     pub errors: Vec<String>,
 }
 
@@ -266,6 +268,7 @@ pub fn view(s: &Value) -> CallView {
         queue_s: s.get("queue_s").and_then(|v| v.as_f64()).unwrap_or(0.0),
         behind: s.get("asr_behind").and_then(|v| v.as_bool()).unwrap_or(false),
         call_audio: s.get("call_audio").and_then(|v| v.as_str()).map(str::to_string),
+        mic_audio: s.get("mic_audio").and_then(|v| v.as_str()).map(str::to_string),
         errors: s
             .get("errors")
             .and_then(|v| v.as_array())
@@ -383,6 +386,9 @@ mod tests {
         assert_eq!((v.lines, v.queue_s, v.behind), (12, 7.5, true));
         assert_eq!(v.errors, ["a", "b"]);
         assert_eq!(v.call_audio.as_deref(), Some("silent"));
+        assert_eq!(v.mic_audio, None);
+        assert_eq!(view(&json!({"mic_audio": "blocked"})).mic_audio.as_deref(), Some("blocked"));
+        assert_eq!(serde_json::to_value(view(&json!({"mic_audio": "zeros"}))).unwrap()["micAudio"], "zeros");
         assert!(!serde_json::to_string(&v).unwrap().contains("secret"));
         assert_eq!(view(&json!({})), CallView::default());
     }

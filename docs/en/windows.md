@@ -108,7 +108,8 @@ name, as on the Mac.
    later, the call goes on without it and a notice says which.
 9. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
    transcript lags. "Can't hear the other side" means the call's sound gave only silence for 45 s while an app was
-   playing: check which output the call app uses.
+   playing: check which output the call app uses. "Windows blocks the microphone" and "The microphone gives no sound
+   at all" are about your side, see below. A quiet room is never a warning.
 10. End call writes the end of the transcript. The main window then says how long the call was, how many lines and tips
    it had and how often HELP NOW was pressed (counted on the PC, nothing is sent); with a key, the notes of the call
    follow within a minute and appear in the same window, read from the local file and drawn by the app (a link in
@@ -133,6 +134,22 @@ name, as on the Mac.
 The transcript and its notes are in the project's folder, or without a project in `Documents\Pacenote` (Dev:
 `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
+
+## When the microphone is blocked or silent
+
+During a call the call screen shows one of these warnings (in a Ukrainian window, in Ukrainian):
+
+- **"Windows blocks the microphone"**: the Windows privacy setting does not let Pacenote use the microphone. Open
+  Settings > Privacy & security > Microphone, turn on Microphone access and Let desktop apps access your microphone.
+  You do not need to restart the call: Pacenote tries the microphone again within a minute and the warning goes away
+  once it hears you. The other side is still recorded meanwhile.
+- **"The microphone gives no sound at all"**: for a minute the microphone has given only digital silence (exact zeros,
+  not a quiet room) or no audio at all. Check that the microphone is on (a hardware switch or a headset's mute), that
+  it is not disabled in Settings > System > Sound, and which input is the default there. Windows may give silence
+  instead of an error when the privacy setting blocks the microphone, so check Settings > Privacy & security >
+  Microphone too (see the entry above). A headset whose noise
+  suppression cuts to exact silence may show it while you only listen; it goes away as soon as you speak.
+- `logs\audiocap-mic.log` has the reason in its own words: a blocked microphone is a `mic-blocked:` line.
 
 ## Transcribing a recording
 

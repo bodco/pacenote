@@ -3,6 +3,7 @@
 
 pub mod account;
 pub mod aijobs;
+pub mod audio;
 pub mod call;
 pub mod calls;
 pub mod diag;
@@ -3120,7 +3121,8 @@ pub fn run() {
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
-            slice7::pn_sales_methods, slice7::pn_cards, slice7::pn_call_sales])
+            slice7::pn_sales_methods, slice7::pn_cards, slice7::pn_call_sales,
+            audio::pn_mic_check, audio::pn_open_privacy_settings])
         .register_uri_scheme_protocol("pnrec", |_ctx, req| slice7::protocol(&req))
         .setup(move |app| {
             let core = sidecar::bundled_core(app.path().resource_dir().ok());

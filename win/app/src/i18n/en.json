@@ -139,6 +139,8 @@
   "call.lag": "The transcript is {n} s behind",
   "call.behind": "The transcript is behind",
   "call.audio": "Can't hear the other side: check the sound output of the call app",
+  "call.micBlocked": "Windows blocks the microphone: open Settings > Privacy & security > Microphone and allow desktop apps",
+  "call.micZeros": "The microphone gives no sound at all: check that it is on and not muted",
   "after.summary": "Call ended: {parts}",
   "after.under": "under a minute",
   "after.minutes": "{n} minutes",

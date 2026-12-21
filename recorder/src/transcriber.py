@@ -5309,6 +5309,29 @@ def call_audio_state(*, now_t: float, zero_since: float, output_playing, zero_s:
     return "zeros" if (output_playing() if callable(output_playing) else output_playing) else "ok"
 
 
+def mic_audio_state(*, now_t: float, since: float, last_nonzero: float | None, unmuted_at: float, muted: bool,
+                    blocked: bool, zero_s: float = 60.0) -> str:
+    """PB-293: what status.json says about the mic channel for the window's warning. "blocked": Windows blocks the
+    microphone (audiocap exit 3). "zeros": only exact digital zeros for zero_s, counted from the call's start, the last
+    non-zero sample or the last unmute (never from an audiocap restart, which the stall watchdog repeats every 20-60 s).
+    A quiet room still has tiny non-zero samples, so it stays "ok"; a muted mic is "ok"."""
+    if blocked:
+        return "blocked"
+    if muted:
+        return "ok"
+    return "zeros" if now_t - max(last_nonzero or 0.0, since, unmuted_at or 0.0) >= zero_s else "ok"
+
+
+def capture_exit_error(source: str, code: int, platform: str = sys.platform) -> tuple[str, bool]:
+    """PB-293: the error line of an audiocap that exited, and whether it means a blocked microphone. On Windows
+    audiocap.exe exits with 3 when the privacy settings block the microphone; the Mac audiocap uses 3 for the system tap,
+    so only a Windows mic counts."""
+    base = f"audiocap {source} exited with {code} (see logs/audiocap-{source}.log)"
+    if source == "mic" and code == 3 and platform == "win32":
+        return f"{base}: Windows blocks the microphone (Settings > Privacy & security > Microphone)", True
+    return base, False
+
+
 def output_playing(timeout: float = 3.0) -> bool:
     """The default output device is running (audiocap --output-running prints 1 or 0). False when unknown."""
     try:
@@ -7028,6 +7051,7 @@ class Capture(threading.Thread):
         self.stall_streak = 0     # restarts in a row without audio in between (reset when audio flows)
         self.auto_switched = False   # the watchdog moved the mic to the built-in microphone
         self.fed_samples = 0      # samples delivered by the current audiocap process
+        self.blocked = False      # PB-293: Windows blocks the microphone (audiocap exit 3); cleared when audio flows
 
     @property
     def fed_s(self) -> float:
@@ -7098,6 +7122,7 @@ class Capture(threading.Thread):
                 # Never give up for good: retry with a backoff capped at 60 s.
                 self.restarts += 1
                 self.error = f"cannot start audiocap: {e}"
+                self.blocked = False   # PB-293: a new error, not the old "blocked" one
                 log(self.error)
                 errlog.close()
                 self.stop_ev.wait(min(60.0, 1.5 * 2 ** min(self.restarts - 1, 6)))
@@ -7113,6 +7138,7 @@ class Capture(threading.Thread):
                 if self.error and self.fed_s >= 2:
                     log(f"audiocap {self.source} recovered after restart")
                     self.error = None   # audio flows again: do not report a stale error
+                    self.blocked = False
                     self.restarts = 0
             errlog.close()
             if self.stop_ev.is_set():
@@ -7127,9 +7153,10 @@ class Capture(threading.Thread):
                 time.sleep(0.5)
                 continue
             self.restarts += 1
-            self.error = f"audiocap {self.source} exited with {code} (see logs/audiocap-{self.source}.log)"
+            self.error, self.blocked = capture_exit_error(self.source, code)
             log(self.error)
-            # No permanent stop after N crashes: back off 1.5, 3, 6 ... s, capped at 60 s.
+            # No permanent stop after N crashes: back off 1.5, 3, 6 ... s, capped at 60 s. A blocked microphone is
+            # retried too (PB-293): the person may allow it in Settings during the call, and the next start picks it up.
             self.stop_ev.wait(min(60.0, 1.5 * 2 ** min(self.restarts - 1, 6)))
         self.terminate()
 
@@ -8482,6 +8509,7 @@ def main() -> int:
 
     last_status = 0.0
     heard_at = {"me": now(), "them": now()}     # 0.8.5 (rules/recording.yaml): when each side last had sound
+    mic_since = now()                            # PB-293: the mic's digital zeros count from here, across restarts
     # D10 (Windows): the shell writes state/mic-holders.json every 2 s; the PB-269 rule decides here (the Mac app
     # writes no such file and keeps its own MeetingEndWatch, so this stays out there)
     meet = MEND.Watch(STATE, CONTROL, log) if MEND is not None else None
@@ -8639,6 +8667,10 @@ def main() -> int:
                           mic=("muted" if segs["me"].muted else
                                "stalled" if mic_silent_s > 4 or mic_zero_s > float(cfg.get("mic_zero_s", 10)) else
                                "ok" if segs["me"].recent_peak() > 0.001 else "silent"),
+                          mic_audio=mic_audio_state(now_t=now(), since=mic_since, last_nonzero=segs["me"].last_nonzero,
+                                                    unmuted_at=segs["me"].unmuted_at, muted=segs["me"].muted,
+                                                    blocked=caps[0].blocked,
+                                                    zero_s=float(cfg.get("mic_zero_warn_s", 60))),
                           mic_stall_restarts=caps[0].stall_restarts, mic_stall_streak=caps[0].stall_streak,
                           mic_auto_switched=caps[0].auto_switched,
                           mic_inputs=MIC_INPUTS[0],
