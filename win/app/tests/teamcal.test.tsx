@@ -13,7 +13,8 @@ import { translator } from "../src/i18n";
 
 const t = translator("en");
 const settings = (o: Record<string, unknown> = {}) => ({ ok: true, email: "mike@example.com",
-  team: { on: true, ticked: [], notice_seen: false }, calendars: [{ key: "g:mike@example.com|primary", account: "mike@example.com", name: "Mike", team: false }], ...o });
+  team: { on: true, ticked: [], notice_seen: false }, phone: { on: false, ticked: [] },
+  calendars: [{ key: "g:mike@example.com|primary", account: "mike@example.com", name: "Mike", team: false, phone: false }], ...o });
 const accounts = [{ email: "mike@example.com", status: "ok" as const, calendars: [{ id: "primary", name: "Mike", primary: true, on: true }] }];
 
 afterEach(() => { cleanup(); invoke.mockClear(); answer = () => ({ ok: true }); localStorage.clear(); });
@@ -31,13 +32,25 @@ describe("the team calendar", () => {
 
   it("ticks a calendar for the team lead in Settings, the calendars passed with their accounts", async () => {
     answer = (a) => (a.op === "set" ? settings({ team: { on: true, ticked: ["g:mike@example.com|primary"], notice_seen: false },
-      calendars: [{ key: "g:mike@example.com|primary", account: "mike@example.com", name: "Mike", team: true }] }) : settings());
+      calendars: [{ key: "g:mike@example.com|primary", account: "mike@example.com", name: "Mike", team: true, phone: false }] }) : settings());
     render(<TeamCalendarSettings t={t} accounts={accounts} />);
     const box = await screen.findByLabelText("Show Mike to my team lead");
     fireEvent.click(box);
     await waitFor(() => expect((screen.getByLabelText("Show Mike to my team lead") as HTMLInputElement).checked).toBe(true));
     const set = invoke.mock.calls.map((c) => c[1] as Args).find((a) => a.op === "set")!;
     expect(set.args).toEqual({ ticked: ["g:mike@example.com|primary"], calendars: [{ account: "mike@example.com", id: "primary", name: "Mike" }] });
+  });
+
+  it("keeps the phone off until turned on, then ticks a calendar for the phone", async () => {
+    answer = (a) => (a.op === "set" && (a.args.phone as { on?: boolean })?.on ? settings({ phone: { on: true, ticked: [] } }) : settings());
+    render(<TeamCalendarSettings t={t} accounts={accounts} />);
+    const box = await screen.findByLabelText("Show Mike on my phone");
+    expect((box as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText("Show my calls on the phone"));
+    await waitFor(() => expect((screen.getByLabelText("Show Mike on my phone") as HTMLInputElement).disabled).toBe(false));
+    fireEvent.click(screen.getByLabelText("Show Mike on my phone"));
+    const sets = invoke.mock.calls.map((c) => c[1] as Args).filter((a) => a.op === "set");
+    expect(sets.map((a) => a.args.phone)).toEqual([{ on: true }, { ticked: ["g:mike@example.com|primary"] }]);
   });
 
   it("is hidden in Settings when signed out", async () => {

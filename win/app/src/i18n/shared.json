@@ -365,5 +365,10 @@
   "teamcal.people.one",
   "teamcal.home.failed",
   "teamcal.home.loading",
-  "teamcal.join"
+  "teamcal.join",
+  "phonecal.section",
+  "phonecal.share",
+  "phonecal.show",
+  "phonecal.showOne",
+  "phonecal.footer"
 ]

@@ -17,7 +17,7 @@ pub const MODULES: &[(&str, &[&str])] = &[
     ("livetips_m0.calendar_share", &["settings", "set", "home"]),
 ];
 
-/// G5: the team calendar module; its sync and signout steps run only from the shell (the 5-minute worker, a change
+/// G5 and H20: the team and phone calendar module; its sync and signout steps run only from the shell (the 5-minute worker, a change
 /// in Settings, signing out), never from the page.
 pub const CALENDAR: &str = "livetips_m0.calendar_share";
 pub const SYNC_EVERY_S: u64 = 300;
@@ -59,8 +59,11 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
 pub fn calendar_due(data: &Path) -> bool {
     let Ok(t) = std::fs::read_to_string(data.join("state").join("calendar-share.json")) else { return false };
     let v: Value = serde_json::from_str(&t).unwrap_or_default();
-    let some = |k: &str| v["team"][k].as_object().map(|o| !o.is_empty()).unwrap_or(false);
-    some("calendars") || some("sent")
+    let some = |part: &str, k: &str| v[part][k].as_object().map(|o| !o.is_empty()).unwrap_or(false);
+    let phone_held = v["phone"]["accounts"].as_object().map(|a| a.values().any(|x| {
+        x["sent"].is_object() || x["sheets"].as_object().map(|s| !s.is_empty()).unwrap_or(false)
+    })).unwrap_or(false);
+    some("team", "calendars") || some("team", "sent") || some("phone", "enabled") || phone_held
 }
 
 /// One team calendar sync (or the sign-out's empty set) with the events the Google calendars have now; skipped when a
@@ -155,6 +158,13 @@ mod tests {
         assert!(!calendar_due(&d));
         std::fs::write(d.join("state").join("calendar-share.json"), r#"{"team":{"sent":{"m":{"hash":"h","org":"o","at":1}}}}"#).unwrap();
         assert!(calendar_due(&d));
+        // H20: the phone switch, or a set or sheet the server holds for the phone
+        std::fs::write(d.join("state").join("calendar-share.json"), r#"{"phone":{"enabled":{"m":true}}}"#).unwrap();
+        assert!(calendar_due(&d));
+        std::fs::write(d.join("state").join("calendar-share.json"), r#"{"phone":{"accounts":{"m":{"sheets":{"k":"h"}}}}}"#).unwrap();
+        assert!(calendar_due(&d));
+        std::fs::write(d.join("state").join("calendar-share.json"), r#"{"phone":{"accounts":{"m":{"sheets":{}}}}}"#).unwrap();
+        assert!(!calendar_due(&d));
         let _ = std::fs::remove_dir_all(&d);
     }
 

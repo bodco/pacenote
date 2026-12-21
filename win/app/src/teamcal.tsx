@@ -1,4 +1,5 @@
-// G5: the team calendar (the Mac's TeamCalendarSync.swift and its Home parts). A person ticks, calendar by calendar,
+// G5: the team calendar (the Mac's TeamCalendarSync.swift and its Home parts), and H20 the phone calendar's Settings
+// part (PhoneCalendarSync.swift's list). A person ticks, calendar by calendar,
 // what their team lead sees (Settings > Google Calendar > Team); a Home line tells them once. A lead's Home has Whose
 // calls (My calls, Team, All), the team's recent calls and the Team calendar, in memory only. The core decides and
 // sends (livetips_m0.calendar_share through pn_server); the 5-minute sync runs in the shell.
@@ -12,7 +13,8 @@ import { ColleagueCall, errorText, length, rowTitle, type Answer, type Detail, t
 
 const MOD = "livetips_m0.calendar_share";
 type Settings = { ok: boolean; email: string; team: { on: boolean; ticked: string[]; notice_seen: boolean };
-  calendars: { key: string; account: string; name: string; team: boolean }[]; lead_org?: boolean } & Answer;
+  phone: { on: boolean; ticked: string[] };
+  calendars: { key: string; account: string; name: string; team: boolean; phone: boolean }[]; lead_org?: boolean } & Answer;
 export type Shared = { org_id: string; owner_id: string; owner_name: string; title: string; start: string; end: string; attendees: number; link: string | null };
 export type Filter = "mine" | "team" | "all";
 const FILTER_KEY = "pn.teamcal.filter";
@@ -37,7 +39,10 @@ export function TeamCalendarSettings({ t, accounts }: { t: T; accounts: CalAccou
   if (!s) return null;
   const set = (args: Record<string, unknown>) => step<Settings>("set", { ...args, calendars: cals }).then(take, (e) => setErr(String(e)));
   const tick = (key: string, on: boolean) => set({ ticked: on ? [...s.team.ticked, key] : s.team.ticked.filter((k) => k !== key) });
+  const tickPhone = (key: string, on: boolean) =>
+    set({ phone: { ticked: on ? [...s.phone.ticked, key] : s.phone.ticked.filter((k) => k !== key) } });
   return (
+    <>
     <fieldset data-testid="teamcal-settings">
       <legend>{t("teamcal.section")}</legend>
       <label className="check">
@@ -54,6 +59,23 @@ export function TeamCalendarSettings({ t, accounts }: { t: T; accounts: CalAccou
       <p className="muted">{t("teamcal.footerWin")}</p>
       {err && <p className="error">{err}</p>}
     </fieldset>
+    {/* H20 (PB-29 P1): the phone web app's calendar, owner only, off until turned on */}
+    <fieldset data-testid="phonecal-settings">
+      <legend>{t("phonecal.section")}</legend>
+      <label className="check">
+        <input type="checkbox" checked={s.phone.on} onChange={(e) => set({ phone: { on: e.target.checked } })} />
+        {t("phonecal.share")}
+      </label>
+      {s.calendars.map((k) => (
+        <label key={k.key} className="check">
+          <input type="checkbox" disabled={!s.phone.on} checked={k.phone} aria-label={t("phonecal.showOne", { calendar: k.name })}
+            onChange={(e) => tickPhone(k.key, e.target.checked)} />
+          {t("phonecal.show")}: {k.name} <span className="muted">({k.account})</span>
+        </label>
+      ))}
+      <p className="muted">{t("phonecal.footer")}</p>
+    </fieldset>
+    </>
   );
 }
 

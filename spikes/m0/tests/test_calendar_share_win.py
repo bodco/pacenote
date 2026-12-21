@@ -163,3 +163,104 @@ def test_settings_list_the_google_calendars_with_their_keys(tmp_path):
     assert out["team"] == {"on": True, "ticked": [CAL], "notice_seen": False} and f.seen == []
     out, f = run({"op": "settings", "check_lead": True}, {"/v1/me": (200, ME)}, tmp_path)
     assert out["lead_org"] is True
+
+
+# ---------------------------------------------------------------- H20: the phone calendar
+
+ME_P = {"user": {"id": "u-me", "email": "mike@example.com"}, "default_org_id": "org-p",
+        "organizations": [{"id": "org-p", "kind": "personal", "name": "Mike"}]}
+PROJECT = {"name": "Northwind", "slug": "northwind", "serverSync": True}
+
+
+def phone_routes(extra=None):
+    r = {"/v1/me": (200, ME_P), "/v1/projects": (201, {"id": "srv-p1"}), "/v1/m/events/": (200, {}), "/v1/m/events": (200, {})}
+    r.update(extra or {})
+    return r
+
+
+def sheet_file(root, title="Pricing", day="2026-12-21"):
+    work = root / "live" / ".work"
+    work.mkdir(parents=True, exist_ok=True)
+    p = work / f"prep-{day}-1300-{title.lower()}.sheet.json"
+    p.write_text(json.dumps({"blocks": [{"id": "agenda", "kind": "agenda", "items": ["Price"]}]}), encoding="utf-8")
+    return p
+
+
+def test_the_phone_is_off_until_turned_on_and_its_ticks_are_apart(tmp_path):
+    st = {}
+    assert not CSH.phone_enabled(st, "mike@example.com")
+    CSH.set_phone(st, "mike@example.com", on=True, ticks=[CAL])
+    assert CSH.phone_enabled(st, "MIKE@example.com") and CSH.phone_ticked(st, "mike@example.com") == [CAL]
+    assert CSH.ticked(st, "mike@example.com") == [] and not CSH.phone_enabled(st, "emily@example.com")
+    out, f = run({"op": "sync", "events": [row()]}, phone_routes(), tmp_path)
+    assert "phone" not in out and f.seen == []                    # off: nothing read, nothing sent
+
+
+def test_the_event_key_is_opaque_and_stable_per_occurrence():
+    s = dt.datetime(2026, 12, 21, 13, tzinfo=UTC)
+    k = CSH.event_key("u-me", "u1", s)
+    assert k == CSH.event_key("u-me", "u1", s) and len(k) == 32 and "u1" not in k
+    assert k != CSH.event_key("u-me", "u1", s + dt.timedelta(days=7)) and k != CSH.event_key("u-2", "u1", s)
+
+
+def test_ticked_events_go_with_the_project_and_the_upcoming_sheet(tmp_path):
+    root = tmp_path / "northwind"
+    sheet_file(root)
+    run({"op": "set", "phone": {"on": True, "ticked": [CAL]}}, {}, tmp_path)
+    out, f = run({"op": "sync", "events": [row(), row("Far", start="2026-12-24T13:00:00Z")], "project": dict(PROJECT, root=str(root))},
+                 phone_routes(), tmp_path)
+    assert out["phone"] == "events sent,sheet sent"
+    puts = [(p, b) for m, p, b in f.seen if m == "PUT"]
+    (p1, events), (p2, sheet) = puts
+    k = CSH.event_key("u-me", "u1", dt.datetime(2026, 12, 21, 13, tzinfo=UTC))
+    assert p1 == "/v1/m/events" and [e["title"] for e in events["events"]] == ["Pricing"]        # Far is outside 36 hours
+    assert set(events["events"][0]) == set(CSH.PHONE_FIELDS) and events["events"][0]["project_id"] == "srv-p1"
+    assert events["events"][0]["event_key"] == k and events["events"][0]["link"] == "https://zoom.us/j/123"
+    assert p2 == f"/v1/m/events/{k}/sheet" and "sheet" in sheet
+    out, f = run({"op": "sync", "events": [row()], "project": dict(PROJECT, root=str(root))}, phone_routes(), tmp_path)
+    assert out["phone"] == "none" and not [s for s in f.seen if s[0] == "PUT"]
+
+
+def test_a_private_or_unsynced_project_sends_the_event_without_project_or_sheet(tmp_path):
+    root = tmp_path / "northwind"
+    sheet_file(root)
+    run({"op": "set", "phone": {"on": True, "ticked": [CAL]}}, {}, tmp_path)
+    for p in (dict(PROJECT, privateByDefault=True), dict(PROJECT, serverSync=False)):
+        (tmp_path / "calendar-share.json").unlink()
+        run({"op": "set", "phone": {"on": True, "ticked": [CAL]}}, {}, tmp_path)
+        out, f = run({"op": "sync", "events": [row()], "project": dict(p, root=str(root))}, phone_routes(), tmp_path)
+        assert out["phone"] == "events sent"
+        ev = [b for m, path, b in f.seen if m == "PUT"][0]["events"][0]
+        assert "project_id" not in ev and not [s for s in f.seen if s[1] == "/v1/projects"]
+
+
+def test_turning_the_phone_off_deletes_the_sheet_and_empties_the_set(tmp_path):
+    root = tmp_path / "northwind"
+    sheet_file(root)
+    run({"op": "set", "phone": {"on": True, "ticked": [CAL]}}, {}, tmp_path)
+    run({"op": "sync", "events": [row()], "project": dict(PROJECT, root=str(root))}, phone_routes(), tmp_path)
+    run({"op": "set", "phone": {"on": False}}, {}, tmp_path)
+    out, f = run({"op": "sync", "events": [row()], "project": dict(PROJECT, root=str(root))}, phone_routes(), tmp_path)
+    assert out["phone"] == "sheet dropped,events emptied"
+    assert [(m, b) for m, p, b in f.seen if m in ("PUT", "DELETE")] == [("DELETE", None), ("PUT", {"events": []})]
+    out, f = run({"op": "sync", "events": [row()]}, phone_routes(), tmp_path)
+    assert "phone" not in out and f.seen == []
+
+
+def test_a_server_without_the_phone_routes_is_held(tmp_path):
+    run({"op": "set", "phone": {"on": True, "ticked": [CAL]}}, {}, tmp_path)
+    out, _ = run({"op": "sync", "events": [row()], "project": PROJECT}, {"/v1/me": (200, ME_P), "/v1/projects": (201, {"id": "p"})}, tmp_path)
+    assert out["phone"] == "events 404"
+    out, f = run({"op": "sync", "events": [row()], "project": PROJECT}, {"/v1/me": (200, ME_P)}, tmp_path, now=NOW + dt.timedelta(hours=1))
+    assert out["phone"] == "none" and not [s for s in f.seen if s[0] == "PUT"]
+
+
+def test_sign_out_revokes_the_sheets_and_empties_the_set_and_keeps_the_switch(tmp_path):
+    root = tmp_path / "northwind"
+    sheet_file(root)
+    run({"op": "set", "phone": {"on": True, "ticked": [CAL]}}, {}, tmp_path)
+    run({"op": "sync", "events": [row()], "project": dict(PROJECT, root=str(root))}, phone_routes(), tmp_path)
+    out, f = run({"op": "signout"}, phone_routes(), tmp_path)
+    assert out["phone"] == "sheet dropped,events emptied"
+    st = json.loads((tmp_path / "calendar-share.json").read_text(encoding="utf-8"))
+    assert CSH.phone_enabled(st, "mike@example.com")

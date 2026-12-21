@@ -281,6 +281,12 @@ everything or sign out; a Google calendar that could not be read sends nothing. 
 Home has Whose calls (My calls, Team, All): the team's recent calls with a Team tag and the Team calendar of the next 36
 hours with Join.
 
+Phone: in Settings > Google Calendar > Phone you can show your calls in the Pacenote phone web app. It is off until you
+turn it on. Ticked calendars send each event's title, time, number of other people, call link and project to your
+Pacenote account, for your phone only; when a call you prepared in the current project is coming up, its Meeting Sheet
+goes too (never the Verbatim text, researched pages or the brief), only for a project that syncs to the server and is
+not private by default. Turning it off, unticking or signing out removes your events and sheets from the server.
+
 ## The tips window
 
 The tips window's buttons work as on the Mac: rate a tip (used, partly, not useful, with a reason), edit or hide a

@@ -1,4 +1,4 @@
-"""Calendars shared from this PC (Windows parity G5): the Mac's LiveTipsCore/TeamCalendar.swift and
+"""Calendars shared from this PC (Windows parity G5 and H20): the Mac's LiveTipsCore/TeamCalendar.swift and
 LiveTips/TeamCalendarSync.swift in the core. A person ticks, calendar by calendar, what their team lead sees; a ticked
 calendar shares all its events (title, start, end, the number of other people and a Meet, Zoom or Teams link, nothing
 else), an unticked one nothing. The lead sees the shared events and the team's recent calls on Home, in memory only.
@@ -11,6 +11,13 @@ notice?}, sync {events} (the 5-minute sync: PUT /v1/calendar/shared only when th
 empty it; no request at all while nothing is shared and the server holds nothing from here), signout (the empty set for
 the organization the server holds events for), home (the lead's Home: GET /v1/team/calendar and the team's calls of
 the last 14 days).
+
+H20 (PB-29 P1, the Mac's LiveTipsCore/PhoneCalendar.swift and LiveTips/PhoneCalendarSync.swift): the same sync also
+uploads, owner only, the events of the calendars ticked under Show on my phone (off until turned on) to PUT
+/v1/m/events (the whole set, with an opaque event key and the project id of a project that syncs and is not private by
+default), and for an upcoming event with a prepared Meeting Sheet in that project, that sheet (as the call sync sends
+it, PUT /v1/m/events/<key>/sheet); a sheet the person took back is deleted there (DELETE). Windows has one current
+project (`project` in the request, from projects.json); SX3 modes are not on Windows yet, so every project acts as M1.
 
 `events` are the rows of `gcal events` (account, calendar, title, start, end, link, people): the calendar key of a row
 is `g:<account>|<calendar id>`, the Mac's TeamCalendar.googleKey. The state (switch, ticks, the record of what the
@@ -28,6 +35,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from . import call_sync as CSY
 from . import server_step as SS
 from . import team_calls as TC
 
@@ -390,9 +398,226 @@ def settings_view(st: dict, me: str, calendars: Any) -> dict:
     for c in calendars if isinstance(calendars, list) else []:
         if isinstance(c, dict) and isinstance(c.get("account"), str) and isinstance(c.get("id"), str):
             k = google_key(c["account"], c["id"])
-            cals.append({"key": k, "account": c["account"], "name": c.get("name") or c["id"], "team": k in ticked(st, me)})
+            cals.append({"key": k, "account": c["account"], "name": c.get("name") or c["id"], "team": k in ticked(st, me),
+                         "phone": k in phone_ticked(st, me)})
     return {"ok": True, "email": owner(me), "team": {"on": enabled(st, me), "ticked": ticked(st, me), "notice_seen": notice_seen(st, me)},
-            "calendars": cals}
+            "phone": {"on": phone_enabled(st, me), "ticked": phone_ticked(st, me)}, "calendars": cals}
+
+
+# ---------------------------------------------------------------- H20: the phone calendar (owner only)
+
+EVENTS_PATH = "/v1/m/events"
+PHONE_FIELDS = FIELDS + ("event_key", "project_id")
+
+
+def sheet_path(key: str) -> str:
+    return EVENTS_PATH + "/" + key + "/sheet"
+
+
+def phone_enabled(st: dict, me: str) -> bool:
+    """Off until the person turns it on (per account)."""
+    m = owner(me)
+    e = _part(st, "phone").get("enabled")
+    return bool(m) and isinstance(e, dict) and e.get(m) is True
+
+
+def phone_ticked(st: dict, me: str) -> List[str]:
+    m = owner(me)
+    t = _part(st, "phone").get("calendars")
+    v = t.get(m) if m and isinstance(t, dict) else None
+    return sorted(x for x in v if isinstance(x, str)) if isinstance(v, list) else []
+
+
+def set_phone(st: dict, me: str, on: Optional[bool] = None, ticks: Optional[List[str]] = None) -> dict:
+    m = owner(me)
+    if not m:
+        return st
+    ph = _part(st, "phone")
+    if on is not None:
+        e = ph.get("enabled") if isinstance(ph.get("enabled"), dict) else {}
+        if on:
+            e[m] = True
+        else:
+            e.pop(m, None)
+        ph["enabled"] = e
+    if ticks is not None:
+        c = ph.get("calendars") if isinstance(ph.get("calendars"), dict) else {}
+        keys = sorted({k for k in ticks if isinstance(k, str) and 0 < len(k) <= 600})
+        if keys:
+            c[m] = keys
+        else:
+            c.pop(m, None)
+        ph["calendars"] = c
+    return st
+
+
+def phone_state(st: dict, me: str) -> dict:
+    a = _part(st, "phone").get("accounts")
+    if not isinstance(a, dict):
+        a = _part(st, "phone")["accounts"] = {}
+    v = a.get(owner(me))
+    if not isinstance(v, dict):
+        v = a[owner(me)] = {}
+    v.setdefault("sheets", {})
+    return v
+
+
+def event_key(user_id: str, source_key: str, start: _dt.datetime) -> str:
+    """Opaque and stable: the same occurrence keeps it on every PC of the account; it says nothing about the event."""
+    s = "pn-event|" + user_id + "|" + source_key + "|" + iso(start)
+    return hashlib.sha256(s.encode("utf-8")).digest()[:16].hex()
+
+
+def in_window(e: dict, now: _dt.datetime) -> bool:
+    return now - _dt.timedelta(seconds=PAST) <= e["start"] <= now + _dt.timedelta(seconds=AHEAD)
+
+
+def phone_select(rows: List[dict], on: bool, ticks: List[str], now: _dt.datetime) -> List[dict]:
+    return [e for e in rows if shares(e, ticks) and in_window(e, now)] if on else []
+
+
+def phone_event(e: dict, user_id: str) -> dict:
+    o = event(e)
+    o["event_key"] = event_key(user_id, e["uid"], e["start"])
+    if e.get("project_id"):
+        o["project_id"] = e["project_id"]
+    return o
+
+
+def phone_body(rows: List[dict], user_id: str) -> dict:
+    evs = sorted(rows, key=lambda e: (e["start"], e["title"], event_key(user_id, e["uid"], e["start"])))
+    return {"events": [phone_event(e, user_id) for e in evs]}
+
+
+def project_goes(syncs: bool, private_by_default: bool) -> bool:
+    """Decision 7a: an event's project (and its sheet) goes only for a project that syncs and is not private by default."""
+    return syncs and not private_by_default
+
+
+def sheet_bytes(raw: Optional[bytes]) -> Optional[bytes]:
+    """The sheet as the call sync sends it (no Verbatim block, no researched page); None for no sheet."""
+    b = CSY.sheet_body(raw)
+    return dumps(b) if b is not None else None
+
+
+def fate(key: str, rows: List[dict], user_id: str, on: bool, ticks: List[str], now: _dt.datetime) -> str:
+    """keep or drop a sheet the server took from here: dropped when off, the event left the window or the calendar
+    read, its calendar is unticked, or its project no longer goes."""
+    if not on:
+        return "drop"
+    r = next((e for e in rows if event_key(user_id, e["uid"], e["start"]) == key), None)
+    if r is None or not in_window(r, now):
+        return "drop"
+    return "keep" if shares(r, ticks) and r.get("project_id") else "drop"
+
+
+def phone_sync(api, st: dict, me: str, rows: List[dict], user_id: str, sheets: Dict[str, bytes], now: _dt.datetime,
+               off: bool = False) -> List[str]:
+    """One pass (PhoneCalendar.run): the sheets taken back are deleted first, then the set (when it changed), then the
+    sheets, only while the server holds a set. A refusal holds that kind of request (TeamCalendar.hold). `off`: the
+    sign-out's pass, where the switch counts as off (it stays as the person set it)."""
+    on, ticks, t = phone_enabled(st, me) and not off, phone_ticked(st, me), now.timestamp()
+    ps = phone_state(st, me)
+    did = []
+    for k in sorted(k for k in ps["sheets"] if fate(k, rows, user_id, on, ticks, now) == "drop"):
+        h = hash_of(("drop|" + k).encode("utf-8"))
+        if held(ps.get("drop_hold"), me, h, t):
+            continue
+        code, d = api.call("DELETE", sheet_path(k))
+        if 200 <= code < 300 or code in (404, 410):
+            ps.pop("drop_hold", None)
+            ps["sheets"].pop(k, None)
+            did.append("sheet dropped")
+            continue
+        ps["drop_hold"] = hold_after(code, SS.obj(d), me, h, t)
+        did.append(f"sheet delete {code}")
+        if held(ps.get("drop_hold"), me, h, t):
+            break
+    sel = phone_select(rows, on, ticks, now)
+    b = phone_body(sel, user_id)
+    h = hash_of(b)
+    sent = ps.get("sent") if isinstance(ps.get("sent"), dict) else None
+    go = (bool(sel) and not (sent and sent.get("hash") == h and t - float(sent.get("at") or 0) < SAME_AGAIN)) or (not sel and sent is not None)
+    if go and not held(ps.get("hold"), me, h, t):
+        code, d = api.call("PUT", EVENTS_PATH, dumps(b))
+        if 200 <= code < 300:
+            ps.pop("hold", None)
+            if sel:
+                ps["sent"] = {"hash": h, "at": t}
+            else:
+                ps.pop("sent", None)
+                ps.pop("sheet_hold", None)
+            did.append("events sent" if sel else "events emptied")
+        else:
+            ps["hold"] = hold_after(code, SS.obj(d), me, h, t)
+            did.append(f"events {code}")
+    if ps.get("sent"):
+        for e in sorted((e for e in sel if _date(iso(e["end"])) > now and e.get("project_id")), key=lambda e: e["start"]):
+            k = event_key(user_id, e["uid"], e["start"])
+            sb = sheet_bytes(sheets.get(k))
+            if sb is None:
+                continue
+            sh = hash_of(sb)
+            if ps["sheets"].get(k) == sh or held(ps.get("sheet_hold"), me, sh, t):
+                continue
+            code, d = api.call("PUT", sheet_path(k), sb)
+            if 200 <= code < 300:
+                ps.pop("sheet_hold", None)
+                ps["sheets"][k] = sh
+                did.append("sheet sent")
+            else:
+                ps["sheet_hold"] = hold_after(code, SS.obj(d), me, sh, t)
+                did.append(f"sheet {code}")
+                if held(ps.get("sheet_hold"), me, sh, t):
+                    break
+    return did
+
+
+def current_project(data: Path) -> Optional[dict]:
+    """Windows' current project (projects.json lastUsed), the one Prepare and the calls use."""
+    from . import projects
+    reg = projects.Registry(data)
+    return reg.by_slug(reg.last_used) if reg.last_used else None
+
+
+def phone_due(st: dict, me: str) -> bool:
+    ps = phone_state(st, me)
+    return phone_enabled(st, me) or bool(ps.get("sent")) or bool(ps["sheets"])
+
+
+def project_of(api, project: Any, me_obj: Any, data: Optional[Path]) -> Optional[str]:
+    """The server id of the current project when it goes (registered as a call sync registers it); None otherwise."""
+    if not isinstance(project, dict) or not project.get("slug"):
+        return None
+    if not project_goes(CSY.project_syncs(project), project.get("privateByDefault") is True):
+        return None
+    me = CSY.parse_me(me_obj)
+    org = CSY.org_for_call("", False, CSY.home_org(project), me)
+    o = CSY.me_org(me, org)
+    body_org = "" if (o is None or o.get("kind") == "personal") else org
+    c = CSY.Ctx("", project, api, data, "", "", "", "", False, 0.0)
+    try:
+        return CSY.project_id(c, body_org, not body_org)
+    except (CSY.ServerError, CSY.Offline, OSError):
+        return None
+
+
+def read_sheets(rows: List[dict], user_id: str, root: str, now: _dt.datetime) -> Dict[str, bytes]:
+    """The prepared sheet of each upcoming event with a project, found as Prepare finds it (title and local day)."""
+    from . import sheetcall
+    out: Dict[str, bytes] = {}
+    if not root:
+        return out
+    for e in rows:
+        if not e.get("project_id") or e["end"] <= now:
+            continue
+        p = sheetcall.find(root, e["title"], e["start"].astimezone().strftime("%Y-%m-%d"))
+        if p:
+            try:
+                out[event_key(user_id, e["uid"], e["start"])] = Path(p).read_bytes()
+            except OSError:
+                pass
+    return out
 
 
 def step(api, req: dict, now: Optional[_dt.datetime] = None, path: Optional[Path] = None) -> dict:
@@ -411,10 +636,31 @@ def step(api, req: dict, now: Optional[_dt.datetime] = None, path: Optional[Path
         on = req.get("on") if isinstance(req.get("on"), bool) else None
         ticks = req.get("ticked") if isinstance(req.get("ticked"), list) else None
         set_team(st, me, on, ticks, req.get("notice") is True)
+        ph = req.get("phone") if isinstance(req.get("phone"), dict) else {}
+        set_phone(st, me, ph.get("on") if isinstance(ph.get("on"), bool) else None,
+                  ph.get("ticked") if isinstance(ph.get("ticked"), list) else None)
         save(st, path)
         return settings_view(st, me, req.get("calendars"))
-    out = sync(api, st, me, req.get("events") or [], now.timestamp(), signing_out=op == "signout")
+    signing_out = op == "signout"
+    out = sync(api, st, me, req.get("events") or [], now.timestamp(), signing_out=signing_out)
     save(st, path)
+    ps = phone_state(st, me)
+    if phone_due(st, me) and not (signing_out and not ps.get("sent") and not ps["sheets"]):
+        me_obj = SS.get_json(api, "/v1/me")
+        user_id = (((me_obj or {}).get("user") or {}).get("id") or "") if isinstance(me_obj, dict) else ""
+        if user_id:
+            rows = [e for e in map(source, req.get("events") or []) if e]
+            data = path.parent if path else Path(os.environ.get("LT_SUPPORT_DIR") or ".")
+            project = req.get("project") if isinstance(req.get("project"), dict) else current_project(data)
+            pid = project_of(api, project, me_obj, data)
+            sel_keys = {id(e) for e in phone_select(rows, phone_enabled(st, me), phone_ticked(st, me), now)}
+            for e in rows:
+                if id(e) in sel_keys and pid:
+                    e["project_id"] = pid
+            root = str((project or {}).get("root") or "")
+            sheets = {} if signing_out else read_sheets(rows, user_id, root, now)
+            out["phone"] = ",".join(phone_sync(api, st, me, rows, user_id, sheets, now, off=signing_out)) or "none"
+        save(st, path)
     return out
 
 
