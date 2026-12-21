@@ -139,6 +139,8 @@
   "call.lag": "Розшифровка відстає на {n} с",
   "call.behind": "Розшифровка відстає",
   "call.audio": "Не чути другу сторону: перевірте вихід звуку в програмі дзвінка",
+  "call.micBlocked": "Windows блокує мікрофон: відкрийте Settings > Privacy & security > Microphone і дозвольте доступ desktop-програмам",
+  "call.micZeros": "Мікрофон не дає жодного звуку: перевірте, що він увімкнений і не на mute",
   "after.summary": "Дзвінок завершено: {parts}",
   "after.under": "менше хвилини",
   "after.minutes": "{n} хв",

@@ -126,6 +126,8 @@ same layout as on the Mac.
 
 ## When the microphone is blocked or silent
 
+During a call the call screen shows one of these warnings (in a Ukrainian window, in Ukrainian):
+
 - **"Windows blocks the microphone"**: the Windows privacy setting does not let Pacenote use the microphone. Open
   Settings > Privacy & security > Microphone, turn on Microphone access and Let desktop apps access your microphone.
   You do not need to restart the call: Pacenote tries the microphone again within a minute and the warning goes away
