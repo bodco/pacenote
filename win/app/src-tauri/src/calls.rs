@@ -80,13 +80,14 @@ fn find_transcript(live: &Path, id: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// "# Live transcript: <title>" on the first line of the transcript.
+/// "# Live transcript: <title>" (a call) or "# Transcript: <title>" (a transcribed recording, fromfile.py) on the
+/// first line of the transcript.
 fn read_title(md: &Path) -> Option<String> {
     let mut buf = vec![0u8; 2048];
     let n = fs::File::open(md).ok()?.read(&mut buf).ok()?;
     let text = String::from_utf8_lossy(&buf[..n]).into_owned();
     let line = text.lines().next()?;
-    let t = line.strip_prefix("# Live transcript:")?.trim();
+    let t = line.strip_prefix("# Live transcript:").or_else(|| line.strip_prefix("# Transcript:"))?.trim();
     (!t.is_empty()).then(|| t.to_string())
 }
 
@@ -187,15 +188,70 @@ pub fn tray_texts(lang: &str, product: &str) -> TrayTexts {
     }
 }
 
+/// W15 (B10): the tray menu's status line, the Mac's menu bar panel (a call and its title, or none).
+pub fn tray_status(lang: &str, call: Option<&str>) -> String {
+    let uk = lang == "uk";
+    match call.map(str::trim) {
+        Some(t) if !t.is_empty() => format!("{}{}", if uk { "Дзвінок: " } else { "On a call: " }, t.chars().take(48).collect::<String>()),
+        Some(_) => (if uk { "Дзвінок іде" } else { "A call is running" }).into(),
+        None => (if uk { "Дзвінка немає" } else { "No call running" }).into(),
+    }
+}
+
+/// W15 (B10): the panel's spending line: this month's Claude spend from the tips engine's ledger against the limit.
+pub fn tray_spend(lang: &str, spent: f64, cap: f64) -> String {
+    let head = if lang == "uk" { "Claude цього місяця" } else { "Claude this month" };
+    if cap > 0.0 {
+        format!("{head}: ${spent:.2} {} ${cap:.0}", if lang == "uk" { "з" } else { "of" })
+    } else {
+        format!("{head}: ${spent:.2}")
+    }
+}
+
+/// The month's spend in `state/spend-ledger.jsonl` (cost.Budget's file: {"YYYY-MM": usd}); 0 without it.
+pub fn month_spend(data: &Path, month: &str) -> f64 {
+    fs::read(data.join("state").join("spend-ledger.jsonl"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get(month).and_then(|x| x.as_f64()))
+        .unwrap_or(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tray_says_the_call_and_the_months_spend() {
+        assert_eq!(tray_status("en", Some("Weekly sync with Mike")), "On a call: Weekly sync with Mike");
+        assert_eq!(tray_status("uk", None), "Дзвінка немає");
+        assert_eq!(tray_status("en", Some(" ")), "A call is running");
+        assert_eq!(tray_spend("en", 3.456, 100.0), "Claude this month: $3.46 of $100");
+        assert_eq!(tray_spend("uk", 0.0, 0.0), "Claude цього місяця: $0.00");
+        let d = tmp("ledger");
+        fs::create_dir_all(d.join("state")).unwrap();
+        fs::write(d.join("state").join("spend-ledger.jsonl"), r#"{"2026-12": 3.5, "2026-11": 9}"#).unwrap();
+        assert_eq!(month_spend(&d, "2026-12"), 3.5);
+        assert_eq!(month_spend(&d, "2027-01"), 0.0);
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn the_save_dialog_offers_the_stem_and_refuses_odd_ids() {
         assert_eq!(save_name("2026-12-16-2121-weekly.app.md").as_deref(), Some("2026-12-16-2121-weekly.app notes.md"));
         assert_eq!(save_name("..\\secret.md"), None);
         assert_eq!(save_name("notes.txt"), None);
+    }
+
+    #[test]
+    fn a_transcribed_recording_shows_its_title() {
+        let d = tmp("recording-title");
+        let md = d.join("2026-12-21-0033-demo-with-mike.md");
+        fs::write(&md, "# Transcript: Demo with Mike\n\n- source: file\n").unwrap();
+        assert_eq!(read_title(&md).as_deref(), Some("Demo with Mike"));
+        fs::write(&md, "# Розшифровка: Демо\n").unwrap();
+        assert_eq!(read_title(&md), None, "only the two English headers the recorder writes");
+        let _ = fs::remove_dir_all(&d);
     }
 
     fn tmp(name: &str) -> PathBuf {

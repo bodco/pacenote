@@ -42,6 +42,8 @@ export function shellValues({ line, variant }) {
     console: variant.urls?.console ?? "",
     updates: line.updates,
     support: variant.support ?? "",
+    // W15 (E8, PB-278): the small label on Home (app/variants > badge, "Dev" for the Dev line, empty for Prod)
+    badge: variant.badge ?? "",
     // W4 step 8: the updater's public key (win/lines/<id>.json "updaterPubkey"); empty: this build does not update itself
     updaterPubkey: line.updaterPubkey ?? "",
     // W12 (slice 5): the public keys the signed entitlements are checked with (kid -> raw Ed25519 key), the Mac's own

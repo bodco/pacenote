@@ -31,6 +31,8 @@ describe("Windows lines", () => {
   });
 
   it("server addresses come from the variant, not from win/", () => {
+    expect(shellValues(prod).badge).toBe("");
+    expect(shellValues(dev).badge).toBe("Dev");
     expect(shellValues(prod).api).toBe(prod.variant.urls.api);
     expect(shellValues(dev).api).toBe(dev.variant.urls.api);
     expect(shellValues(dev).api).not.toBe(shellValues(prod).api);

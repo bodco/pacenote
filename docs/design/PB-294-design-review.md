@@ -203,3 +203,10 @@ only. US names only: yes.
 - Owner rules: square buttons, no native alert, no red for actions, US names only: no new violations.
 
 Verdict: PASS
+
+Resolved 21.12: Correct context hidden on Windows, moved to PB-312.
+
+Merge with main 21.12 (W14, W15): the shell now serves recording, the deck, Home, Settings, the call page, notices,
+the open question, sources and the card's Expand, so `#homeBtn`, `#recCtl` and their controls are no longer hidden on
+Windows. Only `#briefBar` (with Correct context) and `#projBar` stay hidden, plus Open sheet and Switch call in the menu.
+These controls now show on Windows, so they need a look in the release pass.

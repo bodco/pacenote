@@ -27,6 +27,7 @@ import sys
 from pathlib import Path
 
 from . import call_layout
+from . import call_series
 
 # The files of a preparation the call takes (CallEngine.adoptPrep's list, without the CRM link: H2 never by name).
 CONTEXT_CAP = 20_000         # the PM's call context, as the Start call field holds it
@@ -65,6 +66,7 @@ def request(project_dir, title: str, when: dt.datetime, langs: list, context: st
         "languages": langs, "context": (context or "")[:CONTEXT_CAP], "files": [], "folders": [],
         "live": str(Path(root) / "live"), "notion": [str(Path(root) / "_notion")], "skill": skill, "base": str(base),
         "model": model, "use_project_folder": True, "brief_lang": langs[0],
+        **call_series.prep_request(root, title),     # W15 (D13): a series the PM put together by hand
     }
 
 
