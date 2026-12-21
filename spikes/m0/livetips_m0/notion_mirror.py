@@ -7,7 +7,7 @@ from the shell's timer: these are the same rules and the run, so the shell only 
 
 Pacenote mode only (INT5): the config's "pacenote" section names Pacenote's root page and the databases chosen in
 Settings; the copy goes to <work>/_notion/ (the work folder of projects.default_folder, ~/work or ~/Pacenote Projects).
-Moving a person's own Control Tower mirror in is a Mac thing (its launchd job); Windows never had one.
+Taking over a mirror the person already ran by hand is a Mac thing (its launchd job); Windows never had one.
 
 The Notion token comes in NOTION_TOKEN of this process only (the shell reads it from Credential Manager) and goes to
 the mirror child in its environment; it is never written, printed or logged.
