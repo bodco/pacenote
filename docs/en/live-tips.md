@@ -3631,7 +3631,7 @@ switched AI.
 when their topic comes up (never one you already asked; a preset without an Agenda block shows them as the agenda strip
 too, once); Red lines warn only when you sound like promising something
 on the list, once per point: a red line about prices, hours or dates warns when you name an amount, hours or a date as
-a promise (never when you refuse one, ask about it or put the answer off, such as "I will come back with a date"; a plain number such as "24/7", "version 2.5" or "by 1.5 seconds" is no date, "by 11.12" is; a date counts for any work you promise, such as "we'll ship it next week" or "we'll add SSO by Friday", never for a reply, a review, a quote or a plan to think it over, such as "we'll come back to you next week", "we'll confirm by Monday" or "I'll ask the team tomorrow"), in whatever language the call is, and on a client call (sales intro, upsell, repeat call, client sync) your
+a promise (never when you refuse one, ask about it or put the answer off, such as "I will come back with a date"; a plain number such as "24/7", "version 2.5" or "by 1.5 seconds" is no date, "by 11.12" is; a date counts for any work you promise, such as "we'll ship it next week" or "we'll add SSO by Friday", also a short "Yes, by Friday.", never for a reply, a review, a quote or a plan to think it over, such as "we'll come back to you next week", "we'll confirm by Monday" or "I'll ask the team tomorrow"), in whatever language the call is, and on a client call (sales intro, upsell, repeat call, client sync) your
 own words are also checked against four general limits (new scope without "we will estimate it" or "separately", more
 than about 2 hours of work with no price, CR or estimate, changing or running something on the client's production
 outside the agreed plan, taking the blame before an RCA; "no charge" or "without a CR" does not count as a price or a CR), and a date you promise warns once when the sheet has no date
@@ -4081,7 +4081,8 @@ Audio is never sent to an AI; voice prints never leave your Mac.
 to `false` in config.json. Your existing projects stay on this Mac only: nothing moves to the Pacenote server and no
 data of a project is sent for its mode until you choose a mode for that project (the first-start screen or the project's
 storage page; the account default applies only to new projects, or to all of them when you tick "same mode for all my
-projects"). One case follows the server without asking: if you already moved a project to the Pacenote server on
+projects"). The account default is This Mac only until you choose one in Settings > Storage or on the first-start
+screen; Pacenote never sets it for you (PB-311). One case follows the server without asking: if you already moved a project to the Pacenote server on
 another Mac and its folder on this Mac is empty, this Mac takes the server mode too. Nothing is uploaded at that moment (the folder is empty), and from then on
 the project is kept on the server on this Mac as well. An app older than the server's minimum version never writes to a project kept on
 the server; it shows "Update Pacenote".

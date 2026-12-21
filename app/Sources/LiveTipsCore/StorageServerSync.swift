@@ -69,6 +69,17 @@ public enum StorageServerSync {
         !dirty && asked == now
     }
 
+    /// PB-311: the cached account default counts only with the marker that a person chose it (a confirm in Settings >
+    /// Storage or on the first-start screen) or that it came from the server (another Mac's choice). A value left by an
+    /// earlier build, a preselected row or a flag flip has no marker and reads as nothing chosen (This Mac only).
+    public static func trustedDefault(cached: StorageMode?, confirmed: Bool) -> StorageMode? { confirmed ? cached : nil }
+
+    /// PB-311: what the start sends with `PUT /v1/me/storage`: only a default a person confirmed here that has not
+    /// reached the server yet (`dirty`). Nothing for no cache, a cache without the marker, or a default already agreed.
+    public static func defaultToPush(cached: StorageMode?, confirmed: Bool, dirty: Bool) -> StorageMode? {
+        dirty ? trustedDefault(cached: cached, confirmed: confirmed) : nil
+    }
+
     // MARK: the project mode
 
     /// Local mode `local`, the server's `server` and the mode the two last agreed on (`lastSynced`, the cache):
