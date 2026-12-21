@@ -1,6 +1,7 @@
 // W13 (parity D12, PB-208, PB-196): projects on Windows. The core keeps them in projects.json with the Mac's rules
 // (livetips_m0.projects); this is the picker in Start call, the New project wizard and the list in Settings.
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
 import { projectsCall, useProjects, type Projects } from "./sheet";
 
@@ -131,6 +132,11 @@ export function ProjectsSettings({ c }: { c: Ctx }) {
           {p.projects.map((x) => (
             <li key={x.slug} className="row">
               <span><b>{x.name}</b> <span className="muted">{x.root}{x.missing ? `, ${t("projects.missing")}` : ""}</span></span>
+              <label title={t("w15.sync.hint")}>
+                <input type="checkbox" checked={x.serverSync === true} data-testid={`sync-${x.slug}`}
+                  onChange={(e) => invoke("pn_project_sync", { slug: x.slug, on: e.target.checked }).then(() => projectsCall("list"), (err) => c.report("problem.sync", err))} />
+                {" "}{t("set.syncToServer")}
+              </label>
               {confirm === x.slug ? (
                 <>
                   <span className="note">{t("projects.removeAsk", { name: x.name })}</span>

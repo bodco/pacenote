@@ -205,5 +205,20 @@
   "call.page.raised",
   "call.page.skipped",
   "call.page.notRaised",
-  "callEdit.agendaChip.help"
+  "callEdit.agendaChip.help",
+  "sync.call.allow",
+  "sync.call.skip",
+  "sync.line.deleted",
+  "sync.line.failed",
+  "sync.line.key",
+  "sync.line.removed",
+  "sync.line.skipped",
+  "sync.line.synced",
+  "sync.line.syncedNoTime",
+  "sync.line.syncing",
+  "sync.line.waiting",
+  "sync.page.retry",
+  "set.syncToServer",
+  "proj.syncNeedsAccount",
+  "settings.tab.account"
 ]

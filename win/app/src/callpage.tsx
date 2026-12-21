@@ -13,6 +13,7 @@ import { ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
 import { DeletePanel, ExportPanel, ReviseBox, RewriteBar } from "./w15callpage";
 import { MovePanel } from "./callmove";
+import { ServerSyncRow } from "./callsync";
 import { ContinueButton } from "./continue";
 import { CallListsPanel } from "./calllists";
 import { SeriesPanel } from "./series";
@@ -150,6 +151,7 @@ export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: s
             {page && <CallListsPanel t={t} id={id} lists={page.lists} report={c.report} />}
             <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} />
             <CallAnalysis t={t} id={id} report={c.report} />
+            <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report} />
             {row && !row.hasNotes ? <p className="muted">{t("notes.empty")}</p> : <NotesBody c={c} id={id} />}
           </>
         )}
