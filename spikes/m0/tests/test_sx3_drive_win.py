@@ -6,14 +6,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import uuid  # noqa: E402
+
 from livetips_m0 import projects  # noqa: E402
 from livetips_m0 import server_step as SS  # noqa: E402
 from livetips_m0 import sx3_drive as D  # noqa: E402
 
+U3 = str(uuid.UUID(int=int("3" * 32, 16), version=4))
+U2 = str(uuid.UUID(int=int("2" * 32, 16), version=4))
+U1 = str(uuid.UUID(int=int("1" * 32, 16), version=4))
 SESSION = {"refresh_token": "r1", "email": "mike@example.com"}
-ME = {"user": {"id": "u-me", "email": "mike@example.com"}, "default_org_id": "33333333-3333-4333-8333-333333333333", "organizations": [
-    {"id": "33333333-3333-4333-8333-333333333333", "kind": "personal", "name": "Mike"},
-    {"id": "22222222-2222-4222-8222-222222222222", "kind": "team", "name": "Northwind", "policy": {"allow_local_only": False}}]}
+ME = {"user": {"id": "u-me", "email": "mike@example.com"}, "default_org_id": U3, "organizations": [
+    {"id": U3, "kind": "personal", "name": "Mike"},
+    {"id": U2, "kind": "team", "name": "Northwind", "policy": {"allow_local_only": False}}]}
 KEY = "A" * 43 + "="
 
 
@@ -31,7 +36,7 @@ class Http:
         if path == "/v1/me":
             return 200, json.dumps(ME).encode(), {}
         if path == "/v1/projects":
-            return 201, json.dumps({"id": "11111111-1111-4111-8111-111111111111"}).encode(), {}
+            return 201, json.dumps({"id": U1}).encode(), {}
         return 404, b"{}", {}
 
 
@@ -110,16 +115,16 @@ def run(tmp, req):
 
 
 def test_the_plan_of_a_move_to_the_server_is_the_dry_run_with_the_project_and_its_graph(tmp_path):
-    slug = setup(tmp_path, evidence_uid="ev-1", orgProjectID="op-1", orgProjectOrg="22222222-2222-4222-8222-222222222222")
+    slug = setup(tmp_path, evidence_uid="ev-1", orgProjectID="op-1", orgProjectOrg=U2)
     out, _, _ = run(tmp_path, {"op": "plan", "slug": slug, "args": {"to": "server_copy"}})
     assert out["kind"] == "m1_to_m3" and out["plan"]["files"] == 3 and out["mode"] == "local"
     hello, op = FakeWorker.seen
     assert hello[2] == KEY and op["target"] == "m3" and op["dry_run"] is True
-    assert (op["org_id"], op["uid"], op["slug"], op["project"]) == ("22222222-2222-4222-8222-222222222222", "ev-1", slug, "11111111-1111-4111-8111-111111111111")
+    assert (op["org_id"], op["uid"], op["slug"], op["project"]) == (U2, "ev-1", slug, U1)
 
 
 def test_this_pc_only_is_refused_where_the_organization_keeps_projects_on_the_server(tmp_path):
-    slug = setup(tmp_path, storage_mode="server_copy", orgProjectID="op-1", orgProjectOrg="22222222-2222-4222-8222-222222222222")
+    slug = setup(tmp_path, storage_mode="server_copy", orgProjectID="op-1", orgProjectOrg=U2)
     out, _, _ = run(tmp_path, {"op": "plan", "slug": slug, "args": {"to": "local"}})
     assert out["refused"] == "org_no_local" and FakeWorker.seen == []
 
@@ -149,7 +154,7 @@ def test_a_switch_back_to_this_pc_clears_the_mode_and_a_bad_switch_runs_nothing(
 
 
 def test_after_a_call_a_copy_project_checks_its_mirror_and_sends_the_graph_and_a_local_one_does_nothing(tmp_path):
-    slug = setup(tmp_path, storage_mode="server_copy", evidence_uid="ev-1", orgProjectID="op-1", orgProjectOrg="22222222-2222-4222-8222-222222222222")
+    slug = setup(tmp_path, storage_mode="server_copy", evidence_uid="ev-1", orgProjectID="op-1", orgProjectOrg=U2)
     out, _, _ = run(tmp_path, {"op": "after_call", "slug": slug})
     assert out["ok"] and [a["event"] for a in out["answers"]] == ["mirror", "graph"]
     slug2 = setup(tmp_path / "b")
@@ -175,5 +180,5 @@ def test_the_real_worker_runs_in_this_process_and_its_error_answers_the_op(tmp_p
     from livetips_m0 import call_sync as CS
     api = CS.Api("https://api.example.test", SESSION, h, "test")
     res = D.drive(api, "https://api.example.test", tmp_path.resolve(), slug, KEY,
-                  [{"op": "graph_upload", "id": "g1", "project": "11111111-1111-4111-8111-111111111111", "root": str(tmp_path)}], lines.append)
+                  [{"op": "graph_upload", "id": "g1", "project": U1, "root": str(tmp_path)}], lines.append)
     assert res[0]["event"] == "error" and res[0]["code"] == "bad_op" and res[0]["id"] == "g1"
