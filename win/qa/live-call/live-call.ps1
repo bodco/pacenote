@@ -565,7 +565,8 @@ try {
     [void](Click-Name (L 'nav.home') 'Button' 5)
     $sb = Find (L 'home.search.label') 'Edit' 10
     if ($sb) {
-        Type-Into $sb 'Fleetwise'
+        # the run id too: every QA call says Fleetwise, and the search shows the best 20 passages only
+        Type-Into $sb "Fleetwise $runId"
         [void](Click-Name (L 'home.search.go') 'Button' 5)
         $hit = Wait-Until { $n = @(L 'home.recent.open' @{ title = $Title }) + @(L 'home.search.open' @{ title = $Title }); $all = @((Main-Window).FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $n -contains $_.Current.Name }); if ($all.Count -ge 2) { $all } } 60
         Check 'search finds the call (Fleetwise)' ([bool]$hit)
