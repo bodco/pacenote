@@ -186,6 +186,8 @@ Every call in the recent list opens its call page:
   name already there stops the move before anything moves. Never during a call.
 - Delete call... says how many files of the call go and their size, then moves them to the Recycle Bin (restore them
   from there), the call's folder too when it holds only this call; its tasks leave the tracker. Never during a call.
+  A call with a copy on the Pacenote server offers "Also delete its copy on the Pacenote server" (ticked): the server
+  copy goes first, and if the server refuses (signed out, offline), nothing is deleted, so you can try again.
 - When you rename the speakers after the notes were written, the Summary and Transcript tabs say the notes still use
   the old names and offer Rewrite notes, which writes them again with the new names.
 

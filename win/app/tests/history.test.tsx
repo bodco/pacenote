@@ -17,6 +17,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
+import { serverCopy } from "../src/w15callpage";
 import { day, filterLines, followupOf, hitsOf, pageOf, qualityOf, weekStats } from "../src/history";
 import type { CallRow } from "../src/ctx";
 
@@ -406,6 +407,24 @@ describe("the call page", () => {
     expect(await screen.findByText(/2 files of this call \(1.4 MB\)/)).toBeTruthy();
     fireEvent.click(screen.getByText("Delete"));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
+  });
+
+  it("W15 (C11): a call on the Pacenote server loses its copy first, and a refused server step deletes nothing", async () => {
+    answers.pn_call_delete = { key: "k", files: ["a"], folder: "", bytes: 1000, state: "deleted" };
+    answers.pn_call_sync = { status: { kind: "synced", at: 1 } };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    const box = (await screen.findByTestId("delete-server")).querySelector("input")!;
+    expect(box.checked).toBe(true);
+    answers.pn_call_sync = { ok: false, error: "signed_out" };
+    fireEvent.click(screen.getByText("Delete"));
+    expect(await screen.findByText(/was not deleted \(signed_out\), so nothing was deleted/)).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
+    answers.pn_call_sync = { ok: true, status: { kind: "removed" } };
+    fireEvent.click(screen.getByText("Delete"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
+    expect(invoke).toHaveBeenCalledWith("pn_call_sync", { id: expect.any(String), op: "remove" });
+    expect(serverCopy("waiting")).toBe(false);
   });
 
   it("W15: Change project moves the call to the project picked, by its slug, and goes back", async () => {

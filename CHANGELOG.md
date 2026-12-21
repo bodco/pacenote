@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: Delete call also deletes the copy on the Pacenote server.** For a call that was sent to the server, Delete call... offers to remove that copy first; if the server refuses, nothing is deleted.
 - **Windows: recording starts when the other side speaks.** Start call > Start recording has the Mac's When the other side speaks (the default) and Right away; while the call waits, Start now in the tips window, the call strip or the main window starts it.
 - **Windows: End call ends the call at once.** What is still to transcribe is finished in the background and you can start the next call; the notes follow once it is done, and a quit meanwhile is finished at the next start. A call whose recorder stopped by itself ends too.
 - **Windows: Start from Up next opens the meeting in the right place.** The event's Meet, Teams or Zoom link opens where this series opened before, with Wrong place to pick another; the call keeps the event, so one meeting is recorded once and the time advice counts to its end.
