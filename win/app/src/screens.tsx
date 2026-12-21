@@ -22,6 +22,7 @@ import { LivePrep } from "./liveprep";
 import { ProjectBar, ProjectsSettings } from "./projects";
 import { UpNext } from "./UpNext";
 import { GoogleCalendar } from "./GoogleCalendar";
+import { NotionAfterCall, NotionCard } from "./Notion";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 import { ShortcutsCard } from "./ShortcutsCard";
 import { ContinueButton } from "./continue";
@@ -362,6 +363,7 @@ export function Settings({ c }: { c: Ctx }) {
       </section>
       <ProjectsSettings c={c} />
       <GoogleCalendar c={c} />
+      <NotionCard c={c} />
       <W15SettingsCards t={t} lang={c.lang} />
       <DictionaryCard t={t} />
       <EngineCard c={c} />
@@ -462,6 +464,7 @@ export function AfterCall({ c, home }: { c: Ctx; home: () => void }) {
       {c.notes?.error && <ProblemText t={t} what="problem.notesWrite" detail={c.notes.error} testId="problem-notes" />}
       {noAi(c) && !c.notes && <p className="muted">{t("after.noKey")}</p>}
       {c.notes?.ok && <section className="card"><h2>{t("notes.title")}</h2><NotesBody c={c} id={id} /></section>}
+      <NotionAfterCall c={c} />
       <div className="row actions">
         <button onClick={() => c.openCall("folder")}>{t("after.folder")}</button>
         <button className="primary" onClick={home}>{t("after.home")}</button>

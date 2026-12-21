@@ -177,6 +177,14 @@ pub fn open_browser(url: &str) -> Result<(), String> {
     if !url.starts_with("https://accounts.google.com/") {
         return Err("refused to open a non-Google sign-in page".into());
     }
+    open_url(url)
+}
+
+/// The default browser at an https URL the caller has checked (rundll32, no console window, no shell parsing).
+pub fn open_url(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("refused to open a non-https page".into());
+    }
     Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", url]).spawn().map(|_| ()).map_err(|e| format!("browser: {e}"))
 }
 
