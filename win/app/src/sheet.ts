@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { T } from "./i18n";
 
-export type Project = { slug: string; name: string; root: string; missing: boolean; language: string; about: string };
+export type Project = { slug: string; name: string; root: string; missing: boolean; language: string; about: string; serverSync?: boolean };
 export type Projects = { projects: Project[]; current: string; error?: string; values?: Record<string, string>; created?: string };
 
 export type Fact = { id: string; text: string; label?: string; status: string; origin: string; conflict_with?: string[]; diff?: string };

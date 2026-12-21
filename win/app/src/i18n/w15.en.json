@@ -122,5 +122,7 @@
   "w15.move.to": "Move to",
   "w15.move.busy": "Moving...",
   "w15.move.none": "There is no other project yet. Add one with New project or in Settings > Projects.",
-  "w15.move.hint": "The transcript, the notes, the tips, the recording and the call's tasks move with it; it leaves its series. Not during a call."
+  "w15.move.hint": "The transcript, the notes, the tips, the recording and the call's tasks move with it; it leaves its series. Not during a call.",
+  "problem.sync": "The call could not be synced.",
+  "w15.sync.hint": "The call's notes, decisions, tasks, risks, the Meeting Sheet and its numbers go to your Pacenote account after the call. Never the audio, the transcript or the tips. Needs a Pacenote account."
 }

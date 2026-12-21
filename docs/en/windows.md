@@ -167,6 +167,10 @@ Every call in the recent list opens its call page:
 - Export... builds a document from the notes: choose Word or Markdown and the sections (and the transcript if you want
   it), edit the text, then save where the Windows Save dialog says. Edits change only
   the export, never the notes. Notion and Google Docs export come with those integrations.
+- Pacenote server: with Settings > Projects > Sync to Pacenote server on for the call's project (off by default) and
+  a Pacenote account signed in, the call's notes, decisions, tasks, risks, its Meeting Sheet and its numbers go to the
+  server after the call, as on the Mac; never the audio, the transcript, the tips or the participants' emails. The
+  call page's Server line says synced, waiting or why not, with Sync now; Don't sync this call keeps one call back.
 - Change project... moves the call to another project of yours: the transcript, the notes, the tips, the recording and
   the call's tasks go to the same call folder in the new project, and the call leaves its series. A file with the same
   name already there stops the move before anything moves. Never during a call.
