@@ -280,5 +280,20 @@
   "launch.whereInstead",
   "launch.more",
   "launch.failed",
-  "launch.remember"
+  "launch.remember",
+  "tr.speakers",
+  "tr.minutes",
+  "tr.samePerson",
+  "tr.remember",
+  "tr.save",
+  "transcript.spk.name",
+  "transcript.spk.rename",
+  "transcript.spk.typeName",
+  "transcript.spk.saidBy",
+  "transcript.spk.saidByTitle",
+  "transcript.spk.side",
+  "transcript.spk.team",
+  "transcript.spk.client",
+  "transcript.spk.noVoices",
+  "transcript.spk.failed"
 ]

@@ -188,6 +188,11 @@ Every call in the recent list opens its call page:
   from there), the call's folder too when it holds only this call; its tasks leave the tracker. Never during a call.
   A call with a copy on the Pacenote server offers "Also delete its copy on the Pacenote server" (ticked): the server
   copy goes first, and if the server refuses (signed out, offline), nothing is deleted, so you can try again.
+- The Transcript tab lists the call's speakers, as the Mac's call page does: give one a name (a name another speaker
+  of this call already has merges the two), pick Team or Client, Same person as... to merge, and Remember this voice
+  for the voices library. Said by... on a line moves it to a speaker of this call or to a new person. The changes go
+  to the named transcript and the voices library; a call recorded before Pacenote kept voice prints changes only the
+  names. Not during a call.
 - When you rename the speakers after the notes were written, the Summary and Transcript tabs say the notes still use
   the old names and offer Rewrite notes, which writes them again with the new names.
 

@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: fix the speakers on the call page.** The Transcript tab names the speakers, merges two that are the same person, sets Team or Client and Remember this voice, and moves a line to the right person with Said by..., as on the Mac.
 - **Windows: Delete call also deletes the copy on the Pacenote server.** For a call that was sent to the server, Delete call... offers to remove that copy first; if the server refuses, nothing is deleted.
 - **Windows: recording starts when the other side speaks.** Start call > Start recording has the Mac's When the other side speaks (the default) and Right away; while the call waits, Start now in the tips window, the call strip or the main window starts it.
 - **Windows: End call ends the call at once.** What is still to transcribe is finished in the background and you can start the next call; the notes follow once it is done, and a quit meanwhile is finished at the next start. A call whose recorder stopped by itself ends too.

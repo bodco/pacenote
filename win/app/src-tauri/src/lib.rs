@@ -2222,6 +2222,51 @@ fn export_name(title: &str) -> String {
     if s.trim().is_empty() { "Call".into() } else { s.trim().to_string() }
 }
 
+/// W15 (A14): the call page's speakers (`view`) and one change of them (`edit` with a step): the core's
+/// `livetips_m0.call_speakers` checks the step and plans it (a name another speaker has is a merge), the recorder's
+/// `fromfile.py edit` applies it (speakers.json, named.md, the voices library); the page gets the new view. Never while
+/// a call runs.
+#[tauri::command]
+async fn pn_call_speakers(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String, step: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    if op != "view" && op != "edit" {
+        return Err("Unknown step".into());
+    }
+    let flags = if op == "edit" { speakers::step_args(step.as_ref().ok_or("Unknown step")?)? } else { vec![] };
+    if op == "edit" && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
+        return Err("A call is running: change the speakers after the call".into());
+    }
+    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || {
+        let cfg: serde_json::Value = std::fs::read(data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let me = cfg.get("me_label").and_then(|v| v.as_str()).unwrap_or("Me").to_string();
+        let view = |core: &sidecar::Core| {
+            let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_speakers");
+            c.arg("view").arg("--md").arg(&md).args(["--me", &me]);
+            one_shot(c)
+        };
+        if op == "view" {
+            return view(&core);
+        }
+        let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_speakers");
+        c.arg("plan").arg("--md").arg(&md).args(&flags);
+        let plan = one_shot(c)?;
+        if plan["ok"] != serde_json::json!(true) {
+            return Ok(plan);
+        }
+        let args: Vec<String> = plan["args"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let python = setup::venv_python(&data);
+        let done = one_shot(speakers::edit_cmd(&python, &data, &md, &args)?)?;
+        if done["ok"] != serde_json::json!(true) {
+            return Ok(serde_json::json!({"ok": false, "error": done["error"].as_str().unwrap_or("edit")}));
+        }
+        let mut v = view(&core)?;
+        v["voicesLearned"] = done["voices"].clone();
+        Ok(v)
+    })
+    .await
+}
+
 /// W15 (A14): the speakers were changed after the notes were written (`<stem>.speakers.json` edited_at newer than the
 /// notes): the call page offers Rewrite notes.
 #[tauri::command]
@@ -2778,7 +2823,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open,
+        .invoke_handler(tauri::generate_handler![pn_overview, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,

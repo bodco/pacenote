@@ -136,11 +136,15 @@ export function RewriteBar({ c, id }: { c: Ctx; id: string }) {
   const [running, setRunning] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    optional<boolean>("pn_notes_stale", { id }).then((r) => r.available && setStale(r.value), () => {});
+    const check = () => optional<boolean>("pn_notes_stale", { id }).then((r) => r.available && setStale(r.value), () => {});
+    check();
+    // W15 (A14): a speakers change on this page makes the notes out of date at once
+    const changed = (e: Event) => { if ((e as CustomEvent).detail === id) check(); };
+    window.addEventListener("pn:speakers-changed", changed);
     const sub = listen<{ ok: boolean; error: string | null }>("pn://call-notes", (e) => {
       if (e.payload.ok) { setRunning(false); setStale(false); } else if (e.payload.error) { setRunning(false); setErr(e.payload.error); }
     });
-    return () => { sub.then((f) => f()); };
+    return () => { sub.then((f) => f()); window.removeEventListener("pn:speakers-changed", changed); };
   }, [id]);
   if (!stale && !running) return null;
   const start = () => {

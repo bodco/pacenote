@@ -317,6 +317,36 @@ describe("the call page", () => {
     expect(calls.some((c) => c.cmd === "pn_call_notes")).toBe(false);
   });
 
+  it("W15 (A14): names, sides, merges and Said by go to the core by the call's id, and the lines follow", async () => {
+    const view = (name: string | null) => ({ ok: true, editable: true, voices: true, editedAt: null,
+      speakers: [{ id: "S1", name, display: name ?? "Speaker 1", seconds: 120, side: null, remember: true, lines: 1, suggestions: ["Mike"] },
+                 { id: "S2", name: "Emily", display: "Emily", seconds: 30, side: "client", remember: false, lines: 1, suggestions: [] }],
+      lines: [{ t: "10:00:05", who: name ?? "Speaker 1", sid: "S1", me: false, text: "We need the budget" },
+              { t: "10:00:09", who: "Me", sid: null, me: true, text: "Sure" }] });
+    answers.pn_call_speakers = (a: unknown) => ((a as { op: string }).op === "view" ? view(null) : view("Mike"));
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
+    expect((await screen.findAllByTestId("speaker")).map((x) => x.getAttribute("data-sid"))).toEqual(["S1", "S2"]);
+    expect(screen.getByTestId("transcript").textContent).toContain("Speaker 1");
+    fireEvent.change(screen.getByLabelText("Name: Speaker 1"), { target: { value: "Mike " } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Rename" })[0]!);
+    await waitFor(() => expect(screen.getByTestId("transcript").textContent).toContain("Mike"));
+    expect(invoke).toHaveBeenCalledWith("pn_call_speakers", { id: expect.any(String), op: "edit", step: { rename: "S1=Mike" } });
+    fireEvent.change(screen.getByLabelText("Side: Mike"), { target: { value: "team" } });
+    expect(invoke).toHaveBeenCalledWith("pn_call_speakers", { id: expect.any(String), op: "edit", step: { side: "S1=team" } });
+    await waitFor(() => expect(screen.getByLabelText("Same person as… Emily")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Same person as… Emily"), { target: { value: "S1" } });
+    expect(invoke).toHaveBeenCalledWith("pn_call_speakers", { id: expect.any(String), op: "edit", step: { merge: "S2=S1" } });
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Said by…" })).toHaveLength(1));    // the PM's own line has none
+    fireEvent.click(screen.getByRole("button", { name: "Said by…" }));
+    fireEvent.change(screen.getByLabelText("Who said this? 10:00:05"), { target: { value: "Emily" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(invoke).toHaveBeenCalledWith("pn_call_speakers", { id: expect.any(String), op: "edit", step: { line: "10:00:05=Emily" } });
+    answers.pn_call_speakers = new Error("A call is running: change the speakers after the call");
+    fireEvent.click(screen.getAllByRole("checkbox", { name: "Remember this voice" })[0]!);
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not change the speakers: A call is running");
+  });
+
   it("shows the transcript with a filter and the tips shown", async () => {
     await open();
     fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
