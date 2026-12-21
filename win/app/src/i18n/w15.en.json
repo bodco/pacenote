@@ -135,5 +135,6 @@
   "problem.openMeeting": "Could not open the meeting.",
   "w15.delete.server": "Also delete its copy on the Pacenote server",
   "w15.delete.serverFailed": "The copy on the Pacenote server was not deleted ({why}), so nothing was deleted. Try again, or untick the server.",
-  "problem.speakers": "Could not read the speakers of this call."
+  "problem.speakers": "Could not read the speakers of this call.",
+  "w15.firstCheck.later": "You can go on: Settings > Help and diagnostics checks again later."
 }

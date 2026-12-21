@@ -13,6 +13,7 @@ import { OnYouCard } from "./onyou";
 import { LocalAiCard } from "./localai";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
 import { LaunchPanel } from "./launch";
+import { FirstCheck } from "./w15help";
 import { noAi } from "./account";
 import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
@@ -169,6 +170,7 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
           <Title id="h">{t("firstrun.welcome.title")}</Title>
           <p>{t("firstrun.welcome.body")}</p>
           <p className="note">{t("firstrun.welcome.privacy")}</p>
+          <FirstCheck t={t} />
         </section>
       )}
       {name === "engine" && (

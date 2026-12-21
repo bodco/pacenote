@@ -56,6 +56,20 @@ describe("first run", () => {
     expect(localStorage.getItem("pn.firstrun.done")).toBe("1");
   });
 
+  it("checks this PC quietly on the first screen and offers Copy diagnostics when one is not right (F10)", async () => {
+    answers.pn_diagnostics = { ok: true, text: "Pacenote 0.1.0 diagnostics",
+      rows: [{ id: "windows", state: "ok", detail: "Windows 11" }, { id: "audio_helper", state: "fail", detail: "blocked by Smart App Control", fix: "settings" }] };
+    render(<App />);
+    const box = await screen.findByTestId("first-check");
+    expect(box.querySelectorAll("li")).toHaveLength(2);
+    expect(box.textContent).toContain("blocked by Smart App Control");
+    expect(box.textContent).not.toContain("Windows 11");
+    expect(box.textContent).toContain("Audio helper (microphone and call sound)");
+    expect(screen.getByText("Next")).toBeTruthy();
+    fireEvent.click(screen.getByText("Copy diagnostics"));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_diagnostics" && (c.args as { op: string }).op === "text")).toBe(true));
+  });
+
   it("uses the mic check when this build has it", async () => {
     answers.pn_mic_check = { ok: true };
     localStorage.setItem("pn.firstrun.step", "3");
