@@ -707,7 +707,7 @@ fn quiet(c: &mut Command) -> &mut Command {
 }
 
 /// Runs a step, its output line by line to `on_line`; the error is the last lines it printed.
-fn run_lines(c: &mut Command, on_line: &mut dyn FnMut(&str)) -> Result<(), String> {
+pub(crate) fn run_lines(c: &mut Command, on_line: &mut dyn FnMut(&str)) -> Result<(), String> {
     let mut child = quiet(c).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     let _ = crate::job::adopt(&child);
     let err = child.stderr.take().unwrap();

@@ -328,6 +328,32 @@ Pacenote account, for your phone only; when a call you prepared in the current p
 goes too (never the Verbatim text, researched pages or the brief), only for a project that syncs to the server and is
 not private by default. Turning it off, unticking or signing out removes your events and sheets from the server.
 
+## AI
+
+Settings > AI chooses the AI of each job (preparation, during the call, after the call) from the ones you connected,
+as on the Mac: the Claude API key, your Claude account (Claude Code), your ChatGPT account (the Codex CLI), an OpenAI or
+Gemini key, or a local model through Ollama (never for live tips, it is too slow for a call). Paste an OpenAI or Gemini
+key there; it is kept in Windows Credential Manager and only reaches the AI process that needs it. Sign in opens the
+Claude or ChatGPT sign-in in a console window. A newly connected account takes the preparation and after the call; a
+job whose AI goes away moves to one that is there. With Switch to the next AI automatically on, a job that hits a usage
+limit, no credit, a rejected key or a sign-out goes to the next AI in the order you set, and back once its own answers.
+The dot next to the title is green when every job has a working AI, amber when an AI no job uses is out, red when a
+key was rejected, the credit is gone or a job has no AI; the lines under it say which and what to do. Check now asks
+one AI a one-word question. The OpenAI and Gemini model of each job comes from the provider's own list (with your key,
+kept for 6 hours), newest first; a model with no known price is marked.
+
+Settings > Spending also has a monthly limit for each AI key you saved (Claude, OpenAI, Gemini; 0 is none) with the
+share that alerts you (80 % by default). The spend is what this PC's jobs paid through the keys this month (the
+accounts are paid by their plans and are not counted). A notice comes once a month at the alert share and once at the
+limit, and from the limit on Pacenote stops using that key until next month or until you raise the limit; the other
+AIs take over if the switch is on.
+
+The call agent (Settings > Call agent, off by default) keeps one Claude agent for the whole call that looks through
+your project for a question the brief does not answer. It needs its component, the Claude Agent SDK (about 320 MB):
+Install the call agent downloads exactly the pinned packages, each checked against its SHA-256, into the speech
+engine's Python; Remove the call agent takes it out again. It runs on your Claude API key only and never on your
+Claude account; without the component, the key or with Claude's monthly limit reached, the quick lookup answers.
+
 ## The tips window
 
 The tips window's buttons work as on the Mac: rate a tip (used, partly, not useful, with a reason), edit or hide a
@@ -492,7 +518,6 @@ local build without a key says so. The installer itself is on the download page,
 
 Notion's registers (decisions, risks, tasks) and its local copy, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
 tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, the company playbook and moving a project to another organization,
-the call agent,
 the menu's other items and the other team views. See docs/parity.md for the plan.
 
 ## Files and logs

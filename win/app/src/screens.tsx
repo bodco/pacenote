@@ -14,6 +14,7 @@ import { LocalAiCard } from "./localai";
 import { MemoryCard } from "./memory";
 import { ViewsCard } from "./team";
 import { HomeTeam, TeamCalendarLine, WhoseCalls, useTeamHome } from "./teamcal";
+import { AiCard } from "./aiview";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
 import { LaunchPanel } from "./launch";
 import { FirstCheck } from "./w15help";
@@ -374,6 +375,7 @@ export function Settings({ c }: { c: Ctx }) {
       <Title id="h">{t("settings.title")}</Title>
       <SettingsSearch t={t} within={page} />
       <AccountCard t={t} lang={c.lang} />
+      <AiCard t={t} lang={c.lang} />
       <section className="card" aria-labelledby="h-key">
         <h2 id="h-key">{t("settings.key.title")}</h2>
         {c.hasKey ? (
