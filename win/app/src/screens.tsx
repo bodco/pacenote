@@ -11,6 +11,7 @@ import { W15SettingsCards } from "./w15settings";
 import { DictionaryCard } from "./dictionary";
 import { OnYouCard } from "./onyou";
 import { LocalAiCard } from "./localai";
+import { MemoryCard } from "./memory";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
 import { noAi } from "./account";
 import { Markdown } from "./markdown";
@@ -368,6 +369,7 @@ export function Settings({ c }: { c: Ctx }) {
       <DictionaryCard t={t} />
       <EngineCard c={c} />
       <LocalAiCard t={t} />
+      <MemoryCard t={t} lang={c.lang} />
       <RecordingSettings t={t} report={c.report} />
       <AnswerCards t={t} report={c.report} />
       <section className="card" aria-labelledby="h-model">

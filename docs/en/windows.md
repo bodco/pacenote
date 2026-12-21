@@ -240,7 +240,18 @@ the computer has is named but not used yet), Ollama (running, with its models, i
 tips always use the cloud AI. While the model is missing, Install the model downloads it (about 590 MB, the same files
 as on the Mac, each checked before it is used). Then the model runs on this PC when a call needs it: it checks which
 tips you said for the call's numbers and matches topics by meaning, and it stops by itself after 10 minutes without
-use. No text leaves the PC for it. Project memory (indexing the project folders) comes later.
+use. No text leaves the PC for it.
+
+## Project memory
+
+Settings > Project memory works as on the Mac: Pacenote remembers who and what your calls, notes and files mention, per
+project, in a memory file on this PC (`<data>\evidence`, never inside the project folder). It is on by default. The
+memory is brought up to date after a call's notes, 10 minutes after files in the project folder change (looked at every
+10 minutes), and at most once an hour while the PC is idle and plugged in; never during a call. Update now updates one
+project at once, Pause updates stops the background ones, Delete memory removes a project's memory and keeps your files.
+The background update sends nothing to an AI; before a preparation the AI reads only the few documents closest to its
+meeting, and the Meeting Sheet then lists the related items from the memory. Live tips and the call's notes use the
+same memory.
 
 ## The tips window
 
@@ -401,8 +412,7 @@ local build without a key says so. The installer itself is on the download page,
 ## Not on Windows yet
 
 Notion's registers (decisions, risks, tasks) and its local copy, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
-tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, organizations, project memory (the
-model is installed, the indexing of the project folders is not), the call agent,
+tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, organizations, the call agent,
 the menu's other items and the team views. See docs/parity.md for the plan.
 
 ## Files and logs
