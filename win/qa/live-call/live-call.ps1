@@ -23,8 +23,11 @@ param(
     [string]$Lock = (Join-Path $HOME 'code\Bodco\Pacenote\private\team\locks\windows-dev.lock'),
     [string]$Secrets = (Join-Path $HOME 'work\Secrets\secrets.env'),
     [int]$NotesTimeout = 300,
-    # a Dev installer to put in place under the lock first (other sessions install theirs between runs)
+    # a Dev installer to put in place under the lock first (other sessions install theirs between runs); a folder
+    # (the build's bundle\nsis) means its newest installer, since the file name carries the app version
     [string]$Installer = '',
+    # the commit the installed build must report in core\VERSION (default: this checkout's HEAD); 'any' skips the check
+    [string]$Expect = '',
     # the update path: this older installer first, its recorder without bin\pnmedia.exe (as before W14), then -Installer
     [string]$UpdateFrom = ''
 )
@@ -262,10 +265,18 @@ try {
         catch { if ($waited -ge 1800) { throw "windows-dev.lock is held: $(Get-Content $Lock -ErrorAction SilentlyContinue)" }; if ($waited % 60 -eq 0) { Log "waiting for windows-dev.lock ($(Get-Content $Lock -ErrorAction SilentlyContinue))" }; Start-Sleep 10; $waited += 10 }
     }
     Log "lock taken; AI route: $Ai; call: $Title ($($tl.seconds) s of audio)"
+    if ($Installer -and (Test-Path $Installer -PathType Container)) {
+        $pick = Get-ChildItem $Installer -Filter '*_x64-setup.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $pick) { throw "no *_x64-setup.exe in $Installer" }
+        Note "installer: $($pick.Name), built $($pick.LastWriteTime.ToString('HH:mm'))"; $Installer = $pick.FullName
+    }
+    if (-not $Expect) { $Expect = (git -C $PSScriptRoot rev-parse --short=8 HEAD 2>$null) }
+    $verOld = ''
     if ($UpdateFrom) {
         if (-not ($Installer -and (Test-Path $UpdateFrom))) { throw "-UpdateFrom needs an older installer at $UpdateFrom and -Installer" }
         $ip = Start-Process -FilePath $UpdateFrom -ArgumentList '/S' -PassThru -Wait
-        Check 'update path: the older Dev build installs' ($ip.ExitCode -eq 0) "exit $($ip.ExitCode); $(Get-Content (Join-Path (Split-Path $App) 'core\VERSION') -ErrorAction SilentlyContinue)"
+        $verOld = Get-Content (Join-Path (Split-Path $App) 'core\VERSION') -ErrorAction SilentlyContinue
+        Check 'update path: the older Dev build installs' ($ip.ExitCode -eq 0) "exit $($ip.ExitCode); $verOld"
         # an install from before W14 had no bin\pnmedia.exe: the update must bring it without a reinstall from Settings
         $pm = Join-Path $Data 'bin\pnmedia.exe'
         if (Test-Path $pm) { Move-Item -Force $pm "$pm.qa-before-update" }
@@ -279,6 +290,9 @@ try {
     # other sessions install their own Dev builds: the report names the one this run drove
     $ver = Get-Content (Join-Path (Split-Path $App) 'core\VERSION') -ErrorAction SilentlyContinue
     Note "installed Dev build: $(if ($ver) { $ver } else { 'unknown (no core\VERSION)' })"
+    # a run must drive the build it was asked for: a wrong or stale installer fails here, not 60 checks later
+    if ($Installer -and $Expect -ne 'any') { Check "the installed build is the one asked for ($Expect)" ([bool]$ver -and [bool]$Expect -and ($ver -match "-$([regex]::Escape($Expect))$")) "core\VERSION $ver" }
+    if ($UpdateFrom) { Check 'update path: the update installed another build than the older one' ([bool]$ver -and $ver -ne $verOld) "$verOld -> $ver" }
     if ($Ai -eq 'api') {
         if ([PnWin]::CredExists($CredTarget)) { Note 'the Dev line already had a Claude key in Credential Manager: used it, left it' }
         else {
