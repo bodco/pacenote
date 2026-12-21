@@ -262,5 +262,9 @@
   "auth.2fa.code.field",
   "auth.2fa.err.expired",
   "auth.lock.unlock",
-  "common.continue"
+  "common.continue",
+  "usage.privacy",
+  "telemetry.toggle",
+  "telemetry.toggle.sub",
+  "telemetry.preview"
 ]
