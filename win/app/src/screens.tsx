@@ -24,6 +24,7 @@ import { UpNext } from "./UpNext";
 import { GoogleCalendar } from "./GoogleCalendar";
 import { NotionAfterCall, NotionCard } from "./Notion";
 import { DriveCard } from "./Drive";
+import { HubSpotCard } from "./HubSpot";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 import { ShortcutsCard } from "./ShortcutsCard";
 import { ContinueButton } from "./continue";
@@ -365,6 +366,7 @@ export function Settings({ c }: { c: Ctx }) {
       <ProjectsSettings c={c} />
       <GoogleCalendar c={c} />
       <NotionCard c={c} />
+      <HubSpotCard c={c} />
       <W15SettingsCards t={t} lang={c.lang} />
       <DictionaryCard t={t} />
       <EngineCard c={c} />

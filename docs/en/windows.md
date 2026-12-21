@@ -424,6 +424,26 @@ default in Settings forgets the folder so the next copy makes My Drive > Pacenot
 The PDF of a Meeting Sheet is printed by Microsoft Edge, which comes with Windows, in the background without a
 print dialog, the way the Mac makes it with WebKit.
 
+## HubSpot
+
+Settings > HubSpot connects a portal with a HubSpot Service key (in HubSpot: Settings > Integrations > Service keys,
+with the CRM read and write scopes for companies, contacts, deals and owners). Pacenote checks the key with HubSpot
+first and keeps it in Windows Credential Manager; Test connection names the portal, and a missing scope is named in
+plain words. Disconnect removes the key; the calls keep their links.
+
+With HubSpot connected, Prepare finds the participants' emails in the call's context, looks up their contacts, the
+company by their domain (never a free-mail domain or one of your own Google accounts' domains) and its open deal
+updated last, and adds a short "From HubSpot" page to the brief: the company, the deal with its stage, amount, close
+date and next step, the contacts, the last ten activities and the open tasks, with the time it was taken.
+
+On the call page, the HubSpot part links the call (from the participants' emails the call keeps, or a contact you find
+by name, email or company when nothing matched) and Update HubSpot shows what will be written before anything is:
+a note with the summary, decisions and next steps of the notes, the Call (logged once, an update the next time), the
+deal's next step and a follow-up task. The transcript goes only into the note and only when you tick it. Nothing is
+written to another portal than the one the call was linked in. Undo the last update takes it back within 24 hours:
+the note and the task are deleted, the deal's next step and an updated Call get their old values back. Each write is
+a line in the call's `.crm-log.json`; the link is `.crm.json` and the brief's page `.crm.md`, next to the call.
+
 ## Updates
 
 Prod and Dev each have their own signed feed, next to the line's Mac download: Prod at
@@ -434,7 +454,7 @@ local build without a key says so. The installer itself is on the download page,
 
 ## Not on Windows yet
 
-Notion's registers (decisions, risks, tasks) and its local copy, HubSpot, Google Docs, the Outlook calendar, the meeting title in the offer to start
+Notion's registers (decisions, risks, tasks), HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
 tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, organizations, project memory (the
 model is installed, the indexing of the project folders is not), the call agent,
 the menu's other items and the team views. See docs/parity.md for the plan.
