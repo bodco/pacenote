@@ -645,7 +645,8 @@ phone's write sets the call's `updated_at`, so the call is in the next `/v1/sync
   `<!-- pn-phone-note:ID -->`), record the id and text in `<stem>.phone-notes.json`, confirm. Each step repeats safely.
   The notes file is never created from a phone note (it waits for the AI notes), a call that is not on this Mac stays on the
   server and is read once it is there (`server-sync-phone-pending.json`), and a rewrite of the notes puts the taken
-  notes back from the ledger.
+  notes back from the ledger. The ledger holds the same text as the notes file and no voice data, so its server
+  storage class is `upload` in `sx3/classify.py`, the same class as `.notes.md`.
 
 PRIVACY sentence, DRAFT, not published (publishing needs the owner's word), for the time a phone note is on the server:
 EN: "A note you add on the phone after a call stays on the Pacenote server, encrypted, only until your Mac has taken it
