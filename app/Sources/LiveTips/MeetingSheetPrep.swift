@@ -255,8 +255,7 @@ struct SheetQuickView: View {
             VStack(alignment: .leading, spacing: 8) {
                 projectRow
                 meetingRows
-                row(L("sheet.ui.row.preset"), draft.preset?.name ?? draft.presetID,
-                    (draft.preset?.blocks ?? []).map { SheetLibrary.shared.title($0) }.prefix(5).joined(separator: ", "), ok: true, fix: nil)
+                presetRow
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(L("sheet.ui.row.size")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text3).frame(width: Self.quickLabelW, alignment: .leading)
                     Text(L(tooMuch ? "sheet.ui.size.tooMuch" : "sheet.ui.size.fits") + " · " + L("sheet.quick.runsOn", ["route": AIRoute.name(draft.route)]))
@@ -405,6 +404,28 @@ struct SheetQuickView: View {
         .padding(.vertical, 2)
     }
 
+    /// The preset is changed right here, as the project is (owner 22.12); the same change as a chip of Expert step 1.
+    /// Quick stays Quick whatever the preset's own mode is; the blocks of the picked preset are named under it.
+    private var presetRow: some View {
+        let shared = SheetLibrary.shared.presets.filter { !$0.mine }, mine = SheetLibrary.shared.presets.filter(\.mine)
+        let blocks = (draft.preset?.blocks ?? []).map { SheetLibrary.shared.title($0) }.prefix(5).joined(separator: ", ")
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(L("sheet.ui.row.preset")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text3).frame(width: Self.quickLabelW, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Picker(L("sheet.ui.row.preset"), selection: Binding(get: { draft.presetID }, set: { draft.pickPreset($0) })) {
+                    if draft.preset == nil { Text(draft.presetID).tag(draft.presetID) }      // a preset of mine deleted since
+                    ForEach(shared) { p in Text(p.name).tag(p.id) }
+                    if !mine.isEmpty {
+                        Section(L("sheet.ui.s1.myPresets")) { ForEach(mine) { p in Text(p.name).tag(p.id) } }
+                    }
+                }.labelsHidden().fixedSize()
+                if !blocks.isEmpty { Text(blocks).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+    }
+
     /// 0.10.0 (Meeting Sheet, folders): folder lines are long, one per line; plain titles stay comma-separated.
     private var s3Sep: String { draft.sources.filter(\.checked).prefix(3).contains { $0.folder != nil } ? "\n" : ", " }
 
@@ -412,27 +433,6 @@ struct SheetQuickView: View {
         var parts = [m.callType == "presentation" ? L("start.type.presentation") : m.callType == "interview" ? L("callSettings.type.interview") : L("sheet.ui.live.regular")]
         if m.salesActive { parts.append(L("page.salesMode")) }
         return parts.joined(separator: " · ")
-    }
-
-    private func row(_ k: String, _ v: String, _ sub: String, ok: Bool, fix: String?, add: Bool = false) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(k).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text3).frame(width: Self.quickLabelW, alignment: .leading).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(v).font(PN.Font.body).foregroundStyle(PN.C.text)
-                if !sub.isEmpty { Text(sub).font(PN.Font.caption).foregroundStyle(ok ? PN.C.text3 : PN.C.pending).fixedSize(horizontal: false, vertical: true) }
-            }
-            Spacer()
-            Label(ok ? L("sheet.ui.ok") : L("sheet.ui.needsYou"), systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(PN.Font.caption.weight(.semibold)).foregroundStyle(ok ? PN.C.turn : PN.C.pending).fixedSize()
-            if add { Button(L("sheet.ui.quick.add")) { draft.chooseFiles() }.buttonStyle(.pnTertiary) }      // 0.10.1 (A5)
-            if let f = fix {
-                Button(L("sheet.ui.fix")) {
-                    draft.mode = .expert
-                    draft.step = f == "sources" ? 3 : 4
-                }.buttonStyle(.pnSecondary)
-            }
-        }
-        .padding(.vertical, 2)
     }
 
     private func startCall() {
@@ -876,7 +876,7 @@ struct SheetMeetingStep: View {
 
     private func presetChip(_ p: SheetPresetInfo) -> some View {
         let on = draft.presetID == p.id
-        return PrepChip(on: on, action: { draft.applyPreset(p.id); draft.presetSuggested = false }) {
+        return PrepChip(on: on, action: { draft.pickPreset(p.id) }) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(p.name).font(th.homeText(15, .semibold)).lineLimit(1)
                 Text(p.mode == "expert" ? L("ea.s1.mode.expert") : L("ea.s1.mode.quick")).font(th.homeMono(10)).opacity(0.7)

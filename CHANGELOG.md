@@ -93,6 +93,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## 0.34.2 (2026-12-22)
 
+- **The preset can be changed in Quick.** Get ready > Quick > Setup > Change has a Preset list next to Project, with the shared presets and your own; before, it only named the preset and a change needed Expert. Quick stays Quick, and the series remembers your choice.
 - **Tips repeat the previous answer less.** A tip on a question already answered is recognised when the AI names the topic in other words or marks the repeat as urgent; a question with a new name or number still gets its own tip (PB-316).
 - **Hanging up stops the call sooner.** After the meeting app lets go of the microphone, the call now stops once the system sound has been quiet for 20 seconds instead of 60 (about 30 seconds after you hang up in all). A webinar or a recording that keeps playing still never stops the call. Mac and Windows.
 - **app.log says why a meeting did not open on Start call.** Pacenote now writes what it found on this Mac (Chrome profiles, the Google Meet app, the ways it offered) and why it opened nothing (no calendar event, no meeting link, the setting is off), so a missing "Where to open the meeting" panel can be traced from one call.

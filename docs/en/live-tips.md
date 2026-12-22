@@ -3299,7 +3299,8 @@ without prep before a sheet exists; Start call, Refresh and Export once it does;
 
 **Presets.** A preset picks the blocks and what "ready" means: Sales intro, Upsell, Repeat call, Client sync,
 Internal or presentation, Stand-up, Interview and Blank. On Expert step 1 they are chips with their mode (expert or
-quick), with the suggested one named under them. On the Blocks step the shown blocks are listed under My focus (drag
+quick), with the suggested one named under them. In Quick, **Setup > Change** has the same list as a **Preset** picker
+(0.34.2); Quick stays Quick whichever preset you pick. On the Blocks step the shown blocks are listed under My focus (drag
 to reorder, the eye hides a block for this meeting, hidden ones are listed crossed out and come back with their eye),
 and the right column shows what **Ready means** for the preset and **Save as my preset** with its name, right on the
 page. It keeps your own set (Settings > Meeting Sheet renames, duplicates and deletes them).

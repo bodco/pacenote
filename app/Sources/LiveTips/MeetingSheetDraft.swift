@@ -251,6 +251,13 @@ final class SheetDraft: ObservableObject {
         return ""
     }
 
+    /// The PM picks a preset (Quick: Setup > Preset; Expert: a chip of step 1): it is theirs from now on, so the library
+    /// that loads later does not put the suggested one's blocks back. The view (Quick or Expert) does not change.
+    func pickPreset(_ id: String) {
+        applyPreset(id)
+        presetSuggested = false
+    }
+
     func applyPreset(_ id: String) {
         let lib = SheetLibrary.shared
         presetID = id
