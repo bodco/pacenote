@@ -2708,7 +2708,9 @@ always shown: the headline loses that sentence, or says
 "The prepared answer no longer holds: ...", and the project search no longer hands the claim to the answer. A prepared
 HELP NOW answer card that states the claim is not shown; the model's answer comes instead. When you say the
 opposite of what the search just found ("the templates are hardcoded" against "editable in the Admin Panel"), one tip
-"The search found otherwise: ..." shows it once, and the search's answer stays. Each fact gets its tip once a call.
+"The search found otherwise: ..." shows it once, and the search's answer stays. While that answer is still on screen
+(less than 5 minutes old and not taken away) the tip is not shown, so it never sits on top of the answer it disputes. Each fact
+gets its tip once a call.
 Your own text is left as it is: the agenda lines, your speech and the call summary still read as you prepared them.
 The rules are in `rules/diet.yaml > contested`.
 
