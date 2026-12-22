@@ -5115,8 +5115,9 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   model of the tips. The quick preliminary answer stays on the tips model. With a ChatGPT account (Codex) the model is
   fixed by Codex, and the thread says so.
 - **A local model that is not running.** If the preparation way is a model on this computer (Ollama) and it cannot be
-  reached, the search tries the next way that is switched on in Settings > AI (the order you set there) and the answer
-  records which way gave it (its way and "switched from local"). If only the local model is switched on, the search never
+  reached, the search tries the next way that is switched on in Settings > AI (the order you set there). The search's
+  record keeps which way it switched to and that it switched from the local model; the tips window does not show this
+  yet. If only the local model is switched on, the search never
   goes to an API: the thread says **Search failed** and you can ask again once the local model runs. A model that is
   running but gives a bad answer or times out is not switched.
 - **Cost.** There is no limit on the number of questions in a call. Only the spending limit from Settings applies; when
