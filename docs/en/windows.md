@@ -452,6 +452,16 @@ one, Escape clears it.
 
 The settings are kept in `settings.json` in the data folder and reach the tips engine at the start of each call.
 
+Data folder shows where the settings, logs, the speech engine and the models are (`%APPDATA%\LiveTips` until you move
+it) and moves them to another folder, for example on a larger drive. Type the full path of a folder inside a folder
+that exists and choose Move here; Pacenote moves the data when it starts again (Restart now does it at once, after the
+call). Nothing at the new place is overwritten: when the folder already holds an item of the same name, or Pacenote
+cannot write there, nothing moves and Data folder says why. Every item is copied and checked file by file before its
+old copy is deleted, and Pacenote uses the new folder only when all of it is there; a move that was interrupted (a
+drive pulled out, the PC turned off) is redone at the next start, and until then the data is read from the old folder. `%APPDATA%\LiveTips` keeps only `location.json`, which names the folder in use. When that folder is
+not there (a drive not plugged in), Pacenote uses `%APPDATA%\LiveTips` until it is back. Move back to the default
+folder takes the data home. Calls and notes stay in your project folders either way.
+
 ## Help and diagnostics
 
 Settings > Help and diagnostics:

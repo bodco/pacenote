@@ -19,6 +19,7 @@ import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesvi
 import { LaunchPanel } from "./launch";
 import { FirstCheck } from "./w15help";
 import { WhatsNewCard } from "./whatsnew";
+import { DataFolderCard } from "./datafolder";
 import { noAi } from "./account";
 import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
@@ -405,6 +406,7 @@ export function Settings({ c }: { c: Ctx }) {
       <W15SettingsCards t={t} lang={c.lang} />
       <DictionaryCard t={t} />
       <EngineCard c={c} />
+      <DataFolderCard t={t} />
       <LocalAiCard t={t} />
       <MemoryCard t={t} lang={c.lang} />
       <RecordingSettings t={t} report={c.report} />
