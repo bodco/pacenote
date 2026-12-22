@@ -246,6 +246,10 @@ Every call in the recent list opens its call page:
   confirm as this call's is only named: open it in Notion to delete it. If Notion refuses, nothing is deleted.
   Made from this call lists the decision and risk pages the call made in Notion; they stay unless you tick "Also
   delete what this call made in Notion", and then they go to Notion's trash before the call's page.
+  A call logged to HubSpot offers its HubSpot call activity (ticked) and, under Made from this call, the notes and
+  tasks Pacenote created for it (kept unless you tick "Also delete what this call made in HubSpot"). Only items still
+  as Pacenote wrote them are deleted, and only in the portal they were written to; one changed in HubSpot since, or
+  written before this version, stays (delete it by hand in HubSpot). If HubSpot refuses, nothing is deleted.
 - The Transcript tab lists the call's speakers, as the Mac's call page does: give one a name (a name another speaker
   of this call already has merges the two), pick Team or Client, Same person as... to merge, and Remember this voice
   for the voices library. Said by... on a line moves it to a speaker of this call or to a new person. The changes go

@@ -2406,10 +2406,10 @@ async fn pn_call_followup(
 /// the call's items out of its register (`livetips_m0.call_files`); never while a call runs.
 #[tauri::command]
 async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String) -> Result<serde_json::Value, String> {
-    if !["select", "delete", "notion_plan", "notion", "notion_extras"].contains(&op.as_str()) {
+    if !["select", "delete", "notion_plan", "notion", "notion_extras", "hubspot_plan", "hubspot", "hubspot_extras"].contains(&op.as_str()) {
         return Err("Unknown step".into());
     }
-    if (op == "delete" || op.starts_with("notion") && op != "notion_plan") && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
+    if (op == "delete" || !op.ends_with("_plan") && op != "select") && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
         return Err("A call is running: delete it after the call".into());
     }
     let md = calls::transcript(&project_dir(&app)?, &id)?;
@@ -2418,6 +2418,10 @@ async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String,
         // W15 (C11): the Notion step, before the files (its record goes to the Recycle Bin with them)
         "notion_plan" => one_shot(notion::delete_cmd(&core.python, &core.root, &data, "plan", &md)),
         "notion" => one_shot(notion::delete_now(&core.python, &core.root, &data, "delete", &md)),
+        // W15 (C11, PB-6 4.4 HubSpot): the Call and the notes and tasks made from the call, before Notion's
+        "hubspot_plan" => hubspot::delete_step(&core, &data, "plan", &md),
+        "hubspot" => hubspot::delete_step(&core, &data, "call", &md),
+        "hubspot_extras" => hubspot::delete_step(&core, &data, "extras", &md),
         // W15 (C11, PB-6 4.4 Extras): the decision and risk pages made from the call, before the call's page
         "notion_extras" => one_shot(notion::delete_now(&core.python, &core.root, &data, "extras", &md)),
         _ => {
