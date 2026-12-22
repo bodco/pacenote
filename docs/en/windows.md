@@ -114,12 +114,19 @@ language (they follow the language of Windows).
 7. The tips window opens at the top right of the screen, on top of other windows, and is hidden from screen sharing
    and screenshots. It is the Mac's tips window: the transcript, the tips, HELP NOW and typed questions, pause, mute
    and End call. It does not take the focus from the meeting when it opens or when a tip arrives; click into it to
-   type a question. A tip's buttons work as on the Mac: rate it, Shorter, Said and Correct context reach the tips
-   engine (a correction takes effect at once; Windows makes no new preparation after it).
+   type a question. A tip's buttons work as on the Mac: rate it, Shorter and Said reach the tips engine.
+   The Correct context button is not in the Windows tips window yet (PB-312); typing `/context` and the correction
+   works (it takes effect at once; Windows makes no new preparation after it).
    The call type you pick in the tips window's menu (client call, stand-up, daily, 1:1, rehearsal) is kept for that
    meeting (the same title) and the next call of it starts with it; Reset lets Pacenote decide again.
    With Settings > Live tips during a call > Compact card, the call opens as a small card at the top centre of the
    screen, under the camera, with one tip at a time; Expand (or the end of the call) turns it into the full window.
+   Controls that need something Windows does not have yet (the preparation strip, the project bar, the Meeting
+   Sheet and switching calls from the menu) are not shown there.
+   Without a Claude API key and without Claude Code, HELP NOW and a typed question show a line that tips need the key
+   (add it in the main window); if tips did not start or stopped for another reason, a line says so and where the reason is
+   (`logs\window.log`, `logs\tips-engine.log`). The window follows the interface language chosen for the call, and remembers its size and place between
+   calls (it comes back to the top right if that monitor is gone).
    Next to it a low call strip stays on top during the call, hidden from screen sharing too: Show tips, pause,
    HELP NOW, microphone and End call. A click on it never takes the focus from the meeting. Drag it by the bar at its
    left end; it keeps that place for the next call and comes back onto the screen when a display is unplugged.

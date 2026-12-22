@@ -1178,7 +1178,7 @@ final class StartCallModel: ObservableObject {
         return PrepRunner.Request(title: effectiveTitle, date: callDate, projectName: targetName,
                                   slug: project?.slug ?? workspace?.name.lowercased() ?? "", root: root,
                                   config: project?.config ?? "", audience: audience, callType: callType, hiringRole: hiringRole,
-                                  languages: language.split(separator: "+").map(String.init), context: context,
+                                  languages: startLanguages, context: context,   // PB-315: the ones the call starts with
                                   workspaceRoot: (ws?.root == root) ? "" : (ws?.root ?? ""), folders: folders,
                                   useProjectFolder: useProjectFolder && workspace?.name != ProjectRegistry.defaultWorkspaceName, callID: id,   // 0.9.0: never read the app folder
                                   deck: callType == "presentation" && deck.info != nil ? deck : nil,
@@ -1258,6 +1258,18 @@ final class StartCallModel: ObservableObject {
     /// PB-266: the key the tips window remembers this call's languages under (the start request's slug).
     var languageSlug: String { project?.slug ?? workspace?.name.lowercased() ?? "" }
     var rememberedLanguage: (value: String, at: Date?)? { CallLanguageDefaults.remembered(slug: languageSlug, in: .standard) }
+    /// PB-315 (PREP-59): the languages this call starts with (a pick in the tips window made after `language` was set
+    /// wins, as in `requestJSON`). Prepare sent the form's older languages, so the brief was Ukrainian for an English call.
+    var startLanguages: [String] {
+        let r = rememberedLanguage
+        return CallLanguage.prepLanguages(language, setAt: languageAt, remembered: r?.value, rememberedAt: r?.at)
+    }
+    /// PB-315: the Meeting Sheet reads `language` for its own request, so it takes a later tips window pick when it
+    /// opens and before it builds (the same rule as `requestJSON`; nothing changes without a newer pick).
+    func adoptStartLanguages() {
+        let r = rememberedLanguage, chosen = CallLanguageDefaults.newer(language, setAt: languageAt, remembered: r?.value, rememberedAt: r?.at)
+        if chosen != language { language = chosen }
+    }
 
     /// `participants`: the people of this call and of the series' earlier calls (StartCallModel.lookUp, read off the main
     /// thread).
@@ -1375,7 +1387,10 @@ extension AppDelegate {
                     let prepBefore = model.chosenPrep
                     model.adopt(found)
                     LiveRetrieveSnapshot.shared.refresh(slug: model.project?.slug)    // PB-280: ready before the tips engine starts
-                    guard let req = model.requestJSON(participants: found.participants, found: found) else {
+                    // PB-314: the names the PM added to (or took off) a side of the sheet go with the call too
+                    SheetPeopleStore.seed(model, from: found.sheet)
+                    let people = PeopleEdits.names(found.participants, theirs: SheetPeopleStore.edits[model.id], ours: SheetPeopleStore.oursEdits[model.id])
+                    guard let req = model.requestJSON(participants: people, found: found) else {
                         model.chosenPrep = prepBefore
                         finish(model.note.isEmpty ? L("call.cannotStart") : model.note)
                         return

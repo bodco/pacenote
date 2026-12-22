@@ -452,6 +452,23 @@ func mainThreadFileIOPB164() {
         let prepWin = readSource("MeetingSheetPrep.swift")
         expect(prepWin.contains("SheetCache.shared.preload(for: m)") && prepWin.contains("SheetDraft(model: m, preload: preload)"),
                "PB-164 r2: Get ready builds the wizard from the preloaded sheet")
+        // 0.34.2 (owner 22.12): Quick changes the preset in place, by the same call as Expert's chips, and stays Quick
+        func section(_ src: String, from: String, to: String) -> String {
+            guard let f = src.range(of: from), let t = src.range(of: to, range: f.upperBound..<src.endIndex) else {
+                expect(false, "Quick preset guard: could not locate '\(from)'")
+                return ""
+            }
+            return String(src[f.lowerBound..<t.lowerBound])
+        }
+        let quickSetup = section(prepWin, from: "private var setupRow: some View", to: "private func summaryRow")
+        expect(quickSetup.contains("presetRow"), "Quick > Setup shows the preset row")
+        let quickPreset = section(prepWin, from: "private var presetRow: some View", to: "private var s3Sep")
+        expect(quickPreset.contains("Picker(") && quickPreset.contains("draft.pickPreset($0)"), "Quick > Setup: the preset is a picker")
+        expect(quickPreset.contains("sheet.ui.s1.myPresets") && quickPreset.contains("!$0.mine"), "Quick > Setup: my presets are in the picker too")
+        expect(prepWin.contains("action: { draft.pickPreset(p.id) }"), "Expert's preset chips use the same change as Quick")
+        let pick = section(readSource("MeetingSheetDraft.swift"), from: "func pickPreset(", to: "func applyPreset(")
+        expect(pick.contains("applyPreset(id)") && pick.contains("presetSuggested = false"), "a picked preset stays when the library loads later")
+        expect(!pick.contains("mode ="), "picking a preset does not switch Quick to Expert")
         let callA = UUID(), callB = UUID(), callC = UUID()
         let pend: [UUID: (token: UUID, event: String?)] = [callA: (UUID(), "evt-1")]
         expect(SheetOpening.isPending(id: callA, event: nil, pending: pend), "PB-164 r2: a second click on the same call while its sheet is read is dropped")

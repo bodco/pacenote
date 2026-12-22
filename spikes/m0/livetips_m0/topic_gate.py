@@ -61,9 +61,17 @@ DEFAULTS = {"enabled": True, "window_s": 600, "cover_window_s": 180, "topic_over
                          "reflect", "add_fact", "none"],
             "new_ask_words_min": 2, "new_ask_short_max": 2, "new_ask_share_min": 0.5, "cover_words_min": 6, "cover_overlap_min": 2, "contradiction_window_s": 60,
             "contradiction_anchors_min": 2, "same_question_min": 0.6,
-            "point_overlap_min": 0.75, "point_stems_min": 3, "same_point_min": 0.85, "question_stale_s": 120}
+            "point_overlap_min": 0.75, "point_stems_min": 3, "same_point_min": 0.85, "question_stale_s": 120,
+            "gist_overlap_min": 0.6, "gist_stems_min": 3}
 DIRECT = ("direct_question", "red_direct_question")     # a direct question to the PM
 QUESTION_TRIGGERS = DIRECT + ("question_to_others", "question_any")
+
+
+def trigger_name(trigger) -> str:
+    """PB-316: a trigger as the rules write it. The model also returns "red direct_question", with a space, and that
+    card then skipped the gate as if it were a warning."""
+    return re.sub(r"[\s-]+", "_", str(trigger or "none").strip().lower())
+
 
 # Function words of English and Ukrainian (and the words every card has), never a topic or a new wording.
 STOP = set("""
@@ -498,6 +506,23 @@ def relayed(point: str) -> str:
     return point[m.end():].strip() if m else ""
 
 
+GIST_SMALL = stems("""whether if already still again there someone somebody nobody anyone client питання запитання чи вже досі
+знову хтось ніхто клієнт""")
+
+
+def gist_stems(text: str) -> set:
+    """PB-316: what a gist is about: without "Mike asks" and the words every relayed question has ("whether", "already")."""
+    return stems(relayed(text) or text) - GIST_SMALL
+
+
+def two_facts(a: str, b: str) -> bool:
+    """PB-316: two gists each name a number or a name the other does not ("... with Okta", "... with Azure"): two
+    answers, however alike the rest of the words."""
+    a, b = relayed(a) or a, relayed(b) or b
+    na, nb = _names(a), _names(b)
+    return bool(na - nb and nb - na)
+
+
 class TopicGate:
     """The per-call memory of topics and shown cards. Not thread safe on its own: the engine calls it under its lock."""
 
@@ -510,14 +535,40 @@ class TopicGate:
         self.points: List[Point] = []   # PB-248: the cards on screen in window_s, by what they say
 
     # ---- the questions
-    def _best(self, key: set, label: bool, now: float, uid: str = "") -> Optional[Topic]:
+    def _best(self, key: set, label: bool, now: float, uid: str = "", card: Optional[dict] = None) -> Optional[Topic]:
         """The one alive topic a key is on: the best match, then the most recent (review round 6: judging on every
         match let a capped neighbour that shared two common words hold a card whose own topic had re-asks left)."""
         w, m = float(self.cfg["window_s"]), float(self.cfg["topic_overlap_min"])
         scored = [(same_topic(key, t.key, label and t.label, m), t.last_at, i) for i, t in enumerate(self.topics)
                   if now - t.last_at <= w and not (uid and uid in t.uids)]
         scored = [x for x in scored if x[0] > 0]
-        return self.topics[max(scored)[2]] if scored else None
+        if scored:
+            return self.topics[max(scored)[2]]
+        return self._by_gist(key, now, uid, card) if label and card else None
+
+    def _by_gist(self, key: set, now: float, uid: str, card: dict) -> Optional[Topic]:
+        """PB-316: the model names one subject in new words on every card, so the topic labels share nothing while the
+        gists still say the same thing. The latest alive topic whose card's gist shares gist_overlap_min of the smaller
+        gist's stems with this one, gist_stems_min of them at least. Not when the labels or the gists each name a number
+        or a name the other does not. "Mike asks if ..." is left out: the asker is no subject."""
+        text = point_text(card)
+        mine = gist_stems(text)
+        n, m = int(self.cfg["gist_stems_min"]), float(self.cfg["gist_overlap_min"])
+        w, nums = float(self.cfg["window_s"]), {x for x in key if NUM.match(x)}
+        if len(mine) < n:
+            return None
+        for p in sorted(self.points, key=lambda p: p.at, reverse=True):
+            if p.uid == uid or now - p.at > w:
+                continue
+            theirs = gist_stems(p.text)
+            both = mine & theirs
+            if len(both) < n or len(both) / min(len(mine), len(theirs)) < m or two_facts(text, p.text):
+                continue
+            for t in self.topics:
+                tn = {x for x in t.key if NUM.match(x)}
+                if p.uid in t.uids and uid not in t.uids and t.label and now - t.last_at <= w and not (nums and tn and not nums & tn):
+                    return t
+        return None
 
     def new_ask(self, line_text: str, topics: List[Topic], question: bool = False) -> bool:
         """The other side asks again with new wording (a question with enough stems the topic has not had) or new
@@ -543,9 +594,15 @@ class TopicGate:
         anchors = set().union(*(t.anchors for t in topics)) if topics else set()
         return bool(line_anchors(line_text) - anchors)
 
+    def brings_fact(self, card: dict, line_text: str, now: float, uid: str = "") -> bool:
+        """The line has a number or a name its topic has not had (_new_fact on the card's one best topic)."""
+        key, label = key_of(card)
+        best = self._best(key, label, now, uid, card) if self.enabled and key else None
+        return best is not None and self._new_fact(unaddressed(line_text), [best])
+
     def gated(self, trigger: str) -> bool:
         """The cards that answer a question or a topic; warnings (a new requirement, a promise, a wrong number) never."""
-        return self.enabled and str(trigger or "none") in set(self.cfg["triggers"])
+        return self.enabled and trigger_name(trigger) in set(self.cfg["triggers"])
 
     def judge(self, card: dict, line_text: str, now: float, uid: str = "", searched: bool = False,
               ours: bool = False, direct: bool = False, question: bool = False,
@@ -560,7 +617,7 @@ class TopicGate:
         key, label = key_of(card)
         if not key:
             return None, False
-        best = self._best(key, label, now, uid)
+        best = self._best(key, label, now, uid, card)
         if best is None:
             return None, False
         hits = [best]                           # the cap, the cover and the window of that one topic
@@ -677,7 +734,7 @@ class TopicGate:
         # on: never a second topic, so a neighbour gets no re-ask, no uid and no fresh window from it
         hits = [t for t in self.topics if uid in t.uids]
         if not hits:
-            best = self._best(key, label, now, uid)
+            best = self._best(key, label, now, uid, card)
             hits = [best] if best is not None else []
         q = question_of(card, line_text)
         if not hits:

@@ -4901,7 +4901,6 @@ func itemIDs0170() {
     let id0 = a[0]["id"] as! String, id1 = a[1]["id"] as! String, id2 = a[2]["id"] as! String
     let resp = CallSync.json(["count": 3, "items": [["id": id0, "rev": 1], ["id": id2, "rev": 4]]])   // id1 deleted by a lead
     CallSync.rememberItems(a, part: "decisions", response: resp, state: &st)
-    // PB-321: an item also remembers what was sent (`sent`); the id and rev are what these checks are about
     expect(st.items["decisions"]?["ship the beta"]?.id == id0 && st.items["decisions"]?["ship the beta"]?.rev == 1, "items: rev remembered")
     expect(st.items["decisions"]?["hire emily"]?.id == id1 && st.items["decisions"]?["hire emily"]?.rev == nil, "items: skipped by the server keeps its id")
     // the next sync: same ids, same hash body, revs only in what is sent
@@ -9142,6 +9141,7 @@ func refreshRunPB131() async {
 }
 await refreshRunPB131()
 callLockPB145()
+filePanelPB313()
 callsPackagePB145s2()
 mainThreadFileIOPB164()
 mainThreadCallGraphPB164()
@@ -9592,6 +9592,7 @@ callDeletePacenotePB6()
 await callDeleteGateCRMPB6()
 await callDeleteHubSpotPlacePB6()
 await callDeleteServerPlacePB6()
+callOwnerChecks0342()
 await callDeleteExtrasRunPB6()
 callDeleteSheetPB6()
 calendarEmptyPB209()
@@ -9604,10 +9605,12 @@ setupWordsPB207()
 helperProbePB216()
 helperProbeQAPB216()
 prepFailurePB192()
+peopleEditsPB314()
 copyDiagnosticsPlacesPB243()
 await sx3Checks()   // PB-122 (SX3): the runner of SX3Checks.swift and SX3Checks/*.swift
 appsCryptoPB162()
 aiRoutesPB162()
+prepLanguagePB315()
 appsRoutesPB162()
 sheetSyncPB270()
 heardSuggestionsPB255()

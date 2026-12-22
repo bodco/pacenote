@@ -66,30 +66,115 @@ func phonePullPB321() {
     let pushOpen = CallSync.withRevs(CallSync.withIDs(CallSync.tasks(register: reopened, lists: CallLists.Lists(), me: "Mike"), part: "tasks", state: after),
                                      part: "tasks", state: after)
     expect(pushOpen[0]["status"] as? String == "open" && pushOpen[0]["rev"] as? Int == 2, "PB-321: untick after the pull: open with the current rev")
-    // the server's answer to that push carries rev 3; the Mac remembers it
+    // the server's answer to that push carries rev 3: it took the untick (rev 2 + 1), or kept a newer change of its own;
+    // the answer cannot tell, so the rev sent stays and the call is read again, which brings rev 3 with its values
     var sent = after
-    CallSync.rememberItems(CallSync.withIDs(CallSync.tasks(register: reopened, lists: CallLists.Lists(), me: "Mike"), part: "tasks", state: after),
-                           part: "tasks", response: CallSync.json(["count": 2, "items": [["id": "t1", "rev": 3], ["id": "t2", "rev": 1]]]), state: &sent)
-    expect(sent.items["tasks"]?["send the deck"]?.rev == 3, "PB-321: the next rev is kept after the push")
+    let ahead5 = CallSync.rememberItems(CallSync.withIDs(CallSync.tasks(register: reopened, lists: CallLists.Lists(), me: "Mike"), part: "tasks", state: after),
+                                        part: "tasks", response: CallSync.json(["count": 2, "items": [["id": "t1", "rev": 3], ["id": "t2", "rev": 1]]]), state: &sent)
+    expect(ahead5 && sent.items["tasks"]?["send the deck"]?.rev == 2 && sent.items["tasks"]?["book a room"]?.rev == 1,
+           "PB-321 r1: an answer ahead of the rev sent keeps the rev sent and asks for a reread")
+    let untickOnServer = CallSync.RemoteItem(id: "t1", rev: 3, status: "open", assignee: "Mike")
+    let reread5 = CallSync.newer([untickOnServer], part: "tasks", state: sent)
+    expect(reread5.count == 1 && CallSync.taskEvents(CommitmentRegister.fold(add + events + [["op": "reopen", "id": "c-1", "at": at]])[0],
+                                                     server: untickOnServer, me: mike, myNames: ["Mike"], at: at).isEmpty,
+           "PB-321 r1: the reread finds the Mac's own untick on the server: no register event, only the rev")
+    CallSync.adopt(reread5, me: mike, myNames: ["Mike"], state: &sent)
+    expect(sent.items["tasks"]?["send the deck"]?.rev == 3, "PB-321 r1: the reread takes rev 3")
 
-    // 5b. push BEFORE the pull: the phone ticked (server rev 2), the Mac pushes the call's tasks at rev 1 and open. The
-    // server keeps the tick and answers rev 2. The Mac must not take rev 2 (nothing of the task changed here), so the
-    // pull still sees the tick as newer and the next push cannot reopen it.
-    var early = CallSync.State()
-    early.items["tasks"] = ["send the deck": .init(id: "t1", rev: 1), "book a room": .init(id: "t2", rev: 1)]
-    let openRows = CallSync.withIDs(rows0, part: "tasks", state: early)
-    CallSync.rememberItems(openRows, part: "tasks", response: CallSync.json(["count": 2, "items": [["id": "t1", "rev": 1], ["id": "t2", "rev": 1]]]), state: &early)
-    expect(early.items["tasks"]?["send the deck"]?.rev == 1, "PB-321: an answer at the rev sent changes nothing")
-    CallSync.rememberItems(openRows, part: "tasks", response: CallSync.json(["count": 2, "items": [["id": "t1", "rev": 2], ["id": "t2", "rev": 1]]]), state: &early)
-    expect(early.items["tasks"]?["send the deck"]?.rev == 1, "PB-321: push before pull: the server's own newer rev is not taken")
-    expect(CallSync.newer([phone], part: "tasks", state: early).count == 1, "PB-321: push before pull: the pull still sees the phone's tick")
-    // a change made on the Mac itself (untick/tick here) is taken from the answer as before (rev + 1)
-    let tickedHere = CommitmentRegister.fold(add + [["op": "done", "id": "c-2", "at": at]])
-    let rowsHere = CallSync.withIDs(CallSync.tasks(register: tickedHere, lists: CallLists.Lists(), me: "Mike"), part: "tasks", state: early)
-    CallSync.rememberItems(rowsHere, part: "tasks", response: CallSync.json(["count": 2, "items": [["id": "t1", "rev": 2], ["id": "t2", "rev": 2]]]), state: &early)
-    expect(early.items["tasks"]?["book a room"]?.rev == 2, "PB-321: a change made on this Mac takes the rev the server answers")
-    let oldFile = try? JSONDecoder().decode(CallSync.ItemRef.self, from: Data(#"{"id":"x","rev":2}"#.utf8))
-    expect(oldFile?.sent == nil, "PB-321: an older state file reads without the sent marker")
+    // fix round 1: the PUT answer is the server's current rev in both of its branches (calls.py write_items), so an answer
+    // ahead of the rev sent never proves the Mac's values are there. Each path below kept the phone's tick lost before.
+    let rowsOpen: (CallSync.State) -> [[String: Any]] = { CallSync.withIDs(rows0, part: "tasks", state: $0) }
+    func afterPut(_ st0: CallSync.State, rows: [[String: Any]], answer: [[String: Any]]) -> (CallSync.State, Bool) {
+        var s = st0
+        let ahead = CallSync.rememberItems(rows, part: "tasks", response: CallSync.json(["count": answer.count, "items": answer]), state: &s)
+        return (s, ahead)
+    }
+    // the next push after the reread merged the server's tick: done, with the server's rev
+    func pushAfterReread(_ s0: CallSync.State, server: CallSync.RemoteItem, register: [[String: Any]]) -> [[String: Any]] {
+        var s = s0
+        let ch = CallSync.newer([server], part: "tasks", state: s)
+        let ev = ch.isEmpty ? [] : CallSync.taskEvents(CommitmentRegister.fold(register)[0], server: server, me: mike, myNames: ["Mike"], at: at)
+        CallSync.adopt(ch, me: mike, myNames: ["Mike"], state: &s)
+        let reg = CommitmentRegister.fold(register + ev)
+        return CallSync.withRevs(CallSync.withIDs(CallSync.tasks(register: reg, lists: CallLists.Lists(), me: "Mike"), part: "tasks", state: s), part: "tasks", state: s)
+    }
+    var base = CallSync.State()
+    base.items["tasks"] = ["send the deck": .init(id: "t1", rev: 1), "book a room": .init(id: "t2", rev: 1)]
+
+    // path 1: push before pull at launch (sweep syncs every call, then pulls). The Mac sends t1 open at rev 1; the phone's
+    // tick is rev 2 on the server, which keeps it and answers 2.
+    let (p1, a1) = afterPut(base, rows: rowsOpen(base), answer: [["id": "t1", "rev": 2], ["id": "t2", "rev": 1]])
+    expect(a1 && p1.items["tasks"]?["send the deck"]?.rev == 1, "PB-321 r1 path 1: push before pull keeps rev 1 and asks for a reread")
+    expect(CallSync.newer([phone], part: "tasks", state: p1).count == 1, "PB-321 r1 path 1: the reread sees the phone's tick")
+    let next1 = pushAfterReread(p1, server: phone, register: add)
+    expect(next1[0]["status"] as? String == "done" && next1[0]["rev"] as? Int == 2, "PB-321 r1 path 1: the next push does not reopen the task")
+
+    // path 2: an older state file (from before this build) and another task of the call changed here: t2 ticked on the Mac
+    let oldState = (try? JSONDecoder().decode(CallSync.State.self, from: Data(
+        #"{"callID":"x","hashes":{},"items":{"tasks":{"send the deck":{"id":"t1","rev":1},"book a room":{"id":"t2","rev":1}}}}"#.utf8))) ?? base
+    let reg2 = add + [["op": "done", "id": "c-2", "at": at]]
+    let rows2 = CallSync.withIDs(CallSync.tasks(register: CommitmentRegister.fold(reg2), lists: CallLists.Lists(), me: "Mike"), part: "tasks", state: oldState)
+    let (p2, a2) = afterPut(oldState, rows: rows2, answer: [["id": "t1", "rev": 2], ["id": "t2", "rev": 2]])
+    expect(a2 && p2.items["tasks"]?["send the deck"]?.rev == 1 && p2.items["tasks"]?["book a room"]?.rev == 1,
+           "PB-321 r1 path 2: an older state file: neither answer ahead is taken")
+    expect(CallSync.newer([phone], part: "tasks", state: p2).count == 1, "PB-321 r1 path 2: the reread sees the phone's tick")
+    let next2 = pushAfterReread(p2, server: phone, register: reg2)
+    expect(next2[0]["status"] as? String == "done", "PB-321 r1 path 2: the next push does not reopen the task")
+
+    // path 3: the Mac changes the same task (its due day) while the phone ticked it: the server keeps the phone's values
+    let reg3 = add + [["op": "edit", "id": "c-1", "at": at, "due": "2026-12-30"]]
+    let rows3 = CallSync.withIDs(CallSync.tasks(register: CommitmentRegister.fold(reg3), lists: CallLists.Lists(), me: "Mike"), part: "tasks", state: base)
+    let (p3, a3) = afterPut(base, rows: rows3, answer: [["id": "t1", "rev": 2], ["id": "t2", "rev": 1]])
+    expect(a3 && p3.items["tasks"]?["send the deck"]?.rev == 1, "PB-321 r1 path 3: the same task changed here: rev 2 is not taken")
+    expect(CallSync.newer([phone], part: "tasks", state: p3).count == 1, "PB-321 r1 path 3: the reread sees the phone's tick")
+    expect(pushAfterReread(p3, server: phone, register: reg3)[0]["status"] as? String == "done", "PB-321 r1 path 3: the next push does not reopen the task")
+
+    // path 4: pulled (rev 2, done), then unticked on the phone (rev 3) before the Mac's next push of done at rev 2
+    let phoneUntick = CallSync.RemoteItem(id: "t1", rev: 3, status: "open", assignee: "Mike")
+    let rows4 = CallSync.withIDs(CallSync.tasks(register: doneReg, lists: CallLists.Lists(), me: "Mike"), part: "tasks", state: after)
+    let (p4, a4) = afterPut(after, rows: rows4, answer: [["id": "t1", "rev": 3], ["id": "t2", "rev": 1]])
+    expect(a4 && p4.items["tasks"]?["send the deck"]?.rev == 2, "PB-321 r1 path 4: the phone's untick (rev 3) is not taken as the Mac's")
+    expect(CallSync.newer([phoneUntick], part: "tasks", state: p4).count == 1, "PB-321 r1 path 4: the reread sees the untick")
+    let next4 = pushAfterReread(p4, server: phoneUntick, register: add + events)
+    expect(next4[0]["status"] as? String == "open" && next4[0]["rev"] as? Int == 3, "PB-321 r1 path 4: the next push keeps the phone's untick")
+
+    // the reread splits by what the PUT sent: the phone's values (paths 1, 3, 4) are foreign and land in the register
+    let sentOpen = CallSync.sentTasks(CallSync.withRevs(rowsOpen(base), part: "tasks", state: base))
+    expect(CallSync.confirmedBySend(CallSync.newer([phone], part: "tasks", state: p1), sent: sentOpen).foreign.count == 1,
+           "PB-321 r1 path 1: the phone's tick differs from what was sent: it lands")
+    expect(CallSync.confirmedBySend(CallSync.newer([phone], part: "tasks", state: p3), sent: CallSync.sentTasks(CallSync.withRevs(rows3, part: "tasks", state: base))).foreign.count == 1,
+           "PB-321 r1 path 3: the phone's values differ from the Mac's due day: they land")
+    expect(CallSync.confirmedBySend(CallSync.newer([phoneUntick], part: "tasks", state: p4), sent: CallSync.sentTasks(CallSync.withRevs(rows4, part: "tasks", state: after))).foreign.count == 1,
+           "PB-321 r1 path 4: the phone's untick differs from the Mac's done: it lands")
+    // an edit made while the push was on the way: the Mac ticks t2 (sent done at rev 1, answer 2), then unticks it before
+    // the reread. The server holds t2 as sent: confirmed, only the rev is taken, no register event, the untick stays.
+    let regTick = add + [["op": "done", "id": "c-2", "at": at]]
+    let rowsTick = CallSync.withIDs(CallSync.tasks(register: CommitmentRegister.fold(regTick), lists: CallLists.Lists(), me: "Mike"), part: "tasks", state: base)
+    let sentTick = CallSync.sentTasks(CallSync.withRevs(rowsTick, part: "tasks", state: base))
+    let putT = afterPut(base, rows: rowsTick, answer: [["id": "t1", "rev": 1], ["id": "t2", "rev": 2]])
+    var pT = putT.0
+    let aT = putT.1
+    let t2Server = CallSync.RemoteItem(id: "t2", rev: 2, status: "done", assignee: "Emily")
+    let splitT = CallSync.confirmedBySend(CallSync.newer([t2Server], part: "tasks", state: pT), sent: sentTick)
+    expect(aT && splitT.confirmed.count == 1 && splitT.foreign.isEmpty, "PB-321 r1: the server holds the Mac's own tick: confirmed, no register event")
+    CallSync.adopt(splitT.confirmed, me: mike, myNames: ["Mike"], state: &pT)
+    let regUntick = regTick + [["op": "reopen", "id": "c-2", "at": "2026-12-22T12:01:00+02:00"]]
+    let nextT = CallSync.withRevs(CallSync.withIDs(CallSync.tasks(register: CommitmentRegister.fold(regUntick), lists: CallLists.Lists(), me: "Mike"), part: "tasks", state: pT),
+                                  part: "tasks", state: pT)
+    expect(pT.items["tasks"]?["book a room"]?.rev == 2 && nextT[1]["status"] as? String == "open" && nextT[1]["rev"] as? Int == 2,
+           "PB-321 r1: an untick made while the push was on the way survives the reread and goes with the current rev")
+
+    // an answer at the rev sent (the server took the Mac's values, nothing moved) and a new item's first rev are taken
+    let (same, aSame) = afterPut(base, rows: rowsOpen(base), answer: [["id": "t1", "rev": 1], ["id": "t2", "rev": 1]])
+    expect(!aSame && same.items["tasks"]?["send the deck"]?.rev == 1, "PB-321 r1: an answer at the rev sent needs no reread")
+    let (fresh, aFresh) = afterPut(CallSync.State(), rows: rowsOpen(CallSync.State()), answer: [])
+    expect(!aFresh && fresh.items["tasks"]?.count == 2, "PB-321 r1: a first PUT with no answer items needs no reread")
+    let newRows = rowsOpen(CallSync.State())
+    let (fresh2, aFresh2) = afterPut(CallSync.State(), rows: newRows,
+                                     answer: newRows.map { ["id": $0["id"] as? String ?? "", "rev": 1] })
+    expect(!aFresh2 && fresh2.items["tasks"]?["send the deck"]?.rev == 1, "PB-321 r1: a new item takes its first rev")
+    let olderFile = try? JSONDecoder().decode(CallSync.ItemRef.self, from: Data(#"{"id":"x","rev":2,"sent":"open"}"#.utf8))
+    expect(olderFile?.rev == 2, "PB-321 r1: a state file of the first round (with its sent marker) still reads")
 
     // 6. a change with no register item (its text was edited on this Mac) keeps the old rev: the server keeps its newer status
     let edited = CallSync.ItemChange(part: "tasks", key: "send the new deck", item: phone)
@@ -109,6 +194,12 @@ func phonePullPB321() {
            "PB-321: the service pulls every organization on a policy timer and on activation")
     expect(svc.contains("CallSyncService.shared.pull(manual: manual)") && svc.contains("static let pullRequested"),
            "PB-321: window triggers reach the pull through one notification")
+    expect(svc.contains("if let rows, CallSync.rememberItems(rows, part: name, response: d, state: &st) {")
+           && svc.contains("sentTasks = CallSync.sentTasks(out)") && svc.contains("defer { if revAhead { rereadAfterPush[t] = (bodyOrg, sentTasks) } }")
+           && svc.contains("if let r = rereadAfterPush.removeValue(forKey: t)") && svc.contains("await merge(t, orgID: r.org, me: m, sent: r.sent)")
+           && svc.contains("CallSync.confirmedBySend(changes, sent: sent)") && svc.contains("landed += split.confirmed"),
+           "PB-321 r1: a PUT answer ahead of the rev sent reads the call again right after the sync, with what was sent")
+    expect(svc.contains("AnalyticsTracker.shared.perf(\"sync_pull\""), "PB-321: perf sync_pull is still reported")
     expect(src("LiveTips/Tracker.swift").contains("CallSyncService.requestPull(manual: true)") && src("LiveTips/Tracker.swift").contains("CallSyncService.requestPull() }")
            && src("LiveTips/Volya/VolyaTracker.swift").contains("refreshFromServer()"), "PB-321: the Registers window pulls on open and has Refresh")
     expect(src("LiveTips/MeetingSheetView.swift").contains("CallSyncService.requestPull()") && src("LiveTips/UpcomingCallPage.swift").contains("CallSyncService.requestPull()"),

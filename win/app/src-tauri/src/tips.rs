@@ -19,9 +19,15 @@ pub const BRIDGE: &str = r#"(function () {
 
 /// The page's remembered settings before its own script runs (`window.LT_PREFS`, as Prompter.swift sets them): the
 /// interface language and the person's Windows shortcuts, so the page names Ctrl+Alt+H (or the combination chosen in
-/// Settings) and not the Mac's Control-Option-H.
+/// Settings) and not the Mac's Control-Option-H; and that it runs on Windows, with the controls hidden there (PB-294).
 pub fn prefs_script(ui_lang: &str, keys: &crate::hotkeys::Keys, card: bool, look: &Look) -> String {
-    let mut prefs = json!({"ui_lang": if ui_lang == "uk" { "uk" } else { "en" }, "keys": keys.display_json(), "ui_style": look.style});
+    let mut prefs = json!({
+        "ui_lang": if ui_lang == "uk" { "uk" } else { "en" },
+        "keys": keys.display_json(),
+        "ui_style": look.style,
+        "platform": "windows",
+        "unsupported": {"acts": UNSUPPORTED_ACTS, "menu": UNSUPPORTED_MENU, "hide": UNSUPPORTED_HIDE},
+    });
     if card {
         prefs["view"] = json!("card"); // B11: the page starts as the compact card (tips.js: body.card)
     }
@@ -83,6 +89,146 @@ pub fn card_spot(work: &tauri::PhysicalRect<i32, u32>, scale: f64) -> (f64, f64)
     let width = CARD_WIDTH.min(w - 12.0);
     (((left + w / 2.0 - width / 2.0).round()).max(left + 6.0), top + 6.0)
 }
+
+/// Controls of the shared page that the Windows shell has nothing behind yet (PB-294). The page hides them and ignores
+/// a click on them when `LT_PREFS.platform` is "windows"; without these prefs (the Mac) it behaves as before. Each name
+/// is a `data-act` of tips.js; a test keeps the list and the page in step. "correct-context" is here because its button
+/// is drawn inside the hidden #briefBar; the typed `/context` correction still reaches the engine (follow-up PB-312).
+/// Since the merge with W14 and W15 (21.12) the shell serves recording, the deck, Home, Settings, the call page, notices,
+/// the open question, sources and the card's Expand, so those controls are no longer listed here.
+pub const UNSUPPORTED_ACTS: &[&str] = &[
+    "liveprep", "liveprep-cancel", "correct-context", "project-change", "open-brief",
+    "brief-edit", "brief-save", "brief-cancel", "prepare-next", "open-next", "sys-restart", "ext-remove", "ext-toggle",
+];
+
+/// Items of the page's More menu (`data-act="menu" data-item=...`) that are not on Windows yet.
+pub const UNSUPPORTED_MENU: &[&str] = &["open-sheet", "switch-call"];
+
+/// Page boxes that only hold unsupported controls, hidden as a whole so no empty row is left.
+pub const UNSUPPORTED_HIDE: &[&str] = &["#briefBar", "#projBar"];
+
+/// Messages the page posts that need nothing from the shell: the page's own state and the usage log. Not controls,
+/// so nothing is hidden for them.
+pub const IGNORED_POSTS: &[&str] = &["usage", "pref", "transcript", "split"];
+
+/// Posts whose only controls are in UNSUPPORTED_ACTS / UNSUPPORTED_MENU, or that have no control (zoom is a key of the
+/// Mac window): logged if one still arrives.
+pub const UNSUPPORTED_POSTS: &[&str] = &["ext-tick", "liveprep", "onme-remove", "open-next", "prepare-next", "prepdoc", "zoom"];
+
+/// The line the tips window shows when HELP NOW or a typed question has no engine to answer it (no Claude key).
+pub fn no_key_line(ui_lang: &str) -> &'static str {
+    if ui_lang == "uk" {
+        "Для підказок потрібен ключ Claude API. Додайте його в головному вікні Pacenote."
+    } else {
+        "Tips need a Claude API key. Add it in the main Pacenote window."
+    }
+}
+
+/// The line when the engine did not start or stopped for another reason (the reason is in the logs).
+pub fn engine_failed_line(ui_lang: &str) -> &'static str {
+    if ui_lang == "uk" {
+        "Підказки для цього дзвінка не працюють. Причина в logs\\window.log і logs\\tips-engine.log."
+    } else {
+        "Tips are not running for this call. The reason is in logs\\window.log and logs\\tips-engine.log."
+    }
+}
+
+/// JS that shows a line in the page (its warning toast, as the Mac uses for its own notes).
+pub fn toast_js(text: &str) -> String {
+    format!("window.toastMsg && window.toastMsg({})", serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()))
+}
+
+/// The call's tips engine as the shell knows it (PB-294), kept in an AtomicU8 of the page state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Engine {
+    /// The call's files are not known yet, so the engine has not been tried.
+    Waiting = 0,
+    Running = 1,
+    /// No Claude key in Credential Manager and no Claude Code on PATH (W12's route "code").
+    NoKey = 2,
+    /// It could not start, or it stopped during the call.
+    Failed = 3,
+}
+
+impl Engine {
+    pub fn from_u8(v: u8) -> Engine {
+        match v {
+            1 => Engine::Running,
+            2 => Engine::NoKey,
+            3 => Engine::Failed,
+            _ => Engine::Waiting,
+        }
+    }
+}
+
+/// What the shell answers instead of writing to the inbox, when nothing would read it: HELP NOW, a typed question,
+/// Shorter or a thread question without a running engine get a line in the window (JS for the page); None = go on.
+pub fn no_engine_reply(a: &Action, engine: Engine, ui_lang: &str) -> Option<String> {
+    if !matches!(a, Action::Ask(_) | Action::Thread(..)) {
+        return None;
+    }
+    match engine {
+        Engine::NoKey => Some(toast_js(no_key_line(ui_lang))),
+        Engine::Failed => Some(toast_js(engine_failed_line(ui_lang))),
+        Engine::Waiting | Engine::Running => None,
+    }
+}
+
+/// Where the tips window sits, in logical pixels, as it was left (remembered per line in state/tips-window.json).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Geometry {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// A saved window, kept on a visible monitor: any part of the title strip must be on some work area, else the
+/// window goes back to `fallback`. Size is limited to 320x360 at least and to the monitor it lands on.
+pub fn visible_geometry(saved: Geometry, areas: &[(f64, f64, f64, f64)], fallback: Geometry) -> Geometry {
+    let (min_w, min_h) = (320.0, 360.0);
+    let (w, h) = (saved.w.max(min_w), saved.h.max(min_h));
+    let strip = (saved.x, saved.y, saved.x + w, saved.y + 40.0);
+    let on = areas.iter().find(|(ax, ay, aw, ah)| {
+        let (l, t, r, b) = (strip.0.max(*ax), strip.1.max(*ay), strip.2.min(ax + aw), strip.3.min(ay + ah));
+        r - l >= 60.0 && b - t >= 20.0
+    });
+    match on {
+        Some((ax, ay, aw, ah)) => Geometry {
+            x: saved.x.min(ax + aw - 60.0).max(ax - w + 60.0),
+            y: saved.y.max(*ay).min(ay + ah - 40.0),
+            w: w.min(*aw),
+            h: h.min(*ah),
+        },
+        None => fallback,
+    }
+}
+
+pub fn geometry_path(data: &Path) -> PathBuf {
+    data.join("state").join("tips-window.json")
+}
+
+pub fn load_geometry(data: &Path) -> Option<Geometry> {
+    let g: Geometry = serde_json::from_slice(&fs::read(geometry_path(data)).ok()?).ok()?;
+    [g.x, g.y, g.w, g.h].iter().all(|v| v.is_finite()).then_some(g)
+}
+
+pub fn save_geometry(data: &Path, g: Geometry) {
+    if let Ok(b) = serde_json::to_vec(&g) {
+        let _ = fs::create_dir_all(data.join("state"));
+        let _ = fs::write(geometry_path(data), b);
+    }
+}
+
+/// How the panel is built (Prompter.swift's NSPanel): on top, out of the taskbar, hidden from screen capture
+/// (WDA_EXCLUDEFROMCAPTURE) and never shown with the focus. A test pins them so a refactor cannot drop one.
+pub struct Spec {
+    pub always_on_top: bool,
+    pub skip_taskbar: bool,
+    pub content_protected: bool,
+    pub focused: bool,
+}
+pub const SPEC: Spec = Spec { always_on_top: true, skip_taskbar: true, content_protected: true, focused: false };
 
 /// Where the panel opens: the top right corner of the screen's work area (above the taskbar), 16 px in, in logical
 /// pixels, as the Mac panel sits at the screen's right edge. It never covers the main window's top left corner.
@@ -335,8 +481,7 @@ pub fn find_notes(md: &Path) -> Option<PathBuf> {
     [dir.join(&want), dir.join(".work").join(&want)].into_iter().find(|p| p.exists())
 }
 
-/// What a message of the page asks the shell to do. Slice 1 acts on the call itself and the tip actions; the rest is
-/// logged.
+/// What a message of the page asks the shell to do: the call itself, a line for the engine's inbox, or nothing.
 #[derive(Debug, PartialEq)]
 pub enum Action {
     EndCall,
@@ -383,9 +528,13 @@ pub enum Action {
     Ignore,
 }
 
+fn s<'a>(m: &'a Value, k: &str) -> &'a str {
+    m.get(k).and_then(|v| v.as_str()).unwrap_or("")
+}
+
 pub fn action(m: &Value) -> Action {
-    let a = m.get("action").and_then(|v| v.as_str()).unwrap_or("");
-    let item = m.get("item").and_then(|v| v.as_str()).unwrap_or("");
+    let a = s(m, "action");
+    let item = s(m, "item");
     match a {
         "menu" if item == "end-call" => Action::EndCall,
         "mute" => Action::Mute(m.get("on").and_then(|v| v.as_bool()).unwrap_or(false)),
@@ -432,7 +581,8 @@ pub fn action(m: &Value) -> Action {
             _ => Action::Ignore,
         },
         "expand" => Action::Expand,
-        "usage" | "pref" => Action::Ignore,
+        // PB-294: the page's own state notes (usage, pref, transcript, split) need nothing from the shell
+        x if IGNORED_POSTS.contains(&x) => Action::Ignore,
         "jserror" => Action::Log(format!(
             "page error in {}: {}",
             m.get("where").and_then(|v| v.as_str()).unwrap_or("?"),
@@ -617,6 +767,225 @@ mod tests {
         assert_eq!(action(&json!({"action": "zoom", "step": 1})), Action::Log("not on Windows yet: zoom".into()));
         assert_eq!(action(&json!({"action": "liveprep", "a": "start"})), Action::Log("not on Windows yet: liveprep".into()));
         assert!(matches!(action(&json!({"action": "jserror", "where": "feed", "msg": "boom"})), Action::Log(s) if s.contains("boom")));
+    }
+
+    /// The tip, agenda, On me and speaker controls the page shows on Windows reach the core (W15, winact.rs), and a
+    /// typed question is a thread line (winact::thread_line): none of them is hidden or logged (PB-294 over W15).
+    #[test]
+    fn the_tip_agenda_on_me_and_speaker_controls_are_served() {
+        for m in [
+            json!({"action": "said", "id": "c1", "key": "k1"}),
+            json!({"action": "rate", "verdict": "used", "key": "k1"}),
+            json!({"action": "agenda", "id": "a2", "state": "done"}),
+            json!({"action": "agenda-undo"}),
+            json!({"action": "onme-toggle", "id": "m:7", "done": true, "text": "Send Mike the quote"}),
+            json!({"action": "onme-fix", "text": "Send quote", "newText": "Send Emily the quote"}),
+            json!({"action": "onme-mine", "text": "Call Emily", "typed": true}),
+            json!({"action": "name-speaker", "speakerId": "S2", "name": "Emily", "side": "them"}),
+            json!({"action": "menu", "item": "clear-speakers"}),
+        ] {
+            assert!(matches!(action(&m), Action::Core(_)), "{m}");
+        }
+        assert!(matches!(action(&json!({"action": "thread", "id": "q1", "text": "What did Mike say?"})), Action::Thread(_)));
+        assert_eq!(
+            action(&json!({"action": "shorter", "id": "c1", "say": "We can start in May."})),
+            Action::Ask("shorter: one sentence I can say now, same facts: We can start in May.".into())
+        );
+        assert_eq!(action(&json!({"action": "shorter", "say": ""})), Action::Ignore);
+    }
+
+    /// Every message the shared page can post is wired, deliberately ignored, or its controls are hidden on Windows:
+    /// no control is left that does nothing. Reads the page itself, so a new `post('x'` fails here until it is placed.
+    #[test]
+    fn every_post_of_the_page_is_wired_ignored_or_hidden() {
+        let page = include_str!("../../../../app/Resources/tips/tips.js");
+        let mut names = std::collections::BTreeSet::new();
+        for part in page.split("post('").skip(1) {
+            if let Some(n) = part.split('\'').next().filter(|n| n.chars().all(|c| c.is_ascii_lowercase() || c == '-')) {
+                names.insert(n.to_string());
+            }
+        }
+        assert!(names.len() > 30, "found only {names:?}");
+        let wired = [
+            "name-speaker", "menu", "mute", "help", "ask", "setting", "ready", "jserror", "said", "rate", "shorter", "thread", "agenda",
+            "agenda-undo", "onme-toggle", "onme-fix", "onme-mine", "correct-context", "meetend", "start",
+            // W14 and W15 (merged 21.12): the core, the main window, notices, recording, the deck and the card
+            "hide", "pin", "edit", "commitment-done", "after", "ask-answer", "notice", "open-source", "rec", "presenting",
+            "stop-follow", "attach-deck", "size", "expand",
+            // sys: Check opens the Windows sound settings; Restart is hidden (sys-restart in UNSUPPORTED_ACTS)
+            "sys",
+        ];
+        let mut unplaced = vec![];
+        for n in &names {
+            let (w, i, u) = (wired.contains(&n.as_str()), IGNORED_POSTS.contains(&n.as_str()), UNSUPPORTED_POSTS.contains(&n.as_str()));
+            if !(w || i || u) {
+                unplaced.push(n.clone());
+            }
+            let a = action(&json!({"action": n, "id": "x", "key": "k", "text": "t", "say": "s", "verdict": "used", "state": "open", "on": true}));
+            assert!(!(u && !matches!(a, Action::Log(_))), "{n} is listed unsupported but acts");
+            assert!(!(i && a != Action::Ignore), "{n} is listed ignored but acts");
+        }
+        assert!(unplaced.is_empty(), "posts nobody handles: {unplaced:?}");
+        // the other way round: every hidden control and box exists in the page (a typo would hide nothing)
+        for a in UNSUPPORTED_ACTS {
+            assert!(page.contains(&format!("'{a}'")) || page.contains(&format!("\"{a}\"")) || page.contains(&format!("data-act=\"{a}\"")), "no control {a} in the page");
+        }
+        for m in UNSUPPORTED_MENU {
+            assert!(page.contains(&format!("'{m}'")), "no menu item {m} in the page");
+        }
+        let html = include_str!("../../../../app/Resources/tips/index.html");
+        for h in UNSUPPORTED_HIDE {
+            assert!(html.contains(&format!("id=\"{}\"", &h[1..])) || page.contains(&format!("id=\"{}\"", &h[1..])), "no box {h}");
+        }
+    }
+
+    /// A control whose message the shell acts on is never hidden: the meeting-end question's Keep recording and Stop now
+    /// (D10) work on Windows, so they stay out of UNSUPPORTED_ACTS. Correct context is hidden with #briefBar (PB-312),
+    /// its typed `/context` stays wired. Also every `case 'x': post('y'` of the page whose post acts keeps its control.
+    #[test]
+    fn a_wired_control_is_not_hidden() {
+        for a in ["meetend-keep", "meetend-stop", "rate", "said", "shorter", "home", "after", "rec-start", "open-source", "ask-b", "card-expand", "notice-act", "start"] {
+            assert!(!UNSUPPORTED_ACTS.contains(&a), "{a} works on Windows but is hidden");
+        }
+        let page = include_str!("../../../../app/Resources/tips/tips.js");
+        for line in page.lines() {
+            let Some(rest) = line.trim_start().strip_prefix("case '") else { continue };
+            let Some((act, tail)) = rest.split_once('\'') else { continue };
+            let Some(post) = tail.split("post('").nth(1).and_then(|p| p.split('\'').next()) else { continue };
+            let item = tail.split("item: '").nth(1).and_then(|p| p.split('\'').next()).unwrap_or("");
+            let acts = !matches!(action(&json!({"action": post, "item": item, "id": "x", "key": "k", "text": "t", "say": "s", "verdict": "used", "state": "open"})), Action::Log(_) | Action::Ignore);
+            assert!(!(acts && post != "menu" && UNSUPPORTED_ACTS.contains(&act)), "{act} posts {post}, which the shell handles, but is hidden");
+        }
+    }
+
+    /// A box of UNSUPPORTED_HIDE is hidden as a whole, so every control drawn in it is hidden too, wired or not: each
+    /// literal `data-act` the page writes into such a box (its render function in tips.js, its own element in
+    /// index.html) must be in UNSUPPORTED_ACTS, or the shell would claim a control the person never sees (PB-294 r9).
+    #[test]
+    fn no_wired_control_sits_in_a_hidden_box() {
+        let page = include_str!("../../../../app/Resources/tips/tips.js");
+        let html = include_str!("../../../../app/Resources/tips/index.html");
+        let acts_in = |text: &str| -> Vec<String> {
+            text.split("data-act=\"").skip(1).filter_map(|p| p.split('"').next())
+                .filter(|a| !a.is_empty() && a.chars().all(|c| c.is_ascii_lowercase() || c == '-')).map(str::to_string).collect()
+        };
+        for h in UNSUPPORTED_HIDE {
+            let id = &h[1..];
+            let mut found = vec![];
+            if let Some(start) = page.find(&format!("$('{id}')")) {
+                let body: Vec<&str> = page[start..].lines().take_while(|l| l.trim_end() != "  }").collect();
+                found.extend(acts_in(&body.join("\n")));
+            }
+            if let Some(start) = html.find(&format!("id=\"{id}\"")) {
+                let tag = &html[start..start + html[start..].find('>').unwrap_or(0)];
+                found.extend(acts_in(tag));
+            }
+            assert!(!found.is_empty(), "no control found in {h}, the scan missed it");
+            for a in &found {
+                assert!(UNSUPPORTED_ACTS.contains(&a.as_str()), "{a} is drawn in the hidden box {h} but is not listed unsupported");
+            }
+        }
+        // the typed /context path still posts the correction, so the wired action is not dead code
+        assert!(page.contains("post('correct-context'"));
+    }
+
+    #[test]
+    fn the_prefs_tell_the_page_it_is_on_windows() {
+        let s = prefs_script("en", &crate::hotkeys::Keys::default(), false, &look_of(&json!({})));
+        assert!(s.contains("\"platform\":\"windows\"") && s.contains("\"unsupported\":{"));
+        assert!(s.contains("\"liveprep\"") && s.contains("\"correct-context\"") && s.contains("\"open-sheet\"") && s.contains("#briefBar"));
+        // W14 and W15 serve recording, Home and Settings: their controls are not hidden any more
+        assert!(!s.contains("#recCtl") && !s.contains("#homeBtn") && !s.contains("\"settings\""));
+        // the compact card keeps the Windows prefs too
+        assert!(prefs_script("en", &crate::hotkeys::Keys::default(), true, &look_of(&json!({}))).contains("\"platform\":\"windows\""));
+        assert!(!s.contains('\u{2014}'));
+    }
+
+    #[test]
+    fn the_no_key_line_speaks_the_window_language() {
+        assert!(no_key_line("en").contains("Claude API key"));
+        assert!(no_key_line("uk").contains("ключ Claude API"));
+        assert_eq!(no_key_line("de"), no_key_line("en"));
+        assert_eq!(toast_js("a \"b\""), "window.toastMsg && window.toastMsg(\"a \\\"b\\\"\")");
+    }
+
+    /// Criterion 2 from the shell's side: the page's own messages for HELP NOW, a typed question, Shorter and a thread,
+    /// with no key, give exactly the JS the page test evaluates (tips-window.test.js holds the same strings, checked
+    /// here), so the shell and the page cannot drift apart.
+    #[test]
+    fn help_and_questions_without_a_key_show_the_key_line_in_the_window() {
+        let asks = [
+            json!({"action": "help"}),
+            json!({"action": "ask", "text": "What did Mike say about pricing?"}),
+            json!({"action": "shorter", "say": "We can start in May."}),
+            json!({"action": "thread", "id": "q1", "text": "What did Emily agree to?"}),
+        ];
+        let web = include_str!("../../../../app/WebTests/tips-window.test.js");
+        for lang in ["en", "uk"] {
+            let want = toast_js(no_key_line(lang));
+            assert!(web.contains(&format!("'{want}'")), "the page test does not evaluate the shell's {lang} line: {want}");
+            // the failed-engine line has backslashes (logs\window.log): the page test holds it as String.raw
+            let failed = toast_js(engine_failed_line(lang));
+            assert!(web.contains(&format!("String.raw`{failed}`")), "the page test does not evaluate the shell's {lang} failed line: {failed}");
+            for m in &asks {
+                let a = action(m);
+                assert_eq!(no_engine_reply(&a, Engine::NoKey, lang).as_deref(), Some(want.as_str()), "{m}");
+                assert_eq!(no_engine_reply(&a, Engine::Failed, lang), Some(toast_js(engine_failed_line(lang))), "{m}");
+                assert_eq!(no_engine_reply(&a, Engine::Running, lang), None, "{m} goes to the engine");
+                assert_eq!(no_engine_reply(&a, Engine::Waiting, lang), None, "{m}");
+            }
+        }
+        assert!(toast_js(no_key_line("uk")).contains("ключ Claude API"));
+        // the rest of the window does not need the engine: no line for them
+        for m in [json!({"action": "mute", "on": true}), json!({"action": "setting", "key": "tips_paused", "value": "on"}), json!({"action": "menu", "item": "end-call"}), json!({"action": "rate", "verdict": "used", "key": "k1"})] {
+            assert_eq!(no_engine_reply(&action(&m), Engine::NoKey, "en"), None, "{m}");
+        }
+        assert_eq!([0u8, 1, 2, 3, 9].map(Engine::from_u8), [Engine::Waiting, Engine::Running, Engine::NoKey, Engine::Failed, Engine::Waiting]);
+        assert_eq!(Engine::from_u8(Engine::NoKey as u8), Engine::NoKey);
+    }
+
+    fn g(x: f64, y: f64, w: f64, h: f64) -> Geometry {
+        Geometry { x, y, w, h }
+    }
+
+    #[test]
+    fn a_remembered_window_stays_on_a_visible_monitor() {
+        let one = [(0.0, 0.0, 1920.0, 1040.0)];
+        let fb = g(1464.0, 16.0, 440.0, 680.0);
+        assert_eq!(visible_geometry(g(100.0, 100.0, 500.0, 600.0), &one, fb), g(100.0, 100.0, 500.0, 600.0));
+        // the monitor it was on is gone (second monitor to the right, unplugged): the default spot
+        assert_eq!(visible_geometry(g(2300.0, 100.0, 440.0, 680.0), &one, fb), fb);
+        // a second monitor to the left (negative origin) is a valid place
+        let two = [(-1920.0, 0.0, 1920.0, 1040.0), (0.0, 0.0, 1920.0, 1040.0)];
+        assert_eq!(visible_geometry(g(-1800.0, 50.0, 440.0, 680.0), &two, fb), g(-1800.0, 50.0, 440.0, 680.0));
+        // mostly off the right edge but 120 px still on it: kept
+        let r = visible_geometry(g(1800.0, 100.0, 440.0, 680.0), &one, fb);
+        assert_eq!((r.x, r.y), (1800.0, 100.0));
+        // only 20 px on the monitor: not reachable, back to the default spot
+        assert_eq!(visible_geometry(g(1900.0, 100.0, 440.0, 680.0), &one, fb), fb);
+        // under the taskbar: the title strip comes back to the work area
+        assert_eq!(visible_geometry(g(100.0, 5000.0, 440.0, 680.0), &one, fb), fb);
+        assert_eq!(visible_geometry(g(100.0, 1010.0, 440.0, 680.0), &one, fb).y, 1000.0);
+        // a size below the page's minimum, or bigger than the screen, is brought to a usable one
+        assert_eq!(visible_geometry(g(0.0, 0.0, 100.0, 100.0), &one, fb), g(0.0, 0.0, 320.0, 360.0));
+        assert_eq!(visible_geometry(g(0.0, 0.0, 5000.0, 5000.0), &one, fb), g(0.0, 0.0, 1920.0, 1040.0));
+    }
+
+    #[test]
+    fn the_geometry_is_kept_per_line_in_its_data_folder() {
+        let d = tmp("geo");
+        assert_eq!(load_geometry(&d), None);
+        save_geometry(&d, g(10.0, 20.0, 450.0, 640.0));
+        assert_eq!(load_geometry(&d), Some(g(10.0, 20.0, 450.0, 640.0)));
+        fs::write(geometry_path(&d), "not json").unwrap();
+        assert_eq!(load_geometry(&d), None);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_panel_is_on_top_quiet_and_hidden_from_capture() {
+        assert!(SPEC.always_on_top && SPEC.skip_taskbar && SPEC.content_protected);
+        assert!(!SPEC.focused, "the panel never takes the focus from the meeting");
     }
 
     #[test]

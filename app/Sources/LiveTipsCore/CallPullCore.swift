@@ -119,6 +119,37 @@ public extension CallSync {
         changes.filter { c in c.part != "tasks" || (keys[c.key].map { knownItems.contains($0) } ?? false) }
     }
 
+    /// PB-321 (fix round 1): what a tasks PUT sent, by item id: status, assignee and due day, the values the server's rev
+    /// rule covers. Kept for the reread right after the push (`confirmedBySend`).
+    static func sentTasks(_ rows: [[String: Any]]) -> [String: String] {
+        var out: [String: String] = [:]
+        for r in rows {
+            guard let id = (r["id"] as? String)?.lowercased() else { continue }
+            out[id] = taskSignature(status: r["status"] as? String ?? "", assignee: r["assignee"] as? String ?? "",
+                                    due: String((r["due_date"] as? String ?? "").prefix(10)))
+        }
+        return out
+    }
+
+    static func taskSignature(status: String, assignee: String, due: String) -> String {
+        [status, assignee.trimmingCharacters(in: .whitespaces).lowercased(), due].joined(separator: "\u{1f}")
+    }
+
+    /// PB-321 (fix round 1): the reread after a push splits its newer items. A task the server holds exactly as this Mac
+    /// sent it is `confirmed`: only its rev is taken, never a register event, so an edit made on the Mac while the push
+    /// was on the way is not undone. Everything else (the server kept the phone's or a colleague's values, a decision,
+    /// a risk) is `foreign` and goes the pull's way.
+    static func confirmedBySend(_ changes: [ItemChange], sent: [String: String]) -> (confirmed: [ItemChange], foreign: [ItemChange]) {
+        var c: [ItemChange] = [], f: [ItemChange] = []
+        for ch in changes {
+            let i = ch.item
+            if ch.part == "tasks", let s = sent[i.id.lowercased()], s == taskSignature(status: i.status, assignee: i.assignee, due: i.due) {
+                c.append(ch)
+            } else { f.append(ch) }
+        }
+        return (c, f)
+    }
+
     /// A newer item: its local key, and what the server has now.
     struct ItemChange: Equatable {
         public var part: String

@@ -219,7 +219,7 @@ func callDeleteGateCRMWritersPB6() {
     expect(before(sync, "CallWriteGate.auto(file: t, place: .server", "await run(t, project: p)"), "PB-6 T4b: sync asks the gate before it runs")
     expect(before(runB, "CallWriteGate.auto(file: t, place: .server", "await push("), "PB-6 T4b: run asks the gate before the push")
     let row = read(app, "ServerSyncRow.swift")
-    expect(row.contains("CallWriteGate.manual(file: file, place: .server, origin: .window) { sync.sync(file) }")
+    expect(row.contains("CallWriteGate.manual(file: file, place: .server, origin: .window) { sync.syncNow(file) }")
            && row.contains("CallWriteGate.manual(file: file, place: .server, origin: .window) { sync.setSkip(false, transcript: file) }"),
            "PB-6 T4b: Retry and Allow on the call page ask Send it again?")
 

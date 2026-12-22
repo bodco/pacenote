@@ -4,3 +4,4 @@ jsonschema
 onnxruntime
 tokenizers
 numpy
+cryptography

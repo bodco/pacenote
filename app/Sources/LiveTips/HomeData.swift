@@ -328,6 +328,7 @@ extension StartCallModel {
         let folderDirs: Set<String>  // the added paths that are folders
         let prepFile: String?        // review round 10: the chosen preparation's file (chosenPrepPath), looked up here
         let briefPath: String?       // the brief PrepDocWindow.path finds, for crm_base
+        let sheet: MeetingSheet?     // PB-314: the call's own saved sheet, for the names added to it by hand
     }
 
     var startLookup: StartLookup {
@@ -355,9 +356,11 @@ extension StartCallModel {
         // what adopt(_:) leaves in the model: the found preparation and, with none chosen, the brief by name
         let base = found ?? l.prepBase, chosen = l.chosenPrep ?? brief
         let prepFile = chosen.flatMap { c in l.root.flatMap { CallLayout.prepPath(live: ($0 as NSString).appendingPathComponent("live"), name: c) } }
+        let sheetPath = base.map { CallLayout.sidecar($0, ".sheet.json") }
+        let sheet = sheetPath.flatMap { FileManager.default.fileExists(atPath: $0) ? (try? MeetingSheetIO.load($0)) : nil }
         return StartFound(prepBase: found, briefName: brief, participants: previousPeople(l.people),
                           folderDirs: Set(l.folders.filter { isDir($0) }), prepFile: prepFile,
-                          briefPath: PrepDocWindow.briefPath(prepBase: base, chosenPath: prepFile, matchedFile: l.matchedPrep, root: l.root))
+                          briefPath: PrepDocWindow.briefPath(prepBase: base, chosenPath: prepFile, matchedFile: l.matchedPrep, root: l.root), sheet: sheet)
     }
 
     /// Back on the main thread: what `lookUp` found goes into the model, as adoptExistingPrep did.
@@ -482,6 +485,8 @@ final class CallHistory: ObservableObject {
         // nil for a call never continued (an older history.json decodes as before)
         var recordedSeconds: Double?
         var resumed: Int?
+        /// 0.34.2: the Pacenote account the call belongs to; nil when it is not known (an older history.json, signed out)
+        var owner: String?
     }
 
     @Published private(set) var records: [Record] = []
@@ -502,12 +507,34 @@ final class CallHistory: ObservableObject {
         }
         rebuildVisible()
         scan()
+        // 0.34.2: another account signed in or out: Home lists that account's calls. Later, not now: the account reads
+        // its session on its own, and this init must not wait for it.
+        for n in [PacenoteAccount.sessionChanged, PacenoteAccount.orgsChanged] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { CallHistory.shared.accountChanged() }
+            }
+        }
+    }
+
+    private var me = ""
+    private func accountChanged() {
+        let now = CallSyncService.myID
+        guard now != me else { return }
+        me = now
+        rebuildVisible()
+    }
+
+    /// 0.34.2: whose call it is, once the sync knows.
+    func setOwner(file: String, _ owner: String) {
+        accountChanged()
+        guard let r = records.first(where: { $0.file == file }), r.owner != owner else { return }
+        update(file) { $0.owner = owner }
     }
 
     private func rebuildVisible() {
         let existing = records.filter { !$0.hidden && existingPaths.contains($0.file) }.sorted { $0.start > $1.start }
         existingRecords = existing
-        visible = Array(existing.prefix(40))
+        visible = Array(existing.filter { CallOwner.listed(ownerID: $0.owner, me: me) }.prefix(40))
     }
 
     func hide(_ r: Record) {
@@ -530,14 +557,17 @@ final class CallHistory: ObservableObject {
         guard !file.isEmpty else { return }
         existingPaths.insert(file)
         let start = Self.startFromName(file) ?? Date()
+        accountChanged()
+        let owner = me.isEmpty ? nil : me          // 0.34.2: who is signed in when the call ends owns it
         if records.contains(where: { $0.file == file }) {
             update(file) {
                 $0.title = title; $0.project = project; $0.lines = lines; $0.end = Date(); $0.costUSD = cost
                 if let r = recordedSeconds { $0.recordedSeconds = r; $0.resumed = resumed }     // PB-130: a continued call
+                if $0.owner == nil { $0.owner = owner }
             }
         } else {
             records.append(Record(file: file, title: title, project: project, start: start, end: Date(), lines: lines, costUSD: cost,
-                                  recordedSeconds: recordedSeconds, resumed: resumed))
+                                  recordedSeconds: recordedSeconds, resumed: resumed, owner: owner))
             persist()
             rebuildVisible()
         }

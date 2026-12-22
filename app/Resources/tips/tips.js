@@ -2523,6 +2523,32 @@
   }
   if (PREFS.opacity) window.LiveTips.setOpacity(PREFS.opacity);
   if (PREFS.keys) S.keys = Object.assign({}, S.keys, PREFS.keys);
+  // PB-294: a shell that cannot do everything the Mac window does (Windows) lists what it lacks in LT_PREFS.unsupported
+  // = { acts: [data-act...], menu: [data-item...], hide: [css selector...] }. Those controls are hidden and a click on one
+  // does nothing. Without LT_PREFS.unsupported (the Mac) nothing here runs.
+  (function platformLimits() {
+    const U = PREFS.unsupported;
+    if (!U || typeof U !== 'object') return;
+    const acts = new Set(U.acts || []), menu = new Set(U.menu || []);
+    const q = (s) => String(s).replace(/["\\]/g, '');
+    const css = [].concat(
+      (U.acts || []).map((a) => `[data-act="${q(a)}"]`),
+      (U.menu || []).map((m) => `[data-act="menu"][data-item="${q(m)}"]`),
+      (U.hide || []).map((h) => String(h).replace(/[{}<>]/g, ''))
+    );
+    if (css.length) {
+      const st = document.createElement('style');
+      st.id = 'platformLimits';
+      st.textContent = css.join(',') + '{display:none !important}';
+      document.head.appendChild(st);
+    }
+    document.documentElement.dataset.platform = String(PREFS.platform || '');
+    // capture phase: before the page's own click handler, so a hidden control that is reached by a script does nothing
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('[data-act]'); if (!b) return;
+      if (acts.has(b.dataset.act) || (b.dataset.act === 'menu' && menu.has(b.dataset.item))) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+  })();
   render();
   if (inApp) { post('setting', { key: 'ui_lang', value: S.lang }); post('ready'); }
 

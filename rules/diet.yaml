@@ -89,6 +89,10 @@ topic_gate:
   point_overlap_min: 0.75
   point_stems_min: 3
   same_point_min: 0.85
+  # PB-316: two cards whose topic labels share nothing are still one topic when their gists share gist_overlap_min of the
+  # smaller one's stems, gist_stems_min of them at least (the model names one subject in new words on every card)
+  gist_overlap_min: 0.6
+  gist_stems_min: 3
   question_stale_s: 120         # PB-248: a re-ask of a question first asked more than this ago is held
                                 # (topic_old_question) once the call picture's topic is another one; a late direct
                                 # question after a topic change is shown late only up to this age

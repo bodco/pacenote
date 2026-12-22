@@ -248,7 +248,15 @@ final class SheetRunner: ObservableObject {
             if let l = e.link { meeting["where"] = l }
         }
         let me = c.nameAliases.first ?? ""
-        let theirs: [[String: Any]] = (ev?.attendees ?? []).filter { !$0.isEmpty && $0 != me }.map { ["name": $0] }
+        // PB-314: the invitees fill the list; the names the PM added or took off by hand stay as they left them. With
+        // the call in Up next this is the very list the sheet and Start call show (SheetDraft.theirPeople).
+        let call = r.callID.flatMap { id in UpNext.shared.items.first { $0.id == id } }
+        // fix round 2: both sides come from CallSides (Core), the same function the sheet and Start call read; out of
+        // Up next the invitees are all on their side (no team), the PM's own names on neither
+        let sides: CallSides = call.map { SheetDraft.sides($0) }
+            ?? CallSides.build(participants: ev?.attendees ?? [], team: [], internalCall: false, own: c.nameAliases,
+                               theirEdits: r.callID.flatMap { SheetPeopleStore.edits[$0] })
+        let people = sides.request(me: me)
         let live = (r.root as NSString).appendingPathComponent("live")
         // PB-174: this call's own sheet (a Prepare after a Prepare) is not an earlier call of the series; counting it
         // turned sales_intro into repeat_call on the second Prepare of one event
@@ -287,7 +295,7 @@ final class SheetRunner: ObservableObject {
         }
         var req: [String: Any] = [
             "meeting": meeting,
-            "participants": ["ours": me.isEmpty ? [] : [["name": me]], "theirs": theirs],
+            "participants": people,
             "preset": Self.preset(callType: r.callType, audience: r.audience, sales: r.salesMethod != nil, title: r.title, earlier: earlier),
             "language": PrepRunner.outputLanguage(r.languages), "languages": r.languages, "route": j.route, "model": model,
             "project": ["slug": r.slug, "root": r.root, "config": r.config],
@@ -327,7 +335,6 @@ final class SheetRunner: ObservableObject {
         req["sales"] = SalesMethod.prepBySales(call: r.salesMethod)
         // PB-53 G3 (S3, spec 9.2): the flag, the project's evidence uid and the PM's choices (the wizard's, else the
         // series'); with the flag off nothing is added and an older request's fields are taken out
-        let call = r.callID.flatMap { id in UpNext.shared.items.first { $0.id == id } }
         EvidenceService.shared.prepare(&req, choices: call.flatMap { SheetSeriesMemory.shared.lookup($0)?.evidence })
         return req
     }
@@ -407,11 +414,31 @@ final class SheetRunner: ObservableObject {
             finished = true
             guard let self = self, self.generation == gen, self.running else { return }
             if waiting { self.set(0.02, L("sheet.st.sources")) }
-            then()
+            self.withSavedPeople(j, then)
         }
         if !finished, running, generation == gen {        // a read runs: the build view says so meanwhile
             waiting = true
             set(0.02, L("sheet.st.memory"))
+        }
+    }
+
+    /// PB-314 fix round 1: the hand edits of the other side live in memory, so after a restart this call's own sheet
+    /// (the list the PM left) is read off the main thread before the request is built; a Prepare from Start call then
+    /// never writes a new sheet without the hand-added names. At once when the edits are known or the call is not in Up next.
+    private func withSavedPeople(_ j: Job, _ then: @escaping @MainActor () -> Void) {
+        guard let id = j.prep.callID, !SheetPeopleStore.known.contains(id),
+              let m = UpNext.shared.items.first(where: { $0.id == id }) else { then(); return }
+        let path = CallLayout.sidecar(j.base, ".sheet.json")
+        let gen = generation
+        BackgroundIO.sheetQueue.async {
+            let sheet: MeetingSheet? = FileManager.default.fileExists(atPath: path) ? (try? MeetingSheetIO.load(path)) : nil
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    SheetPeopleStore.seed(m, from: sheet)
+                    guard self.generation == gen, self.running else { return }
+                    then()
+                }
+            }
         }
     }
 

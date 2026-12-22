@@ -537,3 +537,21 @@ items:
     title_uk: "Обирайте, де зберігати кожен проєкт"
     body_en: "Each project can stay on this Mac only, live on the Pacenote server, or live on the server with a read-only copy here. Your projects stay on this Mac until you choose otherwise, and nothing moves without a dry run and your OK."
     body_uk: "Кожен проєкт може лишатися лише на цьому Маку, жити на сервері Pacenote або жити на сервері з копією тут лише для читання. Ваші проєкти лишаються на цьому Маку, поки ви не оберете інше, і нічого не переноситься без пробного прогону та вашого підтвердження."
+  - id: call_owner
+    version: 0.34.2
+    title_en: "A call stays with the account that made it"
+    title_uk: "Дзвінок лишається в акаунті, що його зробив"
+    body_en: "When you change the Pacenote account on this Mac, calls made under the other account are no longer sent as the new one's. Home lists the calls of the account you are signed in to; the files stay where they are."
+    body_uk: "Коли ви змінюєте акаунт Pacenote на цьому Маку, дзвінки іншого акаунта більше не надсилаються як дзвінки нового. Home показує дзвінки акаунта, в який ви увійшли; файли лишаються на своїх місцях."
+  - id: brief_call_language
+    version: 0.34.2
+    title_en: "Preparation in the language of the call"
+    title_uk: "Підготовка мовою дзвінка"
+    body_en: "The brief and the cards behind the live tips follow the language the call starts with. An Output language you choose still wins."
+    body_uk: "Бриф і картки, з яких беруться живі підказки, тепер мовою, з якої починається дзвінок. Обрана вами мова результату й далі має перевагу."
+  - id: people_edits_stay
+    version: 0.34.2
+    title_en: "People you add stay in the call"
+    title_uk: "Додані люди лишаються в дзвінку"
+    body_en: "A name you add to the other side or take off it is kept in the sheet, the preparation and Start call, also after a restart."
+    body_uk: "Ім'я, яке ви додали до іншої сторони або прибрали з неї, зберігається в аркуші, підготовці та на старті дзвінка, також після перезапуску."

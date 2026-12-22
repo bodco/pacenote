@@ -238,7 +238,9 @@ func callDeleteServerPlaceAppPB6() {
     expect(claim.contains("guard !running.contains(t) else { return false }") && claim.contains("running.insert(t)") && !claim.contains("await"),
            "PB-6 T7c: the busy check and the claim happen with no wait between them")
     let old = body("func deleteFromServer(_ t: String) async -> String?")
-    expect(old.contains("await deleteServerCopy(callID: st.callID, orgID: st.orgID, statePath: path, userID: nil, transcript: t)")
+    // 0.34.2: the owner kept with the call goes along, so another account's delete is refused before the server is asked
+    expect(old.contains("await deleteServerCopy(callID: st.callID, orgID: st.orgID, statePath: path,")
+           && old.contains("userID: owner, transcript: t)") && old.contains("await ownerNow(st, orgID: st.orgID)")
            && !old.contains("PacenoteAccount.shared.api(\"DELETE\""),
            "PB-6 T7c: Delete from server… is a thin wrapper over deleteServerCopy")
     expect(old.contains("case .busy: return L(\"call.delete.serverBusy\")") && !old.contains("guard !running.contains(t) else { return nil }"),

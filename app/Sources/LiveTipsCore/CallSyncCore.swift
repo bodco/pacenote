@@ -24,6 +24,8 @@ public enum CallSync {
         public var syncedAt: Date?
         /// 0.17.0 (B6b, D36): the organization the call belongs to on the server ("" before 0.17.0: the personal one).
         public var orgID = ""
+        /// 0.34.2: the account the call belongs to ("" in a state from before, see CallOwner). Only that account syncs it.
+        public var ownerID = ""
         /// 0.17.0 (D36): the PM marked the call private (a manager sees only that it happened and how long); and
         /// whether the server has it private (a private call stays private when the organization turns them off).
         public var isPrivate = false
@@ -64,7 +66,7 @@ public enum CallSync {
             deletedElsewhere = (try? c.decodeIfPresent(Bool.self, forKey: .deletedElsewhere)) ?? nil ?? false
             removed = (try? c.decodeIfPresent(Bool.self, forKey: .removed)) ?? nil ?? false
             syncedAt = (try? c.decodeIfPresent(Date.self, forKey: .syncedAt)) ?? nil
-            orgID = s(.orgID)
+            orgID = s(.orgID); ownerID = s(.ownerID)
             isPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .isPrivate)) ?? nil ?? false
             serverPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .serverPrivate)) ?? nil ?? false
             items = (try? c.decodeIfPresent([String: [String: ItemRef]].self, forKey: .items)) ?? nil ?? [:]
@@ -125,6 +127,7 @@ public enum CallSync {
                 if !latest.isPrivate, o.error.lowercased().contains("private") { o.error = "" }
             }
             o.skip = latest.skip
+            if o.ownerID.isEmpty { o.ownerID = latest.ownerID }
             o.meta = latest.meta.merging(o.meta) { disk, _ in disk }
             return o
         }
@@ -215,18 +218,9 @@ public enum CallSync {
         /// for me on a task given to me (so `owner_user_id` survives). nil when nobody changed them.
         public var status: String?
         public var assignee: String?
-        /// PB-321: what the last PUT sent for this item (status, assignee, due day). When the next answer's rev is ahead of
-        /// the rev sent and nothing of this was changed on the Mac, the server changed the item (the phone, a colleague):
-        /// the rev is not taken from the answer, so the next pull still sees it as newer and brings the change over.
-        public var sent: String?
-        public init(id: String, rev: Int? = nil, status: String? = nil, assignee: String? = nil, sent: String? = nil) {
-            self.id = id; self.rev = rev; self.status = status; self.assignee = assignee; self.sent = sent
+        public init(id: String, rev: Int? = nil, status: String? = nil, assignee: String? = nil) {
+            self.id = id; self.rev = rev; self.status = status; self.assignee = assignee
         }
-    }
-
-    /// PB-321: the part of a row the server's rev rule covers, as one string.
-    public static func itemSignature(_ row: [String: Any]) -> String {
-        ["status", "assignee", "due_date"].map { (row[$0] as? String) ?? "" }.joined(separator: "\u{1f}")
     }
 
     /// The parts whose items carry a stable id and rev (B6b contract 9).
@@ -278,25 +272,29 @@ public enum CallSync {
     /// After a 200: remember each sent item's id and the rev in the answer `{"count", "items": [{"id", "rev"}]}`.
     /// An item missing from the answer (a lead deleted it in the registers) keeps its id, so the server keeps skipping
     /// it; a server before 0.7.0 answers without items and the ids stay without a rev. Items no longer sent are dropped.
-    public static func rememberItems(_ rows: [[String: Any]], part: String, response: Data, state: inout State) {
+    /// PB-321 (fix round 1): the server answers its own current rev whether it took this Mac's values (rev sent + 1) or
+    /// kept a newer change of its own (the phone, a colleague: the rev sent was older). An answer ahead of the rev sent
+    /// therefore proves nothing: the rev sent is kept and the result is true, so the caller reads the call again
+    /// (`GET /v1/calls/{id}` and the pull's merge) and takes the server's values with their rev. An answer at the rev
+    /// sent, and the first rev of an item this Mac had no rev for, are taken as before.
+    @discardableResult
+    public static func rememberItems(_ rows: [[String: Any]], part: String, response: Data, state: inout State) -> Bool {
         let o = (try? JSONSerialization.jsonObject(with: response)) as? [String: Any] ?? [:]
         var revs: [String: Int] = [:]
         for i in (o["items"] as? [[String: Any]]) ?? [] {
             if let id = (i["id"] as? String)?.lowercased(), let r = i["rev"] as? Int { revs[id] = r }
         }
         let old = state.items[part] ?? [:]
-        var next: [String: ItemRef] = [:]
+        var next: [String: ItemRef] = [:], ahead = false
         for r in rows {
             guard let key = r["_key"] as? String, let id = r["id"] as? String else { continue }
             let same = old[key]?.id == id
-            let sig = itemSignature(r)
             var rev = revs[id.lowercased()] ?? (same ? old[key]?.rev : nil)
-            // PB-321: the answer is ahead of the rev sent and this Mac changed nothing since its last PUT: the server kept
-            // a change of its own (a task ticked on the phone). Keep the older rev so the next pull takes that change.
-            if same, let answer = revs[id.lowercased()], let had = old[key]?.rev, answer > had, old[key]?.sent == sig { rev = had }
-            next[key] = ItemRef(id: id, rev: rev, status: same ? old[key]?.status : nil, assignee: same ? old[key]?.assignee : nil, sent: sig)
+            if same, let answer = revs[id.lowercased()], let had = old[key]?.rev, answer > had { rev = had; ahead = true }
+            next[key] = ItemRef(id: id, rev: rev, status: same ? old[key]?.status : nil, assignee: same ? old[key]?.assignee : nil)
         }
         state.items[part] = next.isEmpty ? nil : next
+        return ahead
     }
 
     public static func stem(_ transcript: String) -> String { transcript.hasSuffix(".md") ? String(transcript.dropLast(3)) : transcript }

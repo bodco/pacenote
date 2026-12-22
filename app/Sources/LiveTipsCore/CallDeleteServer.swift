@@ -98,7 +98,7 @@ public enum CallDeleteServer {
     public static func path(callID: String, orgID: String, userID: String?, me: PacenoteServer.Me?) -> Result<String, Refusal> {
         guard isCallID(callID) else { return .failure(Refusal(noCallID)) }
         guard let me else { return .failure(Refusal(signedOut)) }
-        if let userID, userID.isEmpty || me.userID.isEmpty || userID != me.userID { return .failure(Refusal(otherAccount)) }
+        if let userID, userID.isEmpty || me.userID.isEmpty || !CallOwner.same(userID, me.userID) { return .failure(Refusal(otherAccount)) }
         let base = "/v1/calls/" + callID
         guard !orgID.isEmpty else { return .success(base) }
         guard let org = me.org(orgID) else { return .failure(Refusal(otherAccount)) }

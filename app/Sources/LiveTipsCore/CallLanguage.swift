@@ -34,7 +34,7 @@ public enum CallLanguage {
 
     /// The sentence that makes the resolved output language authoritative in a model request (prep brief, refresh).
     public static func promptLine(_ code: String?) -> String {
-        "Write the whole brief in \(name(code)). This is the call's output language: it overrides any language named in the project config, the context or the skill files."
+        "Write the whole brief in \(name(code)): every section, and the text of the cards and facts the live tips are made from. This is the call's output language: it overrides any language named in the project config, the context or the skill files, and the language of the app's interface or of these instructions is never a reason to switch. Names, titles and quoted words stay as they are."
     }
 
     /// The project's client_language free text ("English", "Ukrainian (formal)") -> a code, nil when not recognised.
@@ -116,6 +116,14 @@ public enum CallLanguage {
                                clientLanguage: String = "", settings: String = "") -> String {
         normalize(explicit) ?? normalize(dominant) ?? codes(startLangs).first ?? hint(fromClientLanguage: clientLanguage)
             ?? normalize(settings) ?? defaultCode
+    }
+
+    /// PB-315: the call languages a preparation is made for, the same ones the call starts with
+    /// (`CallLanguageDefaults.newer`, as the start request does): a pick in the tips window made after the form's
+    /// languages were set (a saved Up Next call, a series' last call, an open form) wins. Before, Prepare sent the form's
+    /// older languages, so the brief was Ukrainian while the call started English.
+    public static func prepLanguages(_ formLanguage: String, setAt: Date, remembered: String?, rememberedAt: Date?) -> [String] {
+        CallLanguageDefaults.codes(CallLanguageDefaults.newer(formLanguage, setAt: setAt, remembered: remembered, rememberedAt: rememberedAt))
     }
 
     /// The languages the Output language control lists: after the call those spoken from 10% of it, before the call
