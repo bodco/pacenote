@@ -174,7 +174,7 @@ pub fn transfer(old: &Path, new: &Path, only: Option<&[&str]>, done: &Journal, j
         return r;
     }
     if let Err(e) = fs::create_dir_all(new) {
-        r.error = Some(format!("cannot_create: {e}"));
+        r.error = Some(reason(&e).unwrap_or_else(|| format!("cannot_create: {e}")));
         return r;
     }
     let probe = new.join(".pn-write-test");
@@ -223,13 +223,13 @@ pub fn transfer(old: &Path, new: &Path, only: Option<&[&str]>, done: &Journal, j
         }
         log.pop();
         let part = new.join(format!("{i}{PARTIAL}"));
-        let copied = copy_tree(&src, &part).map_err(|e| e.to_string()).and_then(|_| {
+        let copied = copy_tree(&src, &part).map_err(|e| reason(&e).map(|r| format!("{r}: {i}")).unwrap_or_else(|| e.to_string())).and_then(|_| {
             if same_content(&src, &part) { Ok(()) } else { Err("the copy does not match".into()) }
         });
         if let Err(e) = copied {
             let _ = remove(&part);
             journal(&log);
-            failed = Some(format!("copy: {i} ({e})"));
+            failed = Some(if e.starts_with("no_space") || e.starts_with("not_writable") { e } else { format!("copy: {i} ({e})") });
             break;
         }
         log.push((i.clone(), "copied".into()));
@@ -269,6 +269,15 @@ pub fn transfer(old: &Path, new: &Path, only: Option<&[&str]>, done: &Journal, j
         fix_venv(old, new);
     }
     r
+}
+
+/// The reasons Data folder names in plain words: no right to write there (os error 5), the drive full (112).
+fn reason(e: &std::io::Error) -> Option<String> {
+    match (e.kind(), e.raw_os_error()) {
+        (std::io::ErrorKind::PermissionDenied, _) | (_, Some(5)) => Some("not_writable".into()),
+        (std::io::ErrorKind::StorageFull, _) | (_, Some(112)) | (_, Some(39)) => Some("no_space".into()),
+        _ => None,
+    }
 }
 
 /// A move without a journal (the tests and the recovery's parts).
@@ -494,6 +503,15 @@ mod tests {
         assert_eq!(fs::read_to_string(def2.join("state").join("calls.json")).unwrap(), "[1,2,3]");
         assert!(view(&def2)["last"]["error"].as_str().unwrap().contains("state"));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn denied_and_full_are_named_in_plain_words() {
+        let denied = std::io::Error::from_raw_os_error(5);
+        let full = std::io::Error::from_raw_os_error(112);
+        assert_eq!(reason(&denied).as_deref(), Some("not_writable"));
+        assert_eq!(reason(&full).as_deref(), Some("no_space"));
+        assert_eq!(reason(&std::io::Error::from_raw_os_error(2)), None);
     }
 
     #[test]

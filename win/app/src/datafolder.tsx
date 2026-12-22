@@ -30,7 +30,8 @@ export function DataFolderCard({ t }: { t: T }) {
   }, []);
   if (!v) return null;
   const last = v.last;
-  const why = (e: string) => e === "not_writable" ? t("w15.data.why.not_writable")
+  const why = (e: string) => e === "not_writable" || e.startsWith("not_writable:") ? t("w15.data.why.not_writable")
+    : e.startsWith("no_space") ? t("w15.data.why.no_space")
     : e.startsWith("conflict: ") ? t("w15.data.why.conflict", { items: e.slice(10) })
       : e === "inside" ? t("w15.data.err.inside") : t("w15.data.why.other", { detail: e });
   return (

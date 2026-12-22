@@ -56,6 +56,7 @@
   "w15.data.note": "The folder you type must be inside a folder that exists. Nothing there is overwritten: every item is copied and checked before the old copy goes, and Pacenote switches only when all of it is in place. Ending a call first is needed for Restart now.",
   "w15.data.why.not_writable": "Pacenote cannot write to that folder.",
   "w15.data.why.conflict": "That folder already holds {items}; choose an empty folder or move those away first.",
+  "w15.data.why.no_space": "The drive does not have room for the data.",
   "w15.data.why.other": "Reason: {detail}.",
   "w15.data.err.not_absolute": "Type the full path, starting with the drive.",
   "w15.data.err.same": "The data is already there.",

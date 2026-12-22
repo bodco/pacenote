@@ -30,6 +30,10 @@ describe("Data folder", () => {
     const e = await screen.findByTestId("data-error");
     expect(e.textContent).toContain("The data was not moved to E:\\Pacenote and stays where it was.");
     expect(e.textContent).toContain("already holds state, settings.json");
+    cleanup();
+    state = { ...base, last: { from: base.default, to: "D:\\Pacenote", moved: [], skipped: [], error: "no_space: evidence" } };
+    render(<DataFolderCard t={t} />);
+    expect((await screen.findByTestId("data-error")).textContent).toContain("does not have room");
   });
 
   it("asks for a move at the next start, can drop it, and says why a path is refused", async () => {
