@@ -305,6 +305,9 @@ try {
         $pm = Join-Path $Data 'bin\pnmedia.exe'
         if (Test-Path $pm) { Move-Item -Force $pm "$pm.qa-before-update" }
         Note 'update path: bin\pnmedia.exe moved aside, as an install from before W14'
+        # E6 What's new: a person who last saw 0.34.0 (the state the first start of an E6 build would have saved then)
+        $wn = Join-Path $Data 'state\whatsnew.json'
+        [void](New-Item -ItemType Directory -Force (Split-Path $wn)); [IO.File]::WriteAllText($wn, '{"lastSeen": "0.34.0"}', (New-Object Text.UTF8Encoding $false))
     }
     if ($Installer) {
         if (-not (Test-Path $Installer)) { throw "no installer at $Installer" }
@@ -342,6 +345,21 @@ try {
     Check 'Home: Start a call form' ([bool]$titleBox)
     Shot 'home'
     $homeText = Text-Of (Main-Window)
+    if ($UpdateFrom) {
+        # E6: after the update Home shows what is new since 0.34.0; Got it saves this version and the card goes
+        $wy = Get-Content -Raw -Encoding UTF8 (Join-Path $Here '..\..\..\rules\whatsnew-windows.yaml')
+        $wTitles = @([regex]::Matches($wy, '(?m)^\s+title_(en|uk): "(.+)"') | ForEach-Object { $_.Groups[2].Value })
+        $wx = Wait-Until { $x = Text-Of (Main-Window); if ($x -match (Rx 'w15.whatsnew.title')) { $x } } 15
+        Check "What's new: Home shows the items since the last version seen (E6)" ([bool]$wx -and [bool]($wTitles | Where-Object { $wx.Contains($_) })) "$(@($wTitles | Where-Object { $wx -and $wx.Contains($_) }).Count) item titles shown"
+        if ($wx) {
+            Shot 'whatsnew'
+            [void](Click-Name (L 'w15.whatsnew.ok') 'Button' 5)
+            $gone = Wait-Until { -not (Find-In (Main-Window) (L 'w15.whatsnew.ok') 'Button') } 10
+            $saved = try { (Get-Content -Raw (Join-Path $Data 'state\whatsnew.json') | ConvertFrom-Json).lastSeen } catch { '' }
+            Check "What's new: Got it closes the card and saves this version" ([bool]$gone -and $saved -and $saved -ne '0.34.0') "lastSeen $saved"
+        }
+        $homeText = Text-Of (Main-Window)
+    }
     Check 'Home: AI is available (no "needs key" note)' (-not ($homeText -match (Rx 'home.call.needsKey'))) ''
     # an installed build that was updated keeps its speech engine: Start call must not wait for a reinstall
     $needsEngine = $homeText -match (Rx 'home.call.needsEngine')
@@ -653,6 +671,7 @@ try {
             $ans = Wait-Until { $m = [regex]::Match((Text-Of (Main-Window)), '[^\n]*(' + (Rx-Fill 'winai.checked.ok') + '|' + (Rx-Fill 'winai.checked.down') + ')'); if ($m.Success) { $m.Value.Trim() } } 60
             Check 'Settings > AI: Check now gets an answer from the AI' ($ans -and -not ($ans -match (Rx-Fill 'winai.checked.down'))) "$ans"
         }
+        if ($UpdateFrom) { Check "Settings > Help: What's new lists every item (E6)" ($st -match (Rx 'w15.whatsnew.title')) }
         Check 'Settings > Spending: a monthly limit per AI key' ($st -match (Rx-Lead 'winai.spend.title'))
         Check 'Settings > Call agent: off, its component not installed, Install offered' (($st -match (Rx-Lead 'winai.agent.missing')) -and [bool](Find-In (Main-Window) (L 'winai.agent.install') 'Button'))
         # W11 slice 4 without real accounts: the cards are there and say what they need first
@@ -674,11 +693,34 @@ try {
             $fake = @{ decisions = @{ 'Pilot starts with 40 trucks' = @{ id = '0123456789abcdef0123456789abcdef'; url = 'https://www.notion.so/0123456789abcdef0123456789abcdef' } }; risks = @{ 'Security review may slip' = @{ id = 'not a page id'; url = '' } } }
             [void](New-Item -ItemType Directory -Force (Split-Path $nj)); [IO.File]::WriteAllText($nj, ($fake | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
         } else { $nj = $null; Note 'Delete call: no Made from this call file written (no path, or the call has one)' }
+        # C11 HubSpot: a call linked to a portal with its logged Call, note and task (fake ids); no HubSpot key on this line,
+        # so the step cannot run and nothing is sent
+        Push-Location (Join-Path (Split-Path $App) 'core\spikes\m0')
+        $hp = @(& (Join-Path $Data 'venv\Scripts\python.exe') -c "import sys; from livetips_m0 import hubspot as H; print(H.link_path(sys.argv[1])); print(H.log_path(sys.argv[1]))" $md 2>$null)
+        Pop-Location
+        $hsOk = $false
+        if ($hp.Count -eq 2 -and -not (Test-Path $hp[0]) -and -not [PnWin]::CredExists(($CredTarget -replace '/[^/]+$', '/hubspot'))) {
+            $now = [int][double]::Parse((Get-Date -UFormat %s))
+            [void](New-Item -ItemType Directory -Force (Split-Path $hp[0]))
+            [IO.File]::WriteAllText($hp[0], (@{ portalId = '12345678'; callId = '98765' } | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+            $log = @(@{ object = 'notes'; action = 'create'; result = 'ok'; id = '111'; portal = '12345678'; revision = '2026-12-22T09:00:00Z'; label = ''; at = $now },
+                      @{ object = 'tasks'; action = 'create'; result = 'ok'; id = '222'; portal = '12345678'; revision = '2026-12-22T09:00:00Z'; label = 'Send pricing options to Emily'; at = $now })
+            [IO.File]::WriteAllText($hp[1], (ConvertTo-Json -InputObject $log -Depth 4), (New-Object Text.UTF8Encoding $false))
+            $hsOk = $true
+        } else { Note 'Delete call: no HubSpot link written (no path, a link already there, or a HubSpot key on this line)' }
         if (Click-Name (L 'w15.delete.open') 'Button' 20) {
             $dlg = Wait-Until { $x = Text-Of (Main-Window); if ($x -match (Rx 'w15.delete.where')) { $x } } 20
             Check 'Delete call: the dialog opens' ([bool]$dlg)
             Check 'Delete call: no Notion step for a call without a Notion page' (-not ($dlg -match (Rx 'call.delete.notion')) -and -not ($dlg -match (Rx-Lead 'call.delete.notionUnconfirmed')))
             Shot 'delete'
+            if ($hsOk) {
+                $hx = Wait-Until { $y = Text-Of (Main-Window); if (($y -match (Rx 'call.delete.hubspot')) -and ($y -match 'Send pricing options to Emily')) { $y } } 15
+                if ($hx) { $dlg = $hx }
+                $hb = Find-In (Main-Window) (L 'call.delete.hubspot') 'CheckBox'
+                $hbOff = try { -not $hb.Current.IsEnabled } catch { $false }
+                Check 'Delete call: the HubSpot Call is listed, off without an account (C11)' ([bool]$hx -and [bool]$hb -and $hbOff -and ($hx -match (Rx 'call.delete.why.hubspotNotConnected')))
+                Check 'Delete call: HubSpot notes and tasks made from the call are listed and kept' ([bool]$hx -and ($hx -match (Rx 'w15.delete.hsNote')) -and ($hx -match (Rx 'call.delete.extras.kept' @{ system = 'HubSpot' })))
+            }
             if ($nj) {
                 # the Notion plan comes after the dialog opens (its own core call): wait for the box
                 $x = Wait-Until { $y = Text-Of (Main-Window); if ($y -match (Rx 'call.delete.extras.title')) { $y } } 15
