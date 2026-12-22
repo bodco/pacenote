@@ -88,7 +88,15 @@ export function serverCopy(kind: string | undefined): boolean {
 }
 
 /** The call's Notion page as the core's call_delete_notion plan sees it. */
-export type NotionPlan = { exists: boolean; kind: "own_page" | "section" | "unconfirmed" | null; url: string | null };
+export type NotionPlan = { exists: boolean; kind: "own_page" | "section" | "unconfirmed" | null; url: string | null; extras?: NotionExtra[] };
+/** A decision or risk page made from the call (`.notion.json`); `ok` false: no page id, shown but never sent. */
+export type NotionExtra = { type: "decisions" | "risks"; id: string; name: string; url: string; ok: boolean };
+
+/** The names under the Made from this call box: the first five, then "and N more" (the Mac's list). */
+export function extraNames(t: (k: string, v?: Record<string, string | number>) => string, xs: NotionExtra[]): string {
+  const names = xs.slice(0, 5).map((x) => x.name);
+  return xs.length > 5 ? `${names.join(", ")} ${t("call.delete.extras.more", { n: xs.length - 5 })}` : names.join(", ");
+}
 
 /** Only Pacenote's own page or its section is deleted; an unconfirmed page is opened in Notion by the PM (D4). */
 export function notionDeletes(p: NotionPlan): boolean {
@@ -110,8 +118,14 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
   // W15 (C11, PB-6 4.4 Notion): the call's own page to Notion's trash, or Pacenote's section on the PM's page
   const [notion, setNotion] = useState<NotionPlan | null>(null);
   const [notionOn, setNotionOn] = useState(true);
+  // W15 (C11, PB-6 4.4 Extras): the decision and risk pages made from the call, default keep (owner decision D2)
+  const [extrasOn, setExtrasOn] = useState(false);
+  const extras = notion?.extras ?? [];
   useEffect(() => {
-    optional<NotionPlan>("pn_call_delete", { id, op: "notion_plan" }).then((r) => r.available && r.value?.exists && setNotion(r.value), () => {});
+    optional<NotionPlan>("pn_call_delete", { id, op: "notion_plan" }).then(
+      (r) => r.available && (r.value?.exists || (r.value?.extras ?? []).length > 0) && setNotion(r.value),
+      () => {},
+    );
     optional<Selection>("pn_call_delete", { id, op: "select" }).then((r) => r.available && setSel(r.value), (e) => setMsg(String(e)));
     optional<{ status?: { kind?: string } }>("pn_call_sync", { id, op: "status" }).then(
       (r) => { if (r.available && serverCopy(r.value?.status?.kind)) setServer(true); },
@@ -122,10 +136,18 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
     () => deleted(),
     (e) => { setMsg(String(e)); setBusy(false); },
   );
-  const withNotion = () => {
+  const withPage = () => {
     if (!notion || !notionDeletes(notion) || !notionOn) { local(); return; }
     invoke<{ state?: string }>("pn_call_delete", { id, op: "notion" }).then(
       () => local(),
+      (e) => { setMsg(t("w15.delete.notionFailed", { why: notionWhy(t, String(e)) })); setBusy(false); },
+    );
+  };
+  // the extras go before their parent place (PB-6 4.3 step 3); a failure keeps the call and everything else for Retry
+  const withNotion = () => {
+    if (!extrasOn || !extras.some((x) => x.ok)) { withPage(); return; }
+    invoke<{ state?: string }>("pn_call_delete", { id, op: "notion_extras" }).then(
+      () => withPage(),
       (e) => { setMsg(t("w15.delete.notionFailed", { why: notionWhy(t, String(e)) })); setBusy(false); },
     );
   };
@@ -158,7 +180,17 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
           <input type="checkbox" checked={notionOn} onChange={(e) => setNotionOn(e.target.checked)} /> {t(notion.kind === "section" ? "call.delete.notionSection" : "call.delete.notion")}
         </label>
       )}
-      {notion && !notionDeletes(notion) && <p className="muted" data-testid="delete-notion-open">{t("call.delete.notionUnconfirmed")}</p>}
+      {notion?.exists && !notionDeletes(notion) && <p className="muted" data-testid="delete-notion-open">{t("call.delete.notionUnconfirmed")}</p>}
+      {extras.length > 0 && (
+        <div data-testid="delete-extras">
+          <h3>{t("call.delete.extras.title")}</h3>
+          <label className="check">
+            <input type="checkbox" checked={extrasOn} disabled={!extras.some((x) => x.ok)} onChange={(e) => setExtrasOn(e.target.checked)} /> {t("call.delete.extras.notion")}
+          </label>
+          <p className="muted">{extraNames(t, extras)}</p>
+          {!extrasOn && <p className="muted">{t("call.delete.extras.kept", { system: "Notion" })}</p>}
+        </div>
+      )}
       <div className="row">
         <button className="danger" disabled={busy || !sel || !sel.files.length} onClick={run}>{busy ? t("w15.delete.deleting") : t("w15.delete.confirm")}</button>
         <button onClick={close} autoFocus>{t("w15.common.cancel")}</button>
@@ -201,7 +233,7 @@ export function RewriteBar({ c, id }: { c: Ctx; id: string }) {
 }
 
 /** Revise the follow-up draft by an instruction in plain words ("shorter", "more formal", "add the date"). */
-export function ReviseBox({ c, id, draft, done }: { c: Ctx; id: string; draft: Followup; done: (d: Followup) => void }) {
+export function ReviseBox({ c, id, draft, written, done }: { c: Ctx; id: string; draft: Followup; written?: Followup | null; done: (d: Followup) => void }) {
   const { t } = c;
   const [ins, setIns] = useState("");
   const [busy, setBusy] = useState(false);
@@ -209,7 +241,7 @@ export function ReviseBox({ c, id, draft, done }: { c: Ctx; id: string; draft: F
   const go = () => {
     setBusy(true);
     setErr(null);
-    invoke<{ subject?: string; body?: string }>("pn_call_followup", { id, draft: { subject: draft.subject, body: draft.body }, instruction: ins.trim() }).then(
+    invoke<{ subject?: string; body?: string }>("pn_call_followup", { id, draft: { subject: draft.subject, body: draft.body }, instruction: ins.trim(), ...(written ? { written } : {}) }).then(
       (v) => { if (v?.body) { done({ ...draft, subject: v.subject ?? draft.subject, body: v.body }); setIns(""); } else setErr(""); },
       (e) => setErr(String(e)),
     ).finally(() => setBusy(false));

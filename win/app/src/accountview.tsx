@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { account, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, type Answer, type AccountError, type Rights } from "./account";
 import { optional } from "./optional";
+import { action } from "./screenview";
 import type { T } from "./i18n";
 import { usePageTimer } from "./pagetimer";
 import { LockRow, TwoFactorSection, UnlockPanel } from "./twofactor";
@@ -22,6 +23,7 @@ function ConsoleButton({ t, runs }: { t: T; runs: boolean }) {
   const open = () => {
     setBusy(true);
     setWhy("");
+    action("open_console"); // G7: from the screen on show (AnalyticsTracker.lastScreen)
     optional<{ opened?: boolean; signed_in?: boolean; console_error?: { key: string; args?: Record<string, string | number> } }>("pn_console_open", { next: null }).then(
       (r) => {
         if (!r.available) return;

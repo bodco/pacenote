@@ -220,38 +220,27 @@ final class SheetDraft: ObservableObject {
 
     /// 0.14.0 (D1 smoke): the call's people on our side: everyone on an internal call, otherwise the project's team
     /// under the config's name.
-    static func invitedOurs(_ m: StartCallModel) -> [String] {
-        let all = PeopleSides.merge(m.participants)
-        if m.audience == "team" { return all }
-        var out: [String] = []
-        for n in all { if let t = PeopleSides.teamName(for: n, team: m.peopleTeam), !out.contains(t) { out.append(t) } }
-        return out
+    /// PB-314 fix round 2: both sides of the call, built in Core (CallSides.build) from one argument set, so the
+    /// sheet, the preparation's request and Start call read the same lists. `edits: false` is the baseline the PM's
+    /// hand edits are measured against.
+    static func sides(_ m: StartCallModel, edits: Bool = true) -> CallSides {
+        if edits { SheetPeopleStore.seedFromSavedSheet(m) }      // fix round 1: after a restart the saved sheet brings the hand-added names back
+        return CallSides.build(participants: m.participants, team: m.peopleTeam, internalCall: m.audience == "team",
+                               own: AppConfigStore.shared.config.nameAliases, company: m.project?.crmCompanyName ?? "",
+                               theirEdits: edits ? SheetPeopleStore.edits[m.id] : nil,
+                               ourEdits: edits ? SheetPeopleStore.oursEdits[m.id] : nil)
     }
 
-    /// PB-314: our side with the PM's hand edits kept (a person moved to the other side stays there).
-    static func ourPeople(_ m: StartCallModel) -> [String] {
-        PeopleEdits.apply(invited: invitedOurs(m).map { HandPerson(name: $0) }, edits: SheetPeopleStore.oursEdits[m.id]).map(\.name)
-    }
-
-    /// PB-314: what the invitees alone give on their side (the baseline the PM's edits are measured against).
-    static func invitedTheirs(_ m: StartCallModel) -> [TheirPerson] {
-        guard m.audience != "team" else { return [] }
-        return PeopleSides.merge(m.participants).filter { PeopleSides.teamName(for: $0, team: m.peopleTeam) == nil }.map { n in
-            let domain = n.contains("@") ? String(n.split(separator: "@").last ?? "") : nil
-            return TheirPerson(name: n, company: m.project?.crmCompanyName.nilIfEmpty, domain: domain)
-        }
-    }
+    /// 0.14.0 (D1 smoke): the call's people on our side: everyone on an internal call, otherwise the project's team
+    /// under the config's name. PB-314: a person the PM moved to the other side stays there.
+    static func ourPeople(_ m: StartCallModel) -> [String] { sides(m).ours }
 
     /// PB-314: their side with the PM's hand edits kept (added and removed names); the one list the draft, the
-    /// preparation and Start call use.
-    static func theirPeople(_ m: StartCallModel) -> [TheirPerson] {
-        let invited = invitedTheirs(m)
-        SheetPeopleStore.seedFromSavedSheet(m)      // fix round 1: after a restart the saved sheet brings the hand-added names back
-        guard let e = SheetPeopleStore.edits[m.id] else { return invited }      // also on an internal call: a hand-added outsider stays
-        let byName = Dictionary(invited.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
-        return PeopleEdits.apply(invited: invited.map { HandPerson(name: $0.name, company: $0.company ?? "") }, edits: e).map { h in
-            byName[h.name] ?? TheirPerson(name: h.name, company: h.company.nilIfEmpty, domain: nil)
-        }
+    /// preparation and Start call use. Also on an internal call: a hand-added outsider stays.
+    static func theirPeople(_ m: StartCallModel) -> [TheirPerson] { sides(m).theirs.map(person) }
+
+    private static func person(_ h: HandPerson) -> TheirPerson {
+        TheirPerson(name: h.name, company: h.company.nilIfEmpty, domain: CallSides.domain(h.name))
     }
 
     static func goalLine(_ ctx: String) -> String {
@@ -754,10 +743,8 @@ enum SheetPeopleStore {
     static func seed(_ m: StartCallModel, from sheet: MeetingSheet?) {
         guard !known.contains(m.id), let saved = sheet?.participants?.theirs else { return }
         known.insert(m.id)
-        let team = m.peopleTeam
-        let people = saved.filter { PeopleSides.teamName(for: $0.name, team: team) == nil }.map { HandPerson(name: $0.name, company: $0.company ?? "") }
-        // the PM's own names too: an older sheet's raw invitee list was filtered by the first alias only
-        let e = PeopleEdits.seed(saved: people, known: PeopleSides.merge(m.participants) + team + AppConfigStore.shared.config.nameAliases)
+        let e = PeopleEdits.seedFromSheet(saved: saved.map { HandPerson(name: $0.name, company: $0.company ?? "") },
+                                          participants: m.participants, team: m.peopleTeam, own: AppConfigStore.shared.config.nameAliases)
         if !e.isEmpty { edits[m.id] = e }
     }
 
@@ -771,13 +758,13 @@ enum SheetPeopleStore {
     static func record(_ m: StartCallModel, current: [DraftPerson]) {
         known.insert(m.id)
         let now = current.filter { !$0.name.isEmpty }.map { HandPerson(name: $0.name, company: $0.company) }
-        let invited = SheetDraft.invitedTheirs(m).map { HandPerson(name: $0.name, company: $0.company ?? "") }
-        store(PeopleEdits.diff(current: now, invited: invited), for: m, ours: false)
+        // fix round 2: measured against the same Core baseline the lists are built from (CallSides.build, no edits)
+        store(PeopleEdits.diff(current: now, invited: SheetDraft.sides(m, edits: false).theirs), for: m, ours: false)
     }
 
     static func recordOurs(_ m: StartCallModel, current: [DraftPerson]) {
         let now = current.filter { !$0.you && !$0.name.isEmpty }.map { HandPerson(name: $0.name, company: $0.company) }
-        store(PeopleEdits.diff(current: now, invited: SheetDraft.invitedOurs(m).map { HandPerson(name: $0) }), for: m, ours: true)
+        store(PeopleEdits.diff(current: now, invited: SheetDraft.sides(m, edits: false).ours.map { HandPerson(name: $0) }), for: m, ours: true)
     }
 
     /// The Start call row reads these lists, so it is told when an edit really changed (on the next turn of the main

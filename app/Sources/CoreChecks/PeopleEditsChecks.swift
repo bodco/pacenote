@@ -65,4 +65,39 @@ func peopleEditsPB314() {
     let teamOurs = PeopleEdits.diff(current: [], invited: ourInvited)
     expect(PeopleEdits.apply(invited: invited, edits: teamTheirs).map(\.name).contains("Mike Johnson")
            && PeopleEdits.apply(invited: ourInvited, edits: teamOurs).isEmpty, "PB-314: a team member moved over is on one side only")
+
+    // fix round 2 (AC5): the draft's hand edit, through the request's participants, survives a restart. The sides are
+    // built from the participants, the team, the audience, the PM's own names and the edits (CallSides.build), the one
+    // function the sheet, Start call and the preparation's request read.
+    let parts = ["Emily Carter", "Mike Reed", "Mike Johnson", "Mike Brown", "mike@orbit.com"]
+    let team = ["Mike Johnson"], own = ["Mike Brown"]
+    let base = CallSides.build(participants: parts, team: team, internalCall: false, own: own, company: "Orbit")
+    expect(base.ours == ["Mike Johnson"], "PB-314 r2: the team is on our side (\(base.ours))")
+    expect(base.theirs.map(\.name) == ["Emily Carter", "Mike Reed", "mike@orbit.com"], "PB-314 r2: the invitees are on theirs, the PM on neither (\(base.theirs.map(\.name)))")
+    // the PM adds Emily Parker and takes Mike Reed off in the draft
+    let onScreen = [HandPerson(name: "Emily Carter", company: "Orbit"), HandPerson(name: "mike@orbit.com", company: "Orbit"), hand]
+    let draftEdits = PeopleEdits.diff(current: onScreen, invited: base.theirs)
+    let req = CallSides.build(participants: parts, team: team, internalCall: false, own: own, company: "Orbit", theirEdits: draftEdits).request(me: "Mike Brown")
+    let reqTheirs = req["theirs"] ?? [], reqOurs = req["ours"] ?? []
+    expect(reqTheirs.map { $0["name"] ?? "" } == ["Emily Carter", "mike@orbit.com", "Emily Parker"], "PB-314 r2: the request has the hand-added name, not the removed one (\(reqTheirs))")
+    expect(reqOurs.map { $0["name"] ?? "" } == ["Mike Brown", "Mike Johnson"], "PB-314 r2: our side of the request is the PM and the team (\(reqOurs))")
+    expect(reqTheirs.first?["company"] == "Orbit" && reqTheirs.count > 1 && reqTheirs[1]["domain"] == "orbit.com", "PB-314 r2: company and domain go with their side")
+    // restart: no edits in memory; the saved sheet (the request's list) brings the hand-added name back
+    let savedList = reqTheirs.map { HandPerson(name: $0["name"] ?? "", company: $0["company"] ?? "") } + [HandPerson(name: "Mike Johnson")]
+    let reseeded = PeopleEdits.seedFromSheet(saved: savedList, participants: parts, team: team, own: own)
+    expect(reseeded.added == [hand], "PB-314 r2: restart reads back only the hand-added name (\(reseeded.added.map(\.name)))")
+    let after = CallSides.build(participants: parts, team: team, internalCall: false, own: own, company: "Orbit", theirEdits: reseeded).request(me: "Mike Brown")
+    let afterNames = (after["theirs"] ?? []).map { $0["name"] ?? "" }
+    expect(afterNames.contains("Emily Parker") && afterNames.contains("Emily Carter"), "PB-314 r2: after a restart the request keeps the hand-added name (\(afterNames))")
+    expect(!afterNames.contains("Mike Johnson") && !afterNames.contains("Mike Brown"), "PB-314 r2: no team member and not the PM on their side after a restart")
+    expect((after["ours"] ?? []).map { $0["name"] ?? "" } == ["Mike Brown", "Mike Johnson"], "PB-314 r2: our side unchanged after a restart")
+    // an internal call: nobody on their side, unless the PM added someone by hand
+    let inner = CallSides.build(participants: parts, team: team, internalCall: true, own: own)
+    expect(inner.theirs.isEmpty && inner.ours == ["Emily Carter", "Mike Reed", "Mike Johnson", "mike@orbit.com"], "PB-314 r2: internal call, all on our side (\(inner.ours))")
+    let innerHand = CallSides.build(participants: parts, team: team, internalCall: true, own: own, theirEdits: PeopleEdits(added: [hand]))
+    expect(innerHand.theirs == [hand], "PB-314 r2: internal call, a hand-added outsider stays")
+    // a person moved from their side to ours is on ours only
+    let moved = CallSides.build(participants: parts, team: team, internalCall: false, own: own,
+                                theirEdits: PeopleEdits(removed: ["Emily Carter"]), ourEdits: PeopleEdits(added: [HandPerson(name: "Emily Carter")]))
+    expect(moved.ours == ["Mike Johnson", "Emily Carter"] && !moved.theirs.contains { $0.name == "Emily Carter" }, "PB-314 r2: a moved person is on one side only")
 }

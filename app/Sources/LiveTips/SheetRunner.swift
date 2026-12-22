@@ -251,23 +251,12 @@ final class SheetRunner: ObservableObject {
         // PB-314: the invitees fill the list; the names the PM added or took off by hand stay as they left them. With
         // the call in Up next this is the very list the sheet and Start call show (SheetDraft.theirPeople).
         let call = r.callID.flatMap { id in UpNext.shared.items.first { $0.id == id } }
-        let theirs: [[String: Any]]
-        var oursList: [[String: Any]] = me.isEmpty ? [] : [["name": me]]
-        if let m = call {
-            theirs = SheetDraft.theirPeople(m).filter { $0.name != me }.map { p -> [String: Any] in
-                var d: [String: Any] = ["name": p.name]
-                if let c = p.company, !c.isEmpty { d["company"] = c }
-                if let dm = p.domain, !dm.isEmpty { d["domain"] = dm }
-                return d
-            }
-            // our side: the same list as the sheet (the team, and a person the PM moved over)
-            oursList += SheetDraft.ourPeople(m).filter { $0 != me }.map { ["name": $0] }
-        } else {
-            let invitees = (ev?.attendees ?? []).filter { !$0.isEmpty && $0 != me }.map { HandPerson(name: $0) }
-            theirs = PeopleEdits.apply(invited: invitees, edits: r.callID.flatMap { SheetPeopleStore.edits[$0] }).map { p -> [String: Any] in
-                p.company.isEmpty ? ["name": p.name] : ["name": p.name, "company": p.company]
-            }
-        }
+        // fix round 2: both sides come from CallSides (Core), the same function the sheet and Start call read; out of
+        // Up next the invitees are all on their side (no team), the PM's own names on neither
+        let sides: CallSides = call.map { SheetDraft.sides($0) }
+            ?? CallSides.build(participants: ev?.attendees ?? [], team: [], internalCall: false, own: c.nameAliases,
+                               theirEdits: r.callID.flatMap { SheetPeopleStore.edits[$0] })
+        let people = sides.request(me: me)
         let live = (r.root as NSString).appendingPathComponent("live")
         // PB-174: this call's own sheet (a Prepare after a Prepare) is not an earlier call of the series; counting it
         // turned sales_intro into repeat_call on the second Prepare of one event
@@ -306,7 +295,7 @@ final class SheetRunner: ObservableObject {
         }
         var req: [String: Any] = [
             "meeting": meeting,
-            "participants": ["ours": oursList, "theirs": theirs],
+            "participants": people,
             "preset": Self.preset(callType: r.callType, audience: r.audience, sales: r.salesMethod != nil, title: r.title, earlier: earlier),
             "language": PrepRunner.outputLanguage(r.languages), "languages": r.languages, "route": j.route, "model": model,
             "project": ["slug": r.slug, "root": r.root, "config": r.config],
@@ -439,7 +428,7 @@ final class SheetRunner: ObservableObject {
     private func withSavedPeople(_ j: Job, _ then: @escaping @MainActor () -> Void) {
         guard let id = j.prep.callID, !SheetPeopleStore.known.contains(id),
               let m = UpNext.shared.items.first(where: { $0.id == id }) else { then(); return }
-        let path = j.base + ".sheet.json"
+        let path = CallLayout.sidecar(j.base, ".sheet.json")
         let gen = generation
         BackgroundIO.sheetQueue.async {
             let sheet: MeetingSheet? = FileManager.default.fileExists(atPath: path) ? (try? MeetingSheetIO.load(path)) : nil

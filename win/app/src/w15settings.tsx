@@ -2,6 +2,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Lang, T } from "./i18n";
 import { optional } from "./optional";
+import { action } from "./screenview";
 import { aliases, amount, AGENT_MODELS, FREQUENCIES, type Settings, type SettingsView } from "./settingsmodel";
 import "./w15.css";
 import { HelpCard } from "./w15help";
@@ -105,7 +106,7 @@ export function PrivacyCard({ t }: { t: T }) {
   }, []);
   if (on === null) return null;
   const set = (v: boolean) => optional<{ ok: boolean; on: boolean }>("pn_analytics", { op: "consent", on: v }).then((r) => r.available && r.value.ok && setOn(r.value.on), () => {});
-  const preview = () => optional<{ ok: boolean; batches: number }>("pn_analytics", { op: "preview" }).then((r) => r.available && r.value.ok && setShown(r.value.batches), () => {});
+  const preview = () => (action("show_what_is_sent", "settings"), optional<{ ok: boolean; batches: number }>("pn_analytics", { op: "preview" }).then((r) => r.available && r.value.ok && setShown(r.value.batches), () => {}));
   return (
     <Card id="h-privacy" title={t("usage.privacy")}>
       <Check label={t("telemetry.toggle")} hint={t("telemetry.toggle.sub")} on={on} set={set} />

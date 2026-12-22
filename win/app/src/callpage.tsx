@@ -74,19 +74,34 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  // W15 (C5): the draft as the AI last wrote it (the PM's hand edits are the lines changed since) and how many of
+  // the PM's recurring corrections the draft used
+  const [written, setWritten] = useState<Followup | null>(null);
+  const [lessons, setLessons] = useState(0);
+  const wrote = (d: Followup) => { setDraft(d); setWritten(d); };
   const make = () => {
     setBusy(true);
     setErr(null);
     setMsg(null);
-    invoke<unknown>("pn_call_followup", { id }).then(
-      (v) => { const d = followupOf(v); if (d) setDraft(d); else setErr(""); },
+    const was = draft && written ? { draft: { subject: draft.subject, body: draft.body }, written } : {};
+    invoke<unknown>("pn_call_followup", { id, ...was }).then(
+      (v) => {
+        const d = followupOf(v);
+        if (d) { wrote(d); setLessons(Number((v as { lessons?: number })?.lessons) || 0); } else setErr("");
+      },
       (e) => setErr(e == null ? "" : String(e)),
     ).finally(() => setBusy(false));
   };
+  // W15 (C5): Copy and Open in mail log the hand edits (the Mac's logHandEdits); asks no AI
+  const logEdits = () => {
+    if (!draft || !written || (draft.subject === written.subject && draft.body === written.body)) return;
+    invoke("pn_call_followup", { id, op: "edits", draft: { subject: draft.subject, body: draft.body }, written }).then(() => setWritten(draft), () => {});
+  };
   const text = draft ? `${draft.subject}\n\n${draft.body}` : "";
-  const copy = () => copyText(text).then(() => setMsg(t("callpage.followup.copied")), (e) => c.report("problem.copy", e));
+  const copy = () => (logEdits(), copyText(text)).then(() => setMsg(t("callpage.followup.copied")), (e) => c.report("problem.copy", e));
   const mail = () => {
     if (!draft) return;
+    logEdits();
     // The body goes on the clipboard first: a long one does not fit in the mail link.
     copyText(draft.body).catch(() => {}).finally(() => {
       invoke<boolean>("pn_open_mail", { subject: draft.subject, body: draft.body }).then(
@@ -114,7 +129,8 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
             <button onClick={mail}>{t("callpage.followup.mail")}</button>
             <button disabled={busy} onClick={make}>{busy ? t("callpage.followup.making") : t("callpage.followup.again")}</button>
           </div>
-          <ReviseBox c={c} id={id} draft={draft} done={setDraft} />
+          {lessons > 0 && <p className="muted" data-testid="followup-lessons">{t("followup.uses", { n: lessons })}</p>}
+          <ReviseBox c={c} id={id} draft={draft} written={written} done={wrote} />
         </div>
       )}
       {msg && <p aria-live="polite">{msg}</p>}

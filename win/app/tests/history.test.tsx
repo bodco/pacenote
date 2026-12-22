@@ -17,7 +17,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
-import { notionDeletes, serverCopy } from "../src/w15callpage";
+import { extraNames, notionDeletes, serverCopy, type NotionExtra } from "../src/w15callpage";
 import { day, filterLines, followupOf, hitsOf, pageOf, qualityOf, weekStats } from "../src/history";
 import type { CallRow } from "../src/ctx";
 
@@ -394,6 +394,22 @@ describe("the call page", () => {
     expect(calls.find((c) => c.cmd === "pn_call_followup")?.args).toEqual({ id: ROW.id });
   });
 
+  it("W15 (C5): the draft says how many recurring corrections it used; Copy and a revision log the hand edits", async () => {
+    answers.pn_call_followup = { ok: true, subject: "Next steps", body: "Hi Mike,\nPricing is attached.", lessons: 2 };
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
+    fireEvent.click(screen.getByText("Write a follow-up email"));
+    expect((await screen.findByTestId("followup-lessons")).textContent).toBe("Uses 2 of your recurring corrections");
+    const box = screen.getByTestId("followup");
+    fireEvent.click(within(box).getByText("Copy"));      // no change by hand: nothing to log
+    await screen.findByText("Copied.");
+    expect(calls.filter((c) => c.cmd === "pn_call_followup")).toHaveLength(1);
+    fireEvent.change(within(box).getByLabelText("Text"), { target: { value: "Hi Mike," } });
+    fireEvent.click(within(box).getByText("Copy"));
+    const written = { subject: "Next steps", body: "Hi Mike,\nPricing is attached." };
+    await waitFor(() => expect(calls.map((c) => c.args)).toContainEqual({ id: ROW.id, op: "edits", draft: { subject: "Next steps", body: "Hi Mike," }, written }));
+  });
+
   it("the follow-up works without a key (Claude Code stands in, W15), and a failed draft gets a plain lead", async () => {
     answers.pn_key_status = false;
     await open();
@@ -490,6 +506,37 @@ describe("the call page", () => {
     expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "notion" });
     expect(notionDeletes({ exists: true, kind: "unconfirmed", url: "u" })).toBe(false);
     expect(notionDeletes({ exists: true, kind: "section", url: "u" })).toBe(true);
+  });
+
+  it("W15 (C11 extras): the decision and risk pages made from the call are kept unless ticked, then go before the page", async () => {
+    const order: string[] = [];
+    const extras: NotionExtra[] = [
+      { type: "decisions", id: "4".repeat(32), name: "use plan b", url: "", ok: true },
+      { type: "risks", id: "", name: "a damaged one", url: "", ok: false },
+    ];
+    answers.pn_call_delete = (a: unknown) => {
+      const op = (a as { op: string }).op;
+      order.push(op);
+      if (op === "notion_plan") return { ok: true, exists: false, kind: null, url: null, extras };
+      if (op === "notion_extras") return { ok: true, state: "deleted" };
+      return { key: "k", files: ["a"], folder: "", bytes: 1000, state: "deleted" };
+    };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    const block = await screen.findByTestId("delete-extras");
+    expect(block.textContent).toContain("Made from this call");
+    expect(block.textContent).toContain("use plan b, a damaged one");
+    expect(block.textContent).toContain("These stay in Notion.");
+    expect(screen.queryByTestId("delete-notion")).toBeNull();          // no page of the call itself
+    const box = block.querySelector("input")!;
+    expect(box.checked).toBe(false);                                     // default keep (D2)
+    fireEvent.click(box);
+    await screen.findByText(/1 files of this call|1 file/);
+    fireEvent.click(screen.getByText("Delete"));
+    await waitFor(() => expect(order).toContain("delete"));
+    expect(order.filter((o) => o !== "select" && o !== "notion_plan")).toEqual(["notion_extras", "delete"]);
+    expect(extraNames((k, v) => (k === "call.delete.extras.more" ? `and ${v?.n} more` : k),
+      Array.from({ length: 7 }, (_, i): NotionExtra => ({ ...extras[0]!, name: `d${i}` })))).toBe("d0, d1, d2, d3, d4 and 2 more");
   });
 
   it("W15: Change project moves the call to the project picked, by its slug, and goes back", async () => {
