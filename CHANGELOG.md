@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Mac: Choose file works in the Console tab.** Console > Organization > Playbook (and any page with a file field, in the Console tab or the in-app browser) now opens the macOS file panel.
 - **Windows: where a project is kept (preview).** Settings > Projects moves a project to the Pacenote server with a copy on this PC and back, after a check of what moves; the project memory of your last 90 days follows, each call's memory goes to the server after the call, and Export builds a zip from the server.
 - **Windows: organization projects (preview).** In Settings > Projects a project links to an organization project, sets its calls private by default, edits the shared project card and changes colleagues' decisions, tasks and risks where the server allows, as on the Mac; invites stay in Console.
 - **Windows: calls on the phone (preview).** Settings > Google Calendar > Phone sends the ticked calendars' upcoming events and the Meeting Sheet of a prepared call to your account for the Pacenote phone web app, as on the Mac; off until you turn it on.
