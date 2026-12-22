@@ -112,8 +112,13 @@ final class SheetDraft: ObservableObject {
     @Published var route = SheetRoutes.preferred
     @Published var remind = SheetPrefs.shared.remindMinutes
     @Published var withEvent = true
-    @Published var ours: [DraftPerson] = []
-    @Published var theirs: [DraftPerson] = []
+    @Published var ours: [DraftPerson] = [] {
+        didSet { SheetPeopleStore.recordOurs(model, current: ours) }      // PB-314: a move to the other side is kept too
+    }
+    @Published var theirs: [DraftPerson] = [] {
+        // PB-314: every change on their side (add, remove, move) is kept with the call, so a new draft starts from it
+        didSet { SheetPeopleStore.record(model, current: theirs) }
+    }
     @Published var size: SizeReport?
     @Published var plan = "one"
     @Published var checking = false
@@ -213,7 +218,7 @@ final class SheetDraft: ObservableObject {
 
     /// 0.14.0 (D1 smoke): the call's people on our side: everyone on an internal call, otherwise the project's team
     /// under the config's name.
-    static func ourPeople(_ m: StartCallModel) -> [String] {
+    static func invitedOurs(_ m: StartCallModel) -> [String] {
         let all = PeopleSides.merge(m.participants)
         if m.audience == "team" { return all }
         var out: [String] = []
@@ -221,11 +226,28 @@ final class SheetDraft: ObservableObject {
         return out
     }
 
-    static func theirPeople(_ m: StartCallModel) -> [TheirPerson] {
+    /// PB-314: our side with the PM's hand edits kept (a person moved to the other side stays there).
+    static func ourPeople(_ m: StartCallModel) -> [String] {
+        PeopleEdits.apply(invited: invitedOurs(m).map { HandPerson(name: $0) }, edits: SheetPeopleStore.oursEdits[m.id]).map(\.name)
+    }
+
+    /// PB-314: what the invitees alone give on their side (the baseline the PM's edits are measured against).
+    static func invitedTheirs(_ m: StartCallModel) -> [TheirPerson] {
         guard m.audience != "team" else { return [] }
         return PeopleSides.merge(m.participants).filter { PeopleSides.teamName(for: $0, team: m.peopleTeam) == nil }.map { n in
             let domain = n.contains("@") ? String(n.split(separator: "@").last ?? "") : nil
             return TheirPerson(name: n, company: m.project?.crmCompanyName.nilIfEmpty, domain: domain)
+        }
+    }
+
+    /// PB-314: their side with the PM's hand edits kept (added and removed names); the one list the draft, the
+    /// preparation and Start call use.
+    static func theirPeople(_ m: StartCallModel) -> [TheirPerson] {
+        let invited = invitedTheirs(m)
+        guard let e = SheetPeopleStore.edits[m.id] else { return invited }      // also on an internal call: a hand-added outsider stays
+        let byName = Dictionary(invited.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        return PeopleEdits.apply(invited: invited.map { HandPerson(name: $0.name, company: $0.company ?? "") }, edits: e).map { h in
+            byName[h.name] ?? TheirPerson(name: h.name, company: h.company.nilIfEmpty, domain: nil)
         }
     }
 
@@ -711,6 +733,34 @@ final class SheetDraft: ObservableObject {
     var estimateSeconds: Int {
         let t = sources.filter(\.checked).compactMap(\.tokens).reduce(0, +)
         return max(20, min(900, 20 + t / 600))
+    }
+}
+
+/// PB-314: the PM's hand edits of the other side, by call id (the id SheetRunner.overrides uses), kept while the app
+/// runs: the sheet opened again, the preparation and Start call read the same list.
+@MainActor
+enum SheetPeopleStore {
+    static var edits: [UUID: PeopleEdits] = [:]        // their side
+    static var oursEdits: [UUID: PeopleEdits] = [:]    // our side (a person moved over)
+
+    static func record(_ m: StartCallModel, current: [DraftPerson]) {
+        let now = current.filter { !$0.name.isEmpty }.map { HandPerson(name: $0.name, company: $0.company) }
+        let invited = SheetDraft.invitedTheirs(m).map { HandPerson(name: $0.name, company: $0.company ?? "") }
+        store(PeopleEdits.diff(current: now, invited: invited), for: m, ours: false)
+    }
+
+    static func recordOurs(_ m: StartCallModel, current: [DraftPerson]) {
+        let now = current.filter { !$0.you && !$0.name.isEmpty }.map { HandPerson(name: $0.name, company: $0.company) }
+        store(PeopleEdits.diff(current: now, invited: SheetDraft.invitedOurs(m).map { HandPerson(name: $0) }), for: m, ours: true)
+    }
+
+    /// The Start call row reads these lists, so it is told when an edit really changed.
+    private static func store(_ e: PeopleEdits, for m: StartCallModel, ours: Bool) {
+        let old = ours ? oursEdits[m.id] : edits[m.id]
+        let new = e.isEmpty ? nil : e
+        guard old != new else { return }
+        if ours { oursEdits[m.id] = new } else { edits[m.id] = new }
+        m.objectWillChange.send()
     }
 }
 

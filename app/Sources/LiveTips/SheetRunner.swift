@@ -248,7 +248,15 @@ final class SheetRunner: ObservableObject {
             if let l = e.link { meeting["where"] = l }
         }
         let me = c.nameAliases.first ?? ""
-        let theirs: [[String: Any]] = (ev?.attendees ?? []).filter { !$0.isEmpty && $0 != me }.map { ["name": $0] }
+        // PB-314: the invitees fill the list; the names the PM added or took off by hand stay as they left them
+        let invitees = (ev?.attendees ?? []).filter { !$0.isEmpty && $0 != me }.map { HandPerson(name: $0) }
+        let theirs: [[String: Any]] = PeopleEdits.apply(invited: invitees, edits: r.callID.flatMap { SheetPeopleStore.edits[$0] }).map { p -> [String: Any] in
+            p.company.isEmpty ? ["name": p.name] : ["name": p.name, "company": p.company]
+        }
+        // a person the PM moved to our side goes with our side
+        let movedOurs: [[String: Any]] = (r.callID.flatMap { SheetPeopleStore.oursEdits[$0] }?.added ?? []).map { p -> [String: Any] in ["name": p.name] }
+        var oursList: [[String: Any]] = me.isEmpty ? [] : [["name": me]]
+        oursList += movedOurs
         let live = (r.root as NSString).appendingPathComponent("live")
         // PB-174: this call's own sheet (a Prepare after a Prepare) is not an earlier call of the series; counting it
         // turned sales_intro into repeat_call on the second Prepare of one event
@@ -287,7 +295,7 @@ final class SheetRunner: ObservableObject {
         }
         var req: [String: Any] = [
             "meeting": meeting,
-            "participants": ["ours": me.isEmpty ? [] : [["name": me]], "theirs": theirs],
+            "participants": ["ours": oursList, "theirs": theirs],
             "preset": Self.preset(callType: r.callType, audience: r.audience, sales: r.salesMethod != nil, title: r.title, earlier: earlier),
             "language": PrepRunner.outputLanguage(r.languages), "languages": r.languages, "route": j.route, "model": model,
             "project": ["slug": r.slug, "root": r.root, "config": r.config],
