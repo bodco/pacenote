@@ -34,7 +34,7 @@ public enum CallLanguage {
 
     /// The sentence that makes the resolved output language authoritative in a model request (prep brief, refresh).
     public static func promptLine(_ code: String?) -> String {
-        "Write the whole brief in \(name(code)). This is the call's output language: it overrides any language named in the project config, the context or the skill files."
+        "Write the whole brief in \(name(code)): every section, and the text of the cards and facts the live tips are made from. This is the call's output language: it overrides any language named in the project config, the context or the skill files, and the language of the app's interface or of these instructions is never a reason to switch. Names, titles and quoted words stay as they are."
     }
 
     /// The project's client_language free text ("English", "Ukrainian (formal)") -> a code, nil when not recognised.

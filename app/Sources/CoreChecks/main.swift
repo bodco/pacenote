@@ -9606,6 +9606,7 @@ copyDiagnosticsPlacesPB243()
 await sx3Checks()   // PB-122 (SX3): the runner of SX3Checks.swift and SX3Checks/*.swift
 appsCryptoPB162()
 aiRoutesPB162()
+prepLanguagePB315()
 appsRoutesPB162()
 sheetSyncPB270()
 heardSuggestionsPB255()
