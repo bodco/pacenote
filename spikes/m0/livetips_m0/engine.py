@@ -3426,26 +3426,32 @@ class Engine:
         prov = None
         if route:
             prov = self._prep_provider() if route == self._prep_route() else self._route_provider(route)
+        if route == "local" and prov is None:
+            # PB-318 privacy: a local way that could not be built never drops to the tips way (it may be an API);
+            # no provider: the thread says it failed
+            return None, self.models["tip"], "local", False
         if not route or prov is None:
             return self.provider, self.models["tip"], "tips", False
-        model = str(self.cfg.get("thread_model") or "")
-        if not model:
-            if route in ("api", "code"):
-                from .routing import cc_model
-                alias = str((ai.get("claude_models") or {}).get("prep") or "sonnet")
-                model = self.CLAUDE_FAMILY_IDS.get(cc_model(alias), alias)
-            elif route == "openai":
-                from .openai_provider import job_model
-                model = job_model("prep", (ai.get("openai_models") or {}).get("prep"))
-            elif route == "gemini":
-                from .gemini_provider import job_model as gemini_job_model
-                model = gemini_job_model("prep", (ai.get("gemini_models") or {}).get("prep"))
-            elif route == "codex":
-                from .codex_provider import MODEL as CODEX_MODEL
-                model = CODEX_MODEL
-            else:
-                model = self.models["tip"]
+        model = str(self.cfg.get("thread_model") or "") or self._route_model(route)
         return prov, model, route, route == "codex"     # the ChatGPT account (Codex) takes no model choice
+
+    def _route_model(self, route: str) -> str:
+        """The model a way runs for the preparation job (Settings > AI > Preparation)."""
+        ai = self.cfg.get("ai") or {}
+        if route in ("api", "code"):
+            from .routing import cc_model
+            alias = str((ai.get("claude_models") or {}).get("prep") or "sonnet")
+            return self.CLAUDE_FAMILY_IDS.get(cc_model(alias), alias)
+        if route == "openai":
+            from .openai_provider import job_model
+            return job_model("prep", (ai.get("openai_models") or {}).get("prep"))
+        if route == "gemini":
+            from .gemini_provider import job_model as gemini_job_model
+            return gemini_job_model("prep", (ai.get("gemini_models") or {}).get("prep"))
+        if route == "codex":
+            from .codex_provider import MODEL as CODEX_MODEL
+            return CODEX_MODEL
+        return self.models["tip"]
 
     def _route_provider(self, route: str):
         """The provider of a way other than the preparation's (cfg thread_route), built once; None on failure."""
@@ -3553,6 +3559,7 @@ class Engine:
         t0 = self.clock()
         res: dict = {}
         prov, model, route, fixed = self.provider, self.models["tip"], "tips", False
+        switched_from = ""
         try:
             prov, model, route, fixed = self._thread_route()
             # the quick answer usually comes first: the search waits a little for it, so it can say what changed
@@ -3560,37 +3567,23 @@ class Engine:
             pre = step.get("preliminary")
             if pre:
                 ctx = dict(ctx, preliminary=pre["gist"])
-            res = None
-            if not self._thread_files().available():
-                # owner 07.12: the server is the source of truth and its files are not reachable: say so, never
-                # answer from this Mac's copies instead
-                res = {"answered": False, "error": "server_sources_unavailable"}
-            else:
-                # B3: the agentic search (tools over the folders, the registers, the web) on the preparation's way;
-                # a way with no tool loop, or a loop that failed (not the spend limit), falls back to the passages
-                from . import thread_agent
-                res = thread_agent.search(self, prov, model, route, text, ctx, self._lang_spec())
-                if res is not None and res.get("error") and res.get("error") != "limit":
-                    spent = float(res.get("cost_usd") or 0.0)
-                    agent_error = str(res.get("error"))
-                    self.out_llm.write({"at": s_to_hms(self.clock()), "role": "thread_agent_failed", "q": text[:200],
-                                        "route": route, "model": model, "error": res.get("error"), "cost_usd": spent})
-                    billed = float(res.get("billed_usd") or 0.0)
-                    if self.budget is not None and self.budget.state() == "hard" and (
-                            route in self.FAST_PREP_ROUTES or (route == "tips" and self._budget_stops())):
-                        # review PB-179 r2: the fallback is one more paid answer; over the limit the PM sees the limit
-                        res = {"answered": False, "error": "limit", "cost_usd": spent, "billed_usd": billed}
-                    else:
-                        res = dict(deep.thread_lookup(prov, model, text, ctx, self._lang_spec(),
-                                                      self._deep_snippets(text)) or {})
-                        res["cost_usd"] = float(res.get("cost_usd") or 0.0) + spent
-                        res["billed_usd"] = billed
-                        if not res.get("answered") and not res.get("error"):
-                            # the passages alone said nothing, but the real search broke: that is a failure, not
-                            # "not found" (review PB-179 r3, B1)
-                            res["error"] = agent_error
-                elif res is None:
-                    res = deep.thread_lookup(prov, model, text, ctx, self._lang_spec(), self._deep_snippets(text)) or {}
+            res = self._thread_attempt(prov, model, route, text, ctx)
+            # PB-318: a local way that is set but not running (a failed CONNECTION) tries the next way allowed in
+            # Settings > AI (the PM's chain); never a way outside it, never the tips way
+            if route == "local" and self._conn_failed(res):
+                for r2 in self._thread_fallback_routes(prov, route):
+                    if self.budget is not None and self.budget.state() == "hard" and r2 in self.FAST_PREP_ROUTES:
+                        res = {"answered": False, "error": "limit", "cost_usd": 0.0, "billed_usd": 0.0}
+                        continue                  # a plan way (code, codex) later in the chain costs nothing more
+                    p2 = self._route_provider(r2)
+                    if p2 is None:
+                        continue
+                    m2 = self._route_model(r2)
+                    switched_from = switched_from or route
+                    prov, model, route, fixed = p2, m2, r2, r2 == "codex"
+                    res = self._thread_attempt(p2, m2, r2, text, ctx)
+                    if not self._conn_failed(res):
+                        break
         except Exception as e:  # noqa: BLE001
             res = {"error": type(e).__name__}
         # the agent's loop bills each turn as it ends (thread_agent.run, billed_usd); only the rest is added here
@@ -3623,7 +3616,8 @@ class Engine:
                 return
             ans = {k: res.get(k) for k in ("short", "say", "details", "facts", "sources") if res.get(k)}
             ans["answered"] = res.get("answered") is True
-            fin = dict(ans, route=route, model=model, model_fixed=fixed or None, error=res.get("error"))
+            fin = dict(ans, route=route, model=model, model_fixed=fixed or None, error=res.get("error"),
+                       switched_from=switched_from or None)
             if ans["answered"]:
                 fin["replaces"] = "preliminary" if pre else None
                 if pre and res.get("contradicts_preliminary") is True and ans.get("short"):
@@ -3636,6 +3630,70 @@ class Engine:
             st["status"] = "found" if ans["answered"] else ("failed" if res.get("error") else "not_found")
             self._thread_event(tid, sid, "final", **fin)
             self._thread_event(tid, sid, "status", status=st["status"])
+
+    def _thread_attempt(self, prov, model: str, route: str, text: str, ctx: dict) -> dict:
+        """One search of a thread on one way: the agentic loop, then the passages lookup. Always a result dict."""
+        from . import deep
+        try:
+            if not self._thread_files().available():
+                # owner 07.12: the server is the source of truth and its files are not reachable: say so, never
+                # answer from this Mac's copies instead
+                return {"answered": False, "error": "server_sources_unavailable"}
+            # B3: the agentic search (tools over the folders, the registers, the web) on the preparation's way;
+            # a way with no tool loop, or a loop that failed (not the spend limit), falls back to the passages
+            from . import thread_agent
+            res = thread_agent.search(self, prov, model, route, text, ctx, self._lang_spec())
+            if res is not None and res.get("error") and res.get("error") != "limit":
+                spent = float(res.get("cost_usd") or 0.0)
+                agent_error = str(res.get("error"))
+                self.out_llm.write({"at": s_to_hms(self.clock()), "role": "thread_agent_failed", "q": text[:200],
+                                    "route": route, "model": model, "error": res.get("error"), "cost_usd": spent})
+                billed = float(res.get("billed_usd") or 0.0)
+                if self.budget is not None and self.budget.state() == "hard" and (
+                        route in self.FAST_PREP_ROUTES or (route == "tips" and self._budget_stops())):
+                    # review PB-179 r2: the fallback is one more paid answer; over the limit the PM sees the limit
+                    return {"answered": False, "error": "limit", "cost_usd": spent, "billed_usd": billed}
+                res = dict(deep.thread_lookup(prov, model, text, ctx, self._lang_spec(),
+                                              self._deep_snippets(text)) or {})
+                res["cost_usd"] = float(res.get("cost_usd") or 0.0) + spent
+                res["billed_usd"] = billed
+                if not res.get("answered") and not res.get("error"):
+                    # the passages alone said nothing, but the real search broke: that is a failure, not
+                    # "not found" (review PB-179 r3, B1)
+                    res["error"] = agent_error
+                return res
+            if res is None:
+                res = deep.thread_lookup(prov, model, text, ctx, self._lang_spec(), self._deep_snippets(text)) or {}
+            return res
+        except Exception as e:  # noqa: BLE001
+            return {"error": type(e).__name__}
+
+    # PB-318: the error names of a failed CONNECTION (the server is not running or not reachable). A timeout, a
+    # missing model or a broken answer is not one: those say the way is there but did not answer.
+    CONN_ERRORS = ("urlerror", "connectionrefused", "connectionerror", "connectionreset", "connectionabort",
+                   "remotedisconnected", "newconnectionerror", "maxretryerror")
+
+    def _conn_failed(self, res) -> bool:
+        err = str((res or {}).get("error") or "").lower().replace(" ", "")
+        if (res or {}).get("answered") or not err:
+            return False
+        return any(err.startswith(n) for n in self.CONN_ERRORS)
+
+    def _thread_fallback_routes(self, prov, route: str) -> list:
+        """PB-318: the ways a thread's search may try after `route` failed to connect: the connected ways of the PM's
+        chain (Settings > AI, same rules as the app's own jobs: routing.chain_order, job prep). No chain sent or
+        auto off: none (fail closed, so a local-only project never reaches an API)."""
+        from .routing import chain_from, chain_order
+        ai = self.cfg.get("ai") or {}
+        if not ai.get("auto", True):
+            return []
+        chain = chain_from(ai.get("chain")) if "chain" in ai else chain_from(os.environ.get("LT_AI_CHAIN"))
+        if not chain:
+            return []
+        legs = getattr(prov, "legs", None)
+        from .routing import ROUTES
+        connected = {r for r, leg in legs.items() if leg is not None} if isinstance(legs, dict) else set(ROUTES)
+        return [r for r in chain_order("prep", route, chain, connected, True)[1:] if r != "local"]
 
     def _thread_files(self):
         """B3: the files a thread may read: this Mac's project folder and added folders (client scope applied), or

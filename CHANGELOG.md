@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **A thread's search no longer fails when the local model is not running.** If the preparation way is a model on your computer (Ollama) and it cannot be reached, the search tries the next way switched on in Settings > AI and the thread says which way answered. When only the local model is switched on, it never goes to an API.
 - **The quiet is counted from the last sound.** Pacenote counted a side's silence from the loudest moment of the last 15 seconds, so it started about 15 seconds late: a hang-up stopped the call about 45 seconds later (now about 33 seconds, measured on Windows), and "Can't hear the call" and "Not recording" came 15 seconds after their 45 and 60 seconds. They now count from the last sound, and sound that stops arriving altogether counts as quiet too. A muted microphone and a paused call still never count as quiet. Mac and Windows.
 - **Windows: the Pacenote browser.** Prepare opens a page in Pacenote's own private window and Add this page to sources reads it (a LinkedIn profile with the detail pages you tick), contacts removed, as on the Mac.
 - **Windows: What's new.** After an update, Home shows what the new version brought to Windows, once, and Settings > Help lists every version, as on the Mac.
