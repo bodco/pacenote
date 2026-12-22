@@ -39,12 +39,12 @@ func meetingEndPB269() {
         expect(p.waitingOnSystem, "PB-269 a: End call by hand can say it was waiting on the system sound")
     }
 
-    // AC4 b: both quiet: stops after the grace (60 s of quiet system sound, then 4 s ask delay + 5 s grace)
+    // AC4 b: both quiet: stops after the grace (20 s of quiet system sound, then 4 s ask delay + 5 s grace)
     do {
         var p = P()
         _ = run(&p, from: 0, ticks: 6, holders: { _ in meeting }, silent: { _ in 0 })
         let r = run(&p, from: 12, ticks: 100, holders: { _ in [] }, silent: { t in Int(t - 12) })   // silent_s counts up
-        expect(r.stopped && r.asked, "PB-269 b: holders empty and system quiet 60 s: asks, then stops")
+        expect(r.stopped && r.asked, "PB-269 b: holders empty and system quiet 20 s: asks, then stops")
         var q = P()
         _ = run(&q, from: 0, ticks: 6, holders: { _ in meeting }, silent: { _ in 100 })
         let early = run(&q, from: 12, ticks: 3, holders: { _ in [] }, silent: { _ in 100 })       // quiet already: 2 s in
@@ -53,13 +53,18 @@ func meetingEndPB269() {
         expect(late.stopped, "PB-269 b: stops once the ask delay and the grace passed")
     }
 
-    // 59 s of quiet is not enough, 60 s is
+    // 19 s of quiet is not enough, 20 s is (18.12: was 60 s)
     do {
         var p = P()
         _ = run(&p, from: 0, ticks: 6, holders: { _ in meeting }, silent: { _ in 0 })
-        let r = run(&p, from: 12, ticks: 100, holders: { _ in [] }, silent: { _ in 59 })
-        expect(!r.stopped && !r.asked, "PB-269 c: 59 s of quiet system sound is not enough")
-        expect(P.systemIsQuiet(callSilentS: 60) && !P.systemIsQuiet(callSilentS: 59), "PB-269 c: the threshold is 60 s")
+        let r = run(&p, from: 12, ticks: 100, holders: { _ in [] }, silent: { _ in 19 })
+        expect(!r.stopped && !r.asked, "PB-269 c: 19 s of quiet system sound is not enough")
+        expect(P.systemIsQuiet(callSilentS: 20) && !P.systemIsQuiet(callSilentS: 19), "PB-269 c: the threshold is 20 s")
+        // the owner's call of 18.12: End call came 58 s after the release with 45 s of quiet; now it stops by itself
+        var q = P()
+        _ = run(&q, from: 0, ticks: 6, holders: { _ in meeting }, silent: { _ in 0 })
+        let h = run(&q, from: 12, ticks: 30, holders: { _ in [] }, silent: { t in Int(t - 12) })
+        expect(h.stopped, "PB-269 c: a hang-up with the system quiet stops within a minute")
     }
 
     // unknown never stops (missing field, stale status): like CoreAudio unknown

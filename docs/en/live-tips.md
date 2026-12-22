@@ -1825,7 +1825,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   as a notification and a banner on Home: "Start tips for Orbit weekly?" with the project of the series. It never
   records by itself. Settings > Integrations > Mac Calendar > "Suggest starting tips when a call begins" (on by default).
 - **Stop the call when the meeting ends (2026-11-10).** Hang up in Zoom, Teams, Meet in the browser or the Meet app
-  and the call stops within about 15 seconds of the system sound going quiet (see the 60 seconds below), as with End call. First the tips window and a notification say "The
+  and the call stops within about 15 seconds of the system sound going quiet (see the 20 seconds below), as with End call. First the tips window and a notification say "The
   meeting has ended? Stopping the call in 5 s" with Keep recording (no more questions on this call) and Stop now; the
   microphone coming back hides it. The signal is the meeting app
   closing the microphone, not silence: while you are in the meeting it keeps the microphone open, also when you are
@@ -1839,8 +1839,9 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   stopped yet (no meeting app held the microphone, or one still holds it).
   Since 2026-12-15 the microphone being released is not enough: while the system sound plays (a webinar or a recording you
   only watch holds no microphone) the call is never stopped, and it stops only when the meeting app let go of the
-  microphone and the system sound has also been quiet for 60 seconds. app.log says "microphone released but system
-  audio is playing, not stopping". The macOS speech service (corespeechd) no longer counts as a meeting app.
+  microphone and the system sound has also been quiet for 20 seconds (60 seconds until 0.34.1, which made a hang-up look
+  broken: you usually pressed End call first). app.log says "microphone released but system audio is playing, not
+  stopping". The macOS speech service (corespeechd) no longer counts as a meeting app.
 
 ### 14.1e After the call: call page, follow-up email, memory, series, statistics, risks, rehearsal (0.8)
 

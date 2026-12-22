@@ -47,6 +47,8 @@ final class MeetingLauncher {
         var meetAppID: String?
         guard fm.fileExists(atPath: Self.chromeApp),
               let ls = try? Data(contentsOf: Self.chromeSupport.appendingPathComponent("Local State")) else {
+            // 18.12 (owner): Dev offered only the default browser; say which of the two facts was missing
+            AppLog.app("meeting open: no Chrome profiles (" + (fm.fileExists(atPath: Self.chromeApp) ? "Chrome's Local State could not be read" : "Google Chrome is not in /Applications") + ")")
             return (LaunchEnvironment(profiles: [], teamsApp: Self.has("com.microsoft.teams2") || Self.has("com.microsoft.teams"), zoomApp: Self.has("us.zoom.xos")), nil)
         }
         var profiles = ChromeProfile.parse(localState: ls)
@@ -97,7 +99,8 @@ final class MeetingLauncher {
     /// Called once a call has started. Opens the event's meeting: at once when this series already has a way that
     /// worked, otherwise asks where. Nothing happens without a link or with the setting off.
     func open(_ e: CalendarService.CalEvent) {
-        guard enabled, let link = e.link, !link.isEmpty else { return }
+        guard enabled else { AppLog.app("meeting open: off in Settings"); return }
+        guard let link = e.link, !link.isEmpty else { AppLog.app("meeting open: the event has no meeting link"); return }
         // PB-164 (fix round 8): this Mac's ways are read off the main thread, then the meeting opens as before
         BackgroundIO.workQueue.async {
             let (env, id) = Self.readEnvironment()
@@ -114,10 +117,14 @@ final class MeetingLauncher {
         let platform = MeetingPlatform.of(link)
         let r = LaunchRanking.rank(env.ways(for: platform, invited: e.accounts), history: history, platform: platform, series: e.seriesKey,
                                    organizer: Self.organizer(e), invited: e.accounts)
+        // 18.12 (owner): what this Mac offered, never an attendee: counts, the platform and the ways' kinds only
+        AppLog.app("meeting open: \(platform.rawValue), chrome profiles \(env.profiles.count), meet app id \(meetAppID == nil ? "no" : "yes") "
+                   + "in \(env.meetAppDirs.count) profiles, invited accounts \(e.accounts.filter { $0.contains("@") }.count), "
+                   + "ways \(r.ways.map(\.kind.rawValue).joined(separator: ",")), auto \(r.auto)")
         guard let first = r.ways.first else { return }
         let ctx = Context(event: e, link: link, platform: platform, ways: r.ways, profiles: env.profiles)
         if r.auto {
-            if launch(first, ctx) { show(ctx, opened: first) } else { show(ctx, opened: nil) }
+            if launch(first, ctx) { show(ctx, opened: first) } else { AppLog.app("meeting open: \(first.kind.rawValue) did not open, asking"); show(ctx, opened: nil) }
         } else {
             show(ctx, opened: nil)
         }

@@ -152,7 +152,7 @@ language (they follow the language of Windows).
    recorder stopped by itself (for example while the speech model loaded) ends too and says why; with no lines it gets
    no notes.
 11. Hanging up ends the call. When the meeting app (Zoom, Teams, a browser with Meet) has held the microphone for 10 s
-   and then lets go, and the computer's sound has also been quiet for a minute (a webinar you only watch holds no
+   and then lets go, and the computer's sound has also been quiet for 20 seconds (a webinar you only watch holds no
    microphone), the tips window asks "The meeting has ended? Stopping the call in 5 s" with Keep recording and Stop
    now, and a notification says the same. The microphone or the sound coming back hides the question. A call with no
    meeting app (in person) is never stopped this way. Settings > Meetings > Stop the call when the meeting ends (on).

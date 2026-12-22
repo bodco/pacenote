@@ -1500,7 +1500,12 @@ extension AppDelegate {
         // 0.9.6 (owner): the call's meeting opens too, in the place this series uses (or Pacenote asks once)
         // PB-145: what opens comes from the shared start plan (a start from a host app opens only the tips window)
         let plan = CallStartPlan.plan(for: .pacenote(openMeeting: openMeeting))
-        if plan.opensMeeting, let id = model.calEventID, let e = CalendarService.shared.event(id) { MeetingLauncher.shared.open(e) }
+        // 18.12 (owner): the panel stopped showing on Dev and nothing said why; app.log now names the branch
+        if !plan.opensMeeting { AppLog.app("meeting open: not asked (\(openMeeting ? "host app start" : "auto start"))") }
+        else if let id = model.calEventID {
+            if let e = CalendarService.shared.event(id) { MeetingLauncher.shared.open(e) }
+            else { AppLog.app("meeting open: the call's calendar event is not among the loaded events") }
+        } else { AppLog.app("meeting open: the call has no calendar event") }
         return nil
     }
 
