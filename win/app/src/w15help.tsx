@@ -1,6 +1,7 @@
 // W15 (parity F10, H11, E8): Settings > Help: the system check, Copy diagnostics, the support bundle and Ask about
 // Pacenote. The core does the work (livetips_m0.diagnostics, livetips_m0.docs_ask); nothing here sends anything.
 import { useEffect, useState } from "react";
+import { WhatsNewList } from "./whatsnew";
 import type { Lang, T } from "./i18n";
 import { optional } from "./optional";
 
@@ -128,6 +129,7 @@ export function HelpCard({ t, lang, onFix }: { t: T; lang: Lang; onFix?: (fix: s
         }}>{busy ? t("w15.help.saving") : t("w15.help.bundle")}</button>
       </p>
       <p className="muted">{t("w15.help.private")}</p>
+      <WhatsNewList t={t} lang={lang} />
       {msg && <p aria-live="polite">{msg}</p>}
     </section>
   );

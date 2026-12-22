@@ -1,0 +1,30 @@
+# What's new on Windows (W15, parity E6). The Windows client ships on the Mac's version line (PB-290: one version
+# for both installers, the latest released heading of CHANGELOG.md), but its texts are its own: the items of
+# rules/whatsnew.yaml name Mac keys and screens. Same format and rules as rules/whatsnew.yaml (WhatsNew.pending),
+# read by spikes/m0/livetips_m0/whats_new.py: after an update the Home window shows the items newer than the last
+# version this person saw and not newer than the running one; a first start (no version saved yet) saves the running
+# version and shows nothing; Settings > Help > What's new lists every item.
+#
+# At a release: add the items of that release with its version (the heading CHANGELOG.md gets), EN and UK always,
+# versions never go down. `when` may only say os:windows (empty = everyone); setup_step is not used on Windows.
+# tests/test_whats_new_w15.py checks the file.
+schema_version: 1
+items:
+  - id: win_prepare
+    version: 0.34.1
+    title_en: "Prepare for a call on Windows"
+    title_uk: "Підготовка до дзвінка на Windows"
+    body_en: "Home lists Up next from your Google Calendar. Prepare builds the Meeting Sheet with a short brief, and Start a call opens the tips window next to your meeting."
+    body_uk: "Home показує Up next з вашого Google Calendar. Підготувати збирає Meeting Sheet з коротким брифом, а Почати дзвінок відкриває вікно підказок поруч із мітингом."
+  - id: win_call_page
+    version: 0.34.1
+    title_en: "Everything about a call on one page"
+    title_uk: "Усе про дзвінок на одній сторінці"
+    body_en: "Open a call from Home: the summary, the transcript with speakers, the tips shown, a follow-up email, Export and Delete call."
+    body_uk: "Відкрийте дзвінок із Home: підсумок, транскрипт зі спікерами, показані підказки, лист після дзвінка, Експорт і Видалити дзвінок."
+  - id: win_integrations
+    version: 0.34.1
+    title_en: "Notion, HubSpot and Google Drive"
+    title_uk: "Notion, HubSpot і Google Drive"
+    body_en: "Connect them in Settings: the notes go to Notion, Update HubSpot writes the note and the call after you look at the rows, and the recording can be copied to your Drive."
+    body_uk: "Підключіть їх у Налаштуваннях: нотатки йдуть у Notion, Оновити HubSpot записує нотатку й дзвінок після того, як ви переглянете рядки, а запис можна скопіювати на ваш Диск."

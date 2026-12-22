@@ -18,6 +18,7 @@ import { AiCard } from "./aiview";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
 import { LaunchPanel } from "./launch";
 import { FirstCheck } from "./w15help";
+import { WhatsNewCard } from "./whatsnew";
 import { noAi } from "./account";
 import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
@@ -294,6 +295,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
         <ContinueButton c={c} />
         {!needsEngine && <ReadyBanner t={t} goSettings={goSettings} />}
       </form>
+      <WhatsNewCard t={t} lang={c.lang} />
       <LaunchPanel t={t} />
       <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
       <PrepareCard c={c} />

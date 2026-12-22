@@ -459,6 +459,8 @@ Settings > Help and diagnostics:
   bundle writes `Pacenote-diagnostics-<date>.zip` (the logs and the state files) to `Documents` and shows it in
   Explorer. Both cut your user folder and anything that looks like a key, hold no transcript and no call, and are never
   sent: you choose whom to give them.
+- What's new lists what each version brought to Windows. After an update, Home shows what is new since the version
+  you last saw, once; Got it puts it away. A first start shows nothing.
 
 ## Links
 
