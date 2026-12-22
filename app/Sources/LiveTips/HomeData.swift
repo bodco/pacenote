@@ -482,6 +482,8 @@ final class CallHistory: ObservableObject {
         // nil for a call never continued (an older history.json decodes as before)
         var recordedSeconds: Double?
         var resumed: Int?
+        /// 0.34.2: the Pacenote account the call belongs to; nil when it is not known (an older history.json, signed out)
+        var owner: String?
     }
 
     @Published private(set) var records: [Record] = []
@@ -502,12 +504,34 @@ final class CallHistory: ObservableObject {
         }
         rebuildVisible()
         scan()
+        // 0.34.2: another account signed in or out: Home lists that account's calls. Later, not now: the account reads
+        // its session on its own, and this init must not wait for it.
+        for n in [PacenoteAccount.sessionChanged, PacenoteAccount.orgsChanged] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { CallHistory.shared.accountChanged() }
+            }
+        }
+    }
+
+    private var me = ""
+    private func accountChanged() {
+        let now = CallSyncService.myID
+        guard now != me else { return }
+        me = now
+        rebuildVisible()
+    }
+
+    /// 0.34.2: whose call it is, once the sync knows.
+    func setOwner(file: String, _ owner: String) {
+        accountChanged()
+        guard let r = records.first(where: { $0.file == file }), r.owner != owner else { return }
+        update(file) { $0.owner = owner }
     }
 
     private func rebuildVisible() {
         let existing = records.filter { !$0.hidden && existingPaths.contains($0.file) }.sorted { $0.start > $1.start }
         existingRecords = existing
-        visible = Array(existing.prefix(40))
+        visible = Array(existing.filter { CallOwner.listed(ownerID: $0.owner, me: me) }.prefix(40))
     }
 
     func hide(_ r: Record) {
@@ -530,14 +554,17 @@ final class CallHistory: ObservableObject {
         guard !file.isEmpty else { return }
         existingPaths.insert(file)
         let start = Self.startFromName(file) ?? Date()
+        accountChanged()
+        let owner = me.isEmpty ? nil : me          // 0.34.2: who is signed in when the call ends owns it
         if records.contains(where: { $0.file == file }) {
             update(file) {
                 $0.title = title; $0.project = project; $0.lines = lines; $0.end = Date(); $0.costUSD = cost
                 if let r = recordedSeconds { $0.recordedSeconds = r; $0.resumed = resumed }     // PB-130: a continued call
+                if $0.owner == nil { $0.owner = owner }
             }
         } else {
             records.append(Record(file: file, title: title, project: project, start: start, end: Date(), lines: lines, costUSD: cost,
-                                  recordedSeconds: recordedSeconds, resumed: resumed))
+                                  recordedSeconds: recordedSeconds, resumed: resumed, owner: owner))
             persist()
             rebuildVisible()
         }

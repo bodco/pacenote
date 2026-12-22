@@ -82,6 +82,8 @@ TEXTS = {   # app/Resources/i18n/en.json, so a state the Mac reads shows the sam
     "quota": "server storage is full (plan limit {limit} MB)",
     "not_on_org_project": "you are not on the organization project this project is linked to. Ask its owner to add you, "
                           "or unlink it in Settings > Projects > Organization",
+    "owner_other": "this call belongs to another Pacenote account that was signed in on this co"
+                   "mputer. Sign in with that account to sync it.",
 }
 
 
@@ -127,12 +129,12 @@ def parse_iso(s: Any) -> Optional[float]:
 
 def new_state() -> dict:
     return {"schema": 1, "callID": "", "clientCallID": "", "version": "", "hashes": {}, "meta": {}, "skip": False,
-            "deletedElsewhere": False, "removed": False, "error": "", "syncedAt": None, "orgID": "", "isPrivate": False,
+            "deletedElsewhere": False, "removed": False, "error": "", "syncedAt": None, "orgID": "", "ownerID": "", "isPrivate": False,
             "serverPrivate": False, "items": {}, "analysisRev": None, "analysisEpoch": None, "analysisPrivate": False,
             "analysisHeld": None, "analysisScoresOnly": False, "analysisRefusedRun": None}
 
 
-STR_KEYS = ("callID", "clientCallID", "version", "error", "orgID")
+STR_KEYS = ("callID", "clientCallID", "version", "error", "orgID", "ownerID")
 BOOL_KEYS = ("skip", "deletedElsewhere", "removed", "isPrivate", "serverPrivate", "analysisPrivate", "analysisScoresOnly")
 OPT_INT = ("analysisRev", "analysisEpoch")
 OPT_STR = ("analysisHeld", "analysisRefusedRun")
@@ -218,6 +220,7 @@ def keeping_user_choices(st: dict, latest: Optional[dict]) -> dict:
         if not latest["isPrivate"] and "private" in o["error"].lower():
             o["error"] = ""
     o["skip"] = latest["skip"]
+    o["ownerID"] = o["ownerID"] or latest["ownerID"]
     m = dict(o["meta"])
     m.update(latest["meta"])        # the disk wins
     o["meta"] = m
@@ -1280,6 +1283,35 @@ def _remember(path, meta: dict, project: dict, me: Optional[dict]) -> None:
         update(path, change)
 
 
+# MARK: whose call it is (CallOwner.swift, 0.34.2)
+
+def same_account(a: str, b: str) -> bool:
+    """The token has an account id without dashes, /v1/me with them."""
+    x, y = ((s or "").lower().replace("-", "") for s in (a, b))
+    return bool(x) and x == y
+
+
+def _settle_owner(c: Ctx, st: dict, me: Optional[dict]) -> str:
+    """"mine", "other" or "later". The server keeps a call per owner, so another account's call sent from here would
+    become a second call of this account. A state from before 0.34.2 has no owner: a call on the server is asked for.
+    One that cannot be told is this account's: on Windows a sync runs only when its call ends or on "Sync now"."""
+    uid = str((me or {}).get("user_id") or (c.api.session or {}).get("user_id") or "").lower()
+    if not uid:
+        return "later"
+    if not st["ownerID"] and st["callID"]:
+        code, d = c.api.call("GET", "/v1/calls/{}{}".format(st["callID"], org_query(st["orgID"])))
+        if code == 200 and isinstance(_json_obj(d).get("owner_id"), str):
+            st["ownerID"] = _json_obj(d)["owner_id"].lower()
+            if not same_account(st["ownerID"], uid):
+                owner = st["ownerID"]
+                update(c.path, lambda s: s.update(ownerID=s["ownerID"] or owner))
+        elif code not in (404, 410):
+            c.code = code
+            return "later"
+    st["ownerID"] = st["ownerID"] or uid
+    return "mine" if same_account(st["ownerID"], uid) else "other"
+
+
 def _run(c: Ctx, me: Optional[dict], title, start, minutes, recorded) -> Tuple[str, Optional[dict], bool]:
     """CallSyncService.run: (outcome, saved state, send again)."""
     kind, st, _ = read_state(c.path)
@@ -1296,6 +1328,9 @@ def _run(c: Ctx, me: Optional[dict], title, start, minutes, recorded) -> Tuple[s
     started = copy.deepcopy(st)
     error: Optional[str] = None
     try:
+        whose = _settle_owner(c, st, me)
+        if whose != "mine":
+            return ("other_account" if whose == "other" else "owner_later"), st if whose == "other" else started, False
         _push(c, st, me, title, start, minutes, recorded)
     except NotSignedIn:
         st["error"] = ""
@@ -1374,6 +1409,11 @@ def sync_call(transcript, project: dict, session: Optional[dict], server_url: st
     res = dict(out, outcome=result, state=saved, sent=ctx.sent)
     if result == "not_signed_in":
         res["error"] = "not_signed_in"
+    if result == "owner_later":
+        res["error"] = "offline"
+    if result == "other_account":
+        res = finish(dict(res, error=TEXTS["owner_other"]), api)
+        return dict(res, status={"kind": "failed", "error": TEXTS["owner_other"]})
     if ctx.code is not None and saved is not None and saved.get("error"):
         res["code"] = ctx.code
     return finish(res, api)
@@ -1415,7 +1455,7 @@ def remove_call(transcript, session: Optional[dict], server_url: str, http: Opti
         else:
             p = "/v1/calls/" + st["callID"]
             org = me_org(me, st["orgID"]) if st["orgID"] else None
-            if st["orgID"] and org is None:
+            if (st["orgID"] and org is None) or (st["ownerID"] and not same_account(st["ownerID"], me["user_id"])):
                 res = {"ok": False, "error": "other_account", "state": st}
             else:
                 if org is not None and org["kind"] != "personal":

@@ -24,6 +24,8 @@ public enum CallSync {
         public var syncedAt: Date?
         /// 0.17.0 (B6b, D36): the organization the call belongs to on the server ("" before 0.17.0: the personal one).
         public var orgID = ""
+        /// 0.34.2: the account the call belongs to ("" in a state from before, see CallOwner). Only that account syncs it.
+        public var ownerID = ""
         /// 0.17.0 (D36): the PM marked the call private (a manager sees only that it happened and how long); and
         /// whether the server has it private (a private call stays private when the organization turns them off).
         public var isPrivate = false
@@ -64,7 +66,7 @@ public enum CallSync {
             deletedElsewhere = (try? c.decodeIfPresent(Bool.self, forKey: .deletedElsewhere)) ?? nil ?? false
             removed = (try? c.decodeIfPresent(Bool.self, forKey: .removed)) ?? nil ?? false
             syncedAt = (try? c.decodeIfPresent(Date.self, forKey: .syncedAt)) ?? nil
-            orgID = s(.orgID)
+            orgID = s(.orgID); ownerID = s(.ownerID)
             isPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .isPrivate)) ?? nil ?? false
             serverPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .serverPrivate)) ?? nil ?? false
             items = (try? c.decodeIfPresent([String: [String: ItemRef]].self, forKey: .items)) ?? nil ?? [:]
@@ -125,6 +127,7 @@ public enum CallSync {
                 if !latest.isPrivate, o.error.lowercased().contains("private") { o.error = "" }
             }
             o.skip = latest.skip
+            if o.ownerID.isEmpty { o.ownerID = latest.ownerID }
             o.meta = latest.meta.merging(o.meta) { disk, _ in disk }
             return o
         }

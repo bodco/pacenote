@@ -213,9 +213,9 @@ case "$MODE:$STEP" in
 
   check:tips)
     d=$(lock_diff tips)
-    if [ -z "$d" ] && vimport "import anthropic, yaml, jsonschema, onnxruntime, tokenizers"; then why "locked versions match in $VPY, import ok"; echo "OK"
+    if [ -z "$d" ] && vimport "import anthropic, yaml, jsonschema, onnxruntime, tokenizers, cryptography.hazmat.primitives.ciphers.aead"; then why "locked versions match in $VPY, import ok"; echo "OK"
     else
-      if [ -n "$d" ]; then why "tips.lock against $VPY: $d"; else why "locked versions match in $VPY but import failed: $(import_err "import anthropic, yaml, jsonschema, onnxruntime, tokenizers")"; fi
+      if [ -n "$d" ]; then why "tips.lock against $VPY: $d"; else why "locked versions match in $VPY but import failed: $(import_err "import anthropic, yaml, jsonschema, onnxruntime, tokenizers, cryptography.hazmat.primitives.ciphers.aead")"; fi
       echo "MISSING ${d:-not installed}"
     fi ;;
   install:tips) pip_lock tips ;;

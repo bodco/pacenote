@@ -193,7 +193,9 @@ final class SX3Service: ObservableObject {
         // the next start builds a worker from the engine and the key as they are then
         current.worker = nil
         if stopping { stopping = false; return }
-        guard !restarted, flagOn, PacenoteAccount.shared.signedIn else { return }
+        guard flagOn, PacenoteAccount.shared.signedIn else { return }
+        // 0.34.2: a second end is not tried again by itself: the call page says why its files wait
+        guard !restarted else { if startError == nil { startError = "exit \(code)" }; return }
         restarted = true
         AppLog.app("sx3 worker: ended by itself (\(code)), starting it again once")
         Task { @MainActor in try? await self.ensureStarted() }
