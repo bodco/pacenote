@@ -14,6 +14,9 @@ extension TrackerScreen {
         } content: {
             VolyaTitleBlock(meta: subline, title: VTitle("home.nav.tracker", size: .m)) {
                 if model.loading { PNSpinner(size: VM.spinner) }
+                if PacenoteAccount.shared.signedIn {      // PB-321: pull what the phone and colleagues changed, now
+                    VButton(L("tracker.refresh"), kind: .secondary) { refreshFromServer() }
+                }
                 if tab == "tasks" || notionOn {
                     VButton(L(tab == "tasks" ? "tracker.newTask" : tab == "decisions" ? "tracker.newDecision" : "tracker.newRisk"),
                             kind: .primary, arrow: true) { newItem() }
