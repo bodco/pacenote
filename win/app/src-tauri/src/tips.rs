@@ -97,7 +97,7 @@ pub fn card_spot(work: &tauri::PhysicalRect<i32, u32>, scale: f64) -> (f64, f64)
 /// Since the merge with W14 and W15 (21.12) the shell serves recording, the deck, Home, Settings, the call page, notices,
 /// the open question, sources and the card's Expand, so those controls are no longer listed here.
 pub const UNSUPPORTED_ACTS: &[&str] = &[
-    "liveprep", "liveprep-cancel", "correct-context", "project-change", "start", "open-brief",
+    "liveprep", "liveprep-cancel", "correct-context", "project-change", "open-brief",
     "brief-edit", "brief-save", "brief-cancel", "prepare-next", "open-next", "sys-restart", "ext-remove", "ext-toggle",
 ];
 
@@ -113,7 +113,7 @@ pub const IGNORED_POSTS: &[&str] = &["usage", "pref", "transcript", "split"];
 
 /// Posts whose only controls are in UNSUPPORTED_ACTS / UNSUPPORTED_MENU, or that have no control (zoom is a key of the
 /// Mac window): logged if one still arrives.
-pub const UNSUPPORTED_POSTS: &[&str] = &["ext-tick", "liveprep", "onme-remove", "open-next", "prepare-next", "prepdoc", "start", "zoom"];
+pub const UNSUPPORTED_POSTS: &[&str] = &["ext-tick", "liveprep", "onme-remove", "open-next", "prepare-next", "prepdoc", "zoom"];
 
 /// The line the tips window shows when HELP NOW or a typed question has no engine to answer it (no Claude key).
 pub fn no_key_line(ui_lang: &str) -> &'static str {
@@ -808,7 +808,7 @@ mod tests {
         assert!(names.len() > 30, "found only {names:?}");
         let wired = [
             "name-speaker", "menu", "mute", "help", "ask", "setting", "ready", "jserror", "said", "rate", "shorter", "thread", "agenda",
-            "agenda-undo", "onme-toggle", "onme-fix", "onme-mine", "correct-context", "meetend",
+            "agenda-undo", "onme-toggle", "onme-fix", "onme-mine", "correct-context", "meetend", "start",
             // W14 and W15 (merged 21.12): the core, the main window, notices, recording, the deck and the card
             "hide", "pin", "edit", "commitment-done", "after", "ask-answer", "notice", "open-source", "rec", "presenting",
             "stop-follow", "attach-deck", "size", "expand",
@@ -844,7 +844,7 @@ mod tests {
     /// its typed `/context` stays wired. Also every `case 'x': post('y'` of the page whose post acts keeps its control.
     #[test]
     fn a_wired_control_is_not_hidden() {
-        for a in ["meetend-keep", "meetend-stop", "rate", "said", "shorter", "home", "after", "rec-start", "open-source", "ask-b", "card-expand", "notice-act"] {
+        for a in ["meetend-keep", "meetend-stop", "rate", "said", "shorter", "home", "after", "rec-start", "open-source", "ask-b", "card-expand", "notice-act", "start"] {
             assert!(!UNSUPPORTED_ACTS.contains(&a), "{a} works on Windows but is hidden");
         }
         let page = include_str!("../../../../app/Resources/tips/tips.js");
