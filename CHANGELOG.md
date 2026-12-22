@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: Delete call can take the Notion pages the call made.** Made from this call lists the decision and risk pages written to Notion from the call; they stay unless you tick the box, and then go to Notion's trash with the call, as on the Mac.
+- **Windows: the follow-up email learns from your corrections.** What you ask Revise to change and the lines you edit by hand are kept on this PC; a correction made on two or more calls goes into every new draft, and the Follow-up tab says how many it used, as on the Mac.
 - **Windows: HubSpot (preview).** Settings > HubSpot connects a portal with a Service key, kept in Windows Credential Manager. Prepare adds a "From HubSpot" page to the brief (the company, the open deal, the contacts, recent activity and open tasks), and the call page links the call (by the participants' emails or a contact you find) and has Update HubSpot: a note, the Call, the deal's next step and a follow-up task, written only after you look at the rows, with Undo within 24 hours.
 - **Windows: local copy of Notion (preview).** Settings > Notion > Turn on the local copy keeps a read-only Markdown copy of the Notion pages Pacenote can see in your work folder's `_notion`, updated every 2 hours in the day and never during a call, as on the Mac.
 - **Windows: Google links read into the brief (preview).** Settings > Google > Allow reading Google links lets Prepare read the Google Docs, Sheets and Slides links of a call (its context, sources and invitation) through your account and use their text as sources, kept on this PC.

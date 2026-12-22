@@ -381,8 +381,9 @@ pub fn delete_cmd(python: &Path, core: &Path, data: &Path, op: &str, md: &Path) 
 }
 
 /// W15 (C11, PB-6 4.4): the Notion step of Delete call with a fresh token in this child only; never logged.
-pub fn delete_now(python: &Path, core: &Path, data: &Path, md: &Path) -> Command {
-    let mut c = delete_cmd(python, core, data, "delete", md);
+/// `op` "delete" is the call's page, "extras" the decision and risk pages made from the call.
+pub fn delete_now(python: &Path, core: &Path, data: &Path, op: &str, md: &Path) -> Command {
+    let mut c = delete_cmd(python, core, data, op, md);
     if let Ok((tok, _)) = token_now(python, core, data) {
         c.env("NOTION_TOKEN", tok);
     } else {

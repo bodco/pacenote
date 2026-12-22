@@ -2351,6 +2351,8 @@ async fn pn_calls_search(app: AppHandle, bundled: State<'_, Bundled>, q: String)
 }
 
 /// W10: a follow-up email draft of the call (livetips_m0.followup, Claude with the line's key). Nothing is sent.
+/// W15 (C5): `--learn`: the PM's recurring corrections go into the draft, the instruction and the hand edits since
+/// `written` (the draft as the AI last wrote it) go to edits.jsonl; `op` "edits" only logs the hand edits (Copy, mail).
 #[tauri::command]
 async fn pn_call_followup(
     app: AppHandle,
@@ -2358,25 +2360,42 @@ async fn pn_call_followup(
     id: String,
     draft: Option<serde_json::Value>,
     instruction: Option<String>,
+    written: Option<serde_json::Value>,
+    op: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let md = calls::transcript(&project_dir(&app)?, &id)?;
-    // W15: the key, or Claude Code on the person's account without one (as the notes do)
-    let key = aijobs::key_or_code(&line::current().credential_target)?;
+    let edits_only = op.as_deref() == Some("edits");
+    // W15: the key, or Claude Code on the person's account without one (as the notes do); the edits ask no AI
+    let key = if edits_only { None } else { aijobs::key_or_code(&line::current().credential_target)? };
     let (core, data) = core_and_data(&bundled)?;
     off_main(move || {
         let mut c = aijobs::command(&core.python, &core.root, &data, "livetips_m0.followup", key.as_deref(), "after", "followup");
-        c.arg("--md").arg(&md).args(["--lang", "auto", "--model", "claude-sonnet-5-5"]);
+        c.arg("--md").arg(&md).args(["--lang", "auto", "--model", "claude-sonnet-5-5", "--learn"]);
         // W15 (C5): Revise by instruction: the current draft and the instruction in plain words
         let ins: String = instruction.unwrap_or_default().trim().chars().take(400).collect();
-        let tmp = data.join("state").join("followup-draft.json");
-        let revise = draft.filter(|_| !ins.is_empty());
-        if let Some(d) = &revise {
+        let state = data.join("state");
+        let _ = std::fs::create_dir_all(&state);
+        let (tmp, wtmp) = (state.join("followup-draft.json"), state.join("followup-written.json"));
+        let mut files = vec![];
+        if let Some(d) = draft {
             std::fs::write(&tmp, d.to_string()).map_err(|e| e.to_string())?;
-            c.arg("--draft").arg(&tmp).args(["--instruction", &ins]);
+            c.arg("--draft").arg(&tmp);
+            files.push(tmp.clone());
+            if !ins.is_empty() && !edits_only {
+                c.args(["--instruction", &ins]);
+            }
+        }
+        if let Some(w) = written {
+            std::fs::write(&wtmp, w.to_string()).map_err(|e| e.to_string())?;
+            c.arg("--written").arg(&wtmp);
+            files.push(wtmp.clone());
+        }
+        if edits_only {
+            c.arg("--edits-only");
         }
         let r = one_shot(c);
-        if revise.is_some() {
-            let _ = std::fs::remove_file(&tmp);
+        for f in files {
+            let _ = std::fs::remove_file(f);
         }
         r
     })
@@ -2387,10 +2406,10 @@ async fn pn_call_followup(
 /// the call's items out of its register (`livetips_m0.call_files`); never while a call runs.
 #[tauri::command]
 async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String) -> Result<serde_json::Value, String> {
-    if !["select", "delete", "notion_plan", "notion"].contains(&op.as_str()) {
+    if !["select", "delete", "notion_plan", "notion", "notion_extras"].contains(&op.as_str()) {
         return Err("Unknown step".into());
     }
-    if (op == "delete" || op == "notion") && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
+    if (op == "delete" || op.starts_with("notion") && op != "notion_plan") && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
         return Err("A call is running: delete it after the call".into());
     }
     let md = calls::transcript(&project_dir(&app)?, &id)?;
@@ -2398,7 +2417,9 @@ async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String,
     off_main(move || match op.as_str() {
         // W15 (C11): the Notion step, before the files (its record goes to the Recycle Bin with them)
         "notion_plan" => one_shot(notion::delete_cmd(&core.python, &core.root, &data, "plan", &md)),
-        "notion" => one_shot(notion::delete_now(&core.python, &core.root, &data, &md)),
+        "notion" => one_shot(notion::delete_now(&core.python, &core.root, &data, "delete", &md)),
+        // W15 (C11, PB-6 4.4 Extras): the decision and risk pages made from the call, before the call's page
+        "notion_extras" => one_shot(notion::delete_now(&core.python, &core.root, &data, "extras", &md)),
         _ => {
             let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_files");
             c.arg(&op).arg("--file").arg(&md);

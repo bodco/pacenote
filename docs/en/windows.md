@@ -220,7 +220,9 @@ Every call in the recent list opens its call page:
 - Follow-up: Write a follow-up email makes a draft email to the people on the call (the same draft the Mac writes),
   with your Claude key or through Claude Code. Nothing is sent: edit the subject and the text, or type what to change
   ("shorter", "more formal") and press Revise, then Copy, or Open in mail, which opens a new email in your default mail
-  app (a long text is copied and you paste it).
+  app (a long text is copied and you paste it). As on the Mac, the draft learns from you: what you ask Revise to
+  change and the lines you change by hand are kept on this PC, and a correction you make on two or more calls goes
+  into every new draft ("Uses 2 of your recurring corrections").
 - Recording and Sales: the call's recording, played inside the window, and the Sales section of a sales call
   (see Recording the call and Sales mode).
 - Open folder shows this call's files in Explorer.
@@ -242,6 +244,8 @@ Every call in the recent list opens its call page:
   A call whose notes Pacenote wrote to Notion offers its Notion page too (ticked): a page Pacenote made goes to
   Notion's trash, and on your own page only Pacenote's section is removed, the page stays. A page Pacenote cannot
   confirm as this call's is only named: open it in Notion to delete it. If Notion refuses, nothing is deleted.
+  Made from this call lists the decision and risk pages the call made in Notion; they stay unless you tick "Also
+  delete what this call made in Notion", and then they go to Notion's trash before the call's page.
 - The Transcript tab lists the call's speakers, as the Mac's call page does: give one a name (a name another speaker
   of this call already has merges the two), pick Team or Client, Same person as... to merge, and Remember this voice
   for the voices library. Said by... on a line moves it to a speaker of this call or to a new person. The changes go
