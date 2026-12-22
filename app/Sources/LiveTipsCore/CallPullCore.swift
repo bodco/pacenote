@@ -80,6 +80,45 @@ public extension CallSync {
         }
     }
 
+    /// PB-321 (PWA writes W1, spec 2.1): one place `/v1/sync` is read. `id` keys the cursor; `queryOrgID` is what the
+    /// request names ("" for the personal workspace, as every push does).
+    struct PullTarget: Equatable {
+        public var id: String
+        public var queryOrgID: String
+        public init(id: String, queryOrgID: String) { self.id = id; self.queryOrgID = queryOrgID }
+    }
+
+    /// Every organization the person is in, the personal workspace included (a tick made on the phone in any of them
+    /// has to reach this Mac). A server that lists no personal organization still gets the personal read.
+    static func pullTargets(_ orgs: [PacenoteServer.Org]) -> [PullTarget] {
+        var out = orgs.map { PullTarget(id: $0.id, queryOrgID: $0.isPersonal ? "" : $0.id) }
+        if !orgs.contains(where: { $0.isPersonal }) { out.append(PullTarget(id: "", queryOrgID: "")) }
+        return out
+    }
+
+    /// When the pull runs (spec 2.1): every 120 s while the app is in front, every 600 s in the background; also when the
+    /// app becomes active and when the Registers or a Meeting Sheet window opens (those never run closer than `minGap`),
+    /// and at once for the Refresh control.
+    enum PullPolicy {
+        public static let frontEvery: TimeInterval = 120
+        public static let backEvery: TimeInterval = 600
+        public static let minGap: TimeInterval = 5
+        public static func interval(inFront: Bool) -> TimeInterval { inFront ? frontEvery : backEvery }
+        public static func mayStart(lastStart: Date?, now: Date, manual: Bool) -> Bool {
+            manual || lastStart.map { now.timeIntervalSince($0) >= minGap } ?? true
+        }
+        /// The cursor of an organization moves on only when every page was read, every call of it was merged, and no
+        /// call's state was unreadable (so a call missed now comes again next time).
+        public static func cursorMoves(pagesRead: Bool, allMerged: Bool, unreadable: Bool) -> Bool { pagesRead && allMerged && !unreadable }
+    }
+
+    /// The task changes that found their item in the commitments register. A change that did not (the text was edited
+    /// on this Mac, so its key moved) keeps the old rev: the next push then names a rev older than the server's and the
+    /// server keeps its newer status instead of this Mac's older one.
+    static func landed(_ changes: [ItemChange], taskKeys keys: [String: String], knownItems: Set<String>) -> [ItemChange] {
+        changes.filter { c in c.part != "tasks" || (keys[c.key].map { knownItems.contains($0) } ?? false) }
+    }
+
     /// A newer item: its local key, and what the server has now.
     struct ItemChange: Equatable {
         public var part: String

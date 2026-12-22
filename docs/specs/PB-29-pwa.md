@@ -85,8 +85,9 @@ and Don't sync. The phone inherits all of that: an unsynced project is invisible
 
 ### 2.2 How the Mac and the server talk today
 
-- The Mac pushes. The only pull is `CallSyncService.pull()` every 600 s, which reads `/v1/sync` of organizations with
-  organization projects (colleagues' changes to shared items). There is no channel by which the server can ask the Mac to
+- The Mac pushes. The only pull is `CallSyncService.pull()`, which reads `/v1/sync` of every organization, the personal
+  workspace included (PB-321: every 120 s in front, 600 s in the background, on activation and when the Registers or a
+  Meeting Sheet window opens; before: every 600 s, organizations with organization projects only). There is no channel by which the server can ask the Mac to
   do something, and 10 minutes is too slow for "Prepare my call now".
 - `TeamCalendarSync` shows the pattern for a small, opt-in, replace-the-whole-set upload every 5 minutes and every 6 hours
   when unchanged. It is the model for the calendar upload in decision 2.

@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import LiveTipsCore
@@ -133,10 +134,37 @@ final class CallSyncService: ObservableObject {
             guard let file = n.object as? String, !file.isEmpty else { return }
             MainActor.assumeIsolated { CallSyncService.shared.sync(file) }
         }
-        // 0.17.0 (contract 9, block 2): colleagues' changes in the project registers come back every 10 minutes
-        pullTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("call_sync_pull")); defer { span.end() }
+        // 0.17.0 (contract 9, block 2): colleagues' changes in the project registers come back. PB-321 (PWA writes W1):
+        // every 120 s while the app is in front, every 600 s in the background, and when the app becomes active
+        armPullTimer()
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { CallSyncService.shared.armPullTimer(); CallSyncService.shared.pull() }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { CallSyncService.shared.armPullTimer() }
+        }
+        NotificationCenter.default.addObserver(forName: Self.pullRequested, object: nil, queue: .main) { n in
+            let manual = n.userInfo?["manual"] as? Bool ?? false
+            MainActor.assumeIsolated { CallSyncService.shared.pull(manual: manual) }
+        }
+    }
+
+    /// PB-321: a window that opens (the Registers, a Meeting Sheet) or the Refresh control asks for a pull. Posted, never
+    /// called, so no view body reaches the pull's register work (the main-thread call-graph guard).
+    static let pullRequested = Notification.Name("PacenoteCallSyncPullRequested")
+    nonisolated static func requestPull(manual: Bool = false) {
+        NotificationCenter.default.post(name: pullRequested, object: nil, userInfo: ["manual": manual])
+    }
+
+    /// PB-321: one timer, re-armed when the app comes to the front or goes to the background (CallSync.PullPolicy).
+    private func armPullTimer() {
+        pullTimer?.invalidate()
+        let every = CallSync.PullPolicy.interval(inFront: NSApp?.isActive ?? true)
+        let t = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("call_sync_pull")); defer { span.end() }
             MainActor.assumeIsolated { CallSyncService.shared.pull() }
         }
+        t.tolerance = UITimerPolicy.tolerance(every)
+        pullTimer = t
     }
 
     /// The calls of the last 30 days, once the account is signed in; then what colleagues changed.
@@ -153,19 +181,29 @@ final class CallSyncService: ObservableObject {
     private var pullTimer: Timer?
     private var cursorsPath: URL { AppPaths.support.appendingPathComponent("server-sync-cursors.json") }
 
-    /// Reads `/v1/sync` of every organization with organization projects, from where it stopped last time. My calls in
-    /// it are read again and a colleague's newer status, owner or due date is taken (CallPullCore). The cursor moves on
-    /// only when every call of the page was read, so a call missed for no network comes again next time.
-    func pull() {
-        guard !pulling, PacenoteAccount.shared.signedIn, !SheetShots.active else { return }
+    /// Reads `/v1/sync` of every organization the person is in (the personal workspace too), from where it stopped last
+    /// time. My calls in it are read again and a newer status, owner or due date, from a colleague or from the phone, is
+    /// taken (CallPullCore). The cursor moves on only when every call of the page was read, so a call missed for no
+    /// network comes again next time. PB-321: `manual` is the Refresh control; the other triggers (the app coming to the
+    /// front, the Registers or a Meeting Sheet window opening) never run closer than `PullPolicy.minGap` to each other.
+    func pull(manual: Bool = false) {
+        guard PacenoteAccount.shared.signedIn, !SheetShots.active else { return }
+        if pulling { if manual { pullAgain = true }; return }      // Refresh while a pull runs: once more when it ends
+        guard CallSync.PullPolicy.mayStart(lastStart: lastPullStart, now: Date(), manual: manual) else { return }
         pulling = true
-        Task { await runPull(); pulling = false }
+        lastPullStart = Date()
+        Task {
+            await runPull(); pulling = false
+            if pullAgain { pullAgain = false; pull(manual: true) }
+        }
     }
+
+    private var lastPullStart: Date?
+    private var pullAgain = false
 
     private func runPull() async {
         guard PacenoteAccount.shared.signedIn, let me = await PacenoteAccount.shared.meNow(), !me.userID.isEmpty else { return }
-        let orgs = me.orgs.filter { $0.orgProjects }
-        guard !orgs.isEmpty else { return }
+        let targets = CallSync.pullTargets(me.orgs)
         let email = PacenoteAccount.shared.session?.email ?? ""
         // PB-164 (fix round 5): the cursors and every call state are read off the main thread. A state that cannot be
         // read now hides its call id, so no cursor moves this pull (a colleague's change to that call comes next time).
@@ -196,11 +234,11 @@ final class CallSyncService: ObservableObject {
         defer {   // S5: perf sync_pull, every organization read
             AnalyticsTracker.shared.perf("sync_pull", ms: Int(Date().timeIntervalSince(t0) * 1000), provider: "pacenote", ok: allOK)
         }
-        for o in orgs {
+        for o in targets {
             let key = email + "|" + o.id
             var cursor = cursors[key] ?? "", ok = true, ids: [String] = []
             for _ in 0..<20 {
-                guard let r = try? await PacenoteAccount.shared.api("GET", CallSync.syncPath(orgID: o.id, cursor: cursor)),
+                guard let r = try? await PacenoteAccount.shared.api("GET", CallSync.syncPath(orgID: o.queryOrgID, cursor: cursor)),
                       r.1 == 200, let page = CallSync.syncPage(r.0) else { ok = false; break }
                 ids += CallSync.toRead(page, me: me.userID, known: Set(byID.keys))
                 cursor = page.cursor
@@ -209,17 +247,19 @@ final class CallSyncService: ObservableObject {
             guard ok else { allOK = false; continue }
             for id in Set(ids) {
                 guard let t = byID[id] else { continue }
-                switch await merge(t, orgID: o.id, me: me) {
+                switch await merge(t, orgID: o.queryOrgID, me: me) {
                 case .some(let n): merged += n
                 case .none: ok = false
                 }
             }
-            if ok && !unreadable { cursors[key] = cursor }
+            if CallSync.PullPolicy.cursorMoves(pagesRead: true, allMerged: ok, unreadable: unreadable) { cursors[key] = cursor }
         }
-        let toWrite = cursors
-        await Task.detached(priority: .utility) {
-            if let d = try? JSONEncoder().encode(toWrite) { try? d.write(to: cursorsURL, options: .atomic) }
-        }.value
+        if cursors != loaded {      // PB-321: a pull every 120 s writes the file only when a cursor moved
+            let toWrite = cursors
+            await Task.detached(priority: .utility) {
+                if let d = try? JSONEncoder().encode(toWrite) { try? d.write(to: cursorsURL, options: .atomic) }
+            }.value
+        }
         if merged > 0 { UsageLog.log("sync_pull", ["items": merged]) }
     }
 
@@ -250,14 +290,19 @@ final class CallSyncService: ObservableObject {
             let cfg = AppConfig.load(from: AppPaths.config)
             let names = [me.name] + cfg.nameAliases
             let tasks = changes.filter { $0.part == "tasks" }
-            if !tasks.isEmpty { applyTasks(tasks, transcript: t, me: me.userID, myNames: names, alias: cfg.nameAliases.first ?? "") }
-            CallSync.adopt(changes, me: me.userID, myNames: names, state: &st)
+            var landed = changes
+            if !tasks.isEmpty {
+                let known = applyTasks(tasks, transcript: t, me: me.userID, myNames: names, alias: cfg.nameAliases.first ?? "")
+                landed = CallSync.landed(changes, taskKeys: known.keys, knownItems: known.items)
+            }
+            guard !landed.isEmpty else { return 0 }
+            CallSync.adopt(landed, me: me.userID, myNames: names, state: &st)
             // PB-164 (fix round 3): written with the PM's latest Private and Don't sync, on the state queue
             let final = st
             let r = await onStateQueue { CallSync.commit(final, path: path, started: started) }
             guard let saved = r.saved else { return nil }
             cacheState(saved, for: t)
-            return changes.count
+            return landed.count
         } catch {
             if !(error is PacenoteAccountError) { AnalyticsTracker.shared.error("sync", Analytics.errorCode(error), provider: "pacenote") }   // 0.19.0 (S4)
             return nil
@@ -266,7 +311,9 @@ final class CallSyncService: ObservableObject {
 
     /// A colleague's task change lands in the commitments register (op done, drop, reopen, edit; source "server").
     /// A call whose tasks still come from its notes takes them into the register first.
-    private func applyTasks(_ changes: [CallSync.ItemChange], transcript t: String, me: String, myNames: [String], alias: String) {
+    /// PB-321: returns the task keys and register ids it could match, so a change with no register item keeps its old rev.
+    private func applyTasks(_ changes: [CallSync.ItemChange], transcript t: String, me: String, myNames: [String],
+                            alias: String) -> (keys: [String: String], items: Set<String>) {
         let folder = (t as NSString).deletingLastPathComponent
         let at = CommitmentRegister.nowISO()
         func items() -> [Commitment] {
@@ -289,6 +336,7 @@ final class CallSyncService: ObservableObject {
         }
         CommitmentRegister.append(folder: folder, events)
         Register.shared.touch(folder)
+        return (keys, Set(byID.keys))
     }
 
     private func remember(meta: [String: String], transcript t: String) {

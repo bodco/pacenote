@@ -2345,6 +2345,7 @@
  "settings.pane.modules": "Turn parts of Pacenote on or off.",
  "modules.tracker": "Tracker",
  "modules.tracker.sub": "Tasks, decisions and risks of every project on one screen. Off: the Tracker leaves the navigation; the call pages keep their Tasks, Decisions and Risks tabs.",
+ "tracker.refresh": "Refresh",
  "tracker.newTask": "New task",
  "tracker.newDecision": "New decision",
  "tracker.newRisk": "New risk",

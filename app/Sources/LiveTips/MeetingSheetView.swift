@@ -1197,6 +1197,6 @@ private struct SheetWindowBody: View {
         .periodicTick("meeting_sheet", every: 5) { doc.reload() }
     }
         .trackScreen("sheet_view")
-        .onAppear { AnalyticsTracker.shared.end("sheet_open") }
+        .onAppear { AnalyticsTracker.shared.end("sheet_open"); CallSyncService.requestPull() }      // PB-321: a Meeting Sheet opens
     }
 }

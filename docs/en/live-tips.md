@@ -4438,11 +4438,14 @@ account, and you see it in Who viewed my calls). The organization is responsible
 ### 14.1z7 Colleagues' changes, the shared project card, setting up an organization (0.17.0, server 0.7.0)
 
 - **Colleagues' changes come back.** When someone on the same organization project changes a task's status, owner or
-  due date (or a decision's or risk's status) in the project registers, Pacenote picks it up within about 10 minutes
-  and at launch: the task is ticked, reopened, dropped, given to someone or moved to another day on your call page and
-  on Home, as if you had done it. A task given to you shows as yours. A call whose tasks still came only from its notes
-  takes them into its list first. Only your own calls of organizations with organization projects are read again; an
-  item a team lead deleted stays deleted.
+  due date (or a decision's or risk's status) in the project registers, Pacenote picks it up within about 2 minutes
+  while the app is in front (10 minutes in the background), when the app comes to the front and when the Tracker or a
+  Meeting Sheet window opens: the task is ticked, reopened, dropped, given to someone or moved to another day on your call
+  page and on Home, as if you had done it. **Refresh** in the Tracker reads the server at once. A task given to
+  you shows as yours. A call whose tasks still came only from its notes takes them into its list first. Your own calls
+  of every organization you are in, your personal workspace included, are read again (before, only organizations with
+  organization projects), and the Mac's next upload keeps the change it took; a change you make on the Mac afterwards
+  wins. An item a team lead deleted stays deleted.
 - **The shared project card.** A project linked to an organization project shows **Organization project card** on its
   page in Settings > Projects: what the project is, the goal, the client and its site, key people (one a line:
   `Mike | CTO | client | decides`), terms, rules (what not to promise), languages and audience, who is on the project and

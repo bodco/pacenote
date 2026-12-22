@@ -531,7 +531,9 @@ func mainThreadFileIOPB164() {
         expect(del.contains("case .failed, .missing: return L(\"sync.readFailed\")"), "PB-164 r5: deleteFromServer reports an unreadable state")
         // pull: an unreadable call state keeps every cursor where it was
         let pull = extractMainThreadCode(in: svc, from: "private func runPull() async {")
-        expect(pull.contains("if ok && !unreadable { cursors[key] = cursor }"), "PB-164 r5: an unreadable state holds the pull cursors")
+        // PB-321: the rule moved to CallSync.PullPolicy.cursorMoves (checked in PhonePullChecks)
+        expect(pull.contains("CallSync.PullPolicy.cursorMoves(pagesRead: true, allMerged: ok, unreadable: unreadable) { cursors[key] = cursor }"),
+               "PB-164 r5: an unreadable state holds the pull cursors")
         let mergeCode = extractMainThreadCode(in: svc, from: "private func merge(_ t: String, orgID: String")
         expect(mergeCode.components(separatedBy: "running.contains(t)").count == 3,
                "PB-164 r5: merge checks for a running sync again after reading the state")

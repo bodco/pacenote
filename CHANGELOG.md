@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Mac: changes made elsewhere reach the Mac sooner.** Pacenote now reads the server for changes to your calls' tasks, decisions and risks in every organization you are in, your personal workspace included (before, only organizations with organization projects), every 2 minutes while the app is in front and every 10 minutes in the background, and also when the app comes to the front or the Tracker or a Meeting Sheet window opens. The Tracker has a **Refresh** button to read at once. A change made on another device shows on the Mac within one read, and the Mac's next upload no longer undoes it.
 - **Hanging up stops the call sooner.** After the meeting app lets go of the microphone, the call now stops once the system sound has been quiet for 20 seconds instead of 60 (about 30 seconds after you hang up in all). A webinar or a recording that keeps playing still never stops the call. Mac and Windows.
 - **app.log says why a meeting did not open on Start call.** Pacenote now writes what it found on this Mac (Chrome profiles, the Google Meet app, the ways it offered) and why it opened nothing (no calendar event, no meeting link, the setting is off), so a missing "Where to open the meeting" panel can be traced from one call.
 - **Windows: the Pacenote browser.** Prepare opens a page in Pacenote's own private window and Add this page to sources reads it (a LinkedIn profile with the detail pages you tick), contacts removed, as on the Mac.

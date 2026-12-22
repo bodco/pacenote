@@ -215,9 +215,18 @@ public enum CallSync {
         /// for me on a task given to me (so `owner_user_id` survives). nil when nobody changed them.
         public var status: String?
         public var assignee: String?
-        public init(id: String, rev: Int? = nil, status: String? = nil, assignee: String? = nil) {
-            self.id = id; self.rev = rev; self.status = status; self.assignee = assignee
+        /// PB-321: what the last PUT sent for this item (status, assignee, due day). When the next answer's rev is ahead of
+        /// the rev sent and nothing of this was changed on the Mac, the server changed the item (the phone, a colleague):
+        /// the rev is not taken from the answer, so the next pull still sees it as newer and brings the change over.
+        public var sent: String?
+        public init(id: String, rev: Int? = nil, status: String? = nil, assignee: String? = nil, sent: String? = nil) {
+            self.id = id; self.rev = rev; self.status = status; self.assignee = assignee; self.sent = sent
         }
+    }
+
+    /// PB-321: the part of a row the server's rev rule covers, as one string.
+    public static func itemSignature(_ row: [String: Any]) -> String {
+        ["status", "assignee", "due_date"].map { (row[$0] as? String) ?? "" }.joined(separator: "\u{1f}")
     }
 
     /// The parts whose items carry a stable id and rev (B6b contract 9).
@@ -280,8 +289,12 @@ public enum CallSync {
         for r in rows {
             guard let key = r["_key"] as? String, let id = r["id"] as? String else { continue }
             let same = old[key]?.id == id
-            next[key] = ItemRef(id: id, rev: revs[id.lowercased()] ?? (same ? old[key]?.rev : nil),
-                                status: same ? old[key]?.status : nil, assignee: same ? old[key]?.assignee : nil)
+            let sig = itemSignature(r)
+            var rev = revs[id.lowercased()] ?? (same ? old[key]?.rev : nil)
+            // PB-321: the answer is ahead of the rev sent and this Mac changed nothing since its last PUT: the server kept
+            // a change of its own (a task ticked on the phone). Keep the older rev so the next pull takes that change.
+            if same, let answer = revs[id.lowercased()], let had = old[key]?.rev, answer > had, old[key]?.sent == sig { rev = had }
+            next[key] = ItemRef(id: id, rev: rev, status: same ? old[key]?.status : nil, assignee: same ? old[key]?.assignee : nil, sent: sig)
         }
         state.items[part] = next.isEmpty ? nil : next
     }
