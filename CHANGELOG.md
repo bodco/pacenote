@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: the call analysis summary no longer stops mid sentence.** A summary over 200 characters now ends at the last full sentence that fits (an abbreviation like e.g. or a decimal like 3.5 does not count as a sentence end), or at a word end with an ellipsis when no sentence fits.
 - **The quiet is counted from the last sound.** Pacenote counted a side's silence from the loudest moment of the last 15 seconds, so it started about 15 seconds late: a hang-up stopped the call about 45 seconds later (now about 33 seconds, measured on Windows), and "Can't hear the call" and "Not recording" came 15 seconds after their 45 and 60 seconds. They now count from the last sound, and sound that stops arriving altogether counts as quiet too. A muted microphone and a paused call still never count as quiet. Mac and Windows.
 - **Windows: the Pacenote browser.** Prepare opens a page in Pacenote's own private window and Add this page to sources reads it (a LinkedIn profile with the detail pages you tick), contacts removed, as on the Mac.
 - **Windows: What's new.** After an update, Home shows what the new version brought to Windows, once, and Settings > Help lists every version, as on the Mac.

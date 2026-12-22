@@ -128,6 +128,54 @@ def _cap(s, n):
     return s[:end].strip()
 
 
+# Words whose full stop is not a sentence end (PB-317): English and Ukrainian, lower case, without the stop.
+_ABBREVIATIONS = {"e.g", "i.e", "etc", "vs", "approx", "mr", "mrs", "ms", "dr", "prof", "inc", "ltd", "co", "st", "jr",
+                  "sr", "fig", "est", "min", "max", "avg", "u.s", "a.m", "p.m",
+                  "напр", "тис", "млн", "млрд", "грн", "ім", "вул", "див", "пор", "зокр", "прим", "проф", "доц", "акад",
+                  "т.д", "т.п", "т.ін", "т.ч", "т.зв", "р", "рр", "ст", "стор", "обл", "м", "с", "к", "тел", "ін"}
+
+
+def _is_sentence_end(s, i):
+    """True when s[i] (one of . ! ? and the ellipsis sign) ends a sentence: followed by a space or the end, not a decimal
+    number, an initial, an abbreviation, and not followed by a lower case letter."""
+    if s[i] not in ".!?…":
+        return False
+    if i + 1 < len(s) and not s[i + 1].isspace():
+        return False
+    if s[i] != ".":
+        return True
+    j = i + 1
+    while j < len(s) and s[j].isspace():
+        j += 1
+    if j < len(s) and s[j].islower():
+        return False
+    k = i
+    while k > 0 and not s[k - 1].isspace():
+        k -= 1
+    word = s[k:i].lower().lstrip("(\"'«“")
+    if word in _ABBREVIATIONS or (len(word) == 1 and word.isalpha() and s[k:i].isupper()):
+        return False
+    return True
+
+
+def _cap_summary(s, n):
+    """The summary within n code points: whole when it fits; else up to the last full sentence under the cap; else up
+    to a word end with an ellipsis (PB-317)."""
+    if len(s) <= n:
+        return s
+    best = -1
+    for i in range(min(n, len(s))):
+        if _is_sentence_end(s, i):
+            best = i + 1
+    if best > 0:
+        return s[:best].strip()
+    room = n - 1
+    cut = s[:room + 1]
+    sp = max((i for i in range(room + 1) if cut[i].isspace()), default=-1)
+    head = s[:sp] if sp > 0 else s[:room]
+    return head.rstrip(" ,;:-").strip() + "…"
+
+
 def _explanation(s):
     """The first 3 sentences (the sentence rule of CallAnalysisPresets.longestSentence), then the 400 cap."""
     ends, cut = 0, len(s)
@@ -241,7 +289,7 @@ def validate(answer, criteria, lines, roles, duration_s, own_lines):
     went_well = pick("went_well", lambda lv: lv in (1, 2))
     next_time = pick("next_time", lambda lv: lv in (0, 1, "not_observed"))
     summary = answer.get("summary")
-    summary = _cap(" ".join(summary.split()), SUMMARY_MAX_CHARS) if isinstance(summary, str) else ""
+    summary = _cap_summary(" ".join(summary.split()), SUMMARY_MAX_CHARS) if isinstance(summary, str) else ""
     score = run_score([{"weight": c["weight"], "level": r["level"]} for c, r in zip(criteria, out)], duration_s, own_lines)
     return {"criteria": out, "summary": summary, "went_well": went_well, "next_time": next_time,
             "state": score["state"], "score": score["score"]}
