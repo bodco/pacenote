@@ -30,6 +30,9 @@ export function DataFolderCard({ t }: { t: T }) {
   }, []);
   if (!v) return null;
   const last = v.last;
+  const why = (e: string) => e === "not_writable" ? t("w15.data.why.not_writable")
+    : e.startsWith("conflict: ") ? t("w15.data.why.conflict", { items: e.slice(10) })
+      : e === "inside" ? t("w15.data.err.inside") : t("w15.data.why.other", { detail: e });
   return (
     <section className="card" aria-labelledby="h-datafolder" data-testid="data-folder">
       <h2 id="h-datafolder">{t("w15.data.title")}</h2>
@@ -37,7 +40,7 @@ export function DataFolderCard({ t }: { t: T }) {
       <p><code>{v.current}</code> <button className="link" onClick={() => run("open")}>{t("w15.data.open")}</button></p>
       {v.missing && <p className="warn">{t("w15.data.missing", { path: v.missing })}</p>}
       {last && (last.error
-        ? <p className="warn">{t("w15.data.lastError", { to: last.to })}</p>
+        ? <p className="warn" data-testid="data-error">{t("w15.data.lastError", { to: last.to })} {why(last.error)}</p>
         : last.skipped.length > 0
           ? <p className="warn" data-testid="data-left">{t("w15.data.left", { from: last.from, items: last.skipped.join(", ") })}</p>
           : <p className="muted">{t("w15.data.moved", { to: last.to })}</p>)}
