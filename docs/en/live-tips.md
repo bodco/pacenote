@@ -4451,6 +4451,14 @@ account, and you see it in Who viewed my calls). The organization is responsible
   of every organization you are in, your personal workspace included, are read again (before, only organizations with
   organization projects), and the Mac's next upload keeps the change it took; a change you make on the Mac afterwards
   wins. An item a team lead deleted stays deleted.
+- **Notes added on your phone come to the Mac.** A note you add on the phone after a call (when Pacenote's server has
+  this step on) is read by the same pull and added once to the end of the call's notes as a section **From your
+  phone, <time>**; the notes above it are not changed. The Mac then confirms it and owns it: it is part of the notes file
+  like any other text, so it is in the local file in every storage mode and goes up with the next upload of the notes
+  when the project is kept on the server (M2, M3). Pacenote never writes the file before the call's own notes exist, a
+  note for a call this Mac does not have waits on the server until the call is here, and a note is never added twice,
+  also after a crash or with two Macs. If you write the notes again (Rewrite notes, Regenerate), the phone notes
+  come back below the new notes; delete a note's section from the file by hand to remove it.
 - **The shared project card.** A project linked to an organization project shows **Organization project card** on its
   page in Settings > Projects: what the project is, the goal, the client and its site, key people (one a line:
   `Mike | CTO | client | decides`), terms, rules (what not to promise), languages and audience, who is on the project and

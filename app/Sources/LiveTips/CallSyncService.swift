@@ -210,9 +210,10 @@ final class CallSyncService: ObservableObject {
         let email = PacenoteAccount.shared.session?.email ?? ""
         // PB-164 (fix round 5): the cursors and every call state are read off the main thread. A state that cannot be
         // read now hides its call id, so no cursor moves this pull (a colleague's change to that call comes next time).
-        let files = CallHistory.shared.records.map(\.file), cursorsURL = cursorsPath
-        let (loaded, byID, unreadable) = await Task.detached(priority: .utility) { () -> ([String: String], [String: String], Bool) in
+        let files = CallHistory.shared.records.map(\.file), cursorsURL = cursorsPath, pendingURL = phonePendingPath
+        let (loaded, byID, unreadable, pendingLoaded) = await Task.detached(priority: .utility) { () -> ([String: String], [String: String], Bool, [String: String]) in
             let cur = ((try? Data(contentsOf: cursorsURL)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }) ?? [:]
+            let wait = ((try? Data(contentsOf: pendingURL)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }) ?? [:]
             var ids: [String: String] = [:], bad = false   // the server's call id -> the transcript on this Mac
             for f in files {
                 let sp = CallSync.statePath(transcript: f)
@@ -229,9 +230,10 @@ final class CallSyncService: ObservableObject {
                     ids[st.callID.lowercased()] = f
                 }
             }
-            return (cur, ids, bad)
+            return (cur, ids, bad, wait)
         }.value
         var cursors = loaded
+        var pending = pendingLoaded      // PB-323: my calls that changed while not on this Mac, or whose notes were not there yet
         var merged = 0, allOK = !unreadable
         let t0 = Date()
         defer {   // S5: perf sync_pull, every organization read
@@ -244,18 +246,35 @@ final class CallSyncService: ObservableObject {
                 guard let r = try? await PacenoteAccount.shared.api("GET", CallSync.syncPath(orgID: o.queryOrgID, cursor: cursor)),
                       r.1 == 200, let page = CallSync.syncPage(r.0) else { ok = false; break }
                 ids += CallSync.toRead(page, me: me.userID, known: Set(byID.keys))
+                pending = PhoneNotes.remember(pending, page: page, me: me.userID, known: Set(byID.keys), orgQuery: o.queryOrgID)
                 cursor = page.cursor
                 if !page.more { break }
             }
             guard ok else { allOK = false; continue }
-            for id in Set(ids) {
+            // PB-323 (criterion 5): a call remembered above that is on this Mac now is read again, whatever page it was on
+            let again = PhoneNotes.due(pending, known: Set(byID.keys)).filter { $0.org == o.queryOrgID }.map(\.id)
+            for id in Set(ids).union(again) {
                 guard let t = byID[id] else { continue }
                 switch await merge(t, orgID: o.queryOrgID, me: me) {
                 case .some(let n): merged += n
                 case .none: ok = false
                 }
+                // PB-323 (W2): the notes added on the phone after the call. A step that fails holds the cursor, as a merge does.
+                switch await takePhoneNotes(t, orgID: o.queryOrgID) {
+                case .done(let n): merged += n; pending[id] = nil
+                case .wait: pending[id] = o.queryOrgID      // the notes of the call are not written yet: read again next pull
+                case .retry: ok = false
+                }
             }
             if CallSync.PullPolicy.cursorMoves(pagesRead: true, allMerged: ok, unreadable: unreadable) { cursors[key] = cursor }
+        }
+        // PB-323: the calls to read again are saved before the cursors move past them (a crash between the two forgets none)
+        pending = PhoneNotes.trimmed(pending)
+        if pending != pendingLoaded {      // written only when the set changed
+            let toWrite = pending
+            await Task.detached(priority: .utility) {
+                if let d = try? JSONEncoder().encode(toWrite) { try? d.write(to: pendingURL, options: .atomic) }
+            }.value
         }
         if cursors != loaded {      // PB-321: a pull every 120 s writes the file only when a cursor moved
             let toWrite = cursors
@@ -264,6 +283,97 @@ final class CallSyncService: ObservableObject {
             }.value
         }
         if merged > 0 { UsageLog.log("sync_pull", ["items": merged]) }
+    }
+
+    private var phonePendingPath: URL { AppPaths.support.appendingPathComponent("server-sync-phone-pending.json") }
+
+    private enum PhoneOutcome { case done(Int), wait, retry }
+
+    /// PB-323 (PWA writes W2, spec 2.4): the notes added on the phone after the call. Reads the call's unconfirmed phone
+    /// notes, claims them (two Macs: the first claim wins), appends each once to the call's notes with its id marker and
+    /// records it in the ledger, then confirms. A server without the route (404), with the step off (503) or without the
+    /// call (410) has none. The notes file is never created here and never written while its notes are being written.
+    private func takePhoneNotes(_ t: String, orgID: String) async -> PhoneOutcome {
+        let path = CallSync.statePath(transcript: t)
+        guard case .state(let st) = await onStateQueue({ CallSync.State.read(path) }), !st.callID.isEmpty, !st.removed, !st.deletedElsewhere else { return .done(0) }
+        let notesPath = CallNotes.path(t), ledgerPath = PhoneNotes.ledgerPath(transcript: t)
+        do {
+            let (d, c) = try await PacenoteAccount.shared.api("GET", PhoneNotes.listPath(callID: st.callID, orgID: orgID, device: Self.deviceKey))
+            // the step switched off answers 503 pwa_write_not_enabled; any other 503 is a server hiccup: try again
+            if [403, 404, 410].contains(c) || (c == 503 && (String(data: d, encoding: .utf8) ?? "").contains("pwa_write_not_enabled")) { return .done(0) }
+            guard c == 200, let list = PhoneNotes.parse(d) else { return .retry }
+            if list.isEmpty { return .done(0) }
+            let (ledger, text) = await Task.detached(priority: .utility) { (PhoneNotes.readLedger(ledgerPath), try? String(contentsOfFile: notesPath, encoding: .utf8)) }.value
+            let plan = PhoneNotes.plan(list, ledger: ledger, notesText: text, inWork: CallEngine.notesInWork.contains(notesPath))
+            if plan.wait { return .wait }
+            var mine: [PhoneNotes.Note] = []
+            if !plan.claim.isEmpty {
+                let (cd, cc) = try await PacenoteAccount.shared.api("POST", PhoneNotes.claimPath(callID: st.callID, orgID: orgID),
+                                                                   body: PhoneNotes.body(ids: plan.claim.map(\.id), device: Self.deviceKey))
+                guard cc == 200, let got = PhoneNotes.claimed(cd) else { return .retry }
+                mine = plan.claim.filter { got.contains($0.id) }
+            }
+            if !mine.isEmpty {
+                let withTime = L("call.fromPhone"), plain = L("call.fromPhoneNoTime"), taking = mine
+                let wrote = await Task.detached(priority: .utility) { () -> Bool in
+                    // read again right before the write: the markers decide, so a second write of the same note is a no-op
+                    guard let now = try? String(contentsOfFile: notesPath, encoding: .utf8) else { return false }
+                    let fresh = taking.filter { !now.contains(PhoneNotes.marker($0.id)) }
+                    if !fresh.isEmpty {
+                        let out = PhoneNotes.appended(now, blocks: fresh.map { PhoneNotes.block($0, withTime: withTime, plain: plain) })
+                        do { try out.write(toFile: notesPath, atomically: true, encoding: .utf8) } catch { return false }
+                    }
+                    guard let l = try? JSONEncoder().encode(PhoneNotes.add(taking, to: PhoneNotes.readLedger(ledgerPath))) else { return false }
+                    return (try? l.write(to: URL(fileURLWithPath: ledgerPath), options: .atomic)) != nil
+                }.value
+                guard wrote else { return .retry }
+            }
+            let ids = plan.confirmOnly + mine.map(\.id)
+            if !ids.isEmpty {
+                let (_, fc) = try await PacenoteAccount.shared.api("POST", PhoneNotes.confirmPath(callID: st.callID, orgID: orgID),
+                                                                  body: PhoneNotes.body(ids: ids, device: Self.deviceKey))
+                guard (200..<300).contains(fc) || fc == 404 else { return .retry }
+            }
+            if !mine.isEmpty {
+                AppLog.app("sync: phone notes taken n=\(mine.count) call=\(AppLog.stem(t))")
+                NotificationCenter.default.post(name: NotesRewrite.finished, object: t)     // the open call page reads its notes again
+                sync(t)                                                                       // M2 and M3: the next upload carries them
+            }
+            return .done(mine.count)
+        } catch {
+            if !(error is PacenoteAccountError) { AnalyticsTracker.shared.error("sync", Analytics.errorCode(error), provider: "pacenote") }
+            return .retry
+        }
+    }
+
+    /// PB-323: a rewrite of the notes writes the file again; the phone notes this Mac took are put back from the ledger.
+    /// Only the notes that were in the file when the rewrite started come back (`snapshotPhoneNotes`): one the person
+    /// deleted by hand stays deleted.
+    func restorePhoneNotes(_ t: String) async {
+        guard let only = phoneSnapshots.removeValue(forKey: t) else { return }
+        let notesPath = CallNotes.path(t), ledgerPath = PhoneNotes.ledgerPath(transcript: t)
+        let withTime = L("call.fromPhone"), plain = L("call.fromPhoneNoTime")
+        await Task.detached(priority: .utility) {
+            let ledger = PhoneNotes.readLedger(ledgerPath)
+            guard !only.isEmpty, let now = try? String(contentsOfFile: notesPath, encoding: .utf8),
+                  let out = PhoneNotes.restored(now, ledger: ledger, only: only, withTime: withTime, plain: plain) else { return }
+            try? out.write(toFile: notesPath, atomically: true, encoding: .utf8)
+        }.value
+    }
+
+    private var phoneSnapshots: [String: Set<String>] = [:]
+
+    /// Called when a rewrite of the notes starts: which taken phone notes are in the file now.
+    func snapshotPhoneNotes(_ t: String) {
+        let notesPath = CallNotes.path(t), ledgerPath = PhoneNotes.ledgerPath(transcript: t)
+        Task {
+            let ids = await Task.detached(priority: .utility) { () -> Set<String> in
+                let ledger = PhoneNotes.readLedger(ledgerPath)
+                guard !ledger.taken.isEmpty, let now = try? String(contentsOfFile: notesPath, encoding: .utf8) else { return [] }
+                return PhoneNotes.present(in: now, ledger: ledger)
+            }.value
+            phoneSnapshots[t] = ids
+        }
     }
 
     /// Reads one of my calls again and takes the newer items. Returns how many changed, nil to try again later.

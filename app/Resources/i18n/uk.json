@@ -397,6 +397,8 @@
  "call.useSettings": "Взяти його налаштування",
  "call.when": "Дата і час",
  "call.fromCalendar": "З календаря: {title}, {time}",
+ "call.fromPhone": "З вашого телефона, {time}",
+ "call.fromPhoneNoTime": "З вашого телефона",
  "call.pickFromCalendar": "З календаря…",
  "call.whatMatters": "Що важливо на цьому дзвінку",
  "call.about": "Про це поле",

@@ -1313,12 +1313,17 @@ final class CallEngine {
                         let sync = CallPageSync.of(file)
                         for s in ["decisions", "open", "risks", "actions"] { sync.changed(s) }   // no Notion page: nothing happens
                     }
-                    CallSyncService.shared.sync(file)
-                    done(nil, d["failed_steps"] as? [String] ?? [])
+                    let failedSteps = d["failed_steps"] as? [String] ?? []
+                    Task { @MainActor in      // PB-323: the notes the phone added come back into the rewritten file first
+                        await CallSyncService.shared.restorePhoneNotes(file)
+                        CallSyncService.shared.sync(file)
+                        done(nil, failedSteps)
+                    }
                 }
             }
         }
         Self.notesInWork.insert(notes)
+        CallSyncService.shared.snapshotPhoneNotes(file)      // PB-323: which phone notes are in the file now
         do { try p.run(); Self.notesRewriteProcs[file] = p } catch { Self.notesInWork.remove(notes); done(error.localizedDescription, []) }
     }
 
