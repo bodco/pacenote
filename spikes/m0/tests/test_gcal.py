@@ -161,4 +161,5 @@ def test_a_whole_sign_in_through_the_loopback_listener():
     with urllib.request.urlopen(back, timeout=5) as r:
         assert "connected" in r.read().decode()
     t.join(5)
-    assert result == {"ok": True, "email": "mike@example.com", "refresh_token": "rt", "scopes": G.SCOPES, "calendar": True}
+    assert result == {"ok": True, "email": "mike@example.com", "refresh_token": "rt", "scopes": G.SCOPES, "calendar": True,
+                      "drive": False, "links": False}

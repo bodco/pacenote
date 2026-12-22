@@ -160,7 +160,17 @@ def sidecar(st: dict | None = None) -> dict:
                   "proactive": a["proactive"], "proactive_usd_per_call": a["proactiveUSDPerCall"]},
         "budget_usd": {"call_soft_usd": b["callSoftUSD"], "call_hard_usd": b["callHardUSD"], "monthly_hard_usd": b["monthlyHardUSD"]},
         "edits_log": str(support_dir() / "edits.jsonl"),
+        # F8 (ProviderLimits.caps): the monthly limits the engine enforces, the set ones only
+        "provider_caps": provider_caps(st),
     }
+
+
+def provider_caps(st: dict | None = None) -> dict:
+    """{"claude": usd, ...} for the providers with a monthly limit above 0 (sidecar provider_caps, LT_PROVIDER_CAPS)."""
+    st = st or load()
+    pb = st.get("providerBudgets") or {}
+    return {p: float(pb[p]["monthlyUSD"]) for p in ("claude", "openai", "gemini")
+            if isinstance(pb.get(p), dict) and float(pb[p].get("monthlyUSD") or 0) > 0}
 
 
 def main(argv=None) -> int:

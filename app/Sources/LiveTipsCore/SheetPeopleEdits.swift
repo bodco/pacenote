@@ -28,6 +28,17 @@ public struct PeopleEdits: Equatable {
         return out
     }
 
+    /// After a restart (fix round 1): the hand-added names read back from the call's saved sheet. Only additions: a
+    /// name in the saved list that no participant of the call and no team member matches. A name the sheet lacks is
+    /// never taken as removed, so an invitee added to the event later still fills the list.
+    public static func seed(saved: [HandPerson], known: [String]) -> PeopleEdits {
+        var added: [HandPerson] = []
+        for p in saved where !p.name.isEmpty && !known.contains(where: { same($0, p.name) }) && !added.contains(where: { same($0.name, p.name) }) {
+            added.append(p)
+        }
+        return PeopleEdits(added: added)
+    }
+
     /// What the PM changed: `current` is the list on screen, `invited` what the invitees alone would give.
     public static func diff(current: [HandPerson], invited: [HandPerson]) -> PeopleEdits {
         PeopleEdits(added: current.filter { c in !invited.contains { same($0.name, c.name) } },

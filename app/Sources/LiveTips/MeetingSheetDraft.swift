@@ -164,7 +164,9 @@ final class SheetDraft: ObservableObject {
         mode = mem.map { SheetMode(rawValue: $0.mode) } ?? SheetPrefs.shared.mode(for: model, preset: preset)
         if let r = mem?.route, !r.isEmpty { route = AppConfig.AIRoutes.migratedRoute(r) }
         applyPreset(presetID)
-        restoreVerbatim(preload.map { $0.sheet } ?? SheetFiles.path(for: model).flatMap { SheetCache.shared.load($0) })
+        let saved: MeetingSheet? = preload.map { $0.sheet } ?? SheetFiles.path(for: model).flatMap { SheetCache.shared.load($0) }
+        restoreVerbatim(saved)
+        SheetPeopleStore.seed(model, from: saved)      // PB-314 fix round 1: the hand-added names of the saved sheet, after a restart
         goal = Self.goalLine(model.cleanContext)
         // 0.14.0 (D1 smoke): an internal call has no other side; a team member is found under any spelling
         // ("Olena S.", "O. Starodubtseva"), and one person written two ways is one chip.
@@ -244,6 +246,7 @@ final class SheetDraft: ObservableObject {
     /// preparation and Start call use.
     static func theirPeople(_ m: StartCallModel) -> [TheirPerson] {
         let invited = invitedTheirs(m)
+        SheetPeopleStore.seedFromSavedSheet(m)      // fix round 1: after a restart the saved sheet brings the hand-added names back
         guard let e = SheetPeopleStore.edits[m.id] else { return invited }      // also on an internal call: a hand-added outsider stays
         let byName = Dictionary(invited.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         return PeopleEdits.apply(invited: invited.map { HandPerson(name: $0.name, company: $0.company ?? "") }, edits: e).map { h in
@@ -742,8 +745,31 @@ final class SheetDraft: ObservableObject {
 enum SheetPeopleStore {
     static var edits: [UUID: PeopleEdits] = [:]        // their side
     static var oursEdits: [UUID: PeopleEdits] = [:]    // our side (a person moved over)
+    /// Calls whose their-side edits are known in this run (edited, or read back from the saved sheet), so an edit the
+    /// PM cleared is not read back again.
+    static var known: Set<UUID> = []
+
+    /// Fix round 1: the edits live in memory, so after a restart the call's saved sheet (its `participants.theirs`, the
+    /// list the PM left) brings the hand-added names back. Only additions; our side is not read back (it holds "You").
+    static func seed(_ m: StartCallModel, from sheet: MeetingSheet?) {
+        guard !known.contains(m.id), let saved = sheet?.participants?.theirs else { return }
+        known.insert(m.id)
+        let team = m.peopleTeam
+        let people = saved.filter { PeopleSides.teamName(for: $0.name, team: team) == nil }.map { HandPerson(name: $0.name, company: $0.company ?? "") }
+        // the PM's own names too: an older sheet's raw invitee list was filtered by the first alias only
+        let e = PeopleEdits.seed(saved: people, known: PeopleSides.merge(m.participants) + team + AppConfigStore.shared.config.nameAliases)
+        if !e.isEmpty { edits[m.id] = e }
+    }
+
+    /// The same, from the cache (Start call and the preparation read the list before any sheet is opened). A sheet
+    /// not loaded yet is tried again on the next read.
+    static func seedFromSavedSheet(_ m: StartCallModel) {
+        guard !known.contains(m.id), let path = SheetCache.shared.cachedPath(for: m) else { return }
+        seed(m, from: SheetCache.shared.load(path))
+    }
 
     static func record(_ m: StartCallModel, current: [DraftPerson]) {
+        known.insert(m.id)
         let now = current.filter { !$0.name.isEmpty }.map { HandPerson(name: $0.name, company: $0.company) }
         let invited = SheetDraft.invitedTheirs(m).map { HandPerson(name: $0.name, company: $0.company ?? "") }
         store(PeopleEdits.diff(current: now, invited: invited), for: m, ours: false)
@@ -754,13 +780,14 @@ enum SheetPeopleStore {
         store(PeopleEdits.diff(current: now, invited: SheetDraft.invitedOurs(m).map { HandPerson(name: $0) }), for: m, ours: true)
     }
 
-    /// The Start call row reads these lists, so it is told when an edit really changed.
+    /// The Start call row reads these lists, so it is told when an edit really changed (on the next turn of the main
+    /// queue: an edit can come from inside a view update).
     private static func store(_ e: PeopleEdits, for m: StartCallModel, ours: Bool) {
         let old = ours ? oursEdits[m.id] : edits[m.id]
         let new = e.isEmpty ? nil : e
         guard old != new else { return }
         if ours { oursEdits[m.id] = new } else { edits[m.id] = new }
-        m.objectWillChange.send()
+        DispatchQueue.main.async { [weak m] in MainActor.assumeIsolated { m?.objectWillChange.send() } }
     }
 }
 

@@ -79,3 +79,9 @@ ul.accounts { list-style: none; padding: 0; margin: 0 0 0.5em; }
 ul.accounts > li { padding: 0.5em 0; border-bottom: 1px solid rgba(127, 127, 127, 0.2); }
 label.check { display: block; margin: 0.2em 0; }
 label.check input { margin-right: 0.5em; }
+
+/* Settings > AI (aiview.tsx): the health icon */
+.dot { display: inline-block; width: 0.7em; height: 0.7em; border-radius: 50%; vertical-align: middle; }
+.dot-ok { background: var(--ok, #2e7d32); }
+.dot-warn { background: var(--warn, #b26a00); }
+.dot-bad { background: var(--err, #c62828); }

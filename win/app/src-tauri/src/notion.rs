@@ -134,6 +134,13 @@ pub fn wrapup_result(out: &str) -> (bool, Option<String>, Option<String>) {
 
 // ------------------------------------------------------------------ commands
 
+/// Pacenote's root page in Notion (from the Connect with Notion record, never a secret by itself), for the local copy.
+pub fn root_page() -> Option<String> {
+    let line = crate::line::current();
+    let rec = get(&oauth_target(&line.credential_target)).and_then(|s| serde_json::from_str::<Value>(&s).ok())?;
+    rec.get("root_page_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from)
+}
+
 fn data_dir() -> Result<PathBuf, String> {
     let d = crate::line::data_dir(&crate::line::current(), crate::line::appdata())?;
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
@@ -289,7 +296,7 @@ pub async fn pn_notion_key(bundled: tauri::State<'_, crate::Bundled>, key: Strin
 }
 
 /// A token for a Notion step now: the OAuth one (checked, refreshed through the server) or the pasted key.
-fn token_now(python: &Path, root: &Path, data: &Path) -> Result<(String, bool), String> {
+pub fn token_now(python: &Path, root: &Path, data: &Path) -> Result<(String, bool), String> {
     let line = crate::line::current();
     let r = crate::gcal::run_core(core_cmd(python, root, data, &line.api, "token"), &request(json!({})), |_| {})?;
     let tok = r.get("token").and_then(|t| t.as_str()).map(String::from);
