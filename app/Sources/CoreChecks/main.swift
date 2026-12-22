@@ -4901,8 +4901,8 @@ func itemIDs0170() {
     let id0 = a[0]["id"] as! String, id1 = a[1]["id"] as! String, id2 = a[2]["id"] as! String
     let resp = CallSync.json(["count": 3, "items": [["id": id0, "rev": 1], ["id": id2, "rev": 4]]])   // id1 deleted by a lead
     CallSync.rememberItems(a, part: "decisions", response: resp, state: &st)
-    expect(st.items["decisions"]?["ship the beta"] == CallSync.ItemRef(id: id0, rev: 1), "items: rev remembered")
-    expect(st.items["decisions"]?["hire emily"] == CallSync.ItemRef(id: id1, rev: nil), "items: skipped by the server keeps its id")
+    expect(st.items["decisions"]?["ship the beta"]?.id == id0 && st.items["decisions"]?["ship the beta"]?.rev == 1, "items: rev remembered")
+    expect(st.items["decisions"]?["hire emily"]?.id == id1 && st.items["decisions"]?["hire emily"]?.rev == nil, "items: skipped by the server keeps its id")
     // the next sync: same ids, same hash body, revs only in what is sent
     let b = CallSync.withIDs([["text": "ship the BETA"], ["text": "Hire Emily"], ["text": "Ship the beta"], ["text": "New risk"]],
                              part: "decisions", state: st, newID: mk)
@@ -7083,6 +7083,7 @@ func expandedWindow026() {
 expandedWindow026()
 itemIDs0170()
 pull0170()
+phonePullPB321()
 orgCard0170()
 orgSetup0170()
 homeLine0170()
