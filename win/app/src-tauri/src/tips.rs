@@ -92,12 +92,13 @@ pub fn card_spot(work: &tauri::PhysicalRect<i32, u32>, scale: f64) -> (f64, f64)
 
 /// Controls of the shared page that the Windows shell has nothing behind yet (PB-294). The page hides them and ignores
 /// a click on them when `LT_PREFS.platform` is "windows"; without these prefs (the Mac) it behaves as before. Each name
-/// is a `data-act` of tips.js; a test keeps the list and the page in step. "correct-context" is here because its button
-/// is drawn inside the hidden #briefBar; the typed `/context` correction still reaches the engine (follow-up PB-312).
+/// is a `data-act` of tips.js; a test keeps the list and the page in step. "correct-context" is NOT here (PB-312): the
+/// shell acts on it, so #briefBar is not hidden as a whole; tips.css hides its preparation text and the Prepare buttons
+/// (listed here) under `[data-platform="windows"]` and leaves the Correct context button.
 /// Since the merge with W14 and W15 (21.12) the shell serves recording, the deck, Home, Settings, the call page, notices,
 /// the open question, sources and the card's Expand, so those controls are no longer listed here.
 pub const UNSUPPORTED_ACTS: &[&str] = &[
-    "liveprep", "liveprep-cancel", "correct-context", "project-change", "open-brief",
+    "liveprep", "liveprep-cancel", "project-change", "open-brief",
     "brief-edit", "brief-save", "brief-cancel", "prepare-next", "open-next", "sys-restart", "ext-remove", "ext-toggle",
 ];
 
@@ -105,7 +106,7 @@ pub const UNSUPPORTED_ACTS: &[&str] = &[
 pub const UNSUPPORTED_MENU: &[&str] = &["open-sheet", "switch-call"];
 
 /// Page boxes that only hold unsupported controls, hidden as a whole so no empty row is left.
-pub const UNSUPPORTED_HIDE: &[&str] = &["#briefBar", "#projBar"];
+pub const UNSUPPORTED_HIDE: &[&str] = &["#projBar"];
 
 /// Messages the page posts that need nothing from the shell: the page's own state and the usage log. Not controls,
 /// so nothing is hidden for them.
@@ -840,11 +841,10 @@ mod tests {
     }
 
     /// A control whose message the shell acts on is never hidden: the meeting-end question's Keep recording and Stop now
-    /// (D10) work on Windows, so they stay out of UNSUPPORTED_ACTS. Correct context is hidden with #briefBar (PB-312),
-    /// its typed `/context` stays wired. Also every `case 'x': post('y'` of the page whose post acts keeps its control.
+    /// (D10) work on Windows, so they stay out of UNSUPPORTED_ACTS. Correct context (PB-312) is wired and visible. Also every `case 'x': post('y'` of the page whose post acts keeps its control.
     #[test]
     fn a_wired_control_is_not_hidden() {
-        for a in ["meetend-keep", "meetend-stop", "rate", "said", "shorter", "home", "after", "rec-start", "open-source", "ask-b", "card-expand", "notice-act", "start"] {
+        for a in ["meetend-keep", "meetend-stop", "rate", "said", "shorter", "home", "after", "rec-start", "open-source", "ask-b", "card-expand", "notice-act", "start", "correct-context"] {
             assert!(!UNSUPPORTED_ACTS.contains(&a), "{a} works on Windows but is hidden");
         }
         let page = include_str!("../../../../app/Resources/tips/tips.js");
@@ -883,8 +883,13 @@ mod tests {
             assert!(!found.is_empty(), "no control found in {h}, the scan missed it");
             for a in &found {
                 assert!(UNSUPPORTED_ACTS.contains(&a.as_str()), "{a} is drawn in the hidden box {h} but is not listed unsupported");
+                // PB-312: and no control the shell acts on may be in a hidden box (its name as a post must only be logged)
+                let act = action(&json!({"action": a, "id": "x", "key": "k", "text": "t", "say": "s", "state": "open"}));
+                assert!(matches!(act, Action::Log(_) | Action::Ignore), "{a} is wired in the shell but drawn in the hidden box {h}");
             }
         }
+        // the box that holds Correct context is not hidden, and the button is not listed unsupported
+        assert!(!UNSUPPORTED_HIDE.contains(&"#briefBar") && !UNSUPPORTED_ACTS.contains(&"correct-context"));
         // the typed /context path still posts the correction, so the wired action is not dead code
         assert!(page.contains("post('correct-context'"));
     }
@@ -893,7 +898,9 @@ mod tests {
     fn the_prefs_tell_the_page_it_is_on_windows() {
         let s = prefs_script("en", &crate::hotkeys::Keys::default(), false, &look_of(&json!({})));
         assert!(s.contains("\"platform\":\"windows\"") && s.contains("\"unsupported\":{"));
-        assert!(s.contains("\"liveprep\"") && s.contains("\"correct-context\"") && s.contains("\"open-sheet\"") && s.contains("#briefBar"));
+        assert!(s.contains("\"liveprep\"") && s.contains("\"open-sheet\"") && s.contains("#projBar"));
+        // PB-312: Correct context is shown, so neither the button nor its strip is in the hidden lists
+        assert!(!s.contains("\"correct-context\"") && !s.contains("#briefBar"));
         // W14 and W15 serve recording, Home and Settings: their controls are not hidden any more
         assert!(!s.contains("#recCtl") && !s.contains("#homeBtn") && !s.contains("\"settings\""));
         // the compact card keeps the Windows prefs too

@@ -547,6 +547,77 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
     }
     await b.evaluate(`LiveTips.setLang('en'); true`);
     await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+
+    // PB-312: the prefs the Windows shell really sends (the lists in tips.rs), so the test cannot drift from the shell.
+    const RS = fs.readFileSync(path.join(__dirname, '../../win/app/src-tauri/src/tips.rs'), 'utf8');
+    const rsList = (name) => [...(RS.match(new RegExp('pub const ' + name + ': &\\[&str\\] = &\\[([\\s\\S]*?)\\];')) || [, ''])[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const REAL_PREFS = { platform: 'windows', unsupported: { acts: rsList('UNSUPPORTED_ACTS'), menu: rsList('UNSUPPORTED_MENU'), hide: rsList('UNSUPPORTED_HIDE') } };
+    // a control the shell acts on must not sit in a box that LT_PREFS.unsupported hides whole (fails if #briefBar is listed again)
+    await test('windows prefs: no hidden box (unsupported.hide) holds the Correct context button', () => {
+      assert.ok(REAL_PREFS.unsupported.hide.length > 0, 'lists parsed');
+      assert.ok(!REAL_PREFS.unsupported.acts.includes('correct-context'), 'correct-context is listed unsupported');
+      assert.ok(!REAL_PREFS.unsupported.hide.includes('#briefBar'), '#briefBar is hidden whole');
+    });
+    const { identifier: realId } = await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.LT_PREFS = ${JSON.stringify(REAL_PREFS)};` }).then((r) => r.result);
+    await open(b, 1100);
+    const CC = `document.querySelector('#briefBar [data-act="correct-context"]')`;
+    const visible = (sel) => `(() => { const e = ${sel}; if (!e) return false; for (let n = e; n && n !== document; n = n.parentElement) if (getComputedStyle(n).display === 'none' || n.hidden) return false; return e.getClientRects().length > 0; })()`;
+    for (const prep of ['none', 'ready', 'failed']) {
+      await test(`windows prefs: Correct context is visible in a live call (preparation ${prep}), the Prepare buttons and strip text are not`, async () => {
+        await b.evaluate(`LiveTips.setState({ call: { state: 'live', tipsOff: false, prep: '${prep}', prepInfo: {} } }); true`); await sleep(120);
+        assert.strictEqual(await b.evaluate(visible(CC)), true, 'button visible');
+        assert.strictEqual(await b.evaluate(visible(`document.querySelector('#briefBar [data-act="liveprep"]')`)), false, 'Prepare button hidden');
+        assert.strictEqual(await b.evaluate(visible(`document.querySelector('#briefBar .bb-main')`)), false, 'strip text hidden');
+      });
+    }
+    await test('windows prefs: no empty strip while a preparation runs', async () => {
+      await b.evaluate(`LiveTips.setState({ call: { state: 'live', tipsOff: false, prep: 'running', prepInfo: { progress: 0.3 } } }); true`); await sleep(120);
+      assert.strictEqual(await b.evaluate(`getComputedStyle(document.getElementById('briefBar')).display`), 'none');
+      await b.evaluate(`LiveTips.setState({ call: { state: 'live', tipsOff: false, prep: 'none', prepInfo: {} } }); true`); await sleep(120);
+    });
+    await test('windows prefs: Correct context fills the field, Enter posts the correction to the shell', async () => {
+      await b.evaluate(`window.__posts = []; ${CC}.click(); true`); await sleep(80);
+      assert.strictEqual(await b.evaluate(`document.getElementById('askInput').value`), '/context ');
+      await b.evaluate(`document.getElementById('askInput').value = '/context Emily joins, not Mike'; document.getElementById('ask').requestSubmit(); true`); await sleep(80);
+      const p = await b.evaluate(`window.__posts.filter((m) => m.action === 'correct-context')`);
+      assert.deepStrictEqual(p.map((m) => m.text), ['Emily joins, not Mike']);
+    });
+    for (const [style, theme] of [['modern', 'light'], ['modern', 'dark'], ['classic', 'light'], ['classic', 'dark']]) {
+      await test(`windows prefs: Correct context contrast is at least 4.5:1 (${style}, ${theme})`, async () => {
+        await b.evaluate(`LiveTips.setStyle('${style}'); LiveTips.setTheme('${theme}'); true`); await sleep(150);
+        const ratio = await b.evaluate(`(() => {
+          // computed colors come as rgb(0..255) or, for color-mix and srgb tokens, color(srgb 0..1 / alpha); any other
+          // format (display-p3, oklch, lab) fails the test instead of being misread (PB-312 round 1)
+          const rgb = (c) => {
+            let m = c.match(/^rgba?\\(([^)]*)\\)$/);
+            if (m) return m[1].split(/[\\s,\\/]+/).filter(Boolean).map(Number);
+            m = c.match(/^color\\(srgb ([^)]*)\\)$/);
+            if (m) return m[1].split(/[\\s\\/]+/).filter(Boolean).map((x, i) => (i < 3 ? Number(x) * 255 : Number(x)));
+            throw new Error('unknown color format: ' + c);
+          };
+          const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+          const el = ${CC};
+          const fg = rgb(getComputedStyle(el).color);
+          let bg = null;
+          for (let n = el; n; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.length >= 3 && (c.length === 3 || c[3] === 1)) { bg = c; break; } }
+          bg = bg || [255, 255, 255];
+          const [a, b2] = [lum(fg), lum(bg)].sort((x, y) => y - x);
+          return { r: (a + 0.05) / (b2 + 0.05), fg: fg.join(','), bg: bg.join(',') };
+        })()`);
+        assert.ok(ratio.r >= 4.5, `contrast ${ratio.r.toFixed(2)} (text ${ratio.fg}, background ${ratio.bg})`);
+      });
+    }
+    await b.evaluate(`LiveTips.setStyle('modern'); LiveTips.setTheme('auto'); true`);
+    await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: realId });
+    // the Mac (no prefs): the strip is as before, with its text and Prepare button
+    await open(b, 1100);
+    await test('no unsupported prefs (the Mac): the preparation strip keeps its text and Prepare button next to Correct context', async () => {
+      await b.evaluate(`LiveTips.setState({ call: { state: 'live', tipsOff: false, prep: 'none', prepInfo: {} } }); true`); await sleep(120);
+      assert.strictEqual(await b.evaluate(visible(`document.querySelector('#briefBar .bb-main')`)), true);
+      assert.strictEqual(await b.evaluate(visible(`document.querySelector('#briefBar [data-act="liveprep"]')`)), true);
+      assert.strictEqual(await b.evaluate(visible(CC)), true);
+      assert.strictEqual(await b.evaluate(`document.documentElement.dataset.platform === undefined && !document.getElementById('platformLimits')`), true);
+    });
   } finally {
     try { b.ws.close(); } catch (e) {}
     br.proc.kill('SIGKILL');

@@ -594,6 +594,14 @@ h5.who{margin:10px 0 2px;font-size:12px;font-weight:600;color:var(--text-2, var(
 .briefbar .bb-s { font-size: 11px; color: var(--text-3); }
 .briefbar .bb-prog { display: block; height: 3px; border-radius: 2px; background: var(--surface-2); margin-top: 3px; overflow: hidden; }
 .briefbar .bb-prog span { display: block; height: 100%; background: var(--brand); }
+/* PB-312 (Windows only, tips.js sets data-platform from LT_PREFS; the Mac never has it): the shell has no preparation
+   state to show, so the strip keeps only the Correct context button. The text and the Prepare buttons are hidden, and a
+   strip without that button (preparation running) is hidden whole. Colors keep the button at 4.5:1 or more. */
+[data-platform="windows"] .briefbar .bb-main { display: none; }
+[data-platform="windows"] .briefbar:not(:has([data-act="correct-context"])) { display: none; }
+[data-platform="windows"] .briefbar { justify-content: flex-end; }
+[data-platform="windows"] .briefbar .ghost { color: var(--text-2); }
+[data-platform="windows"] .briefbar .ghost:hover { color: var(--text); }
 /* 0.10.1 (A3): the call's project line, for a call started without a project */
 .projbar { display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--separator); font-size: 12px; color: var(--text-2); }
 .projbar[hidden] { display: none; }
