@@ -20,6 +20,7 @@ param(
     [string]$App = (Join-Path $env:LOCALAPPDATA 'Pacenote Dev\pacenote-win.exe'),
     [string]$Data = (Join-Path $env:APPDATA 'LiveTips-dev'),
     [string]$ReportDir = (Join-Path $HOME 'work\Bodco\Pacenote\qa\windows'),
+    [switch]$NoMeetingEnd,
     [string]$Lock = (Join-Path $HOME 'code\Bodco\Pacenote\private\team\locks\windows-dev.lock'),
     [string]$Secrets = (Join-Path $HOME 'work\Secrets\secrets.env'),
     [int]$NotesTimeout = 300,
@@ -329,10 +330,19 @@ try {
         }
     } elseif ([PnWin]::CredExists($CredTarget)) { throw 'The Dev line has a Claude key in Credential Manager: -Ai code needs none (remove it in Settings first)' }
 
+    $meetEnd = -not $NoMeetingEnd
     # ---------- start the app with the audio files ----------
     $epoch = Join-Path $env:TEMP "pn-live-call-epoch-$runId.txt"
     $env:PN_AUDIO_FILE_MIC = Join-Path $Audio 'me.wav'
     $env:PN_AUDIO_FILE_SYSTEM = Join-Path $Audio 'them.wav'
+    if ($meetEnd) {
+        # D10: after a file ends audiocap plays a quiet room (about 0.001), louder than the call channel's silence
+        # threshold (0.0005), so the system would never count as quiet; a real loopback gives zeros when nothing plays.
+        # The call's sound therefore goes on as 90 s of digital zeros after the conversation, as a hung-up meeting does.
+        $padded = Join-Path $env:TEMP "pn-live-call-them-$runId.wav"
+        & (Join-Path $Data 'venv\Scripts\python.exe') -I -c "import sys, wave; r = wave.open(sys.argv[1]); p = r.getparams(); d = r.readframes(p.nframes); r.close(); w = wave.open(sys.argv[2], 'wb'); w.setparams(p); w.writeframes(d + bytes(p.sampwidth * p.nchannels * p.framerate * 90)); w.close()" (Join-Path $Audio 'them.wav') $padded
+        if (Test-Path $padded) { $env:PN_AUDIO_FILE_SYSTEM = $padded } else { Note 'meeting end: the padded call file was not written, the 20 s rule cannot be shown' }
+    }
     $env:PN_AUDIO_EPOCH_FILE = $epoch
     $proc = Start-Process -FilePath $App -PassThru
     Remove-Item Env:PN_AUDIO_FILE_MIC, Env:PN_AUDIO_FILE_SYSTEM, Env:PN_AUDIO_EPOCH_FILE
@@ -436,6 +446,18 @@ try {
     $e0 = Wait-Until { if (Test-Path $epoch) { [double](Get-Content $epoch) } } 120
     $audio0 = if ($e0) { [DateTimeOffset]::FromUnixTimeMilliseconds([int64]($e0 * 1000)).LocalDateTime } else { Get-Date }
     Check 'audio files feed the recorder (epoch file written)' ([bool]$e0)
+    # D10 meeting end: a meeting app holds the microphone (audiocap.exe copied as C:\pn-qa-zoom\Zoom.exe, a real WASAPI
+    # capture session, its sound thrown away) and lets go at 258 s, after the audio's longest pause (19.9 s at 236.8 s);
+    # the pauses left are 11 s at most, so the 20 s rule may fire only once the audio has ended (335 s)
+    $zoomExe = 'C:\pn-qa-zoom\Zoom.exe'
+    $meetOn = $meetEnd
+    if ($meetOn) {
+        [void](New-Item -ItemType Directory -Force (Split-Path $zoomExe))
+        Copy-Item (Join-Path $Data 'bin\audiocap.exe') $zoomExe -Force
+        Start-Process cmd.exe -ArgumentList '/c', "$zoomExe --source mic --seconds 900 >nul 2>nul" -WindowStyle Hidden
+        $held = Wait-Until { $h = Join-Path $Data 'state\mic-holders.json'; if ((Test-Path $h) -and ((Get-Content -Raw $h) -match 'Zoom\.exe')) { $true } } 20
+        Check 'meeting end: the shell lists the meeting app holding the microphone (mic-holders.json)' ([bool]$held)
+    }
     $tw = Wait-Until { Tips-Window } 30
     Check 'tips window opens' ([bool]$tw)
     if ($tw) {
@@ -512,6 +534,16 @@ try {
     Check 'HELP NOW (Ctrl+Alt+H) reaches the engine inbox' ([bool](Inbox-Has '"sos"'))
     Start-Sleep 20
     $midLines = (Read-Lines $tipsFile).Count
+    if ($meetOn) {
+        $rel = $audio0.AddSeconds(258); $d = ($rel - (Get-Date)).TotalSeconds; if ($d -gt 0) { Start-Sleep -Milliseconds ([int]($d * 1000)) }
+        Get-Process Zoom -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $zoomExe } | Stop-Process -Force
+        $relAt = Get-Date
+        Note ("meeting end: the meeting app let go of the microphone at {0:N0} s of the audio" -f ($relAt - $audio0).TotalSeconds)
+        # no ask while the call still has sound (pauses of 11 s at most)
+        $early = $null
+        while ((Get-Date) -lt $audio0.AddSeconds(333)) { $s = Status; if ($s -and ($s.meeting_end -or $s.end_reason -eq 'meeting_end')) { $early = Get-Date; break }; Start-Sleep 1 }
+        Check 'meeting end: no ask during the pauses of a call that still has sound' (-not $early) $(if ($early) { "asked at {0:N0} s of the audio" -f ($early - $audio0).TotalSeconds })
+    }
     Wait-Cue 'end'
     Start-Sleep 6
     Shot 'call-late'
@@ -520,7 +552,25 @@ try {
 
     # ---------- end the call ----------
     $tEnd = Get-Date
-    Check 'End call pressed' (Click-Name (L 'call.end'))
+    $byRule = $false
+    if ($meetOn -and -not $early) {
+        # the audio ended at 335 s: 20 s of system quiet, then the ask, then the stop 5 s later
+        $askAt = $null; $stopAt = $null
+        $until = $audio0.AddSeconds(335 + 60)
+        while ((Get-Date) -lt $until) {
+            $s = Status
+            if (-not $askAt -and $s -and $s.meeting_end) { $askAt = Get-Date }
+            if ($s -and ($s.end_reason -eq 'meeting_end' -or $s.state -ne 'recording')) { $stopAt = Get-Date; break }
+            Start-Sleep 1
+        }
+        $sec = { param($x) if ($x) { '{0:N0} s' -f ($x - $audio0).TotalSeconds } else { 'never' } }
+        $quiet = if ($stopAt) { ($stopAt - $audio0).TotalSeconds - 335 } else { -1 }
+        Check 'meeting end: the call stops by itself about 20 s after the sound ends (ask, then 5 s)' ([bool]$stopAt -and $quiet -ge 20 -and $quiet -le 40) "audio ended at 335 s, ask at $(& $sec $askAt), stopped at $(& $sec $stopAt)"
+        Check 'meeting end: the tips window asked before stopping' ([bool]$askAt)
+        $byRule = [bool]$stopAt
+        $tEnd = Get-Date
+    }
+    if (-not $byRule) { Check 'End call pressed' (Click-Name (L 'call.end')) }
     $ended = Wait-Until { Find-In (Main-Window) (L 'after.window') } 120 1000
     Check 'Call ended screen' ([bool]$ended) $(if ($ended) { "after {0:N0} s" -f ((Get-Date) - $tEnd).TotalSeconds })
     # as on the Mac, the tips window stays after the call and shows that it ended (the pill), until closed
@@ -746,7 +796,8 @@ try {
 } catch {
     Check 'run finished without an error' $false "$_"
 } finally {
-    if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
+    Get-Process Zoom -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq 'C:\pn-qa-zoom\Zoom.exe' } | Stop-Process -Force -ErrorAction SilentlyContinue
+if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
     # the Dev line's WebView2 must be gone too, or the next start shows a blank window while it holds the profile
     if (-not (Wait-Until { -not (Dev-WebViews) } 30)) { Dev-WebViews | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
     if ($keyCreated) { [PnWin]::CredDel($CredTarget); Note 'the Claude key was removed from the Dev line Credential Manager entry' }
