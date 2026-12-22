@@ -115,6 +115,7 @@ $runId = Get-Date -Format 'HHmmss'
 $Shots = Join-Path $ReportDir "$stamp-live-call"
 $Report = Join-Path $ReportDir "$stamp-live-call.md"
 $Title = "Pilot rollout with Northwind QA $runId"
+$Revise = 'Keep it shorter and end with the Friday deadline for the pricing options.'
 $CredTarget = 'Pacenote Dev/claude_api'
 $checks = New-Object System.Collections.ArrayList
 $notes = New-Object System.Collections.ArrayList
@@ -227,9 +228,16 @@ function Save-In-Dialog([string]$target, [scriptblock]$done) {
     $dlg = Wait-Until { $w = Windows-Of $proc.Id | Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1; if (-not $w) { $m = Main-Window; if ($m) { $w = $m.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition($AE::ClassNameProperty, '#32770'))) } }; $w } 15
     if (-not $dlg) { return $null }
     Start-Sleep 2
-    Set-Clipboard -Value $target
-    [PnWin]::Ctrl(0x41); Start-Sleep -Milliseconds 200; [PnWin]::Ctrl(0x56); Start-Sleep -Milliseconds 400
-    [PnWin]::Key(0x0D)
+    # the name box (1001) and Save (1) through UI Automation; typed keys only when they cannot be reached
+    $byId = { param($id) try { $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, $id))) } catch { $null } }
+    $set = $false
+    $box = & $byId '1001'; $save = & $byId '1'
+    if ($box -and $save) { try { $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($target); Start-Sleep -Milliseconds 300; $set = Press $save } catch { $set = $false } }
+    if (-not $set) {
+        Set-Clipboard -Value $target
+        [PnWin]::Ctrl(0x41); Start-Sleep -Milliseconds 200; [PnWin]::Ctrl(0x56); Start-Sleep -Milliseconds 400
+        [PnWin]::Key(0x0D)
+    }
     $ok = Wait-Until $done 60
     if (-not $ok) { Note "Save as: no file at $target (window in front was '$([PnWin]::Front())'): Esc"; [PnWin]::Key(0x1B); Start-Sleep 1 }
     [bool]$ok
@@ -592,6 +600,21 @@ try {
                 [void](Click-Real $copy); Start-Sleep 1
                 $clip = Get-Clipboard -Raw
                 Check 'Follow-up: Copy puts the draft on the clipboard' ($clip -and $clip -ne 'pn-qa-empty' -and $clip.Length -gt 80) "$($clip.Length) characters"
+                # C5: each run asks for the same change, so from the second QA call on it is a recurring correction
+                # (rules/learning.yaml: the same followup_instruction on two or more calls) and the draft says it uses it
+                $edits = Join-Path $Data 'edits.jsonl'
+                $prior = @(if (Test-Path $edits) { Get-Content -Encoding UTF8 $edits | Where-Object { $_ -match 'followup_instruction' -and $_ -match [regex]::Escape($Revise) } }).Count
+                $uses = (Text-Of (Main-Window)) -match (Rx-Fill 'followup.uses')
+                if ($prior -ge 2) { Check 'Follow-up: says it uses your recurring corrections (C5)' $uses "$prior earlier calls asked the same" }
+                else { Note "Follow-up: the recurring-corrections line needs the same change on two calls ($prior so far)" }
+                $box = Find (L 'w15.revise.label') 'Edit' 5
+                if ($box) {
+                    Type-Into $box $Revise; Start-Sleep -Milliseconds 400
+                    $n0 = if (Test-Path $edits) { (Get-Content -Encoding UTF8 $edits).Count } else { 0 }
+                    [void](Click-Name (L 'w15.revise.go') 'Button' 5)
+                    $rev = Wait-Until { $x = Text-Of (Main-Window); if (($x -notmatch (Rx 'w15.revise.busy')) -and (Test-Path $edits) -and ((Get-Content -Encoding UTF8 $edits).Count -gt $n0)) { $true } } 180 1000
+                    Check 'Follow-up: Change the draft writes the instruction to the learning log (C5)' ([bool]$rev)
+                } else { Check 'Follow-up: the Change the draft box' $false }
             }
         } else { Check 'call page: Follow-up tab' $false }
         [void](Click-Name (L 'notes.back') 'Button' 5)
@@ -643,11 +666,28 @@ try {
     $row = Find (L 'home.recent.open' @{ title = $Title }) 'Button' 20
     if ($row) {
         [void](Press $row)
+        # C11 Made from this call: the decision and risk pages $stem.notion.json lists (fake ids; the box keeps them by default, so nothing is sent)
+        Push-Location (Join-Path (Split-Path $App) 'core\spikes\m0')
+        $nj = & (Join-Path $Data 'venv\Scripts\python.exe') -c "import sys; from livetips_m0 import notion_links; print(notion_links.path_for(sys.argv[1]))" $md 2>$null
+        Pop-Location
+        if ($nj -and -not (Test-Path $nj)) {
+            $fake = @{ decisions = @{ 'Pilot starts with 40 trucks' = @{ id = '0123456789abcdef0123456789abcdef'; url = 'https://www.notion.so/0123456789abcdef0123456789abcdef' } }; risks = @{ 'Security review may slip' = @{ id = 'not a page id'; url = '' } } }
+            [void](New-Item -ItemType Directory -Force (Split-Path $nj)); [IO.File]::WriteAllText($nj, ($fake | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+        } else { $nj = $null; Note 'Delete call: no Made from this call file written (no path, or the call has one)' }
         if (Click-Name (L 'w15.delete.open') 'Button' 20) {
             $dlg = Wait-Until { $x = Text-Of (Main-Window); if ($x -match (Rx 'w15.delete.where')) { $x } } 20
             Check 'Delete call: the dialog opens' ([bool]$dlg)
             Check 'Delete call: no Notion step for a call without a Notion page' (-not ($dlg -match (Rx 'call.delete.notion')) -and -not ($dlg -match (Rx-Lead 'call.delete.notionUnconfirmed')))
             Shot 'delete'
+            if ($nj) {
+                # the Notion plan comes after the dialog opens (its own core call): wait for the box
+                $x = Wait-Until { $y = Text-Of (Main-Window); if ($y -match (Rx 'call.delete.extras.title')) { $y } } 15
+                if ($x) { $dlg = $x }
+                Check 'Delete call: Made from this call lists the decision and risk pages (C11)' (($dlg -match (Rx 'call.delete.extras.title')) -and ($dlg -match 'Pilot starts with 40 trucks') -and ($dlg -match 'Security review may slip'))
+                $xb = Find-In (Main-Window) (L 'call.delete.extras.notion') 'CheckBox'
+                $off = try { $xb.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'Off' } catch { $false }
+                Check 'Delete call: they are kept by default, the box says so' ([bool]$xb -and $off -and ($dlg -match (Rx 'call.delete.extras.kept' @{ system = 'Notion' })))
+            }
             if ($dlg -match (Rx 'w15.delete.server')) { Note 'Delete call: this call has a copy on the Pacenote server, not deleted by the harness'; [void](Click-Name (L 'w15.common.cancel') 'Button' 5) }
             else {
                 $ok = Wait-Until { $b = Find-In (Main-Window) (L 'w15.delete.confirm') 'Button'; if ($b -and $b.Current.IsEnabled) { $b } } 20
