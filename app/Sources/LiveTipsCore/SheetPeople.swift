@@ -103,7 +103,9 @@ public enum PeopleSides {
         guard let fa = wa.first, let la = wa.last, let fb = wb.first, let lb = wb.last, wa.count > 1, wb.count > 1 else { return a }
         let first = x.firstFull ? fa : (y.firstFull ? fb : fa), last = x.lastFull ? la : (y.lastFull ? lb : la)
         let cap: (String) -> String = { $0.contains("@") || $0 == $0.lowercased() ? $0.prefix(1).uppercased() + $0.dropFirst() : $0 }
-        return cap(first) + " " + cap(last)
+        // PB-319: a bare initial gets its full stop, so "M Carter" and "M. Carter" come out as one spelling
+        let dot: (String) -> String = { $0.count == 1 && $0.first?.isLetter == true ? $0 + "." : $0 }
+        return cap(x.firstFull || y.firstFull ? first : dot(first)) + " " + cap(x.lastFull || y.lastFull ? last : dot(last))
     }
 }
 

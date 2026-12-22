@@ -380,8 +380,8 @@ extension StartCallModel {
         let header = StartCallModel.uiLang == "uk" ? "Учасники:" : "Participants:"
         var lines = context.components(separatedBy: "\n")
         // Merge (2026-10-28): the names already there (a regular meeting's last setup) stay; the calendar adds the rest.
-        var all = participants
-        for n in names where !all.contains(where: { $0.caseInsensitiveCompare(n) == .orderedSame }) { all.append(n) }
+        // PB-319: one person under two spellings ("M. Carter", "M Carter"; "Emily R.", "Emily Ross") is written once
+        let all = PeopleSides.merge(participants + names)
         let line = header + " " + all.joined(separator: ", ")
         if let i = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).range(of: "^(учасники|participants|attendees)\\s*:", options: [.regularExpression, .caseInsensitive]) != nil }) {
             lines[i] = line
