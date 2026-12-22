@@ -221,10 +221,9 @@ pub fn engine(python: &Path, core: &Path, data: &Path, f: &EngineFiles, key: Opt
         .arg("--state-dir").arg(f.state).arg("--tips-out").arg(f.tips_out).arg("--inbox").arg(f.inbox)
         .current_dir(&dir);
     crate::sidecar::core_env(&mut c, data);
+    c.env("LT_AI_JOB", "tips").env("LT_AI_AUTO", "0");
     ai_env(&mut c, key);
     c.env_remove("ANTHROPIC_API_KEY")
-        .env("LT_AI_JOB", "tips")
-        .env("LT_AI_AUTO", "0")
         .env("LT_AI_STAGE", "live")
         .env("LT_AI_STATE", f.state.join("ai-state.json"))
         .env("PYTHONDONTWRITEBYTECODE", "1");
@@ -249,6 +248,12 @@ pub fn ai_env(c: &mut Command, key: Option<&str>) {
         Some(k) => c.env("CLAUDE_API", k),
         None => c.env_remove("CLAUDE_API"),
     };
+    // B2, B3: Settings > AI, as the core planned it (ai.rs): the job's route, the switch, the chain, the models, the
+    // OpenAI and Gemini keys. The job is the LT_AI_JOB the caller set first (after the call when none).
+    let Some(plan) = crate::ai::env_of(c, "LT_SUPPORT_DIR").and_then(|d| crate::ai::read_plan(std::path::Path::new(&d))) else { return };
+    let job = crate::ai::env_of(c, "LT_AI_JOB").unwrap_or_else(|| "after".into());
+    let keys = crate::ai::provider_keys(&crate::line::current().credential_target);
+    crate::ai::apply(c, key, &job, &plan, &keys);
 }
 
 /// Where Claude Code is on this computer (claude.exe, or the npm shim claude.cmd, on PATH), for Settings.
@@ -270,10 +275,9 @@ pub fn notes(python: &Path, core: &Path, data: &Path, md: &Path, key: Option<&st
     c.args(["-m", "livetips_m0.callnotes", "--md"]).arg(md).args(["--model", "claude-sonnet-5-5", "--lang", "auto", "--aliases", ""])
         .current_dir(core.join("spikes").join("m0"));
     crate::sidecar::core_env(&mut c, data);
+    c.env("LT_AI_JOB", "after").env("LT_AI_AUTO", "0");
     ai_env(&mut c, key);
     c.env_remove("ANTHROPIC_API_KEY")
-        .env("LT_AI_JOB", "after")
-        .env("LT_AI_AUTO", "0")
         .env("LT_AI_STAGE", "after_notes")
         .env("LT_AI_STATE", data.join("state").join("ai-state.json"))
         .env("PYTHONDONTWRITEBYTECODE", "1");

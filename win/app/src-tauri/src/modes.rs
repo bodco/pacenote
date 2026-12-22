@@ -97,10 +97,9 @@ pub fn rehearse(python: &Path, core: &Path, data: &Path, id: &str, cmd: &str, la
     if !who.trim().is_empty() {
         c.args(["--who", who.trim()]);
     }
+    c.env("LT_AI_JOB", "prep").env("LT_AI_AUTO", "0");
     crate::tips::ai_env(&mut c, key);
     c.env_remove("ANTHROPIC_API_KEY")
-        .env("LT_AI_JOB", "prep")
-        .env("LT_AI_AUTO", "0")
         .env("LT_AI_STAGE", "rehearsal")
         .env("LT_AI_STATE", data.join("state").join("ai-state.json"));
     Ok(c)
