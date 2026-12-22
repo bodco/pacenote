@@ -897,6 +897,7 @@ class Segmenter:
         self.samples = 0
         self.seg_start_sample = 0
         self.peak_window: list[float] = []
+        self.heard_t: dict[float, float] = {}     # QA run 47: wall time of the last frame above each HEARD threshold
         self.lost = 0.0               # s of audio that never arrived (device restarts etc.)
         self.muted = False            # PM pressed mute in the tips window: mic audio is ignored
         self.paused = False           # 2026-10-27: Pause in the tips window stops the transcript too (both sides)
@@ -973,9 +974,14 @@ class Segmenter:
             self.samples += FRAME
 
     def _frame(self, frame: np.ndarray) -> None:
-        self.peak_window.append(float(np.max(np.abs(frame))))
-        if len(self.peak_window) > 500:     # ~15 s of frames
+        peak = float(np.max(np.abs(frame)))
+        self.peak_window.append(peak)
+        if len(self.peak_window) > 500:     # ~15 s of frames (the level meters)
             self.peak_window = self.peak_window[-500:]
+        t = now()
+        for thr in HEARD.values():
+            if peak > thr:
+                self.heard_t[thr] = t
         speech = self.vad.is_speech(frame)
         fd = FRAME / SR
         if speech:
@@ -1033,14 +1039,28 @@ class Segmenter:
         return max(self.peak_window) if self.peak_window else 0.0
 
 
+# The level a frame must pass to count as sound, per side (rules/recording.yaml status_fields).
+HEARD = {"me": 0.001, "them": 0.0005}
+
+
 def audio_levels(segs: dict, heard_at: dict, t: float) -> dict:
     """0.8.5 (rules/recording.yaml): the Mic and Call levels (0..1) and how long each side has been silent, for the
-    recording problems state (30 s). A muted microphone is not silence."""
+    recording problems state and the meeting end (D10, PB-269). A muted microphone and a paused call are not silence.
+    The silence counts from the last frame above the threshold (QA run 47: it counted from the loudest frame of the
+    meters' 15 s window, so it started 15 s late and a hang-up stopped the call 15 s late); frames that stop arriving
+    count as silence from the last sound. The levels stay the meters' 15 s peak."""
     out = {}
-    for ch, key, thr in (("me", "mic", 0.001), ("them", "call", 0.0005)):
+    for ch, key in (("me", "mic"), ("them", "call")):
+        thr = HEARD[ch]
         sg = segs.get(ch)
         peak = sg.recent_peak() if sg is not None else 0.0
-        if peak > thr or (sg is not None and getattr(sg, "muted", False)):
+        if sg is not None and (getattr(sg, "muted", False) or getattr(sg, "paused", False)):
+            heard_at[ch] = t
+        elif sg is not None and isinstance(getattr(sg, "heard_t", None), dict):
+            last = sg.heard_t.get(thr)
+            if last is not None and last > heard_at.get(ch, float("-inf")):
+                heard_at[ch] = min(last, t)
+        elif peak > thr:
             heard_at[ch] = t
         out[key + "_level"] = round(min(1.0, peak * 20), 2)
         out[key + "_silent_s"] = int(max(0.0, t - heard_at.get(ch, t)))
