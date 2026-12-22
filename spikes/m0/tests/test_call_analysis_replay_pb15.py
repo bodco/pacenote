@@ -195,6 +195,10 @@ def test_bench_provider_pins_the_route_and_the_model(bench, monkeypatch):
 
 # --- prompt parity -----------------------------------------------------------------------------------------------------
 
+PB317_OLD = "Summary: one line. "
+PB317_NEW = "Summary: one line of whole sentences, at most {} characters. ".format(CA.SUMMARY_MAX_CHARS)
+
+
 def test_prompt_is_the_apps_byte_for_byte():
     table = json.loads((ROOT / "Fixtures/call_analysis_prompt_cases.json").read_text(encoding="utf-8"))
     rules = {p["key"]: p for p in yaml.safe_load(table["rules"])["presets"]}
@@ -205,7 +209,11 @@ def test_prompt_is_the_apps_byte_for_byte():
         its = CA.items(rules[c["preset"]], c["method_key"], c["method"], lang)
         assert lang == e["lang"] and [i["key"] for i in its] == e["keys"], c["name"]
         p = CA.prompt(rules[c["preset"]], its, c["lines"])
-        assert p == {"system": e["system"], "user": e["user"], "sent": e["sent"]}, c["name"]
+        # PB-317: the summary line asks for a length that fits; the app's job still says "one line". Remove the
+        # replace when the Swift port updates the shared table.
+        assert PB317_OLD in e["system"], c["name"]
+        system = e["system"].replace(PB317_OLD, PB317_NEW)
+        assert p == {"system": system, "user": e["user"], "sent": e["sent"]}, c["name"]
 
 
 def test_a_call_over_the_cap_is_refused_not_cut():

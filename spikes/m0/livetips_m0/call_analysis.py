@@ -60,6 +60,7 @@ def run_score(criteria, duration_s, own_lines):
 # PB-15 A3 (spec 5.1 steps 4 and 5, 4.3): the answer schema, the evidence validator and the retry-once rule. The same
 # rules as app/Sources/LiveTipsCore/CallAnalysisValidate.swift; both run Fixtures/call_analysis_evidence_cases.json
 # (pytest test_call_analysis_evidence_pb15, CoreChecks callAnalysisEvidencePB15 / callAnalysisMalformedPB15).
+# One difference until the Swift port (PB-317): a summary over the cap ends at a sentence end here (_cap_summary).
 # Answer schema (JSON object): criteria: [{criterion, level, explanation, evidence: [{quote, t}], better}], summary: one
 # line, went_well and next_time: up to 2 criterion keys each. Anything else is dropped; nothing of the model's object
 # is copied as is.
@@ -382,7 +383,8 @@ def render(line):
 
 
 def prompt(preset, its, lines, max_chars=PROMPT_MAX_CHARS):
-    """{"system", "user", "sent"} exactly as CallAnalysisJob.prompt builds it for a call that fits the cap."""
+    """{"system", "user", "sent"} exactly as CallAnalysisJob.prompt builds it for a call that fits the cap, but for the
+    summary line, which asks for whole sentences within SUMMARY_MAX_CHARS (PB-317, until the Swift port)."""
     if sum(len(render(ln)) + 1 for ln in lines) > max_chars:
         raise ValueError("the call is over the character cap; the replay takes only calls that fit")
     lang = transcript_lang(lines)
@@ -397,13 +399,14 @@ def prompt(preset, its, lines, max_chars=PROMPT_MAX_CHARS):
         "Explanation: 1 to {es} sentences on why this level. Better: one phrase the "
         "person could say instead, at most {bw} words, empty at level 2 and at \"na\"; use roles, "
         "not names, unless the name is said in the call.\n"
-        "Summary: one line. went_well and next_time: up to {hl} criterion keys each.\n"
+        "Summary: one line of whole sentences, at most {sc} characters. went_well and next_time: up to {hl} criterion "
+        "keys each.\n"
         "Write the explanation, better and summary in the language with code \"{lang}\".\n"
         "Answer with one JSON object only, no other text:\n"
         "{{\"criteria\": [{{\"criterion\": \"<key>\", \"level\": 0, \"explanation\": \"...\", \"evidence\": [{{\"quote\": \"...\", \"t\": \"HH:MM:SS\"}}], "
         "\"better\": \"...\"}}], \"summary\": \"...\", \"went_well\": [\"<key>\"], \"next_time\": [\"<key>\"]}}"
     ).format(ev=MAX_EVIDENCE, qw=QUOTE_MAX_WORDS, es=EXPLANATION_MAX_SENTENCES, bw=BETTER_MAX_WORDS, hl=MAX_HIGHLIGHTS,
-             lang=lang)
+             sc=SUMMARY_MAX_CHARS, lang=lang)
     u = "Standard: {}\n\nCriteria:\n".format(_text(preset, "name", lang))
     for i in its:
         u += "- key: {}".format(i["key"]) + (" (a flag: never scored, give 0 when it happened, else 2)" if i["flag"]

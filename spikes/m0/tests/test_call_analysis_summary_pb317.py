@@ -1,6 +1,14 @@
 """PB-317: a call analysis summary over the cap ends at a sentence end (the last full sentence under the cap), else at
 a word end with an ellipsis. A stop after an abbreviation, an initial or inside a decimal number is not a sentence end."""
+import json
+from pathlib import Path
+
+import yaml
+
+from livetips_m0 import call_analysis as CA
 from livetips_m0.call_analysis import SUMMARY_MAX_CHARS, validate
+
+ROOT = Path(__file__).resolve().parents[3]
 
 CRITERIA = [{"key": "a", "weight": 1, "name": "A"}]
 LINES = [{"t": "10:00:00", "text": "Hello there.", "me": True, "lang": "en"}]
@@ -65,3 +73,12 @@ def test_a_stop_after_no_is_a_sentence_end():
     first = "Mike opened with a clear agenda."
     text = first + " The client said no. Next time Emily could ask why, and offer a different plan for the quarter "         "that fits the budget and the timeline, so the whole team can move ahead without more delay or doubt."
     assert _summary(text) == first + " The client said no."
+
+
+def test_the_prompt_asks_for_a_summary_that_fits_the_cap():
+    table = json.loads((ROOT / "Fixtures/call_analysis_prompt_cases.json").read_text(encoding="utf-8"))
+    c = table["cases"][0]
+    preset = {p["key"]: p for p in yaml.safe_load(table["rules"])["presets"]}[c["preset"]]
+    lang = CA.transcript_lang(c["lines"])
+    system = CA.prompt(preset, CA.items(preset, c["method_key"], c["method"], lang), c["lines"])["system"]
+    assert "Summary: one line of whole sentences, at most {} characters.".format(SUMMARY_MAX_CHARS) in system

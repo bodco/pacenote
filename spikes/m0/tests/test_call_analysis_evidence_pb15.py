@@ -14,11 +14,19 @@ def _validate(answer):
     return validate(answer, T["criteria"], T["transcript"], T["roles"], T["duration_s"], T["own_lines"])
 
 
+# PB-317: Python ends a summary over the cap with no sentence end at a word with an ellipsis; Swift
+# CallAnalysisValidate.cap still cuts at the word without one. Remove when the Swift port updates the shared table.
+PB317_ELLIPSIS = {"cuts, names, level 0 without a quote, odd values, a hard flag"}
+
+
 def test_the_shared_table_validates_like_the_app():
     assert len(T["cases"]) >= 3
     for c in T["cases"]:
         got = _validate(parse_answer(c["answer"]))
-        assert got == c["expect"], c["name"]
+        expect = dict(c["expect"])
+        if c["name"] in PB317_ELLIPSIS:
+            expect["summary"] += "…"
+        assert got == expect, c["name"]
 
 
 def test_caps():
