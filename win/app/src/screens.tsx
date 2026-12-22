@@ -26,7 +26,7 @@ import { PrepareCard } from "./prepare";
 import { CallSearch, WeekStats } from "./search";
 import { LivePrep } from "./liveprep";
 import { ProjectBar, ProjectsSettings } from "./projects";
-import { UpNext } from "./UpNext";
+import { UpNext, eventOf } from "./UpNext";
 import { GoogleCalendar } from "./GoogleCalendar";
 import { NotionAfterCall, NotionCard } from "./Notion";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
@@ -238,6 +238,15 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
   );
 }
 
+/** D9: Start tips on the offer. A calendar call starts with its event (the meeting's lock, its end for the time
+ *  coach), not opened again: it is already on (AutoStart.accept, openMeeting false). */
+export function startOffer(c: Ctx, t: Ctx["t"]) {
+  const e = c.meetingEvent;
+  if (!e) { c.startCall(t("home.offer.callTitle", { app: c.meetingOffer ?? "" })); return; }
+  optional("pn_upnext_started", { key: e.key }).catch(() => {});
+  c.startCall(undefined, e.title || t("upnext.untitled"), eventOf(e));
+}
+
 export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes: (id: string) => void; goSettings: () => void; goStats?: () => void }) {
   const { t } = c;
   const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
@@ -248,10 +257,10 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
       <Title id="h">{t("home.title")}</Title>
       {c.meetingOffer && (
         <section className="card offer" role="status" aria-labelledby="h-offer" data-testid="meeting-offer">
-          <h2 id="h-offer">{t("home.offer.title", { app: c.meetingOffer })}</h2>
+          <h2 id="h-offer">{c.meetingEvent ? t("auto.title", { title: c.meetingEvent.title || t("upnext.untitled") }) : t("home.offer.title", { app: c.meetingOffer })}</h2>
           <p>{t("home.offer.body")}</p>
           <div className="row">
-            <button className="primary" disabled={!c.ov?.core || needsEngine || c.install.running || c.bench.busy} onClick={() => c.startCall(t("home.offer.callTitle", { app: c.meetingOffer ?? "" }))}>{t("home.offer.start")}</button>
+            <button className="primary" disabled={!c.ov?.core || needsEngine || c.install.running || c.bench.busy} onClick={() => startOffer(c, t)}>{t("home.offer.start")}</button>
             <button onClick={c.dismissOffer}>{t("home.offer.later")}</button>
           </div>
         </section>
