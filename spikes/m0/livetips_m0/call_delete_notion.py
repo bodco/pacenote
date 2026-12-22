@@ -11,11 +11,17 @@ the Mac's CallDelete.notionKind, CallDeleteNotion.journalIDs and CallDeleteNotio
 - anything else is unconfirmed: nothing is sent (owner decision D4: Open in Notion only);
 - a 404 is never already gone (an integration that lost access gets 404 too): it is `no_access`.
 After a deleted or already gone page the record's link is cleared, so the call page shows no Notion line.
+Made from this call (CallDelete.notionExtras, CallDeleteExtrasRun.notion and dropNotionLink): the decision and risk pages
+of `<stem>.notion.json` are listed by kind then name (an entry without an id cannot be ticked), default keep; when the
+PM ticks the box each page is checked (GET) and goes to Notion's trash (PATCH in_trash), and a deleted or already gone
+page leaves `.notion.json`, so no later run reuses a dead page. A 404 is `no_access` here too.
 
   python -m livetips_m0.call_delete_notion remember --md <transcript> --result '<wrapup_notion json line>'
   python -m livetips_m0.call_delete_notion plan --md <transcript>
   python -m livetips_m0.call_delete_notion delete --md <transcript>      (NOTION_TOKEN in the environment)
-Prints one JSON line: plan {ok, exists, kind, url}; delete {ok, state: deleted|already_gone|failed, error}.
+  python -m livetips_m0.call_delete_notion extras --md <transcript>      (NOTION_TOKEN in the environment)
+Prints one JSON line: plan {ok, exists, kind, url, extras: [{type, id, name, url, ok}]}; delete {ok, state:
+deleted|already_gone|failed, error}; extras {ok, state, error, items: [{type, name, state, error}]}.
 """
 from __future__ import annotations
 
@@ -28,7 +34,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import call_language, call_layout
+from . import call_language, call_layout, notion_links
 
 NOTION = "https://api.notion.com/v1"
 NOTION_VERSION = "2025-09-03"           # wrapup_notion.NOTION_VERSION
@@ -167,11 +173,65 @@ def run(ids: dict, send) -> dict:
     return {"state": "deleted"} if any(r["state"] == "deleted" for r in results) else {"state": "already_gone"}
 
 
+EXTRA_TYPES = ("decisions", "risks")    # CallDelete.notionExtraTypes: Notion tasks are not extras (F4)
+
+
+def extras(md) -> list:
+    """CallDelete.notionExtras: the decision and risk pages of `.notion.json`, by kind then name; a missing or damaged
+    file lists nothing. `ok` is false for an entry without a bare page id (it is shown, never sent)."""
+    d = _read(notion_links.path_for(call_language._named_to_md(md))) or {}
+    out = []
+    for t in EXTRA_TYPES:
+        items = d.get(t) if isinstance(d.get(t), dict) else {}
+        for name in sorted(items):
+            v = items[name] if isinstance(items[name], dict) else {}
+            raw = v.get("id") if isinstance(v.get("id"), str) else ""
+            i = notion_id(raw)
+            # only a bare page id (dashes allowed) is sent: anything else could change the request path
+            ok = bool(i) and i == raw.replace("-", "").lower()
+            out.append({"type": t, "id": i if ok else "", "name": name, "url": v.get("url") or "", "ok": ok})
+    return out
+
+
+def drop_link(md, kind_: str, page: str) -> bool:
+    """CallDeleteExtrasRun.dropNotionLink: the page leaves `.notion.json`, only while the file is there."""
+    p = notion_links.path_for(call_language._named_to_md(md))
+    d = _read(p)
+    items = d.get(kind_) if d and isinstance(d.get(kind_), dict) else None
+    if not items:
+        return False
+    drop = [k for k, v in items.items() if isinstance(v, dict) and notion_id(v.get("id") or "") == page]
+    if not drop:
+        return False
+    for k in drop:
+        del items[k]
+    _write(p, d)
+    return True
+
+
+def delete_extras(md, send) -> dict:
+    """Every listed page in turn, even after a failure; the first failure is the answer (Retry runs them again)."""
+    results = []
+    for x in extras(md):
+        if not x["ok"]:
+            results.append({"type": x["type"], "name": x["name"], "state": "failed", "error": NO_IDS})
+            continue
+        i = x["id"]
+        r = _item(send, f"/pages/{i}", ("PATCH", f"/pages/{i}", {"in_trash": True}), None)
+        if r["state"] in ("deleted", "already_gone"):
+            drop_link(md, x["type"], i)
+        results.append({"type": x["type"], "name": x["name"], **r})
+    failed = next((r for r in results if r["state"] == "failed"), None)
+    state = "failed" if failed else ("deleted" if any(r["state"] == "deleted" for r in results) else "already_gone")
+    return {"state": state, "error": failed["error"] if failed else None, "items": results}
+
+
 def plan(md) -> dict:
     rec = _read(record_path(md))
+    ex = extras(md)
     if not rec or not rec.get("url"):
-        return {"exists": False, "kind": None, "url": None}
-    return {"exists": True, "kind": kind(rec, _read(blocks_path(md))), "url": rec["url"]}
+        return {"exists": False, "kind": None, "url": None, "extras": ex}
+    return {"exists": True, "kind": kind(rec, _read(blocks_path(md))), "url": rec["url"], "extras": ex}
 
 
 def delete(md, send) -> dict:
@@ -209,7 +269,7 @@ def live_send(token: str, timeout: float = 30.0):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("op", choices=["remember", "plan", "delete"])
+    ap.add_argument("op", choices=["remember", "plan", "delete", "extras"])
     ap.add_argument("--md", required=True)
     ap.add_argument("--result", default="")
     a = ap.parse_args(argv)
@@ -220,7 +280,8 @@ def main(argv=None) -> int:
             out = {"ok": True, **plan(a.md)}
         else:
             tok = os.environ.get("NOTION_TOKEN", "")
-            out = delete(a.md, live_send(tok)) if tok else {"state": "failed", "error": NOT_CONNECTED}
+            step = delete if a.op == "delete" else delete_extras
+            out = step(a.md, live_send(tok)) if tok else {"state": "failed", "error": NOT_CONNECTED}
             out["ok"] = out["state"] != "failed"
     except Exception as e:  # noqa: BLE001 (one line the shell can show)
         out = {"ok": False, "error": str(e)}

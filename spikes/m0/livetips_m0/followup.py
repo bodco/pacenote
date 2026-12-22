@@ -11,7 +11,7 @@ from . import call_layout
 
 import yaml
 
-from . import call_language, callinfo, prompt_additions as PA
+from . import call_language, callinfo, followup_learn, prompt_additions as PA
 from .oneshot import ask_json, emit
 from .rules import DEFAULT_RULES
 
@@ -141,16 +141,34 @@ def main(argv=None) -> int:
     ap.add_argument("--lessons", type=Path, help="a text file with the PM's recurring corrections (rules/learning.yaml)")
     ap.add_argument("--draft", type=Path, help="JSON {subject, body}: the draft to revise")
     ap.add_argument("--instruction", default="")
+    ap.add_argument("--learn", action="store_true",
+                    help="W15 (C5, Windows): the lessons from edits.jsonl, and log the instruction and hand edits there")
+    ap.add_argument("--written", type=Path, help="JSON {subject, body}: the draft as the AI last wrote it (hand edits)")
+    ap.add_argument("--edits-only", action="store_true", help="with --learn: only log the hand edits of --draft")
     ap.add_argument("--no-stamp", action="store_true",
                     help="write no prompt stamp next to the call (its files are a temporary copy from the server)")
     a = ap.parse_args(argv)
+    if a.learn:                # W15 (C5): hand edits first, as the Mac's logHandEdits before a write or a revise
+        current = json.loads(a.draft.read_text(encoding="utf-8")) if a.draft and a.draft.exists() else None
+        written = json.loads(a.written.read_text(encoding="utf-8")) if a.written and a.written.exists() else None
+        logged = bool(current and written and followup_learn.log_edits(a.md, written, current))
+        if a.edits_only:
+            emit({"ok": True, "logged": logged})
+            return 0
     store = PA.load()      # PB-8: the additions this run starts with go into the prompt and the stamp
     try:
+        learned = 0
         if a.instruction and a.draft:
+            if a.learn:
+                followup_learn.log_instruction(a.md, a.instruction)
             res = revise(a.md, json.loads(a.draft.read_text(encoding="utf-8")), a.instruction, a.lang, a.model, store=store)
         else:
             lessons = a.lessons.read_text(encoding="utf-8") if a.lessons and a.lessons.exists() else ""
+            if a.learn and not lessons:
+                lessons, learned = followup_learn.lessons()
             res = draft(a.md, a.lang, a.model, lessons=lessons, store=store)
+        if a.learn:
+            res["lessons"] = followup_learn.lessons()[1] if a.instruction and a.draft else learned
         if a.md.exists() and not a.no_stamp:
             PA.write_stamps(a.md, ("followup",), store)      # PB-8: which prompt wrote the draft or its revision
         emit(dict(res, ok=True))

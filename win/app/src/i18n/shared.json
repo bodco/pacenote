@@ -1,5 +1,10 @@
 [
   "common.save",
+  "followup.uses",
+  "call.delete.extras.title",
+  "call.delete.extras.notion",
+  "call.delete.extras.kept",
+  "call.delete.extras.more",
   "common.cancel",
   "common.close",
   "home.recentCalls",

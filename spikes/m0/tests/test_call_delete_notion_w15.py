@@ -50,7 +50,7 @@ def test_remember_keeps_an_earlier_created_for_the_same_page(tmp_path):
     dn.remember(md, {"ok": True, "url": URL, "page_id": PAGE, "created": True})
     got = dn.remember(md, {"ok": True, "url": URL, "page_id": PAGE, "created": False})   # find_page found it again
     assert got["created"] is True
-    assert dn.plan(md) == {"exists": True, "kind": dn.OWN, "url": URL}
+    assert dn.plan(md) == {"exists": True, "kind": dn.OWN, "url": URL, "extras": []}
     assert dn.record_path(md).name == "2026-12-04-1000-weekly-sync.app.notion-page.json"
     assert b"\r" not in dn.record_path(md).read_bytes()
 
@@ -101,3 +101,54 @@ def test_unconfirmed_sends_nothing_and_delete_without_a_token_fails(tmp_path, ca
     assert json.loads(capsys.readouterr().out)["error"] == dn.NOT_CONNECTED
     assert dn.main(["plan", "--md", str(md)]) == 0
     assert json.loads(capsys.readouterr().out)["kind"] == dn.OWN
+
+
+D1, R1 = "4" * 32, "5" * 32
+
+
+def links(md, d):
+    from livetips_m0 import notion_links
+    p = notion_links.path_for(dn.call_language._named_to_md(md))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(d), encoding="utf-8")
+    return p
+
+
+def test_the_pages_made_from_the_call_are_listed_by_kind_then_name_and_tasks_are_not(tmp_path):
+    md = call(tmp_path)
+    links(md, {"risks": {"vendor may slip": {"id": R1, "url": "https://notion.so/r"}},
+               "decisions": {"use plan b": {"id": D1}, "a bad one": {"id": "../users/" + D1}},
+               "tasks": {"send the plan": {"id": "6" * 32}}})
+    got = dn.plan(md)["extras"]
+    assert [(x["type"], x["name"], x["ok"]) for x in got] == [
+        ("decisions", "a bad one", False), ("decisions", "use plan b", True), ("risks", "vendor may slip", True)]
+    assert got[0]["id"] == "" and got[2]["url"] == "https://notion.so/r"
+    assert dn.plan(call(tmp_path / "x"))["extras"] == []          # no .notion.json: nothing
+
+
+def test_ticked_extras_go_to_the_trash_and_leave_the_links_file(tmp_path):
+    md = call(tmp_path)
+    p = links(md, {"decisions": {"use plan b": {"id": D1}}, "risks": {"vendor may slip": {"id": R1}, "gone": {"id": "7" * 32}}})
+    f = Fake({D1: {"id": D1}, R1: {"id": R1, "in_trash": False}, "7" * 32: {"id": "7" * 32, "in_trash": True}})
+    out = dn.delete_extras(md, f)
+    assert out["state"] == "deleted" and out["error"] is None
+    assert [x["state"] for x in out["items"]] == ["deleted", "already_gone", "deleted"]
+    assert ("PATCH", f"/pages/{D1}", {"in_trash": True}) in f.sent and ("PATCH", f"/pages/{'7' * 32}", {"in_trash": True}) not in f.sent
+    assert json.loads(p.read_text(encoding="utf-8")) == {"decisions": {}, "risks": {}}
+
+
+def test_a_lost_page_is_no_access_kept_in_the_file_and_the_rest_still_run(tmp_path):
+    md = call(tmp_path)
+    p = links(md, {"decisions": {"use plan b": {"id": D1}}, "risks": {"vendor may slip": {"id": R1}}})
+    out = dn.delete_extras(md, Fake({R1: {"id": R1}}))
+    assert out["state"] == "failed" and out["error"] == dn.NO_ACCESS
+    assert [x["state"] for x in out["items"]] == ["failed", "deleted"]
+    assert list(json.loads(p.read_text(encoding="utf-8"))["decisions"]) == ["use plan b"]
+
+
+def test_the_extras_cli_needs_a_token(tmp_path, capsys, monkeypatch):
+    md = call(tmp_path)
+    links(md, {"decisions": {"use plan b": {"id": D1}}})
+    monkeypatch.delenv("NOTION_TOKEN", raising=False)
+    assert dn.main(["extras", "--md", str(md)]) == 1
+    assert json.loads(capsys.readouterr().out) == {"state": "failed", "error": dn.NOT_CONNECTED, "ok": False}
