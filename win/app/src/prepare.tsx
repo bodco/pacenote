@@ -9,6 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
 import { fromResult, prepBaseFor, setPrepared, usePrepared } from "./prep";
 import { ProjectWizard } from "./projects";
+import { BrowserSources } from "./browser";
 import {
   parseSources, progressText, type Preset, type PrepResult, type SitePlan, type SizeReport, type Source, type SourceCheck,
 } from "./sheet";
@@ -113,6 +114,8 @@ export function PrepareCard({ c }: { c: Ctx }) {
         disabled={busy} onChange={(e) => setContext(e.target.value)} />
       <textarea aria-label={t("sheet.sources")} placeholder={t("sheet.sourcesPlaceholder")} rows={2} value={sourcesText}
         disabled={busy} onChange={(e) => { setSourcesText(e.target.value); setChecks(null); setSize(null); }} />
+      <BrowserSources c={c} links={parseSources(sourcesText).filter((s) => s.uri).map((s) => s.uri as string)}
+        onPage={(p) => setPages((old) => [...old.filter((x) => x.uri !== p.uri), p])} />
       {pages.length > 0 && <p className="muted" data-testid="site-pages">{t("site.added", { n: pages.length })} <button type="button" className="link" onClick={() => setPages([])}>{t("app.remove")}</button></p>}
       {mode === "expert" && (
         <div className="expert" data-testid="expert">

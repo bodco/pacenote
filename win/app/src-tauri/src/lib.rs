@@ -6,6 +6,7 @@ pub mod agent;
 pub mod ai;
 pub mod aijobs;
 pub mod audio;
+pub mod browser;
 pub mod call;
 pub mod calls;
 pub mod diag;
@@ -3102,6 +3103,55 @@ async fn pn_whats_new(app: AppHandle, bundled: State<'_, Bundled>, op: String, l
     .await
 }
 
+/// W15 (E5): the Pacenote browser. "open" the typed address (the core normalizes it); "state": the page shown and
+/// its capture plan (a LinkedIn profile offers its detail pages); "capture" reads the page by its plan with the
+/// sections ticked and leaves the parts in state/sheet/browser-capture.json for `pn_sheet capture`; "cancel" stops it.
+#[tauri::command]
+async fn pn_browser(app: AppHandle, bundled: State<'_, Bundled>, op: String, url: Option<String>, sections: Option<Vec<String>>) -> Result<serde_json::Value, String> {
+    let (core, data) = core_and_data(&bundled)?;
+    let plan = |u: String, secs: Option<Vec<String>>| {
+        let (core, data) = (core.clone(), data.clone());
+        off_main(move || {
+            let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.sheet.browser");
+            c.args(["plan", "--url", &u]);
+            if let Some(s) = secs {
+                c.args(["--sections", &s.iter().filter(|x| x.chars().all(|c| c.is_ascii_lowercase())).cloned().collect::<Vec<_>>().join(",")]);
+            }
+            one_shot(c)
+        })
+    };
+    match op.as_str() {
+        "open" => {
+            let p = plan(url.unwrap_or_default(), None).await?;
+            let u = p["url"].as_str().ok_or("bad_address")?.to_string();
+            let title = if ui_lang() == "uk" { "Браузер Pacenote" } else { "Pacenote browser" };
+            browser::open(&app, &u, title)?;
+            Ok(serde_json::json!({"ok": true, "url": u}))
+        }
+        "state" => match browser::current(&app) {
+            Some(u) => Ok(serde_json::json!({"open": true, "url": u, "plan": plan(u.clone(), None).await.ok().map(|p| p["plan"].clone())})),
+            None => Ok(serde_json::json!({"open": app.get_webview_window(browser::LABEL).is_some(), "url": null})),
+        },
+        "capture" => {
+            if app.try_state::<Call>().map(|c| c.0.lock().map(|g| g.is_some()).unwrap_or(true)).unwrap_or(false) {
+                return Err("call_running".into());
+            }
+            let u = browser::current(&app).ok_or("closed")?;
+            let p = plan(u, Some(sections.unwrap_or_default())).await?;
+            let parts = browser::capture(&app, &p["plan"]).await?;
+            let f = data.join("state").join("sheet");
+            std::fs::create_dir_all(&f).map_err(|e| e.to_string())?;
+            std::fs::write(f.join("browser-capture.json"), serde_json::to_vec(&parts).unwrap_or_default()).map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({"ok": true, "pages": parts["parts"].as_array().map(|a| a.len()).unwrap_or(0)}))
+        }
+        "cancel" => {
+            browser::CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(serde_json::json!({"ok": true}))
+        }
+        _ => Err("Unknown step".into()),
+    }
+}
+
 /// W15 (E8): Ask about Pacenote, `livetips_m0.docs_ask` over the guide and the help cards shipped with the core.
 /// Only the question goes to the AI; with no AI way the best help card answers.
 #[tauri::command]
@@ -3387,7 +3437,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_whats_new, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
+        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
