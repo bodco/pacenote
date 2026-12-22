@@ -3,26 +3,27 @@
 **No step of the scripted demo has been run.** This file is the runbook for the live walk and the record of why the
 agent step could not run it. Verdict: **not presentable: unverified.** Nothing below is a PASS.
 
-- Task: PB-296 (W6-G, Windows demo readiness). `git rev-parse HEAD main` in this step: both b7f5fdd7 (the 0.34.2
-  release merge). `git log --merges main` in this step shows 3580ac67 (PB-294); the review of fix round 1 also found
-  b347fc48 (PB-290), e75593af (PB-291), 1b9e60fc (PB-292), b4ba4e41 (PB-293) and 519e6f7d (PB-295) in `main`.
-- Written by: an agent dev step, fix round 2, 22 December 2026, on the Windows PC, from the worktree
-  `private/wt/PB-296-win-demo-readiness`.
-- Evidence folder for the live walk: `~/work/Bodco/Pacenote/qa/win-1712/` (not in git). On 22 December 2026 it does
-  not exist: nobody has put screenshots or logs there yet.
+- Task: PB-296 (W6-G, Windows demo readiness). In fix round 3, `git rev-parse --short main` gives b7f5fdd7 (the
+  0.34.2 release merge), and this branch adds only this file on top of it (HEAD ae341dbf). `git merge-base
+  --is-ancestor <sha> main` passes for all six merges: b347fc48 (PB-290), e75593af (PB-291), 1b9e60fc (PB-292),
+  b4ba4e41 (PB-293), 3580ac67 (PB-294) and 519e6f7d (PB-295).
+- Written by: agent dev steps (first pass and fix rounds 1 to 3, the last one on 22 December 2026), on the Windows PC,
+  from the worktree `private/wt/PB-296-win-demo-readiness`.
+- Evidence folder for the live walk: `~/work/Bodco/Pacenote/qa/win-1712/` (not in git). On 22 December 2026
+  `test -d` says it does not exist, so nobody has put screenshots or logs there yet.
 - Claude key used: none. No key was saved, read or removed.
 - Notion blocker cards: none created (no Notion tool in this step). Ready texts are in "Cards to create" below.
 
 ## Why the live walk did not run
 
-Every line below comes from a command run in this step.
+Every line below comes from a command run again in fix round 3, except the one marked round 2.
 
 | What was tried | Result |
 |---|---|
 | `npm --version` | denied by the step's permissions ("This command requires approval") |
 | `cargo --version` | denied by the step's permissions |
 | `powershell -NoProfile -Command exit` | denied by the step's permissions |
-| `ls` of `private/team/runs/` | denied: only the worktree is an allowed directory for listing |
+| `ls` of `private/team/runs/` (round 2, not run again) | denied: only the worktree is an allowed directory for listing |
 | `test -e .../runs/win-live.lock` | allowed; no lock exists (nobody else holds the live PC). Creating it was not tried, because no live work could follow |
 | `test -e ~/work/Secrets/secrets.env` | the file exists (not opened, no value read) |
 | Session check (`printenv SESSIONNAME`) | denied, so it is not known whether this step runs in a desktop session with a microphone and speakers |
@@ -30,8 +31,8 @@ Every line below comes from a command run in this step.
 | `python --version` | Python 3.12.10 is there, but using it to start `npm`, `cargo` or an installer would go around the denials above, so it was not done |
 
 On top of that, the harness rule L33 ("Never launch apps") is in this step's instructions, and the demo needs both
-installers to run and Pacenote and Pacenote Dev to start. The first pass and fix round 1 stopped for the same reasons
-and changed nothing.
+installers to run and Pacenote and Pacenote Dev to start. The first pass and fix rounds 1, 2 and 3 stopped for the
+same reasons and changed nothing on the PC.
 
 What has to change before the walk can run (for the Tech lead, see the reply's NEEDS):
 
@@ -128,7 +129,10 @@ None recorded: no step was run. The blockers below are about the step's environm
 ## What still blocks "presentable"
 
 Unknown until the walk runs. The docs (`docs/en/windows.md`, `docs/uk/windows.md`, `docs/parity.md`) were not
-changed: nothing was observed that would correct them, and their "not checked live" wording stays as it is.
+changed: nothing was observed that would correct them, so their caveats stay as they are. Checked in fix round 3:
+`docs/parity.md` line 50 says "Not checked live in a call on this PC"; `docs/en/windows.md` lines 63 to 65 say "the
+exact screen on a Pacenote installer has not been checked yet", and `docs/uk/windows.md` line 65 says the same ("ще не
+перевірено"), so this caveat is the same in EN and UK.
 
 ## Cards to create
 
@@ -136,7 +140,7 @@ Product blocker cards come only from the walk. Until then one team tooling card 
 
 - **Title:** Windows demo readiness › Live walk step for PB-296 (allowlist and L33 exception)
 - **Fields:** Status To Do, Source Agent, Project Pacenote, Workspace Bodco, Release Team tooling.
-- **Context:** three agent passes of PB-296 changed nothing on the PC: `npm`, `cargo` and PowerShell are denied in
+- **Context:** four agent passes of PB-296 (first pass, fix rounds 1 to 3) changed nothing on the PC: `npm`, `cargo` and PowerShell are denied in
   the step and L33 forbids starting the app. The runbook is this file.
 - **User story:** As the owner, I want the Windows demo walk to run on the real PC, so that I know whether Pacenote for
   Windows can be shown to colleagues.
