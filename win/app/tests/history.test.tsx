@@ -534,9 +534,45 @@ describe("the call page", () => {
     await screen.findByText(/1 files of this call|1 file/);
     fireEvent.click(screen.getByText("Delete"));
     await waitFor(() => expect(order).toContain("delete"));
-    expect(order.filter((o) => o !== "select" && o !== "notion_plan")).toEqual(["notion_extras", "delete"]);
+    expect(order.filter((o) => !["select", "notion_plan", "hubspot_plan"].includes(o))).toEqual(["notion_extras", "delete"]);
     expect(extraNames((k, v) => (k === "call.delete.extras.more" ? `and ${v?.n} more` : k),
       Array.from({ length: 7 }, (_, i): NotionExtra => ({ ...extras[0]!, name: `d${i}` })))).toBe("d0, d1, d2, d3, d4 and 2 more");
+  });
+
+  it("W15 (C11 HubSpot): the Call goes (ticked), the notes and tasks only when ticked, both before Notion and the files", async () => {
+    const order: string[] = [];
+    let callAnswer: unknown = "HubSpot did not accept the key (401). Check the service key.";
+    answers.pn_call_delete = (a: unknown) => {
+      const op = (a as { op: string }).op;
+      order.push(op);
+      if (op === "hubspot_plan") return { ok: true, connected: true, linked: true, call: true, portal: "4242", extras: [
+        { type: "tasks", id: "12", name: "Send the plan", url: "", ok: true, why: null },
+        { type: "notes", id: "16", name: "", url: "", ok: false, why: "by_hand" },
+      ] };
+      if (op === "notion_plan") return { ok: true, exists: true, kind: "own_page", url: "https://www.notion.so/x", extras: [] };
+      if (op === "hubspot") { if (typeof callAnswer === "string") throw callAnswer; return callAnswer; }
+      if (op === "hubspot_extras" || op === "notion") return { ok: true, state: "deleted" };
+      return { key: "k", files: ["a"], folder: "", bytes: 1000, state: "deleted" };
+    };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    const call = (await screen.findByTestId("delete-hubspot")).querySelector("input")!;
+    expect(call.checked).toBe(true);
+    const block = screen.getByTestId("delete-hubspot-extras");
+    expect(block.textContent).toContain("Send the plan, Note");
+    expect(block.textContent).toContain("Delete it by hand in HubSpot");
+    expect(block.textContent).toContain("These stay in HubSpot.");
+    await screen.findByText(/1 files of this call|1 file/);
+    fireEvent.click(screen.getByText("Delete"));
+    expect(await screen.findByText(/The HubSpot step was not done/)).toBeTruthy();
+    expect(order).not.toContain("delete");
+    expect(order).not.toContain("hubspot_extras");                 // default keep
+    order.length = 0;
+    callAnswer = { ok: true, state: "deleted" };
+    fireEvent.click(block.querySelector("input")!);
+    fireEvent.click(screen.getByText("Delete"));
+    await waitFor(() => expect(order).toContain("delete"));
+    expect(order).toEqual(["hubspot_extras", "hubspot", "notion", "delete"]);
   });
 
   it("W15: Change project moves the call to the project picked, by its slug, and goes back", async () => {

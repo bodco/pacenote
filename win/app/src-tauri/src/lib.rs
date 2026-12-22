@@ -2406,10 +2406,10 @@ async fn pn_call_followup(
 /// the call's items out of its register (`livetips_m0.call_files`); never while a call runs.
 #[tauri::command]
 async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String) -> Result<serde_json::Value, String> {
-    if !["select", "delete", "notion_plan", "notion", "notion_extras"].contains(&op.as_str()) {
+    if !["select", "delete", "notion_plan", "notion", "notion_extras", "hubspot_plan", "hubspot", "hubspot_extras"].contains(&op.as_str()) {
         return Err("Unknown step".into());
     }
-    if (op == "delete" || op.starts_with("notion") && op != "notion_plan") && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
+    if (op == "delete" || !op.ends_with("_plan") && op != "select") && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
         return Err("A call is running: delete it after the call".into());
     }
     let md = calls::transcript(&project_dir(&app)?, &id)?;
@@ -2418,6 +2418,10 @@ async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String,
         // W15 (C11): the Notion step, before the files (its record goes to the Recycle Bin with them)
         "notion_plan" => one_shot(notion::delete_cmd(&core.python, &core.root, &data, "plan", &md)),
         "notion" => one_shot(notion::delete_now(&core.python, &core.root, &data, "delete", &md)),
+        // W15 (C11, PB-6 4.4 HubSpot): the Call and the notes and tasks made from the call, before Notion's
+        "hubspot_plan" => hubspot::delete_step(&core, &data, "plan", &md),
+        "hubspot" => hubspot::delete_step(&core, &data, "call", &md),
+        "hubspot_extras" => hubspot::delete_step(&core, &data, "extras", &md),
         // W15 (C11, PB-6 4.4 Extras): the decision and risk pages made from the call, before the call's page
         "notion_extras" => one_shot(notion::delete_now(&core.python, &core.root, &data, "extras", &md)),
         _ => {
@@ -3080,6 +3084,24 @@ fn pn_open_fix(fix: String) -> Result<(), String> {
     std::process::Command::new("explorer.exe").arg(t).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// W15 (E6): What's new on Windows, `livetips_m0.whats_new` over rules/whatsnew-windows.yaml with this build's
+/// version: "view" (the items since the last version seen, and the whole list), "seen" (the window's Got it).
+#[tauri::command]
+async fn pn_whats_new(app: AppHandle, bundled: State<'_, Bundled>, op: String, lang: Option<String>) -> Result<serde_json::Value, String> {
+    if op != "view" && op != "seen" {
+        return Err("Unknown step".into());
+    }
+    let version = app.package_info().version.to_string();
+    let lang = if lang.as_deref() == Some("uk") { "uk" } else { "en" };
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || {
+        let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.whats_new");
+        c.arg(&op).args(["--current", &version, "--lang", lang]);
+        one_shot(c)
+    })
+    .await
+}
+
 /// W15 (E8): Ask about Pacenote, `livetips_m0.docs_ask` over the guide and the help cards shipped with the core.
 /// Only the question goes to the AI; with no AI way the best help card answers.
 #[tauri::command]
@@ -3365,7 +3387,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
+        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_whats_new, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,

@@ -129,6 +129,31 @@ fn run(core: &crate::sidecar::Core, data: &Path, args: &[String], with_key: bool
     crate::gcal::run_core(cmd, &input, |_| {})
 }
 
+/// W15 (C11, PB-6 4.4 HubSpot): one step of Delete call (`livetips_m0.call_delete_hubspot`): "plan" (no key; says
+/// whether HubSpot is connected), "call" the Call, "extras" the notes and tasks made from the call (the key on stdin).
+/// A failed step is an error, so the call page keeps everything for Retry.
+pub fn delete_step(core: &crate::sidecar::Core, data: &Path, op: &str, md: &Path) -> Result<Value, String> {
+    if !["plan", "call", "extras"].contains(&op) {
+        return Err("Unknown step".into());
+    }
+    let md = md.display().to_string();
+    let k = key();
+    let input = match (op, &k) {
+        ("plan", _) => json!({}),
+        (_, Some(k)) => json!({ "key": k }),
+        (_, None) => return Err("HubSpot is not connected".into()),
+    };
+    let cmd = crate::gcal::module_cmd(&core.python, &core.root, data, "livetips_m0.call_delete_hubspot", &[op, "--md", &md]);
+    let mut v = crate::gcal::run_core(cmd, &input, |_| {})?;
+    if v.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(v.get("error").and_then(Value::as_str).unwrap_or("HubSpot did not answer").to_string());
+    }
+    if op == "plan" {
+        v["connected"] = json!(k.is_some());
+    }
+    Ok(v)
+}
+
 /// Settings > Integrations > HubSpot: connected or not, and the portal's name.
 #[tauri::command]
 pub fn pn_hubspot_status() -> Result<Value, String> {
@@ -230,6 +255,12 @@ mod tests {
     fn own_domains_skip_free_mail() {
         let v = vec!["mike@pacenote.example".to_string(), "mike@gmail.com".into(), "emily@Pacenote.example".into(), "bad".into()];
         assert_eq!(own_domains(&v), "pacenote.example");
+    }
+
+    #[test]
+    fn delete_steps_are_only_the_three() {
+        let core = crate::sidecar::Core { python: "py".into(), root: "r".into(), source: "test" };
+        assert_eq!(delete_step(&core, Path::new("d"), "undo", Path::new("x.md")).unwrap_err(), "Unknown step");
     }
 
     #[test]

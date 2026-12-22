@@ -92,6 +92,16 @@ export type NotionPlan = { exists: boolean; kind: "own_page" | "section" | "unco
 /** A decision or risk page made from the call (`.notion.json`); `ok` false: no page id, shown but never sent. */
 export type NotionExtra = { type: "decisions" | "risks"; id: string; name: string; url: string; ok: boolean };
 
+/** The HubSpot part of Delete call (`call_delete_hubspot plan`): the Call and the notes and tasks Pacenote made. */
+export type HubSpotPlan = { connected: boolean; linked: boolean; call: boolean; portal: string; extras: HubSpotExtra[] };
+export type HubSpotExtra = { type: "tasks" | "notes"; id: string; name: string; url: string; ok: boolean; why: string | null };
+
+/** A HubSpot item by its label, a note by its kind (the Mac shows notes without a name). */
+export function hubspotNames(t: (k: string, v?: Record<string, string | number>) => string, xs: HubSpotExtra[]): NotionExtra[] {
+  return xs.map((x) => ({ type: "decisions", id: x.id, url: x.url, ok: x.ok,
+    name: x.name || t(x.type === "tasks" ? "w15.delete.hsTask" : "w15.delete.hsNote") }));
+}
+
 /** The names under the Made from this call box: the first five, then "and N more" (the Mac's list). */
 export function extraNames(t: (k: string, v?: Record<string, string | number>) => string, xs: NotionExtra[]): string {
   const names = xs.slice(0, 5).map((x) => x.name);
@@ -121,9 +131,19 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
   // W15 (C11, PB-6 4.4 Extras): the decision and risk pages made from the call, default keep (owner decision D2)
   const [extrasOn, setExtrasOn] = useState(false);
   const extras = notion?.extras ?? [];
+  // W15 (C11, PB-6 4.4 HubSpot): the Call (ticked) and what the call made in HubSpot (default keep)
+  const [hs, setHs] = useState<HubSpotPlan | null>(null);
+  const [hsOn, setHsOn] = useState(true);
+  const [hsExtrasOn, setHsExtrasOn] = useState(false);
+  const hsExtras = hs?.extras ?? [];
+  const hsCall = !!hs?.linked && hs.call && hs.connected;
   useEffect(() => {
     optional<NotionPlan>("pn_call_delete", { id, op: "notion_plan" }).then(
       (r) => r.available && (r.value?.exists || (r.value?.extras ?? []).length > 0) && setNotion(r.value),
+      () => {},
+    );
+    optional<HubSpotPlan>("pn_call_delete", { id, op: "hubspot_plan" }).then(
+      (r) => r.available && r.value && (r.value.call || (r.value.extras ?? []).length > 0) && setHs(r.value),
       () => {},
     );
     optional<Selection>("pn_call_delete", { id, op: "select" }).then((r) => r.available && setSel(r.value), (e) => setMsg(String(e)));
@@ -151,15 +171,25 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
       (e) => { setMsg(t("w15.delete.notionFailed", { why: notionWhy(t, String(e)) })); setBusy(false); },
     );
   };
+  // HubSpot before Notion (PB-6 4.3: CallDelete.extrasOrder), its extras before the Call
+  const hubspotFailed = (e: unknown) => { setMsg(t("w15.delete.hubspotFailed", { why: String(e) })); setBusy(false); };
+  const withHubSpotCall = () => {
+    if (!hsCall || !hsOn) { withNotion(); return; }
+    invoke("pn_call_delete", { id, op: "hubspot" }).then(() => withNotion(), hubspotFailed);
+  };
+  const withHubSpot = () => {
+    if (!hsExtrasOn || !hs?.connected || !hsExtras.some((x) => x.ok)) { withHubSpotCall(); return; }
+    invoke("pn_call_delete", { id, op: "hubspot_extras" }).then(() => withHubSpotCall(), hubspotFailed);
+  };
   const run = () => {
     setBusy(true);
     setMsg(null);
-    if (!server) { withNotion(); return; }
+    if (!server) { withHubSpot(); return; }
     // the server first: its state file goes to the Recycle Bin with the call, and a failure keeps everything for Retry
     invoke<{ ok?: boolean; error?: string }>("pn_call_sync", { id, op: "remove" }).then(
       (r) => {
         if (r && r.ok === false) { setMsg(t("w15.delete.serverFailed", { why: r.error ?? "" })); setBusy(false); return; }
-        withNotion();
+        withHubSpot();
       },
       (e) => { setMsg(t("w15.delete.serverFailed", { why: String(e) })); setBusy(false); },
     );
@@ -181,6 +211,23 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
         </label>
       )}
       {notion?.exists && !notionDeletes(notion) && <p className="muted" data-testid="delete-notion-open">{t("call.delete.notionUnconfirmed")}</p>}
+      {hs?.call && (
+        <label className="check" data-testid="delete-hubspot">
+          <input type="checkbox" checked={hsOn && hsCall} disabled={!hsCall} onChange={(e) => setHsOn(e.target.checked)} /> {t("call.delete.hubspot")}
+        </label>
+      )}
+      {hs?.call && !hs.connected && <p className="muted">{t("call.delete.why.hubspotNotConnected")}</p>}
+      {hsExtras.length > 0 && (
+        <div data-testid="delete-hubspot-extras">
+          <h3>{t("call.delete.extras.title")}</h3>
+          <label className="check">
+            <input type="checkbox" checked={hsExtrasOn} disabled={!hs?.connected || !hsExtras.some((x) => x.ok)} onChange={(e) => setHsExtrasOn(e.target.checked)} /> {t("call.delete.extras.hubspot")}
+          </label>
+          <p className="muted">{extraNames(t, hubspotNames(t, hsExtras))}</p>
+          {hsExtras.some((x) => x.why === "by_hand") && <p className="muted">{t("call.delete.extras.contactByHand")}</p>}
+          {!hsExtrasOn && <p className="muted">{t("call.delete.extras.kept", { system: "HubSpot" })}</p>}
+        </div>
+      )}
       {extras.length > 0 && (
         <div data-testid="delete-extras">
           <h3>{t("call.delete.extras.title")}</h3>

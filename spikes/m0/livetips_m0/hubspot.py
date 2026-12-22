@@ -590,8 +590,10 @@ def apply(md, hs: HubSpot, rows: List[str], with_transcript: bool = False, follo
     at = now or time.time()
     lines, done, errors = [], [], []
 
-    def line(obj, action, hid, old=None):
-        lines.append({"at": at, "object": obj, "action": action, "id": hid, "portal": pid, "old": old or {}, "result": "ok"})
+    def line(obj, action, hid, old=None, revision="", label=""):
+        # W15 (C11): `revision` is HubSpot's updatedAt of a created note or task, for Delete call's changed check
+        lines.append({"at": at, "object": obj, "action": action, "id": hid, "portal": pid, "old": old or {}, "result": "ok",
+                      **({"revision": revision} if revision else {}), **({"label": label[:120]} if label else {})})
     for r in rows:
         try:
             if r == "note":
@@ -600,7 +602,7 @@ def apply(md, hs: HubSpot, rows: List[str], with_transcript: bool = False, follo
                     tr = callinfo.transcript_text(Path(md), 60000)
                 o = hs.create_note(note_html(head["title"], head.get("start") or "", p["summary"], p["decisions"],
                                              p["next_steps"], tr), refs)
-                line("notes", "create", str(o.get("id") or ""))
+                line("notes", "create", str(o.get("id") or ""), revision=str(o.get("updatedAt") or ""))
             elif r == "call":
                 body = call_body(p["summary"], p["next_steps"], [c["name"] or c["email"] for c in rec.get("contacts") or []], "", key)
                 res = hs.upsert_call(call_props(key, head["title"], _start_ts(md), _duration_ms(md), body), key,
@@ -614,7 +616,7 @@ def apply(md, hs: HubSpot, rows: List[str], with_transcript: bool = False, follo
                 subject = follow_up.strip() or (p["next_steps"][0] if p["next_steps"] else "")
                 if subject:
                     o = hs.create_task(subject, due or None, refs)
-                    line("tasks", "create", str(o.get("id") or ""))
+                    line("tasks", "create", str(o.get("id") or ""), revision=str(o.get("updatedAt") or ""), label=subject)
             else:
                 continue
             done.append(r)
