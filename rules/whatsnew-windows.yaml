@@ -6,7 +6,7 @@
 # version and shows nothing; Settings > Help > What's new lists every item.
 #
 # At a release: add the items of that release with its version (the heading CHANGELOG.md gets), EN and UK always,
-# versions never go down. `when` may only say os:windows (empty = everyone); setup_step is not used on Windows.
+# versions only go up. `when` may only say os:windows (empty = everyone); setup_step is not used on Windows.
 # tests/test_whats_new_w15.py checks the file.
 schema_version: 1
 items:
