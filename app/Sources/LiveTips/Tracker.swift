@@ -213,6 +213,9 @@ struct TrackerScreen: View {
                         }
                         Spacer(minLength: 8)
                         if model.loading { PNSpinner(size: 16) }
+                        if PacenoteAccount.shared.signedIn {      // PB-321: pull what the phone and colleagues changed, now
+                            Button(L("tracker.refresh")) { refreshFromServer() }.buttonStyle(.pnBar)
+                        }
                         if tab == "tasks" || notionOn {      // 0.25: decisions and risks are made in Notion; without it the banner connects it
                             Button(L(tab == "tasks" ? "tracker.newTask" : tab == "decisions" ? "tracker.newDecision" : "tracker.newRisk")) { newItem() }
                                 .buttonStyle(.pnPrimary)
@@ -252,9 +255,15 @@ struct TrackerScreen: View {
         .background(PN.C.bg)
         }
         }
-        .onAppear { model.reload(); Task { await org.reload() }; htasks.keepFresh() }
+        .onAppear { model.reload(); Task { await org.reload() }; htasks.keepFresh(); CallSyncService.requestPull() }      // PB-321: the window opens, the Mac takes what the phone changed
         .onChange(of: register.version) { model.reload() }
         .sheet(item: $orgSheet) { m in OrgItemSheet(mode: m) { orgSheet = nil } }
+    }
+
+    /// PB-321 (PWA writes W1): the Refresh control pulls at once (the register view follows `register.version`).
+    func refreshFromServer() {
+        CallSyncService.requestPull(manual: true)
+        Task { await org.reload() }
     }
 
     var footKey: String {
