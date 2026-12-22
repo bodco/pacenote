@@ -48,6 +48,22 @@ per platform is in [docs/parity.md](../parity.md).
 Prod and Dev install side by side and never share data, keys or updates. Dev shows a small Dev label next to its
 name, as on the Mac.
 
+The installer's version is the Mac app's version (the latest release in the changelog); Windows stays a preview. The
+data the app saves is `%APPDATA%\LiveTips` (Dev: `LiveTips-dev`), the Claude key in Credential Manager and the calls
+in `Documents\Pacenote` (Dev: `Documents\Pacenote Dev`). The installer and the uninstaller never delete these places,
+and the uninstaller lists them when it finishes; delete them yourself if you want them gone. Installing a newer version
+over an older one may run the old uninstaller first: it shows the same list, and the new version uses the data again.
+The uninstaller's "Delete the application data" box removes only the folders named after the app id,
+`%APPDATA%\<app id>` and `%LOCALAPPDATA%\<app id>`, not the places above.
+
+### SmartScreen on an unsigned download
+
+A file downloaded in a browser carries a Mark of the Web (a `Zone.Identifier` stream with `ZoneId=3`). The installer is
+not signed with a purchased certificate, so Windows may show "Windows protected your PC": choose More info, then Run
+anyway. Nothing else should be turned off. This is the standard Windows prompt for an unsigned download; the exact
+screen on a Pacenote installer has not been checked yet, and neither have the button names on a Windows in another
+language (they follow the language of Windows).
+
 ## A call
 
 1. On Home, type the call's title, choose your language and press Start call (the tray menu has Start call and End
@@ -109,7 +125,8 @@ name, as on the Mac.
    later, the call goes on without it and a notice says which.
 9. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
    transcript lags. "Can't hear the other side" means the call's sound gave only silence for 45 s while an app was
-   playing: check which output the call app uses.
+   playing: check which output the call app uses. "Windows blocks the microphone" and "The microphone gives no sound
+   at all" are about your side, see below. A quiet room is never a warning.
 10. End call writes the end of the transcript. The main window then says how long the call was, how many lines and tips
    it had and how often HELP NOW was pressed (counted on the PC, nothing is sent); with a key, the notes of the call
    follow within a minute and appear in the same window, read from the local file and drawn by the app (a link in
@@ -129,11 +146,30 @@ name, as on the Mac.
 12. With no call running, Zoom or Microsoft Teams taking the microphone shows a notification and a banner on Home:
    "Zoom is using the microphone" with Start tips (an untitled call is named "Zoom meeting") and Not now, once per
    meeting. Pacenote never starts recording by itself. Settings > Meetings > Suggest starting tips when a meeting app
-   takes the microphone (on). A meeting in the browser is not offered yet: that needs the calendar.
+   takes the microphone (on). With a Google Calendar connected, a calendar call that begins now (from 5 minutes
+   before its start to 5 minutes after) is offered by its title while another app, a browser with Google Meet too, uses
+   the microphone: "Start tips for Weekly sync?". Start tips starts the call for that event; the meeting is not opened
+   again.
 
 The transcript and its notes are in the project's folder, or without a project in `Documents\Pacenote` (Dev:
 `Documents\Pacenote Dev`), one folder per call, in the
 same layout as on the Mac.
+
+## When the microphone is blocked or silent
+
+During a call the call screen shows one of these warnings (in a Ukrainian window, in Ukrainian):
+
+- **"Windows blocks the microphone"**: the Windows privacy setting does not let Pacenote use the microphone. Open
+  Settings > Privacy & security > Microphone, turn on Microphone access and Let desktop apps access your microphone.
+  You do not need to restart the call: Pacenote tries the microphone again within a minute and the warning goes away
+  once it hears you. The other side is still recorded meanwhile.
+- **"The microphone gives no sound at all"**: for a minute the microphone has given only digital silence (exact zeros,
+  not a quiet room) or no audio at all. Check that the microphone is on (a hardware switch or a headset's mute), that
+  it is not disabled in Settings > System > Sound, and which input is the default there. Windows may give silence
+  instead of an error when the privacy setting blocks the microphone, so check Settings > Privacy & security >
+  Microphone too (see the entry above). A headset whose noise
+  suppression cuts to exact silence may show it while you only listen; it goes away as soon as you speak.
+- `logs\audiocap-mic.log` has the reason in its own words: a blocked microphone is a `mic-blocked:` line.
 
 ## Transcribing a recording
 
@@ -203,6 +239,9 @@ Every call in the recent list opens its call page:
   from there), the call's folder too when it holds only this call; its tasks leave the tracker. Never during a call.
   A call with a copy on the Pacenote server offers "Also delete its copy on the Pacenote server" (ticked): the server
   copy goes first, and if the server refuses (signed out, offline), nothing is deleted, so you can try again.
+  A call whose notes Pacenote wrote to Notion offers its Notion page too (ticked): a page Pacenote made goes to
+  Notion's trash, and on your own page only Pacenote's section is removed, the page stays. A page Pacenote cannot
+  confirm as this call's is only named: open it in Notion to delete it. If Notion refuses, nothing is deleted.
 - The Transcript tab lists the call's speakers, as the Mac's call page does: give one a name (a name another speaker
   of this call already has merges the two), pick Team or Client, Same person as... to merge, and Remember this voice
   for the voices library. Said by... on a line moves it to a speaker of this call or to a new person. The changes go

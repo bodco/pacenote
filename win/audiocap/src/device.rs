@@ -17,6 +17,30 @@ fn err<E: std::fmt::Display>(what: &str) -> impl Fn(E) -> String + '_ {
     move |e| format!("{what}: {e}")
 }
 
+/// The start of the one error line for a blocked microphone. main.rs turns it into exit code 3; the recorder maps that
+/// exit to status.json mic_audio = "blocked" (transcriber.capture_exit_error), which the shell shows during a call.
+pub const BLOCKED: &str = "mic-blocked";
+
+/// True when a Windows error text carries E_ACCESSDENIED, what Windows answers when the microphone privacy setting (or
+/// a policy) blocks the app. wasapi's error prints windows::core::Error as "<message> (0x80070005)"; the message is
+/// localized, so only the code is matched.
+pub fn is_access_denied(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("0x80070005")
+}
+
+/// An error while opening a device. A microphone refused with E_ACCESSDENIED becomes its own line, never silence.
+pub fn open_error<E: std::fmt::Display>(system: bool, what: &str, e: E) -> String {
+    let text = e.to_string();
+    if !system && is_access_denied(&text) {
+        return format!("{BLOCKED}: Windows blocks the microphone for this app (Settings > Privacy & security > Microphone), E_ACCESSDENIED 0x80070005");
+    }
+    format!("{what}: {text}")
+}
+
+pub fn is_blocked(error: &str) -> bool {
+    error.starts_with(BLOCKED)
+}
+
 fn prop(dev: &Device, key: &PROPERTYKEY) -> Option<String> {
     unsafe {
         let store = dev.as_immdevice().OpenPropertyStore(STGM_READ).ok()?;
@@ -100,12 +124,12 @@ fn run<W: Write>(en: &DeviceEnumerator, system: bool, mic: &Mic, out: &mut Out<W
     let (dev, follows_default) = pick(en, system, mic)?;
     let id = dev.get_id().unwrap_or_default();
     let label = name(&dev);
-    let mut client = dev.get_iaudioclient().map_err(err("audio client"))?;
+    let mut client = dev.get_iaudioclient().map_err(|e| open_error(system, "audio client", e))?;
     let fmt = WaveFormat::new(32, 32, SampleType::Float, SR, 1, None);
     let mode = StreamMode::PollingShared { autoconvert: true, buffer_duration_hns: 2_000_000 }; // 200 ms buffer
-    client.initialize_client(&fmt, Direction::Capture, mode, None).map_err(err("start capture"))?;
-    let cap = client.get_audiocaptureclient().map_err(err("capture client"))?;
-    client.start_stream().map_err(err("start stream"))?;
+    client.initialize_client(&fmt, Direction::Capture, mode, None).map_err(|e| open_error(system, "start capture", e))?;
+    let cap = client.get_audiocaptureclient().map_err(|e| open_error(system, "capture client", e))?;
+    client.start_stream().map_err(|e| open_error(system, "start stream", e))?;
     log(&format!("{} {}{}", if system { "loopback of" } else { "mic" }, label, if follows_default { " (default)" } else { "" }));
     let mut buf = vec![0u8; SR * 4]; // 1 s, more than one packet ever holds
     let mut zeros = Vec::new();
@@ -162,6 +186,7 @@ pub fn capture<W: Write>(system: bool, mic: &Mic, out: &mut Out<W>) -> Res<()> {
         match run(&en, system, mic, out) {
             Ok(End::Stop) => return Ok(()),
             Ok(End::Reopen) => fails = 0,
+            Err(e) if is_blocked(&e) => return Err(e), // no retry: the setting stays until the person changes it
             Err(e) => {
                 fails += 1;
                 if fails >= 3 {
@@ -264,6 +289,43 @@ mod tests {
         assert!(!is_builtin("BTHENUM", Some(4)));
         assert!(!is_builtin("BTHHFENUM", None));
         assert!(!is_builtin("HDAUDIO", Some(5)));
+    }
+
+    /// A mocked HRESULT, the text windows::core::Error gives for E_ACCESSDENIED.
+    struct Mock(&'static str);
+    impl std::fmt::Display for Mock {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    #[test]
+    fn an_access_denied_microphone_is_its_own_error() {
+        let e = open_error(false, "audio client", Mock("Access is denied. (0x80070005)"));
+        assert!(is_blocked(&e) && e.contains("E_ACCESSDENIED") && e.contains("Microphone"), "{e}");
+        let upper = open_error(false, "start capture", Mock("Zugriff verweigert. (0X80070005)"));
+        assert!(is_blocked(&upper), "{upper}"); // a localized message: the code decides
+    }
+
+    /// The real error types on the activation path (Device::get_iaudioclient returns WasapiError::Windows of a
+    /// windows::core::Error), not a hand-written text: wasapi 0.28 prints "Windows returned an error: {0}" and
+    /// windows-result 0.4 prints the HRESULT as {:#010X}, so the code reaches open_error whatever the message language.
+    #[test]
+    fn the_real_wasapi_error_for_e_accessdenied_is_a_blocked_microphone() {
+        let hr = windows::core::HRESULT(0x8007_0005_u32 as i32);
+        let e = wasapi::WasapiError::Windows(windows::core::Error::from_hresult(hr));
+        assert!(e.to_string().contains("0x80070005"), "{e}");
+        assert!(is_blocked(&open_error(false, "audio client", &e)), "{e}");
+        let other = wasapi::WasapiError::Windows(windows::core::Error::from_hresult(windows::core::HRESULT(0x8889_0004_u32 as i32)));
+        assert!(!is_blocked(&open_error(false, "audio client", &other)), "{other}");
+    }
+
+    #[test]
+    fn other_errors_and_the_loopback_are_not_taken_for_a_blocked_microphone() {
+        let e = open_error(false, "audio client", Mock("Device invalidated (0x88890004)"));
+        assert!(!is_blocked(&e) && e.starts_with("audio client: "), "{e}");
+        // the loopback has no privacy prompt: access denied there is a plain error
+        assert!(!is_blocked(&open_error(true, "audio client", Mock("Access is denied. (0x80070005)"))));
     }
 
     #[test]

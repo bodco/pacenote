@@ -17,7 +17,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
-import { serverCopy } from "../src/w15callpage";
+import { notionDeletes, serverCopy } from "../src/w15callpage";
 import { day, filterLines, followupOf, hitsOf, pageOf, qualityOf, weekStats } from "../src/history";
 import type { CallRow } from "../src/ctx";
 
@@ -430,6 +430,18 @@ describe("the call page", () => {
     expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(false);
   });
 
+  it("W15 (C11): after Delete call, Home's recent calls no longer list the call", async () => {
+    answers.pn_call_delete = { key: "k", files: ["a"], folder: "", bytes: 1000, state: "deleted" };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    await screen.findByText(/1 files of this call|1 file/);
+    answers.pn_calls_list = [];
+    fireEvent.click(screen.getByText("Delete"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
+    await screen.findByRole("heading", { name: "Start a call" });           // back on Home
+    await waitFor(() => expect(screen.queryByLabelText("Open the call Weekly sync with Mike")).toBeNull());
+  });
+
   it("W15: Delete call says what goes and sends the call's id only", async () => {
     answers.pn_call_delete = { key: "k", files: ["a", "b"], folder: "f", bytes: 1_400_000, state: "deleted" };
     await open();
@@ -455,6 +467,29 @@ describe("the call page", () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
     expect(invoke).toHaveBeenCalledWith("pn_call_sync", { id: expect.any(String), op: "remove" });
     expect(serverCopy("waiting")).toBe(false);
+  });
+
+  it("W15 (C11): the call's own Notion page goes to Notion's trash before the files, and a refusal deletes nothing", async () => {
+    let notionAnswer: unknown = "no_access";
+    answers.pn_call_delete = (a: unknown) => {
+      const op = (a as { op: string }).op;
+      if (op === "notion_plan") return { ok: true, exists: true, kind: "own_page", url: "https://www.notion.so/x" };
+      if (op === "notion") { if (typeof notionAnswer === "string") throw notionAnswer; return notionAnswer; }
+      return { key: "k", files: ["a"], folder: "", bytes: 1000, state: "deleted" };
+    };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    const box = (await screen.findByTestId("delete-notion")).querySelector("input")!;
+    expect(box.checked).toBe(true);
+    fireEvent.click(screen.getByText("Delete"));
+    expect(await screen.findByText(/The Notion page was not deleted/)).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
+    notionAnswer = { ok: true, state: "deleted" };
+    fireEvent.click(screen.getByText("Delete"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
+    expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "notion" });
+    expect(notionDeletes({ exists: true, kind: "unconfirmed", url: "u" })).toBe(false);
+    expect(notionDeletes({ exists: true, kind: "section", url: "u" })).toBe(true);
   });
 
   it("W15: Change project moves the call to the project picked, by its slug, and goes back", async () => {

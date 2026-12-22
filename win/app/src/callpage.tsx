@@ -21,6 +21,7 @@ import { CallListsPanel } from "./calllists";
 import { SeriesPanel } from "./series";
 import { CallAnalysis } from "./callanalysis";
 import { SpeakerLines, SpeakersBlock, useSpeakers } from "./speakers";
+import { markSwitch } from "./stallwatch";
 
 type Tab = "summary" | "transcript" | "tips" | "followup";
 const TABS: Tab[] = ["summary", "transcript", "tips", "followup"];
@@ -132,8 +133,15 @@ export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: s
   const h = useRef<HTMLHeadingElement>(null);
   useEffect(() => h.current?.focus(), []);
   useEffect(() => {
+    const opened = performance.now();      // H14 (PB-164): the switch from the click until the page's data shows
     optional<unknown>("pn_call_page", { id }).then(
-      (r) => { if (r.available) { setPage(pageOf(r.value)); setState("ok"); } else setState("unavailable"); },
+      (r) => {
+        if (r.available) {
+          setPage(pageOf(r.value));
+          setState("ok");
+          requestAnimationFrame(() => markSwitch(performance.now() - opened));
+        } else setState("unavailable");
+      },
       (e) => { setErr(e == null ? "" : String(e)); setState("error"); },
     );
   }, [id]);

@@ -136,13 +136,20 @@ enum StorageFirstRunWindow {
     static let audienceKey = "pn.sx3.firstRunAudience"
     /// The confirmed default mode (raw `StorageMode`) until the server keeps the account default (app-T5a).
     static let defaultKey = "pn.sx3.accountDefault"
+    /// PB-311: set only when a person chose the default (StorageServerSyncService.accountDefaultChosen) or the server
+    /// gave it (another Mac's choice). Without it the cached `defaultKey` is not a choice and is never sent.
+    static let defaultConfirmedKey = "pn.sx3.accountDefaultConfirmed"
     /// The slugs "Use this for all my projects" asked to move; the switch window takes them one at a time and drops each
     /// one once its window closed with nothing running.
     static let pendingMoveKey = "pn.sx3.firstRunPendingMove"
 
     static var onboarded: Bool { UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded") }
-    /// The account default confirmed on this Mac, nil before the screen was answered.
-    static var savedDefault: StorageMode? { UserDefaults.standard.string(forKey: defaultKey).flatMap(StorageMode.init(rawValue:)) }
+    /// The raw cache, whoever wrote it (PB-311: read it only to decide; everything else reads `savedDefault`).
+    static var cachedDefault: StorageMode? { UserDefaults.standard.string(forKey: defaultKey).flatMap(StorageMode.init(rawValue:)) }
+    /// The account default confirmed on this Mac or given by the server, nil before a person chose one (reads as M1).
+    static var savedDefault: StorageMode? {
+        StorageServerSync.trustedDefault(cached: cachedDefault, confirmed: UserDefaults.standard.bool(forKey: defaultConfirmedKey))
+    }
 
     /// Keeps the first answer, only with the flag on.
     static func recordAudience(flagOn: Bool, onboardedBefore: Bool, ownProjectCount: Int) {

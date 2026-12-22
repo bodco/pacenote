@@ -368,6 +368,29 @@ pub fn pn_notion_open(url: String) -> Result<(), String> {
     crate::gcal::open_url(&url)
 }
 
+/// The last JSON object line of a core run.
+pub fn last_line(out: &str) -> Option<String> {
+    out.lines().rev().map(str::trim).find(|l| serde_json::from_str::<Value>(l).map(|v| v.is_object()).unwrap_or(false)).map(String::from)
+}
+
+/// W15 (C11): one step of the core's `livetips_m0.call_delete_notion` (remember, plan, delete) for a call.
+pub fn delete_cmd(python: &Path, core: &Path, data: &Path, op: &str, md: &Path) -> Command {
+    let mut c = crate::history::module_cmd(python, core, data, "livetips_m0.call_delete_notion");
+    c.arg(op).arg("--md").arg(md);
+    c
+}
+
+/// W15 (C11, PB-6 4.4): the Notion step of Delete call with a fresh token in this child only; never logged.
+pub fn delete_now(python: &Path, core: &Path, data: &Path, md: &Path) -> Command {
+    let mut c = delete_cmd(python, core, data, "delete", md);
+    if let Ok((tok, _)) = token_now(python, core, data) {
+        c.env("NOTION_TOKEN", tok);
+    } else {
+        c.env_remove("NOTION_TOKEN");
+    }
+    c
+}
+
 #[derive(Serialize, Clone)]
 pub struct NotionDone {
     pub ok: bool,
@@ -392,7 +415,16 @@ pub fn after_call(python: &Path, core: &Path, data: &Path, md: &Path, notes_ok: 
     match out {
         Ok(o) => {
             let _ = std::fs::write(data.join("logs").join("notion.log"), &o.stderr);
-            let (ok, url, error) = wrapup_result(&String::from_utf8_lossy(&o.stdout));
+            let out = String::from_utf8_lossy(&o.stdout);
+            let (ok, url, error) = wrapup_result(&out);
+            if ok {
+                // W15 (C11): the call's page is remembered for Delete call (url, page_id, created)
+                if let Some(line) = last_line(&out) {
+                    let mut c = delete_cmd(python, core, data, "remember", md);
+                    c.arg("--result").arg(line);
+                    let _ = c.output();
+                }
+            }
             Some(NotionDone { ok, url, error })
         }
         Err(e) => Some(NotionDone { ok: false, url: None, error: Some(format!("Notion: {e}")) }),
@@ -409,6 +441,12 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn the_last_json_line_is_the_result() {
+        assert_eq!(last_line("log\n{\"ok\":true,\"url\":\"https://x\"}\n\n").as_deref(), Some(r#"{"ok":true,"url":"https://x"}"#));
+        assert_eq!(last_line("nothing"), None);
     }
 
     #[test]

@@ -23,8 +23,13 @@ param(
     [string]$Lock = (Join-Path $HOME 'code\Bodco\Pacenote\private\team\locks\windows-dev.lock'),
     [string]$Secrets = (Join-Path $HOME 'work\Secrets\secrets.env'),
     [int]$NotesTimeout = 300,
-    # a Dev installer to put in place under the lock first (other sessions install theirs between runs)
-    [string]$Installer = ''
+    # a Dev installer to put in place under the lock first (other sessions install theirs between runs); a folder
+    # (the build's bundle\nsis) means its newest installer, since the file name carries the app version
+    [string]$Installer = '',
+    # the commit the installed build must report in core\VERSION (default: this checkout's HEAD); 'any' skips the check
+    [string]$Expect = '',
+    # the update path: this older installer first, its recorder without bin\pnmedia.exe (as before W14), then -Installer
+    [string]$UpdateFrom = ''
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -215,6 +220,8 @@ function Read-Shared([string]$p) {
 }
 function Status { try { Read-Shared (Join-Path $Data 'state\status.json') | ConvertFrom-Json } catch { $null } }
 function Read-Lines([string]$p) { if ($p -and (Test-Path $p)) { @(Get-Content -Encoding UTF8 $p) } else { @() } }
+# app.log lines carry a date ("2026-12-21 16:32:42 +0200 stall: ..."): only this run's, by count
+function App-Lines { $p = Join-Path $Data 'logs\app.log'; if (-not (Test-Path $p)) { return @() }; $skip = if ($LogBase.ContainsKey('app.log')) { $LogBase['app.log'] } else { 0 }; @(Get-Content -Encoding UTF8 $p | Select-Object -Skip $skip) }
 function Log-Since([string]$file, [datetime]$since) {
     $p = Join-Path $Data "logs\$file"
     if (-not (Test-Path $p)) { return @() }
@@ -260,6 +267,23 @@ try {
         catch { if ($waited -ge 1800) { throw "windows-dev.lock is held: $(Get-Content $Lock -ErrorAction SilentlyContinue)" }; if ($waited % 60 -eq 0) { Log "waiting for windows-dev.lock ($(Get-Content $Lock -ErrorAction SilentlyContinue))" }; Start-Sleep 10; $waited += 10 }
     }
     Log "lock taken; AI route: $Ai; call: $Title ($($tl.seconds) s of audio)"
+    if ($Installer -and (Test-Path $Installer -PathType Container)) {
+        $pick = Get-ChildItem $Installer -Filter '*_x64-setup.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $pick) { throw "no *_x64-setup.exe in $Installer" }
+        Note "installer: $($pick.Name), built $($pick.LastWriteTime.ToString('HH:mm'))"; $Installer = $pick.FullName
+    }
+    if (-not $Expect) { $Expect = (git -C $PSScriptRoot rev-parse --short=8 HEAD 2>$null) }
+    $verOld = ''
+    if ($UpdateFrom) {
+        if (-not ($Installer -and (Test-Path $UpdateFrom))) { throw "-UpdateFrom needs an older installer at $UpdateFrom and -Installer" }
+        $ip = Start-Process -FilePath $UpdateFrom -ArgumentList '/S' -PassThru -Wait
+        $verOld = Get-Content (Join-Path (Split-Path $App) 'core\VERSION') -ErrorAction SilentlyContinue
+        Check 'update path: the older Dev build installs' ($ip.ExitCode -eq 0) "exit $($ip.ExitCode); $verOld"
+        # an install from before W14 had no bin\pnmedia.exe: the update must bring it without a reinstall from Settings
+        $pm = Join-Path $Data 'bin\pnmedia.exe'
+        if (Test-Path $pm) { Move-Item -Force $pm "$pm.qa-before-update" }
+        Note 'update path: bin\pnmedia.exe moved aside, as an install from before W14'
+    }
     if ($Installer) {
         if (-not (Test-Path $Installer)) { throw "no installer at $Installer" }
         $ip = Start-Process -FilePath $Installer -ArgumentList '/S' -PassThru -Wait
@@ -268,6 +292,9 @@ try {
     # other sessions install their own Dev builds: the report names the one this run drove
     $ver = Get-Content (Join-Path (Split-Path $App) 'core\VERSION') -ErrorAction SilentlyContinue
     Note "installed Dev build: $(if ($ver) { $ver } else { 'unknown (no core\VERSION)' })"
+    # a run must drive the build it was asked for: a wrong or stale installer fails here, not 60 checks later
+    if ($Installer -and $Expect -ne 'any') { Check "the installed build is the one asked for ($Expect)" ([bool]$ver -and [bool]$Expect -and ($ver -match "-$([regex]::Escape($Expect))$")) "core\VERSION $ver" }
+    if ($UpdateFrom) { Check 'update path: the update installed another build than the older one' ([bool]$ver -and $ver -ne $verOld) "$verOld -> $ver" }
     if ($Ai -eq 'api') {
         if ([PnWin]::CredExists($CredTarget)) { Note 'the Dev line already had a Claude key in Credential Manager: used it, left it' }
         else {
@@ -297,6 +324,11 @@ try {
     # an installed build that was updated keeps its speech engine: Start call must not wait for a reinstall
     $needsEngine = $homeText -match (Rx 'home.call.needsEngine')
     Check 'Home: the speech engine is ready (no "install it first" note)' (-not $needsEngine)
+    if ($UpdateFrom) {
+        $pm = Join-Path $Data 'bin\pnmedia.exe'
+        Check 'update path: the update put bin\pnmedia.exe back with no reinstall' ((Test-Path $pm) -and -not $needsEngine)
+        if (Test-Path $pm) { Remove-Item -Force "$pm.qa-before-update" -ErrorAction SilentlyContinue }
+    }
     if ($needsEngine) {
         # as a person would: Settings, Install the speech engine, wait, back to Home
         [void](Click-Name (L 'nav.settings') 'Button' 5)
@@ -363,6 +395,13 @@ try {
         Check 'call strip visible and hidden from capture' (([PnWin]::IsWindowVisible($h)) -and $aff -eq 0x11) ("affinity 0x{0:X}" -f $aff)
         $miss = @('strip.tips', 'strip.pause', 'strip.help', 'strip.mute', 'strip.end' | Where-Object { -not (Strip-Button $_) })
         Check 'call strip: tips, pause, HELP NOW, microphone, End call buttons' ($miss.Count -eq 0) $(if ($miss) { "missing: $($miss -join ', ')" })
+        # the strip keeps itself above the tips window (QA 18.12): nothing lies over its buttons
+        $over = @(foreach ($k in 'strip.tips', 'strip.pause', 'strip.help', 'strip.mute', 'strip.end') {
+            $b = Strip-Button $k; if (-not $b) { continue }
+            $r = $b.Current.BoundingRectangle; if ($r.IsEmpty) { continue }
+            $at = [PnWin]::TopAt([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+            if ($at -ne $h) { "$k under '$([PnWin]::TitleOf($at))'" } })
+        Check 'call strip lies above every other window (tips window included)' ($over.Count -eq 0) ($over -join ', ')
     }
     Start-Sleep 3
     Shot 'call'
@@ -479,6 +518,14 @@ try {
     $nt = if ($notesMd) { Get-Content -Raw -Encoding UTF8 $notesMd.FullName } else { '' }
     Check 'notes: the action item (Friday)' ($nt -match 'Friday')
     Check 'notes: the security package (SOC 2)' ($nt -match 'SOC ?2')
+    $h1 = ($nt -split "`r?`n" | Where-Object { $_ -match '^# ' } | Select-Object -First 1)
+    Check 'notes: the heading is the typed title, not the file slug' ([bool]$h1 -and $h1.Contains($Title)) "$h1"
+    $bad = @([regex]::Matches($nt, '\d{4}-\d{2}-\d{2} the \d+(st|nd|rd|th)|the \d+(st|nd|rd|th) \(\d{4}-\d{2}-\d{2}\)') | ForEach-Object { $_.Value })
+    Check 'notes: each date written once (no "the 7th (2027-01-07)" pairs)' ($bad.Count -eq 0) (($bad | Select-Object -First 3) -join ' | ')
+    # 'next Wednesday' (Emily takes the pricing to Daniel): the first Wednesday after the call day, one date everywhere
+    $wed = $tStart.Date.AddDays(1); while ($wed.DayOfWeek -ne 'Wednesday') { $wed = $wed.AddDays(1) }
+    $dd = @([regex]::Matches($nt, 'Daniel[^\d\r\n]{0,40}(\d{4}-\d{2}-\d{2})') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    Check "notes: 'next Wednesday' is one date, $($wed.ToString('yyyy-MM-dd'))" (($dd.Count -ge 1) -and -not ($dd | Where-Object { $_ -ne $wed.ToString('yyyy-MM-dd') })) (($dd -join ', '))
     $stem = [IO.Path]::GetFileNameWithoutExtension($md)
     $qj = Get-ChildItem -Recurse -Filter "$stem.quality.json" (Split-Path $md) -ErrorAction SilentlyContinue | Select-Object -First 1
     Check 'quality.json written' ([bool]$qj)
@@ -497,6 +544,9 @@ try {
         [void](Press $row)
         $sum = Find (L 'callpage.tab.summary') $null 20
         Check 'call page opens (tabs)' ([bool]$sum)
+        # H14 (PB-164): the call page's switch, from the click until its data shows, as the Mac writes it
+        $sw = Wait-Until { $x = @(App-Lines | Where-Object { $_ -match 'call page: switch \d+ ms' }); if ($x.Count) { $x[-1] } } 10
+        Check 'app.log: the call page switch line' ([bool]$sw) "$sw"
         Shot 'callpage'
         foreach ($tab in 'transcript', 'tips') { $x = Find (L "callpage.tab.$tab") $null 5; if ($x) { [void](Press $x); Start-Sleep 1; Shot "callpage-$tab" } }
         $tt = Text-Of (Main-Window)
@@ -520,7 +570,8 @@ try {
     [void](Click-Name (L 'nav.home') 'Button' 5)
     $sb = Find (L 'home.search.label') 'Edit' 10
     if ($sb) {
-        Type-Into $sb 'Fleetwise'
+        # the run id too: every QA call says Fleetwise, and the search shows the best 20 passages only
+        Type-Into $sb "Fleetwise $runId"
         [void](Click-Name (L 'home.search.go') 'Button' 5)
         $hit = Wait-Until { $n = @(L 'home.recent.open' @{ title = $Title }) + @(L 'home.search.open' @{ title = $Title }); $all = @((Main-Window).FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $n -contains $_.Current.Name }); if ($all.Count -ge 2) { $all } } 60
         Check 'search finds the call (Fleetwise)' ([bool]$hit)
@@ -543,6 +594,30 @@ try {
         Check 'Settings: call shortcuts (HELP NOW, pause, microphone) with Change' (($st -match (Rx 'settings.keys.title')) -and ($st -match (Rx 'settings.keys.mute')) -and [bool](Find-In (Main-Window) (L 'settings.keys.change') 'Button' -Prefix))
         Shot 'settings'
     } else { Check 'Settings opens' $false }
+
+    # ---------- Delete call (C11): this run's own call to the Recycle Bin; it has no Notion page, so no Notion step ----------
+    [void](Click-Name (L 'nav.home') 'Button' 5)
+    $row = Find (L 'home.recent.open' @{ title = $Title }) 'Button' 20
+    if ($row) {
+        [void](Press $row)
+        if (Click-Name (L 'w15.delete.open') 'Button' 20) {
+            $dlg = Wait-Until { $x = Text-Of (Main-Window); if ($x -match (Rx 'w15.delete.where')) { $x } } 20
+            Check 'Delete call: the dialog opens' ([bool]$dlg)
+            Check 'Delete call: no Notion step for a call without a Notion page' (-not ($dlg -match (Rx 'call.delete.notion')) -and -not ($dlg -match (Rx-Lead 'call.delete.notionUnconfirmed')))
+            Shot 'delete'
+            if ($dlg -match (Rx 'w15.delete.server')) { Note 'Delete call: this call has a copy on the Pacenote server, not deleted by the harness'; [void](Click-Name (L 'w15.common.cancel') 'Button' 5) }
+            else {
+                $ok = Wait-Until { $b = Find-In (Main-Window) (L 'w15.delete.confirm') 'Button'; if ($b -and $b.Current.IsEnabled) { $b } } 20
+                if ($ok) { [void](Press $ok) }
+                $gone = Wait-Until { -not (Test-Path $md) } 30
+                $why = (Text-Of (Main-Window)) -split "`n" | Where-Object { $_ -match ((Rx-Lead 'w15.delete.notionFailed') + '|' + (Rx-Lead 'w15.delete.serverFailed')) } | Select-Object -First 1
+                Check 'Delete call: the call goes to the Recycle Bin, no error' ([bool]$gone -and -not $why) "$why"
+                [void](Click-Name (L 'nav.home') 'Button' 5); Start-Sleep 2
+                Check 'Delete call: Home no longer lists it' (-not (Find (L 'home.recent.open' @{ title = $Title }) 'Button' 3))
+            }
+        } else { Check 'Delete call: the button on the call page' $false }
+    } else { Check 'Delete call: the call on Home' $false }
+    Note 'not emulated: the D9 calendar offer (needs a signed-in Google Calendar; the shell has no fake event route) and the night quality pass (runs from 01:05 only)'
 } catch {
     Check 'run finished without an error' $false "$_"
 } finally {

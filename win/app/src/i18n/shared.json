@@ -524,5 +524,10 @@
   "storage.toLocal.m",
   "storage.toLocal.progress",
   "storage.toServer.m",
-  "storage.toServerFromCopy.m"
+  "storage.toServerFromCopy.m",
+  "call.delete.notion",
+  "call.delete.notionSection",
+  "call.delete.notionUnconfirmed",
+  "callEdit.err.noAccess",
+  "auto.title"
 ]

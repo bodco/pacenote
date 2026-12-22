@@ -604,9 +604,12 @@ struct CRMUpdateView: View {
                 }
                 if let e = problem { sending = "contacts"; throw e.scope == "portal" ? e : CRMError(code: 0, message: e.message) }    // a relink meanwhile: the window offers Relink
                 let refs = CRMCallLogger.refs(l)
+                // PB-212 fix round 1: a note or a task held by safe mode keeps this call, so its Confirm writes the line here
+                let hold = ["stem": base, "portal": l.portalId, "source": source]
                 if p.rows.first(where: { $0.id == "note" })?.on == true {
                     sending = "notes"
-                    let id = try await c.createNote(text: p.note, associations: refs); done.append(CRMUndoItem("notes", id))
+                    let id = try await HubSpotHold.$context.withValue(hold) { try await c.createNote(text: p.note, associations: refs) }
+                    done.append(CRMUndoItem("notes", id))
                 }
                 if p.rows.first(where: { $0.id == "call" })?.on == true, let entry = p.callLog {
                     sending = "calls"
@@ -648,7 +651,8 @@ struct CRMUpdateView: View {
                 }
                 if p.rows.first(where: { $0.id == "task" })?.on == true, let t = p.task {
                     sending = "tasks"
-                    let id = try await c.createTask(subject: t.subject, due: t.due, associations: refs); done.append(CRMUndoItem("tasks", id))
+                    let id = try await HubSpotHold.$context.withValue(hold) { try await c.createTask(subject: t.subject, due: t.due, associations: refs) }
+                    done.append(CRMUndoItem("tasks", id))
                 }
                 UsageLog.log("update_crm", ["fields": fields])
                 let revs = revisions()

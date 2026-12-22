@@ -4,6 +4,7 @@
 // keeps the call's previous sheet.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { action } from "./screenview";
 import { listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
 import { fromResult, prepBaseFor, setPrepared, usePrepared } from "./prep";
@@ -30,6 +31,7 @@ export function LivePrep({ c }: { c: Ctx }) {
     const args: Record<string, unknown> = { title, languages: [c.meLang], context: "", live: true, mode: "quick" };
     if (base) args.base = base;
     if (correction.trim()) args.correction = correction.trim();
+    action(base ? "prepare_again" : "prepare", "home"); // G7: Prepare now or again during the call
     invoke<PrepResult>("pn_prepare", { args }).then((r) => {
       setBusy(false);
       if (r.prepared) {

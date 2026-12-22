@@ -4,6 +4,7 @@
 // facts are derived from it and join the call started with this title.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { action } from "./screenview";
 import { listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
 import { fromResult, prepBaseFor, setPrepared, usePrepared } from "./prep";
@@ -82,6 +83,7 @@ export function PrepareCard({ c }: { c: Ctx }) {
     setStep(null);
     setProblem(null);
     setNoProject(false);
+    action(o?.refresh ? "prepare_again" : "prepare", o?.refresh ? "home" : "get_ready"); // G7, as the Mac's Get ready
     invoke<PrepResult>("pn_prepare", { args: args(o) }).then((r) => {
       setBusy(false);
       if (r.prepared) setPrepared(fromResult(r, c.title));
