@@ -1387,7 +1387,10 @@ extension AppDelegate {
                     let prepBefore = model.chosenPrep
                     model.adopt(found)
                     LiveRetrieveSnapshot.shared.refresh(slug: model.project?.slug)    // PB-280: ready before the tips engine starts
-                    guard let req = model.requestJSON(participants: found.participants, found: found) else {
+                    // PB-314: the names the PM added to (or took off) a side of the sheet go with the call too
+                    SheetPeopleStore.seed(model, from: found.sheet)
+                    let people = PeopleEdits.names(found.participants, theirs: SheetPeopleStore.edits[model.id], ours: SheetPeopleStore.oursEdits[model.id])
+                    guard let req = model.requestJSON(participants: people, found: found) else {
                         model.chosenPrep = prepBefore
                         finish(model.note.isEmpty ? L("call.cannotStart") : model.note)
                         return

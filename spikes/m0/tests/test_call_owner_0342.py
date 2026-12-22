@@ -103,3 +103,15 @@ def test_the_text_is_the_macs():
     from pathlib import Path
     en = json.loads((Path(__file__).resolve().parents[3] / "app/Resources/i18n/en.json").read_text(encoding="utf-8"))
     assert S.TEXTS["owner_other"] == en["sync.owner.other"]
+
+
+def test_the_call_keeps_who_ended_it_when_the_sync_does_not_get_through(call, tmp_path):
+    """Mike's call ends while the server fails; Emily signs in and presses Sync now: it is still Mike's."""
+    mike = Server(USER)
+    real = mike.__call__
+    down = lambda method, url, body, headers: real(method, url, body, headers) if url.endswith("/v1/me") else (503, b"{}", {})  # noqa: E731
+    s = dict(SESSION, user_id=USER)
+    S.sync_call(str(call), dict(PROJECT), s, API, http=down, data=tmp_path / "data", device="pc123456", now=NOW, meta={"kind": "client"})
+    assert S.same_account(S.load_state(S.state_path(str(call)))["ownerID"], USER)
+    emily = Server(EMILY)
+    assert sync_as(call, emily, tmp_path)["outcome"] == "other_account" and emily.puts() == []

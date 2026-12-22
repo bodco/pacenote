@@ -2117,7 +2117,7 @@ class Engine:
     def _early_admit(self, run: "TipRun", part: dict, now: float) -> bool:
         exempt = bool(run.span.get("rate_exempt"))
         with self.diet_lock:
-            if self._topic_judge(run, part, now) or self._diet(part, now, exempt=exempt):
+            if self._topic_judge(run, part, now) or self._diet(part, now, exempt=exempt, reask=self._plain_reask(run, part, now)):
                 return False
             with self.lock:                    # counts for the rate and same-topic checks at once
                 if part["level"] != "red":
@@ -2158,6 +2158,12 @@ class Engine:
             run.span.pop("topic_reask", None)
         return None
 
+    def _plain_reask(self, run: "TipRun", obj: dict, now: float) -> bool:
+        """PB-316: a re-ask whose line brings no number or name the topic has not had, so the same gist is the same
+        answer. With one it may be another answer: it is shown and takes the earlier card's place."""
+        with self.lock:
+            return bool(run.span.get("topic_reask")) and not self.topic_gate.brings_fact(obj, run.line.text, now, run.uid)
+
     @staticmethod
     def _routed_question(run: "TipRun") -> bool:
         """The router's question signal on the line ("?" or a question word in its first two words): speech to text
@@ -2169,7 +2175,7 @@ class Engine:
     def _topic_trigger(run: "TipRun", obj: dict) -> str:
         """The card's own trigger, else the run's (a streamed line has no trigger of its own)."""
         run_trigger = run.trigger if run.trigger not in (None, "", "none") else None
-        return obj.get("trigger") or run_trigger or "none"
+        return topic_gate.trigger_name(obj.get("trigger") or run_trigger)
 
     def _topic_free(self, run: "TipRun", obj: dict) -> bool:
         """True when the topic gate never holds this tip: a warning by either trigger (the run's or the card's own, as
@@ -2485,7 +2491,8 @@ class Engine:
             if why:
                 return why
             # a gist already on screen is kept: no diet for its full tip
-            verdict = None if run.kept else self._diet(run.obj, run.done, exempt=bool(run.span.get("rate_exempt")))
+            verdict = None if run.kept else self._diet(run.obj, run.done, exempt=bool(run.span.get("rate_exempt")),
+                                                       reask=self._plain_reask(run, run.obj, run.done))
             if not verdict:
                 same = self._same_point(run)
                 with self.lock:
@@ -2532,19 +2539,24 @@ class Engine:
         """Review of the calls of 2026-11-02/03: in a discovery interview 11 of 31 tips repeated a gist shown
         23-77 s before ("Deal stages from the first contact" three times), each with its own topic string, so the
         topic diet and the window's exact-topic merge missed them. A non-red gist this close to one shown in the
-        last GIST_REPEAT_S is the same tip again."""
+        last GIST_REPEAT_S is the same tip again. PB-316: the shown one may be red too (the first answer of a question
+        to the PM is), then two gists that each name a number or a name of their own stay two answers."""
         core = gist_core(obj.get("gist") or "")
         if len(core) < 3:
             return False
         with self.lock:
-            shown = [t.get("gist", "") for t in self.tips if t.get("_at", -1e9) >= now - GIST_REPEAT_S
-                     and not t.get("partial") and t.get("level") != "red" and not _other_agreement(obj, t)]
-        return any(jaccard_sets(core, gist_core(g)) >= GIST_REPEAT_MIN for g in shown)
+            shown = [(t.get("gist", ""), "red" in (t.get("level"), obj.get("level"))) for t in self.tips
+                     if t.get("_at", -1e9) >= now - GIST_REPEAT_S and not t.get("partial") and not _other_agreement(obj, t)]
+        return any(jaccard_sets(core, gist_core(g)) >= GIST_REPEAT_MIN
+                   and not (red and topic_gate.two_facts(topic_gate.point_text(obj), topic_gate.point_text({"gist": g})))
+                   for g, red in shown)
 
-    def _diet(self, obj: dict, now: float, exempt: bool = False) -> Optional[str]:
+    def _diet(self, obj: dict, now: float, exempt: bool = False, reask: bool = False) -> Optional[str]:
+        """reask (PB-316): a red card the topic gate took for a plain re-ask (_plain_reask) goes on screen orange, so its gist is checked as
+        an orange one's; the rest of its diet stays that of its own level."""
         if self._phrase_repeat(obj, now):
             return "phrase_repeat"
-        if obj.get("level") != "red" and self._gist_repeat(obj, now):
+        if (obj.get("level") != "red" or reask) and self._gist_repeat(obj, now):
             return "gist_repeat"
         if obj.get("level") == "red":
             return self._red_diet(obj, now)

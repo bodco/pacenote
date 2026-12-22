@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Tips repeat the previous answer less.** A tip on a question already answered is recognised when the AI names the topic in other words or marks the repeat as urgent; a question with a new name or number still gets its own tip (PB-316).
 - **Hanging up stops the call sooner.** After the meeting app lets go of the microphone, the call now stops once the system sound has been quiet for 20 seconds instead of 60 (about 30 seconds after you hang up in all). A webinar or a recording that keeps playing still never stops the call. Mac and Windows.
 - **app.log says why a meeting did not open on Start call.** Pacenote now writes what it found on this Mac (Chrome profiles, the Google Meet app, the ways it offered) and why it opened nothing (no calendar event, no meeting link, the setting is off), so a missing "Where to open the meeting" panel can be traced from one call.
 - **A call stays with the account that made it.** On a computer where more than one Pacenote account signs in, a call is synced only by the account that was signed in when it ended; before, a change of account sent the last 30 days of calls again as the new account's own. A call from before is checked with the server, and one whose owner cannot be told waits for Sync now on its page. Home on the Mac lists the signed-in account's calls; the files stay where they are.

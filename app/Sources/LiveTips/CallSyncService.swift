@@ -466,7 +466,10 @@ final class CallSyncService: ObservableObject {
     private var claims = Set<String>()
 
     /// The signed-in account's id, lowercase; "" while it is not known.
-    static var myID: String { (PacenoteAccount.shared.session?.userID ?? PacenoteAccount.shared.me?.userID ?? "").lowercased() }
+    static var myID: String {
+        let id = PacenoteAccount.shared.session?.userID ?? ""      // "" in a session saved before the id was kept
+        return (id.isEmpty ? PacenoteAccount.shared.me?.userID ?? "" : id).lowercased()
+    }
 
     private var soleAccount: Bool {
         CallOwner.sole(me: Self.myID, email: PacenoteAccount.shared.session?.email ?? "",
@@ -490,6 +493,7 @@ final class CallSyncService: ObservableObject {
 
     /// True when this account may sync the call; then the state says so. Writes a learned owner to the state file.
     private func settleOwner(_ t: String, path: String, state st: inout CallSync.State) async -> Bool {
+        if Self.myID.isEmpty { _ = await PacenoteAccount.shared.meNow() }      // the id is not known yet: asked, not skipped quietly
         let me = Self.myID, claimed = claims.remove(t) != nil, holdKey = me + "|" + t
         var owner = ""
         switch CallOwner.verdict(ownerID: st.ownerID, callID: st.callID, me: me, soleAccount: soleAccount) {
@@ -519,6 +523,24 @@ final class CallSyncService: ObservableObject {
             }
         }
         return CallOwner.same(st.ownerID, me)
+    }
+
+    /// The owner of a call whose state keeps none, for Delete and a project's move: this account's id on a computer with
+    /// one account, else what the server says; "" when it is not visible to this account, nil when that can not be told now.
+    private func ownerNow(_ st: CallSync.State, orgID: String) async -> String? {
+        switch CallOwner.verdict(ownerID: st.ownerID, callID: st.callID, me: Self.myID, soleAccount: soleAccount) {
+        case .mine: return Self.myID
+        case .other: return st.ownerID
+        case .unknown: return ""
+        case .signedOut: return nil
+        case .ask:
+            guard let r = try? await PacenoteAccount.shared.api("GET", "/v1/calls/" + st.callID + CallSync.orgQuery(orgID)) else { return nil }
+            switch CallOwner.answer(status: r.1, body: r.0) {
+            case .owner(let id): return id
+            case .notVisible: return ""
+            case .tryLater: return nil
+            }
+        }
     }
 
     func sync(_ t: String) {
@@ -583,8 +605,11 @@ final class CallSyncService: ObservableObject {
         case .state(let s): st = s
         }
         guard CallSync.canDelete(st) else { return nil }     // already removed: nothing on the server to delete
+        // 0.34.2: a call this account can not see may be another account's: its 404 is no "already deleted"
+        let owner = await ownerNow(st, orgID: st.orgID)
+        if owner == "" { return L("call.delete.serverOtherAccount") }
         let out = await deleteServerCopy(callID: st.callID, orgID: st.orgID, statePath: path,
-                                         userID: st.ownerID.isEmpty ? nil : st.ownerID, transcript: t)
+                                         userID: owner, transcript: t)
         switch out.result {
         case .busy: return L("call.delete.serverBusy")
         case .failed(let why):
@@ -870,10 +895,16 @@ final class CallSyncService: ObservableObject {
         // PB-164 (fix round 5): read and written on the state queue, off the main thread
         let paths = CallHistory.shared.records.filter { (CallLayout.liveFolder(of: $0.file) as NSString).deletingLastPathComponent == p.root }
             .map { CallSync.statePath(transcript: $0.file) }
+        // 0.34.2: my calls only; a state with no owner kept is asked for (its call is in the target by now)
+        let states = await onStateQueue { paths.compactMap { path in CallSync.State.load(path).map { (path, $0) } } }
+        var mine = Set<String>()
+        for (path, st) in states where !st.callID.isEmpty || !st.orgID.isEmpty {
+            if let owner = await ownerNow(st, orgID: target), CallOwner.same(owner, me.userID) { mine.insert(path) }
+        }
+        let own = mine
         await onStateQueue {
-            for path in paths {
-                guard var st = CallSync.State.load(path), !st.callID.isEmpty || !st.orgID.isEmpty,
-                      st.ownerID.isEmpty || CallOwner.same(st.ownerID, me.userID) else { continue }      // 0.34.2: my calls only
+            for path in paths where own.contains(path) {
+                guard var st = CallSync.State.load(path), !st.callID.isEmpty || !st.orgID.isEmpty else { continue }
                 st.orgID = target; st.error = ""
                 st.save(path)
             }

@@ -100,4 +100,14 @@ func peopleEditsPB314() {
     let moved = CallSides.build(participants: parts, team: team, internalCall: false, own: own,
                                 theirEdits: PeopleEdits(removed: ["Emily Carter"]), ourEdits: PeopleEdits(added: [HandPerson(name: "Emily Carter")]))
     expect(moved.ours == ["Mike Johnson", "Emily Carter"] && !moved.theirs.contains { $0.name == "Emily Carter" }, "PB-314 r2: a moved person is on one side only")
+
+    // the call's own request: empty participants and a hand-added name gave a call with no names at all
+    expect(PeopleEdits.names([], theirs: PeopleEdits(added: [hand]), ours: nil) == ["Emily Parker"], "PB-314 r3: a hand-added name reaches the call")
+    expect(PeopleEdits.names(["Emily Carter", "Mike Reed"], theirs: nil, ours: nil) == ["Emily Carter", "Mike Reed"], "PB-314 r3: no edits, the same people")
+    expect(PeopleEdits.names(["Emily Carter", "Mike Reed"], theirs: PeopleEdits(removed: ["Emily Carter"]), ours: PeopleEdits(added: [HandPerson(name: "Emily Carter")])) == ["Mike Reed", "Emily Carter"],
+           "PB-314 r3: a person moved to our side stays in the call's people")
+    expect(PeopleEdits.names(["Emily Carter", "Mike Reed"], theirs: PeopleEdits(removed: ["Mike Reed"]), ours: nil) == ["Emily Carter"], "PB-314 r3: a person taken off is not offered")
+    let start = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips/MenuBar.swift"), encoding: .utf8)) ?? ""
+    expect(start.contains("PeopleEdits.names(found.participants, theirs: SheetPeopleStore.edits[model.id]") && start.contains("model.requestJSON(participants: people, found: found)"),
+           "PB-314 r3: Start sends the edited people")
 }

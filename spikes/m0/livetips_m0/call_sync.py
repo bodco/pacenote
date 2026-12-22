@@ -1270,9 +1270,12 @@ def _push(c: Ctx, st: dict, me: Optional[dict], title: Optional[str], start: Opt
     st["syncedAt"] = iso(c.now)
 
 
-def _remember(path, meta: dict, project: dict, me: Optional[dict]) -> None:
-    """CallSyncService.remember: the call's details at its end, its organization and the project's private default."""
+def _remember(path, meta: dict, project: dict, me: Optional[dict], uid: str = "") -> None:
+    """CallSyncService.remember: the call's details at its end, its organization and the project's private default.
+    uid: who is signed in when the call ends owns it (0.34.2), also when this sync does not get through."""
     def change(st):
+        if meta and uid and not st["ownerID"] and not st["callID"]:
+            st["ownerID"] = uid.lower()
         st["meta"].update({k: v for k, v in meta.items() if isinstance(v, str) and v})
         if me is not None and not st["orgID"] and not st["callID"]:
             st["orgID"] = org_for_call("", False, home_org(project), me)
@@ -1399,7 +1402,7 @@ def sync_call(transcript, project: dict, session: Optional[dict], server_url: st
     except (Offline, ServerError):
         me = None
     if meta is not None:
-        _remember(path, meta, project, me)
+        _remember(path, meta, project, me, str((me or {}).get("user_id") or (api.session or {}).get("user_id") or ""))
     ctx = Ctx(t, project, api, data, device or device_key(data), app_version, me_label, my_name, sx3, now)
     result, saved = "done", st0
     for _ in range(3):              # a choice changed while the sync ran: once more with it (syncAgain)

@@ -328,6 +328,7 @@ extension StartCallModel {
         let folderDirs: Set<String>  // the added paths that are folders
         let prepFile: String?        // review round 10: the chosen preparation's file (chosenPrepPath), looked up here
         let briefPath: String?       // the brief PrepDocWindow.path finds, for crm_base
+        let sheet: MeetingSheet?     // PB-314: the call's own saved sheet, for the names added to it by hand
     }
 
     var startLookup: StartLookup {
@@ -355,9 +356,11 @@ extension StartCallModel {
         // what adopt(_:) leaves in the model: the found preparation and, with none chosen, the brief by name
         let base = found ?? l.prepBase, chosen = l.chosenPrep ?? brief
         let prepFile = chosen.flatMap { c in l.root.flatMap { CallLayout.prepPath(live: ($0 as NSString).appendingPathComponent("live"), name: c) } }
+        let sheetPath = base.map { CallLayout.sidecar($0, ".sheet.json") }
+        let sheet = sheetPath.flatMap { FileManager.default.fileExists(atPath: $0) ? (try? MeetingSheetIO.load($0)) : nil }
         return StartFound(prepBase: found, briefName: brief, participants: previousPeople(l.people),
                           folderDirs: Set(l.folders.filter { isDir($0) }), prepFile: prepFile,
-                          briefPath: PrepDocWindow.briefPath(prepBase: base, chosenPath: prepFile, matchedFile: l.matchedPrep, root: l.root))
+                          briefPath: PrepDocWindow.briefPath(prepBase: base, chosenPath: prepFile, matchedFile: l.matchedPrep, root: l.root), sheet: sheet)
     }
 
     /// Back on the main thread: what `lookUp` found goes into the model, as adoptExistingPrep did.

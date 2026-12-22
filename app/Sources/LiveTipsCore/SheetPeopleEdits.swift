@@ -28,6 +28,13 @@ public struct PeopleEdits: Equatable {
         return out
     }
 
+    /// The people of the call's own request (speaker names, "participants"): one list for both sides, so a person moved
+    /// from one side to the other stays in it and a person taken off a side leaves it.
+    public static func names(_ people: [String], theirs: PeopleEdits?, ours: PeopleEdits?) -> [String] {
+        let both = PeopleEdits(added: (theirs?.added ?? []) + (ours?.added ?? []), removed: (theirs?.removed ?? []) + (ours?.removed ?? []))
+        return apply(invited: people.map { HandPerson(name: $0) }, edits: both).map(\.name)
+    }
+
     /// After a restart (fix round 1): the hand-added names read back from the call's saved sheet. Only additions: a
     /// name in the saved list that no participant of the call and no team member matches. A name the sheet lacks is
     /// never taken as removed, so an invitee added to the event later still fills the list.
