@@ -21,6 +21,7 @@ param(
     [string]$Data = (Join-Path $env:APPDATA 'LiveTips-dev'),
     [string]$ReportDir = (Join-Path $HOME 'work\Bodco\Pacenote\qa\windows'),
     [switch]$NoMeetingEnd,
+    [switch]$HoldMic,
     [string]$Lock = (Join-Path $HOME 'code\Bodco\Pacenote\private\team\locks\windows-dev.lock'),
     [string]$Secrets = (Join-Path $HOME 'work\Secrets\secrets.env'),
     [int]$NotesTimeout = 300,
@@ -336,12 +337,15 @@ try {
     $env:PN_AUDIO_FILE_MIC = Join-Path $Audio 'me.wav'
     $env:PN_AUDIO_FILE_SYSTEM = Join-Path $Audio 'them.wav'
     if ($meetEnd) {
-        # D10: after a file ends audiocap plays a quiet room (about 0.001), louder than the call channel's silence
-        # threshold (0.0005), so the system would never count as quiet; a real loopback gives zeros when nothing plays.
-        # The call's sound therefore goes on as 90 s of digital zeros after the conversation, as a hung-up meeting does.
-        $padded = Join-Path $env:TEMP "pn-live-call-them-$runId.wav"
-        & (Join-Path $Data 'venv\Scripts\python.exe') -I -c "import sys, wave; r = wave.open(sys.argv[1]); p = r.getparams(); d = r.readframes(p.nframes); r.close(); w = wave.open(sys.argv[2], 'wb'); w.setparams(p); w.writeframes(d + bytes(p.sampwidth * p.nchannels * p.framerate * 90)); w.close()" (Join-Path $Audio 'them.wav') $padded
-        if (Test-Path $padded) { $env:PN_AUDIO_FILE_SYSTEM = $padded } else { Note 'meeting end: the padded call file was not written, the 20 s rule cannot be shown' }
+        # D10: after a file ends audiocap plays a quiet room (about 0.001), louder than the silence thresholds (mic
+        # 0.001, call 0.0005), so neither side would ever count as quiet. Both files therefore go on for 90 s as a
+        # line hiss below their threshold (mic +-16 LSB, call +-6 LSB of 16-bit, never exact zeros), as a hung-up call does.
+        $pad = "import sys, wave, random; random.seed(7); r = wave.open(sys.argv[1]); p = r.getparams(); d = r.readframes(p.nframes); r.close(); a = int(sys.argv[3]); n = p.framerate * 90 * p.nchannels; w = wave.open(sys.argv[2], 'wb'); w.setparams(p); w.writeframes(d + b''.join(random.randint(-a, a).to_bytes(2, 'little', signed=True) for _ in range(n))); w.close()"
+        foreach ($side in @(@('them', 'SYSTEM', 6), @('me', 'MIC', 16))) {
+            $padded = Join-Path $env:TEMP "pn-live-call-$($side[0])-$runId.wav"
+            & (Join-Path $Data 'venv\Scripts\python.exe') -I -c $pad (Join-Path $Audio "$($side[0]).wav") $padded $side[2]
+            if (Test-Path $padded) { Set-Item "Env:PN_AUDIO_FILE_$($side[1])" $padded } else { Note "meeting end: the padded $($side[0]).wav was not written, the 20 s rule cannot be shown" }
+        }
     }
     $env:PN_AUDIO_EPOCH_FILE = $epoch
     $proc = Start-Process -FilePath $App -PassThru
@@ -487,6 +491,33 @@ try {
 
     # ---------- the cues ----------
     $cueAt = @{}; foreach ($c in $tl.cues) { $cueAt[$c.name] = $audio0.AddSeconds([double]$c.at) }
+    if ($meetOn) {
+        # a pause pressed right after the other side spoke and a mute while the other side talks, each over 60 s: no
+        # recording warning, no meeting end question, no stop (the pause and the mute count as sound)
+        $cueAt['pause'] = $audio0.AddSeconds(78.4); $cueAt['resume'] = $audio0.AddSeconds(141.6)   # 63 s, from right after Mike's line to just before Emily's Fleetwise line (142 s)
+        $cueAt['unmute'] = $audio0.AddSeconds(222)   # the mute stays at the timeline's 152.35 s, before the drilling line (153.06 s)
+    }
+    # samples status.json each second until $until: the most silent seconds, the warnings the tips page would show
+    # (feed.js sysState: notRecording mic>=60 and call>=60, cantHear call>=45 and mic>=15), any question and the state
+    function Watch-Status([datetime]$until) {
+        $w = [ordered]@{ n = 0; mic = 0; call = 0; warn = @(); ask = $false; stopped = $false; muteWarn = 0 }
+        while ((Get-Date) -lt $until) {
+            $s = Status
+            if ($s) {
+                $w.n++
+                if ($s.mic_silent_s -gt $w.mic) { $w.mic = [int]$s.mic_silent_s }
+                if ($s.call_silent_s -gt $w.call) { $w.call = [int]$s.call_silent_s }
+                if ($s.mic_silent_s -ge 60 -and $s.call_silent_s -ge 60) { $w.warn += 'notRecording' }
+                elseif ($s.call_silent_s -ge 45 -and $s.mic_silent_s -ge 15) { $w.warn += 'cantHear' }
+                if ($s.meeting_end) { $w.ask = $true }
+                if ($s.state -ne 'recording' -or $s.end_reason) { $w.stopped = $true }
+                if ($s.mic_muted_warn -gt $w.muteWarn) { $w.muteWarn = [int]$s.mic_muted_warn }
+            }
+            Start-Sleep 1
+        }
+        $w.warn = @($w.warn | Select-Object -Unique); [pscustomobject]$w
+    }
+    function Watch-Text($w) { "$($w.n) samples, most silent mic $($w.mic) s, call $($w.call) s, warnings: $(if ($w.warn) { $w.warn -join ', ' } else { 'none' }), question: $($w.ask), stopped: $($w.stopped)" }
     function Wait-Cue([string]$name) { $d = ($cueAt[$name] - (Get-Date)).TotalSeconds; if ($d -gt 0) { Start-Sleep -Milliseconds ([int]($d * 1000)) } }
     function Inbox-Has([string]$pattern) { Wait-Until { (Read-Lines $inbox) -match $pattern } 5 }
     $muted = Join-Path $Data 'control\mic_muted'
@@ -511,6 +542,10 @@ try {
     if (-not $ok -and $pauseBtn) { Note "the tips window pause button did not act (offscreen: $($pauseBtn.Current.IsOffscreen)); pressed Ctrl+Alt+P"; [void](Hotkey 'P'); [void](Inbox-Has 'tips_paused.*on') }
     if (-not $ok -and $pauseBtn -and (Inbox-Has 'tips_paused.*on')) { $ok = $true; $how += ', then Ctrl+Alt+P (the click did not act)' }
     Check 'pause tips' $ok $how
+    if ($meetOn) {
+        $pw = Watch-Status $cueAt['resume']
+        Check 'pause over 60 s: no recording warning, no question, no stop' ((-not $pw.warn) -and -not $pw.ask -and -not $pw.stopped -and $pw.n -gt 30) (Watch-Text $pw)
+    }
     Wait-Cue 'resume'
     $rb = Strip-Button 'strip.resume'
     if ($rb) { [void](Click-Real $rb); $how = 'the call strip button' } else { [void](Hotkey 'P'); $how = 'Ctrl+Alt+P (no Resume tips button on the call strip)' }
@@ -518,9 +553,16 @@ try {
     if (-not $ok -and $rb) { $rb = Strip-Button 'strip.resume'; if ($rb) { Note 'the call strip Resume button: a second click'; [void](Click-Real $rb); $ok = [bool](Inbox-Has 'tips_paused.*off') } }
     if (-not $ok -and $rb) { Note 'the call strip Resume button did not act; pressed Ctrl+Alt+P'; [void](Hotkey 'P'); [void](Inbox-Has 'tips_paused.*off') }
     Check 'resume tips (call strip)' $ok $how
+    $tr0 = (Read-Lines $md).Count     # checked after the mute: waiting here would push the mute past its cue
     Wait-Cue 'mute'
     [void](Hotkey 'M')
     Check 'mute the microphone (Ctrl+Alt+M)' ([bool](Wait-Until { Test-Path $muted } 5))
+    if ($meetOn) {
+        $mw = Watch-Status $cueAt['unmute']
+        Check 'mute over 60 s while the other side talks: no recording warning, no question, no stop' ((-not $mw.warn) -and -not $mw.ask -and -not $mw.stopped -and $mw.n -gt 30) (Watch-Text $mw)
+        Note "the mute notice (other side 60 s since the mute) was raised $($mw.muteWarn) time(s) during the mute"
+    }
+    if ($meetOn) { Check 'recording goes on after Resume (the transcript grows)' ((Read-Lines $md).Count -gt $tr0) "$tr0 lines at Resume, $((Read-Lines $md).Count) at the unmute" }
     Wait-Cue 'unmute'
     $ub = Strip-Button 'strip.unmute'
     if ($ub) { [void](Click-Real $ub); $how = 'the call strip button' } else { [void](Hotkey 'M'); $how = 'Ctrl+Alt+M (no microphone-on button on the call strip)' }
@@ -534,7 +576,12 @@ try {
     Check 'HELP NOW (Ctrl+Alt+H) reaches the engine inbox' ([bool](Inbox-Has '"sos"'))
     Start-Sleep 20
     $midLines = (Read-Lines $tipsFile).Count
-    if ($meetOn) {
+    if ($meetOn -and $HoldMic) {
+        Note 'meeting end: -HoldMic, the meeting app keeps the microphone to the end'
+        $early = $null
+        while ((Get-Date) -lt $audio0.AddSeconds(333)) { $s = Status; if ($s -and ($s.meeting_end -or $s.end_reason -eq 'meeting_end')) { $early = Get-Date; break }; Start-Sleep 1 }
+        Check 'meeting end: no question while the meeting app holds the microphone' (-not $early)
+    } elseif ($meetOn) {
         $rel = $audio0.AddSeconds(258); $d = ($rel - (Get-Date)).TotalSeconds; if ($d -gt 0) { Start-Sleep -Milliseconds ([int]($d * 1000)) }
         Get-Process Zoom -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $zoomExe } | Stop-Process -Force
         $relAt = Get-Date
@@ -553,7 +600,24 @@ try {
     # ---------- end the call ----------
     $tEnd = Get-Date
     $byRule = $false
-    if ($meetOn -and -not $early) {
+    if ($meetOn -and $HoldMic) {
+        # call silent since 335 s, mic quiet from about 332 s: Can't hear at call 45 s and mic 15 s, so about 45 to 48 s
+        $cantAt = $null; $q = $false; $st = $false
+        while ((Get-Date) -lt $audio0.AddSeconds(335 + 56)) {
+            $s = Status
+            if ($s) {
+                if (-not $cantAt -and $s.call_silent_s -ge 45 -and $s.mic_silent_s -ge 15) { $cantAt = Get-Date }
+                if ($s.meeting_end) { $q = $true }
+                if ($s.state -ne 'recording' -or $s.end_reason) { $st = $true }
+            }
+            Start-Sleep 1
+        }
+        $cs = if ($cantAt) { ($cantAt - $audio0).TotalSeconds - 335 } else { -1 }
+        Check "Can't hear the call: on time after the call's sound stops while the microphone is held (45 to 50 s)" ($cs -ge 45 -and $cs -le 50) $(if ($cantAt) { '{0:N0} s after the sound ended' -f $cs } else { 'never within 56 s' })
+        $tw2 = Tips-Window; $tt = if ($tw2) { Text-Of $tw2 } else { '' }
+        Note "tips window text at the end: $(($tt -split "`n" | Where-Object { $_ -match 'чути|hear|запис' } | Select-Object -First 2) -join ' | ')"
+        Check 'held microphone: no question and no stop while the call is silent' (-not $q -and -not $st)
+    } elseif ($meetOn -and -not $early) {
         # the audio ended at 335 s: 20 s of system quiet, then the ask, then the stop 5 s later
         $askAt = $null; $stopAt = $null
         $until = $audio0.AddSeconds(335 + 60)
@@ -565,8 +629,11 @@ try {
         }
         $sec = { param($x) if ($x) { '{0:N0} s' -f ($x - $audio0).TotalSeconds } else { 'never' } }
         $quiet = if ($stopAt) { ($stopAt - $audio0).TotalSeconds - 335 } else { -1 }
-        Check 'meeting end: the call stops by itself about 20 s after the sound ends (ask, then 5 s)' ([bool]$stopAt -and $quiet -ge 20 -and $quiet -le 40) "audio ended at 335 s, ask at $(& $sec $askAt), stopped at $(& $sec $stopAt)"
-        Check 'meeting end: the tips window asked before stopping' ([bool]$askAt)
+        $askQ = if ($askAt) { ($askAt - $audio0).TotalSeconds - 335 } else { -1 }
+        # the expected timing from the end of the sound: 20 s of quiet, the status write and tick steps, the two steps
+        # of the question: the question at 24 to 29 s, the stop at 30 to 35 s (a08c39a7)
+        Check 'meeting end: the question about 24 to 29 s after the sound ends' ($askQ -ge 24 -and $askQ -le 29) $(if ($askAt) { '{0:N1} s (audio ended at 335 s, question at {1:N1} s of the audio)' -f $askQ, ($askAt - $audio0).TotalSeconds } else { 'no question' })
+        Check 'meeting end: the call stops by itself about 30 to 35 s after the sound ends' ([bool]$stopAt -and $quiet -ge 30 -and $quiet -le 35) $(if ($stopAt) { '{0:N1} s (stopped at {1:N1} s of the audio)' -f $quiet, ($stopAt - $audio0).TotalSeconds } else { 'not stopped within 60 s' })
         $byRule = [bool]$stopAt
         $tEnd = Get-Date
     }
@@ -629,7 +696,7 @@ try {
     Check 'notes: each date written once (no "the 7th (2027-01-07)" pairs)' ($bad.Count -eq 0) (($bad | Select-Object -First 3) -join ' | ')
     # 'next Wednesday' (Emily takes the pricing to Daniel): the first Wednesday after the call day, one date everywhere
     $wed = $tStart.Date.AddDays(1); while ($wed.DayOfWeek -ne 'Wednesday') { $wed = $wed.AddDays(1) }
-    $dd = @([regex]::Matches($nt, 'Daniel[^\d\r\n]{0,40}(\d{4}-\d{2}-\d{2})') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    $dd = @([regex]::Matches($nt, '(?i)(takes?|pricing to)[^\d\r\n]{0,20}Daniel[^\d\r\n]{0,15}(\d{4}-\d{2}-\d{2})') | ForEach-Object { $_.Groups[2].Value } | Select-Object -Unique)
     Check "notes: 'next Wednesday' is one date, $($wed.ToString('yyyy-MM-dd'))" (($dd.Count -ge 1) -and -not ($dd | Where-Object { $_ -ne $wed.ToString('yyyy-MM-dd') })) (($dd -join ', '))
     $stem = [IO.Path]::GetFileNameWithoutExtension($md)
     $qj = Get-ChildItem -Recurse -Filter "$stem.quality.json" (Split-Path $md) -ErrorAction SilentlyContinue | Select-Object -First 1
