@@ -9140,6 +9140,7 @@ func refreshRunPB131() async {
 }
 await refreshRunPB131()
 callLockPB145()
+filePanelPB313()
 callsPackagePB145s2()
 mainThreadFileIOPB164()
 mainThreadCallGraphPB164()

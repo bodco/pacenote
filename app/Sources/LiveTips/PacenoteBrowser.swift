@@ -337,6 +337,24 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         if let u = navigationAction.request.url { webView.load(URLRequest(url: u)) }
         return nil
     }
+
+    /// PB-313: compiles only while the method below is the WKUIDelegate witness (a near miss is a silent warning otherwise).
+    private static let filePanelSelector = #selector(BrowserModel.webView(_:runOpenPanelWith:initiatedByFrame:completionHandler:))
+
+    /// PB-313: Choose file on a page (an input type=file) opens the macOS panel, as in the Console tab.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
+        let o = FilePanelOptions(allowsMultiple: parameters.allowsMultipleSelection, allowsDirectories: parameters.allowsDirectories)
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = o.allowsMultipleSelection
+        panel.canChooseDirectories = o.canChooseDirectories
+        panel.canChooseFiles = o.canChooseFiles
+        // Cancel or no choice answers nil, so the page's input stays as it was
+        let finish: (NSApplication.ModalResponse) -> Void = { r in
+            completionHandler(FilePanelOptions.answer(urls: panel.urls, accepted: r == .OK, allowsMultiple: o.allowsMultipleSelection))
+        }
+        if let w = webView.window { panel.beginSheetModal(for: w, completionHandler: finish) } else { finish(panel.runModal()) }
+    }
 }
 
 private struct BrowserWebView: NSViewRepresentable {
