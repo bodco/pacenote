@@ -33,6 +33,8 @@ describe("Help improve Pacenote", () => {
     await waitFor(() => expect(box.checked).toBe(false));
     fireEvent.click(screen.getByText("Show what is sent"));
     expect((await screen.findByTestId("telemetry-shown")).textContent).toContain("2 batches waiting");
+    // G7: the click is an action event of the catalog, on the settings screen
+    expect(invoke).toHaveBeenCalledWith("pn_analytics", { op: "track", event: "action", props: { name: "show_what_is_sent" }, scr: "settings" });
   });
 
   it("Rate tips is on by default, saved in settings.json and says when Help improve Pacenote is off (C4)", async () => {

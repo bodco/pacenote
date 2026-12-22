@@ -21,6 +21,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "pn_ai_way") return aiWay;
     if (cmd === "pn_local_ai") return localAi;
     if (cmd === "pn_console_open") { sent.push({ cmd, ...(args as object) }); return consoleAnswer; }
+    if (cmd === "pn_analytics") { sent.push({ cmd, ...(args as object) }); return { ok: true }; }
     if (cmd === "pn_local_ai_install") { sent.push({ cmd }); return null; }
     if (cmd !== "pn_account") throw `Command ${cmd} not found`;
     sent.push(args!.req);
@@ -100,6 +101,7 @@ describe("Settings > Pacenote account", () => {
     expect(box.textContent).toContain("Your organization's people, teams and projects.");
     fireEvent.click(screen.getByRole("button", { name: "Console" }));
     await waitFor(() => expect(sent).toContainEqual({ cmd: "pn_console_open", next: null }));
+    expect(sent).toContainEqual({ cmd: "pn_analytics", op: "track", event: "action", props: { name: "open_console" }, scr: expect.any(String) }); // G7
     consoleAnswer = { ok: true, console_error: { key: "console.err.server", args: { code: "503" } } };
     fireEvent.click(await screen.findByRole("button", { name: "Console" }));
     expect((await screen.findByTestId("console-error")).textContent).toBe("The server answered 503. Try again in a minute.");
