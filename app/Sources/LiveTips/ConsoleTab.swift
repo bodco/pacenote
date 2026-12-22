@@ -228,6 +228,9 @@ final class ConsoleSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         return nil
     }
 
+    /// PB-313: compiles only while the method below is the WKUIDelegate witness (a near miss is a silent warning otherwise).
+    private static let filePanelSelector = #selector(ConsoleSession.webView(_:runOpenPanelWith:initiatedByFrame:completionHandler:))
+
     /// PB-313: Choose file on a page (an input type=file): without this the web view shows no panel and the button does nothing.
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
@@ -236,10 +239,9 @@ final class ConsoleSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         panel.allowsMultipleSelection = o.allowsMultipleSelection
         panel.canChooseDirectories = o.canChooseDirectories
         panel.canChooseFiles = o.canChooseFiles
+        // Cancel or no choice answers nil, so the page's input stays as it was
         let finish: (NSApplication.ModalResponse) -> Void = { r in
-            if let urls = FilePanelOptions.answer(urls: panel.urls, accepted: r == .OK, allowsMultiple: o.allowsMultipleSelection) {
-                completionHandler(urls)
-            } else { completionHandler(nil) }
+            completionHandler(FilePanelOptions.answer(urls: panel.urls, accepted: r == .OK, allowsMultiple: o.allowsMultipleSelection))
         }
         if let w = webView.window { panel.beginSheetModal(for: w, completionHandler: finish) } else { finish(panel.runModal()) }
     }

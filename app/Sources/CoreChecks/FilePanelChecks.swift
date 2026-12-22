@@ -19,7 +19,7 @@ func filePanelPB313() {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     for name in ["ConsoleTab.swift", "PacenoteBrowser.swift"] {
         let src = (try? String(contentsOf: root.appendingPathComponent("LiveTips/" + name), encoding: .utf8)) ?? ""
-        expect(src.contains("runOpenPanelWith") && src.contains("FilePanelOptions") && src.contains("completionHandler(nil)"),
-               "PB-313 panel: \(name) answers the page's file panel and Cancel calls completionHandler(nil)")
+        expect(src.contains("runOpenPanelWith") && src.contains("completionHandler(FilePanelOptions.answer("),
+               "PB-313 panel: \(name) answers the page's file panel through FilePanelOptions.answer (Cancel is nil)")
     }
 }

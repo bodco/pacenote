@@ -182,7 +182,7 @@ def request(req: dict, now: dt.datetime | None = None) -> dict:
         "context": context, "sources": sources, "folders": [], "options": dict(req.get("options") or {}),
         "use_project_folder": req.get("use_project_folder", True) is not False,
         "live": str(Path(root) / "live"), "base": base, "app_root": support,
-        "google": {"connected": False}, "notion": {"connected": False},
+        "google": dict(req.get("google") or {"connected": False}), "notion": {"connected": False},
         "auto_pick": 12, "on_too_much": "passes", "timeout": TIMEOUT_S, "min_claude": MIN_CLAUDE,
         "deny_read": deny_read(root, support, req.get("other_roots")), "claude": str(req.get("claude") or ""),
         "control": str(Path(support) / "state" / "sheet-control.json") if support else "",
@@ -269,8 +269,45 @@ def adopt(base, transcript, late: bool = False, inbox: str = "") -> list:
     return done
 
 
+def google_links(req: dict, emit=_say, env=None) -> None:
+    """F1 (rules/google.yaml > links): the Google links of the context, the sources and the invitation's attachments
+    are read through the PM's Google accounts first (gdocs.read_links); the request then carries google.copies and
+    google.status, and every link found is a source, so its access shows in the readiness."""
+    from . import gdocs
+    env = os.environ if env is None else env
+    uris = [str(s.get("uri")) for s in req.get("sources") or [] if isinstance(s, dict) and s.get("uri")]
+    text = "\n".join([str(req.get("context") or "")] + [str(x) for x in req.get("attachments") or []] + uris)
+    if "PN_GOOGLE" not in env:
+        return
+    if not gdocs.find_links(text):
+        env.pop("PN_GOOGLE", None)
+        return
+    emit(progress=0.01, stage="google")
+    root = str((req.get("project") or {}).get("root") or "")
+    g = gdocs.from_env(text, Path(root) / "live" / "google", env)
+    if g is None:
+        return
+    req["google"] = {k: g[k] for k in ("connected", "copies", "status") if k in g}
+    have = set(uris)
+    req["sources"] = list(req.get("sources") or []) + [{"uri": u} for u in g.get("links") or [] if u not in have]
+    if g.get("problems"):
+        print(json.dumps({"google_problems": len(g["problems"])}), file=sys.stderr, flush=True)
+
+
+def crm_snapshot(req: dict, r: dict, env=None) -> None:
+    """F4 (rules/crm.yaml > snapshot): with HubSpot connected (PN_HUBSPOT, this child only) and participants' emails in
+    the request or its context, <base>.crm.md is taken before the build and is one of its sources."""
+    if "PN_HUBSPOT" not in (os.environ if env is None else env):
+        return
+    from . import hubspot
+    p = hubspot.for_prepare({**req, "base": r["base"]}, env)
+    if p:
+        r["sources"] = list(r.get("sources") or []) + [{"path": p, "title": "From HubSpot"}]
+
+
 def prepare(req: dict, emit=_say, build=None) -> dict:
     """One preparation: the setup check (PB-192), the sheet's build or refresh, the snapshot, the late adoption."""
+    hub = os.environ.pop("PN_HUBSPOT", None)      # F4: out of the env before any child can inherit it
     route = str(req.get("route") or "api")
     cli = str(req.get("claude") or "")
     signed = claude_signed_in(cli) if route == "code" else None
@@ -281,10 +318,12 @@ def prepare(req: dict, emit=_say, build=None) -> dict:
         return {"prepared": False, "cause": "no_project", "key": "sheet.noProject.offer", "error": "no project"}
     if not str(req.get("title") or "").strip():
         return {"prepared": False, "cause": "no_title", "key": "prep.err.title", "error": "Give the call a title"}
+    google_links(req, emit)
     if os.environ.get("LT_EVIDENCE_APPLY") == "1":    # Windows: project memory's request keys come from the core (B16)
         from .evidence import app as EVA
         EVA.apply_prep(req, EVA.support())
     r = request(req)
+    crm_snapshot(req, r, {"PN_HUBSPOT": hub} if hub else {})
     refresh = bool(req.get("refresh")) or bool(req.get("live"))
     base = r["base"]
     sheet_p = CL.sidecar(base, ".sheet.json")

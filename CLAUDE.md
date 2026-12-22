@@ -44,7 +44,7 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     the real screen and encoders), staged and copied the same way. Build both with `CARGO_TARGET_DIR` set when C: is full.
     In `win/app/src-tauri/src`: `call.rs` starts and stops the recorder (`control/start.json`), `tips.rs` runs the
     tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
-    and the notes, `secret.rs` keeps the Claude key in Credential Manager, `account.rs` keeps the Pacenote account's session there
+    and the notes, `secret.rs` keeps the Claude key in Credential Manager, `ai.rs` the OpenAI and Gemini keys (`/openai_api`, `/gemini_api`) and Settings > AI through the core's `livetips_m0.ai_setup` (routes per job, the switch, health, model lists; its plan `state/ai-plan.json` reaches every AI child through `tips::ai_env`, the card is `src/aiview.tsx`; F8 spending alerts and limits come from the same module), `agent.rs` installs the call agent's component (claude-agent-sdk from `win/component/agent.lock`, pinned on top of core.lock by `node win/app/scripts/lock-core.mjs agent`; the rows of both live in W15's Spending and Call agent cards, `src/spendagent.tsx`), `account.rs` keeps the Pacenote account's session there
     (`<credentialTarget>/pacenote_session`) and runs the core's `livetips_m0.pn_account` (sign-in, signed entitlements,
     checked with `ed25519_pure.py`); its op `console_handoff` opens the web console in the window `console` (`pn_console_open`), `speakers.rs` pushes `<stem>.speakers.json` to the tips page, `server.rs` runs one step of a core module against the
     Pacenote server with the saved session (`livetips_m0.server_step`; the Team tab `src/team.tsx` over
@@ -56,8 +56,8 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     from `livetips_m0.local_ai`; without a Claude key the AI goes through Claude Code (route `code`, `tips::ai_route`), `hotkeys.rs` holds the call's
     global shortcuts (Ctrl+Alt+H, P, M by default, changeable in Settings and kept in `<data>\state\shortcuts.json`,
     registered only while a call runs), `strip.rs` the floating call strip (its page is `strip.html` + `src/strip.ts`),
-    `prep.rs` starts the brief before the call (the core's `livetips_m0.prepcall`, the Mac's Claude API way) and its
-    adoption into the call; the window's Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. From W13 every Prepare is the Meeting Sheet:
+    `prep.rs` adopts the chosen preparation into the call (`livetips_m0.prepcall adopt`) and checks its base and
+    brief; the window's Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. From W13 every Prepare is the Meeting Sheet:
     `sheet.rs` runs the core's `livetips_m0.sheetcall` (prepare, draft, find, view, edit, version, sameday, site, presets,
     adopt), `livetips_m0.projects` (`projects.json`, the wizard, PB-208) and `livetips_m0.freshness` (age, brief edits);
     `livetips_m0.call_lock` holds one call per meeting (D2) and `livetips_m0.prepfail` names a failed preparation (PB-192);
@@ -74,7 +74,13 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `src/GoogleCalendar.tsx` (Settings). `notion.rs` keeps Notion (the OAuth pair in `<credentialTarget>/notion_oauth`, a
     pasted key in `/notion_token`, choices in `<data>/state/notion.json`), runs the core's `livetips_m0.notion_link`
     (Connect with Notion through the server, token check and refresh) and after the notes `livetips_m0.wrapup_notion`
-    with `<data>\bin\lt` and NOTION_TOKEN in that child only; the page part is `src/Notion.tsx`. The Google Desktop OAuth client is baked in at build time from
+    with `<data>\bin\lt` and NOTION_TOKEN in that child only; the page part is `src/Notion.tsx`. `notionmirror.rs` runs the Notion local copy (`livetips_m0.notion_mirror` over the staged
+    `notion-mirror/mirror.py`, config and state in `<data>\notion-mirror`, the copy in `<work>\_notion`); the page part is `src/NotionMirror.tsx`. `hubspot.rs` keeps the HubSpot Service key (`<credentialTarget>/hubspot`) and runs the core's `livetips_m0.hubspot` (test, search, link, view, plan, apply, undo; the snapshot in `sheetcall.prepare` with PN_HUBSPOT); the page parts are `src/HubSpot.tsx` (Settings card, the call page's Update HubSpot). `drive.rs` copies a call's recording to
+    Google Drive through the core's `livetips_m0.gdrive` (the D7 accounts with drive.file added by a second consent,
+    `gcal::signin` with `extra`; folder ids in `<data>/drive-folders.json`); the page part is `src/Drive.tsx`. `sheetexport.rs` exports a Meeting Sheet
+    (`livetips_m0.sheet_export`; the PDF is printed by the system's Edge headless; a Google Doc through `livetips_m0.gdocs`),
+    the page part is `src/sheetexport.tsx`. Google links of a preparation are read by `livetips_m0.gdocs` (`read_links`) from
+    `sheetcall.prepare`, with the accounts that allowed them in `PN_GOOGLE` (`gcal::links_env`); `src/GoogleLinks.tsx` allows it. The Google Desktop OAuth client is baked in at build time from
     `PACENOTE_GOOGLE_CLIENT_ID` and `PACENOTE_GOOGLE_CLIENT_SECRET` (secrets file, read by `build-line.mjs`); without
     them the build has no Google sign-in. Slice 7 (W14): `rec.rs` runs a
     recording (pnmedia, the consent, the `pnrec` player scheme), `modes.rs` the deck, talk, rehearsal, Sales and answer

@@ -5,9 +5,11 @@ import { optional } from "./optional";
 import { aliases, amount, AGENT_MODELS, FREQUENCIES, type Settings, type SettingsView } from "./settingsmodel";
 import "./w15.css";
 import { HelpCard } from "./w15help";
+import { AgentComponent, ProviderLimits } from "./spendagent";
 
-type Patch = Partial<Omit<Settings, "budget" | "callAgent">> & {
+type Patch = Partial<Omit<Settings, "budget" | "callAgent" | "providerBudgets">> & {
   budget?: Partial<Settings["budget"]>;
+  providerBudgets?: Partial<Record<"claude" | "openai" | "gemini", Partial<{ monthlyUSD: number; alertPercent: number }>>>;
   callAgent?: Partial<Settings["callAgent"]>;
 };
 
@@ -166,6 +168,7 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
       <Card id="h-agent" title={t("w15.agent.title")}>
         <p className="muted">{t("w15.agent.hint")}</p>
         <Check label={t("w15.agent.on")} on={s.callAgent.enabled} set={(v) => save({ callAgent: { enabled: v } })} />
+        <AgentComponent t={t} />
         {s.callAgent.enabled && (
           <>
             <p>
@@ -197,6 +200,7 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
             </label>
           </p>
         ))}
+        <ProviderLimits t={t} s={s} save={save} />
       </Card>
       <Card id="h-general" title={t("w15.general.title")}>
         <Check label={t("w15.general.login")} hint={t("w15.general.loginHint")} on={view.startAtLogin} set={(v) => save({ startAtLogin: v })} />
