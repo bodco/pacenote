@@ -80,6 +80,76 @@ public extension CallSync {
         }
     }
 
+    /// PB-321 (PWA writes W1, spec 2.1): one place `/v1/sync` is read. `id` keys the cursor; `queryOrgID` is what the
+    /// request names ("" for the personal workspace, as every push does).
+    struct PullTarget: Equatable {
+        public var id: String
+        public var queryOrgID: String
+        public init(id: String, queryOrgID: String) { self.id = id; self.queryOrgID = queryOrgID }
+    }
+
+    /// Every organization the person is in, the personal workspace included (a tick made on the phone in any of them
+    /// has to reach this Mac). A server that lists no personal organization still gets the personal read.
+    static func pullTargets(_ orgs: [PacenoteServer.Org]) -> [PullTarget] {
+        var out = orgs.map { PullTarget(id: $0.id, queryOrgID: $0.isPersonal ? "" : $0.id) }
+        if !orgs.contains(where: { $0.isPersonal }) { out.append(PullTarget(id: "", queryOrgID: "")) }
+        return out
+    }
+
+    /// When the pull runs (spec 2.1): every 120 s while the app is in front, every 600 s in the background; also when the
+    /// app becomes active and when the Registers or a Meeting Sheet window opens (those never run closer than `minGap`),
+    /// and at once for the Refresh control.
+    enum PullPolicy {
+        public static let frontEvery: TimeInterval = 120
+        public static let backEvery: TimeInterval = 600
+        public static let minGap: TimeInterval = 5
+        public static func interval(inFront: Bool) -> TimeInterval { inFront ? frontEvery : backEvery }
+        public static func mayStart(lastStart: Date?, now: Date, manual: Bool) -> Bool {
+            manual || lastStart.map { now.timeIntervalSince($0) >= minGap } ?? true
+        }
+        /// The cursor of an organization moves on only when every page was read, every call of it was merged, and no
+        /// call's state was unreadable (so a call missed now comes again next time).
+        public static func cursorMoves(pagesRead: Bool, allMerged: Bool, unreadable: Bool) -> Bool { pagesRead && allMerged && !unreadable }
+    }
+
+    /// The task changes that found their item in the commitments register. A change that did not (the text was edited
+    /// on this Mac, so its key moved) keeps the old rev: the next push then names a rev older than the server's and the
+    /// server keeps its newer status instead of this Mac's older one.
+    static func landed(_ changes: [ItemChange], taskKeys keys: [String: String], knownItems: Set<String>) -> [ItemChange] {
+        changes.filter { c in c.part != "tasks" || (keys[c.key].map { knownItems.contains($0) } ?? false) }
+    }
+
+    /// PB-321 (fix round 1): what a tasks PUT sent, by item id: status, assignee and due day, the values the server's rev
+    /// rule covers. Kept for the reread right after the push (`confirmedBySend`).
+    static func sentTasks(_ rows: [[String: Any]]) -> [String: String] {
+        var out: [String: String] = [:]
+        for r in rows {
+            guard let id = (r["id"] as? String)?.lowercased() else { continue }
+            out[id] = taskSignature(status: r["status"] as? String ?? "", assignee: r["assignee"] as? String ?? "",
+                                    due: String((r["due_date"] as? String ?? "").prefix(10)))
+        }
+        return out
+    }
+
+    static func taskSignature(status: String, assignee: String, due: String) -> String {
+        [status, assignee.trimmingCharacters(in: .whitespaces).lowercased(), due].joined(separator: "\u{1f}")
+    }
+
+    /// PB-321 (fix round 1): the reread after a push splits its newer items. A task the server holds exactly as this Mac
+    /// sent it is `confirmed`: only its rev is taken, never a register event, so an edit made on the Mac while the push
+    /// was on the way is not undone. Everything else (the server kept the phone's or a colleague's values, a decision,
+    /// a risk) is `foreign` and goes the pull's way.
+    static func confirmedBySend(_ changes: [ItemChange], sent: [String: String]) -> (confirmed: [ItemChange], foreign: [ItemChange]) {
+        var c: [ItemChange] = [], f: [ItemChange] = []
+        for ch in changes {
+            let i = ch.item
+            if ch.part == "tasks", let s = sent[i.id.lowercased()], s == taskSignature(status: i.status, assignee: i.assignee, due: i.due) {
+                c.append(ch)
+            } else { f.append(ch) }
+        }
+        return (c, f)
+    }
+
     /// A newer item: its local key, and what the server has now.
     struct ItemChange: Equatable {
         public var part: String
