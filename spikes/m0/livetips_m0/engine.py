@@ -5394,6 +5394,12 @@ class Engine:
                 if cid in found:            # the PM against the search: the tip only, nothing is kept out
                     # its id is the answer's text, not A<n>: part 2 numbers its answers from A1 again (review r1)
                     rec = dict(c, id=contested.found_key(found[cid]), fact=str(found[cid].get("gist") or ""), filter=not self._is_pm(c.get("who", "")))
+                    if not rec["filter"] and self._found_on_screen(found[cid]):
+                        # PB-316: the found answer is still in front of the PM: no "the search found otherwise" card
+                        # over it. Held before _contested_add_why, so the claim is not spent: it may come once the
+                        # answer has left the screen
+                        self._contested_skip(cid, "found_on_screen")
+                        continue
                 elif cid in facts and not self._is_pm(self._contested_who(c, cid)):
                     # the PM against his own Sheet: a slip or a correction he knows, never a fact kept out of the tips.
                     # review PB-251 r4: the speaker is the transcript's, not the model's `who` (_contested_who)
@@ -5431,6 +5437,20 @@ class Engine:
             with self.lock:
                 self.tips.append(dict(card, _at=now))
             self.out_tips.write(card)
+
+    def _found_on_screen(self, answer: dict) -> bool:
+        """Under self.lock. PB-316: a found answer counts as on screen while it is still among the call's cards (not
+        retracted, not taken out by a newer one) and younger than contested.found_on_screen_s (default 300 s, the
+        window tip_replay counts a repeat in)."""
+        if not any(t is answer for t in self.tips):
+            return False
+        at = answer.get("_at")
+        if at is None:      # the search answers (find, deep lookup) are appended without _at: their shown time is `at`
+            try:
+                at = hms_to_s(str(answer.get("at") or answer.get("t") or ""))
+            except (TypeError, ValueError):
+                return False
+        return at is not None and 0 <= self.clock() - float(at) < float(_contested_cfg_of(self).get("found_on_screen_s", 300))
 
     def _contested_live(self) -> List[dict]:
         with self.lock:
