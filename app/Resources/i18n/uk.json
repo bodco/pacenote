@@ -2345,6 +2345,7 @@
  "settings.pane.modules": "Вмикай і вимикай частини Pacenote.",
  "modules.tracker": "Трекер",
  "modules.tracker.sub": "Задачі, рішення і ризики всіх проєктів на одному екрані. Вимкнено: Трекер зникає з навігації, вкладки Задачі, Рішення і Ризики на сторінках дзвінків лишаються.",
+ "tracker.refresh": "Оновити",
  "tracker.newTask": "Нова задача",
  "tracker.newDecision": "Нове рішення",
  "tracker.newRisk": "Новий ризик",

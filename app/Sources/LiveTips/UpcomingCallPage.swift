@@ -111,6 +111,7 @@ struct UpcomingCallPage: View {
         .background(PN.C.bg)
         .onAppear {
             if snap == nil { snap = SetupSnap(model) }; model.scanPrep(); syncDoc()
+            CallSyncService.requestPull()      // PB-321: a Meeting Sheet opens
             if let t = Self.openTab.removeValue(forKey: model.id.uuidString) { tab = t }
         }
         .onReceive(jobs.objectWillChange) { DispatchQueue.main.async { syncDoc() } }

@@ -272,21 +272,29 @@ public enum CallSync {
     /// After a 200: remember each sent item's id and the rev in the answer `{"count", "items": [{"id", "rev"}]}`.
     /// An item missing from the answer (a lead deleted it in the registers) keeps its id, so the server keeps skipping
     /// it; a server before 0.7.0 answers without items and the ids stay without a rev. Items no longer sent are dropped.
-    public static func rememberItems(_ rows: [[String: Any]], part: String, response: Data, state: inout State) {
+    /// PB-321 (fix round 1): the server answers its own current rev whether it took this Mac's values (rev sent + 1) or
+    /// kept a newer change of its own (the phone, a colleague: the rev sent was older). An answer ahead of the rev sent
+    /// therefore proves nothing: the rev sent is kept and the result is true, so the caller reads the call again
+    /// (`GET /v1/calls/{id}` and the pull's merge) and takes the server's values with their rev. An answer at the rev
+    /// sent, and the first rev of an item this Mac had no rev for, are taken as before.
+    @discardableResult
+    public static func rememberItems(_ rows: [[String: Any]], part: String, response: Data, state: inout State) -> Bool {
         let o = (try? JSONSerialization.jsonObject(with: response)) as? [String: Any] ?? [:]
         var revs: [String: Int] = [:]
         for i in (o["items"] as? [[String: Any]]) ?? [] {
             if let id = (i["id"] as? String)?.lowercased(), let r = i["rev"] as? Int { revs[id] = r }
         }
         let old = state.items[part] ?? [:]
-        var next: [String: ItemRef] = [:]
+        var next: [String: ItemRef] = [:], ahead = false
         for r in rows {
             guard let key = r["_key"] as? String, let id = r["id"] as? String else { continue }
             let same = old[key]?.id == id
-            next[key] = ItemRef(id: id, rev: revs[id.lowercased()] ?? (same ? old[key]?.rev : nil),
-                                status: same ? old[key]?.status : nil, assignee: same ? old[key]?.assignee : nil)
+            var rev = revs[id.lowercased()] ?? (same ? old[key]?.rev : nil)
+            if same, let answer = revs[id.lowercased()], let had = old[key]?.rev, answer > had { rev = had; ahead = true }
+            next[key] = ItemRef(id: id, rev: rev, status: same ? old[key]?.status : nil, assignee: same ? old[key]?.assignee : nil)
         }
         state.items[part] = next.isEmpty ? nil : next
+        return ahead
     }
 
     public static func stem(_ transcript: String) -> String { transcript.hasSuffix(".md") ? String(transcript.dropLast(3)) : transcript }
